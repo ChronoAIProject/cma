@@ -1,7 +1,8 @@
 use super::{AgentCommand, AgentCommandService, AgentEventKind, AgentMessageRole};
 use crate::resource_access::ResourceTarget;
 use crate::sandbox::{
-    AgentEventStreamAuthorization, AgentReadError, AgentReadService, AgentReplayWindow,
+    agent_event_read_diagnostics as diagnostics, AgentEventStreamAuthorization, AgentReadError,
+    AgentReadService, AgentReplayWindow,
 };
 
 impl AgentCommandService {
@@ -12,9 +13,11 @@ impl AgentCommandService {
         authorization: &AgentEventStreamAuthorization,
         window: AgentReplayWindow,
     ) -> Result<AgentReplayWindow, AgentReadError> {
+        diagnostics::phase("replay_message_binding");
         let result = authorization
             .bounded(self.bind_message_window_unfenced(reads, authorization, window))
-            .await;
+            .await
+            .inspect_err(diagnostics::failed);
         reads.validate_event_stream(authorization).await?;
         result
     }

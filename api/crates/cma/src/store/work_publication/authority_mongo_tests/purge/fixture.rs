@@ -1,5 +1,6 @@
 use super::*;
 use futures_util::TryStreamExt;
+use layer2_core::sandbox::SandboxWorkLease;
 
 pub(super) struct PurgeFixture {
     pub f: Fixture,
@@ -16,9 +17,17 @@ impl PurgeFixture {
             parent.status = SandboxStatus::Retired;
             parent.credential.delivered = false;
             parent.credential.current = None;
-            parent.work = SandboxWorkState::new(SandboxWorkStep::Purge, MINUTE.into());
+            parent.work = SandboxWorkState::settled(MINUTE.into());
             parent.retired_at = Some(MINUTE.into());
             parent.purge_after = Some(MINUTE.into());
+            if id == "sbx_purge_contract" {
+                parent.work.next_fence = 2;
+                parent.work.lease = Some(SandboxWorkLease {
+                    holder: "purge-worker".into(),
+                    fence: 1,
+                    expires_at: work_lease_deadline(),
+                });
+            }
             f.independent.create_sandbox(parent).await.unwrap();
             let agent = format!("agent-{id}");
             // Legacy v1 projected children remain purgeable without segment markers.
@@ -30,13 +39,20 @@ impl PurgeFixture {
                 (&f.independent.checkpoints, format!("checkpoint-{id}")),
                 (&f.independent.sandbox_events, format!("event-{id}")),
             ] {
-                rows.insert_one(
-                    doc! {"_id":&key,"document_schema_version":1_i32,"sandbox_id":id,"name":&key,
-                    "workspace_id":format!("workspace-{id}"),"worktree_id":format!("worktree-{id}"),
-                    "owner":"synthetic-owner","creation_key":&key},
-                )
-                .await
-                .unwrap();
+                let mut document = doc! {
+                    "_id": &key,
+                    "document_schema_version": 1_i32,
+                    "sandbox_id": id,
+                    "name": &key,
+                    "workspace_id": format!("workspace-{id}"),
+                    "worktree_id": format!("worktree-{id}"),
+                    "owner": "synthetic-owner",
+                    "creation_key": &key,
+                };
+                if key == agent {
+                    document.insert("record", doc! { "sandbox_id": id, "conversation": {} });
+                }
+                rows.insert_one(document).await.unwrap();
             }
             for (rows, key) in [
                 (&f.independent.agent_log, format!("log-{id}")),
@@ -49,12 +65,7 @@ impl PurgeFixture {
         }
         let claimed = f
             .independent
-            .claim_sandbox_work(
-                &layer2_core::SandboxId("sbx_purge_contract".into()),
-                "purge-worker",
-                now(),
-                work_lease_deadline(),
-            )
+            .get_sandbox(&layer2_core::SandboxId("sbx_purge_contract".into()))
             .await
             .unwrap()
             .unwrap();

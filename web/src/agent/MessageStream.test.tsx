@@ -35,16 +35,10 @@ it('restores the reader position for a revisited Agent instead of jumping to its
   const positions = new AgentViewPositions();
   const viewPosition = positions.forAgent('one')!;
   const draw = () => (
-    <div className="agent-surface__conversation" data-testid="scroller">
-      <MessageStream
-        conversation={conversation()}
-        onApproval={vi.fn()}
-        viewPosition={viewPosition}
-      />
-    </div>
+    <MessageStream conversation={conversation()} onApproval={vi.fn()} viewPosition={viewPosition} />
   );
   const first = render(draw());
-  const scroller = screen.getByTestId('scroller');
+  const scroller = first.container.querySelector<HTMLElement>('.agent-surface__conversation')!;
   Object.defineProperties(scroller, {
     scrollHeight: { value: 2000 },
     clientHeight: { value: 400 },
@@ -56,15 +50,46 @@ it('restores the reader position for a revisited Agent instead of jumping to its
   first.unmount();
   expect(positions.forAgent('two')).toEqual({ top: 0, pinned: true });
   expect(positions.forAgent('one')).toBe(viewPosition);
-  render(draw());
-  expect(screen.getByTestId('scroller').scrollTop).toBe(300);
+  const second = render(draw());
+  expect(second.container.querySelector('.agent-surface__conversation')!.scrollTop).toBe(300);
+});
+
+it('preserves the saved reading position through a programmatic preview scroll', () => {
+  const persist = vi.fn();
+  const position = { top: 700, pinned: false, persist };
+  const draw = (historyLoading: boolean) => (
+    <MessageStream
+      conversation={conversation()}
+      onApproval={vi.fn()}
+      viewPosition={position}
+      historyLoading={historyLoading}
+    />
+  );
+  const { container, rerender } = render(draw(true));
+  const scroller = container.querySelector('.agent-surface__conversation');
+  if (!(scroller instanceof HTMLElement)) throw new Error('Missing conversation scroller');
+  Object.defineProperties(scroller, {
+    scrollHeight: { value: 1600 },
+    clientHeight: { value: 400 },
+  });
+  fireEvent.scroll(scroller);
+  expect(position.top).toBe(700);
+  expect(persist).not.toHaveBeenCalled();
+
+  scroller.scrollTop = 140;
+  fireEvent.scroll(scroller);
+  expect(position.top).toBe(700);
+  expect(persist).not.toHaveBeenCalled();
+  rerender(draw(false));
+  expect(scroller.scrollTop).toBe(700);
+  expect(position).toMatchObject({ top: 700, pinned: false });
 });
 
 it('renders messages and Agent activity in their original stream order', () => {
   render(<MessageStream conversation={conversation()} onApproval={vi.fn()} />);
-  for (const toggle of screen.getAllByRole('button', { name: 'Read package Duration unavailable' }))
+  for (const toggle of screen.getAllByRole('button', { name: 'Read package' }))
     fireEvent.click(toggle);
-  expect(screen.getAllByRole('button', { name: 'View activity' })).toHaveLength(1);
+  expect(screen.queryByRole('button', { name: 'View activity' })).not.toBeInTheDocument();
   const ordered = ['Find the issue', 'Write package', 'The issue is fixed', 'Read package'].map(
     (name) =>
       name === 'Read package'
@@ -94,13 +119,9 @@ it('follows new content only while the reader stays at the end', () => {
     },
   );
   try {
-    const draw = () => (
-      <div className="agent-surface__conversation" data-testid="scroller">
-        <MessageStream conversation={conversation()} onApproval={vi.fn()} />
-      </div>
-    );
-    const { rerender, unmount } = render(draw());
-    const scroller = screen.getByTestId('scroller');
+    const draw = () => <MessageStream conversation={conversation()} onApproval={vi.fn()} />;
+    const { rerender, unmount, container } = render(draw());
+    const scroller = container.querySelector<HTMLElement>('.agent-surface__conversation')!;
     let height = 1000;
     Object.defineProperties(scroller, {
       scrollHeight: { get: () => height },
@@ -113,6 +134,8 @@ it('follows new content only while the reader stays at the end', () => {
     act(() => resize?.());
     expect(scroller.scrollTop).toBe(1200);
     scroller.scrollTop = 0;
+    act(() => resize?.());
+    expect(scroller.scrollTop).toBe(0);
     fireEvent.scroll(scroller);
     rerender(draw());
     act(() => resize?.());

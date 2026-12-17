@@ -58,12 +58,21 @@ pub(super) struct UserServiceRow {
     pub(super) id: String,
     pub(super) slug: String,
     #[serde(default)]
+    pub(super) catalog_service_id: Option<String>,
+    #[serde(default)]
+    pub(super) catalog_service_slug: Option<String>,
+    #[serde(default)]
     pub(super) is_active: Option<bool>,
     #[serde(default)]
-    credential_source: Option<UserServiceCredentialSource>,
+    pub(super) credential_source: Option<UserServiceCredentialSource>,
 }
 
 impl UserServiceRow {
+    pub(super) fn has_catalog_slug(&self, service: &ServiceId) -> bool {
+        self.catalog_service_id.is_some()
+            && self.catalog_service_slug.as_deref() == Some(service.as_str())
+    }
+
     pub(super) fn is_allowed(&self) -> bool {
         !matches!(
             &self.credential_source,
@@ -161,6 +170,17 @@ pub(super) fn selected_service<'a>(
         .min_by_key(|row| (service_row_rank(row), row.id.as_str()))
 }
 
+pub(super) fn selected_catalog_service<'a>(
+    catalog_id: &str,
+    rows: &'a [UserServiceRow],
+) -> Option<&'a UserServiceRow> {
+    let mut matching = rows
+        .iter()
+        .filter(|row| row.catalog_service_id.as_deref() == Some(catalog_id));
+    let row = matching.next()?;
+    matching.next().is_none().then_some(row)
+}
+
 pub(super) fn requirement_state(
     service: &ServiceId,
     rows: &[UserServiceRow],
@@ -173,13 +193,19 @@ pub(super) fn requirement_state(
             ServiceRequirementState::Unknown
         };
     };
-    if !row.is_allowed() {
-        return ServiceRequirementState::Unknown;
-    }
-    match row.is_active {
-        Some(true) => ServiceRequirementState::Satisfied,
-        Some(false) => ServiceRequirementState::Inactive,
-        None => ServiceRequirementState::Unknown,
+    row.requirement_state()
+}
+
+impl UserServiceRow {
+    pub(super) fn requirement_state(&self) -> ServiceRequirementState {
+        if !self.is_allowed() {
+            return ServiceRequirementState::Unknown;
+        }
+        match self.is_active {
+            Some(true) => ServiceRequirementState::Satisfied,
+            Some(false) => ServiceRequirementState::Inactive,
+            None => ServiceRequirementState::Unknown,
+        }
     }
 }
 
@@ -252,6 +278,8 @@ mod tests {
         UserServiceRow {
             id: id.to_owned(),
             slug: slug.to_owned(),
+            catalog_service_id: None,
+            catalog_service_slug: None,
             is_active,
             credential_source,
         }

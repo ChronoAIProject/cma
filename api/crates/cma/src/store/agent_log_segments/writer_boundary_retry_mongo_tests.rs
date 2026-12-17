@@ -1,6 +1,8 @@
 //! Actual keyed and segmented-control roots retain original inputs after aborts.
 use super::*;
 use crate::store::agent_log_segments::publication;
+use crate::store::sandbox_controls::atomic_pause_revive::{RetainedPause, RetainedPauseCause};
+use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
 use layer2_core::sandbox::{store::*, *};
 use mongodb::{
     event::{command::CommandEvent, EventHandler},
@@ -18,16 +20,50 @@ mod takeover;
 
 type Trace = Arc<Mutex<Vec<Document>>>;
 
+impl MongoSandboxStore {
+    /// Move only the parent so a child-side publication can race the numbered Pause.
+    pub(crate) async fn admit_parent_pause_fixture(
+        &self,
+        parent: &Sandbox,
+        operation_id: &str,
+        owner_member: &str,
+    ) -> Sandbox {
+        let mut session = self.client.start_session().await.unwrap();
+        start_transaction(&mut session).await.unwrap();
+        let (pausing, lease) = self
+            .stage_retained_pause(
+                &mut session,
+                parent,
+                RetainedPause {
+                    operation_id,
+                    owner_member,
+                    owner_epoch: 1,
+                    at: &layer2_core::now_rfc3339(),
+                    cause: RetainedPauseCause::Manual,
+                    notice: None,
+                },
+            )
+            .await
+            .unwrap();
+        assert!(matches!(
+            commit_transaction(&mut session).await,
+            CommitOutcome::Committed
+        ));
+        assert_eq!(pausing.in_flight_operation(), Some(&lease));
+        assert_eq!(
+            self.get_sandbox(&parent.id).await.unwrap(),
+            Some(pausing.clone())
+        );
+        pausing
+    }
+}
+
 async fn authority(f: &Fixture) -> Sandbox {
-    let mut parent = lifecycle_caller::parent(f).await;
-    parent
-        .work
-        .schedule(SandboxWorkStep::RunLifecycleOperation, NOW.into());
-    parent.revision += 1;
-    f.store
-        .save_sandbox(parent.revision - 1, parent.clone())
-        .await
-        .unwrap();
+    let parent = lifecycle_caller::native_pause_parent(f).await;
+    let parent = f
+        .store
+        .admit_parent_pause_fixture(&parent, "boundary-pause", "boundary-worker")
+        .await;
     f.store
         .create_worktree(Worktree {
             id: f.agent.worktree_id.clone(),

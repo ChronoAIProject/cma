@@ -9,19 +9,26 @@ use layer3_adapter::{
     HomeVolumeMode, HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeScope, RuntimeImage,
 };
 
+mod adopted_workspace_removal;
+
 mod adoption_tests;
-mod agent_replay_schema_tests;
-pub(in crate::store) mod agent_replay_tests;
+mod adoption_worker_stack_tests;
+mod agent_replay_tests;
 mod claim_race_tests;
+mod fresh_machine_origin_tests;
 mod guidance_revision_tests;
 mod installation_transfer_tests;
-mod machine_tests;
+mod machine_origin_tests;
+pub(super) mod machine_tests;
 mod model_tests;
 pub(crate) mod open_ready_fixture;
+#[path = "tests/private_profile.rs"]
+pub(super) mod private_profile;
 mod runtime_release_tests;
 mod target_tests;
 mod tool_enrollment_tests;
 mod workspace_proof_tests;
+mod wpv2_adopted_slot_tests;
 
 const NOW: &str = "2026-09-05T00:00:00Z";
 const LATER: &str = "2026-09-05T00:01:00Z";
@@ -32,11 +39,19 @@ fn lease_deadline() -> String {
 }
 
 pub(in crate::store) fn plan() -> NativePreparedPlan {
-    let sandbox = crate::store::agent_access_fixtures::sandbox("prepared")
+    let profile = crate::store::agent_access_fixtures::sandbox("prepared")
         .profile
         .content;
+    fixture_plan(profile, Vec::new(), ProvisioningExecution::default())
+}
+
+fn fixture_plan(
+    profile: SandboxProfileContent,
+    reaches: Vec<ServiceId>,
+    execution: ProvisioningExecution,
+) -> NativePreparedPlan {
     NativePreparedPlan::new(
-        sandbox,
+        profile,
         WorkspaceProfileContent {
             location: WorkspaceLocation::Directory {
                 name: "workspace".into(),
@@ -46,9 +61,9 @@ pub(in crate::store) fn plan() -> NativePreparedPlan {
             agent_profiles: vec![],
         },
         crate::agent_lifecycle::prepared_default_agent_profile().unwrap(),
-        vec![],
+        reaches,
         format!("registry.example/runtime@sha256:{}", "a".repeat(64)),
-        Default::default(),
+        execution,
         HomeVolumePolicy {
             mode: HomeVolumeMode::NativeVctFullHomeV2,
             storage_class: "standard-rwo".into(),
@@ -90,10 +105,12 @@ fn ready(mut record: Record) -> Record {
     let request = NativePoolClaimRequest {
         pool: NativePoolBinding {
             spec: NativePoolSpec {
+                cold_canary: false,
+                generation: 0,
                 image: RuntimeImage {
                     uri: record.plan.warm.runtime_version.clone(),
                     labels: std::collections::BTreeMap::from([
-                        (layer3_adapter::RUNTIME_CONTRACT_LABEL.into(), "3".into()),
+                        (layer3_adapter::RUNTIME_CONTRACT_LABEL.into(), "4".into()),
                         ("dev.chrono.cma.runtime-bootstrap".into(), "1".into()),
                         ("dev.chrono.cma.home-layout".into(), "2".into()),
                     ]),
@@ -152,21 +169,131 @@ fn ready(mut record: Record) -> Record {
         bound_at: NOW.into(),
     });
     warm.state = WarmSandboxState::Ready;
-    warm.installed_request_sha256 = Some(
-        layer3_adapter::InstallRequest::with_timeouts(
-            format!("sandbox-install-v1:{}", warm.id),
-            warm.plan.profile.content.software_install_commands.clone(),
-            warm.plan.execution.command_timeout_seconds,
-            warm.plan.execution.total_timeout_seconds,
-            layer3_adapter::DEFAULT_COMMAND_OUTPUT_LIMIT_BYTES,
-        )
-        .request_sha256,
-    );
+    // These store tests exercise transfer of the recorded installation receipt.
+    warm.installed_request_sha256 = Some("d".repeat(64));
     warm.workspaces[0].resolved_commit = Some("a".repeat(40));
     warm.workspaces[0].setup_ready = true;
     warm.workspaces[0].agents[0].skills = Some(vec![]);
     warm.workspaces[0].agents[0].conversation_id = Some("prepared-session".into());
     record.validate().unwrap();
+    record
+}
+
+pub(in crate::store) fn unsettled_ready_doc() -> Document {
+    let p = plan();
+    let record = ready(Record {
+        payload: WarmSandbox::new(p.warm.clone(), NOW.into()).unwrap(),
+        plan: p,
+        ownership: None,
+    });
+    document(&record).unwrap()
+}
+
+pub(in crate::store) fn settled_claimed_doc_for_sandbox(sandbox: &Sandbox) -> Document {
+    let mut profile = crate::store::agent_access_fixtures::sandbox("prepared")
+        .profile
+        .content;
+    profile
+        .service_scopes
+        .clone_from(&sandbox.profile.content.service_scopes);
+    profile
+        .software_install_commands
+        .clone_from(&sandbox.profile.content.software_install_commands);
+    let plan = fixture_plan(
+        profile,
+        sandbox.credential.reaches.clone(),
+        sandbox.work.execution.unwrap_or_default(),
+    );
+    let mut record = settled_claimed_record(plan);
+    record.payload.installed_request_sha256 = Some(install_receipt_digest(&record.payload.plan));
+    document(&record).unwrap()
+}
+
+impl crate::store::MongoSandboxStore {
+    pub(crate) async fn claimed_prepared_create_fixture(&self, parent: Sandbox) -> Sandbox {
+        let request = serde_json::json!({"name": "Prepared fixture"});
+        self.claimed_create_fixture(parent, request).await
+    }
+
+    /// The Agent admits an automatic title, so its write-once owner title is unset.
+    pub(crate) async fn claimed_automatic_title_create_fixture(&self, parent: Sandbox) -> Sandbox {
+        let request = serde_json::json!({"name": "Prepared fixture", "title_mode": "automatic"});
+        self.claimed_create_fixture(parent, request).await
+    }
+}
+
+fn install_receipt_digest(plan: &WarmSandboxPlan) -> String {
+    use sha2::{Digest, Sha256};
+
+    // Follow the prepared runtime's durable CommandPlan hash encoding.
+    let commands = &plan.profile.content.software_install_commands;
+    let mut digest = Sha256::new();
+    digest.update(b"chrono.install.request.v2\0");
+    digest.update(plan.execution.command_timeout_seconds.to_be_bytes());
+    digest.update(plan.execution.total_timeout_seconds.to_be_bytes());
+    digest.update(layer3_adapter::DEFAULT_COMMAND_OUTPUT_LIMIT_BYTES.to_be_bytes());
+    digest.update(u32::try_from(commands.len()).unwrap().to_be_bytes());
+    for command in commands {
+        digest.update(u32::try_from(command.len()).unwrap().to_be_bytes());
+        digest.update(command.as_bytes());
+    }
+    format!("{:x}", digest.finalize())
+}
+
+#[test]
+fn claimed_create_fixture_receipt_binds_installation_command_and_timeout() {
+    let mut sandbox = crate::store::agent_access_fixtures::sandbox("prepared");
+    sandbox.work.execution = Some(ProvisioningExecution {
+        command_timeout_seconds: 30,
+        total_timeout_seconds: 60,
+        ..Default::default()
+    });
+    let fixture = |sandbox: &Sandbox| {
+        read(&settled_claimed_doc_for_sandbox(sandbox))
+            .unwrap()
+            .payload
+    };
+    let original = fixture(&sandbox);
+    assert_eq!(
+        original.installed_request_sha256.as_deref(),
+        Some("09d6f660b3667bf129fc8c06ef8dd4575dca840477cad2f9476cf59e26586168")
+    );
+    let mut plan = original.plan;
+    // Prepared reservations require empty commands. Exercise command encoding directly.
+    plan.profile
+        .content
+        .software_install_commands
+        .push("printf prepared".into());
+    assert_eq!(
+        install_receipt_digest(&plan),
+        "340077274dbb77d7438ebd7cf95f8e575c740ce6c96ea6f3de3a2df8ec44afce"
+    );
+    let execution = sandbox.work.execution.as_mut().unwrap();
+    execution.command_timeout_seconds = 31;
+    assert_ne!(
+        fixture(&sandbox).installed_request_sha256,
+        original.installed_request_sha256
+    );
+}
+
+fn settled_claimed_record(p: NativePreparedPlan) -> Record {
+    let mut record = ready(Record {
+        payload: WarmSandbox::new(p.warm.clone(), NOW.into()).unwrap(),
+        plan: p,
+        ownership: None,
+    });
+    let (sandbox, workspace) = actual_profiles(&record.plan);
+    let agent_content = record.plan.warm.workspaces[0].agents[0].content.clone();
+    record.payload.state = WarmSandboxState::Claimed;
+    record.payload.revision += 1;
+    record.ownership = Some(model::Ownership {
+        owner: SubjectId::new("owner-1"),
+        operation_id: "op-claim-1".into(),
+        sandbox,
+        workspace,
+        agent_content,
+        agent: None,
+    });
     record
 }
 
@@ -200,7 +327,7 @@ async fn publish_ready(store: &MongoSandboxStore) -> Record {
     let record = ready(old);
     let mut value = document(&record).unwrap();
     value.insert("lease_until", NOW);
-    value.insert("lease_token", mongodb::bson::Bson::Null);
+    value.insert("lease_token", ready_receiver_token(&record));
     value.insert("check_after", LATER);
     store
         .native_prepared
@@ -210,49 +337,143 @@ async fn publish_ready(store: &MongoSandboxStore) -> Record {
     record
 }
 
+fn ready_receiver_token(record: &Record) -> mongodb::bson::Document {
+    doc! {
+        "holder": "fixture-prepared-worker",
+        "operation_id": format!("native-preparation:{}", record.payload.id),
+        "originating_fence": 1_i64,
+        "fence": 8_i64,
+    }
+}
+
+/// Add a second Ready row and give it to another health attempt through the store.
+pub(crate) async fn hold_second_ready_for_health(
+    store: &MongoSandboxStore,
+    plan: &NativePreparedPlan,
+) -> SandboxId {
+    let mut record = ready(Record {
+        payload: WarmSandbox::new(plan.warm.clone(), NOW.into()).unwrap(),
+        plan: plan.clone(),
+        ownership: None,
+    });
+    record.payload.updated_at = layer2_core::now_rfc3339();
+    let mut value = document(&record).unwrap();
+    value.insert("lease_until", NOW);
+    value.insert("lease_token", ready_receiver_token(&record));
+    value.insert("check_after", NOW);
+    store.native_prepared.insert_one(value).await.unwrap();
+    let claim = store
+        .claim_native_prepared_work_for(
+            &layer2_core::now_rfc3339(),
+            &lease_deadline(),
+            [true, false],
+        )
+        .await
+        .unwrap()
+        .expect("second Ready row should have a health lease");
+    assert_eq!(claim.record.id, record.payload.id);
+    claim.record.id
+}
+
 async fn admission(
     store: &MongoSandboxStore,
     plan: &NativePreparedPlan,
     owner: &str,
     key: &str,
 ) -> SandboxAdmission {
+    admit_lifecycle_fixture(store, plan, owner, key, lifecycle_input(plan)).await
+}
+
+pub(crate) async fn admit_existing_prepared(
+    store: &MongoSandboxStore,
+    plan: &NativePreparedPlan,
+) -> Sandbox {
+    open_ready_fixture::install_admission_routing(store);
+    let request = admission(store, plan, "owner", "v2-production-adoption").await;
+    let SandboxAdmissionResult::Created(parent) = store
+        .commit_sandbox_admission_observing(request, layer2_core::now_rfc3339)
+        .await
+        .unwrap()
+    else {
+        panic!("expected fresh admission");
+    };
+    parent
+}
+
+async fn admit_lifecycle_fixture(
+    store: &MongoSandboxStore,
+    plan: &NativePreparedPlan,
+    owner: &str,
+    key: &str,
+    input: crate::store::LifecycleInput,
+) -> SandboxAdmission {
     let database = store.client.database(&store.sandboxes.namespace().db);
     let ops = crate::store::MongoAgentLifecycleStore::open(&database)
         .await
         .unwrap();
     let result = ops
-        .create(
-            &SubjectId::new(owner),
-            key,
-            crate::store::LifecycleInput {
-                behavior: crate::store::LifecycleBehavior::PromptRepository,
-                managed_agent_instructions: Some(
-                    plan.warm.workspaces[0].agents[0]
-                        .content
-                        .system_prompt
-                        .clone(),
-                ),
-                setup_message: None,
-                request: serde_json::from_value(
-                    serde_json::json!({"name":"Prepared test", "machine_included":plan.machine()}),
-                )
-                .unwrap(),
-                resolved_image: plan.machine().then(|| plan.warm.runtime_version.clone()),
-                capacity: Some(layer3_adapter::SandboxCapacity {
-                    cpu_millis: 1000,
-                    memory_mib: 2048,
-                }),
-                sandbox_availability: Default::default(),
-                capabilities: vec![],
-                actor: None,
-            },
-        )
+        .create(&SubjectId::new(owner), key, input)
         .await
         .unwrap();
     let crate::store::CreateResult::Created(operation_id) = result else {
         panic!("new operation")
     };
-    let (profile, workspace) = actual_profiles(plan);
+    sandbox_admission(store, plan, owner, key, operation_id).await
+}
+
+fn lifecycle_input(plan: &NativePreparedPlan) -> crate::store::LifecycleInput {
+    crate::store::LifecycleInput {
+        behavior: crate::store::LifecycleBehavior::PromptRepository,
+        managed_agent_instructions: Some(
+            plan.warm.workspaces[0].agents[0]
+                .content
+                .system_prompt
+                .clone(),
+        ),
+        setup_message: None,
+        request: serde_json::from_value(
+            serde_json::json!({"name":"Prepared test", "machine_included":plan.machine()}),
+        )
+        .unwrap(),
+        resolved_image: plan.machine().then(|| plan.warm.runtime_version.clone()),
+        capacity: Some(layer3_adapter::SandboxCapacity {
+            cpu_millis: 1000,
+            memory_mib: 2048,
+        }),
+        sandbox_availability: Default::default(),
+        capabilities: vec![],
+        actor: None,
+    }
+}
+
+async fn sandbox_admission(
+    store: &MongoSandboxStore,
+    plan: &NativePreparedPlan,
+    owner: &str,
+    key: &str,
+    operation_id: String,
+) -> SandboxAdmission {
+    sandbox_admission_with_profiles(store, plan, owner, key, operation_id, actual_profiles(plan))
+        .await
+}
+
+async fn sandbox_admission_with_profiles(
+    store: &MongoSandboxStore,
+    plan: &NativePreparedPlan,
+    owner: &str,
+    key: &str,
+    operation_id: String,
+    (profile, workspace): (SandboxProfileSnapshot, WorkspaceProfileSnapshot),
+) -> SandboxAdmission {
+    let database = store.client.database(&store.sandboxes.namespace().db);
+    private_profile::seed(
+        store,
+        &SubjectId::new(owner),
+        key,
+        "Prepared test",
+        &plan.warm.workspaces[0].agents[0].content,
+    )
+    .await;
     let revision = WorkspaceProfileRevision {
         profile_id: workspace.id.clone(),
         revision: workspace.revision,
@@ -309,15 +530,12 @@ async fn exact_claim_authority(
     store: &MongoSandboxStore,
     request: &NativePoolClaimRequest,
 ) -> bool {
-    store
+    use layer2_core::sandbox::store::ReconciliationHomeReservation;
+    let reservation = store
         .unowned_home_reservation(&SandboxId(request.home.sandbox_id.clone()))
         .await
-        .unwrap()
-        .is_some_and(|home| {
-            !home.released
-                && home
-                    .native_pool
-                    .as_ref()
-                    .is_some_and(|native| !native.cleaned && native.request == *request)
-        })
+        .unwrap();
+    matches!(reservation, ReconciliationHomeReservation::Present(home) if
+        !home.released && home.native_pool.as_ref().is_some_and(|native|
+            !native.cleaned && native.request == *request))
 }

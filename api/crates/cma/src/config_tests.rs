@@ -1,21 +1,8 @@
-use std::{
-    collections::HashMap,
-    fs,
-    path::{Path, PathBuf},
+use super::test_fixture::{
+    configured, configured_without, TemporaryEntry, TEST_API_KEY, TEST_IMAGE,
 };
-
-use uuid::Uuid;
-
 use super::*;
 
-const TEST_API_KEY: &str = "sandbox-secret-never-print";
-const TEST_IMAGE: &str = concat!(
-    "registry.example/cma-runtime:v1@sha256:",
-    "aaaaaaaaaaaaaaaa",
-    "aaaaaaaaaaaaaaaa",
-    "aaaaaaaaaaaaaaaa",
-    "aaaaaaaaaaaaaaaa"
-);
 const REQUIRED_RUNTIME_KEYS: [&str; 8] = [
     "CHRONO_SANDBOX_BASE_URL",
     "CHRONO_SANDBOX_API_KEY_FILE",
@@ -26,106 +13,6 @@ const REQUIRED_RUNTIME_KEYS: [&str; 8] = [
     "CHRONO_PLATFORM_BASE_URL",
     "CHRONO_DEPLOYMENT_ID",
 ];
-
-struct TemporaryEntry {
-    path: PathBuf,
-}
-
-impl TemporaryEntry {
-    fn file(contents: &[u8]) -> Self {
-        let entry = Self::missing();
-        fs::write(&entry.path, contents).expect("write temporary configuration secret");
-        entry
-    }
-
-    fn directory() -> Self {
-        let entry = Self::missing();
-        fs::create_dir(&entry.path).expect("create temporary configuration directory");
-        entry
-    }
-
-    fn missing() -> Self {
-        Self {
-            path: std::env::temp_dir().join(format!("cma-config-{}", Uuid::new_v4())),
-        }
-    }
-
-    fn path(&self) -> &Path {
-        &self.path
-    }
-
-    fn path_str(&self) -> &str {
-        self.path.to_str().expect("temporary path is Unicode")
-    }
-}
-
-impl Drop for TemporaryEntry {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.path);
-        let _ = fs::remove_dir(&self.path);
-    }
-}
-
-fn configured(overrides: &[(&str, &str)]) -> Result<Config, String> {
-    configured_with_removed_key(overrides, None)
-}
-
-fn configured_without(key: &str) -> Result<Config, String> {
-    configured_with_removed_key(&[], Some(key))
-}
-
-fn configured_with_removed_key(
-    overrides: &[(&str, &str)],
-    removed_key: Option<&str>,
-) -> Result<Config, String> {
-    let secret = TemporaryEntry::file(format!("\n  {TEST_API_KEY}\t\n").as_bytes());
-    let mut values = HashMap::from([
-        ("CHRONO_AUTH_MODE".to_owned(), "trusted".to_owned()),
-        (
-            "CHRONO_MONGODB_URI".to_owned(),
-            "mongodb://localhost/cma".to_owned(),
-        ),
-        (
-            "CHRONO_AUTH_ENCRYPTION_KEY".to_owned(),
-            "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=".to_owned(),
-        ),
-        (
-            "CHRONO_SANDBOX_BASE_URL".to_owned(),
-            "http://sandbox.example".to_owned(),
-        ),
-        (
-            "CHRONO_SANDBOX_API_KEY_FILE".to_owned(),
-            secret.path().to_string_lossy().into_owned(),
-        ),
-        ("CHRONO_SANDBOX_IMAGE".to_owned(), TEST_IMAGE.to_owned()),
-        (
-            "CHRONO_SANDBOX_NAMESPACE".to_owned(),
-            "chrono-bot".to_owned(),
-        ),
-        (
-            "CHRONO_UPSTREAM_BASE_URL".to_owned(),
-            "https://models.example/api/v1/proxy/s/model".to_owned(),
-        ),
-        (
-            "CHRONO_UPSTREAM_WIRE_API".to_owned(),
-            "responses".to_owned(),
-        ),
-        (
-            "CHRONO_PLATFORM_BASE_URL".to_owned(),
-            "https://platform.example".to_owned(),
-        ),
-        ("CHRONO_DEPLOYMENT_ID".to_owned(), "cma-test".to_owned()),
-    ]);
-    values.extend(
-        overrides
-            .iter()
-            .map(|(key, value)| ((*key).to_owned(), (*value).to_owned())),
-    );
-    if let Some(key) = removed_key {
-        values.remove(key);
-    }
-    Config::from_lookup(|key| Ok(values.get(key).cloned()))
-}
 
 #[test]
 fn retained_defaults_and_runtime_values_form_a_complete_configuration() {
@@ -163,6 +50,30 @@ fn retained_defaults_and_runtime_values_form_a_complete_configuration() {
     assert!(!debug.contains("mongodb://localhost"));
     assert!(!debug.contains(TEST_API_KEY));
     assert!(!format!("{:?}", config.runtime).contains(TEST_API_KEY));
+}
+
+#[test]
+fn task_audit_selection_is_wired_into_process_configuration() {
+    assert!(configured(&[]).unwrap().task_audit.is_none());
+
+    let setting = "CHRONO_TASK_AUDIT_SELECTION";
+    let override_json =
+        r#"{"from":"2026-01-01T00:00:00Z","to":"2026-01-02T00:00:00Z","overdue_seconds":120}"#;
+    let selection = configured(&[(setting, override_json)])
+        .unwrap()
+        .task_audit
+        .unwrap();
+    assert_eq!(selection.from, "2026-01-01T00:00:00Z");
+    assert_eq!(selection.to.as_deref(), Some("2026-01-02T00:00:00Z"));
+    assert_eq!(selection.overdue_seconds, 120);
+
+    assert!(configured(&[(setting, "null")])
+        .unwrap()
+        .task_audit
+        .is_none());
+    assert!(configured(&[(setting, "{}")])
+        .unwrap_err()
+        .contains(setting));
 }
 
 #[test]
@@ -413,20 +324,60 @@ fn secrets_and_unsafe_network_configuration_fail_closed() {
 #[test]
 fn provider_mode_requires_all_identity_configuration() {
     assert!(configured(&[("CHRONO_AUTH_MODE", "provider")]).is_err());
-    let config = configured(&[
-        ("CHRONO_AUTH_MODE", "provider"),
-        ("CHRONO_NYXID_BASE_URL", "https://identity.example"),
-        ("CHRONO_NYXID_PUBLIC_URL", "https://nyx.example"),
-        ("CHRONO_NYXID_CLIENT_ID", "client"),
-        ("CHRONO_NYXID_CLIENT_SECRET", "never-print-me"),
-    ])
-    .unwrap();
+    let config = configured(&provider_settings()).unwrap();
     assert_eq!(config.auth_mode_name(), "provider");
     assert_eq!(
         config.nyxid_public_url.as_deref(),
         Some("https://nyx.example")
     );
     assert!(!format!("{config:?}").contains("never-print-me"));
+}
+
+fn provider_settings() -> [(&'static str, &'static str); 5] {
+    [
+        ("CHRONO_AUTH_MODE", "provider"),
+        ("CHRONO_NYXID_BASE_URL", "https://identity.example"),
+        ("CHRONO_NYXID_PUBLIC_URL", "https://nyx.example"),
+        ("CHRONO_NYXID_CLIENT_ID", "client"),
+        ("CHRONO_NYXID_CLIENT_SECRET", "never-print-me"),
+    ]
+}
+
+#[test]
+fn provider_startup_requires_service_authorization_pins_only_when_enabled() {
+    const SWITCH: &str = "CHRONO_SERVICE_AUTHORIZATION_ENABLED";
+    const ISSUER: &str = "CHRONO_SERVICE_AUTHORIZATION_ISSUER";
+    const API_ORIGIN: &str = "CHRONO_SERVICE_AUTHORIZATION_API_ORIGIN";
+
+    let mut settings = provider_settings().to_vec();
+    let default = configured(&settings).unwrap();
+    assert!(!default.features.service_authorization);
+    assert!(default.service_authorization.is_none());
+
+    settings.push((SWITCH, "false"));
+    let disabled = configured(&settings).unwrap();
+    assert!(!disabled.features.service_authorization);
+    assert!(disabled.service_authorization.is_none());
+
+    settings.pop();
+    settings.push((SWITCH, "true"));
+    assert_eq!(
+        configured(&settings).unwrap_err(),
+        format!("{ISSUER} is required when service authorization is enabled")
+    );
+
+    settings.push((ISSUER, "https://issuer.example"));
+    assert_eq!(
+        configured(&settings).unwrap_err(),
+        format!("{API_ORIGIN} is required when service authorization is enabled")
+    );
+
+    settings.push((API_ORIGIN, "https://api.example"));
+    let enabled = configured(&settings).unwrap();
+    assert!(enabled.features.service_authorization);
+    let pins = enabled.service_authorization.unwrap();
+    assert_eq!(pins.issuer.as_str(), "https://issuer.example/");
+    assert_eq!(pins.api_origin.as_str(), "https://api.example/");
 }
 
 #[test]
@@ -475,111 +426,6 @@ fn nyxid_browser_origin_is_canonical_https() {
         "https://nyx.example/register",
     ] {
         assert!(parse_canonical_https_origin("CHRONO_NYXID_PUBLIC_URL", value).is_err());
-    }
-}
-
-#[test]
-fn interface_feature_flags_are_strict_independent_booleans() {
-    let config = configured(&[]).expect("existing configuration starts");
-    assert!(!config.features.retained_reopen_enabled);
-    assert!(!config.features.model_budget_writes_enabled);
-    assert!(!config.features.model_request_budget_writes_enabled);
-    assert!(!config.features.platform_spend_writes_enabled);
-    assert!(!config.features.platform_counter_shards);
-    // Graduated: unset enables the V2 transport.
-    assert!(config.features.v2_ui_transport);
-    assert!(!config.features.trigger_command_admission);
-    assert!(!config.features.nyxid_resource_request);
-    assert!(!config.features.document_revocation_reserve);
-    assert!(!config.features.retained_context_lookup);
-    assert!(!config.features.event_driven_reconciliation);
-    for key in [
-        "CHRONO_RETAINED_REOPEN_ENABLED",
-        "CHRONO_MODEL_BUDGET_WRITES_ENABLED",
-        "CHRONO_MODEL_REQUEST_BUDGET_WRITES_ENABLED",
-        "CHRONO_PLATFORM_SPEND_WRITES_ENABLED",
-        "CHRONO_PLATFORM_COUNTER_SHARDS_ENABLED",
-        "CHRONO_V2_UI_TRANSPORT_ENABLED",
-        "CHRONO_TRIGGER_COMMAND_ADMISSION_ENABLED",
-        "CHRONO_NYXID_RESOURCE_REQUEST_ENABLED",
-        "CHRONO_DOCUMENT_REVOCATION_RESERVE_ENABLED",
-        "CHRONO_CMAEG_RETAINED_CONTEXT_LOOKUP_ENABLED",
-        "CHRONO_AGENT_RECONCILIATION_EVENT_DRIVEN_ENABLED",
-    ] {
-        let config = configured(&[(key, "true")]).unwrap();
-        assert_eq!(
-            config.features.retained_reopen_enabled,
-            key == "CHRONO_RETAINED_REOPEN_ENABLED"
-        );
-        assert!(
-            !configured(&[(key, "false")])
-                .unwrap()
-                .features
-                .retained_reopen_enabled
-        );
-        assert_eq!(
-            config.features.model_budget_writes_enabled,
-            key == "CHRONO_MODEL_BUDGET_WRITES_ENABLED"
-        );
-        assert_eq!(
-            config.features.model_request_budget_writes_enabled,
-            key == "CHRONO_MODEL_REQUEST_BUDGET_WRITES_ENABLED"
-        );
-        assert_eq!(config.features.platform_counter_shards, key == "CHRONO_PLATFORM_COUNTER_SHARDS_ENABLED");
-        assert_eq!(
-            config.features.platform_spend_writes_enabled,
-            key == "CHRONO_PLATFORM_SPEND_WRITES_ENABLED"
-        );
-        assert!(!configured(&[(key, "false")])
-            .unwrap()
-            .features
-            .platform_spend_writes_enabled);
-        assert!(!configured(&[(key, "false")])
-            .unwrap()
-            .features
-            .model_request_budget_writes_enabled);
-        assert!(!configured(&[(key, "false")])
-            .unwrap()
-            .features
-            .model_budget_writes_enabled);
-        assert!(config.features.v2_ui_transport);
-        assert_eq!(
-            configured(&[(key, "false")])
-                .unwrap()
-                .features
-                .v2_ui_transport,
-            key != "CHRONO_V2_UI_TRANSPORT_ENABLED"
-        );
-        assert_eq!(
-            config.features.trigger_command_admission,
-            key == "CHRONO_TRIGGER_COMMAND_ADMISSION_ENABLED"
-        );
-        assert_eq!(
-            config.features.nyxid_resource_request,
-            key == "CHRONO_NYXID_RESOURCE_REQUEST_ENABLED"
-        );
-        assert_eq!(
-            config.features.document_revocation_reserve,
-            key == "CHRONO_DOCUMENT_REVOCATION_RESERVE_ENABLED"
-        );
-        assert_eq!(
-            config.features.retained_context_lookup,
-            key == "CHRONO_CMAEG_RETAINED_CONTEXT_LOOKUP_ENABLED"
-        );
-        assert_eq!(
-            config.features.event_driven_reconciliation,
-            key == "CHRONO_AGENT_RECONCILIATION_EVENT_DRIVEN_ENABLED"
-        );
-        assert!(
-            !configured(&[(key, "false")])
-                .unwrap()
-                .features
-                .document_revocation_reserve
-        );
-        assert_eq!(
-            configured(&[(key, "enabled")]).unwrap_err(),
-            format!("{key} must be true or false")
-        );
     }
 }
 

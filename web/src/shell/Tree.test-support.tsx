@@ -1,6 +1,6 @@
 import { render } from '@testing-library/react';
 import { vi } from 'vitest';
-import { navigationFixture } from '../test/hierarchy';
+import { expandTreeFixtures, navigationFixture } from '../test/hierarchy';
 import type { NavigationSandbox } from './navigation';
 import type { AppRoute } from '../routing/routes';
 import { Tree, type TreeAction, type TreePermissions } from './Tree';
@@ -24,6 +24,8 @@ export function renderTree(
     readonly route?: AppRoute;
     readonly permissions?: TreePermissions;
     readonly paused?: boolean;
+    readonly defaultExpansion?: boolean;
+    readonly groupDirectories?: boolean;
     readonly items?: readonly NavigationSandbox[];
     readonly refreshError?: string;
     readonly lifecycleBusy?: boolean;
@@ -34,12 +36,39 @@ export function renderTree(
     readonly onViewDeletion?: (sandboxId: string) => void;
   } = {},
 ) {
+  const viewer = options.viewerId ?? 'viewer-one';
+  const inventory =
+    options.items ?? navigationFixture(options.paused === true ? 'paused' : 'active');
+  const items = options.groupDirectories
+    ? inventory.map(({ sandbox, workspaces }) => ({
+        sandbox,
+        workspaces: workspaces.concat(
+          workspaces.slice(0, 1).flatMap((workspace) =>
+            (workspace.path === '/home/cma/workspace' ? ['other', 'extra'] : ['other']).map(
+              (directory) => ({
+                ...workspace,
+                id: `${workspace.id}_${directory}`,
+                name: directory,
+                path: `/workspaces/${directory}`,
+                agents: [],
+              }),
+            ),
+          ),
+        ),
+      }))
+    : inventory;
+  if (!options.defaultExpansion && options.view !== 'agent')
+    expandTreeFixtures(viewer, [
+      'group:paused',
+      'group:idle',
+      ...items.map(({ sandbox }) => `sandbox:${sandbox.id}`),
+    ]);
   return render(
     <Tree
-      viewerId={options.viewerId ?? 'viewer-one'}
+      viewerId={viewer}
       view={options.view}
       statusFilter={options.statusFilter}
-      items={options.items ?? navigationFixture(options.paused === true ? 'paused' : 'active')}
+      items={items}
       refreshError={options.refreshError}
       lifecycleBusy={options.lifecycleBusy}
       busySandboxIds={options.busySandboxIds}

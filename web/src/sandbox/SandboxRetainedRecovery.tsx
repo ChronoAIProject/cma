@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import type { CmaWebClient } from '../api/client';
+import type { SandboxLifecycle } from '../api/types';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
+import { Section } from '../ui/Section';
 import { useRetainedRecovery } from './useRetainedRecovery';
 
 export function SandboxRetainedRecovery({
@@ -11,6 +13,8 @@ export function SandboxRetainedRecovery({
   revision,
   disabled,
   failed = true,
+  stale = false,
+  lifecycle,
   onAccepted,
 }: {
   readonly client: CmaWebClient;
@@ -19,9 +23,22 @@ export function SandboxRetainedRecovery({
   readonly revision: number;
   readonly disabled: boolean;
   readonly failed?: boolean;
+  readonly stale?: boolean;
+  readonly lifecycle?: SandboxLifecycle;
   readonly onAccepted: () => void;
 }) {
-  const command = useRetainedRecovery(client, sandboxId, ownerId, !disabled, onAccepted);
+  const failureRevision =
+    failed && !stale && !lifecycle?.operation && !lifecycle?.result?.continuing
+      ? revision
+      : undefined;
+  const command = useRetainedRecovery(
+    client,
+    sandboxId,
+    ownerId,
+    !disabled && !stale,
+    failureRevision,
+    onAccepted,
+  );
   const [confirmation, setConfirmation] = useState<{
     sandboxId: string;
     ownerId: string;
@@ -38,7 +55,7 @@ export function SandboxRetainedRecovery({
     [client, sandboxId, ownerId],
   );
   const inspect = async () => {
-    if (disabled || checking || !client.inspectSandboxRecovery) return;
+    if (disabled || stale || checking || !client.inspectSandboxRecovery) return;
     const request = new AbortController();
     inspection.current = request;
     setChecking(true);
@@ -76,6 +93,7 @@ export function SandboxRetainedRecovery({
     command.intent !== undefined && !command.intent.receipt && !command.intent.refused;
   const unavailable =
     disabled ||
+    stale ||
     !!command.storageError ||
     checking ||
     command.busy ||
@@ -83,11 +101,19 @@ export function SandboxRetainedRecovery({
   const consentIsCurrent =
     confirmation?.sandboxId === sandboxId &&
     confirmation.ownerId === ownerId &&
-    confirmation.revision === revision;
+    confirmation.revision === failureRevision;
+  const feedback = command.storageError
+    ? 'The recovery request could not be saved. Check that your browser allows local storage.'
+    : command.busy
+      ? undefined
+      : command.intent?.refused
+        ? 'We couldn’t start recovery. Refresh the Sandbox to check what you can do next.'
+        : pending
+          ? 'We couldn’t confirm recovery. Check its status again.'
+          : message;
   if (!failed && !command.intent) return null;
   return (
-    <section className="sandbox-page__band" aria-label="Retained recovery">
-      <h2>Recover your Sandbox</h2>
+    <Section title="Recover your Sandbox">
       <p>
         Reopen your original conversations on the same saved environment, keeping its image, files
         and history.
@@ -98,6 +124,7 @@ export function SandboxRetainedRecovery({
         </p>
       ) : (
         <Button
+          variant="primary"
           disabled={unavailable}
           onClick={
             pending
@@ -116,9 +143,7 @@ export function SandboxRetainedRecovery({
                 : 'Recover on the same image'}
         </Button>
       )}
-      {command.storageError || message || command.intent?.message ? (
-        <p role="status">{command.storageError ?? command.intent?.message ?? message}</p>
-      ) : null}
+      {feedback ? <p role="status">{feedback}</p> : null}
       <Modal
         open={confirmation !== undefined}
         onClose={() => setConfirmation(undefined)}
@@ -126,7 +151,9 @@ export function SandboxRetainedRecovery({
         description="Your home, files, image and original conversations will be preserved."
         footer={
           <>
-            <Button onClick={() => setConfirmation(undefined)}>Cancel</Button>
+            <Button variant="ghost" onClick={() => setConfirmation(undefined)}>
+              Cancel
+            </Button>
             <Button
               variant="primary"
               disabled={unavailable || !consentIsCurrent}
@@ -149,6 +176,6 @@ export function SandboxRetainedRecovery({
           <p>The Sandbox changed. Close this dialog and check recovery again.</p>
         ) : null}
       </Modal>
-    </section>
+    </Section>
   );
 }

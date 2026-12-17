@@ -1,9 +1,6 @@
 //! Product commands and callbacks use the same provider boundary as conversation.
 use super::support::Fixture;
-use cmaeg::{
-    ingress::launch::{LaunchOutcome, TurnLauncher},
-    turns::outcomes::TurnOutcome,
-};
+use cmaeg::ingress::launch::{LaunchOutcome, TurnLauncher};
 use cmaeg_core::activity::{ActivityKind, InteractionResult};
 use serde_json::{json, Value};
 
@@ -62,18 +59,20 @@ async fn every_message_command_and_interaction_reaches_the_provider_unchanged() 
     for (index, (kind, expected_text)) in cases.into_iter().enumerate() {
         let request = fixture.request_with_kind(&format!("neutral-{index}"), Some(kind));
         let expected_activity = serde_json::to_value(&request.activity).unwrap();
-        let expected_ref = request.event_ref.as_str().to_owned();
+        let now = time::OffsetDateTime::now_utc().unix_timestamp();
+        let expected_ref = request.event_ref.open(&fixture.keys, now).unwrap().payload;
         let expected_conversation = request.conversation_id.to_string();
         assert!(matches!(
             fixture.runner.launch(request).await,
-            LaunchOutcome::Accepted { response_id } if response_id == "resp_fake"
+            LaunchOutcome::Admitted { .. }
         ));
-        let outcomes = fixture.terminal().await;
-        assert!(matches!(
-            outcomes.last(),
-            Some(TurnOutcome::Completed { final_text: Some(text) }) if text == "hello"
-        ));
-        let requests = fixture.fake.requests();
+        fixture.terminal().await.assert_completed();
+        let requests: Vec<_> = fixture
+            .fake
+            .requests()
+            .into_iter()
+            .filter(|call| call.method == "POST")
+            .collect();
         assert_eq!(requests.len(), index + 1);
         let upstream = &requests[index];
         assert_eq!(upstream.method, "POST");
@@ -81,7 +80,15 @@ async fn every_message_command_and_interaction_reaches_the_provider_unchanged() 
         let body: Value = serde_json::from_str(&upstream.body).unwrap();
         assert_eq!(body["input"][0]["content"][0]["text"], expected_text);
         assert_eq!(body["event_context"]["activity"], expected_activity);
-        assert_eq!(body["event_context"]["event_ref"], expected_ref);
+        let reference: cmaeg_core::seal::EventRef = body["event_context"]["event_ref"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert_eq!(
+            reference.open(&fixture.keys, now).unwrap().payload,
+            expected_ref
+        );
         assert_eq!(
             body["event_context"]["conversation_id"],
             expected_conversation

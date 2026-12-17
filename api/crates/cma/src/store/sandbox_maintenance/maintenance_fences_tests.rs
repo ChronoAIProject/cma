@@ -141,7 +141,7 @@ async fn maintenance_sandbox_write_conflicts_with_a_newly_admitted_agent() {
         source: WorkspaceSource::Empty,
         resolved_commit: Some("a".repeat(40)),
         status: WorkspaceStatus::Ready,
-        work: WorkspaceWorkState::new(WorkspaceWorkStep::None, IDLE_AT.into()),
+        work: WorkspaceWorkState::new(IDLE_AT.into()),
         next_worktree_number: 2,
         created_at: IDLE_AT.into(),
         ready_at: Some(IDLE_AT.into()),

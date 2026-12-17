@@ -43,3 +43,17 @@ python3 web/scripts/readiness-proxy-tests.py
 
 The suite verifies anonymous 200 JSON, preserved store/worker 503 responses,
 exact-path boundaries, and rejection of SPA HTML 200 and incomplete JSON.
+
+## Opt-in staging smoke
+
+Run `npm run e2e:staging-smoke` from `web/` with the target origin in
+`CMA_STAGING_SMOKE_URL` and an existing signed-in Playwright storage state in
+`CMA_STAGING_SMOKE_STORAGE_STATE`. The command produces screenshots and a
+pass/fail summary in a private output directory.
+
+Operations and Usage allow two same-origin POST reads for their respective
+administrator and personal usage scopes. The initial view requires
+`selection.refresh: false`. The server can enqueue a report when that view
+loads. The second POST reads an existing report by its ID. The guard declines
+legacy view prefetch locally because it can also enqueue a report. Explicit
+refresh, report creation, and other write requests are blocked.

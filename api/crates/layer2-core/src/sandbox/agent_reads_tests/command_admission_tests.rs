@@ -79,6 +79,16 @@ impl Authority {
 }
 #[async_trait]
 impl AgentCommandAdmissionAuthority for Authority {
+    async fn control_receipt_authority(
+        &self,
+        context: &CallerContext,
+        credential: &str,
+        owner: &AgentOwner,
+    ) -> Result<AgentAuthorizationRevision, CommandAuthorizationError> {
+        self.command_admission_authority(context, credential, owner)
+            .await
+    }
+
     async fn command_admission_authority(
         &self,
         context: &CallerContext,

@@ -58,11 +58,21 @@
             },
             "marketplace": {
               "enabled": true
+            },
+            "concurrency": {
+              "ordinary_relay_requests": null,
+              "file_preview_concurrency": null,
+              "agent_open_concurrency": null
             }
           },
           "model_budget_writes_available": false,
           "model_request_budget_writes_available": false,
-          "platform_spend_writes_available": false
+          "platform_spend_writes_available": false,
+          "setting_changes": {},
+          "concurrency_defaults": {
+            "ordinary_relay_requests": 256,
+            "file_preview_concurrency": 8
+          }
         },
         "bodyKind": "json"
       },
@@ -133,15 +143,34 @@
             },
             "marketplace": {
               "enabled": false
+            },
+            "concurrency": {
+              "ordinary_relay_requests": null,
+              "file_preview_concurrency": null,
+              "agent_open_concurrency": null
             }
           },
           "model_budget_writes_available": false,
           "model_request_budget_writes_available": false,
-          "platform_spend_writes_available": false
+          "platform_spend_writes_available": false,
+          "setting_changes": {
+            "marketplace": {
+              "actor_reference": "actor-ab4a922790380f90",
+              "actor_name": "Morgan Park",
+              "at": "2026-09-05T00:00:00Z",
+              "revision": 1
+            }
+          },
+          "concurrency_defaults": {
+            "ordinary_relay_requests": 256,
+            "file_preview_concurrency": 8
+          }
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "admin_setting_marketplace_at": "/setting_changes/marketplace/at"
+      }
     },
     {
       "id": "admin-settings-conflict",
@@ -273,15 +302,41 @@
             },
             "marketplace": {
               "enabled": false
+            },
+            "concurrency": {
+              "ordinary_relay_requests": null,
+              "file_preview_concurrency": null,
+              "agent_open_concurrency": null
             }
           },
           "model_budget_writes_available": false,
           "model_request_budget_writes_available": false,
-          "platform_spend_writes_available": false
+          "platform_spend_writes_available": false,
+          "setting_changes": {
+            "marketplace": {
+              "actor_reference": "actor-ab4a922790380f90",
+              "actor_name": "Morgan Park",
+              "at": "2026-09-05T00:00:00Z",
+              "revision": 1
+            },
+            "sandboxes_per_user": {
+              "actor_reference": "actor-ab4a922790380f90",
+              "actor_name": "Morgan Park",
+              "at": "2026-09-05T00:00:00Z",
+              "revision": 2
+            }
+          },
+          "concurrency_defaults": {
+            "ordinary_relay_requests": 256,
+            "file_preview_concurrency": 8
+          }
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "admin_setting_marketplace_at": "/setting_changes/marketplace/at",
+        "admin_setting_sandboxes_per_user_at": "/setting_changes/sandboxes_per_user/at"
+      }
     },
     {
       "id": "admin-settings-reset",
@@ -345,15 +400,41 @@
             },
             "marketplace": {
               "enabled": true
+            },
+            "concurrency": {
+              "ordinary_relay_requests": null,
+              "file_preview_concurrency": null,
+              "agent_open_concurrency": null
             }
           },
           "model_budget_writes_available": false,
           "model_request_budget_writes_available": false,
-          "platform_spend_writes_available": false
+          "platform_spend_writes_available": false,
+          "setting_changes": {
+            "marketplace": {
+              "actor_reference": "actor-ab4a922790380f90",
+              "actor_name": "Morgan Park",
+              "at": "2026-09-05T00:00:00Z",
+              "revision": 3
+            },
+            "sandboxes_per_user": {
+              "actor_reference": "actor-ab4a922790380f90",
+              "actor_name": "Morgan Park",
+              "at": "2026-09-05T00:00:00Z",
+              "revision": 3
+            }
+          },
+          "concurrency_defaults": {
+            "ordinary_relay_requests": 256,
+            "file_preview_concurrency": 8
+          }
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "admin_setting_marketplace_at": "/setting_changes/marketplace/at",
+        "admin_setting_sandboxes_per_user_at": "/setting_changes/sandboxes_per_user/at"
+      }
     },
     {
       "id": "admin-settings-unknown-field",
@@ -482,15 +563,48 @@
             },
             "marketplace": {
               "enabled": true
+            },
+            "concurrency": {
+              "ordinary_relay_requests": null,
+              "file_preview_concurrency": null,
+              "agent_open_concurrency": null
             }
           },
           "model_budget_writes_available": false,
           "model_request_budget_writes_available": false,
-          "platform_spend_writes_available": false
+          "platform_spend_writes_available": false,
+          "setting_changes": {
+            "marketplace": {
+              "actor_reference": "actor-ab4a922790380f90",
+              "actor_name": "Morgan Park",
+              "at": "2026-09-05T00:00:00Z",
+              "revision": 3
+            },
+            "sandboxes_per_user": {
+              "actor_reference": "actor-ab4a922790380f90",
+              "actor_name": "Morgan Park",
+              "at": "2026-09-05T00:00:00Z",
+              "revision": 3
+            },
+            "trigger_orchestration": {
+              "actor_reference": "actor-ab4a922790380f90",
+              "actor_name": "Morgan Park",
+              "at": "2026-09-05T00:00:00Z",
+              "revision": 4
+            }
+          },
+          "concurrency_defaults": {
+            "ordinary_relay_requests": 256,
+            "file_preview_concurrency": 8
+          }
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "admin_setting_marketplace_at": "/setting_changes/marketplace/at",
+        "admin_setting_sandboxes_per_user_at": "/setting_changes/sandboxes_per_user/at",
+        "admin_setting_trigger_orchestration_at": "/setting_changes/trigger_orchestration/at"
+      }
     },
     {
       "id": "admin-trigger-resume",
@@ -549,15 +663,48 @@
             },
             "marketplace": {
               "enabled": true
+            },
+            "concurrency": {
+              "ordinary_relay_requests": null,
+              "file_preview_concurrency": null,
+              "agent_open_concurrency": null
             }
           },
           "model_budget_writes_available": false,
           "model_request_budget_writes_available": false,
-          "platform_spend_writes_available": false
+          "platform_spend_writes_available": false,
+          "setting_changes": {
+            "marketplace": {
+              "actor_reference": "actor-ab4a922790380f90",
+              "actor_name": "Morgan Park",
+              "at": "2026-09-05T00:00:00Z",
+              "revision": 3
+            },
+            "sandboxes_per_user": {
+              "actor_reference": "actor-ab4a922790380f90",
+              "actor_name": "Morgan Park",
+              "at": "2026-09-05T00:00:00Z",
+              "revision": 3
+            },
+            "trigger_orchestration": {
+              "actor_reference": "actor-ab4a922790380f90",
+              "actor_name": "Morgan Park",
+              "at": "2026-09-05T00:00:00Z",
+              "revision": 5
+            }
+          },
+          "concurrency_defaults": {
+            "ordinary_relay_requests": 256,
+            "file_preview_concurrency": 8
+          }
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "admin_setting_marketplace_at": "/setting_changes/marketplace/at",
+        "admin_setting_sandboxes_per_user_at": "/setting_changes/sandboxes_per_user/at",
+        "admin_setting_trigger_orchestration_at": "/setting_changes/trigger_orchestration/at"
+      }
     },
     {
       "id": "admin-sandbox-list",
@@ -611,15 +758,12 @@
           "owner_name": "Alex Chen",
           "runtime_update": {
             "current_version": "runtime-v1",
+            "image_origin": "managed_agent",
             "latest_version": "runtime-v2",
             "update_available": false,
             "state": "up_to_date",
             "can_update": false,
             "preserves_home": false,
-            "schedule": {
-              "timezone": "Asia/Singapore",
-              "local_time": "02:00"
-            },
             "blocked_reason": "Runtime updates require a retained managed home and its original runtime identity."
           },
           "sandbox": {
@@ -661,9 +805,6 @@
               "sign_in": "not_required"
             },
             "work": {
-              "step": {
-                "kind": "wait_for_credential_rotation"
-              },
               "ready_at": "2026-09-05T00:00:00Z",
               "next_fence": 1,
               "attempts": 0
@@ -927,6 +1068,54 @@
       "captures": {}
     },
     {
+      "id": "admin-activity-actors-by-name",
+      "operation": "GET /api/v1/admin/activity/actors",
+      "scenario": "admin_actor_search",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/admin/activity/actors?q=sam",
+        "headers": {}
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": [
+          {
+            "subject": "owner-b",
+            "display_name": "Sam Lee"
+          }
+        ],
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "admin-activity-actors-by-id",
+      "operation": "GET /api/v1/admin/activity/actors",
+      "scenario": "admin_actor_search",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/admin/activity/actors?q=owner-b",
+        "headers": {}
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": [
+          {
+            "subject": "owner-b",
+            "display_name": "Sam Lee"
+          }
+        ],
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
       "id": "admin-activity-empty-filter",
       "operation": "GET /api/v1/admin/activity",
       "scenario": "admin_operator",
@@ -938,6 +1127,7 @@
       "response": {
         "status": 200,
         "headers": {
+          "cache-control": "private, no-store",
           "content-type": "application/json"
         },
         "body": {
@@ -1101,9 +1291,6 @@
             "sign_in": "not_required"
           },
           "work": {
-            "step": {
-              "kind": "stop_agents"
-            },
             "ready_at": "2026-09-05T00:00:00Z",
             "next_fence": 1,
             "attempts": 0
@@ -1147,6 +1334,7 @@
       "response": {
         "status": 200,
         "headers": {
+          "cache-control": "private, no-store",
           "content-type": "application/json"
         },
         "body": {
@@ -1156,6 +1344,7 @@
               "at": "2026-09-05T00:00:00Z",
               "actor": "operator-a",
               "actor_name": "Morgan Park",
+              "actor_reference": "actor-ab4a922790380f90",
               "target_name": null,
               "action": "configure",
               "target": {

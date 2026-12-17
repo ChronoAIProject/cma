@@ -143,6 +143,8 @@ fn hash_value(document: &Document, field: &str) -> Result<[u8; HASH_BYTES], Sand
 }
 
 pub(super) fn hash_raw(raw: &[u8]) -> [u8; HASH_BYTES] {
+    #[cfg(test)]
+    let _ = super::tests::HASH_CALLS.try_with(|count| count.set(count.get() + 1));
     let mut digest = Sha256::new();
     digest.update(b"cma.agent-log.head.v1\0");
     digest.update(raw);

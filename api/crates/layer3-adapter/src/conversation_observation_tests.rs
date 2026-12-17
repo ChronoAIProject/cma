@@ -97,6 +97,30 @@ async fn stalled_settings_observation_expires_before_enqueue_and_preserves_write
 }
 
 #[tokio::test(start_paused = true)]
+async fn observation_deadline_holds_when_the_observer_is_ready_on_a_late_poll() {
+    let observation = Arc::new(Observation {
+        entered: Notify::new(),
+        release: Semaphore::new(0),
+        block_progress: true,
+    });
+    let sender = ConversationInputSender::spawn(1, |input| async move {
+        assert!(matches!(input, ConversationInput::Cancel));
+        Ok(())
+    })
+    .with_settings_support(observation.clone());
+    let mut send = Box::pin(sender.send_classified(configure()));
+    assert!(futures_util::poll!(&mut send).is_pending());
+    tokio::time::advance(Duration::from_secs(15)).await;
+    observation.release.add_permits(1);
+    assert!(matches!(
+        send.await,
+        ConversationSendOutcome::PreWriteFailure(AdapterError::Unavailable(message))
+            if message == "conversation delivery observation timed out"
+    ));
+    sender.send(ConversationInput::Cancel).await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
 async fn settings_observation_time_is_not_added_to_the_delivery_budget() {
     let observation = Arc::new(Observation {
         entered: Notify::new(),

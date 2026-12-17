@@ -136,8 +136,7 @@ async function setup(legacy = false) {
           accessUncertain={accessUncertain}
           lifecycleClient={fixture.client}
           controller={controller}
-          detailsOpen={false}
-          onDetailsOpenChange={() => {}}
+
           onNavigate={() => {}}
         />
       </CmaClientProvider>
@@ -398,7 +397,7 @@ it('preserves an edited draft after a stale-answer refusal and allows a delibera
     ),
   );
   await user.click(screen.getByRole('button', { name: 'Send message' }));
-  await screen.findByText('Not sent');
+  await screen.findByText('Not sent', { selector: '.message__delivery', exact: true });
   expect(field).toHaveValue('保留预算上限\nCompare latency and cost.');
   expect(screen.queryByRole('region', { name: 'Next you can ask' })).not.toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'Send message' }));

@@ -1,6 +1,8 @@
 //! Snapshot transactions for agent-title claims and durable completion.
 
 use crate::store::agent_log_telemetry::ScanCaller;
+use crate::store::transaction_terminal::GuardedTerminal as _;
+use cma_am_mongo_primitives::guarded::{side_write_generation_filter, RuntimeGenerationField};
 use layer2_core::ids::AgentId;
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{
@@ -13,7 +15,9 @@ use mongodb::options::ReadConcern;
 
 use super::agent_log::{scan_complete_log_with_session, scan_complete_log_with_snapshot_session};
 use super::agent_log_integrity::{prepare_append, AppendCapacity, LogSummary, TransactionLogError};
-use super::agent_title_claims::current_agent_filter;
+use super::agent_title_claims::{
+    current_agent_filter, title_lineage, title_parent_filter, CLAIM_LINEAGE,
+};
 use super::agent_title_state::{
     automatic_completion_fields, lease_filter, read_title_state, user_completion_fields,
     TitleState, TITLE,
@@ -110,11 +114,16 @@ pub(super) async fn set_user_title(
     if seconds_from_rfc3339(&set_at).is_none() {
         return Err(AgentTitleStoreError::InvalidTimestamp);
     }
+    let operation_token = format!(
+        "agent_title_user_{}",
+        layer2_core::profiles::content_digest(&(id, title.as_str(), &set_at))
+            .map_err(|_| AgentTitleStoreError::Corrupt)?
+    );
     let mutation = TitleMutation::User {
         id: id.clone(),
         title: title.clone(),
         set_at,
-        operation_token: format!("agent_title_user_{}", uuid::Uuid::new_v4().simple()),
+        operation_token,
     };
     match run_title_mutation(store, mutation).await? {
         TitleOutcome::User(outcome) => Ok(outcome),
@@ -153,20 +162,20 @@ async fn run_title_mutation(
         };
         let receipt = match applied {
             Ok(TitleApply::Settled(outcome)) => {
-                let _ = session.abort_transaction().await;
+                let _ = session.abort_guarded().await;
                 return Ok(outcome);
             }
             Ok(TitleApply::Written(receipt)) => receipt,
             Err(ApplyError::Domain(error)) => {
-                let _ = session.abort_transaction().await;
+                let _ = session.abort_guarded().await;
                 return Err(error);
             }
             Err(ApplyError::Driver(error)) if is_transient(&error) => {
-                let _ = session.abort_transaction().await;
+                let _ = session.abort_guarded().await;
                 continue;
             }
             Err(ApplyError::Driver(_)) => {
-                let _ = session.abort_transaction().await;
+                let _ = session.abort_guarded().await;
                 return Err(AgentTitleStoreError::Unavailable);
             }
         };
@@ -199,7 +208,7 @@ async fn apply_title(
     mutation: &TitleMutation,
     session: &mut mongodb::ClientSession,
 ) -> Result<TitleApply, ApplyError> {
-    let Some((current, state)) = load_agent(store, mutation.id(), session).await? else {
+    let Some((row, current, state)) = load_agent(store, mutation.id(), session).await? else {
         return match mutation {
             TitleMutation::Automatic { .. } => {
                 Ok(TitleApply::Settled(TitleOutcome::Automatic(false)))
@@ -216,11 +225,33 @@ async fn apply_title(
     if let Some(outcome) = mutation.settled(&state) {
         return Ok(TitleApply::Settled(outcome));
     }
+    if matches!(mutation, TitleMutation::Automatic { .. }) {
+        let parent = store
+            .sandboxes
+            .find_one(doc! {"_id": current.sandbox_id.as_str()})
+            .session(&mut *session)
+            .await
+            .map_err(ApplyError::Driver)?;
+        let Some(filter) = automatic_parent_filter(&row, &current, parent.as_ref())? else {
+            return Ok(TitleApply::Settled(TitleOutcome::Automatic(false)));
+        };
+        let guarded = store
+            .sandboxes
+            .update_one(filter, publication_fence_write())
+            .session(&mut *session)
+            .await
+            .map_err(ApplyError::Driver)?;
+        if guarded.matched_count != 1 {
+            return Ok(TitleApply::Settled(TitleOutcome::Automatic(false)));
+        }
+    }
 
     let summary = transaction_log(store, &current, session).await?;
     let (next, entry, stored) = next_title_state(&current, mutation)?;
 
     let mut fields = agent_replacement_fields(&next).map_err(map_domain)?;
+    super::agent_conversation_store::carry_checkpoint_fields(&row, &current, &next, &mut fields)
+        .map_err(map_domain)?;
     let semantic = summary
         .semantic()
         .cloned()
@@ -263,6 +294,18 @@ async fn apply_title(
     if let TitleMutation::Automatic { claim, .. } = mutation {
         filter.extend(lease_filter(claim, state.stored.is_some()));
         crate::store::agent_title_effect::publication_filter(&mut filter, claim, &state);
+        let Some(guard) = automatic_agent_filter(filter.clone(), &row, &current)? else {
+            return Ok(TitleApply::Settled(TitleOutcome::Automatic(false)));
+        };
+        let guarded = store
+            .agents
+            .update_one(guard, publication_fence_write())
+            .session(&mut *session)
+            .await
+            .map_err(ApplyError::Driver)?;
+        if guarded.matched_count != 1 {
+            return Ok(TitleApply::Settled(TitleOutcome::Automatic(false)));
+        }
     }
     let updated = store
         .agents
@@ -332,11 +375,78 @@ fn next_title_state(
     Ok((next, entry, stored))
 }
 
+fn automatic_parent_filter(
+    agent_row: &Document,
+    agent: &Agent,
+    parent_row: Option<&Document>,
+) -> Result<Option<Document>, ApplyError> {
+    let (Ok(admitted), Some(parent_row)) = (agent_row.get_document(CLAIM_LINEAGE), parent_row)
+    else {
+        return Ok(None);
+    };
+    let current = title_lineage(agent, parent_row).map_err(ApplyError::Domain)?;
+    if current.as_ref() != Some(admitted) {
+        return Ok(None);
+    }
+    title_generation_filter(
+        agent.sandbox_id.as_str(),
+        RuntimeGenerationField::SandboxProvision,
+        admitted,
+        "parent_generation",
+        title_parent_filter(parent_row, admitted).map_err(ApplyError::Domain)?,
+    )
+}
+
+fn automatic_agent_filter(
+    mut filter: Document,
+    row: &Document,
+    agent: &Agent,
+) -> Result<Option<Document>, ApplyError> {
+    let admitted = row
+        .get_document(CLAIM_LINEAGE)
+        .map_err(|_| ApplyError::Domain(AgentTitleStoreError::Corrupt))?;
+    filter.extend(doc! {
+        CLAIM_LINEAGE:admitted,
+        "owner":agent.owner.as_str(),
+        "sandbox_id":agent.sandbox_id.as_str(),
+    });
+    title_generation_filter(
+        agent.id.as_str(),
+        RuntimeGenerationField::AgentConversation,
+        admitted,
+        "agent_generation",
+        filter,
+    )
+}
+
+fn title_generation_filter(
+    id: &str,
+    field: RuntimeGenerationField,
+    lineage: &Document,
+    key: &str,
+    predicate: Document,
+) -> Result<Option<Document>, ApplyError> {
+    let generation = match lineage.get(key) {
+        Some(Bson::Int64(value)) if *value > 0 => *value as u64,
+        Some(Bson::Null) => return Ok(None),
+        _ => return Err(ApplyError::Domain(AgentTitleStoreError::Corrupt)),
+    };
+    side_write_generation_filter(id, field, generation, predicate, &publication_fence_write())
+        .map(Some)
+        .map_err(|_| ApplyError::Domain(AgentTitleStoreError::Corrupt))
+}
+
+fn publication_fence_write() -> Document {
+    // The log writer owns the aggregate replacement. Touch each guard row
+    // first so a concurrent generation change conflicts with this transaction.
+    doc! {"$inc": {"title_publication_fence": 1_i64}}
+}
+
 async fn load_agent(
     store: &MongoSandboxStore,
     id: &AgentId,
     session: &mut mongodb::ClientSession,
-) -> Result<Option<(Agent, TitleState)>, ApplyError> {
+) -> Result<Option<(Document, Agent, TitleState)>, ApplyError> {
     let document = store
         .agents
         .find_one(doc! { "_id": id.as_str() })
@@ -348,7 +458,7 @@ async fn load_agent(
     };
     let agent = read_agent(&document).map_err(map_domain)?;
     let state = read_title_state(&document, &agent).map_err(ApplyError::Domain)?;
-    Ok(Some((agent, state)))
+    Ok(Some((document, agent, state)))
 }
 
 mod reconcile;

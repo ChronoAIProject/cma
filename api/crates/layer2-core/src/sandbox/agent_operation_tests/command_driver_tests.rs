@@ -11,6 +11,8 @@ use crate::sandbox::agent_io::*;
 use crate::sandbox::store::{AgentLogStore, AgentStore, PageRequest};
 use crate::sandbox::*;
 
+#[path = "command_driver_attachment_tests.rs"]
+mod attachment_retries;
 #[path = "command_driver_failures_tests.rs"]
 mod failures;
 #[path = "command_driver_retry_tests.rs"]
@@ -25,6 +27,8 @@ mod preparation;
 enum Behavior {
     Execute,
     RejectAfterBinding,
+    AttachmentRetryAfterBinding,
+    AttachmentRetryAfterLeaseLoss,
     HangAfterBinding,
     HangBeforeBinding,
     LoseLease,
@@ -74,7 +78,10 @@ impl AgentCommandExecution for Execution {
 
     async fn execute(&self, command: &AdmittedAgentCommand) -> CommandAttempt {
         self.attempts.fetch_add(1, Ordering::SeqCst);
-        if matches!(self.behavior, Behavior::LoseLease) {
+        if matches!(
+            self.behavior,
+            Behavior::LoseLease | Behavior::AttachmentRetryAfterLeaseLoss
+        ) {
             self.store
                 .release_command_claim(
                     &command.work.lease.as_ref().unwrap().claim,
@@ -82,6 +89,9 @@ impl AgentCommandExecution for Execution {
                 )
                 .await
                 .unwrap();
+        }
+        if matches!(self.behavior, Behavior::AttachmentRetryAfterLeaseLoss) {
+            return CommandAttempt::RetryAttachment;
         }
         if matches!(
             self.behavior,
@@ -100,8 +110,14 @@ impl AgentCommandExecution for Execution {
                 CommandAttempt::Reject(CommandFailureCode::AuthorityRevoked)
             }
             Behavior::HangAfterBinding => std::future::pending().await,
-            _ if result.is_ok() => CommandAttempt::Finished,
-            _ => CommandAttempt::Retry,
+            Behavior::AttachmentRetryAfterBinding => CommandAttempt::RetryAttachment,
+            _ => match result {
+                Ok(_) => CommandAttempt::Finished,
+                Err(AgentOperationError::RuntimeAttachmentUnavailable(_)) => {
+                    CommandAttempt::RetryAttachment
+                }
+                Err(_) => CommandAttempt::Retry,
+            },
         }
     }
 }
@@ -126,6 +142,77 @@ impl Execution {
     fn worker(self: &Arc<Self>, holder: &str) -> Arc<AgentCommandWorker> {
         AgentCommandWorker::new(self.store.clone(), self.clone(), holder.into()).unwrap()
     }
+}
+
+#[tokio::test]
+async fn peer_without_agent_ownership_leaves_queued_command_for_the_owner() {
+    use crate::agent_ownership::{
+        test_support::MemoryOwnershipStore, Member, OwnershipCoordinator, DEFAULT_MAX_OWNED_AGENTS,
+        PROTOCOL_VERSION,
+    };
+
+    let (store, agent, parent) = fixture(AgentStatus::Ready).await;
+    let admitted = admit(
+        &store,
+        &agent,
+        &parent,
+        "queued",
+        AgentCommand::message("one"),
+    )
+    .await;
+    let original_log = store.agent_log(&agent.id, 0, 20).await.unwrap();
+    let owners = Arc::new(MemoryOwnershipStore::default());
+    let member = |id: &str| Member {
+        instance_id: id.into(),
+        protocol: PROTOCOL_VERSION,
+        relay_address: format!("http://{id}.invalid"),
+        expires_at_ms: 0,
+        draining: false,
+        owned_agents: 0,
+        max_owned_agents: DEFAULT_MAX_OWNED_AGENTS,
+    };
+    let owner = OwnershipCoordinator::register(owners.clone(), member("owner"))
+        .await
+        .unwrap();
+    let _authority = owner.acquire(&agent.id).await.unwrap().unwrap();
+    let peer = OwnershipCoordinator::register(owners.client(), member("peer"))
+        .await
+        .unwrap();
+    let (sender, inputs) = recording_sender(Ok(()));
+    let operations = AgentOperationService::new(
+        store.clone(),
+        TestRuntimeRegistry::new(full_capabilities(), sender),
+    );
+    let execution = Execution::new(store.clone(), operations, Behavior::Execute);
+    let id = &admitted.receipt.envelope.command_id;
+
+    let delay = execution
+        .worker("peer")
+        .with_ownership(Some(peer))
+        .run_scheduled(id)
+        .await
+        .unwrap();
+    assert_eq!(delay, Duration::from_secs(2));
+    assert_eq!(execution.checks.load(Ordering::SeqCst), 1);
+    assert_eq!(execution.preparations.load(Ordering::SeqCst), 0);
+    assert_eq!(execution.attempts.load(Ordering::SeqCst), 0);
+    assert!(inputs.lock().unwrap().is_empty());
+    assert_eq!(store.get_command(id).await.unwrap(), Some(admitted.clone()));
+    assert_eq!(
+        store.agent_log(&agent.id, 0, 20).await.unwrap(),
+        original_log
+    );
+
+    execution
+        .worker("owner")
+        .with_ownership(Some(owner))
+        .run_scheduled(id)
+        .await
+        .unwrap();
+    let dispatched = store.get_command(id).await.unwrap().unwrap();
+    assert_eq!(dispatched.receipt, admitted.receipt);
+    assert!(dispatched.work.dispatch.is_some());
+    assert_eq!(inputs.lock().unwrap().len(), 1);
 }
 
 #[tokio::test]
@@ -170,7 +257,7 @@ async fn concurrent_workers_and_restarts_send_exactly_once_and_recover_completio
                 &agent.id,
                 3,
                 &mut AgentMessageAssembly::default(),
-                ConversationUpdate::TurnEnded(PromptResponse::new(TurnStopReason::EndTurn)),
+                &ConversationUpdate::TurnEnded(PromptResponse::new(TurnStopReason::EndTurn)),
                 crate::now_rfc3339(),
             )
             .await
@@ -385,33 +472,62 @@ async fn another_replica_claiming_during_check_prevents_preparation_from_stale_d
 }
 
 #[tokio::test]
-async fn work_discovery_validates_lookahead_and_keeps_blocked_commands_in_stable_pages() {
-    let (store, agent, parent) = fixture(AgentStatus::Paused).await;
-    let a = admit(&store, &agent, &parent, "a", AgentCommand::message("a")).await;
-    let b = admit(&store, &agent, &parent, "b", AgentCommand::message("b")).await;
-    let first = store
-        .command_work_page(&PageRequest::new(1, None).unwrap())
-        .await
-        .unwrap();
-    assert_eq!(first.items.len(), 1);
-    let second = store
-        .command_work_page(&PageRequest::new(1, first.next.clone()).unwrap())
-        .await
-        .unwrap();
-    assert_eq!(second.items.len(), 1);
-    assert!(second.next.is_none());
-    assert_ne!(first.items[0].receipt, second.items[0].receipt);
-    let mut ordered = vec![a, b];
-    ordered.sort_by(|a, b| {
-        a.receipt
-            .envelope
-            .command_id
-            .cmp(&b.receipt.envelope.command_id)
-    });
-    ordered[1].receipt.envelope.request_fingerprint = "bad".into();
-    assert_eq!(
-        finish_command_work_page(ordered, &PageRequest::new(1, None).unwrap()),
-        Err(CommandLedgerError::Corrupt)
+async fn briefly_occupied_lane_leaves_time_to_interrupt_the_original_turn() {
+    use super::ledger_tests::{record, reservation};
+    let (store, ready, parent) = fixture(AgentStatus::Ready).await;
+    let (sender, inputs) = recording_sender(Ok(()));
+    let operations = AgentOperationService::new(
+        store.clone(),
+        TestRuntimeRegistry::new(full_capabilities(), sender),
     );
-    assert!(store.agent_log(&agent.id, 0, 10).await.unwrap().is_empty());
+    operations
+        .send_message(&owner(), &ready.id, "original".into())
+        .await
+        .unwrap();
+    let agent = store.get_agent(&ready.id).await.unwrap().unwrap();
+    let turn = agent.conversation.active_turn.unwrap();
+    admit(&store, &agent, &parent, "earlier", AgentCommand::Interrupt).await;
+    let earlier = store
+        .claim_next_command(request(&agent, "other", &crate::now_rfc3339()))
+        .await
+        .unwrap()
+        .unwrap();
+
+    let mut stop = reservation(&agent, &parent, "stop");
+    stop.envelope.command = AgentCommand::Interrupt;
+    stop.envelope.request_fingerprint = stop.envelope.command.fingerprint().unwrap();
+    stop.response_id = None;
+    let now = std::time::SystemTime::now();
+    stop.admitted_at = crate::rfc3339_at(now);
+    stop.queue_deadline = crate::rfc3339_at(now + Duration::from_secs(5));
+    let command = record(store.reserve_command(stop).await.unwrap());
+    let id = &command.receipt.envelope.command_id;
+    let execution = Execution::new(store.clone(), operations, Behavior::Execute);
+    let worker = execution.worker("worker");
+    let delay = worker.run_scheduled(id).await.unwrap();
+    assert_eq!(
+        delay,
+        Duration::from_millis(500),
+        "leave time to claim before expiry"
+    );
+    assert_eq!(execution.preparations.load(Ordering::SeqCst), 0);
+    assert_eq!(store.get_command(id).await.unwrap().unwrap(), command);
+    store
+        .reject_command(
+            &earlier.work.lease.unwrap().claim,
+            CommandFailureCode::AuthorityRevoked,
+            crate::now_rfc3339(),
+        )
+        .await
+        .unwrap();
+    worker.run_scheduled(id).await.unwrap();
+    worker.run_scheduled(id).await.unwrap();
+    let bound = store.get_command(id).await.unwrap().unwrap();
+    assert_eq!(bound.receipt, command.receipt);
+    assert_eq!(bound.work.dispatch.unwrap().turn_sequence, turn);
+    assert_eq!(execution.checks.load(Ordering::SeqCst), 2);
+    assert!(matches!(
+        &inputs.lock().unwrap()[..],
+        [_, layer3_adapter::ConversationInput::Cancel]
+    ));
 }

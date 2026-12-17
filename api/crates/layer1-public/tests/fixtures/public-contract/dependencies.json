@@ -83,6 +83,31 @@
       "captures": {}
     },
     {
+      "id": "admin-activity-actors-unavailable",
+      "operation": "GET /api/v1/admin/activity/actors",
+      "scenario": "settings_dependency_unavailable",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/admin/activity/actors?q=sam",
+        "headers": {}
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/operator-service-unavailable",
+          "title": "operator service unavailable",
+          "status": 503,
+          "detail": "An operator dependency could not complete this request.",
+          "code": "operator_service_unavailable"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
       "id": "dependency-get-api-v1-admin-activity",
       "operation": "GET /api/v1/admin/activity",
       "scenario": "settings_dependency_unavailable",
@@ -1184,13 +1209,13 @@
               "reason": "not_paused"
             },
             "operation": {
-              "purpose": "revive",
-              "phase": "checkpoint_verification",
-              "started_at": "2026-09-05T00:00:00Z"
+              "op_id": "sbx_route:revision:1",
+              "op_kind": "revive_sandbox",
+              "phase": "executing"
             },
             "result": {
               "state": "in_progress",
-              "operation_id": "sandbox-lifecycle-v1:sbx_route:1",
+              "operation_id": "sbx_route:revision:1",
               "started_at": "2026-09-05T00:00:00Z",
               "result_due_at": "2026-09-05T00:01:30Z",
               "continuing": true,

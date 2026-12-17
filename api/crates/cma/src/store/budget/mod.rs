@@ -1,7 +1,12 @@
 //! Transactional reservations backed by CMA's recorded model usage.
 
 use layer2_core::budget::{BudgetError, BudgetPolicy, OwnerBudget, TurnReservation};
-use layer2_core::sandbox::{store::AgentConversationMutation, Agent, AgentLogKind};
+use layer2_core::sandbox::{
+    agent_io::CommandLedgerError,
+    store::{AgentConversationMutation, SandboxStoreError},
+    Agent, AgentLogKind,
+};
+use layer2_core::SubjectId;
 use mongodb::bson::{doc, Document};
 use mongodb::ClientSession;
 use serde::{Deserialize, Serialize};
@@ -11,10 +16,14 @@ use super::sandbox_mongo::{MongoSandboxStore, DOCUMENT_SCHEMA_VERSION};
 
 mod baseline;
 mod cancellation;
+mod certification;
 mod counter_accounting;
 #[cfg(test)]
 mod counter_tests;
 mod counters;
+mod daily_read;
+pub(crate) mod inventory;
+mod parent_view;
 mod period;
 mod period_storage;
 mod requests;
@@ -31,7 +40,7 @@ pub(super) use period::{now_seconds, require_open};
 pub(super) use period::{period_key, require_open_with};
 pub(super) use source::PlatformStopCache;
 pub(super) use stop_authority::fence_stop;
-pub(super) use turns::settle_runtime_loss;
+pub(super) use turns::{settle_owner_stop, settle_runtime_loss};
 
 pub(super) const COLLECTION: &str = "model_budget_reservations";
 
@@ -49,6 +58,8 @@ struct TurnRecord {
     period_start: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     period_shard: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    certification: Option<certification::Certification>,
 }
 
 fn domain(reason: BudgetError) -> ApplyError {
@@ -58,6 +69,12 @@ fn domain(reason: BudgetError) -> ApplyError {
 }
 
 fn decode<T: serde::de::DeserializeOwned>(document: &Document) -> Result<T, ApplyError> {
+    if document
+        .get_document("record")
+        .is_ok_and(certification::present)
+    {
+        return Err(domain(BudgetError::Unavailable));
+    }
     super::sandbox_mongo::read_record(document).map_err(|_| domain(BudgetError::Unavailable))
 }
 
@@ -69,10 +86,14 @@ async fn save<T: Serialize>(
 ) -> Result<(), ApplyError> {
     let record =
         mongodb::bson::serialize_to_bson(record).map_err(|_| domain(BudgetError::Unavailable))?;
+    if record.as_document().is_some_and(certification::present) {
+        return Err(domain(BudgetError::Unavailable));
+    }
+    // The target may be a canonical turn copied from a command reservation.
     store
         .model_budget
         .replace_one(
-            doc! {"_id": key},
+            doc! {"_id": key, "record.certification": {"$exists": false}},
             doc! {
                 "_id": key, "document_schema_version": DOCUMENT_SCHEMA_VERSION, "record": record,
             },
@@ -86,14 +107,14 @@ async fn save<T: Serialize>(
 
 /// Initialize outside admission transactions: concurrent first admissions must
 /// not contend on implicit collection creation or the singleton's first insert.
+#[cfg(test)]
 pub(super) async fn initialize_settings(
-    store: &MongoSandboxStore,
+    database: &mongodb::Database,
     initial_settings: super::settings_defaults::InitialSettings,
 ) -> Result<(), layer2_core::StoreError> {
     let settings = mongodb::bson::serialize_to_bson(&initial_settings.platform())
         .map_err(|_| layer2_core::StoreError::Malformed("default budget settings".into()))?;
-    store
-        .budget_settings
+    super::durability::majority_collection::<Document>(database, super::settings::SETTINGS)
         .update_one(
             doc! {"_id": "platform"},
             doc! {"$setOnInsert": {
@@ -129,7 +150,11 @@ async fn owner_budget(
 }
 
 fn owner_key(agent: &Agent) -> String {
-    format!("owner:{}", agent.owner.as_str())
+    owner_budget_key(&agent.owner)
+}
+
+fn owner_budget_key(owner: &SubjectId) -> String {
+    format!("owner:{}", owner.as_str())
 }
 pub(super) fn turn_key(agent: &Agent, turn: u64) -> String {
     format!("turn:{}:{turn}", agent.id.as_str())
@@ -161,6 +186,7 @@ fn command_key(command: &str) -> String {
 }
 
 /// Reserve at the durable command boundary, after authorization and exact replay.
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn reserve_command(
     store: &MongoSandboxStore,
     agent: &Agent,
@@ -168,20 +194,17 @@ pub(super) async fn reserve_command(
     now: u64,
     cause: layer2_core::admission::AdmissionCause,
     existing_consumer: bool,
+    prefetched_settings: Option<Document>,
     session: &mut ClientSession,
-) -> Result<(), ApplyError> {
-    let snapshot = period::fenced_snapshot(store, &agent.owner, session).await?;
-    let Some(policy) = snapshot.owner.clone() else {
+) -> Result<(), super::agent_commands::ApplyError> {
+    let snapshot =
+        period::fenced_snapshot_with_document(store, &agent.owner, prefetched_settings, session)
+            .await?;
+    let Some(policy) = snapshot.owner.as_ref() else {
         period::require_unbudgeted(store, &snapshot, now, cause, session).await?;
-        return require_command_capacity(
-            store,
-            agent,
-            &snapshot,
-            cause,
-            existing_consumer,
-            session,
-        )
-        .await;
+        require_command_capacity(store, agent, &snapshot, cause, existing_consumer, session)
+            .await?;
+        return Ok(());
     };
     reserve(
         store,
@@ -192,9 +215,20 @@ pub(super) async fn reserve_command(
         now,
         session,
     )
-    .await?;
+    .await
+    .map_err(|error| match error {
+        ApplyError::Domain(SandboxStoreError::Budget(BudgetError::OwnerExhausted)) => {
+            let refusal = match policy.next_reset_at(now) {
+                Ok(reset_at) => CommandLedgerError::OwnerBudgetExhausted { reset_at },
+                Err(_) => CommandLedgerError::Budget(BudgetError::OwnerExhausted),
+            };
+            super::agent_commands::ApplyError::Domain(refusal)
+        }
+        other => other.into(),
+    })?;
     period::require_operator_open(&snapshot, cause)?;
-    require_command_capacity(store, agent, &snapshot, cause, existing_consumer, session).await
+    require_command_capacity(store, agent, &snapshot, cause, existing_consumer, session).await?;
+    Ok(())
 }
 
 async fn require_command_capacity(
@@ -223,7 +257,7 @@ async fn reserve(
     store: &MongoSandboxStore,
     agent: &Agent,
     key: String,
-    policy: BudgetPolicy,
+    policy: &BudgetPolicy,
     snapshot: &period::PolicySnapshot,
     now: u64,
     session: &mut ClientSession,
@@ -242,8 +276,8 @@ async fn reserve(
         }
         return Ok(());
     }
-    let mut owner = owner_budget(store, agent, &policy, now, session).await?;
-    owner.reserve(&policy, now).map_err(domain)?;
+    let mut owner = owner_budget(store, agent, policy, now, session).await?;
+    owner.reserve(policy, now).map_err(domain)?;
     let charge = period::admit_liability(
         store,
         snapshot,
@@ -262,9 +296,10 @@ async fn reserve(
             agent_id: agent.id.clone(),
             turn_sequence: None,
             runtime_generation: None,
-            reservation: TurnReservation::new(policy, now),
+            reservation: TurnReservation::new(policy.clone(), now),
             period_start: charge.map(|charge| charge.start),
             period_shard: charge.and_then(|charge| charge.shard),
+            certification: None,
         },
         session,
     )
@@ -342,7 +377,7 @@ async fn start_turn(
                 )
                 .await;
             };
-            reserve(store, agent, key.clone(), policy, &snapshot, now, session).await?;
+            reserve(store, agent, key.clone(), &policy, &snapshot, now, session).await?;
             let document = store
                 .model_budget
                 .find_one(doc! {"_id": &key})
@@ -366,10 +401,12 @@ async fn start_turn(
     if prior.is_some() {
         // The admitted hold remains valued if its owner policy is removed;
         // current platform STOP authority still applies before dispatch.
-        period::require_open(
-            store,
+        period::require_snapshot_spend_open(
+            &store.budget_settings,
+            &store.model_budget,
+            &snapshot,
             now,
-            layer2_core::admission::AdmissionCause::Continuation,
+            store.platform_counter_shards,
             session,
         )
         .await?;

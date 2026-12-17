@@ -1,7 +1,17 @@
-//! Only an owner-authored native Telegram opt-in selects automatic durable routing.
+//! Native Telegram context capture retains its owner-authored source opt-in.
 use super::*;
 
 pub(crate) fn opted_in(request: &LaunchRequest) -> bool {
+    use crate::ingress::telegram::member_joins;
+    if member_joins::is_member_join(&request.activity) {
+        return request
+            .channel
+            .definition
+            .source_of(&request.activity.source)
+            .is_some_and(|source| {
+                member_joins::group_opted_in(source, &request.activity.conversation.id)
+            });
+    }
     matches!(
         request.activity.source,
         cmaeg_core::activity::SourceKind::Telegram { .. }
@@ -29,9 +39,6 @@ impl RoutedIngress {
         opted_in(request) && self.native_eligible(&request.channel.definition)
     }
     pub(crate) fn selected_request(&self, request: &LaunchRequest) -> bool {
-        self.selected(&request.channel.definition.record_id)
-            || self.telegram_selected(request)
-            || (super::custom::opted_in(request)
-                && self.native_eligible(&request.channel.definition))
+        request.channel.definition.routing.is_some()
     }
 }

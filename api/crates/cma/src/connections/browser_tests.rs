@@ -177,6 +177,9 @@ fn fixture() -> (BrowserConnections, Arc<Broker>, Arc<Store>, Caller) {
             targets: Arc::new(Targets),
             broker: broker.clone(),
             subscriptions: CodexSubscriptions::new(store.clone()),
+            repository_access: None,
+            repository_scope_check: false,
+            github_connection_approval: false,
         },
         broker,
         store,
@@ -188,6 +191,9 @@ fn target() -> ConnectionTarget {
         id: layer2_core::AgentId("agent".into()),
     }
 }
+
+#[path = "browser_repository_access_tests.rs"]
+mod repository_access_tests;
 
 pub(crate) fn authorization_fixture() -> Arc<BrowserConnections> {
     struct OwnerTargets;

@@ -195,11 +195,10 @@ fn terminal_filter_preserves_nonterminal_allocations_and_unallocated_failures() 
     let mut value = sandbox();
     for status in [
         SandboxStatus::Active,
-        SandboxStatus::Installing,
+        SandboxStatus::Provisioning,
         SandboxStatus::Pausing,
         SandboxStatus::Reviving,
         SandboxStatus::Rotating,
-        SandboxStatus::CredentialRotating,
         SandboxStatus::Retiring,
     ] {
         value.status = status;

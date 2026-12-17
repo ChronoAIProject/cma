@@ -3,7 +3,7 @@ use super::binary_support::{assert_no_secrets, curl, free_address, spawn_ready, 
 use super::*;
 use cmaeg_core::{profile::canonical_json, seal::seal_blob};
 
-const USAGE: &str = "usage: cmaeg [--replica-drain | --replica-list-unresolved | --replica-abandon-unknown --dry-run|--apply --partition ID --head-work ID --head-version N --request-id UUID --reason REASON [--plan-digest DIGEST] | --replica-abandonment-audit --request-id UUID | --print-openapi | --migrate | --attest-activity-history FROM UNTIL_OR_OPEN REVISION --all-writers-capable | --backfill-activity-history | --migrate-activity-history | --print-activity-history-runtime-role | --print-activity-history-migration-role | --migrate-console-sessions | --print-console-sessions-runtime-role | --print-console-sessions-migration-role | --migrate-replicas | --print-runtime-role | --print-migration-role | --migrate-worker-credentials | --print-worker-credentials-runtime-role | --print-worker-credentials-migration-role | --attest-owner-key-cutover RELEASE --all-writers-drained | --migrate-automation | --print-automation-runtime-role | --print-automation-migration-role | --migrate-thread-fences | --print-thread-fences-runtime-role | --print-thread-fences-migration-role | --migrate-media-continuations | --print-media-continuations-runtime-role | --print-media-continuations-migration-role | --migrate-whatsapp-forms | --print-whatsapp-forms-runtime-role | --print-whatsapp-forms-migration-role | --import-legacy-records PATH | --audit-custom-attachments [--clear] | --audit-routing [--clear [--allow-default-widening]] | --media-job <op> <bin-dir> <job-dir> [arg] | --media-sandbox-check | --media-self-test <fixtures-dir> | --allocator-self-test]\n";
+const USAGE: &str = "usage: cmaeg [--replica-drain | --replica-list-unresolved | --replica-abandon-unknown --dry-run|--apply --partition ID --head-work ID --head-version N --request-id UUID --reason REASON [--plan-digest DIGEST] | --replica-abandonment-audit --request-id UUID | --print-openapi | --migrate | --attest-activity-history FROM UNTIL_OR_OPEN REVISION --all-writers-capable | --backfill-activity-history | --migrate-activity-history | --print-activity-history-runtime-role | --print-activity-history-migration-role | --migrate-console-sessions | --print-console-sessions-runtime-role | --print-console-sessions-migration-role | --migrate-replicas | --print-runtime-role | --print-migration-role | --migrate-channel-create-fence-floor --all-writers-drained | --print-channel-create-fence-runtime-role | --print-channel-create-fence-migration-role | --migrate-worker-credentials | --print-worker-credentials-runtime-role | --print-worker-credentials-migration-role | --attest-owner-key-cutover RELEASE --all-writers-drained | --migrate-automation | --print-automation-runtime-role | --print-automation-migration-role | --migrate-thread-fences | --print-thread-fences-runtime-role | --print-thread-fences-migration-role | --migrate-media-continuations | --print-media-continuations-runtime-role | --print-media-continuations-migration-role | --migrate-whatsapp-forms | --print-whatsapp-forms-runtime-role | --print-whatsapp-forms-migration-role | --import-legacy-records PATH | --audit-custom-attachments [--clear] | --audit-routing [--clear [--allow-default-widening]] | --media-job <op> <bin-dir> <job-dir> [arg] | --media-sandbox-check | --media-self-test <fixtures-dir> | --allocator-self-test]\n";
 const OWNER: &str = "binary-audit-owner-fixture";
 
 struct Run {
@@ -219,6 +219,7 @@ async fn listed_tools(address: &str) -> Vec<String> {
 }
 
 #[tokio::test]
+#[ignore = "requires authenticated disposable service Mongo fixture"]
 async fn compiled_binary_lists_the_attachment_tool_with_media_enabled() {
     let provider = FakeProvider::start(FakeProviderConfig::default()).await;
     let cma = FakeCma::start(false).await;
@@ -227,6 +228,10 @@ async fn compiled_binary_lists_the_attachment_tool_with_media_enabled() {
     let address = free_address();
     let mut command = files.command(&address, &cma, &nyxid, &provider);
     command.env("CMAEG_MEDIA_ENABLED", "true");
+    let database =
+        database::DatabaseFixture::replicas(std::path::Path::new(command.as_std().get_program()))
+            .await;
+    database.configure_gateway(&mut command);
     let mut child = spawn_ready(command, &address, &files.dir.join("trace.log")).await;
     // Graduated message-effect and history gates add their tools by default.
     assert_eq!(
@@ -260,6 +265,7 @@ async fn compiled_binary_lists_the_attachment_tool_with_media_enabled() {
 /// process (a `kubectl exec`, a debugger) cannot read its secrets.
 #[cfg(target_os = "linux")]
 #[tokio::test]
+#[ignore = "requires authenticated disposable service Mongo fixture"]
 async fn the_running_gateway_is_not_dumpable() {
     use std::os::unix::fs::MetadataExt;
     // SAFETY: geteuid has no preconditions.
@@ -273,7 +279,11 @@ async fn the_running_gateway_is_not_dumpable() {
     let files = MountedSecrets::new();
     let address = free_address();
     let log_path = files.dir.join("gateway.log");
-    let command = files.command(&address, &cma, &nyxid, &provider);
+    let mut command = files.command(&address, &cma, &nyxid, &provider);
+    let database =
+        database::DatabaseFixture::replicas(std::path::Path::new(command.as_std().get_program()))
+            .await;
+    database.configure_gateway(&mut command);
     let mut child = spawn_ready(command, &address, &log_path).await;
     let pid = child.id().expect("the gateway is running");
     // The kernel leaves the world-readable `/proc/<pid>` directory with the

@@ -33,6 +33,7 @@ impl NyxidServiceConnectionBroker {
         credential: &SecretValue,
         id: &str,
         slug: &str,
+        github: bool,
         deadline: Option<Instant>,
     ) -> Result<ServiceRequirementState, ServiceConnectionError> {
         let mut url =
@@ -102,7 +103,7 @@ impl NyxidServiceConnectionBroker {
         // not an existing row with no credential material. Its GitHub readiness
         // projection additionally verifies material, without reading secrets or
         // requiring the separate NyxID assistant's tool grants.
-        if slug == "api-github" {
+        if github {
             let response = self
                 .send(
                     self.http

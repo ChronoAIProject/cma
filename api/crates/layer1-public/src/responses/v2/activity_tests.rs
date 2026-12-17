@@ -40,8 +40,10 @@ fn response(kinds: &[AgentLogKind]) -> V2ResponseObject {
             .collect(),
     };
     let reading = AgentResponseReading {
+        output_binding: None,
         deferred_failure_detail: None,
         command: CommandStatusView {
+            review_required: false,
             receipt: CommandReceiptView {
                 command_id: AgentCommandId("cmd_tools".into()),
                 response_id: Some(AgentResponseId("resp_tools".into())),

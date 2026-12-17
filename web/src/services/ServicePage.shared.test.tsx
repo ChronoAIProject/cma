@@ -1,5 +1,7 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, screen } from '@testing-library/react';
+import { renderServiceWithQueryClient as render } from '../data/services/test-support';
 import { afterEach, expect, it, vi } from 'vitest';
+import { useDocumentTitle } from '../ui/useDocumentTitle';
 import { ServicePage } from './ServicePage';
 import type { Denied } from './client';
 
@@ -135,7 +137,9 @@ it('keeps authenticated forms mounted and passes a retry notice into the portal 
   await act(async () => {
     fireEvent.focus(window);
   });
-  expect(await screen.findByRole('alert')).toHaveTextContent('Session refresh interrupted');
+  const notice = await screen.findByRole('alert');
+  expect(notice).toHaveTextContent('Event Gateway could not be checked. Try again.');
+  expect(notice).not.toHaveTextContent('Session refresh interrupted');
   expect(screen.getByLabelText('Draft')).toBe(input);
   expect(input).toHaveValue('Unsaved channel');
   await act(async () => {
@@ -209,4 +213,44 @@ it.each([
   expect(screen.getByText(text)).toBeInTheDocument();
   expect(screen.queryByRole('link', { name: 'Sign in with NyxID' }) !== null).toBe(signIn);
   expect(screen.queryByRole('button', { name: 'Refused read' })).not.toBeInTheDocument();
+});
+
+it('hides the old service session when capabilities change and ignores its late response', async () => {
+  let finishPrevious: ((response: Response) => void) | undefined;
+  const refresh = new Promise<Response>((resolve) => {
+    finishPrevious = resolve;
+  });
+  const fetcher = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json(session()))
+    .mockReturnValueOnce(refresh)
+    .mockResolvedValueOnce(new Response('{}', { status: 403 }));
+  vi.stubGlobal('fetch', fetcher);
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  function ChannelWorkspace({ subject }: { readonly subject: string }) {
+    useDocumentTitle('Review workspace', 'task');
+    return <button>{subject} channels</button>;
+  }
+  const portal = (authority: string) => (
+    <ServicePage service="event-gateway" viewer="owner" authority={authority}>
+      {(value) => <ChannelWorkspace subject={value.subject} />}
+    </ServicePage>
+  );
+  const view = render(portal('prior-scope'));
+  expect(document.title).toBe('Event Gateway · CMA');
+  expect(await screen.findByRole('button', { name: 'owner channels' })).toBeVisible();
+  expect(document.title).toBe('Review workspace · CMA');
+  fireEvent.focus(window);
+  const prior = fetcher.mock.calls[1]?.[1]?.signal;
+  expect(prior?.aborted).toBe(false);
+  view.rerender(portal('reduced-scope'));
+  expect(document.title).toBe('Event Gateway · CMA');
+  expect(screen.queryByRole('button', { name: 'owner channels' })).not.toBeInTheDocument();
+  expect(prior?.aborted).toBe(true);
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    "doesn't have Event Gateway permissions",
+  );
+  await act(async () => finishPrevious?.(Response.json(session('late-owner'))));
+  expect(screen.queryByRole('button', { name: 'late-owner channels' })).not.toBeInTheDocument();
+  expect(document.title).toBe('Event Gateway · CMA');
 });

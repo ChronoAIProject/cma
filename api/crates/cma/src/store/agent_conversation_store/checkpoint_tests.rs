@@ -18,6 +18,8 @@ mod failpoints;
 mod measurement;
 #[path = "checkpoint_recorder_tests.rs"]
 mod recorder;
+#[path = "retained_effect_mongo_tests.rs"]
+mod retained_effect;
 #[path = "checkpoint_snapshot_tests.rs"]
 mod snapshot;
 
@@ -25,7 +27,15 @@ const NOW: &str = "2026-09-17T00:00:00Z";
 
 async fn working(store: &MongoSandboxStore, id: &str) -> Agent {
     let (parent, current) = fixture(store, id).await;
-    let mut mutation = update(&current, "owner input");
+    start_turn(store, &parent, &current).await
+}
+
+async fn start_turn(
+    store: &MongoSandboxStore,
+    parent: &layer2_core::sandbox::Sandbox,
+    current: &Agent,
+) -> Agent {
+    let mut mutation = update(current, "owner input");
     mutation
         .agent
         .transition(AgentStatus::Working, NOW.into(), None)
@@ -44,7 +54,7 @@ async fn working(store: &MongoSandboxStore, id: &str) -> Agent {
             content: "owner input".into(),
         },
     ];
-    mutation.admission_guard = Some(SandboxMutationGuard::capture(&parent));
+    mutation.admission_guard = Some(SandboxMutationGuard::capture(parent));
     store
         .commit_agent_conversation(mutation.clone())
         .await
@@ -81,7 +91,7 @@ fn assembly(content: &str) -> AgentMessageAssembly {
     serde_json::from_value(value).unwrap()
 }
 
-fn partial(current: &Agent, content: &str) -> AgentMessageCheckpoint {
+pub(in crate::store) fn partial(current: &Agent, content: &str) -> AgentMessageCheckpoint {
     AgentMessageCheckpoint {
         version: 1,
         update_id: uuid::Uuid::new_v4().to_string(),
@@ -330,6 +340,13 @@ async fn generic_conversation_writes_carry_partial_content_and_retain_invalidate
         .unwrap();
     assert_eq!(carried.assembly, previous.assembly);
     assert!(carried.matches(&mutation.agent));
+    // An unrelated write in the same live turn preserves idempotent replay.
+    assert_eq!(
+        store
+            .commit_agent_message_update(current.clone(), None, previous.clone(), None)
+            .await,
+        Ok(previous.outcome.clone())
+    );
     let mut close = update(&mutation.agent, "turn closed elsewhere");
     close.agent.conversation.active_turn = None;
     close.agent.status = AgentStatus::Ready;
@@ -345,12 +362,24 @@ async fn generic_conversation_writes_carry_partial_content_and_retain_invalidate
     assert!(invalidated.assembly.is_empty());
     assert!(!invalidated.matches(&close.agent));
     assert_eq!(invalidated.update_id, previous.update_id);
+    // The receipt is retained, but the closed turn has no authority to write.
+    assert_eq!(
+        checkpoint::replay(Some(&invalidated), &previous),
+        Ok(Some(previous.outcome.clone()))
+    );
     assert_eq!(
         store
-            .commit_agent_message_update(current, None, previous.clone(), None)
-            .await
-            .unwrap(),
-        previous.outcome
+            .commit_agent_message_update(current.clone(), None, previous, None)
+            .await,
+        Err(SandboxStoreError::Conflict)
+    );
+    assert_eq!(
+        store.get_agent(&current.id).await.unwrap(),
+        Some(close.agent)
+    );
+    assert_eq!(
+        store.agent_message_checkpoint(&current.id).await.unwrap(),
+        Some(invalidated)
     );
     client.database(&name).drop().await.unwrap();
 }

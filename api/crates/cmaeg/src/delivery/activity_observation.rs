@@ -18,18 +18,21 @@ impl Sender {
             outcome,
             Destination::Origin,
             None,
-            answer_response_id,
+            Observation {
+                answer_response_id,
+                ..Default::default()
+            },
         )
         .await;
     }
-    pub async fn observe_at(
+    pub(super) async fn observe_at(
         &self,
         event: &EventRefPayload,
         step: DeliveryStep,
         outcome: &DeliveryOutcome,
         destination: Destination,
         default: Option<&super::destination::DefaultDestination>,
-        answer_response_id: Option<&str>,
+        observation: Observation<'_>,
     ) {
         self.observer.delivered(
             &event.record_id,
@@ -53,24 +56,37 @@ impl Sender {
             return;
         }
         crate::telemetry::delivery::outcome(step, outcome, destination, &event.reply, default);
+        let mut change = crate::activity::facts::delivery(
+            event
+                .consumer
+                .as_ref()
+                .unwrap_or_else(|| default_consumer())
+                .as_str(),
+            step,
+            outcome,
+            destination,
+            &event.reply,
+            default,
+        )
+        .with_answer_response(observation.answer_response_id);
+        if let Some(delivery) = &mut change.delivery {
+            delivery.effect_id = observation.effect_id.map(str::to_owned);
+            delivery.confirmed_part_ids = observation.confirmed_part_ids;
+            if delivery.confirmed_part_ids.len() == 1
+                && delivery.confirmed_part_ids.first() == delivery.platform_message_id.as_ref()
+            {
+                delivery.confirmed_part_ids.clear();
+            }
+        }
         self.observer
-            .checkpoint(
-                &event.record_id,
-                &event.event_id,
-                crate::activity::facts::delivery(
-                    event
-                        .consumer
-                        .as_ref()
-                        .unwrap_or_else(|| default_consumer())
-                        .as_str(),
-                    step,
-                    outcome,
-                    destination,
-                    &event.reply,
-                    default,
-                )
-                .with_answer_response(answer_response_id),
-            )
+            .checkpoint(&event.record_id, &event.event_id, change)
             .await;
     }
+}
+
+#[derive(Default)]
+pub(super) struct Observation<'a> {
+    pub answer_response_id: Option<&'a str>,
+    pub effect_id: Option<&'a str>,
+    pub confirmed_part_ids: Vec<String>,
 }

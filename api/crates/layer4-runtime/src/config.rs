@@ -6,7 +6,18 @@ const DEFAULT_BIND: &str = "0.0.0.0:9090";
 const DEFAULT_HOME: &str = "/home/cma";
 const DEFAULT_STATE_ROOT: &str = "/var/lib/cma-runtime";
 const DEFAULT_PATH: &str = "/home/cma/.local/bin:/usr/local/bin:/usr/bin:/bin";
+const LEGACY_PLATFORM_BIND: SocketAddr = SocketAddr::new(
+    std::net::IpAddr::V4(std::net::Ipv4Addr::new(127, 0, 0, 2)),
+    9092,
+);
+const CANONICAL_PLATFORM_BIND: SocketAddr =
+    SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), 9092);
 const DESKTOP_STARTUP_FLAG: &str = "CHRONO_RUNTIME_DESKTOP_EXTENDED_STARTUP_ENABLED";
+const RETIRED_STARTUP_SETTINGS: [&str; 3] = [
+    "CHRONO_RUNTIME_CAPACITY_RECOVERY_ENABLED",
+    "CHRONO_RUNTIME_AGENT_PROCESS_RESTART_ENABLED",
+    "CHRONO_RUNTIME_LEGACY_JOURNAL_RECOVERY_ENABLED",
+];
 
 #[derive(Clone, Debug)]
 pub(crate) struct ProxyConfig {
@@ -37,8 +48,6 @@ pub(crate) struct RuntimeConfig {
     /// Set only on a Sandbox whose immutable profile requested a desktop.
     pub machine_included: bool,
     pub extended_desktop_startup: bool,
-    pub capacity_recovery_enabled: bool,
-    pub legacy_journal_recovery_enabled: bool,
     pub preserve_file_mode: bool,
 }
 
@@ -47,7 +56,23 @@ impl RuntimeConfig {
         Self::from_values(std::env::vars().collect())
     }
 
+    pub(crate) fn configure_stale_turn_seal(&mut self, control_authenticated: bool) {
+        // Agent Manager qualifies the running image and checks the current
+        // writer before invoking the seal on the native transport.
+        if control_authenticated {
+            self.process_env
+                .entry(crate::bridge::STALE_TURN_SEAL_FLAG.into())
+                .or_insert_with(|| "1".into());
+        }
+    }
+
     pub(crate) fn from_values(mut process_env: BTreeMap<String, String>) -> Result<Self, String> {
+        if let Some(name) = RETIRED_STARTUP_SETTINGS
+            .iter()
+            .find(|name| process_env.contains_key(**name))
+        {
+            return Err(format!("{name} is unsupported by runtime contract 4"));
+        }
         let home = process_env
             .get("CHRONO_RUNTIME_HOME")
             .or_else(|| process_env.get("HOME"))
@@ -77,10 +102,7 @@ impl RuntimeConfig {
             })
             .transpose()?
             .unwrap_or(1);
-        let home_identity = process_env
-            .get("CHRONO_RUNTIME_HOME_IDENTITY")
-            .filter(|value| !value.is_empty())
-            .cloned();
+        let home_identity = process_env.get("CHRONO_RUNTIME_HOME_IDENTITY").cloned();
         if home_identity
             .as_ref()
             .is_some_and(|value| !layer3_adapter::valid_home_identity(value))
@@ -88,14 +110,15 @@ impl RuntimeConfig {
             return Err("CHRONO_RUNTIME_HOME_IDENTITY must be a canonical home fingerprint".into());
         }
         let machine_included = env_flag(&process_env, "CMA_MACHINE_INCLUDED")?;
-        let extended_desktop_startup = env_flag(&process_env, DESKTOP_STARTUP_FLAG)?;
-        let capacity_recovery_enabled =
-            env_flag(&process_env, "CHRONO_RUNTIME_CAPACITY_RECOVERY_ENABLED")?;
-        let legacy_journal_recovery_enabled = env_flag(
-            &process_env,
-            "CHRONO_RUNTIME_LEGACY_JOURNAL_RECOVERY_ENABLED",
-        )?;
-
+        // The Omarchy session launcher waits up to 60s for desktop readiness;
+        // default to the 90s startup budget in the Omarchy image unless the
+        // explicit flag overrides it.
+        let extended_desktop_startup = match process_env.get(DESKTOP_STARTUP_FLAG) {
+            Some(_) => env_flag(&process_env, DESKTOP_STARTUP_FLAG)?,
+            None => process_env
+                .get("OMARCHY_PATH")
+                .is_some_and(|path| path == "/usr/share/omarchy"),
+        };
         let preserve_file_mode = crate::agent_filesystem::preserve_mode_enabled(&process_env)?;
 
         let bind = env_socket(&process_env, "CHRONO_RUNTIME_BIND", DEFAULT_BIND)?;
@@ -148,6 +171,21 @@ impl RuntimeConfig {
             .get("NYXID_URL")
             .map(|value| value.trim().trim_end_matches('/').to_string())
             .filter(|value| !value.is_empty());
+        if process_env
+            .get("NYXID_URL")
+            .is_some_and(|url| url == "http://127.0.0.2:9092")
+        {
+            let has_canonical_alias = platform_proxy.as_ref().is_some_and(|proxy| {
+                proxy.bind == LEGACY_PLATFORM_BIND || proxy.bind == CANONICAL_PLATFORM_BIND
+            });
+            if !has_canonical_alias {
+                return Err(
+                    "legacy NYXID_URL requires the managed platform proxy loopback pair".into(),
+                );
+            }
+            // The NyxID CLI accepts cleartext HTTP only at canonical loopback.
+            process_env.insert("NYXID_URL".into(), "http://127.0.0.1:9092".into());
+        }
         let tool_proxy = crate::tool_proxy::ToolProxyConfig::from_env(&process_env)?;
         let github_proxy = crate::github_proxy::configuration(
             &state_root,
@@ -178,8 +216,6 @@ impl RuntimeConfig {
             allow_local_git: false,
             machine_included,
             extended_desktop_startup,
-            capacity_recovery_enabled,
-            legacy_journal_recovery_enabled,
             preserve_file_mode,
         })
     }
@@ -222,8 +258,6 @@ impl RuntimeConfig {
             allow_local_git: true,
             machine_included: false,
             extended_desktop_startup: false,
-            capacity_recovery_enabled: false,
-            legacy_journal_recovery_enabled: false,
             preserve_file_mode: false,
         }
     }
@@ -235,8 +269,7 @@ fn checkpoint_root(
     persistent_home: bool,
 ) -> Result<PathBuf, String> {
     let Some(temporary) = environment.get("TMPDIR") else {
-        // Legacy runtimes without an assigned TMPDIR retain their original
-        // platform-specific temporary directory and installation recovery path.
+        // Keep the historical install journal discoverable without an assigned transfer mount.
         return Ok(std::env::temp_dir().join("cma-checkpoints"));
     };
     let temporary_path = Path::new(temporary);
@@ -250,9 +283,8 @@ fn checkpoint_root(
             "TMPDIR must be a normalized absolute directory outside the sandbox home".into(),
         );
     }
-    // A waiting pool process has not installed assignment variables into its
-    // ambient environment. Use the assigned transfer mount for checkpoints and
-    // installation journals, preserving their existing on-disk layout.
+    // The native pool assignment carries TMPDIR separately from the ambient
+    // environment. Keep the historical journal layout on that exact mount.
     Ok(temporary_path.join("cma-checkpoints"))
 }
 
@@ -342,152 +374,8 @@ fn reserved(name: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn runtime_environment() -> BTreeMap<String, String> {
-        BTreeMap::from([
-            ("CHRONO_SANDBOX_ID".into(), "sandbox-test".into()),
-            ("CHRONO_RUNTIME_HOME".into(), "/home/cma".into()),
-            ("CHRONO_RUNTIME_HOME_IDENTITY".into(), "a".repeat(43)),
-        ])
-    }
-
-    #[test]
-    fn assigned_tmpdir_controls_checkpoint_and_installation_storage() {
-        let mut environment = runtime_environment();
-        environment.insert("TMPDIR".into(), "/var/lib/cma-transfer".into());
-        let config = RuntimeConfig::from_values(environment).unwrap();
-        assert_eq!(
-            config.checkpoint_root,
-            Path::new("/var/lib/cma-transfer/cma-checkpoints")
-        );
-        assert_eq!(config.process_env["TMPDIR"], "/var/lib/cma-transfer");
-        assert_eq!(config.install_env["TMPDIR"], "/var/lib/cma-transfer");
-    }
-
-    #[test]
-    fn machine_marker_is_explicit_and_fail_closed() {
-        let mut environment = runtime_environment();
-        assert!(
-            !RuntimeConfig::from_values(environment.clone())
-                .unwrap()
-                .machine_included
-        );
-        environment.insert("CMA_MACHINE_INCLUDED".into(), "1".into());
-        let machine = RuntimeConfig::from_values(environment.clone()).unwrap();
-        assert!(machine.machine_included);
-        assert_eq!(
-            machine.process_env.get("DISPLAY").map(String::as_str),
-            Some(":99")
-        );
-        environment.insert("CMA_MACHINE_INCLUDED".into(), "yes".into());
-        assert!(RuntimeConfig::from_values(environment).is_err());
-    }
-
-    #[test]
-    fn absent_tmpdir_preserves_legacy_temporary_directory() {
-        let mut environment = runtime_environment();
-        for persistent in [true, false] {
-            if !persistent {
-                environment.remove("CHRONO_RUNTIME_HOME_IDENTITY");
-            }
-            let config = RuntimeConfig::from_values(environment.clone()).unwrap();
-            assert_eq!(
-                config.checkpoint_root,
-                std::env::temp_dir().join("cma-checkpoints")
-            );
-        }
-    }
-
-    #[test]
-    fn nonpersistent_runtime_preserves_custom_home_local_tmpdir() {
-        let mut environment = runtime_environment();
-        environment.remove("CHRONO_RUNTIME_HOME_IDENTITY");
-        environment.insert("TMPDIR".into(), "/home/cma/tmp".into());
-        let config = RuntimeConfig::from_values(environment).unwrap();
-        assert_eq!(
-            config.checkpoint_root,
-            Path::new("/home/cma/tmp/cma-checkpoints")
-        );
-        assert_eq!(config.install_env["TMPDIR"], "/home/cma/tmp");
-    }
-
-    #[test]
-    fn invalid_assigned_tmpdir_is_rejected_without_ambient_fallback() {
-        for temporary in [
-            "",
-            "relative",
-            "/",
-            "/tmp/../transfer",
-            "/tmp/./transfer",
-            "/home/cma",
-            "/home/cma/tmp",
-        ] {
-            let mut environment = runtime_environment();
-            environment.insert("TMPDIR".into(), temporary.into());
-            assert!(RuntimeConfig::from_values(environment)
-                .unwrap_err()
-                .contains("TMPDIR"));
-        }
-    }
-
-    #[test]
-    fn assigned_storage_keeps_foreign_installation_journals_rejected() {
-        let temporary = std::env::temp_dir().join(format!(
-            "cma-assigned-install-{}",
-            uuid::Uuid::new_v4().simple()
-        ));
-        let mut environment = runtime_environment();
-        environment.insert("TMPDIR".into(), temporary.to_string_lossy().into_owned());
-        let config = RuntimeConfig::from_values(environment).unwrap();
-        let foreign = RuntimeConfig {
-            sandbox_id: "another-sandbox".into(),
-            ..config.clone()
-        };
-        let request = layer3_adapter::InstallRequest::new("foreign-install", vec![]);
-        let record = crate::install_state::InstallRecord::started(&foreign, &request);
-        assert!(crate::install_state::write_initial(&foreign, &record).unwrap());
-        let path = temporary.join("cma-checkpoints/runtime-state/install-v2.json");
-        let original = std::fs::read(&path).unwrap();
-        assert_eq!(
-            crate::install_state::recover(&config).unwrap_err().code,
-            "install_state_invalid"
-        );
-        assert_eq!(std::fs::read(path).unwrap(), original);
-        std::fs::remove_dir_all(temporary).unwrap();
-    }
-
-    #[test]
-    fn reserved_variables_are_not_install_environment() {
-        assert!(reserved("CHRONO_SANDBOX_REACHES"));
-        assert!(reserved("NYXID_URL"));
-        assert!(!reserved("RUST_LOG"));
-    }
-
-    #[test]
-    fn credential_proxies_require_nonzero_loopback_bindings() {
-        for bind in ["0.0.0.0:9091", "192.0.2.1:9091", "127.0.0.1:0"] {
-            let env = BTreeMap::from([
-                ("UPSTREAM".into(), "https://example.test".into()),
-                ("BIND".into(), bind.into()),
-            ]);
-            assert!(proxy_from_env(&env, "BIND", "127.0.0.1:9091", "UPSTREAM", "test").is_err());
-        }
-
-        let env = BTreeMap::from([
-            ("UPSTREAM".into(), "https://example.test".into()),
-            ("BIND".into(), "127.0.0.2:9091".into()),
-        ]);
-        assert_eq!(
-            proxy_from_env(&env, "BIND", "127.0.0.1:9091", "UPSTREAM", "test")
-                .unwrap()
-                .unwrap()
-                .bind,
-            "127.0.0.2:9091".parse().unwrap()
-        );
-    }
-}
+#[path = "config_tests.rs"]
+mod tests;
 
 #[cfg(test)]
 #[path = "config_recovery_tests.rs"]

@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { createHash } from 'node:crypto';
 import { expect, it } from 'vitest';
+import { ApiError, ProtocolError } from '../errors.js';
 import { transport } from './resource-fixtures.js';
 
 const payload = '{"content":"héllo"}\n';
@@ -107,9 +108,23 @@ it.each([{ owner_subject: 'wrong-subject' }, { payload: payload.replace('h', 'j'
     t.answer({ ...page(), ...override });
     await expect(
       t.client.privacyExports.retainedConversation(owner, agent, new AbortController().signal),
-    ).rejects.toThrow();
+    ).rejects.toBeInstanceOf(ProtocolError);
   },
 );
+
+it('surfaces the named export refusal before producing a download', async () => {
+  const t = transport();
+  t.answer(
+    { status: 403, code: 'privacy_export_owner_session_required', title: 'Export refused' },
+    403,
+  );
+  const error: unknown = await t.client.privacyExports
+    .retainedConversation(owner, agent, new AbortController().signal)
+    .catch((cause: unknown) => cause);
+  expect(error).toBeInstanceOf(ApiError);
+  expect(error).toMatchObject({ status: 403, code: 'privacy_export_owner_session_required' });
+  expect(t.calls).toHaveLength(1);
+});
 
 it('withholds the inventory when the session owner changes', async () => {
   const t = transport();

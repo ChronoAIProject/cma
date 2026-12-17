@@ -1,0 +1,436 @@
+use super::*;
+use crate::sandbox::runtime_attachment::retained_runtime_request;
+use crate::sandbox::scoped_sandbox_effects::SandboxReceiver;
+use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
+use crate::sandbox::worker_tests::lifecycle_queue_tests::retained_provider_fixture::RetainedFixtureReceiver;
+use crate::store::sandbox_maintenance::mongo_integration_tests::database;
+use layer3_adapter::{
+    AdapterError, RetainedStartupPolicyControl, RetainedStartupPolicyPredecessor,
+    RetainedStartupPolicyReadback, RetainedStartupPolicyUpgrade, RuntimeAdoptionRequest,
+    RuntimeProvisionRequest, RuntimeStartupPolicyObservation, RuntimeStatus,
+    RuntimeTransitionAction, RuntimeTransitionPermit,
+};
+
+#[async_trait::async_trait]
+impl RetainedStartupPolicyControl for RetainedRuntimeObservation {
+    async fn inspect_retained_startup_policy(
+        &self,
+        request: &RuntimeAdoptionRequest,
+    ) -> layer3_adapter::Result<RetainedStartupPolicyPredecessor> {
+        assert!(
+            !self.resumed.load(Ordering::SeqCst),
+            "a resumed provider must reconcile its stored permit"
+        );
+        self.stopped_inspections.fetch_add(1, Ordering::SeqCst);
+        let home = request.spec.home_volume.as_ref().unwrap();
+        Ok(RetainedStartupPolicyPredecessor {
+            uid: home
+                .receipt
+                .native_authority
+                .as_ref()
+                .unwrap()
+                .sandbox_uid
+                .clone(),
+            resource_version: "fixture-version".into(),
+            request_sha256: "a".repeat(64),
+            home_identity: home.identity().unwrap(),
+            image: request.expected_image.clone().unwrap(),
+            generation: request.generation,
+            journal_recovery: false,
+        })
+    }
+
+    async fn upgrade_retained_runtime_policy(
+        &self,
+        _: &RuntimeAdoptionRequest,
+        _: &RuntimeProvisionRequest,
+        _: &RetainedStartupPolicyUpgrade<'_>,
+    ) -> layer3_adapter::Result<RuntimeHandle> {
+        Err(AdapterError::Rejected(
+            "ordinary Revive cannot update the image".into(),
+        ))
+    }
+
+    async fn verify_retained_startup_policy(
+        &self,
+        _: &RuntimeHandle,
+        _: &RetainedStartupPolicyReadback<'_>,
+    ) -> layer3_adapter::Result<RuntimeStartupPolicyObservation> {
+        Err(AdapterError::Rejected(
+            "ordinary Revive cannot update the image".into(),
+        ))
+    }
+}
+
+async fn admit_fixture(
+    store: &MongoSandboxStore,
+    custody: &Arc<MongoSandboxCredentialStore>,
+) -> (Sandbox, OperationContext) {
+    let at = layer2_core::now_rfc3339();
+    let (original, _) = store
+        .admit_provided_credential_pause_fixture(custody, &at)
+        .await;
+    let shard = layer2_core::sandbox_shard_id(original.id.as_str());
+    let pause = store
+        .read_admitted_sandbox_operation(&original.id, shard)
+        .await
+        .unwrap()
+        .unwrap();
+    let store = Arc::new(store.clone());
+    let adapter = Arc::new(RetainedRuntimeObservation::default());
+    adapter.confirm_compute_absence();
+    let worker = retained_worker(store.clone(), adapter.clone()).await;
+    let effects = retained_effects(&worker, store.clone(), adapter, custody.clone()).await;
+    let receiver = Arc::new(RetainedFixtureReceiver {
+        store: store.clone(),
+    });
+    worker
+        .install_scoped_operations(store.clone(), SandboxReceiver(receiver), effects)
+        .unwrap();
+    assert_eq!(worker.run_due(SystemTime::now()).await.unwrap(), 1);
+    let paused = store.get_sandbox(&original.id).await.unwrap().unwrap();
+    assert_eq!(paused.status, SandboxStatus::Paused);
+    assert!(store
+        .read_pause_suspend_replay(&pause)
+        .await
+        .unwrap()
+        .is_none());
+    let reviving = store
+        .admit_provided_credential_revive_fixture(&paused, &layer2_core::now_rfc3339())
+        .await;
+    let ctx = store
+        .read_admitted_sandbox_operation(&reviving.id, shard)
+        .await
+        .unwrap()
+        .unwrap();
+    (reviving, ctx)
+}
+
+fn replacement_status(sandbox: &Sandbox, ctx: &OperationContext) -> RuntimeStatus {
+    serde_json::from_value(serde_json::json!({
+        "sandbox_id": sandbox.id.as_str(),
+        "generation": ctx.runtime_generation,
+        "home_identity": sandbox.retained_home_recovery().unwrap().home_identity,
+        "boot_id": "b".repeat(32),
+        "installation_ready": true,
+        "credential_ready": true,
+        "restore_pending": false,
+        "agent_processes": 0,
+    }))
+    .unwrap()
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn registered_revive_reconciles_resume_before_and_after_provider_application() {
+    use mongodb::bson::{doc, Document};
+
+    for provider_already_applied in [false, true] {
+        let (client, name, store) = database().await;
+        let store = Arc::new(store);
+        let custody =
+            Arc::new(MongoSandboxStore::retained_revive_fixture_custody(&client, &name).await);
+        let (reviving, previous) = admit_fixture(&store, &custody).await;
+        let source = reviving.retained_runtime_binding().unwrap();
+        let native = reviving
+            .lifecycle
+            .home
+            .as_ref()
+            .unwrap()
+            .receipt
+            .as_ref()
+            .unwrap()
+            .native_authority
+            .as_ref()
+            .unwrap();
+        let permit = RuntimeTransitionPermit {
+            runtime: RuntimeHandle(source.runtime_id.clone()),
+            generation: source.provision_generation.unwrap(),
+            controller_uid: native.sandbox_uid.clone(),
+            resource_version: "fixture-version".into(),
+            operation_id: previous
+                .keys()
+                .supervisor_operation_key("revive.resume")
+                .to_string(),
+            action: RuntimeTransitionAction::Resume,
+        };
+        assert_eq!(
+            store
+                .retained_transition_permit(&previous, &reviving, Some(&permit))
+                .await
+                .unwrap(),
+            Confirmed::Applied(Some(permit.clone()))
+        );
+        let adapter = Arc::new(RetainedRuntimeObservation {
+            reopen_runtime: Some(replacement_status(&reviving, &previous)),
+            expected_resume_image: Some(source.runtime_version.clone()),
+            ..Default::default()
+        });
+        if provider_already_applied {
+            // The predecessor physically resumes under the durable permit, but
+            // stops before it can record the replacement dispatch.
+            let predecessor = retained_worker(store.clone(), adapter.clone()).await;
+            let (handle, observed) = retained_fixture_scope(
+                &store,
+                &previous,
+                "fixture-version",
+                predecessor.resume_retained_sandbox(
+                    &store,
+                    &previous,
+                    &reviving,
+                    &source.runtime_version,
+                    previous.runtime_generation,
+                    None,
+                ),
+            )
+            .await
+            .unwrap();
+            assert_eq!(handle, permit.runtime);
+            assert_eq!(observed, replacement_status(&reviving, &previous));
+            assert_eq!(adapter.resume_calls.load(Ordering::SeqCst), 1);
+            assert!(adapter.resumed.load(Ordering::SeqCst));
+            assert_eq!(
+                adapter.physical_transitions.lock().unwrap().as_slice(),
+                std::slice::from_ref(&permit)
+            );
+        } else {
+            assert_eq!(adapter.resume_calls.load(Ordering::SeqCst), 0);
+            assert!(!adapter.resumed.load(Ordering::SeqCst));
+            assert!(adapter.physical_transitions.lock().unwrap().is_empty());
+        }
+        assert_eq!(
+            store.read_revive_resume_replay(&previous).await.unwrap(),
+            Some(permit.clone())
+        );
+        assert!(store
+            .read_revive_receiver_dispatch(&previous)
+            .await
+            .unwrap()
+            .is_none());
+        let collection = client.database(&name).collection::<Document>("sandboxes");
+        assert_eq!(collection.update_one(doc! {"_id": reviving.id.as_str()}, doc! {
+            "$set": {"op_lease.owner_member": "previous-member", "op_lease.lease_until_ms": 0_i64}
+        }).await.unwrap().modified_count, 1);
+        let worker = retained_worker(store.clone(), adapter.clone()).await;
+        let effects =
+            retained_effects(&worker, store.clone(), adapter.clone(), custody.clone()).await;
+        let receiver = Arc::new(RetainedFixtureReceiver {
+            store: store.clone(),
+        });
+        worker
+            .install_scoped_operations(store.clone(), SandboxReceiver(receiver), effects)
+            .unwrap();
+        assert_eq!(worker.run_due(SystemTime::now()).await.unwrap(), 1);
+        let active = store.get_sandbox(&reviving.id).await.unwrap().unwrap();
+        assert_eq!(active.status, SandboxStatus::Active);
+        assert_eq!(
+            active.runtime.as_ref().unwrap().runtime_id,
+            source.runtime_id
+        );
+        assert_eq!(
+            active.runtime.as_ref().unwrap().boot_id.as_deref(),
+            Some("b".repeat(32).as_str())
+        );
+        assert_eq!(
+            adapter.resume_calls.load(Ordering::SeqCst),
+            1 + usize::from(provider_already_applied)
+        );
+        assert_eq!(
+            adapter.physical_transitions.lock().unwrap().as_slice(),
+            std::slice::from_ref(&permit)
+        );
+        assert!(adapter.resumed.load(Ordering::SeqCst));
+        assert_eq!(adapter.stopped_inspections.load(Ordering::SeqCst), 0);
+        assert_eq!(adapter.received_credentials.lock().unwrap().len(), 1);
+        assert!(store
+            .read_revive_resume_replay(&previous)
+            .await
+            .unwrap()
+            .is_none());
+        client.database(&name).drop().await.unwrap();
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn registered_revive_refuses_changed_stopped_provider_version_before_reservation() {
+    let (client, name, store) = database().await;
+    let store = Arc::new(store);
+    let custody =
+        Arc::new(MongoSandboxStore::retained_revive_fixture_custody(&client, &name).await);
+    let (reviving, ctx) = admit_fixture(&store, &custody).await;
+    let adapter = Arc::new(RetainedRuntimeObservation {
+        reopen_runtime: Some(replacement_status(&reviving, &ctx)),
+        expected_resume_image: Some(
+            reviving
+                .retained_runtime_binding()
+                .unwrap()
+                .runtime_version
+                .clone(),
+        ),
+        provider_version_after_observation: Some("changed-version".into()),
+        ..Default::default()
+    });
+    let worker = retained_worker(store.clone(), adapter.clone()).await;
+    let effects = retained_effects(&worker, store.clone(), adapter.clone(), custody).await;
+    let receiver = Arc::new(RetainedFixtureReceiver {
+        store: store.clone(),
+    });
+    worker
+        .install_scoped_operations(store.clone(), SandboxReceiver(receiver), effects)
+        .unwrap();
+    adapter.confirm_compute_absence();
+    let _ = worker.run_due(SystemTime::now()).await.unwrap();
+    assert!(adapter.stopped_inspections.load(Ordering::SeqCst) >= 1);
+    assert_eq!(adapter.resume_calls.load(Ordering::SeqCst), 0);
+    assert!(!adapter.resumed.load(Ordering::SeqCst));
+    assert!(adapter.physical_transitions.lock().unwrap().is_empty());
+    assert!(adapter.received_credentials.lock().unwrap().is_empty());
+    assert!(store
+        .read_revive_resume_replay(&ctx)
+        .await
+        .unwrap()
+        .is_none());
+    let current = store.get_sandbox(&reviving.id).await.unwrap().unwrap();
+    assert_eq!(current.lifecycle.home, reviving.lifecycle.home);
+    assert!(current.runtime.is_none());
+    assert_ne!(current.status, SandboxStatus::Active);
+    client.database(&name).drop().await.unwrap();
+}
+
+struct StoppedPauseReceiver;
+
+#[async_trait::async_trait]
+impl crate::sandbox::worker::SandboxReceiverCustody for StoppedPauseReceiver {
+    async fn confirm_operation(
+        &self,
+        _: &layer2_core::agent_ownership::WorkScope<'_>,
+        _: &OperationContext,
+    ) -> Result<Option<crate::agent_manager::takeover::SandboxOperationAuthority>, SandboxStoreError>
+    {
+        panic!("a persisted Suspend must reconcile without challenging the stopped boot")
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn registered_pause_reconciles_suspend_without_the_original_receiver() {
+    use mongodb::bson::{doc, Document};
+
+    for provider_already_applied in [false, true] {
+        let (client, name, store) = database().await;
+        let store = Arc::new(store);
+        let custody =
+            Arc::new(MongoSandboxStore::retained_revive_fixture_custody(&client, &name).await);
+        let (original, previous, _, _) = store.admit_retained_pause_fixture().await;
+        let pausing = store.get_sandbox(&original.id).await.unwrap().unwrap();
+        let source = pausing.runtime.as_ref().unwrap();
+        let adoption = retained_runtime_request(&pausing, source, "test").unwrap();
+        let adapter = Arc::new(RetainedRuntimeObservation::default());
+        let permit = adapter
+            .prepare_runtime_transition(
+                &adoption,
+                previous
+                    .keys()
+                    .supervisor_operation_key("pause.suspend")
+                    .as_str(),
+                RuntimeTransitionAction::Suspend,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            store
+                .retained_transition_permit(&previous, &pausing, Some(&permit))
+                .await
+                .unwrap(),
+            Confirmed::Applied(Some(permit.clone()))
+        );
+        if provider_already_applied {
+            // The predecessor suspends with the exact persisted permit and
+            // stops while the provider absence observation is still pending.
+            let predecessor = retained_worker(store.clone(), adapter.clone()).await;
+            {
+                let pending = retained_fixture_scope(
+                    &store,
+                    &previous,
+                    "fixture-version",
+                    predecessor.execute_retained_pause(&store, &previous),
+                );
+                tokio::pin!(pending);
+                tokio::time::timeout(Duration::from_secs(4), async {
+                    tokio::select! {
+                        () = adapter.checking_absence.notified() => {}
+                        result = &mut pending => panic!("Pause returned ahead of provider absence: {:?}", result.err()),
+                    }
+                })
+                .await
+                .expect("the predecessor must apply Suspend before observing absence");
+            }
+            assert_eq!(adapter.suspend_calls(), 1);
+            assert_eq!(
+                *adapter.suspended_generation.lock().unwrap(),
+                Some(adoption.generation)
+            );
+            assert_eq!(
+                adapter.physical_transitions.lock().unwrap().as_slice(),
+                std::slice::from_ref(&permit)
+            );
+        } else {
+            assert_eq!(adapter.suspend_calls(), 0);
+            assert_eq!(*adapter.suspended_generation.lock().unwrap(), None);
+            assert!(adapter.physical_transitions.lock().unwrap().is_empty());
+        }
+        assert_eq!(
+            store.read_pause_suspend_replay(&previous).await.unwrap(),
+            Some(permit.clone())
+        );
+        assert_eq!(
+            store
+                .get_sandbox(&pausing.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .status,
+            SandboxStatus::Pausing
+        );
+        adapter.confirm_compute_absence();
+
+        let collection = client.database(&name).collection::<Document>("sandboxes");
+        assert_eq!(collection.update_one(doc! {"_id": pausing.id.as_str()}, doc! {
+            "$set": {"op_lease.owner_member": "previous-member", "op_lease.lease_until_ms": 0_i64}
+        }).await.unwrap().modified_count, 1);
+        let worker = retained_worker(store.clone(), adapter.clone()).await;
+        let effects = retained_effects(&worker, store.clone(), adapter.clone(), custody).await;
+        worker
+            .install_scoped_operations(
+                store.clone(),
+                SandboxReceiver(Arc::new(StoppedPauseReceiver)),
+                effects,
+            )
+            .unwrap();
+        assert_eq!(worker.run_due(SystemTime::now()).await.unwrap(), 1);
+        let paused = store.get_sandbox(&pausing.id).await.unwrap().unwrap();
+        assert_eq!(paused.status, SandboxStatus::Paused);
+        assert!(paused.runtime.is_none());
+        assert_eq!(paused.retained_runtime_binding(), Some(source));
+        assert_eq!(paused.lifecycle.home, original.lifecycle.home);
+        assert_eq!(
+            adapter.suspend_calls(),
+            1 + usize::from(provider_already_applied)
+        );
+        assert_eq!(
+            adapter.physical_transitions.lock().unwrap().as_slice(),
+            std::slice::from_ref(&permit)
+        );
+        assert_eq!(
+            *adapter.suspended_generation.lock().unwrap(),
+            Some(adoption.generation)
+        );
+        assert!(store
+            .read_pause_suspend_replay(&previous)
+            .await
+            .unwrap()
+            .is_none());
+        client.database(&name).drop().await.unwrap();
+    }
+}

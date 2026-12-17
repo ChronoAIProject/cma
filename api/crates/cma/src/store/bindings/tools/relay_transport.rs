@@ -1,25 +1,44 @@
 //! Preserve the runtime and issuer authority while admitting one idle reload.
 use super::*;
+use crate::store::agent_tool_open::OpenPublication;
 use layer2_core::sandbox::store::AgentProvenanceSnapshot;
 use layer2_core::sandbox::{
-    AgentOperationDelivery, AgentOperationIntent, AgentStatus, AgentWorkStep, SandboxStatus,
+    AgentOperationDelivery, AgentOperationIntent, AgentStatus, SandboxStatus,
 };
+
+pub(super) struct RelayLineage {
+    pub snapshot: AgentProvenanceSnapshot,
+    pub binding: ProviderBinding,
+    pub conversation: BindingConversation,
+}
 
 impl MongoProviderToolSource {
     pub(super) async fn current_relay_lineage(
         &self,
         scope: &Scope,
         session: &mut ClientSession,
-    ) -> transaction::Result<(AgentProvenanceSnapshot, ProviderBinding)> {
+    ) -> transaction::Result<RelayLineage> {
         self.store
             .bindings
             .safety
             .require_associations()
             .map_err(unavailable)?;
-        let conversation=self.store.bindings.conversations.find_one(doc! {
-            "record.agent_id":scope.agent_id.as_str(), "record.binding_id":&scope.binding_id,
-            "record.generation":integer(scope.binding_generation).map_err(unavailable)?, "record.borrowed":{"$ne":true},
-        }).session(&mut *session).await?.map(read_conversation).transpose().map_err(unavailable)?.ok_or_else(refused)?;
+        let query = binding_generation_agent_query(
+            &scope.binding_id,
+            scope.binding_generation,
+            scope.agent_id.as_str(),
+        )?;
+        let conversation = self
+            .store
+            .bindings
+            .conversations
+            .find_one(query)
+            .session(&mut *session)
+            .await?
+            .map(read_conversation)
+            .transpose()
+            .map_err(unavailable)?
+            .ok_or_else(refused)?;
         let binding = self
             .store
             .bindings
@@ -43,10 +62,15 @@ impl MongoProviderToolSource {
         // Settings may legitimately change after installation. The creation,
         // provider, native runtime and pinned profiles must still match exactly.
         current.request_sha256 = scope.request_sha256.clone();
+        current.numbered_open.clone_from(&scope.numbered_open);
         if current != *scope {
             return Err(refused().into());
         }
-        Ok((snapshot, binding))
+        Ok(RelayLineage {
+            snapshot,
+            binding,
+            conversation,
+        })
     }
 
     pub(super) async fn fence_relay_lineage(
@@ -55,7 +79,25 @@ impl MongoProviderToolSource {
         binding: &ProviderBinding,
         session: &mut ClientSession,
     ) -> transaction::Result<()> {
-        let guarded=self.store.bindings.records.update_one(doc!{"_id":&binding.binding_id,"revision":integer(binding.revision).map_err(unavailable)?},doc!{"$inc":{"tool_open_fence":1_i64}}).session(&mut *session).await?;
+        let guarded = self
+            .store
+            .bindings
+            .records
+            .update_one(
+                doc! {
+                    "_id": &binding.binding_id,
+                    "document_schema_version": DOCUMENT_SCHEMA_VERSION,
+                    "revision": integer(binding.revision).map_err(unavailable)?,
+                    "generation": integer(binding.generation).map_err(unavailable)?,
+                    "record.owner": binding.owner.as_str(),
+                    "record.sandbox_id": binding.sandbox_id.as_str(),
+                    "record.workspace_id": binding.workspace_id.as_str(),
+                    "record.key_sha256": &binding.key_sha256
+                },
+                doc! {"$inc": {"tool_open_fence": 1_i64}},
+            )
+            .session(&mut *session)
+            .await?;
         if guarded.matched_count != 1 {
             return Err(refused().into());
         }
@@ -85,7 +127,9 @@ impl MongoProviderToolSource {
         let original = read(&document, &original.scope)?;
         let scope = &original.scope;
         let authority = self.relay_authority(scope)?;
-        let (snapshot, binding) = self.current_relay_lineage(scope, session).await?;
+        let RelayLineage {
+            snapshot, binding, ..
+        } = self.current_relay_lineage(scope, session).await?;
         let agent = snapshot
             .resource
             .lineage
@@ -110,26 +154,27 @@ impl MongoProviderToolSource {
         // Credential rotation invalidates stale proxy observations. Reobserve
         // the original runtime before admitting its descriptor reload.
         observed.validate_for(&current_proxy)?;
-        let completed = agent.work.lease.is_none() && agent.work.step == AgentWorkStep::None;
-        let recovering = agent.work.step == AgentWorkStep::PublishConnection
-            && agent.work.lease.as_ref().is_some_and(|lease| {
-                lease.fence == fence
-                    && layer2_core::seconds_from_rfc3339(&lease.expires_at).is_some_and(|expiry| {
-                        std::time::UNIX_EPOCH + std::time::Duration::from_secs(expiry)
-                            > std::time::SystemTime::now()
-                    })
-            });
+        let settled = if scope.numbered_open.is_some() {
+            let (_, publication) = self
+                .read_numbered_open(scope, request, fence, session)
+                .await?;
+            publication == OpenPublication::Published
+        } else {
+            fence > 0
+                && agent.status == AgentStatus::Ready
+                && agent.operation_lease().is_none()
+                && agent.operation_fence() == fence
+        };
         if original.conversation != conversation
             || original.boot_id != observed.boot_id
             || scope.runtime.runtime_id != runtime.0
-            || scope.request_sha256 != request.request_sha256
+            || !scope.matches_open(request)
             || scope
                 .runtime
                 .boot_id
                 .as_ref()
                 .is_some_and(|boot| boot != &observed.boot_id)
-            || !(completed || recovering)
-            || fence.checked_add(1) != Some(agent.work.next_fence)
+            || !settled
             || requested_origin.is_some_and(|origin| {
                 url::Url::parse(origin).ok().as_ref().map(url::Url::as_str)
                     != Some(authority.origin.as_str())
@@ -143,10 +188,12 @@ impl MongoProviderToolSource {
         }
         let existing = self.relay_record(scope, session).await?;
         if let Some(previous) = &existing {
-            if previous
-                .conversation
-                .as_deref()
-                .is_some_and(|id| id != conversation)
+            if previous.request != *request
+                || previous.fence > fence
+                || previous
+                    .conversation
+                    .as_deref()
+                    .is_some_and(|id| id != conversation)
                 || previous
                     .boot_id
                     .as_deref()

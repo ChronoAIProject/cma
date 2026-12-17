@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { browserHistory } from './browserHistory';
+import { readInventoryStatus, type InventoryStatus } from './inventoryStatus';
 import { DOCS_PATHS, docsView, type DocsView } from './docsRoutes';
 
 export type ProfileKind = 'agent' | 'workspace' | 'sandbox';
@@ -10,13 +11,17 @@ export type AppRoute =
   | { readonly kind: 'artifacts' }
   | { readonly kind: 'document'; readonly documentId: string }
   | { readonly kind: 'event_gateway' }
-  | { readonly kind: 'image_manager' }
   | { readonly kind: 'docs'; readonly view?: DocsView }
   | { readonly kind: 'sandbox'; readonly sandboxId: string }
   | { readonly kind: 'workspace'; readonly workspaceId: string }
   | { readonly kind: 'agent'; readonly agentId: string }
   | { readonly kind: 'agent_share'; readonly shareId: string }
-  | { readonly kind: 'inventory'; readonly organization?: string; readonly shared?: boolean }
+  | {
+      readonly kind: 'inventory';
+      readonly organization?: string;
+      readonly shared?: boolean;
+      readonly status?: InventoryStatus;
+    }
   | { readonly kind: 'bots' }
   | { readonly kind: 'bot_new' }
   | { readonly kind: 'bot'; readonly botId: string }
@@ -37,9 +42,16 @@ export type AppRoute =
   | { readonly kind: 'launch'; readonly launchId: string }
   | { readonly kind: 'operations' }
   | { readonly kind: 'usage' }
+  | { readonly kind: 'account_deletion' }
   | { readonly kind: 'not_found'; readonly pathname: string };
 
 const PROFILE_KINDS: readonly ProfileKind[] = ['agent', 'workspace', 'sandbox'];
+
+export type BotRoute = Extract<AppRoute, { kind: 'bots' | 'bot_new' | 'bot' }>;
+
+export function isBotRoute(route: AppRoute): route is BotRoute {
+  return route.kind === 'bots' || route.kind === 'bot_new' || route.kind === 'bot';
+}
 
 function isProfileKind(value: string): value is ProfileKind {
   return (PROFILE_KINDS as readonly string[]).includes(value);
@@ -63,6 +75,12 @@ export function parseRoute(pathname: string): AppRoute {
     return { kind: 'not_found', pathname };
   }
 
+  // The documented compatibility entry redirects to /console. Accept both
+  // paths when the Web app serves that destination.
+  if (pathname === '/console' || pathname === '/event-gateway/legacy-console') {
+    return { kind: 'event_gateway' };
+  }
+
   const raw = pathname.slice(1).split('/');
   const segments = raw.map(decodeSegment);
   if (segments.some((pathSegment) => pathSegment === null)) {
@@ -74,8 +92,6 @@ export function parseRoute(pathname: string): AppRoute {
     switch (path[0]) {
       case 'event-gateway':
         return { kind: 'event_gateway' };
-      case 'image-manager':
-        return { kind: 'not_found', pathname };
       case 'artifacts':
         return { kind: 'artifacts' };
       case 'docs':
@@ -106,6 +122,7 @@ export function parseRoute(pathname: string): AppRoute {
 
   if (path.length === 2) {
     const [resource = '', id = ''] = path;
+    if (resource === 'account' && id === 'deletion') return { kind: 'account_deletion' };
     if (resource === 'settings' && (id === 'general' || id === 'usage')) return { kind: 'usage' };
     if (resource === 'docs') {
       const view = docsView(`/docs/${id}`);
@@ -166,8 +183,6 @@ export function routePath(route: AppRoute): string {
       return '/agent-manager';
     case 'event_gateway':
       return '/event-gateway';
-    case 'image_manager':
-      return '/image-manager';
     case 'artifacts':
       return '/artifacts';
     case 'document':
@@ -221,6 +236,8 @@ export function routePath(route: AppRoute): string {
       return '/operations';
     case 'usage':
       return '/usage';
+    case 'account_deletion':
+      return '/account/deletion';
     case 'not_found':
       return route.pathname;
   }
@@ -230,11 +247,16 @@ export interface AppRouter {
   readonly route: AppRoute;
   readonly backgroundRoute?: AppRoute;
   readonly usageAppearanceNotice?: boolean;
+  readonly billingReturn?: boolean;
   readonly closeUsage?: () => void;
-  readonly navigate: (route: AppRoute, options?: { readonly replace?: boolean }) => void;
+  readonly navigate: (
+    route: AppRoute,
+    options?: { readonly replace?: boolean; readonly onCommit?: () => void },
+  ) => void;
 }
 
 interface RouteState {
+  readonly billingReturn?: boolean;
   readonly route: AppRoute;
   readonly backgroundRoute?: AppRoute;
   readonly usageAppearanceNotice?: boolean;
@@ -244,17 +266,22 @@ const SAFE_USAGE_BACKGROUND: AppRoute = { kind: 'agent_manager' };
 function savedBackground(): AppRoute | undefined {
   const value: unknown = window.history.state?.usageBackground;
   if (typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//')) return;
-  const path = new URL(value, window.location.origin).pathname;
-  const route = parseRoute(path);
+  const route = parseRoute(new URL(value, window.location.origin).pathname);
   return route.kind === 'usage' || route.kind === 'not_found' ? undefined : route;
 }
 
 /** Retired URLs replace their entry; Back never repeats the redirect. */
 function currentRoute(): RouteState {
   const path = window.location.pathname;
-  const route = parseRoute(path);
+  const parsed = parseRoute(path);
+  const status =
+    path === '/agents' ? readInventoryStatus(window.history.state?.inventoryStatus) : undefined;
+  const route =
+    parsed.kind === 'inventory' && status !== undefined ? { ...parsed, status } : parsed;
   const usageAppearanceNotice = path === '/settings' || path === '/settings/general';
   if (
+    path === '/console' ||
+    path === '/event-gateway/legacy-console' ||
     path === '/developer' ||
     path === '/settings' ||
     (path.startsWith('/settings/') && route.kind === 'usage')
@@ -268,6 +295,8 @@ function currentRoute(): RouteState {
   return {
     route,
     usageAppearanceNotice,
+    billingReturn:
+      path === '/usage' && window.location.search === '?billing_return=1' && !window.location.hash,
     backgroundRoute:
       route.kind === 'usage' ? (savedBackground() ?? SAFE_USAGE_BACKGROUND) : undefined,
   };
@@ -303,14 +332,28 @@ export function useAppRouter(): AppRouter {
         ? window.location.pathname + window.location.search + window.location.hash
         : undefined;
       const path = routePath(next);
+      const personalInventory = next.kind === 'inventory' && path === '/agents';
+      const editingStatus =
+        personalInventory &&
+        next.status !== undefined &&
+        options?.replace &&
+        path === window.location.pathname;
       const historyState =
         next.kind === 'usage'
           ? opening
-            ? { usageBackground: background }
+            ? {
+                usageBackground: background,
+                ...(current.kind === 'artifacts' && {
+                  artifactLibrary: window.history.state?.artifactLibrary,
+                }),
+              }
             : window.history.state
-          : null;
+          : personalInventory
+            ? { inventoryStatus: next.status ?? null }
+            : null;
       if (current.kind === 'usage' && next.kind === 'usage' && !options?.replace) return;
-      controller().navigate(path, historyState, options?.replace);
+      const url = editingStatus ? path + window.location.search + window.location.hash : path;
+      controller().navigate(url, historyState, options?.replace, options?.onCommit);
     },
     [controller],
   );

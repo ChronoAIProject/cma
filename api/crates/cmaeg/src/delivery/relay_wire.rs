@@ -15,18 +15,7 @@ pub(super) fn credential_secret(credential: Credential<'_>) -> Result<&Secret, D
     }
     Ok(secret)
 }
-pub(super) fn serialize_reply(
-    message_id: &str,
-    text: &str,
-    markup: Option<&serde_json::Value>,
-    thread_reply: bool,
-) -> Result<Vec<u8>, serde_json::Error> {
-    let mut body = serde_json::json!({"message_id":message_id,"reply":{"text":text,"metadata":markup.map(|value|serde_json::json!({"reply_markup":value}))}});
-    if thread_reply {
-        body["thread_reply"] = true.into();
-    }
-    serde_json::to_vec(&body)
-}
+pub(super) use cmaeg_delivery::relay_wire::{serialize_reply, valid_id};
 /// The bearer and JSON headers reqwest's `bearer_auth` and `json` set, with the
 /// credential marked sensitive. `None` when the credential is not a header value.
 pub(super) fn headers(secret: &Secret) -> Option<HeaderMap> {
@@ -36,9 +25,6 @@ pub(super) fn headers(secret: &Secret) -> Option<HeaderMap> {
     headers.insert(AUTHORIZATION, authorization);
     headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
     Some(headers)
-}
-pub(super) fn valid_id(value: &str) -> bool {
-    !value.is_empty() && value.len() <= 512 && !value.chars().any(char::is_control)
 }
 pub(super) fn retry_after(headers: &HeaderMap) -> u64 {
     let Some(raw) = headers

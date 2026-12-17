@@ -1,4 +1,8 @@
 use super::*;
+use crate::store::agent_log_integrity::{
+    NORMAL_AGENT_LOG_BYTES, NORMAL_AGENT_LOG_ENTRIES, STOP_AGENT_LOG_BYTES,
+};
+use crate::store::sandbox_mongo_integration_tests::capacity_fixtures::fill_to;
 use layer2_core::sandbox::{
     AgentConversationError, AgentMessageAssembly, AgentUpdateRecorder, DurableAgentUpdateRecorder,
 };
@@ -21,13 +25,7 @@ struct Fixture {
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
 async fn exhausted_terminal_reserve_preserves_prefix_and_never_acknowledges() {
     let mut f = Fixture::new().await;
-    f.full = crate::store::sandbox_mongo_integration_tests::capacity_fixtures::fill_to(
-        &f.store,
-        f.full.clone(),
-        Some(10_064),
-        None,
-    )
-    .await;
+    f.full = fill_to(&f.store, f.full.clone(), Some(10_064), None).await;
     let recorder = DurableAgentUpdateRecorder::new(f.store.clone());
     let mut assembly = AgentMessageAssembly::default();
     recorder
@@ -35,7 +33,7 @@ async fn exhausted_terminal_reserve_preserves_prefix_and_never_acknowledges() {
             &f.full.id,
             1,
             &mut assembly,
-            ConversationUpdate::Said(layer3_adapter::SessionUpdate::AgentMessageChunk(
+            &ConversationUpdate::Said(layer3_adapter::SessionUpdate::AgentMessageChunk(
                 layer3_adapter::ContentChunk::new(layer3_adapter::ContentBlock::from(
                     "Retained private prefix",
                 )),
@@ -72,9 +70,9 @@ async fn exhausted_terminal_reserve_preserves_prefix_and_never_acknowledges() {
 }
 impl Fixture {
     async fn new() -> Self {
-        Self::with_bytes(false).await
+        Self::with_capacity(None).await
     }
-    async fn with_bytes(bytes: bool) -> Self {
+    async fn with_capacity(byte_limit: Option<usize>) -> Self {
         let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").unwrap();
         let app = format!("capacity-terminal-{}", uuid::Uuid::new_v4());
         let mut options = ClientOptions::parse(&uri).await.unwrap();
@@ -86,7 +84,13 @@ impl Fixture {
         let ready = ready_conversation_fixture(&store, "terminal_transaction").await;
         let turn = begin_stored_conversation_turn(&store, ready).await;
         store.commit_agent_conversation(turn.clone()).await.unwrap();
-        let full = fill_normal_capacity(&store, turn.agent, bytes).await;
+        let full = fill_to(
+            &store,
+            turn.agent,
+            byte_limit.is_none().then_some(NORMAL_AGENT_LOG_ENTRIES),
+            byte_limit,
+        )
+        .await;
         Self {
             store,
             client,
@@ -229,7 +233,7 @@ async fn committed_unknown_native_terminal_is_proved_and_replayed_once() {
             &f.full.id,
             1,
             &mut AgentMessageAssembly::default(),
-            update.clone(),
+            &update,
             MINUTE.into(),
         )
         .await;
@@ -242,7 +246,7 @@ async fn committed_unknown_native_terminal_is_proved_and_replayed_once() {
             &f.full.id,
             1,
             &mut AgentMessageAssembly::default(),
-            update,
+            &update,
             MINUTE.into(),
         )
         .await
@@ -266,7 +270,7 @@ async fn unproved_native_terminal_commit_returns_typed_unknown_without_assuming_
     let mut assembly = AgentMessageAssembly::default();
     let started = Instant::now();
     let result = recorder
-        .record_update(&f.full.id, 1, &mut assembly, update.clone(), MINUTE.into())
+        .record_update(&f.full.id, 1, &mut assembly, &update, MINUTE.into())
         .await;
     f.off().await;
     assert!(started.elapsed() < Duration::from_secs(120));
@@ -280,7 +284,7 @@ async fn unproved_native_terminal_commit_returns_typed_unknown_without_assuming_
         Some(f.full.clone())
     );
     recorder
-        .record_update(&f.full.id, 1, &mut assembly, update, MINUTE.into())
+        .record_update(&f.full.id, 1, &mut assembly, &update, MINUTE.into())
         .await
         .unwrap();
     f.one_terminal().await;
@@ -304,7 +308,14 @@ async fn visible_capacity_failure_replays_prefix_once_through_both_unknown_commi
 }
 
 async fn prefix_failure_unknown(committed: bool, retained: bool) {
-    let f = Fixture::with_bytes(true).await;
+    let byte_limit = if retained {
+        // Reserve room for the failure rows while the full prefix exceeds the
+        // current terminal allowance.
+        STOP_AGENT_LOG_BYTES - 4096
+    } else {
+        NORMAL_AGENT_LOG_BYTES
+    };
+    let f = Fixture::with_capacity(Some(byte_limit)).await;
     let recorder = DurableAgentUpdateRecorder::new(f.store.clone());
     let mut assembly = AgentMessageAssembly::default();
     let text = if retained {
@@ -317,7 +328,7 @@ async fn prefix_failure_unknown(committed: bool, retained: bool) {
             &f.full.id,
             1,
             &mut assembly,
-            ConversationUpdate::Said(layer3_adapter::SessionUpdate::AgentMessageChunk(
+            &ConversationUpdate::Said(layer3_adapter::SessionUpdate::AgentMessageChunk(
                 layer3_adapter::ContentChunk::new(layer3_adapter::ContentBlock::from(text.clone())),
             )),
             MINUTE.into(),
@@ -358,7 +369,7 @@ async fn prefix_failure_unknown(committed: bool, retained: bool) {
     }
     let started = Instant::now();
     let result = recorder
-        .record_update(&current.id, 1, &mut assembly, update.clone(), MINUTE.into())
+        .record_update(&current.id, 1, &mut assembly, &update, MINUTE.into())
         .await;
     f.off().await;
     assert!(started.elapsed() < Duration::from_secs(120));
@@ -419,7 +430,7 @@ async fn prefix_failure_unknown(committed: bool, retained: bool) {
             &current.id,
             1,
             &mut AgentMessageAssembly::default(),
-            update,
+            &update,
             MINUTE.into()
         )
         .await

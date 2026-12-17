@@ -38,14 +38,17 @@ impl UsageWorkers {
     }
     pub(crate) fn spawn(self, shutdown: &mut crate::shutdown::ShutdownCoordinator) {
         if let Some(projection) = self.store.spawn_usage_projection(shutdown.subscribe()) {
-            shutdown.push(projection);
+            shutdown.push("usage_projection", projection);
         }
-        shutdown.push(self.store.spawn_usage_meter(shutdown.subscribe()));
+        shutdown.push(
+            "usage_meter",
+            self.store.spawn_usage_meter(shutdown.subscribe()),
+        );
         if let Some(exporter) = self.usage_exporter {
-            shutdown.push(exporter.spawn(shutdown.subscribe()));
+            shutdown.push("usage_export", exporter.spawn(shutdown.subscribe()));
         }
         if let Some(exporter) = self.exporter {
-            shutdown.push(exporter.spawn(shutdown.subscribe()));
+            shutdown.push("usage_billing_export", exporter.spawn(shutdown.subscribe()));
         }
     }
 }

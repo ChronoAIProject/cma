@@ -1,65 +1,44 @@
 use super::*;
 
-fn row(step: bson::Bson, attempts: u32, seconds: u64) -> Document {
+fn row(op: MajorOpKind, attempts: u32, seconds: u64) -> Document {
     let now = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
     doc! { "work_pending": true, "work_ready_at": layer2_core::rfc3339_at(now + Duration::from_secs(seconds)),
-    "work_lease_expires_at": bson::Bson::Null,
+    "work_lease_expires_at": bson::Bson::Null, "op_lease": { "op_kind": bson::serialize_to_bson(&op).unwrap() },
     "record": { "updated_at": layer2_core::rfc3339_at(now),
-        "work": { "step": step, "attempts": i64::from(attempts),
-            "ready_at": layer2_core::rfc3339_at(now + Duration::from_secs(seconds)) } } }
+        "work": { "attempts": i64::from(attempts) } } }
 }
 
 #[test]
 fn parked_projection_distinguishes_pending_probes_from_foreground_work_and_reset_attempts() {
-    let maintenance = bson::serialize_to_bson(&AgentWorkStep::CloseProcess).unwrap();
+    let maintenance = MajorOpKind::StopAgent;
     assert_eq!(
-        parked_step("agents", &row(maintenance.clone(), 13, 1800)),
-        Ok(Some("close_process"))
+        parked_step("agents", &row(maintenance, 13, 1800)),
+        Ok(Some("stop_agent"))
     );
     assert_eq!(
-        parked_step("agents", &row(maintenance.clone(), 4, 1800)),
-        Ok(Some("close_process"))
+        parked_step("agents", &row(maintenance, 4, 1800)),
+        Ok(Some("stop_agent"))
     );
-    assert_eq!(
-        parked_step("agents", &row(maintenance.clone(), 0, 1800)),
-        Ok(None)
-    );
+    assert_eq!(parked_step("agents", &row(maintenance, 0, 1800)), Ok(None));
     assert_eq!(parked_step("agents", &row(maintenance, 12, 300)), Ok(None));
     assert_eq!(
-        parked_step(
-            "agents",
-            &row(
-                bson::serialize_to_bson(&AgentWorkStep::PublishConnection).unwrap(),
-                50,
-                1800
-            )
-        ),
+        parked_step("agents", &row(MajorOpKind::StartAgent, 50, 1800)),
         Ok(None)
     );
-    let mut lifecycle = row(
-        bson::serialize_to_bson(&SandboxWorkStep::RunLifecycleOperation).unwrap(),
-        13,
-        1800,
+    assert_eq!(
+        parked_step("sandboxes", &row(MajorOpKind::PauseSandbox, 13, 1800)),
+        Ok(Some("pause_sandbox"))
     );
     assert_eq!(
-        parked_step("sandboxes", &lifecycle),
-        Ok(Some("run_lifecycle_operation"))
+        parked_step("sandboxes", &row(MajorOpKind::ReviveSandbox, 13, 1800)),
+        Ok(None)
     );
-    lifecycle
-        .get_document_mut("record")
-        .unwrap()
-        .insert("lifecycle", doc! { "operation": { "purpose": "revive" } });
-    assert_eq!(parked_step("sandboxes", &lifecycle), Ok(None));
 }
 
 #[test]
 fn malformed_projection_does_not_claim_a_complete_population() {
     assert_eq!(parked_step("agents", &doc! {}), Err(()));
-    let mut invalid = row(
-        bson::serialize_to_bson(&AgentWorkStep::CloseProcess).unwrap(),
-        13,
-        1800,
-    );
+    let mut invalid = row(MajorOpKind::StopAgent, 13, 1800);
     invalid
         .get_document_mut("record")
         .unwrap()
@@ -95,27 +74,20 @@ async fn parked_projection_uses_existing_indexes_and_refuses_truncated_samples()
             .unwrap();
     }
     let agents = database.collection::<Document>("agents");
-    let step = bson::serialize_to_bson(&AgentWorkStep::CloseProcess).unwrap();
+    let operation = MajorOpKind::StopAgent;
+    agents.insert_one(row(operation, 13, 1800)).await.unwrap();
     agents
-        .insert_one(row(step.clone(), 13, 1800))
-        .await
-        .unwrap();
-    agents
-        .insert_one(row(
-            bson::serialize_to_bson(&AgentWorkStep::PublishConnection).unwrap(),
-            13,
-            1800,
-        ))
+        .insert_one(row(MajorOpKind::StartAgent, 13, 1800))
         .await
         .unwrap();
     let observer = ParkedObserver::new(database.clone());
     assert_eq!(
         observer.read("agents").await.unwrap(),
-        BTreeMap::from([("close_process", 1)])
+        BTreeMap::from([("stop_agent", 1)])
     );
     assert!(observer.read("sandboxes").await.unwrap().is_empty());
     agents
-        .insert_many((0..ROW_LIMIT).map(|_| row(step.clone(), 13, 1800)))
+        .insert_many((0..ROW_LIMIT).map(|_| row(operation, 13, 1800)))
         .await
         .unwrap();
     assert!(observer.read("agents").await.is_err());

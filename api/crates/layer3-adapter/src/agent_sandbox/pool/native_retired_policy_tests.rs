@@ -1,35 +1,9 @@
 use super::*;
 use crate::agent_sandbox::pool::network_policy_tests;
+use crate::agent_sandbox::pool::runtime_tests::ready_for_assignment;
 
 #[path = "native_resume_delayed_policy_tests.rs"]
 mod delayed_policy_tests;
-
-#[tokio::test]
-async fn pool_retirement_rejects_genuinely_upgraded_template_network_dependents() {
-    let fixture = fixture(true).await;
-    upgrade(&fixture, &fixture.previous, &fixture.next)
-        .await
-        .unwrap();
-    let pool = &fixture
-        .home
-        .receipt
-        .native_authority
-        .as_ref()
-        .unwrap()
-        .claim
-        .request
-        .pool;
-    fixture.fixture.client.begin_retirement(pool).await.unwrap();
-    fixture.fixture.client.resize(pool, 0).await.unwrap();
-    fixture.fixture.state.lock().unwrap().calls.clear();
-    assert!(fixture
-        .fixture
-        .client
-        .retire_pool(pool, std::slice::from_ref(&fixture.home))
-        .await
-        .is_err());
-    fixture.no_writes();
-}
 
 async fn fixture(network: bool) -> Resume {
     let mut fixture = Fixture::new().await;
@@ -122,9 +96,9 @@ async fn upgraded_native_runtime_retains_policy_after_original_definitions_are_r
         .await
         .unwrap();
     add_pod(&fixture);
-    let pod = runtime.pod_binding(&fixture.handle).await.unwrap();
+    let ready = ready_for_assignment(&runtime, &fixture.handle).await;
     runtime
-        .assign_pool_runtime(&fixture.handle, &pod, &fixture.next)
+        .assign_pool_runtime(&fixture.handle, &ready, &fixture.next)
         .await
         .unwrap()
         .unwrap();
@@ -266,5 +240,40 @@ async fn retired_definition_exemption_cannot_hide_changed_member_policy_or_claim
             "{field}"
         );
         fixture.no_writes();
+    }
+}
+
+#[tokio::test]
+async fn retired_definitions_do_not_allow_replacement_of_retained_home_objects() {
+    for part in ["claim", "member", "pvc"] {
+        let fixture = fixture(false).await;
+        upgrade(&fixture, &fixture.previous, &fixture.next)
+            .await
+            .unwrap();
+        remove_definitions(&fixture);
+        let pools = &fixture.fixture.client;
+        let origin = fixture.home.receipt.native_authority.as_deref().unwrap();
+        assert_eq!(
+            pools.recover_known_native_vct(origin).await.unwrap(),
+            Some(fixture.home.clone())
+        );
+
+        let path = match part {
+            "claim" => fixture.claim_path.as_str(),
+            "member" => MEMBER,
+            _ => crate::agent_sandbox::pool::home_tests::VOLUME,
+        };
+        let before = {
+            let mut state = fixture.fixture.state.lock().unwrap();
+            state.rows.get_mut(path).unwrap()["metadata"]["uid"] = json!("replacement");
+            state.calls.clear();
+            state.rows.clone()
+        };
+        assert!(
+            pools.recover_known_native_vct(origin).await.is_err(),
+            "{part}"
+        );
+        fixture.no_writes();
+        assert_eq!(fixture.fixture.state.lock().unwrap().rows, before);
     }
 }

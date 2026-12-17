@@ -1,4 +1,4 @@
-import { ApiError, retryAfterMilliseconds } from '@cma/client';
+import { ApiError, retryAfterMilliseconds, type RepositoryScopeRepair } from '@cma/client';
 
 export const subscriptionService = 'cma:codex-subscription';
 
@@ -92,7 +92,7 @@ export class ConnectionFailure extends ApiError {
       status === 401
         ? 'Your CMA sign-in has expired. Sign in again to continue.'
         : code === 'connection_target_not_found'
-          ? 'This sandbox or session is no longer available.'
+          ? 'This Sandbox is no longer available.'
           : code === 'connection_changed'
             ? 'This sign-in attempt has changed. Connect again to continue.'
             : status === 429
@@ -104,6 +104,23 @@ export class ConnectionFailure extends ApiError {
     );
     this.name = 'ConnectionFailure';
   }
+}
+
+export function isTerminalConnectionFailure(cause: unknown): boolean {
+  return cause instanceof ConnectionFailure && cause.code === 'connection_target_not_found';
+}
+
+export type GitHubScopeRequest = {
+  readonly github_operation: RepositoryScopeRepair['operation'];
+  readonly github_connection_id: string;
+};
+
+export function readRepositoryConnections(
+  target: ConnectionTarget,
+  signal: AbortSignal,
+  scope?: GitHubScopeRequest,
+) {
+  return post<unknown>('repository-access', { target, ...scope }, signal);
 }
 
 async function post<T>(action: string, body: unknown, signal?: AbortSignal): Promise<T> {

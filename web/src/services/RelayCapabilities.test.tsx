@@ -1,5 +1,6 @@
+import { renderServiceWithQueryClient as render } from '../data/services/test-support';
 import { StrictMode } from 'react';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { RelayCapabilitiesProvider, useRelayCapabilities } from './RelayCapabilities';
 const response = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
@@ -25,7 +26,16 @@ function Portal({
   denied?: (status?: number) => void;
 }) {
   return (
-    <RelayCapabilitiesProvider key={owner} denied={denied}>
+    <RelayCapabilitiesProvider
+      key={owner}
+      session={{
+        authenticated: true,
+        subject: owner,
+        permissions: [],
+        expires_at: 9_999_999_999,
+      }}
+      denied={denied}
+    >
       <Probe />
       <Probe />
     </RelayCapabilitiesProvider>
@@ -97,6 +107,20 @@ it('retries a failed discovery only on explicit action', async () => {
   expect(await screen.findAllByText('legacy')).toHaveLength(2);
   expect(fetcher).toHaveBeenCalledTimes(2);
 });
+it('withdraws capabilities when an explicit refresh is refused', async () => {
+  const fetcher = vi
+    .fn()
+    .mockResolvedValueOnce(response({ relay_authoring: { platforms: [{ id: 'discord' }] } }))
+    .mockResolvedValueOnce(response({}, 403));
+  vi.stubGlobal('fetch', fetcher);
+  const denied = vi.fn();
+  render(<Portal owner="alice" denied={denied} />);
+  expect(await screen.findAllByText('discord')).toHaveLength(2);
+  fireEvent.click(screen.getAllByRole('button', { name: 'Retry' })[0]!);
+  await waitFor(() => expect(denied).toHaveBeenCalledWith(403));
+  expect(screen.queryAllByText('discord')).toHaveLength(0);
+});
+
 it('does not show a previous owner response after identity changes', async () => {
   let complete!: (value: Response) => void;
   vi.stubGlobal(
@@ -112,6 +136,7 @@ it('does not show a previous owner response after identity changes', async () =>
       .mockResolvedValueOnce(response({ platforms: [] })),
   );
   const view = render(<Portal owner="alice" />);
+  await act(async () => {});
   view.rerender(<Portal owner="bob" />);
   expect(await screen.findAllByText('legacy')).toHaveLength(2);
   await act(async () =>

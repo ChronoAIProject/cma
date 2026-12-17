@@ -247,13 +247,19 @@ impl AgentLogCheckpoint {
                 ));
             }
             AgentLogKind::SkillInstallationChanged { .. }
-            | AgentLogKind::WorkStepCompleted { .. }
-            | AgentLogKind::WorkStepFailed { .. }
+            | AgentLogKind::AgentMessageDelta { .. }
+            | AgentLogKind::Historical { .. }
+            | AgentLogKind::InitialPreparationFailed { .. }
+            | AgentLogKind::LifecycleCapacityExhausted { .. }
+            | AgentLogKind::ControlOperationFailed { .. }
             | AgentLogKind::ToolCallStarted { .. }
             | AgentLogKind::ToolCallUpdated { .. }
             | AgentLogKind::ToolOutputReported { .. }
+            | AgentLogKind::ToolExitCodeReported { .. }
             | AgentLogKind::ApprovalRequested { .. }
             | AgentLogKind::ApprovalResolved { .. }
+            | AgentLogKind::ExternalApprovalRequested { .. }
+            | AgentLogKind::ExternalApprovalResolved { .. }
             | AgentLogKind::Usage { .. }
             | AgentLogKind::RuntimeMetadataChanged { .. }
             | AgentLogKind::UsageUpdated { .. }

@@ -1,7 +1,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { ApiError, type V2AgentCursor } from '@cma/client';
 import { expect, it, vi } from 'vitest';
-import { agentClient } from '../test/agent';
+import { agentClient, agentDeliverables } from '../test/agent';
 import { conversationFromTranscript, foldAgentEvent, foldLiveEvent } from './conversation';
 import { foldV2Item } from './transport/projection';
 import { useRetainedOutput } from './useRetainedOutput';
@@ -69,7 +69,7 @@ it.each([
   async (_, initial) => {
     const read = vi.fn().mockResolvedValue(page);
     const access = {
-      client: agentClient({ readRetainedOutput: read }),
+      client: agentClient({ deliverables: agentDeliverables({ retainedOutput: read }) }),
       agentId: 'agent',
       viewerId: 'owner',
     };
@@ -94,7 +94,7 @@ it.each(['durable', 'v2', 'live'] as const)(
   async (source) => {
     const read = vi.fn().mockResolvedValue(page);
     const access = {
-      client: agentClient({ readRetainedOutput: read }),
+      client: agentClient({ deliverables: agentDeliverables({ retainedOutput: read }) }),
       agentId: 'agent',
       viewerId: 'owner',
     };
@@ -168,7 +168,7 @@ it.each(['absent', 'unavailable'] as const)(
       read.mockResolvedValue({ output: null, offset: 0, content: '', next: null });
     else read.mockRejectedValue(new ApiError(503, 'Temporary read failure'));
     const access = {
-      client: agentClient({ readRetainedOutput: read }),
+      client: agentClient({ deliverables: agentDeliverables({ retainedOutput: read }) }),
       agentId: 'agent',
       viewerId: 'owner',
     };
@@ -200,7 +200,7 @@ it.each(['absent', 'unavailable'] as const)(
 it('refuses a retained prefix for a different turn without showing its bytes', async () => {
   const read = vi.fn().mockResolvedValue({ ...page, output: { ...page.output, turn_sequence: 8 } });
   const access = {
-    client: agentClient({ readRetainedOutput: read }),
+    client: agentClient({ deliverables: agentDeliverables({ retainedOutput: read }) }),
     agentId: 'agent',
     viewerId: 'owner',
   };
@@ -210,4 +210,31 @@ it('refuses a retained prefix for a different turn without showing its bytes', a
   );
   expect(read).toHaveBeenCalledOnce();
   expect(view.result.current.conversation.messages).toEqual([]);
+});
+
+it('aborts a retained prefix on viewer change and ignores the previous viewer’s late bytes', async () => {
+  let finish!: (value: typeof page) => void;
+  const read = vi
+    .fn()
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    )
+    .mockResolvedValueOnce({ output: null, offset: 0, content: '', next: null });
+  const client = agentClient({ deliverables: agentDeliverables({ retainedOutput: read }) });
+  const conversation = history();
+  const hook = renderHook(
+    ({ viewerId }) => useRetainedOutput({ client, agentId: 'agent', viewerId }, conversation),
+    { initialProps: { viewerId: 'former' } },
+  );
+  await waitFor(() => expect(read).toHaveBeenCalledOnce());
+  hook.rerender({ viewerId: 'current' });
+  expect(hook.result.current.conversation.messages).toEqual([]);
+  const options = read.mock.calls[0]?.at(-1);
+  expect(options?.signal?.aborted).toBe(true);
+  await act(async () => finish(page));
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+  expect(hook.result.current.conversation.messages).toEqual([]);
 });

@@ -1,9 +1,13 @@
-import { act, fireEvent, render, renderHook, screen } from '@testing-library/react';
+import { act, fireEvent, screen, within } from '@testing-library/react';
+import {
+  renderWithQueryClient as render,
+  renderHookWithQueryClient as renderHook,
+} from '../../test/query';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError, ProtocolError, TransportError } from '@cma/client';
 import { defaultSelection, type Selection } from './model';
 import { asOf, metricRow, metricsClient, reportFixture } from './testFixtures';
-import { useUsageReport } from './useReport';
+import { useUsageReport } from '../../data/usageReport';
 import { MetricsDashboard } from './MetricsDashboard';
 
 const flush = () => act(async () => {});
@@ -71,6 +75,48 @@ it('exhausts four attempts, stops periodic resubmission, and allows deliberate r
   act(() => hook.result.current.refresh());
   await flush();
   expect(hook.result.current.report).toBeDefined();
+});
+
+it('preserves the seven-day allocation resource and units after one successful Retry', async () => {
+  clock();
+  const api = metricsClient();
+  render(
+    <MetricsDashboard
+      api={api}
+      history={{ events: vi.fn() }}
+      admin={false}
+      principal={owner}
+      selection={{ ...defaultSelection, range: '7d' }}
+      onSelection={() => {}}
+    />,
+  );
+  await flush();
+  fireEvent.click(screen.getByRole('tab', { name: 'Resource usage' }));
+  const chart = () => within(screen.getByRole('region', { name: 'Allocation comparison chart' }));
+  fireEvent.click(chart().getByRole('button', { name: 'Allocation chart resource' }));
+  fireEvent.click(screen.getByRole('option', { name: 'Memory' }));
+  expect(chart().getByText('Memory · GiB-hours in the report period')).toBeVisible();
+
+  api.create.mockRejectedValue(new TransportError('Disconnected'));
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh usage' }));
+  await flush();
+  await act(async () => vi.advanceTimersByTimeAsync(7000));
+  expect(screen.getByText('Could not load usage')).toBeVisible();
+
+  api.create.mockResolvedValue(reportFixture(false, 'recovered-report'));
+  await act(async () => vi.advanceTimersByTimeAsync(8000));
+  const attemptsBeforeRetry = api.create.mock.calls.length;
+  fireEvent.click(screen.getByRole('button', { name: 'Retry usage' }));
+  await flush();
+
+  expect(screen.queryByText('Could not load usage')).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Usage time range' })).toHaveTextContent('Last 7 days');
+  expect(api.create).toHaveBeenCalledTimes(attemptsBeforeRetry + 1);
+  expect(api.sandboxes).toHaveBeenLastCalledWith('recovered-report', expect.anything());
+  expect(chart().getByRole('button', { name: 'Allocation chart resource' })).toHaveTextContent(
+    'Memory',
+  );
+  expect(chart().getByRole('img')).toHaveAccessibleName('Memory allocated GiB-hours by sandbox');
 });
 
 it.each([400, 401, 403, 404, 410])(
@@ -191,10 +237,11 @@ it('labels a same-owner nearest range and fetches children using its exact repor
   expect(api.sandboxes).toHaveBeenCalledWith('report-one', expect.anything());
   expect(rendered.container.querySelector('.usage-loading')).not.toBeInTheDocument();
   expect(screen.getByText(/completion estimate is not available/)).toBeInTheDocument();
-  expect(rendered.container).toHaveTextContent('Capacity reserved over the report period.');
-  expect(rendered.container).toHaveTextContent('Allocated resource-hours for the report period');
+  fireEvent.click(screen.getByRole('tab', { name: 'Resource usage' }));
+  expect(screen.getByRole('region', { name: 'Allocated resource-hours' })).toBeVisible();
   expect(rendered.container).toHaveTextContent('core-hours in the report period');
   expect(rendered.container).not.toHaveTextContent(/selected period/i);
+  fireEvent.click(screen.getByRole('tab', { name: 'Sandboxes' }));
   fireEvent.click(screen.getByRole('button', { name: 'Research Sandbox' }));
   await flush();
   expect(api.sandbox).toHaveBeenCalledWith('report-one', 'sbx-1', expect.anything());

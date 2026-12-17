@@ -1,3 +1,4 @@
+import { useResourceMutations } from '../data/resourceMutations';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError, pendingRevocation } from '@cma/client';
 import type { ResourceViewsClient } from './client';
@@ -30,17 +31,18 @@ export function useShareChangeRecovery(
   });
   const [error, setError] = useState<string>();
   const [notice, setNotice] = useState<string>();
-  const [busy, setBusy] = useState(false);
-  const active = useRef<AbortController | undefined>(undefined);
+  const { operation, start } = useResourceMutations();
+  const busy = operation !== undefined;
+  const active = useRef<{ cancel: () => void } | undefined>(undefined);
   useEffect(
     () => () => {
-      active.current?.abort();
+      active.current?.cancel();
       active.current = undefined;
     },
     [client, target.kind, target.id, owner],
   );
   useEffect(() => {
-    if (!allowed) active.current?.abort();
+    if (!allowed) active.current?.cancel();
   }, [allowed]);
   const complete = useCallback(
     (shareId: string, unresolved: number) => {
@@ -56,13 +58,31 @@ export function useShareChangeRecovery(
   );
   const send = async (proposed: RetainedShareChange) => {
     if (!owner || !allowed || active.current) return;
-    const request = new AbortController();
-    active.current = request;
-    setBusy(true);
     setError(undefined);
     setNotice(undefined);
-    let retained: RetainedShareChange | undefined;
+    let retained: RetainedShareChange;
+    try {
+      const prior = readShareChanges(owner, target).find((row) => row.shareId === proposed.shareId);
+      retained = prior ?? proposed;
+      saveShareChange(owner, target, retained);
+      setChanges((rows) => [...rows.filter((row) => row.shareId !== retained.shareId), retained]);
+      if (retained.operation) return;
+    } catch (cause) {
+      setError(
+        cause instanceof Error ? cause.message : 'The saved share change could not be opened.',
+      );
+      return;
+    }
     let sending = false;
+    const request = start('change', async (signal) => {
+      const started = Date.now();
+      const access = await client.resourceAccess.effective(target.kind, target.id, { signal });
+      sharingDeadline(access, started);
+      signal.throwIfAborted();
+      sending = true;
+      return sendShareChange(client, target, retained, signal);
+    });
+    active.current = request;
     const adoptOperation = (original: RetainedShareChange, operation: string) => {
       const pending = { ...original, operation };
       setChanges((rows) => [...rows.filter((row) => row.shareId !== pending.shareId), pending]);
@@ -75,27 +95,14 @@ export function useShareChangeRecovery(
       }
     };
     const timer = setTimeout(() => {
-      request.abort();
+      request.cancel();
       if (active.current === request) {
         active.current = undefined;
-        setBusy(false);
         setError('The result could not be confirmed. Retry the saved share change.');
       }
     }, 15_000);
     try {
-      const prior = readShareChanges(owner, target).find((row) => row.shareId === proposed.shareId);
-      retained = prior ?? proposed;
-      saveShareChange(owner, target, retained);
-      setChanges((rows) => [...rows.filter((row) => row.shareId !== retained!.shareId), retained!]);
-      if (retained.operation) return;
-      const started = Date.now();
-      const access = await client.resourceAccess.effective(target.kind, target.id, {
-        signal: request.signal,
-      });
-      sharingDeadline(access, started);
-      request.signal.throwIfAborted();
-      sending = true;
-      const receipt = await sendShareChange(client, target, retained, request.signal);
+      const receipt = await request.result;
       sending = false;
       request.signal.throwIfAborted();
       if (active.current !== request) return;
@@ -106,26 +113,25 @@ export function useShareChangeRecovery(
         return;
       }
       forgetShareChange(owner, target, retained);
-      setChanges((rows) => rows.filter((row) => row.shareId !== retained!.shareId));
+      setChanges((rows) => rows.filter((row) => row.shareId !== retained.shareId));
       setNotice(retained.revoked ? 'Access revoked.' : 'Access change confirmed.');
       refresh();
     } catch (cause) {
       if (active.current !== request) return;
       // Abort and unknown replies leave the original request available for explicit retry.
       const operation = pendingRevocation(cause, target.kind, target.id);
-      if (operation && retained) {
+      if (operation) {
         adoptOperation(retained, operation);
       } else if (
         sending &&
         !request.signal.aborted &&
-        retained &&
         cause instanceof ApiError &&
         cause.status === 409 &&
         cause.code === 'resource_access_changed'
       ) {
         try {
           forgetShareChange(owner, target, retained);
-          setChanges((rows) => rows.filter((row) => row.shareId !== retained!.shareId));
+          setChanges((rows) => rows.filter((row) => row.shareId !== retained.shareId));
         } catch {
           setError(
             'The share change was rejected, but the saved request could not be cleared. Restore session storage before another change.',
@@ -146,7 +152,6 @@ export function useShareChangeRecovery(
       clearTimeout(timer);
       if (active.current === request) {
         active.current = undefined;
-        setBusy(false);
       }
     }
   };

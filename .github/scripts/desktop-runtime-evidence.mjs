@@ -7,6 +7,7 @@ import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { desktopSeccomp } from './desktop-seccomp.mjs';
 import { runtimeToolVersions } from './runtime-image-probe.mjs';
+import { validateImage } from './runtime-image-evidence.mjs';
 
 const [imageRef, revision, destination] = process.argv.slice(2);
 assert(imageRef && /^[0-9a-f]{40}$/.test(revision) && destination);
@@ -18,9 +19,10 @@ let startupDiagnostics = '';
 const result = { schema: 'cma-desktop-evidence-v1', revision, image: null, result: 'fail', cleanup: false };
 async function waitReady() {
   for (let i = 0; i < 45; i++) {
-    const check = docker(['exec', name, 'python3', '-c',
-      'import socket; s=socket.socket(); s.settimeout(1); print(s.connect_ex(("127.0.0.1",9090)))']).trim();
-    if (check === '0') return;
+    const state = docker(['exec', name, 'python3', '-c',
+      'import json,urllib.request\ntry:\n print(json.loads(urllib.request.urlopen("http://127.0.0.1:9090/readyz",timeout=2).read()).get("desktop","ready"))\nexcept Exception: print("unreachable")']).trim();
+    if (state === 'ready') return;
+    if (state === 'failed') assert.fail('desktop runtime startup failed');
     if (i % 5 === 0) {
       startupDiagnostics = docker(['exec', name, 'sh', '-c',
         'tail -c 4000 /tmp/cma-chromium.log /tmp/cma-xvfb.log /tmp/cma-xfce.log /tmp/cma-websockify.log /tmp/cma-x11vnc.log 2>/dev/null || true']);
@@ -31,7 +33,7 @@ async function waitReady() {
 }
 try {
   const inspected = JSON.parse(docker(['image', 'inspect', imageRef]))[0];
-  assert.equal(inspected.Config.Labels['org.opencontainers.image.revision'], revision);
+  validateImage(inspected, revision);
   assert.equal(inspected.Config.Labels['dev.chrono.cma.runtime-desktop'], '1');
   assert.equal(inspected.Config.User, '10001:10001');
   result.image = inspected.Id;
@@ -74,7 +76,7 @@ try {
     name, 'python3', '/opt/desktop-shell-probe.py']).trim());
   result.proof = JSON.parse(docker(['exec', '--env', 'DISPLAY=:99', '--env', `CMA_DESKTOP_TEST_TOKEN=${token}`,
     name, 'node', '/opt/desktop-native-probe.cjs']).trim());
-  result.lifecycle = JSON.parse(docker(['exec', '--env', 'DISPLAY=:99',
+  result.lifecycle = JSON.parse(docker(['exec', '--env', 'DISPLAY=:99', '--env', `CMA_DESKTOP_TEST_TOKEN=${token}`,
     name, 'python3', '/opt/desktop-lifecycle-probe.py']).trim());
   writeFileSync(destination + '.browser-closed.png', execFileSync('docker',
     ['exec', name, 'cat', '/tmp/cma-desktop-browser-closed.png'],

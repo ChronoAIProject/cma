@@ -34,9 +34,6 @@ impl LaunchWorker {
         match sandbox.status {
             SandboxStatus::Active => self.record_sandbox_ready(launch, context, now).await,
             SandboxStatus::Paused => self.revive_waiting_sandbox(launch, id, reused, now).await,
-            SandboxStatus::Pausing if sandbox.can_cancel_pause() => {
-                self.revive_waiting_sandbox(launch, id, reused, now).await
-            }
             SandboxStatus::Reviving => {
                 self.block(
                     launch,
@@ -47,11 +44,6 @@ impl LaunchWorker {
                 .await?;
                 Ok(())
             }
-            SandboxStatus::Provisioning
-            | SandboxStatus::Installing
-            | SandboxStatus::Pausing
-            | SandboxStatus::CredentialRotating
-            | SandboxStatus::Rotating => self.defer(launch, now).await,
             SandboxStatus::Failed if reused => {
                 self.create_sandbox(launch, context, true, now).await
             }
@@ -65,6 +57,8 @@ impl LaunchWorker {
                 self.settle_resource_failure(launch, sandbox_terminal(), now)
                     .await
             }
+            // Other in-flight transitions own the Sandbox until they settle.
+            _ => self.defer(launch, now).await,
         }
     }
 
@@ -207,6 +201,12 @@ impl LaunchWorker {
                 .await?;
             return Ok(None);
         }
+        // Resolution and progress both wait for pause to settle before
+        // admitting revival. Replay of an accepted effect uses its own path.
+        if sandbox.status == SandboxStatus::Pausing {
+            self.defer(launch.clone(), now).await?;
+            return Ok(None);
+        }
         Ok(Some(sandbox))
     }
 
@@ -240,6 +240,9 @@ fn valid_sandbox(
         && sandbox.profile.revision == profile.revision
         && sandbox.profile.digest == profile.digest
         && sandbox.profile.content == profile.content
+        && (context.revision.publisher_deleted
+            || sandbox.trigger_machine_image().is_some()
+                == context.revision.content.target.machine_included())
         && origin_valid
 }
 

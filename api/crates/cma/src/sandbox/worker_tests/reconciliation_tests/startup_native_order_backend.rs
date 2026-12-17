@@ -1,12 +1,13 @@
 use super::*;
 use layer3_adapter::hosted::{
-    AgentSandboxBackend, HostedAgentOpenSettings, HostedBackend, HostedControlTransport,
+    AgentSandboxBackend, HostedBackend, HostedControlTransport, HostedMutation,
+    HostedMutationReceipt,
 };
 use layer3_adapter::provider::ProviderSandboxRequest;
-use layer3_adapter::wire::{AgentOpenReceipt, FencedReceipt, FencedRequest, ResponseFrame};
+use layer3_adapter::wire::ResponseFrame;
 use layer3_adapter::{
-    AgentLaunch, ConversationChannel, ConversationUpdate, HomeVolumeAttachment, HomeVolumeReceipt,
-    HomeVolumeRequest, HomeVolumeStore, RuntimeObservation, RuntimeStatus,
+    HomeVolumeAttachment, HomeVolumeReceipt, HomeVolumeRequest, HomeVolumeStore,
+    RuntimeObservation, RuntimeStatus,
 };
 
 pub(super) struct Transport(pub Arc<Control>);
@@ -45,18 +46,17 @@ impl HostedControlTransport for Transport {
             agent_skill_upgrade: false,
             agent_model_catalog: true,
             agent_browser: false,
-            agent_resource_preparation: false,
+            exact_github_credential_route: false,
+            github_repository_scope: false,
+            owner_watermark: None,
         }))
     }
-    async fn open_agent(
+    async fn exchange_mutation(
         &self,
         _: &RuntimeHandle,
-        _: FencedRequest<AgentLaunch>,
-        _: Option<String>,
-        _: HostedAgentOpenSettings,
-        _: tokio::sync::mpsc::Sender<ConversationUpdate>,
-    ) -> layer3_adapter::Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
-        panic!("startup must not open agents")
+        _: &HostedMutation,
+    ) -> layer3_adapter::Result<HostedMutationReceipt> {
+        panic!("startup must not issue runtime mutations")
     }
     async fn retire(&self, _: &RuntimeHandle) -> layer3_adapter::Result<()> {
         panic!("startup must not retire a retained runtime")
@@ -117,6 +117,27 @@ impl HostedBackend for Backend {
         active.1 = true;
         result
     }
+    async fn adopt_with_home(
+        &self,
+        handle: &RuntimeHandle,
+        request: &ProviderSandboxRequest,
+        home: &HomeVolumeAttachment,
+    ) -> layer3_adapter::Result<Option<RuntimeObservation>> {
+        self.native.adopt_with_home(handle, request, home).await
+    }
+
+    async fn inspect_native_runtime_after(
+        &self,
+        handle: &RuntimeHandle,
+        request: &ProviderSandboxRequest,
+        home: &HomeVolumeAttachment,
+        admission: &layer3_adapter::InspectionAdmission,
+    ) -> layer3_adapter::Result<Option<layer3_adapter::RuntimeInspection>> {
+        self.native
+            .inspect_native_runtime_after(handle, request, home, admission)
+            .await
+    }
+
     async fn reclaim(&self, _: &RuntimeObservation) -> layer3_adapter::Result<()> {
         panic!("all startup runtimes have retained owners")
     }
@@ -131,15 +152,12 @@ impl HostedBackend for Backend {
             self.other.exchange(handle, request).await
         }
     }
-    async fn open_agent(
+    async fn exchange_mutation(
         &self,
         _: &RuntimeHandle,
-        _: FencedRequest<AgentLaunch>,
-        _: Option<String>,
-        _: HostedAgentOpenSettings,
-        _: tokio::sync::mpsc::Sender<ConversationUpdate>,
-    ) -> layer3_adapter::Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
-        panic!("startup must not open agents")
+        _: &HostedMutation,
+    ) -> layer3_adapter::Result<HostedMutationReceipt> {
+        panic!("startup must not issue runtime mutations")
     }
     async fn teardown(&self, _: &RuntimeHandle) -> layer3_adapter::Result<()> {
         panic!("startup must not tear down retained runtimes")
@@ -152,13 +170,29 @@ pub(super) struct Homes {
 }
 #[async_trait::async_trait]
 impl HomeVolumeStore for Homes {
+    fn accepts_scope(&self, scope: &layer3_adapter::HomeVolumeScope) -> bool {
+        self.inner.accepts_scope(scope)
+    }
+
     async fn inventory(&self) -> layer3_adapter::Result<Vec<HomeVolumeAttachment>> {
-        assert_eq!(self.control.other_settled.load(Ordering::SeqCst), 8);
-        assert!(self.control.cleanup.load(Ordering::SeqCst) > 0);
+        self.control.assert_siblings_settled();
         self.control.record("HOME_PHASE", "");
         self.inner.inventory().await
     }
     async fn verify(&self, home: &HomeVolumeAttachment) -> layer3_adapter::Result<()> {
+        if self
+            .control
+            .hold_next_home_check
+            .swap(false, Ordering::SeqCst)
+        {
+            self.control.home_check_entered.notify_one();
+            self.control
+                .home_check_gate
+                .acquire()
+                .await
+                .unwrap()
+                .forget();
+        }
         self.inner.verify(home).await
     }
     async fn prepare(&self, _: &HomeVolumeRequest) -> layer3_adapter::Result<HomeVolumeReceipt> {

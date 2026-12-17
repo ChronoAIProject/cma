@@ -1,19 +1,21 @@
-import type { ReactNode } from 'react';
+import { useId, type ReactNode } from 'react';
 import { useAuth } from '../auth/context';
+import { useAccessGate } from '../auth/useAccessGate';
+import { consoleLinks } from '../ConsoleLinks';
+import { canOpenOperations } from '../operator/capabilities';
 import { ProfileMenu } from '../profile/ProfileMenu';
-import type { AppRoute } from '../routing/routes';
-import { serviceFor } from '../services/ServiceMenu';
+import { RouteBoundary } from '../routing/RouteBoundary';
+import { isBotRoute, routePath, type AppRoute } from '../routing/routes';
 import { AppFrame } from './AppFrame';
 import { Sidebar, type SidebarNewAgent } from './Sidebar';
 
-/** All portals share the same frame, brand, navigation switch and account controls. */
+/** All portals share the frame, brand, service links and account controls. */
 export function PortalFrame({
   route,
   onNavigate,
   navigation,
   createAction,
   children,
-  landing = false,
   fullWidth = false,
   sidebarCollapsed,
   onSidebarCollapsedChange,
@@ -23,23 +25,28 @@ export function PortalFrame({
   readonly navigation?: ReactNode;
   readonly createAction?: SidebarNewAgent;
   readonly children: ReactNode;
-  readonly landing?: boolean;
   readonly fullWidth?: boolean;
   readonly sidebarCollapsed: boolean;
   readonly onSidebarCollapsedChange: (collapsed: boolean) => void;
 }) {
   const { state, signOut, signIn } = useAuth();
-  const navigationLocked = landing || route.kind === 'home';
+  const gate = useAccessGate();
+  const user = gate.canRead && state.status === 'authenticated' ? state.user : undefined;
+  const navigationLocked = route.kind === 'home';
+  const gateway = route.kind === 'event_gateway' || isBotRoute(route);
+  const mainId = useId();
+  const Content = gateway ? 'main' : 'div';
   return (
     <AppFrame
       phoneTitle={
-        landing || route.kind === 'home'
+        route.kind === 'home'
           ? 'ChronoAI Managed Agent'
-          : serviceFor(route) === 'event_gateway'
+          : gateway
             ? 'Event Gateway'
             : 'Agent Manager'
       }
       detailsOpen={false}
+      mainContent={gateway ? { id: mainId, path: routePath(route) } : undefined}
       sidebarCollapsed={sidebarCollapsed}
       sidebarLocked={navigationLocked}
       onSidebarCollapsedChange={onSidebarCollapsedChange}
@@ -47,17 +54,20 @@ export function PortalFrame({
         <Sidebar
           collapsed={collapsed}
           onToggleCollapsed={navigationLocked ? undefined : onToggle}
-          route={route}
+          links={consoleLinks(route, {
+            operations: user !== undefined && canOpenOperations(user.capabilities),
+          })}
           onNavigate={(next) => {
             closeNavigation();
             onNavigate(next);
           }}
           navigation={navigation}
           newAgent={createAction}
+          showTheme={user !== undefined}
           account={
-            state.status === 'authenticated' ? (
+            user !== undefined ? (
               <ProfileMenu
-                user={state.user}
+                user={user}
                 collapsed={collapsed}
                 onNavigate={(next) => {
                   if (next.kind !== 'usage') closeNavigation();
@@ -65,7 +75,7 @@ export function PortalFrame({
                 }}
                 onSignOut={() => void signOut()}
               />
-            ) : (
+            ) : gate.state === 'sign_in_required' ? (
               <button
                 type="button"
                 className="sidebar__sign-in"
@@ -75,17 +85,19 @@ export function PortalFrame({
               >
                 {collapsed ? '→' : 'Sign in'}
               </button>
-            )
+            ) : undefined
           }
         />
       )}
       center={
-        <div
-          className={landing || route.kind === 'home' ? 'portal-home' : 'service-page'}
+        <Content
+          id={gateway ? mainId : undefined}
+          tabIndex={gateway ? -1 : undefined}
+          className={route.kind === 'home' ? 'portal-home' : 'service-page'}
           data-layout={fullWidth ? 'workspace' : undefined}
         >
-          {children}
-        </div>
+          <RouteBoundary route={route}>{children}</RouteBoundary>
+        </Content>
       }
     />
   );

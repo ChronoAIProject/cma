@@ -181,3 +181,57 @@ async fn transcript_projection_is_closed_without_trust_or_when_disabled() {
     );
     fixture.cleanup().await;
 }
+
+#[tokio::test]
+#[ignore = "requires a disposable replica set"]
+async fn complete_legacy_transcript_keeps_its_rows_across_a_revision_and_append() {
+    let fixture = Fixture::new().await;
+    let authorized = &fixture.agent;
+    let before = fixture
+        .store
+        .agent_log_transcript(authorized)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut revised = authorized.clone();
+    revised.revision += 1;
+    revised.updated_at = "2026-11-30T12:00:00Z".into();
+    fixture
+        .store
+        .save_agent(authorized.revision, revised)
+        .await
+        .unwrap();
+    for appended in [false, true] {
+        if appended {
+            fixture
+                .store
+                .append_agent_log(
+                    &authorized.id,
+                    NOW.into(),
+                    AgentLogKind::ModeChanged {
+                        mode: "review".into(),
+                    },
+                )
+                .await
+                .unwrap();
+        }
+        assert_eq!(
+            fixture
+                .store
+                .agent_log_transcript_projection(authorized)
+                .await,
+            Ok(None),
+            "a retained history still selects legacy compatibility"
+        );
+        assert_eq!(
+            fixture
+                .store
+                .agent_log_transcript(authorized)
+                .await
+                .unwrap()
+                .unwrap(),
+            before
+        );
+    }
+    fixture.cleanup().await;
+}

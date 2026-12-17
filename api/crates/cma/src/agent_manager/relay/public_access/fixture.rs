@@ -61,7 +61,7 @@ impl SandboxResourceReader for NoResources {
         panic!("preflight cannot access runtime resources")
     }
 }
-pub(super) fn auth(subject: &str) -> Arc<crate::auth::AuthState> {
+pub(in crate::agent_manager::relay) fn auth(subject: &str) -> Arc<crate::auth::AuthState> {
     crate::auth::AuthState::in_memory(
         crate::auth::AuthMode::Trusted {
             subject: subject.into(),
@@ -69,7 +69,7 @@ pub(super) fn auth(subject: &str) -> Arc<crate::auth::AuthState> {
         None,
     )
 }
-pub(super) fn context(subject: &str) -> CallerContext {
+pub(in crate::agent_manager::relay) fn context(subject: &str) -> CallerContext {
     let subject = SubjectId::new(subject);
     CallerContext {
         caller: Caller::new(
@@ -91,9 +91,11 @@ pub(super) fn context(subject: &str) -> CallerContext {
 }
 
 #[derive(Default)]
-pub(super) struct CountedStore {
+pub(in crate::agent_manager::relay) struct CountedStore {
     pub inner: test_support::MemoryOwnershipStore,
     pub calls: AtomicUsize,
+    pub owner_read: Option<Arc<tokio::sync::Notify>>,
+    pub history_barrier: Option<Arc<tokio::sync::Barrier>>,
 }
 impl CountedStore {
     fn touched(&self) {
@@ -109,17 +111,35 @@ impl OwnershipStore for CountedStore {
         self.touched();
         self.inner.heartbeat(id, drain).await
     }
+    async fn heartbeat_until(
+        &self,
+        id: &str,
+        until: tokio::time::Instant,
+    ) -> Result<Membership, HeartbeatError> {
+        self.touched();
+        self.inner.heartbeat_until(id, until).await
+    }
+
     async fn membership(&self) -> Result<Membership, OwnershipError> {
         self.touched();
         self.inner.membership().await
     }
     async fn owner(&self, id: &AgentId) -> Result<Option<OwnershipLease>, OwnershipError> {
         self.touched();
-        self.inner.owner(id).await
+        let owner = self.inner.owner(id).await?;
+        if let Some(observed) = &self.owner_read {
+            observed.notify_one();
+        }
+        Ok(owner)
     }
     async fn has_owner_history(&self, id: &AgentId) -> Result<bool, OwnershipError> {
         self.touched();
-        self.inner.has_owner_history(id).await
+        let history = self.inner.has_owner_history(id).await?;
+        if let Some(barrier) = &self.history_barrier {
+            barrier.wait().await;
+            barrier.wait().await;
+        }
+        Ok(history)
     }
     async fn acquire(
         &self,
@@ -144,6 +164,35 @@ impl OwnershipStore for CountedStore {
 }
 
 pub(super) async fn router(f: &Fixture) -> (axum::Router, Arc<CountedStore>) {
+    router_with_policy(f, f.policy.clone()).await
+}
+
+pub(in crate::agent_manager::relay) async fn router_with_policy(
+    f: &Fixture,
+    policy: Arc<dyn PublicAuthorization>,
+) -> (axum::Router, Arc<CountedStore>) {
+    let (relay, store) = relay_with_policy(f, policy).await;
+    async fn denied() -> StatusCode {
+        panic!("denied public caller reached effect handler")
+    }
+    let router = relay.routes(
+        axum::Router::new()
+            .route(
+                "/api/v1/agents/{agent}/{*operation}",
+                axum::routing::any(denied),
+            )
+            .route(
+                "/api/v1/agents/{id}/files/content",
+                axum::routing::get(denied),
+            ),
+    );
+    (router, store)
+}
+
+pub(in crate::agent_manager::relay) async fn relay_with_policy(
+    f: &Fixture,
+    policy: Arc<dyn PublicAuthorization>,
+) -> (Arc<super::super::Relay>, Arc<CountedStore>) {
     let store = Arc::new(CountedStore::default());
     let coordinator = OwnershipCoordinator::register(
         store.clone(),
@@ -167,14 +216,6 @@ pub(super) async fn router(f: &Fixture) -> (axum::Router, Arc<CountedStore>) {
     )
     .unwrap();
     relay.enable_settings_owner_routing();
-    relay.install_public_access(f.policy.clone()).unwrap();
-    let router = relay.routes(axum::Router::new().route(
-        "/api/v1/agents/{agent}/{*operation}",
-        axum::routing::any(|| async {
-            panic!("denied public caller reached effect handler");
-            #[allow(unreachable_code)]
-            StatusCode::OK
-        }),
-    ));
-    (router, store)
+    assert!(relay.public_access.set(policy).is_ok());
+    (relay, store)
 }

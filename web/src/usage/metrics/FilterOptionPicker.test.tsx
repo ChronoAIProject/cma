@@ -1,4 +1,5 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { renderWithQueryClient as render } from '../../test/query';
 import userEvent from '@testing-library/user-event';
 import { ApiError, type UsageFilterOptionsQuery } from '@cma/client';
 import { expect, it, vi } from 'vitest';
@@ -75,14 +76,14 @@ it('shows loading, failure/retry and empty choices without changing the selectio
   );
   const change = vi.fn();
   render(<FilterOptionPicker api={api} kind="owner" value="" onChange={change} active />);
-  await actor.click(screen.getByRole('button', { name: 'Owner: Everyone' }));
-  await screen.findByText('Loading owner choices…');
+  await actor.click(screen.getByRole('button', { name: 'User: Everyone' }));
+  await screen.findByText('Loading user choices…');
   await act(async () => reject(new ApiError(400, 'Invalid selection')));
   await screen.findByRole('alert');
-  expect(screen.queryByText('No matching owner choices.')).not.toBeInTheDocument();
+  expect(screen.queryByText('No matching user choices.')).not.toBeInTheDocument();
   api.options.mockResolvedValueOnce({ items: [], next: null });
   await actor.click(screen.getByRole('button', { name: 'Retry choices' }));
-  await screen.findByText('No matching owner choices.');
+  await screen.findByText('No matching user choices.');
   expect(change).not.toHaveBeenCalled();
 });
 it('resolves deep-linked labels, preserves duplicate names and never renders a missing selected ID', async () => {
@@ -98,9 +99,9 @@ it('resolves deep-linked labels, preserves duplicate names and never renders a m
     <FilterOptionPicker api={api} kind="owner" value={owner.value} onChange={() => {}} active />,
   );
   expect(document.body.textContent).not.toContain(owner.value);
-  await screen.findByRole('button', { name: `Owner: ${owner.label}` });
+  await screen.findByRole('button', { name: `User: ${owner.label}` });
   expect(api.options).toHaveBeenCalledWith(expect.objectContaining({ selected: owner.value }));
-  await userEvent.click(screen.getByRole('button', { name: `Owner: ${owner.label}` }));
+  await userEvent.click(screen.getByRole('button', { name: `User: ${owner.label}` }));
   await screen.findByRole('menuitemradio', { name: 'Alex Chen Joined 2026-11-01' });
   expect(screen.getAllByRole('menuitemradio', { name: /Alex Chen/ })).toHaveLength(2);
   api.options.mockResolvedValue({ items: [], next: null });
@@ -113,10 +114,34 @@ it('resolves deep-linked labels, preserves duplicate names and never renders a m
       active
     />,
   );
-  await screen.findByRole('button', { name: 'Owner: Owner unavailable' });
+  await screen.findByRole('button', { name: 'User: User unavailable' });
   expect(document.body.textContent).not.toContain('missing-user-id');
-  await screen.findByText(/selected owner is no longer available/);
+  await screen.findByText(/selected user is no longer available/);
 });
+it('keeps subjects out of directory names, duplicate hints and deep-linked labels', async () => {
+  const api = metricsClient(true);
+  api.options.mockResolvedValue({
+    items: [
+      { ...owner, label: `Name (${owner.value})` },
+      { value: 'private-user', label: ' ', disambiguator: 'Joined 2026-11-03' },
+      { value: 'third-user', label: 'Alex Chen', disambiguator: 'Name (third-user)' },
+      { value: 'fourth-user', label: 'Alex Chen', disambiguator: 'Joined 2026-11-02' },
+    ],
+    next: null,
+  });
+  render(
+    <FilterOptionPicker api={api} kind="owner" value={owner.value} onChange={() => {}} active />,
+  );
+  const trigger = await screen.findByRole('button', { name: 'User: User unavailable' });
+  expect(trigger.title).toBe('User unavailable');
+  await userEvent.click(trigger);
+  await screen.findByRole('menuitemradio', { name: 'Alex Chen Joined 2026-11-02' });
+  expect(screen.getAllByRole('menuitemradio')).toHaveLength(3);
+  expect(screen.getByRole('menuitemradio', { name: 'Alex Chen' })).toBeVisible();
+  expect(document.body.textContent).not.toContain(owner.value);
+  expect(document.body.textContent).not.toContain('third-user');
+});
+
 it('aborts a superseded search and ignores a late response', async () => {
   const api = metricsClient(true);
   let resolveOld!: (value: unknown) => void;
@@ -129,7 +154,7 @@ it('aborts a superseded search and ignores a late response', async () => {
   });
   api.options.mockResolvedValue({ items: [owner], next: null });
   render(<FilterOptionPicker api={api} kind="owner" value="" onChange={() => {}} active />);
-  await userEvent.click(screen.getByRole('button', { name: 'Owner: Everyone' }));
+  await userEvent.click(screen.getByRole('button', { name: 'User: Everyone' }));
   fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Alex' } });
   await screen.findByRole('menuitemradio', { name: owner.label });
   expect(oldSignal.aborted).toBe(true);
@@ -139,7 +164,7 @@ it('aborts a superseded search and ignores a late response', async () => {
   expect(within(screen.getByRole('menu')).queryByText('Obsolete')).not.toBeInTheDocument();
   await userEvent.keyboard('{Escape}');
   await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
-  expect(screen.getByRole('button', { name: 'Owner: Everyone' })).toHaveFocus();
+  expect(screen.getByRole('button', { name: 'User: Everyone' })).toHaveFocus();
 });
 
 for (const kind of ['owner', 'sandbox'] as const) {
@@ -154,7 +179,7 @@ for (const kind of ['owner', 'sandbox'] as const) {
       items: [item, { value: 'opaque-second', label: name, disambiguator: otherContext }],
       next: null,
     });
-    const label = kind === 'owner' ? 'Owner' : 'Sandbox';
+    const label = kind === 'owner' ? 'User' : 'Sandbox';
     const view = render(
       <FilterOptionPicker api={api} kind={kind} value="" onChange={change} active />,
     );
@@ -188,20 +213,20 @@ it('keeps a last-resort duplicate reference out of the selected label and title'
   const view = render(
     <FilterOptionPicker api={api} kind="owner" value="" onChange={change} active />,
   );
-  await userEvent.click(screen.getByRole('button', { name: 'Owner: Everyone' }));
+  await userEvent.click(screen.getByRole('button', { name: 'User: Everyone' }));
   await userEvent.click(
-    await screen.findByRole('menuitemradio', { name: 'Unnamed owner reference 123456abcdef' }),
+    await screen.findByRole('menuitemradio', { name: 'Unnamed user reference 123456abcdef' }),
   );
   view.rerender(
     <FilterOptionPicker api={api} kind="owner" value="first" onChange={change} active />,
   );
-  const selected = screen.getByRole('button', { name: 'Owner: Unnamed owner' });
-  expect(selected.title).toBe('Unnamed owner');
+  const selected = screen.getByRole('button', { name: 'User: Unnamed user' });
+  expect(selected.title).toBe('Unnamed user');
   expect(selected).not.toHaveTextContent('reference');
 });
 
 for (const [kind, label, safe] of [
-  ['owner', 'Owner', 'Unnamed owner'],
+  ['owner', 'User', 'Unnamed user'],
   ['sandbox', 'Sandbox', 'Unnamed Sandbox'],
   ['runtime', 'Runtime version', 'Unnamed runtime'],
 ] as const) {
@@ -233,7 +258,7 @@ for (const [kind, contexts] of [
     const api = metricsClient(true);
     const change = vi.fn();
     const name = kind === 'owner' ? 'Alice' : 'Research';
-    const label = kind === 'owner' ? 'Owner' : 'Sandbox';
+    const label = kind === 'owner' ? 'User' : 'Sandbox';
     const items = contexts.map((disambiguator, index) => ({
       value: `opaque-${index}`,
       label: name,

@@ -1,19 +1,22 @@
-//! Adopt durable runtime bindings before workers run, then reconcile continuously.
+//! Discover and reconcile durable runtime bindings under worker supervision.
 
+#[cfg(test)]
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime};
 
 use layer2_core::sandbox::store::{
-    SandboxMaintenanceStore, SandboxReconciliationStore, SandboxRuntimeLossOutcome,
-    SandboxRuntimeLossRequest, SandboxStore, SandboxStoreError,
+    ReconciliationSandbox, SandboxMaintenanceStore, SandboxReconciliationStore,
+    SandboxRuntimeLossOutcome, SandboxRuntimeLossRequest, SandboxStoreError,
 };
 use layer2_core::sandbox::{AgentService, Sandbox, SandboxPolicySource, SandboxStatus};
-use layer2_core::{rfc3339_at, seconds_from_rfc3339, SandboxId};
-use layer3_adapter::binding_diagnostics::{adapter_outcome, measure, Outcome, Stage};
-use layer3_adapter::{RuntimeAdoptionRequest, RuntimeObservation, SandboxAdapter};
+use layer2_core::{rfc3339_at, SandboxId};
+use layer3_adapter::binding_diagnostics::{measure, Stage};
+use layer3_adapter::{RuntimeObservation, SandboxAdapter};
 
-use super::runtime_mapping::sandbox_spec;
+use self::transient::provider_error;
+use crate::agent_manager::shard_router::{DispatchRouting, ShardView};
 
 #[path = "reconciliation_supervision.rs"]
 mod supervision;
@@ -27,10 +30,8 @@ mod interruption;
 #[path = "reconciliation_homes.rs"]
 mod homes;
 
-#[path = "reconciliation_updates.rs"]
-mod updates;
-
 #[path = "reconciliation_recovery.rs"]
+#[cfg(test)]
 mod recovery;
 
 #[path = "reconciliation_authority.rs"]
@@ -39,6 +40,8 @@ mod authority;
 mod binding_holds;
 #[path = "reconciliation_diagnostics.rs"]
 mod diagnostics;
+#[path = "reconciliation_direct_update.rs"]
+mod direct_update;
 #[path = "reconciliation_loss_observation.rs"]
 mod loss_observation;
 #[path = "reconciliation_pending_homes.rs"]
@@ -53,14 +56,10 @@ mod telemetry;
 mod transient;
 
 pub(crate) trait ReconciliationStore:
-    SandboxReconciliationStore + SandboxMaintenanceStore + SandboxStore
+    SandboxReconciliationStore + SandboxMaintenanceStore
 {
 }
-
-impl<T> ReconciliationStore for T where
-    T: SandboxReconciliationStore + SandboxMaintenanceStore + SandboxStore
-{
-}
+impl<T: SandboxReconciliationStore + SandboxMaintenanceStore> ReconciliationStore for T {}
 
 pub(crate) struct SandboxReconciler {
     store: Arc<dyn ReconciliationStore>,
@@ -68,18 +67,26 @@ pub(crate) struct SandboxReconciler {
     policy: Arc<dyn SandboxPolicySource>,
     deployment_id: String,
     profile_agents: Option<Arc<AgentService>>,
-    released: Option<Arc<dyn layer3_adapter::ReleasedRuntimeSource>>,
+    #[cfg(test)]
     failed_runtime_recovery: Option<Arc<layer2_core::sandbox::SandboxRuntimeUpdateService>>,
+    #[cfg(test)]
     recovery_schedule: tokio::sync::Mutex<recovery::Schedule>,
     progress: tokio::sync::Mutex<Option<sweep::Progress>>,
-    binding_holds: binding_holds::BindingHolds,
+    startup_revision: std::sync::Mutex<Option<u64>>,
+    routing: Option<DispatchRouting>,
+    revive_recovery_worker: Option<Arc<super::worker::SandboxWorker>>,
+    binding_publisher: Option<loss_observation::BindingPublisher>,
+    binding_holds: Arc<binding_holds::BindingHolds>,
     platform_spend: Option<Arc<dyn platform::PlatformSpendSweep>>,
     platform_schedule: platform::PlatformSpendSchedule,
     background_work: crate::background::BackgroundWork,
+    startup_work: Option<crate::background::BackgroundWork>,
+    wake: Arc<tokio::sync::Notify>,
+    runtime_update_handoff: Arc<crate::agent_manager::relay::RuntimeUpdateHandoff>,
     resume_background: bool,
-    runtime_loss_bounded_proof_enabled: bool,
     pending_homes: Option<Arc<dyn pending_homes::PendingHomesSweep>>,
     pending_homes_schedule: tokio::sync::Mutex<pending_homes::PendingHomesSchedule>,
+    skip_k8s_orphan_inventory: AtomicBool,
 }
 
 impl SandboxReconciler {
@@ -100,10 +107,15 @@ impl SandboxReconciler {
             policy,
             deployment_id,
             profile_agents: None,
-            released: None,
+            #[cfg(test)]
             failed_runtime_recovery: None,
+            #[cfg(test)]
             recovery_schedule: tokio::sync::Mutex::new(recovery::Schedule::default()),
             progress: tokio::sync::Mutex::new(None),
+            startup_revision: Default::default(),
+            routing: None,
+            revive_recovery_worker: None,
+            binding_publisher: None,
             binding_holds: Default::default(),
             platform_spend: None,
             platform_schedule: Default::default(),
@@ -113,11 +125,23 @@ impl SandboxReconciler {
                 Duration::from_secs(30),
                 Duration::from_secs(15),
             ),
+            startup_work: None,
+            wake: Arc::new(tokio::sync::Notify::new()),
+            runtime_update_handoff: Arc::default(),
             resume_background: false,
-            runtime_loss_bounded_proof_enabled: false,
             pending_homes: None,
             pending_homes_schedule: Default::default(),
+            skip_k8s_orphan_inventory: AtomicBool::new(false),
         }
+    }
+
+    pub(crate) fn set_skip_k8s_orphan_inventory(&self, skip: bool) {
+        self.skip_k8s_orphan_inventory
+            .store(skip, Ordering::Relaxed);
+    }
+
+    pub(super) fn skip_k8s_orphan_inventory(&self) -> bool {
+        self.skip_k8s_orphan_inventory.load(Ordering::Relaxed)
     }
 
     pub(crate) fn with_background_work(mut self, work: crate::background::BackgroundWork) -> Self {
@@ -125,9 +149,123 @@ impl SandboxReconciler {
         self
     }
 
+    pub(crate) fn attach_wake(&mut self, wake: Arc<tokio::sync::Notify>) {
+        self.wake = wake;
+    }
+
+    pub(crate) fn attach_runtime_update_handoff(
+        &mut self,
+        handoff: Arc<crate::agent_manager::relay::RuntimeUpdateHandoff>,
+    ) {
+        self.runtime_update_handoff = handoff;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_wake(mut self, wake: Arc<tokio::sync::Notify>) -> Self {
+        self.wake = wake;
+        self
+    }
+
+    pub(crate) fn reserve_startup_attempt(mut self) -> Result<Self, String> {
+        self.startup_work = Some(
+            self.background_work
+                .reserve_startup_attempt()
+                .ok_or("cannot reserve the first Sandbox reconciliation attempt")?,
+        );
+        Ok(self)
+    }
+
+    pub(crate) fn with_dispatch_routing(
+        mut self,
+        routing: DispatchRouting,
+        store: Arc<crate::store::MongoSandboxStore>,
+        registered_membership: bool,
+    ) -> Self {
+        self.binding_publisher = Some(loss_observation::BindingPublisher::new(
+            store,
+            registered_membership,
+        ));
+        self.routing = Some(routing);
+        self
+    }
+
+    pub(crate) fn with_revive_recovery_worker(
+        mut self,
+        worker: Arc<super::worker::SandboxWorker>,
+    ) -> Self {
+        self.revive_recovery_worker = Some(worker);
+        self
+    }
+
+    pub(super) async fn reconcile_dispatched_revive(
+        &self,
+        scope: &layer2_core::agent_ownership::WorkScope<'_>,
+        sandbox: &Sandbox,
+        current: &(impl Fn() -> bool + Sync),
+    ) -> Result<bool, SandboxStoreError> {
+        let (Some(worker), Some(routing), Some(publisher), Some(lease)) = (
+            self.revive_recovery_worker.as_ref(),
+            self.routing.as_ref(),
+            self.binding_publisher.as_ref(),
+            sandbox.in_flight_operation(),
+        ) else {
+            return Ok(true);
+        };
+        if !publisher
+            .store
+            .dispatched_revive_rollback_due(sandbox, lease)
+            .await?
+        {
+            return Ok(true);
+        }
+        if !current() {
+            return Ok(false);
+        }
+        // Settle through the ordinary fenced worker. Its deadline and provider
+        // quiescence checks still control the terminal write.
+        worker
+            .run_scoped_operation(&sandbox.id, routing, SystemTime::now(), Some(&lease.op_id))
+            .await?;
+        if !current() {
+            return Ok(false);
+        }
+        let ReconciliationSandbox::Present(settled) =
+            self.store.reconciliation_sandbox(&sandbox.id).await?
+        else {
+            return Ok(true);
+        };
+        if settled.status == SandboxStatus::Paused {
+            self.store.recover_lost_revive(&settled, scope).await?;
+        }
+        Ok(current())
+    }
+
+    fn current_placement(&self) -> Option<Arc<ShardView>> {
+        self.routing
+            .as_ref()?
+            .snapshot(tokio::time::Instant::now())
+            .filter(|view| !view.my_assigned_buckets().is_empty())
+    }
+
     pub(crate) fn with_background_resumption(mut self, enabled: bool) -> Self {
         self.resume_background = enabled;
         self
+    }
+
+    pub(crate) fn with_runtime_policy(self, policy: Arc<cma_runtime_policy::SnapshotCell>) -> Self {
+        self.binding_holds.install_policy(policy);
+        self
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_binding_hold_metrics(self, enabled: bool) -> Self {
+        self.binding_holds.set_metrics(enabled);
+        self
+    }
+
+    pub(crate) fn binding_diagnostics(&self) -> Arc<dyn crate::binding_diagnostics::LocalSource> {
+        self.binding_holds.enable_diagnostics();
+        self.binding_holds.clone()
     }
 
     pub(crate) fn with_profile_agents(mut self, agents: Arc<AgentService>) -> Self {
@@ -136,22 +274,6 @@ impl SandboxReconciler {
     }
 
     #[cfg(test)]
-    pub(crate) fn with_runtime_version(self, runtime_version: String) -> Self {
-        self.with_released_runtime(Arc::new(layer3_adapter::PinnedReleasedRuntime::new(
-            runtime_version,
-            None,
-        )))
-    }
-
-    /// Daily updates target the source's agent-lane release, read per Sandbox.
-    pub(crate) fn with_released_runtime(
-        mut self,
-        released: Arc<dyn layer3_adapter::ReleasedRuntimeSource>,
-    ) -> Self {
-        self.released = Some(released);
-        self
-    }
-
     pub(crate) fn with_failed_runtime_recovery(
         mut self,
         service: Arc<layer2_core::sandbox::SandboxRuntimeUpdateService>,
@@ -175,7 +297,11 @@ impl SandboxReconciler {
         {
             return Ok(());
         }
-        if let Some(current) = self.store.get_sandbox(&id).await? {
+        let current = self.store.reconciliation_sandbox(&id).await?;
+        if matches!(current, ReconciliationSandbox::Quarantined) {
+            return Ok(());
+        }
+        if let ReconciliationSandbox::Present(current) = current {
             current
                 .validate()
                 .map_err(|error| corrupt(&error.to_string()))?;
@@ -187,7 +313,7 @@ impl SandboxReconciler {
                     SandboxStatus::Paused | SandboxStatus::Retiring | SandboxStatus::Retired
                 )
                 && current.lifecycle.runtime_provision.is_none()
-                && current.lifecycle.operation.is_none()
+                && current.in_flight_operation().is_none()
                 && current.lifecycle.checkpoint_capture.is_none();
             if current
                 .lifecycle
@@ -217,6 +343,7 @@ impl SandboxReconciler {
                 return Ok(());
             }
         }
+        self.check_orphan_claim().await?;
         self.adapter
             .reclaim_runtime(observation)
             .await
@@ -224,6 +351,7 @@ impl SandboxReconciler {
         Ok(())
     }
 
+    #[cfg(test)]
     async fn authority(&self) -> Result<BTreeMap<SandboxId, Sandbox>, SandboxStoreError> {
         let mut authority = authority::Authority::default();
         loop {
@@ -236,233 +364,6 @@ impl SandboxReconciler {
             }
         }
     }
-
-    async fn reconcile_binding(
-        &self,
-        sandbox: &Sandbox,
-        inventory: &[RuntimeObservation],
-        now: SystemTime,
-    ) -> Result<bool, SandboxStoreError> {
-        // A durable suspension intent may have stopped the Pod before its DB
-        // acknowledgement. Let the same worker retry and verify Pod absence.
-        if super::runtime_attachment::native_pause_teardown(sandbox)
-            || (sandbox.status == SandboxStatus::Retiring
-                && sandbox.lifecycle.home.is_some()
-                && sandbox
-                    .runtime
-                    .as_ref()
-                    .is_some_and(|binding| binding.runtime_id.starts_with("agent-sandbox:")))
-        {
-            // Native retirement also needs the original UID after CRD disappearance:
-            // only its delete waiter can prove the last owned Pod has stopped.
-            return Ok(true);
-        }
-        let Some(binding) = &sandbox.runtime else {
-            if sandbox.requires_runtime_loss_recovery() {
-                // The durable row is the only absence proof on this path. Take
-                // its boundary immediately before the optional diagnostic and
-                // carry that exact evidence into the CAS.
-                let boundary = fresh_recovery_boundary(sandbox, now);
-                if boundary.stale {
-                    return Ok(false);
-                }
-                return self.recover_missing(sandbox, boundary.observed_at).await;
-            }
-            return Ok(true);
-        };
-        if let Some(observation) = inventory
-            .iter()
-            .find(|item| item.handle.0 == binding.runtime_id)
-        {
-            if self.adopt(sandbox, observation, now).await? {
-                return Ok(true);
-            }
-        }
-        // The inventory can predate a concurrently persisted runtime binding.
-        // Absence is only actionable after a fresh provider observation.
-        // Capture the boundary before that provider read: an Agent update
-        // arriving while it is in flight must supersede this evidence rather
-        // than being hidden by a later wall-clock timestamp.
-        let boundary = fresh_recovery_boundary(sandbox, now);
-        let fresh = measure(
-            Stage::FinalLossObservation,
-            self.adapter.runtime_inventory(),
-            adapter_outcome,
-        )
-        .await
-        .map_err(provider_error)?;
-        self.binding_holds.observe_inventory(sandbox, &fresh);
-        if sandbox.status == SandboxStatus::Retiring
-            && fresh.iter().any(|item| {
-                item.handle.0 == binding.runtime_id || item.sandbox_id == sandbox.id.as_str()
-            })
-        {
-            // An unhealthy or terminating runtime can still own processes and
-            // writers. Retirement may settle them only after provider absence.
-            return Ok(true);
-        }
-        if let Some(observation) = fresh
-            .iter()
-            .find(|item| item.handle.0 == binding.runtime_id)
-        {
-            if self.adopt(sandbox, observation, now).await? {
-                return Ok(true);
-            }
-        }
-        if boundary.stale {
-            // A durable writer or caller floor is ahead of the provider read.
-            // That read cannot authorize recovery; retain the hold and retry
-            // after a new boundary instead of dating it in the future.
-            return Ok(false);
-        }
-        if sandbox.requires_runtime_loss_recovery() {
-            return self.recover_missing(sandbox, boundary.observed_at).await;
-        }
-        Ok(true)
-    }
-
-    async fn adopt(
-        &self,
-        sandbox: &Sandbox,
-        observation: &RuntimeObservation,
-        now: SystemTime,
-    ) -> Result<bool, SandboxStoreError> {
-        if observation.sandbox_id != sandbox.id.as_str() {
-            return Err(corrupt(
-                "bound provider runtime belongs to a different Sandbox",
-            ));
-        }
-        if !observation.lifecycle.is_running() {
-            return Ok(false);
-        }
-        let binding = sandbox
-            .runtime
-            .as_ref()
-            .expect("only bound runtimes are adopted");
-        if binding
-            .provision_generation
-            .is_some_and(|expected| expected != observation.generation)
-        {
-            return Err(corrupt(
-                "bound provider runtime generation disagrees with durable authority",
-            ));
-        }
-        let request = RuntimeAdoptionRequest::new(
-            observation.generation,
-            observation.handle.clone(),
-            sandbox_spec(sandbox, &self.deployment_id),
-        )
-        .with_expected_image(&binding.runtime_version);
-        if measure(
-            Stage::Adoption,
-            self.adapter.adopt_runtime(&request),
-            |result| match result {
-                Ok(None) => Outcome::Absent,
-                _ => adapter_outcome(result),
-            },
-        )
-        .await
-        .map_err(provider_error)?
-        .is_none()
-        {
-            return Ok(false);
-        }
-        let mut next = sandbox.clone();
-        if binding.provision_generation.is_none() {
-            next.record_adopted_runtime_generation(
-                binding,
-                observation.generation,
-                rfc3339_at(now),
-            )
-            .map_err(|error| corrupt(&error.to_string()))?;
-        }
-        if sandbox.lifecycle.home.is_some() {
-            let accepted = measure(
-                Stage::Status,
-                async {
-                    let status = self
-                        .adapter
-                        .runtime_status(&observation.handle)
-                        .await
-                        .map_err(provider_error)?;
-                    if !next
-                        .runtime_process_matches(&status)
-                        .map_err(|error| corrupt(&error.to_string()))?
-                        || (matches!(
-                            sandbox.status,
-                            SandboxStatus::Active
-                                | SandboxStatus::CredentialRotating
-                                | SandboxStatus::Pausing
-                        ) && (!status.installation_ready || !status.credential_ready))
-                    {
-                        return Ok(false);
-                    }
-                    let expected = next.runtime.clone().expect("adopted runtime is bound");
-                    next.record_runtime_boot(&expected, &status, rfc3339_at(now))
-                        .map_err(|error| corrupt(&error.to_string()))?;
-                    Ok(true)
-                },
-                |result| match result {
-                    Ok(false) => Outcome::Refused,
-                    _ => diagnostics::store_outcome(result),
-                },
-            )
-            .await?;
-            if !accepted {
-                return Ok(false);
-            }
-        }
-
-        if next != *sandbox {
-            measure(
-                Stage::Transaction,
-                self.store.save_sandbox(sandbox.revision, next),
-                diagnostics::store_outcome,
-            )
-            .await?;
-        } else {
-            // An already recorded boot needs no write CAS. Still fence the
-            // current attempt before releasing its hold: status may have
-            // completed after another durable writer changed the parent.
-            measure(
-                Stage::DurableRead,
-                async {
-                    if self.store.get_sandbox(&sandbox.id).await?.as_ref() != Some(sandbox) {
-                        return Err(SandboxStoreError::Conflict);
-                    }
-                    Ok(())
-                },
-                diagnostics::store_outcome,
-            )
-            .await?;
-        }
-        Ok(true)
-    }
-}
-
-#[derive(Clone, Copy)]
-struct RecoveryBoundary {
-    observed_at: SystemTime,
-    stale: bool,
-}
-
-fn fresh_recovery_boundary(sandbox: &Sandbox, floor: SystemTime) -> RecoveryBoundary {
-    let observed_at = SystemTime::now();
-    let durable = seconds_from_rfc3339(&sandbox.updated_at)
-        .map(|seconds| UNIX_EPOCH + Duration::from_secs(seconds))
-        .unwrap_or(UNIX_EPOCH);
-    RecoveryBoundary {
-        observed_at,
-        stale: floor > observed_at || durable > observed_at,
-    }
-}
-
-fn provider_error(error: layer3_adapter::AdapterError) -> SandboxStoreError {
-    let mapped = SandboxStoreError::Unavailable(format!(
-        "sandbox runtime authority is unavailable: {error}"
-    ));
-    transient::note(&error, &mapped);
-    mapped
 }
 
 fn corrupt(detail: &str) -> SandboxStoreError {

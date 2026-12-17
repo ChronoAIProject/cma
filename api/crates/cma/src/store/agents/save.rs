@@ -4,7 +4,9 @@ use super::super::sandbox_mongo::{
     commit_transaction, is_duplicate_key, start_transaction, CommitOutcome, TRANSACTION_ATTEMPTS,
 };
 use super::*;
+use crate::store::agent_ownership::admission::{store_deadline, AdmittedOpenError};
 use crate::store::agent_ownership::FenceError;
+use crate::store::transaction_terminal::{with_member_permit, GuardedTerminal as _};
 use layer2_core::SandboxId;
 
 pub(super) async fn save(
@@ -59,6 +61,9 @@ pub(super) async fn save(
         .map_err(driver)?
         .ok_or(SandboxStoreError::Conflict)?;
     let current = read_agent(&current_row)?;
+    if current.conversation.turn_timeout != agent.conversation.turn_timeout {
+        return Err(SandboxStoreError::Conflict);
+    }
     let mut fields = agent_replacement_fields(&agent)?;
     super::super::agent_log_integrity::carry_integrity_for_revision(
         &current_row,
@@ -93,64 +98,82 @@ async fn update(
             .await
             .map_err(driver);
     }
+    let member = store.admitted_owner_member(id);
     for _ in 0..TRANSACTION_ATTEMPTS {
-        let mut session = match store.client.start_session().await {
-            Ok(session) => session,
-            Err(error) if native_retirement_action::retryable_body_error(&error) => continue,
-            Err(error) => return Err(driver(error)),
-        };
-        if let Err(error) = start_transaction(&mut session).await {
-            let _ = session.abort_transaction().await;
-            if native_retirement_action::retryable_body_error(&error) {
-                continue;
-            }
-            return Err(driver(error));
-        }
-        if let Err(error) = store.fence_agent_effect_transaction(id, &mut session).await {
-            let _ = session.abort_transaction().await;
-            match error {
-                FenceError::Driver(error)
-                    if native_retirement_action::retryable_body_error(&error) =>
-                {
-                    continue
-                }
-                FenceError::Driver(error) => return Err(driver(error)),
-                FenceError::Domain(error) => return Err(error),
-            }
-        }
-        if let Some(sandbox) = new_obligation {
-            match native_retirement_action::fence_obligation(store, sandbox, &mut session).await {
-                Ok(true) => {}
-                Ok(false) => {
-                    let _ = session.abort_transaction().await;
-                    return Err(SandboxStoreError::Conflict);
-                }
-                Err(error) if native_retirement_action::retryable_body_error(&error) => {
-                    let _ = session.abort_transaction().await;
-                    continue;
-                }
-                Err(error) => return Err(driver(error)),
-            }
-        }
-        let result = match store
-            .agents
-            .update_one(filter.clone(), update.clone())
-            .session(&mut session)
+        let (mut session, admission) = match store
+            .open_admitted_session(member.as_deref(), store_deadline(), "agent_save")
             .await
         {
-            Ok(result) => result,
-            Err(error) if native_retirement_action::retryable_body_error(&error) => {
-                let _ = session.abort_transaction().await;
-                continue;
+            Ok(opened) => opened,
+            Err(AdmittedOpenError::Timeout) => {
+                return Err(SandboxStoreError::Unavailable(
+                    "member write admission deadline exceeded".into(),
+                ))
             }
-            Err(error) => return Err(driver(error)),
+            Err(AdmittedOpenError::Driver(error))
+                if native_retirement_action::retryable_body_error(&error) =>
+            {
+                continue
+            }
+            Err(AdmittedOpenError::Driver(error)) => return Err(driver(error)),
         };
-        match commit_transaction(&mut session).await {
-            CommitOutcome::Committed => return Ok(result),
-            CommitOutcome::Retry(_) => continue,
-            CommitOutcome::Unknown(error) | CommitOutcome::Failed(error) => {
-                return Err(driver(error))
+        let outcome = with_member_permit(admission, async {
+            if let Err(error) = start_transaction(&mut session).await {
+                let _ = session.abort_guarded().await;
+                if native_retirement_action::retryable_body_error(&error) {
+                    return Ok(None);
+                }
+                return Err(driver(error));
             }
+            if let Err(error) = store.fence_agent_effect_transaction(id, &mut session).await {
+                let _ = session.abort_guarded().await;
+                return match error {
+                    FenceError::Driver(error)
+                        if native_retirement_action::retryable_body_error(&error) =>
+                    {
+                        Ok(None)
+                    }
+                    FenceError::Driver(error) => Err(driver(error)),
+                    FenceError::Domain(error) => Err(error),
+                };
+            }
+            if let Some(sandbox) = new_obligation {
+                match native_retirement_action::fence_obligation(store, sandbox, &mut session).await
+                {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        let _ = session.abort_guarded().await;
+                        return Err(SandboxStoreError::Conflict);
+                    }
+                    Err(error) if native_retirement_action::retryable_body_error(&error) => {
+                        let _ = session.abort_guarded().await;
+                        return Ok(None);
+                    }
+                    Err(error) => return Err(driver(error)),
+                }
+            }
+            let result = match store
+                .agents
+                .update_one(filter.clone(), update.clone())
+                .session(&mut session)
+                .await
+            {
+                Ok(result) => result,
+                Err(error) if native_retirement_action::retryable_body_error(&error) => {
+                    let _ = session.abort_guarded().await;
+                    return Ok(None);
+                }
+                Err(error) => return Err(driver(error)),
+            };
+            match commit_transaction(&mut session).await {
+                CommitOutcome::Committed => Ok(Some(result)),
+                CommitOutcome::Retry(_) => Ok(None),
+                CommitOutcome::Unknown(error) | CommitOutcome::Failed(error) => Err(driver(error)),
+            }
+        })
+        .await?;
+        if let Some(result) = outcome {
+            return Ok(result);
         }
     }
     Err(SandboxStoreError::Conflict)

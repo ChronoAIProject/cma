@@ -9,6 +9,7 @@ use crate::{
     delivery::{
         durable::receipt_for,
         intents::{DeliveryOutcome, ReplySource},
+        wire_keys::WireIdentity,
     },
     ingress::routing_store::{AdmittedPlan, StoredTarget},
     replicas::{
@@ -18,10 +19,7 @@ use crate::{
     turns::routed::{dispatcher::admission_error, ExecutionError, RoutedToolReplies},
 };
 use futures_util::future::BoxFuture;
-use std::{
-    sync::{atomic::AtomicBool, Arc},
-    time::Duration,
-};
+use std::{sync::Arc, time::Duration};
 
 fn is_no_send(outcome: &DeliveryOutcome) -> bool {
     matches!(
@@ -34,6 +32,28 @@ fn is_no_send(outcome: &DeliveryOutcome) -> bool {
 
 pub(super) struct Handler(pub Arc<RoutedToolReplies>);
 impl Handler {
+    async fn send_reply(
+        &self,
+        current: Arc<crate::channels::resolver::ResolvedChannel>,
+        plan: &AdmittedPlan,
+        root: &Root,
+        payload: super::model::Payload,
+        gate: Arc<dyn crate::delivery::gate::SendGate>,
+    ) -> crate::delivery::intents::IntentReceipt {
+        let wire = WireIdentity::new(root.operation.clone(), Some(plan.admitted_at));
+        self.0
+            .coordinator
+            .reply_for_response(
+                current,
+                payload.capability.event,
+                payload.message,
+                gate,
+                None,
+                (ReplySource::Tool, None),
+                Some(wire),
+            )
+            .await
+    }
     async fn run(
         &self,
         plan: &AdmittedPlan,
@@ -110,10 +130,25 @@ impl Handler {
                 &payload.capability,
                 plan,
                 target,
+                root.answer.as_ref(),
             )
             .await;
         let current = match current {
             Ok(current) => current,
+            Err(
+                error @ (ExecutionError::Expired
+                | ExecutionError::AuthorityChanged
+                | ExecutionError::Abandoned),
+            ) if root.answer.is_some() => {
+                let reason = match error {
+                    ExecutionError::Expired => "accepted_answer_target_expired",
+                    ExecutionError::AuthorityChanged => "delayed_reply_authority_refused",
+                    _ => "unknown_abandoned",
+                };
+                return self
+                    .refuse_accepted_answer(&store, &mut root, (plan, target), token, reason)
+                    .await;
+            }
             Err(
                 ExecutionError::Expired
                 | ExecutionError::AuthorityChanged
@@ -132,14 +167,29 @@ impl Handler {
             Err(error) => return Err(error),
         };
         let replies = ReplyStore(self.0.journal.clone(), Some(token.clone()));
-        let admission = replies
-            .admit_delayed(
-                plan,
-                target,
-                root.operation.clone(),
-                root.content_hash.clone(),
-            )
-            .await;
+        let admission = match &root.answer {
+            Some(answer) => {
+                replies
+                    .admit_delayed_answer(
+                        plan,
+                        target,
+                        root.operation.clone(),
+                        root.content_hash.clone(),
+                        answer,
+                    )
+                    .await
+            }
+            None => {
+                replies
+                    .admit_delayed(
+                        plan,
+                        target,
+                        root.operation.clone(),
+                        root.content_hash.clone(),
+                    )
+                    .await
+            }
+        };
         let claim = match admission {
             Ok(Admission::Claimed(claim)) => claim,
             Ok(Admission::Pending) => {
@@ -152,6 +202,17 @@ impl Handler {
                     .delayed_pending_expired(token, root.retained_until)
                     .await?
                 {
+                    if root.answer.is_some() {
+                        return self
+                            .refuse_accepted_answer(
+                                &store,
+                                &mut root,
+                                (plan, target),
+                                token,
+                                "delayed_reply_guard_wait_expired",
+                            )
+                            .await;
+                    }
                     return self
                         .settle(
                             &store,
@@ -169,7 +230,29 @@ impl Handler {
             Ok(Admission::Replay(receipt)) => {
                 return self.settle(&store, &mut root, token, receipt).await
             }
+            Ok(Admission::Suppressed) if root.answer.is_some() => {
+                return self
+                    .refuse_accepted_answer(
+                        &store,
+                        &mut root,
+                        (plan, target),
+                        token,
+                        "whatsapp_form_confirmed",
+                    )
+                    .await;
+            }
             Ok(Admission::Unknown) => {
+                if root.answer.is_some() {
+                    return self
+                        .refuse_accepted_answer(
+                            &store,
+                            &mut root,
+                            (plan, target),
+                            token,
+                            "delayed_reply_guard_uncertain",
+                        )
+                        .await;
+                }
                 return self
                     .settle(
                         &store,
@@ -179,9 +262,20 @@ impl Handler {
                             reason: "delayed_reply_guard_uncertain".into(),
                         }),
                     )
-                    .await
+                    .await;
             }
             Err(ExecutionError::OperationLimit) => {
+                if root.answer.is_some() {
+                    return self
+                        .refuse_accepted_answer(
+                            &store,
+                            &mut root,
+                            (plan, target),
+                            token,
+                            "reply_operation_limit",
+                        )
+                        .await;
+                }
                 return self
                     .settle(
                         &store,
@@ -191,7 +285,7 @@ impl Handler {
                             reason: "reply_operation_limit".into(),
                         }),
                     )
-                    .await
+                    .await;
             }
             Err(error) => return Err(error),
             Ok(_) => return Err(ExecutionError::Corrupt),
@@ -210,24 +304,20 @@ impl Handler {
             scope: scope.clone(),
             channel_version: current.version,
             deadline: tokio::time::Instant::now() + Duration::from_secs(20),
-            cancelled: AtomicBool::new(false),
+            boundary: Default::default(),
+            arm_guard: root.answer.is_some().then(Default::default),
         });
         let cancel = Cancel(gate.clone());
-        let receipt = scope
-            .run(
-                "delayed_reply",
-                tokio::time::timeout(
-                    Duration::from_secs(20),
-                    self.0.coordinator.reply_from(
-                        current,
-                        payload.capability.event,
-                        payload.message,
-                        gate,
-                        ReplySource::Tool,
-                    ),
-                ),
-            )
-            .await?;
+        let send = self.send_reply(current, plan, &root, payload, gate.clone());
+        #[cfg(not(test))]
+        let timed = tokio::time::timeout(Duration::from_secs(20), send);
+        #[cfg(test)]
+        let timed = super::super::deferred_test_hooks::send_with_deadline(
+            &root.operation,
+            Duration::from_secs(20),
+            send,
+        );
+        let receipt = scope.run("delayed_reply", timed).await?;
         let claim = scope.reply();
         *token = claim.partition.clone().ok_or(ExecutionError::LostLease)?;
         let receipt = receipt.unwrap_or_else(|_| {
@@ -235,13 +325,52 @@ impl Handler {
                 reason: "delayed_reply_deadline".into(),
             })
         });
+        let dispatch = if root.answer.is_some() {
+            gate.boundary.close_deferred()
+        } else {
+            gate.boundary.close()
+        };
         drop(cancel);
         super::super::live_scope::receipt(async {
-            replies.finish(&claim, &receipt).await?;
-            self.settle(&store, &mut root, token, receipt).await
+            let stored = if root.answer.is_some() {
+                replies.finish_deferred(&claim, &receipt, dispatch).await?.1
+            } else {
+                replies.finish_observed(&claim, &receipt, dispatch).await?
+            };
+            #[cfg(test)]
+            super::super::deferred_test_hooks::after_reply_settled(&root.operation).await;
+            self.settle_stored(&store, &mut root, token, stored).await
         })
         .await
     }
+    async fn refuse_accepted_answer(
+        &self,
+        store: &Store,
+        root: &mut Root,
+        (plan, target): (&AdmittedPlan, &StoredTarget),
+        token: &PartitionLease,
+        reason: &str,
+    ) -> Result<EffectDisposition, ExecutionError> {
+        let answer = root.answer.as_ref().ok_or(ExecutionError::Corrupt)?;
+        let replies = ReplyStore(self.0.journal.clone(), Some(token.clone()));
+        let receipt = match replies
+            .refuse_answer(
+                plan,
+                target,
+                &root.operation,
+                &root.content_hash,
+                answer,
+                reason,
+            )
+            .await
+        {
+            Ok(receipt) => receipt,
+            Err(ExecutionError::Busy) => return Ok(EffectDisposition::Retry),
+            Err(error) => return Err(error),
+        };
+        self.settle(store, root, token, receipt).await
+    }
+
     async fn settle(
         &self,
         store: &Store,
@@ -257,8 +386,20 @@ impl Handler {
             .retain(&receipt)
             .await
             .map_err(|_| ExecutionError::Unavailable)?;
+        self.settle_stored(store, root, token, stored).await
+    }
+
+    async fn settle_stored(
+        &self,
+        store: &Store,
+        root: &mut Root,
+        token: &PartitionLease,
+        stored: crate::delivery::retained_receipt::StoredReceipt,
+    ) -> Result<EffectDisposition, ExecutionError> {
+        self.0.journal.guard_partition(&Some(token.clone())).await?;
+        let kind = stored.delivery.kind();
         let no_send = is_no_send(&stored.delivery);
-        let unknown = super::model::unresolved(&stored);
+        let unknown = stored.requires_reconciliation();
         let next = if unknown {
             State::Unknown {
                 receipt: Some(stored),
@@ -267,7 +408,7 @@ impl Handler {
             State::Settled { receipt: stored }
         };
         store.transition(root, token, next).await?;
-        metrics::counter!("cmaeg_replica_delayed_reply_total", "outcome" => receipt.delivery.kind()).increment(1);
+        metrics::counter!("cmaeg_replica_delayed_reply_total", "outcome" => kind).increment(1);
         if unknown {
             tracing::warn!(
                 effect_sha256 = super::super::storage::hash(root.id.as_bytes()),
@@ -347,3 +488,7 @@ impl EffectExecutor for Handler {
         Box::pin(self.repair(after))
     }
 }
+
+#[cfg(test)]
+#[path = "wire_identity_tests.rs"]
+mod wire_identity_tests;

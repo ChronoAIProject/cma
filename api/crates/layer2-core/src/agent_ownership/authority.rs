@@ -1,13 +1,16 @@
 use std::future::Future;
-use std::sync::{
-    atomic::{AtomicBool, Ordering},
-    Arc,
-};
+use std::sync::{atomic::AtomicBool, Arc};
 
 use tokio::sync::watch;
 use tokio::time::Instant;
 
 use super::{transport::RegisteredReceiver, OwnershipError, OwnershipStore, OwnershipToken};
+mod provenance;
+mod renewal;
+mod retirement;
+mod validity;
+pub(super) use retirement::CleanupState;
+use validity::Validity;
 
 tokio::task_local! {
     static EXECUTION_AUTHORITY: Arc<Authority>;
@@ -40,84 +43,159 @@ pub struct Authority {
     pub(super) retry_evidence:
         std::sync::OnceLock<Arc<layer3_adapter::owner_protocol::OwnershipEvidence>>,
     pub token: OwnershipToken,
+    pub(super) placement_target: std::sync::OnceLock<super::AgentPlacementTarget>,
+    pub(super) policy: super::MaintenancePolicy,
+    // Diagnostic lineage only. Ownership fences use the token and receiver settlement.
+    pub(super) sandbox_sha256: std::sync::OnceLock<String>,
     pub(super) retiring: AtomicBool,
-    receiver_cancelled: AtomicBool,
     pub(super) receiver_failure:
         std::sync::OnceLock<layer3_adapter::owner_protocol::OwnershipFailure>,
     pub(super) receiver_failure_recording: std::sync::OnceLock<watch::Receiver<bool>>,
-    pub(super) handoff_complete: tokio::sync::Mutex<bool>,
-    deadline: watch::Sender<Option<Instant>>,
+    pub(super) cleanup: tokio::sync::Mutex<CleanupState>,
+    pub(super) renewal: std::sync::Mutex<Option<Arc<super::lease_operation::LeaseWrite>>>,
+    validity: watch::Sender<Validity>,
+    member_deadline: Option<Arc<std::sync::Mutex<Instant>>>,
     active_work: watch::Sender<usize>,
     pub(super) store: Option<Arc<dyn OwnershipStore>>,
     pub(super) receivers: std::sync::Mutex<std::collections::BTreeMap<String, RegisteredReceiver>>,
     pub(super) confirmed_receivers: std::sync::Mutex<std::collections::BTreeSet<String>>,
+    #[cfg(feature = "qualification-hooks")]
+    pub(super) qualification_revoke:
+        std::sync::Mutex<Option<super::transport::QualificationRevoke>>,
 }
 
 impl Authority {
     pub fn new(token: OwnershipToken, deadline: Instant) -> Arc<Self> {
-        let (deadline, _) = watch::channel(Some(deadline));
+        let validity = watch::channel(Validity::Live {
+            until: deadline,
+            heartbeat_mark: None,
+        })
+        .0;
         Arc::new(Self {
             retry_evidence: Default::default(),
             token,
+            placement_target: Default::default(),
+            policy: super::MaintenancePolicy::Legacy,
+            sandbox_sha256: Default::default(),
             retiring: AtomicBool::new(false),
-            receiver_cancelled: AtomicBool::new(false),
             receiver_failure: Default::default(),
             receiver_failure_recording: Default::default(),
-            handoff_complete: tokio::sync::Mutex::new(false),
-            deadline,
+            cleanup: tokio::sync::Mutex::new(CleanupState::default()),
+            renewal: std::sync::Mutex::new(None),
+            validity,
+            member_deadline: None,
             active_work: watch::channel(0).0,
             store: None,
             receivers: Default::default(),
             confirmed_receivers: Default::default(),
+            #[cfg(feature = "qualification-hooks")]
+            qualification_revoke: Default::default(),
         })
     }
 
+    #[cfg(test)]
     pub(super) fn with_store(
         token: OwnershipToken,
         deadline: Instant,
         store: Arc<dyn OwnershipStore>,
     ) -> Arc<Self> {
-        let (deadline, _) = watch::channel(Some(deadline));
-        Arc::new(Self {
-            retry_evidence: Default::default(),
+        Self::with_store_policy(
             token,
-            retiring: AtomicBool::new(false),
-            receiver_cancelled: AtomicBool::new(false),
-            receiver_failure: Default::default(),
-            receiver_failure_recording: Default::default(),
-            handoff_complete: tokio::sync::Mutex::new(false),
             deadline,
-            active_work: watch::channel(0).0,
-            store: Some(store),
-            receivers: Default::default(),
-            confirmed_receivers: Default::default(),
-        })
+            store,
+            super::MaintenancePolicy::Legacy,
+            None,
+        )
+    }
+
+    pub(super) fn with_store_policy(
+        token: OwnershipToken,
+        deadline: Instant,
+        store: Arc<dyn OwnershipStore>,
+        policy: super::MaintenancePolicy,
+        member_deadline: Option<Arc<std::sync::Mutex<Instant>>>,
+    ) -> Arc<Self> {
+        let mut authority = Self::new(token, deadline);
+        let inner = Arc::get_mut(&mut authority).unwrap();
+        inner.policy = policy;
+        inner.store = Some(store);
+        inner.member_deadline = member_deadline;
+        authority
+    }
+
+    pub(super) fn unpublished(
+        token: OwnershipToken,
+        store: Arc<dyn OwnershipStore>,
+        policy: super::MaintenancePolicy,
+    ) -> Arc<Self> {
+        let mut authority = Self::with_store_policy(token, Instant::now(), store, policy, None);
+        let inner = Arc::get_mut(&mut authority).unwrap();
+        inner.validity.send_replace(Validity::Unpublished);
+        inner.cleanup.get_mut().local_quiescent = true;
+        inner
+            .retiring
+            .store(true, std::sync::atomic::Ordering::Release);
+        authority
+    }
+
+    pub fn placement_target(&self) -> Option<&super::AgentPlacementTarget> {
+        self.placement_target.get()
+    }
+
+    pub fn is_unpublished(&self) -> bool {
+        self.observe_validity() == Validity::Unpublished
     }
 
     pub fn is_current(&self) -> bool {
-        if self.receiver_cancelled() {
-            return false;
-        }
-        self.deadline
-            .borrow()
-            .is_some_and(|deadline| Instant::now() < deadline)
+        self.observe_validity().deadline().is_some()
     }
 
-    pub(super) fn established_deadline(&self) -> Option<Instant> {
-        *self.deadline.borrow()
+    pub fn has_active_work(&self) -> bool {
+        *self.active_work.borrow() > 0
+    }
+
+    fn observe_validity(&self) -> Validity {
+        let mut observed = Validity::Revoked;
+        self.validity.send_if_modified(|state| {
+            let previous = *state;
+            state.observe(Instant::now());
+            observed = *state;
+            *state != previous
+        });
+        observed
+    }
+
+    /// The current local custody cutoff for bounding an already-admitted effect.
+    pub fn established_deadline(&self) -> Option<Instant> {
+        self.observe_validity().deadline()
+    }
+
+    /// Keep one heartbeat interval for publishing and delivering a new prompt.
+    /// This never extends ownership or shortens a receiver's existing lease.
+    pub fn can_start_prompt(&self) -> bool {
+        let Some(owner) = self.established_deadline() else {
+            return false;
+        };
+        let until = self
+            .member_deadline
+            .as_ref()
+            .map_or(owner, |member| owner.min(*member.lock().unwrap()));
+        until > Instant::now() + std::time::Duration::from_millis(super::HEARTBEAT_INTERVAL_MS)
     }
 
     pub fn renew_until(&self, next: Instant) -> Result<(), OwnershipError> {
         let mut renewed = false;
-        self.deadline.send_modify(|deadline| {
-            if !self.receiver_cancelled()
-                && deadline.is_some_and(|current| Instant::now() < current)
-                && Instant::now() < next
-            {
-                *deadline = Some(next);
+        self.validity.send_modify(|state| {
+            let now = Instant::now();
+            state.observe(now);
+            if state.deadline().is_some() && now < next {
+                *state = Validity::Live {
+                    until: next,
+                    heartbeat_mark: None,
+                };
                 renewed = true;
             } else {
-                *deadline = None;
+                state.revoke(now);
             }
         });
         if renewed {
@@ -129,7 +207,7 @@ impl Authority {
 
     /// Receiver failure cancels one Agent, independently of process membership.
     pub fn receiver_cancelled(&self) -> bool {
-        self.receiver_cancelled.load(Ordering::Acquire)
+        matches!(*self.validity.borrow(), Validity::ReceiverCancelled { .. })
     }
 
     pub fn receiver_failure(&self) -> Option<layer3_adapter::owner_protocol::OwnershipFailure> {
@@ -155,36 +233,45 @@ impl Authority {
         // Publish the cause before revoking so concurrent maintenance can
         // distinguish receiver cancellation from genuine ownership loss.
         let mut outcome = ReceiverCancellation::NotLive;
-        self.deadline.send_modify(|deadline| {
+        self.validity.send_modify(|state| {
             // A receiver callback arriving after generic revocation/expiry
             // must not relabel genuine ownership loss as receiver cancellation.
-            if self.receiver_cancelled() {
-                outcome = ReceiverCancellation::AlreadySafelyCancelled;
-            } else if deadline.is_some_and(|until| Instant::now() < until) {
-                self.receiver_cancelled.store(true, Ordering::Release);
-                outcome = ReceiverCancellation::CancelledWhileLive;
+            state.observe(Instant::now());
+            match *state {
+                Validity::ReceiverCancelled { .. } => {
+                    outcome = ReceiverCancellation::AlreadySafelyCancelled;
+                }
+                Validity::Live { until, .. } => {
+                    *state = Validity::ReceiverCancelled {
+                        previous_until: until,
+                    };
+                    outcome = ReceiverCancellation::CancelledWhileLive;
+                }
+                _ => (),
             }
-            *deadline = None;
         });
         outcome
     }
 
     pub fn revoke(&self) {
-        self.deadline.send_replace(None);
+        self.validity
+            .send_modify(|state| state.revoke(Instant::now()));
     }
 
     pub async fn revoked(&self) {
-        let mut deadline = self.deadline.subscribe();
+        let mut validity = self.validity.subscribe();
         loop {
-            let Some(until) = *deadline.borrow_and_update() else {
+            let Some(until) = validity.borrow_and_update().deadline() else {
                 return;
             };
             if until <= Instant::now() {
-                self.revoke();
-                return;
+                if self.observe_validity().deadline().is_none() {
+                    return;
+                }
+                continue;
             }
             tokio::select! {
-                changed = deadline.changed() => if changed.is_err() { return },
+                changed = validity.changed() => if changed.is_err() { return },
                 _ = tokio::time::sleep_until(until) => (),
             }
         }
@@ -256,6 +343,97 @@ mod tests {
             },
             Instant::now() + Duration::from_secs(30),
         )
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn new_prompts_need_both_leases_without_revoking_existing_work() {
+        let mut owner = authority();
+        let now = Instant::now();
+        let window = Duration::from_millis(super::super::HEARTBEAT_INTERVAL_MS);
+        let member = Arc::new(std::sync::Mutex::new(now + window));
+        Arc::get_mut(&mut owner).unwrap().member_deadline = Some(member.clone());
+        assert!(!owner.can_start_prompt());
+        assert!(owner.is_current());
+
+        *member.lock().unwrap() = now + Duration::from_secs(60);
+        assert!(owner.can_start_prompt());
+        tokio::time::advance(Duration::from_secs(30) - window).await;
+        assert!(!owner.can_start_prompt());
+        assert!(owner.is_current());
+        owner.renew_until(now + Duration::from_secs(60)).unwrap();
+        assert!(owner.can_start_prompt());
+        owner.revoke();
+        assert!(!owner.can_start_prompt());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn expiry_observers_and_late_renewal_preserve_the_original_deadline() {
+        for observer in 0..3 {
+            let authority = authority();
+            let until = authority.observe_validity().deadline().unwrap();
+            tokio::time::advance(Duration::from_secs(30)).await;
+            match observer {
+                0 => assert!(!authority.is_current()),
+                1 => authority.revoked().await,
+                _ => assert_eq!(
+                    authority.renew_until(Instant::now() + Duration::from_secs(30)),
+                    Err(OwnershipError::Stale)
+                ),
+            }
+            assert_eq!(
+                *authority.validity.borrow(),
+                Validity::Expired {
+                    previous_until: until,
+                    mark: None
+                }
+            );
+            authority.revoke();
+            assert_eq!(authority.cancel_receiver(), ReceiverCancellation::NotLive);
+            assert_eq!(
+                *authority.validity.borrow(),
+                Validity::Expired {
+                    previous_until: until,
+                    mark: None
+                }
+            );
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn generic_revocation_never_acquires_expiry_or_receiver_cancellation_cause() {
+        let authority = authority();
+        authority.revoke();
+        tokio::time::advance(Duration::from_secs(31)).await;
+        authority.revoked().await;
+        assert_eq!(authority.cancel_receiver(), ReceiverCancellation::NotLive);
+        assert_eq!(
+            authority.renew_until(Instant::now() + Duration::from_secs(30)),
+            Err(OwnershipError::Stale)
+        );
+        assert_eq!(*authority.validity.borrow(), Validity::Revoked);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn repeated_revocation_preserves_live_receiver_cancellation() {
+        let authority = authority();
+        let previous_until = authority.observe_validity().deadline().unwrap();
+        assert_eq!(
+            authority.cancel_receiver(),
+            ReceiverCancellation::CancelledWhileLive
+        );
+        authority.revoke();
+        tokio::time::advance(Duration::from_secs(31)).await;
+        authority.revoke();
+        assert_eq!(
+            authority.cancel_receiver(),
+            ReceiverCancellation::AlreadySafelyCancelled
+        );
+        assert!(authority.receiver_cancelled());
+        assert!(!authority.is_current());
+        assert_eq!(
+            *authority.validity.borrow(),
+            Validity::ReceiverCancelled { previous_until }
+        );
     }
 
     #[tokio::test(start_paused = true)]

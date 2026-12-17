@@ -1,7 +1,5 @@
 use super::{BindingState, BindingWork, ProvidedCredential, ProviderBinding};
-use crate::sandbox::{
-    Sandbox, SandboxStatus, SandboxWorkStep, Workspace, WorkspaceStatus, WorkspaceWorkStep,
-};
+use crate::sandbox::{Sandbox, SandboxStatus, Workspace, WorkspaceStatus};
 use crate::CoreError;
 
 impl ProviderBinding {
@@ -29,9 +27,6 @@ impl ProviderBinding {
             || sandbox.retired_at.is_some()
             || sandbox.failure.is_some()
             || sandbox.runtime.is_none()
-            || sandbox.work.step != SandboxWorkStep::None
-            || sandbox.work.lease.is_some()
-            || sandbox.lifecycle.operation.is_some()
             || sandbox.lifecycle.background_checkpoint.is_some()
             || sandbox.lifecycle.checkpoint_capture.is_some()
             || sandbox.lifecycle.home_recovery.is_some()
@@ -55,8 +50,6 @@ impl ProviderBinding {
             || workspace.sandbox_id != self.sandbox_id
             || workspace.owner != self.owner
             || workspace.status != WorkspaceStatus::Ready
-            || workspace.work.step != WorkspaceWorkStep::None
-            || workspace.work.lease.is_some()
             || workspace.failed.is_some()
             || workspace.removed_at.is_some()
         {

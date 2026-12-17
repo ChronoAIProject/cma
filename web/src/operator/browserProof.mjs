@@ -184,7 +184,7 @@ ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(
           sandbox_id: sandbox.id,
           seq: 1,
           appended_at: now,
-          kind: { type: 'status_changed', from: 'installing', to: 'active' },
+          kind: { type: 'status_changed', from: 'provisioning', to: 'active' },
         },
       ]);
     if (path === '/api/v1/admin/profiles')
@@ -300,9 +300,11 @@ ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(
   await page.screenshot({ path: join(output, 'desktop-sandboxes.png'), fullPage: true });
   await page.focus('.operator-tabs [role="tab"][aria-selected="true"]');
   await page.keyboard.press('End');
-  await page.waitForFunction(() => document.activeElement?.textContent === 'Activity');
+  await page.waitForFunction(() => document.activeElement?.textContent === 'Platform Settings');
   await page.keyboard.press('Home');
-  await page.waitForFunction(() => document.activeElement?.textContent === 'Sandboxes & usage');
+  await page.waitForFunction(() => document.activeElement?.textContent === 'Sandboxes & Usage');
+  await page.waitForSelector('[aria-label="Details for Research environment"]');
+  await page.click('[aria-label="Details for Research environment"]');
   await page.waitForSelector('[aria-label="Runtime details for Research environment"]');
   await page.click('[aria-label="Runtime details for Research environment"]');
   await page.waitForSelector('[role="dialog"] .operator-timeline li');
@@ -333,9 +335,16 @@ ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(
   await page.keyboard.press('Escape');
   assert.equal(
     await page.evaluate(() => document.activeElement?.getAttribute('aria-label')),
-    'Runtime details for Research environment',
+    'Details for Research environment',
   );
-  await clickText('[role="tab"]', 'Platform settings');
+  await clickText('[role="tab"]', 'Platform Settings');
+  await page.waitForSelector('[aria-label="Settings overview"]');
+  assert.equal(
+    await page.$$eval('[aria-label="Settings overview"] a', (links) => links.length),
+    19,
+  );
+  await page.click('button[aria-label="Edit Idle threshold"]');
+  await page.click('button[aria-label="Edit Trigger orchestration"]');
   await page.waitForSelector('[aria-label="Pause after (seconds)"]');
   await page.locator('[aria-label="Pause after (seconds)"]').fill('600');
   assert.equal(await page.$('[aria-label="Default agent profile"]'), null);
@@ -367,7 +376,7 @@ ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(
     revision: 3,
   });
   assert.equal(writes[1].body.settings.triggers.orchestration_paused, true);
-  for (const view of ['Sandboxes & usage', 'Platform settings', 'Activity']) {
+  for (const view of ['Sandboxes & Usage', 'Platform Settings']) {
     await page.setViewport({ width: 390, height: 844 });
     await clickText('[role="tab"]', view);
     await page.waitForFunction(
@@ -379,14 +388,16 @@ ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(
       path: join(output, `mobile-${view.replaceAll(' ', '-').toLowerCase()}.png`),
       fullPage: true,
     });
-    if (view === 'Platform settings') {
+    if (view === 'Platform Settings') {
       await page.$eval('.operator-scroll', (element) => {
         element.scrollTop = element.scrollHeight;
       });
       await page.screenshot({ path: join(output, 'mobile-settings-limits.png'), fullPage: true });
     }
   }
-  await clickText('[role="tab"]', 'Sandboxes & usage');
+  await clickText('[role="tab"]', 'Sandboxes & Usage');
+  await page.waitForSelector('[aria-label="Details for Research environment"]');
+  await page.click('[aria-label="Details for Research environment"]');
   await page.waitForSelector('[aria-label="Runtime details for Research environment"]');
   await page.click('[aria-label="Runtime details for Research environment"]');
   await page.waitForSelector('.operator-timeline li');
@@ -399,6 +410,7 @@ ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(
   );
   await page.screenshot({ path: join(output, 'mobile-drawer.png'), fullPage: true });
   await page.keyboard.press('Escape');
+  await page.click('[aria-label="Details for Research environment"]');
   await clickText('button', 'Retire');
   await page.waitForSelector('[role="dialog"]');
   assert.equal(await page.$eval('.risk__confirm', (button) => button.disabled), true);
@@ -423,8 +435,10 @@ ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(
   await page.waitForSelector('.operator-table tbody tr');
   assert.deepEqual(
     await page.$$eval('.operator-tabs [role="tab"]', (tabs) => tabs.map((tab) => tab.textContent)),
-    ['Activity'],
+    [],
   );
+  await page.waitForSelector('[aria-label="Operator activity"]');
+  await page.screenshot({ path: join(output, 'mobile-activity.png'), fullPage: true });
   assert.equal(
     requests
       .slice(beforeRevocation)

@@ -1,6 +1,7 @@
 use async_trait::async_trait;
 use std::sync::Arc;
 
+use crate::sandbox::agent_access_catalog::{RequestableCatalog, RequestableCatalogSource};
 use crate::{Caller, Capability, ServiceId, SkillId, SubjectId};
 
 use super::{ProfileCapacityBounds, ProfileError, ProfilePage, WorkspaceLocation};
@@ -59,6 +60,8 @@ pub enum AuthoringSourceError {
     InvalidResponse(String),
     #[error("authoring query is invalid: {0}")]
     InvalidQuery(String),
+    #[error("skill catalog access requires service authorization")]
+    SkillsAuthorizationRequired,
     #[error("repository is absent or inaccessible")]
     RepositoryNotFound,
     #[error("repository reference is absent")]
@@ -105,6 +108,8 @@ pub enum ProfileAuthoringError {
     ServicesUnavailable,
     #[error("profile skill catalog is unavailable")]
     SkillsUnavailable,
+    #[error("skill catalog access requires service authorization")]
+    SkillsAuthorizationRequired,
     #[error("repository verification is unavailable")]
     RepositoryUnavailable,
 }
@@ -112,6 +117,7 @@ pub enum ProfileAuthoringError {
 pub struct ProfileAuthoringService {
     bounds: ProfileCapacityBounds,
     source: Arc<dyn ProfileAuthoringSource>,
+    requestable_catalog: Option<Arc<dyn RequestableCatalogSource>>,
 }
 
 impl ProfileAuthoringService {
@@ -126,7 +132,21 @@ impl ProfileAuthoringService {
                 && bounds.min_memory_mib <= bounds.max_memory_mib,
             "profile authoring requires valid deployment capacity bounds"
         );
-        Arc::new(Self { bounds, source })
+        Arc::new(Self {
+            bounds,
+            source,
+            requestable_catalog: None,
+        })
+    }
+
+    pub fn with_requestable_catalog(
+        mut self: Arc<Self>,
+        catalog: Arc<dyn RequestableCatalogSource>,
+    ) -> Arc<Self> {
+        Arc::get_mut(&mut self)
+            .expect("catalog configuration precedes authoring service sharing")
+            .requestable_catalog = Some(catalog);
+        self
     }
 
     pub fn authorize(&self, caller: &Caller) -> Result<(), ProfileAuthoringError> {
@@ -145,6 +165,22 @@ impl ProfileAuthoringService {
     pub fn bounds(&self, caller: &Caller) -> Result<ProfileCapacityBounds, ProfileAuthoringError> {
         self.authorize(caller)?;
         Ok(self.bounds)
+    }
+
+    pub async fn requestable_services(
+        &self,
+        caller: &Caller,
+        credential: Option<&AuthoringCredential>,
+    ) -> Result<Option<RequestableCatalog>, ProfileAuthoringError> {
+        self.authorize_catalog(caller)?;
+        let Some(source) = &self.requestable_catalog else {
+            return Ok(None);
+        };
+        source
+            .requestable_catalog(&caller.subject, credential)
+            .await
+            .map(Some)
+            .map_err(|_| ProfileAuthoringError::ServicesUnavailable)
     }
 
     pub async fn services(
@@ -181,6 +217,9 @@ impl ProfileAuthoringService {
             .await
             .map_err(|error| match error {
                 AuthoringSourceError::InvalidQuery(_) => ProfileAuthoringError::InvalidQuery,
+                AuthoringSourceError::SkillsAuthorizationRequired => {
+                    ProfileAuthoringError::SkillsAuthorizationRequired
+                }
                 _ => ProfileAuthoringError::SkillsUnavailable,
             })?;
         if !validation::skills(&page, &query) {

@@ -3,10 +3,16 @@ use layer3_adapter::ConversationInputSender;
 
 #[path = "targeted_control_budget_tests.rs"]
 mod budget;
+#[path = "cancel_admission_wake_tests.rs"]
+mod cancel_wake;
 #[path = "targeted_control_commit_tests.rs"]
 mod commit;
 #[path = "targeted_control_public_tests.rs"]
 mod public;
+#[path = "targeted_control_race_tests.rs"]
+mod race;
+#[path = "targeted_control_receipt_tests.rs"]
+mod receipt;
 
 struct Runtime(ConversationInputSender);
 #[async_trait]
@@ -33,12 +39,20 @@ fn capabilities() -> RuntimeCapabilities {
     ])
 }
 
-async fn fixture() -> (
+type Fixture = (
     Arc<InMemorySandboxStore>,
     Arc<AgentCommandService>,
     Arc<Authority>,
     TargetedControlSubmission,
-) {
+);
+
+// Poll setup separately so its admission and execution frames do not nest
+// inside each test's own admission paths on the default worker stack.
+async fn fixture() -> Fixture {
+    tokio::spawn(start_response()).await.unwrap()
+}
+
+async fn start_response() -> Fixture {
     let (store, service, authority, mut agent) = setup(Authority::new()).await;
     let previous = agent.revision;
     agent.status = AgentStatus::Ready;
@@ -92,6 +106,105 @@ async fn fixture() -> (
         idempotency_key: "explicit-control".into(),
     };
     (store, service, authority, request)
+}
+
+#[tokio::test(start_paused = true)]
+async fn claimed_interrupt_binds_before_slow_duplicate_standing_read_and_rechecks_at_writer() {
+    struct Standing {
+        store: Arc<InMemorySandboxStore>,
+        command: crate::ids::AgentCommandId,
+        writer_checks: AtomicUsize,
+    }
+    #[async_trait]
+    impl crate::account_deletion::AccountStanding for Standing {
+        async fn erasing(
+            &self,
+            _: &SubjectId,
+        ) -> Result<bool, crate::account_deletion::AccountDeletionError> {
+            let command = self
+                .store
+                .get_command(&self.command)
+                .await
+                .unwrap()
+                .unwrap();
+            if command.work.dispatch.is_some() {
+                self.writer_checks.fetch_add(1, Ordering::SeqCst);
+            } else if command.work.lease.is_some() {
+                tokio::time::sleep(Duration::from_millis(3200)).await;
+            }
+            Ok(false)
+        }
+    }
+
+    let (store, service, owner, request) = fixture().await;
+    let initial = store
+        .get_response_command(&request.target.response_id)
+        .await
+        .unwrap()
+        .unwrap();
+    store
+        .reconcile_command(&initial.receipt.envelope.command_id)
+        .await
+        .unwrap();
+    let ctx = context("owner");
+    let admitted = service
+        .admit_response_control(
+            &ctx,
+            "selected-credential",
+            CommandSubmissionSource::Api,
+            request.clone(),
+        )
+        .await
+        .unwrap();
+    let id = admitted.control.receipt.command_id;
+    let queued = store.get_command(&id).await.unwrap().unwrap();
+    let standing = Arc::new(Standing {
+        store: store.clone(),
+        command: id.clone(),
+        writer_checks: 0.into(),
+    });
+    let access =
+        ResourceAccessService::new(store.clone(), owner).with_account_standing(standing.clone());
+    let proof = access
+        .authorize_command_execution(&ctx, "selected-credential", &queued.receipt.envelope)
+        .await
+        .unwrap();
+    let now = SystemTime::now();
+    let claimed = store
+        .claim_next_command(CommandClaimRequest {
+            agent_id: request.agent_id,
+            holder: "control-worker".into(),
+            now: crate::rfc3339_at(now),
+            expires_at: crate::rfc3339_at(now + Duration::from_secs(30)),
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(claimed.receipt, queued.receipt);
+    let sent = Arc::new(AtomicUsize::new(0));
+    let count = sent.clone();
+    let runtime = Arc::new(Runtime(ConversationInputSender::spawn(4, move |input| {
+        assert!(matches!(input, layer3_adapter::ConversationInput::Cancel));
+        count.fetch_add(1, Ordering::SeqCst);
+        async { Ok(()) }
+    })));
+    let operations = AgentOperationService::new(store.clone(), runtime);
+    tokio::time::timeout(
+        Duration::from_millis(2773),
+        operations.execute_resource_claim(&proof, &claimed),
+    )
+    .await
+    .expect("issued proof must reach binding inside the remaining control window")
+    .unwrap();
+    let current = store.get_command(&id).await.unwrap().unwrap();
+    assert_eq!(current.receipt, queued.receipt);
+    assert_eq!(current.queue_deadline, queued.queue_deadline);
+    assert_eq!(
+        current.work.dispatch.unwrap().turn_sequence,
+        request.target.turn_sequence
+    );
+    assert_eq!(standing.writer_checks.load(Ordering::SeqCst), 1);
+    assert_eq!(sent.load(Ordering::SeqCst), 1);
 }
 
 #[tokio::test]

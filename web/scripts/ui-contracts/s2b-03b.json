@@ -1,0 +1,18 @@
+[
+  {
+    "issue": 5364,
+    "source": "src/usage/metrics/MetricsDashboard.tsx",
+    "primitive": "data",
+    "status": "migrated",
+    "browserSpec": "migration/s2b-03b.check.ts",
+    "scenario": "Usage distinguishes an expired report from an empty report"
+  },
+  {
+    "issue": 5364,
+    "source": "src/usage/metrics/ReportSelector.tsx",
+    "primitive": "data",
+    "status": "migrated",
+    "browserSpec": "migration/s2b-03b.check.ts",
+    "scenario": "Usage changes the report request when a new range is applied"
+  }
+]

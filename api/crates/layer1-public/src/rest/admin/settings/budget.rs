@@ -5,10 +5,10 @@ use layer2_core::budget::{
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-pub(super) fn present<'de, D: serde::Deserializer<'de>>(
+pub(super) fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
     deserializer: D,
-) -> Result<Option<BudgetSettingsBody>, D::Error> {
-    BudgetSettingsBody::deserialize(deserializer).map(Some)
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(deserializer).map(Some)
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
@@ -46,8 +46,9 @@ struct PlatformBudgetPolicyBody {
     cloud: Option<CloudSpendPolicyBody>,
 }
 
-/// Required together when present; absent means the cloud source is not
-/// configured, which closes commitments once budgets are enabled.
+/// Both fields are required when cloud metering is configured. Omitting the
+/// cloud policy disables platform spend metering and leaves enabled owner and
+/// turn budgets in effect.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 struct CloudSpendPolicyBody {

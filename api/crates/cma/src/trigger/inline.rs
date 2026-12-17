@@ -9,7 +9,7 @@ use layer2_core::profiles::{
     WorkspaceProfileContent, WorkspaceProfileRef,
 };
 use layer2_core::trigger_domain::{
-    TriggerInlineTargetMaterializer, TriggerReferenceError, TriggerTarget,
+    TriggerInlineTarget, TriggerInlineTargetMaterializer, TriggerReferenceError, TriggerTarget,
 };
 use layer2_core::SubjectId;
 
@@ -21,6 +21,10 @@ pub(crate) struct InlineTriggerProfileMaterializer {
     profiles: Arc<PrivateProfileCreationService>,
     capacity: layer3_adapter::SandboxCapacity,
     image_resolver: Arc<dyn ImageResolver>,
+    machine_source: Option<(
+        mongodb::Database,
+        Arc<dyn layer3_adapter::ReleasedRuntimeSource>,
+    )>,
 }
 
 impl InlineTriggerProfileMaterializer {
@@ -35,7 +39,41 @@ impl InlineTriggerProfileMaterializer {
             profiles: PrivateProfileCreationService::new(profile_store, bounds, scanner),
             capacity,
             image_resolver,
+            machine_source: None,
         })
+    }
+
+    pub(crate) fn with_machine_source(
+        mut self: Arc<Self>,
+        database: mongodb::Database,
+        released: Arc<dyn layer3_adapter::ReleasedRuntimeSource>,
+    ) -> Arc<Self> {
+        Arc::get_mut(&mut self)
+            .expect("Trigger composition owns the materializer")
+            .machine_source = Some((database, released));
+        self
+    }
+
+    async fn machine_capacity(
+        &self,
+    ) -> Result<layer3_adapter::SandboxCapacity, TriggerReferenceError> {
+        use layer2_core::warm_pool::WarmPoolLane;
+        let missing = || unavailable("target.inline.machine_included");
+        let (database, released) = self.machine_source.as_ref().ok_or_else(missing)?;
+        let selected =
+            crate::store::warm_pools_v2::selection::read(database, WarmPoolLane::Machine)
+                .await
+                .map_err(|_| missing())?;
+        let (image, capacity) = match selected {
+            Some(pool) => (pool.image, pool.capacity),
+            None => (
+                released.snapshot().machine.ok_or_else(missing)?,
+                self.capacity,
+            ),
+        };
+        crate::agent_lifecycle::valid_immutable_image(&image)
+            .then_some(capacity)
+            .ok_or_else(missing)
     }
 }
 
@@ -55,30 +93,85 @@ impl TriggerInlineTargetMaterializer for InlineTriggerProfileMaterializer {
         target: &TriggerTarget,
         delegated_credential: Option<&str>,
     ) -> Result<TriggerTarget, TriggerReferenceError> {
+        self.materialize_target(owner, target, None, delegated_credential)
+            .await
+    }
+
+    async fn materialize_draft_update(
+        &self,
+        owner: &SubjectId,
+        target: &TriggerTarget,
+        existing: &TriggerTarget,
+        delegated_credential: Option<&str>,
+    ) -> Result<TriggerTarget, TriggerReferenceError> {
+        if self.image_resolver.retirement_enabled()
+            && retains_image_settings(target.inline.as_ref(), existing.inline.as_ref())
+        {
+            // The edit changes no inline settings. Retain the exact profile
+            // references from the stored target and avoid creating new profiles.
+            return Ok(existing.clone());
+        }
+        self.materialize_target(
+            owner,
+            target,
+            existing.inline.as_ref(),
+            delegated_credential,
+        )
+        .await
+    }
+}
+
+impl InlineTriggerProfileMaterializer {
+    async fn materialize_target(
+        &self,
+        owner: &SubjectId,
+        target: &TriggerTarget,
+        existing: Option<&TriggerInlineTarget>,
+        delegated_credential: Option<&str>,
+    ) -> Result<TriggerTarget, TriggerReferenceError> {
         let Some(inline) = &target.inline else {
             return Ok(target.clone());
         };
+        if inline.machine_included && inline.image.is_some() {
+            return Err(unavailable("target.inline.image"));
+        }
         let mut inline = inline.clone();
         if let Some(image) = inline.image.as_mut() {
-            image.reference = Some(
-                self.image_resolver
-                    .resolve(
-                        delegated_credential,
-                        &AgentLifecycleImageReference {
-                            id: image.id.clone(),
-                            version: image.version.clone(),
-                        },
-                    )
-                    .await
-                    .map_err(image_reference_error)?,
-            );
+            let selection = AgentLifecycleImageReference {
+                id: image.id.clone(),
+                version: image.version.clone(),
+            };
+            // Only a stored, owner-authorized draft can supply the retained
+            // digest. The request itself has no authority to attach a digest.
+            let pinned = existing
+                .and_then(|target| target.image.as_ref())
+                .filter(|saved| image.id == saved.id && image.version == saved.version)
+                .and_then(|saved| saved.reference.as_deref());
+            let reference = match pinned {
+                Some(reference) => {
+                    self.image_resolver
+                        .resolve_retained(delegated_credential, &selection, reference)
+                        .await
+                }
+                None => {
+                    self.image_resolver
+                        .resolve(delegated_credential, &selection)
+                        .await
+                }
+            };
+            image.reference = Some(reference.map_err(image_reference_error)?);
         }
 
         inline
             .validate()
             .map_err(|error| unavailable(error.field))?;
+        let capacity = if inline.machine_included {
+            self.machine_capacity().await?
+        } else {
+            self.capacity
+        };
         let key_digest =
-            content_digest(&(&inline, self.capacity)).map_err(|_| unavailable("target.inline"))?;
+            content_digest(&(&inline, capacity)).map_err(|_| unavailable("target.inline"))?;
         let key = format!("trigger-inline:{key_digest}");
         let agent = self
             .profiles
@@ -137,13 +230,13 @@ impl TriggerInlineTargetMaterializer for InlineTriggerProfileMaterializer {
                 "Inline Trigger Sandbox".into(),
                 "Internal Agent Manager Trigger sandbox configuration".into(),
                 SandboxProfileContent {
-                    cpu_millis: self.capacity.cpu_millis,
-                    memory_mib: self.capacity.memory_mib,
+                    cpu_millis: capacity.cpu_millis,
+                    memory_mib: capacity.memory_mib,
                     runtime_image: inline
                         .image
                         .as_ref()
                         .and_then(|image| image.reference.clone()),
-                    nyxid_services: inline.agent.services.clone(),
+                    service_scopes: inline.agent.services.clone(),
                     agent_provider: AgentProvider::Codex,
                     model_access: ModelAccess::ChronoaiManaged,
                     max_workspaces: 16,
@@ -164,6 +257,31 @@ impl TriggerInlineTargetMaterializer for InlineTriggerProfileMaterializer {
     }
 }
 
+fn retains_image_settings(
+    requested: Option<&TriggerInlineTarget>,
+    saved: Option<&TriggerInlineTarget>,
+) -> bool {
+    let (Some(requested), Some(saved)) = (requested, saved) else {
+        return false;
+    };
+    let (Some(image), Some(pin)) = (&requested.image, &saved.image) else {
+        return false;
+    };
+    // Clients can omit the server-resolved digest while resending identical
+    // settings. An explicit digest must agree with the stored one.
+    pin.reference.is_some()
+        && !requested.machine_included
+        && !saved.machine_included
+        && image.id == pin.id
+        && image.version == pin.version
+        && image
+            .reference
+            .as_ref()
+            .is_none_or(|reference| pin.reference.as_ref() == Some(reference))
+        && requested.agent == saved.agent
+        && requested.workspace == saved.workspace
+}
+
 fn unavailable(field: &'static str) -> TriggerReferenceError {
     TriggerReferenceError::Unavailable { field }
 }
@@ -179,6 +297,9 @@ fn image_reference_error(
         }
         layer1_public::rest::AgentLifecycleProvisioningError::SignInRequired => {
             TriggerReferenceError::ImageSignInRequired { field: FIELD }
+        }
+        layer1_public::rest::AgentLifecycleProvisioningError::ImageSelectionUnsupported => {
+            TriggerReferenceError::ImageSelectionUnsupported { field: FIELD }
         }
         _ => unavailable(FIELD),
     }

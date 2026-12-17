@@ -50,6 +50,7 @@ pub(super) async fn update(
                 channel: &f.channel,
                 first_send_done: false,
                 gate: &gate,
+                wire: None,
             },
             reference,
             message,

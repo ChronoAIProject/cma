@@ -1,4 +1,4 @@
-import { ApiError, RequestAborted, TransportError } from '@cma/client';
+import { createRequestCancellation, ApiError, RequestAborted, TransportError } from '@cma/client';
 import { AgentFileError } from './agentFiles';
 
 export interface ReadRetryMetadata {
@@ -105,7 +105,7 @@ export function readGate(client: object, resourceKey: string) {
         await wait(remaining, signal);
       }
       signal.throwIfAborted();
-      const request = new AbortController();
+      const request = createRequestCancellation();
       const abort = () => request.abort(signal.reason);
       signal.addEventListener('abort', abort, { once: true });
       const record = (at: number) => remember(client, resourceKey, at);

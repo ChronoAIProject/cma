@@ -7,7 +7,7 @@ use std::sync::Mutex;
 mod boundaries;
 
 #[derive(Clone, Default)]
-struct Output(Arc<Mutex<Vec<u8>>>);
+pub(in crate::sandbox) struct Output(Arc<Mutex<Vec<u8>>>);
 impl Write for Output {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
         self.0.lock().unwrap().extend_from_slice(bytes);
@@ -27,13 +27,17 @@ impl Output {
     fn text(&self) -> String {
         String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
     }
-    fn events(&self) -> Vec<serde_json::Value> {
+    pub(in crate::sandbox) fn events(&self) -> Vec<serde_json::Value> {
         self.text()
             .lines()
             .map(|line| serde_json::from_str(line).unwrap())
             .collect()
     }
-    fn subscriber(&self, json: bool, filter: &str) -> Box<dyn tracing::Subscriber + Send + Sync> {
+    pub(in crate::sandbox) fn subscriber(
+        &self,
+        json: bool,
+        filter: &str,
+    ) -> Box<dyn tracing::Subscriber + Send + Sync> {
         let builder = tracing_subscriber::fmt()
             .without_time()
             .with_ansi(false)
@@ -61,6 +65,7 @@ fn work() -> ScheduledWork {
         Arc::new(tests::Probe::default()),
         1,
         crate::background::BackgroundBudget::new(),
+        DispatchRouting::fixture(),
     )
 }
 
@@ -76,21 +81,21 @@ async fn terminal_failures_keep_metadata_and_drop_private_error_and_ancestor_fie
         let id = AgentId("private-agent".into());
         for (kind, origin, error, phase, cause) in [
             (
-                TaskKind::Due,
+                TaskKind::Due(1),
                 Origin::Discovery,
                 SandboxStoreError::Unavailable("private-error".into()),
                 "discovery",
                 "store_unavailable",
             ),
             (
-                TaskKind::Reconcile,
+                TaskKind::Reconcile(1),
                 Origin::Reconciliation,
                 SandboxStoreError::Corrupt("private-error".into()),
                 "reconciliation",
                 "stored_data_invalid",
             ),
             (
-                TaskKind::Agent(id.clone()),
+                TaskKind::Agent(fixture_candidate(id.clone(), 1)),
                 Origin::Claim,
                 SandboxStoreError::Conflict,
                 "execution",
@@ -108,7 +113,7 @@ async fn terminal_failures_keep_metadata_and_drop_private_error_and_ancestor_fie
             let task = work.tasks.spawn(async move { Err(expected) });
             work.kinds.insert(task.id(), metadata);
             let result = work.tasks.join_next_with_id().await.unwrap();
-            work.completed(result);
+            work.completed(result, None);
             assert!(!work.polling && !work.reconciling && work.in_flight.is_empty());
             assert!(work.kinds.is_empty());
             assert!(!output.text().contains("private-"));
@@ -136,7 +141,7 @@ async fn task_panic_and_cancellation_retain_admission_identity_and_free_capacity
     let mut work = work();
     for panic in [true, false] {
         let id = AgentId("private-agent".into());
-        let metadata = TaskMetadata::new(TaskKind::Agent(id.clone()));
+        let metadata = TaskMetadata::new(TaskKind::Agent(fixture_candidate(id.clone(), 1)));
         let correlation = metadata.attempt.terminated(panic).attempt_id.to_string();
         let continuation = metadata.attempt.clone();
         let task = work.tasks.spawn(async move {
@@ -153,7 +158,7 @@ async fn task_panic_and_cancellation_retain_admission_identity_and_free_capacity
             task.abort();
         }
         let result = work.tasks.join_next_with_id().await.unwrap();
-        work.completed(result);
+        work.completed(result, None);
         let event = output.events().pop().unwrap();
         assert_eq!(event["fields"]["attempt_id"], correlation);
         assert_eq!(event["fields"]["continuation_index"], 4);

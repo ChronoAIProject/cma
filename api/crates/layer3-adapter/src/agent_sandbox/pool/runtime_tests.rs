@@ -18,6 +18,19 @@ pub(super) fn client(fixture: &Fixture, changed: bool) -> AgentSandboxClient {
     AgentSandboxClient::new(fixture.kubernetes.clone(), config, "fixture").unwrap()
 }
 
+pub(super) async fn ready_for_assignment(
+    client: &AgentSandboxClient,
+    runtime: &crate::RuntimeHandle,
+) -> (
+    kube::api::DynamicObject,
+    k8s_openapi::api::core::v1::Pod,
+    crate::agent_sandbox::PodBinding,
+) {
+    let (member, pod) = client.ready_runtime_pod(runtime).await.unwrap();
+    let binding = crate::agent_sandbox::model::runtime_pod_binding(&member, &pod).unwrap();
+    (member, pod, binding)
+}
+
 pub(super) fn request(home: &HomeVolumeAttachment, generation: u64) -> ProviderSandboxRequest {
     request_with_spec(home, generation, &super::tests::spec())
 }

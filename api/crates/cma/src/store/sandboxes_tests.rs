@@ -8,7 +8,7 @@ use layer2_core::sandbox::store::{
 };
 use layer2_core::sandbox::{
     Sandbox, SandboxCredentialState, SandboxEventKind, SandboxLimits, SandboxOrigin,
-    SandboxSignInState, SandboxStatus, SandboxWorkState, SandboxWorkStep,
+    SandboxSignInState, SandboxStatus, SandboxWorkState,
 };
 use mongodb::bson::{doc, Bson};
 
@@ -17,6 +17,12 @@ use super::sandboxes::{
     sandbox_indexes, sandbox_replacement_fields,
 };
 
+impl super::MongoSandboxStore {
+    pub(crate) fn physical_slot_filter_for_test(owner: &SubjectId) -> mongodb::bson::Document {
+        super::sandboxes::capacity::owner_physical_slots(owner.as_str())
+    }
+}
+
 const NOW: &str = "2026-09-05T00:00:00Z";
 
 fn sandbox(origin: SandboxOrigin) -> Sandbox {
@@ -24,7 +30,7 @@ fn sandbox(origin: SandboxOrigin) -> Sandbox {
         runtime_image: None,
         cpu_millis: 1_000,
         memory_mib: 2_048,
-        nyxid_services: vec![ServiceId::new("profile-service")],
+        service_scopes: vec![ServiceId::new("profile-service")],
         agent_provider: AgentProvider::Codex,
         model_access: ModelAccess::ChronoaiManaged,
         max_workspaces: 4,
@@ -60,7 +66,7 @@ fn sandbox(origin: SandboxOrigin) -> Sandbox {
             revoke_debt: vec![],
             sign_in: SandboxSignInState::NotRequired,
         },
-        work: SandboxWorkState::new(SandboxWorkStep::ProvisionRuntime, NOW.into()),
+        work: SandboxWorkState::settled(NOW.into()),
         limits: SandboxLimits {
             max_workspaces: 4,
             max_agents_per_workspace: 4,
@@ -283,6 +289,7 @@ async fn save_generation_successor(
         store
             .commit(SandboxTransaction::SaveSandboxAndAppend {
                 command_revival: None,
+                released_runtime: None,
                 expected_revision,
                 sandbox: Box::new(sandbox),
                 event_at: NOW.into(),

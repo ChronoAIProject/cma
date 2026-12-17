@@ -6,7 +6,7 @@ use layer2_core::sandbox::AgentLiveFragment;
 use layer2_core::{
     resource_access::*,
     sandbox::{
-        store::AgentStore, AgentLiveFragmentKind, AgentLogKind, AgentMessageAssembly,
+        store::AgentStore, Agent, AgentLiveFragmentKind, AgentLogKind, AgentMessageAssembly,
         AgentRuntimeUpdate, SandboxResourceReadError, SandboxResourceReader,
         SandboxResourceReading,
     },
@@ -27,7 +27,7 @@ impl SandboxResourceReader for MissingResourceAccess {
     }
 }
 
-async fn share(f: &Fixture) -> ResourceShare {
+pub(super) async fn share(f: &Fixture) -> ResourceShare {
     f.access
         .change_share(
             &context("owner-a"),
@@ -197,14 +197,26 @@ async fn live_fragments_require_exact_runtime_turn_and_caught_up_anchor() {
             _ => unreachable!(),
         }
         open.held = Some(value.into());
-        open.queue_live();
+        open.queue_live(false);
         assert!(open.pending.is_empty(), "{fault}");
         assert_eq!(open.held.is_some(), fault == "future");
     }
     open.held = Some(valid.into());
-    open.queue_live();
+    open.queue_live(false);
     assert_eq!(open.pending.len(), 1);
     assert!(open.pending[0].live);
+}
+
+#[tokio::test]
+async fn a_future_anchor_from_another_agent_does_not_occupy_the_held_slot() {
+    let (mut open, _) = following().await;
+    let mut foreign = fragment(&open);
+    foreign.agent_id = AgentId("agt_other".into());
+    foreign.after_seq += 1;
+    open.held = Some(foreign.into());
+    open.queue_live(false);
+    assert!(open.held.is_none());
+    assert!(open.pending.is_empty());
 }
 
 #[tokio::test]
@@ -218,6 +230,7 @@ async fn turn_change_does_not_drop_a_held_fragment_for_the_new_turn() {
         event: Event::default().event("cma.agent.live").data("{}"),
         live: true,
         fragment: Some(fragment(&open).into()),
+        terminal: None,
     });
     open.live_batch_needs_validation = true;
     let frame = open.pending.pop_front().unwrap();
@@ -232,7 +245,7 @@ async fn live_observation_time_is_real_and_negotiated_without_changing_old_frame
         open.live_timestamps = preferred;
         let before = layer2_core::now_rfc3339();
         open.held = Some(fragment(&open).into());
-        open.queue_live();
+        open.queue_live(false);
         let after = layer2_core::now_rfc3339();
         let mut body = response(open).into_body().into_data_stream();
         let bytes = body.next().await.unwrap().unwrap();
@@ -263,10 +276,10 @@ async fn live_observation_time_is_real_and_negotiated_without_changing_old_frame
 }
 
 #[tokio::test]
-async fn buffered_live_text_survives_a_commit_and_follows_durable_catch_up() {
+async fn buffered_live_text_is_not_postponed_by_a_newer_unrelated_record() {
     let (mut open, f) = following().await;
     open.held = Some(fragment(&open).into());
-    open.queue_live();
+    open.queue_live(false);
     let frame = open.pending.pop_front().unwrap();
     append(
         &f.store,
@@ -275,24 +288,20 @@ async fn buffered_live_text_survives_a_commit_and_follows_durable_catch_up() {
         },
     )
     .await;
-    assert!(!open.release(&frame).await);
-    // The release path only defers; the main loop owns the durable refill.
-    assert!(open.pending.is_empty());
-    open.fill().await.unwrap();
-    assert_eq!(open.pending.len(), 1);
-    assert!(!open.pending[0].live);
-    open.pending.clear();
+    // Its predecessor was delivered and its runtime and turn are still current.
+    assert!(open.release(&frame).await);
+    assert!(open.deferred_live.is_empty());
     open.fill().await.unwrap();
     assert_eq!(
         open.pending.len(),
         1,
-        "the valid live frame resumes after catch-up"
+        "the released text is not queued again"
     );
-    assert!(open.pending[0].live && open.pending[0].fragment.is_some());
+    assert!(!open.pending[0].live);
 }
 
 #[tokio::test]
-async fn deferred_live_batch_preserves_current_first_and_coalesced_order() {
+async fn live_batch_racing_a_commit_preserves_current_first_and_coalesced_order() {
     let (mut open, f) = following().await;
     let source = fragment(&open);
     let frame = |delta: &str, message_id: &str, kind: &str| Frame {
@@ -318,6 +327,7 @@ async fn deferred_live_batch_preserves_current_first_and_coalesced_order() {
             }
             .into(),
         ),
+        terminal: None,
     };
     open.pending.extend([
         frame("first", "reply", "text_delta"),
@@ -325,10 +335,6 @@ async fn deferred_live_batch_preserves_current_first_and_coalesced_order() {
         frame("third", "reply", "text_delta"),
     ]);
     open.live_batch_needs_validation = true;
-    let first = open
-        .pending
-        .pop_front()
-        .expect("the batch has a first frame");
     append(
         &f.store,
         AgentLogKind::OwnerMessage {
@@ -336,9 +342,6 @@ async fn deferred_live_batch_preserves_current_first_and_coalesced_order() {
         },
     )
     .await;
-    assert!(!open.release(&first).await);
-    assert!(open.deferred_live.len() == 3);
-    open.fill().await.unwrap();
     let chunks: Vec<_> = response(open)
         .into_body()
         .into_data_stream()
@@ -351,23 +354,14 @@ async fn deferred_live_batch_preserves_current_first_and_coalesced_order() {
         .collect::<String>();
     assert!(wire.find("first").unwrap() < wire.find("thought").unwrap());
     assert!(wire.find("thought").unwrap() < wire.find("third").unwrap());
+    assert!(wire.find("third").unwrap() < wire.find("durable head advanced").unwrap());
     assert_eq!(wire.matches("\"message_id\":\"reply\"").count(), 2);
 }
 
 #[tokio::test]
 async fn deferred_fill_failure_reaches_the_typed_stream_error() {
     let (mut open, f) = following().await;
-    open.held = Some(fragment(&open).into());
-    open.queue_live();
-    let frame = open.pending.pop_front().unwrap();
-    append(
-        &f.store,
-        AgentLogKind::AgentMessage {
-            content: "durable head advanced".into(),
-        },
-    )
-    .await;
-    assert!(!open.release(&frame).await);
+    defer_live(&mut open, &f, |agent| agent.conversation.active_turn = None).await;
     open.state.reads = layer2_core::sandbox::AgentReadService::new(
         f.store.clone(),
         Arc::new(MissingResourceAccess),
@@ -376,9 +370,11 @@ async fn deferred_fill_failure_reaches_the_typed_stream_error() {
     assert_eq!(error.code(), "agent_read_unavailable");
 }
 
-async fn defer_live(open: &mut Following, f: &Fixture) {
+/// A runtime or turn change defers a queued live frame. A newer record alone
+/// does not: the frame's recorded predecessor was already delivered.
+async fn defer_live(open: &mut Following, f: &Fixture, change: impl FnOnce(&mut Agent)) {
     open.held = Some(fragment(open).into());
-    open.queue_live();
+    open.queue_live(false);
     let frame = open.pending.pop_front().unwrap();
     append(
         &f.store,
@@ -387,17 +383,24 @@ async fn defer_live(open: &mut Following, f: &Fixture) {
         },
     )
     .await;
+    let mut agent = f.store.get_agent(&open.header.id).await.unwrap().unwrap();
+    let revision = agent.revision;
+    change(&mut agent);
+    agent.revision += 1;
+    f.store.save_agent(revision, agent).await.unwrap();
     assert!(!open.release(&frame).await);
     assert_eq!(open.deferred_live.len(), 1);
 }
 
 async fn resume_wire(mut open: Following) -> String {
     open.fill().await.unwrap();
-    let mut durable = std::mem::take(&mut open.pending);
-    assert!(durable.iter().all(|frame| !frame.live));
+    // Live frames and gaps queue only behind the complete durable catch-up.
+    let durable = open.pending.iter().take_while(|frame| !frame.live).count();
+    assert!(open.pending.iter().skip(durable).all(|frame| frame.live));
+    let mut queued = std::mem::take(&mut open.pending);
     open.fill().await.unwrap();
-    durable.append(&mut open.pending);
-    open.pending = durable;
+    queued.append(&mut open.pending);
+    open.pending = queued;
     open.ended = true;
     let bytes = axum::body::to_bytes(response(open).into_body(), usize::MAX)
         .await
@@ -409,7 +412,7 @@ async fn resume_wire(mut open: Following) -> String {
 async fn deferred_live_is_not_emitted_after_durable_turn_completion() {
     let (mut open, f) = following().await;
     let turn_sequence = open.header.active_turn.unwrap();
-    defer_live(&mut open, &f).await;
+    defer_live(&mut open, &f, |agent| agent.conversation.active_turn = None).await;
     append(
         &f.store,
         AgentLogKind::AgentMessage {
@@ -418,11 +421,6 @@ async fn deferred_live_is_not_emitted_after_durable_turn_completion() {
     )
     .await;
     append(&f.store, AgentLogKind::TurnCompleted { turn_sequence }).await;
-    let mut agent = f.store.get_agent(&open.header.id).await.unwrap().unwrap();
-    let revision = agent.revision;
-    agent.conversation.active_turn = None;
-    agent.revision += 1;
-    f.store.save_agent(revision, agent).await.unwrap();
     let wire = resume_wire(open).await;
     assert!(wire.contains("turn_completed"));
     assert!(!wire.contains("event: cma.agent.live\n"), "{wire}");
@@ -435,12 +433,11 @@ async fn deferred_live_is_not_emitted_after_durable_turn_completion() {
 #[tokio::test]
 async fn deferred_live_runtime_change_reports_a_lagged_gap_for_the_same_turn() {
     let (mut open, f) = following().await;
-    defer_live(&mut open, &f).await;
-    let mut agent = f.store.get_agent(&open.header.id).await.unwrap().unwrap();
-    let revision = agent.revision;
-    agent.conversation.runtime_generation = Some(open.header.runtime_generation.unwrap() + 1);
-    agent.revision += 1;
-    f.store.save_agent(revision, agent).await.unwrap();
+    let generation = open.header.runtime_generation.unwrap() + 1;
+    defer_live(&mut open, &f, |agent| {
+        agent.conversation.runtime_generation = Some(generation);
+    })
+    .await;
     let wire = resume_wire(open).await;
     assert!(wire.contains("event: cma.agent.live_gap\n"), "{wire}");
     assert!(wire.contains("\"reason\":\"lagged\""));
@@ -449,17 +446,16 @@ async fn deferred_live_runtime_change_reports_a_lagged_gap_for_the_same_turn() {
 }
 
 #[tokio::test]
-async fn deferred_live_rechecks_committed_messages_and_preserves_remaining_order() {
+async fn live_batch_racing_an_assistant_message_leaves_before_that_message() {
     let (mut open, f) = following().await;
-    defer_live(&mut open, &f).await;
-    // Both later fragments are still valid when the preceding message is committed.
+    open.held = Some(fragment(&open).into());
+    open.queue_live(false);
     for delta in ["first thought", "next thought"] {
         let mut value = fragment(&open);
         value.delta = delta.into();
         value.kind = AgentLiveFragmentKind::Thought;
         open.held = Some(value.into());
-        open.queue_live();
-        open.deferred_live.extend(std::mem::take(&mut open.pending));
+        open.queue_live(false);
     }
     append(
         &f.store,
@@ -468,12 +464,21 @@ async fn deferred_live_rechecks_committed_messages_and_preserves_remaining_order
         },
     )
     .await;
-    let wire = resume_wire(open).await;
-    assert!(
-        !wire.contains("Live text"),
-        "superseded message must be suppressed: {wire}"
-    );
+    let chunks: Vec<_> = response(open)
+        .into_body()
+        .into_data_stream()
+        .take(4)
+        .collect()
+        .await;
+    let wire = chunks
+        .into_iter()
+        .map(|chunk| String::from_utf8(chunk.unwrap().to_vec()).unwrap())
+        .collect::<String>();
+    // The message is not yet delivered, so its text is never repeated after it.
+    let message = wire.find("committed answer").unwrap();
+    assert!(wire.find("Live text").unwrap() < message, "{wire}");
     assert!(wire.find("first thought").unwrap() < wire.find("next thought").unwrap());
+    assert!(wire.find("next thought").unwrap() < message);
     assert!(!wire.contains("cma.agent.live_gap"));
 }
 
@@ -483,139 +488,10 @@ mod lag;
 #[path = "stream_wake_tests.rs"]
 mod wake;
 
+#[path = "stream_wake_probe.rs"]
+pub(super) mod probe;
+
 #[path = "stream_observation_tests.rs"]
 mod observation_tests;
-#[tokio::test]
-async fn agent_v2_buffered_frames_recheck_deleting_recipient_and_owner() {
-    use crate::rest::shared_stream_tests::ChangingStanding;
-    for deleting in ["reader", "owner-a", "unrelated", "outage"] {
-        let mut f = fixture(true, true).await;
-        share(&f).await;
-        let standing = Arc::new(ChangingStanding::default());
-        let access = Arc::new(
-            f.access
-                .as_ref()
-                .clone()
-                .with_account_standing(standing.clone()),
-        );
-        f.state.reads = f.state.reads.with_resource_access(access);
-        let router = crate::agent_v2::router(f.state);
-        let response = router
-            .oneshot(request(
-                Method::GET,
-                &format!("{EVENTS}?follow=false"),
-                "reader",
-                None,
-                None,
-            ))
-            .await
-            .unwrap();
-        assert_eq!(response.status(), StatusCode::OK);
-        let mut body = response.into_body().into_data_stream();
-        assert!(body.next().await.unwrap().is_ok());
-        *standing.0.lock().unwrap() = Some(deleting);
-        let next = body.next().await;
-        if deleting == "unrelated" {
-            assert!(next.unwrap().is_ok());
-        } else {
-            assert!(next.is_none(), "a buffered frame escaped after {deleting}");
-        }
-    }
-}
-
-#[tokio::test]
-async fn agent_v2_live_batch_rechecks_standing_between_frames() {
-    use crate::rest::shared_stream_tests::ChangingStanding;
-    for deleting in ["reader", "owner-a", "unrelated", "outage"] {
-        let mut f = fixture(true, true).await;
-        share(&f).await;
-        let standing = Arc::new(ChangingStanding::default());
-        let access = Arc::new(
-            f.access
-                .as_ref()
-                .clone()
-                .with_account_standing(standing.clone()),
-        );
-        f.state.reads = f.state.reads.with_resource_access(access);
-        let auth = AuthenticatedResourceCaller {
-            context: context("reader"),
-            credential: Some(crate::DelegatedCredential::new("fixture-credential".into())),
-        };
-        let mut open = open(
-            f.state,
-            auth,
-            AgentId("agt_fixture".into()),
-            None,
-            HeaderMap::new(),
-        )
-        .await
-        .unwrap();
-        open.pending.clear();
-        let source = fragment(&open);
-        let frame = Frame {
-            event: Event::default().event("cma.agent.live").data("{}"),
-            live: true,
-            fragment: Some(source.into()),
-        };
-        open.live_batch_needs_validation = true;
-        assert!(open.release(&frame).await);
-        *standing.0.lock().unwrap() = Some(deleting);
-        assert_eq!(open.release(&frame).await, deleting == "unrelated");
-    }
-}
-
-#[tokio::test(start_paused = true)]
-async fn agent_v2_live_revocation_closes_without_waiting_for_fallback() {
-    use crate::rest::shared_stream_tests::ChangingStanding;
-    for event_wake in [false, true] {
-        for deleting in ["reader", "owner-a", "unrelated", "outage"] {
-            let mut f = fixture(true, true).await;
-            share(&f).await;
-            let standing = Arc::new(ChangingStanding::default());
-            let access = Arc::new(
-                f.access
-                    .as_ref()
-                    .clone()
-                    .with_account_standing(standing.clone()),
-            );
-            f.state.reads = f.state.reads.with_resource_access(access);
-            let auth = AuthenticatedResourceCaller {
-                context: context("reader"),
-                credential: Some(crate::DelegatedCredential::new("fixture-credential".into())),
-            };
-            let mut open = open(
-                f.state.with_event_wake(event_wake, Duration::from_secs(1)),
-                auth,
-                AgentId("agt_fixture".into()),
-                None,
-                HeaderMap::new(),
-            )
-            .await
-            .unwrap();
-            open.pending.clear();
-            open.initial_gap = false;
-            let frame = Frame {
-                event: Event::default().event("cma.agent.live").data("{}"),
-                live: true,
-                fragment: Some(fragment(&open).into()),
-            };
-            open.pending.extend([frame.clone(), frame]);
-            open.live_batch_needs_validation = true;
-            let mut body = response(open).into_body().into_data_stream();
-            assert!(body.next().await.unwrap().is_ok());
-            *standing.0.lock().unwrap() = Some(deleting);
-            let start = tokio::time::Instant::now();
-            let next = body.next().await;
-            if deleting == "unrelated" {
-                assert!(next.unwrap().is_ok());
-            } else {
-                assert!(next.is_none(), "a live frame escaped after {deleting}");
-            }
-            assert_eq!(
-                start.elapsed(),
-                Duration::ZERO,
-                "event_wake={event_wake}, standing={deleting}"
-            );
-        }
-    }
-}
+#[path = "stream_standing_tests.rs"]
+mod standing;

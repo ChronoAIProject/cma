@@ -20,12 +20,6 @@
   padding: 16px;
   overflow-wrap: anywhere;
 }
-.console__action-error {
-  margin: 0;
-  padding: 8px 16px;
-  color: var(--dsw-alias-state-error-primary);
-}
-
 .console__empty h1 {
   margin: 6px 0 0;
   color: var(--dsw-alias-label-primary);
@@ -60,4 +54,12 @@
 .console__surface:has(> [data-task-home]) {
   overflow: auto;
   background: var(--dsw-specific-task-page);
+}
+
+@media print {
+  .console__surface:has([data-print-document]) {
+    display: block;
+    height: auto;
+    overflow: visible;
+  }
 }

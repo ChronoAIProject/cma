@@ -1,10 +1,7 @@
 //! Native persistent homes never acquire CMA archive authority or issue checkpoint commands.
 use super::*;
 use crate::agent_sandbox::{AgentSandboxClient, AgentSandboxConfig};
-use crate::{
-    CheckpointHoldRequest, CheckpointRequest, CheckpointWriterResumeRequest,
-    RestoreBootstrapRequest, RestoreRequest,
-};
+use crate::hosted::HostedMutation;
 
 pub(super) fn native_transport(address: std::net::SocketAddr) -> ProviderHostedControlTransport {
     let client = AgentSandboxClient::new(
@@ -21,6 +18,7 @@ pub(super) fn native_transport(address: std::net::SocketAddr) -> ProviderHostedC
             template_network_policy: None,
             template_fs_group_change_policy: None,
             native_claim_guard_enabled: false,
+            native_resume_placement_enabled: false,
             runtime_startup_breaker_enabled: false,
             control_key: "fixture".repeat(8),
         },
@@ -88,7 +86,7 @@ async fn native_binding_and_control_work_without_an_archive_store() {
     let served = spawn_http(runtime, json_response(&response));
     assert_eq!(
         transport
-            .exchange_at(&handle, &endpoint, RequestFrame::Resources)
+            .control(&endpoint, &RequestFrame::Resources)
             .await
             .unwrap(),
         response
@@ -98,53 +96,27 @@ async fn native_binding_and_control_work_without_an_archive_store() {
     assert!(request
         .to_ascii_lowercase()
         .contains("x-cma-runtime-token: fixture-runtime-control"));
-    assert!(matches!(
-        transport.archive(&handle).await,
-        Err(AdapterError::Unsupported(_))
-    ));
+    assert!(
+        tokio::time::timeout(Duration::from_millis(50), api.accept())
+            .await
+            .is_err()
+    );
     transport.retire(&handle).await.unwrap();
     transport.bind_runtime(&handle, "sandbox-b").await.unwrap();
 }
 
 #[tokio::test]
-async fn native_checkpoint_and_restore_are_rejected_before_any_provider_or_runtime_io() {
+async fn native_reopen_rejects_an_unbound_lineage_before_provider_io() {
     let api = listener().await;
     let transport = native_transport(api.local_addr().unwrap());
     let handle = RuntimeHandle::new("agent-sandbox:runtime-one:original-uid");
     transport.bind_runtime(&handle, "sandbox-a").await.unwrap();
-    let checkpoint = CheckpointRequest {
-        epoch: 1,
-        exclusions: vec![],
-    };
-    let held = CheckpointHoldRequest {
-        checkpoint: checkpoint.clone(),
-        writer_resume_token: "a".repeat(64),
-    };
-    let restore = RestoreRequest {
-        object_reference: format!("home-{}.cma", "b".repeat(64)),
-        sha256: "b".repeat(64),
-    };
-    for frame in [
-        RequestFrame::Checkpoint(checkpoint),
-        RequestFrame::CheckpointForTeardown(held.clone()),
-        RequestFrame::ResumeCheckpointWriters(CheckpointWriterResumeRequest {
-            writer_resume_token: "a".repeat(64),
-        }),
-        RequestFrame::BootstrapRestore(RestoreBootstrapRequest::new(
-            "bootstrap-one",
-            "sandbox-a",
-            restore.clone(),
-        )),
-        RequestFrame::Restore(restore),
-    ] {
-        assert!(matches!(
-            transport.exchange(&handle, frame).await,
-            Err(AdapterError::Unsupported(_))
-        ));
-    }
+    let request = super::retirement::retained_reopen_request();
     assert!(matches!(
-        transport.verify_checkpoint_hold(&handle, &held).await,
-        Err(AdapterError::Unsupported(_))
+        transport
+            .exchange_mutation(&handle, &HostedMutation::RestoreAndReopen(request))
+            .await,
+        Err(AdapterError::Rejected(_))
     ));
     assert!(
         tokio::time::timeout(Duration::from_millis(50), api.accept())
@@ -196,4 +168,32 @@ async fn native_and_retained_constructors_pin_json_policy_over_renderer_preferen
             .await
             .is_err()
     );
+}
+
+#[tokio::test]
+async fn open_reply_loss_matches_only_the_configured_bound_sandbox() {
+    struct Claim;
+
+    #[async_trait::async_trait]
+    impl crate::hosted::HostedOpenReplyLoss for Claim {
+        async fn claim(&self) -> bool {
+            unreachable!("selecting a target must not consume the claim")
+        }
+    }
+
+    let api = listener().await;
+    let transport = native_transport(api.local_addr().unwrap());
+    let target = RuntimeHandle::new("target-runtime");
+    let other = RuntimeHandle::new("other-runtime");
+    transport.bind_sandbox(&target, "target").await.unwrap();
+    transport.bind_sandbox(&other, "target-2").await.unwrap();
+
+    assert!(transport.open_reply_loss_for(&target).await.is_none());
+    let transport = transport.with_open_reply_loss("target".into(), Arc::new(Claim));
+    assert!(transport.open_reply_loss_for(&target).await.is_some());
+    assert!(transport.open_reply_loss_for(&other).await.is_none());
+    assert!(transport
+        .open_reply_loss_for(&RuntimeHandle::new("unbound-runtime"))
+        .await
+        .is_none());
 }

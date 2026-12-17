@@ -26,7 +26,7 @@ use serde_json::json;
 use std::{sync::Arc, time::Duration};
 
 #[path = "native_state.rs"]
-mod native_state;
+pub(crate) mod native_state;
 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Variant {
@@ -232,7 +232,6 @@ impl App {
         );
         let mut relay = RelayClient::new("http://127.0.0.1:1", Duration::from_secs(1))
             .unwrap()
-            .with_native_whatsapp_groups(true)
             .with_whatsapp(
                 whatsapp::Client::production()
                     .unwrap()
@@ -253,6 +252,14 @@ impl App {
             self.state.tracker.clone(),
             CustomDelivery::new("https://gateway.example".into(), Arc::default()),
         ));
+    }
+
+    pub fn side_messages(&self) -> crate::delivery::side_messages::SideMessageDelivery {
+        self.engine
+            .as_ref()
+            .unwrap()
+            .side_messages_if(true)
+            .unwrap()
     }
 
     pub async fn target(&self) -> ReplyTargetRef {

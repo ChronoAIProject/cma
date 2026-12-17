@@ -36,7 +36,7 @@ function fixture() {
   const images = {};
   for (const component of ['api', 'web', 'runtime', 'nyxid']) {
     const repository = `registry.example.test:5443/team/${component}`;
-    const configuration = raw({ ...platform, config: { Labels: { 'org.opencontainers.image.source': component === 'nyxid' ? config.nyxid.source : source, 'org.opencontainers.image.revision': component === 'nyxid' ? nyxidCommit : commit, ...(component === 'runtime' ? { 'dev.chrono.cma.runtime-contract': '3' } : {}) } } });
+    const configuration = raw({ ...platform, config: { Labels: { 'org.opencontainers.image.source': component === 'nyxid' ? config.nyxid.source : source, 'org.opencontainers.image.revision': component === 'nyxid' ? nyxidCommit : commit, ...(component === 'runtime' ? { 'dev.chrono.cma.runtime-contract': '4' } : {}) } } });
     const configDigest = sha(configuration);
     const manifest = raw({ schemaVersion: 2, mediaType: manifestType, config: { mediaType: configType, digest: configDigest, size: configuration.length }, layers: [] });
     const platformDigest = sha(manifest);

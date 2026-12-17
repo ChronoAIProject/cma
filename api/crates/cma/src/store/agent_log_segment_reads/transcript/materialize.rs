@@ -5,6 +5,7 @@ pub(super) async fn header(
     source: &capture::CapturedLog,
     session: &mut ClientSession,
     facts: &AgentLogTurnFacts,
+    watermark: u64,
 ) -> Result<AgentTranscriptTurn, SandboxStoreError> {
     facts.validate(source.through()).map_err(|_| corrupt())?;
     let owner = facts.owner_sequence.ok_or_else(corrupt)?;
@@ -44,7 +45,9 @@ pub(super) async fn header(
         if *turn_sequence != facts.turn_sequence {
             return Err(corrupt());
         }
-        metadata = value.clone();
+        if seq <= watermark {
+            metadata = value.clone();
+        }
     }
     if let Some(seq) = facts.end_sequence {
         let row = rows.iter().find(|row| row.seq == seq).ok_or_else(corrupt)?;
@@ -82,9 +85,14 @@ pub(super) async fn header(
             return Err(corrupt());
         }
     }
+    let outcome = if facts.end_sequence.is_some_and(|seq| seq > watermark) {
+        layer2_core::sandbox::AgentTurnOutcome::Active
+    } else {
+        facts.outcome.clone()
+    };
     Ok(AgentTranscriptTurn {
         retained_output: layer2_core::sandbox::AgentRetainedOutputAvailability::from_outcome(
-            &facts.outcome,
+            &outcome,
         ),
         turn_sequence: facts.turn_sequence,
         started_at: facts.started_at.clone(),
@@ -102,7 +110,7 @@ pub(super) async fn header(
             vec![]
         },
         metadata,
-        outcome: facts.outcome.clone(),
+        outcome,
     })
 }
 

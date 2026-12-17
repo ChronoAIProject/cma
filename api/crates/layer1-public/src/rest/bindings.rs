@@ -9,7 +9,7 @@ use axum::{
 };
 use layer2_core::sandbox::binding::{
     BindingConversation, BindingConversationState, BindingError, BindingService, BindingState,
-    ProvidedCredential, ProviderBinding,
+    ProvidedCredential, ProviderBinding, SessionAffinity,
 };
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -144,6 +144,7 @@ pub fn binding_router_with_native_tools_alias_and_preparation(
         endpoint,
         &[advertisement_alias.into()],
         preparation_enabled,
+        false,
     )
 }
 
@@ -153,6 +154,7 @@ pub fn binding_router_with_native_tools_aliases_and_preparation(
     endpoint: &str,
     advertisement_aliases: &[String],
     preparation_enabled: bool,
+    reset_enabled: bool,
 ) -> Result<Router, String> {
     validate_native_endpoint(endpoint)?;
     for alias in advertisement_aliases {
@@ -163,7 +165,7 @@ pub fn binding_router_with_native_tools_aliases_and_preparation(
         native_endpoint: Some(endpoint.into()),
         native_advertisement_aliases: advertisement_aliases.to_vec(),
         preparation_enabled,
-        reset_enabled: false,
+        reset_enabled,
     }))
 }
 
@@ -175,10 +177,18 @@ fn routes(state: BindingRouteState) -> Router {
             put(put_binding).get(get_binding).delete(delete_binding),
         )
         .route(
+            "/api/v1/cmaeg/bindings/{binding_id}/conversations",
+            axum::routing::get(inspection::catalog),
+        )
+        .route(
             "/api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}",
             put(put_conversation)
                 .delete(delete_conversation)
                 .get(inspection::get),
+        )
+        .route(
+            "/api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}/profile-drift",
+            axum::routing::post(inspection::desired_drift),
         )
         .with_state(state)
         .layer(axum::middleware::from_fn(no_store))
@@ -209,8 +219,11 @@ async fn put_binding(
         Err(_) => return error(BindingError::InvalidRequest("invalid agent key".into())),
     };
     let endpoint = url::Url::parse(&body.tools.native_mcp_url);
+    let slug = &body.tools.nyxid_service_slug;
+    let valid_slug_byte = |byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'_');
     if body.schema_version != 1
-        || body.tools.nyxid_service_slug != "cmaeg"
+        || !(1..=32).contains(&slug.len())
+        || !slug.bytes().all(valid_slug_byte)
         || !endpoint.as_ref().is_ok_and(|url| {
             matches!(url.scheme(), "https" | "http")
                 && url.username().is_empty()
@@ -303,13 +316,14 @@ async fn put_conversation(
     match state.service.read(&caller, &id).await {
         Ok(binding)
             if binding.existing_agent.is_none()
-                && binding.profile.session_affinity
-                    == layer2_core::sandbox::binding::SessionAffinity::SourceUser =>
+                && binding.profile.session_affinity == SessionAffinity::SourceUser =>
         {
-            if binding.state != BindingState::Ready
-                || binding.require_generation(generation).is_err()
-            {
-                return error(BindingError::Conflict);
+            match (&binding.state, binding.require_generation(generation)) {
+                (BindingState::Ready, Ok(())) => {}
+                (BindingState::Provisioning, _) | (_, Err(_)) => {
+                    return error(BindingError::Conflict)
+                }
+                _ => return error(BindingError::ResourcesUnavailable),
             }
             if !valid_conversation(&conversation) {
                 return error(BindingError::InvalidRequest(

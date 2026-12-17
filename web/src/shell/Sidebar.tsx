@@ -1,14 +1,16 @@
 import { IconPanelLeftOutline16, IconPlusOutline16, IconSearchOutline16 } from '../ui/icons';
-import { useState, type ReactNode } from 'react';
-import { NavigationSettingsContext } from './sidebarContext';
+import { useId, type ReactNode } from 'react';
 import type { AppRoute } from '../routing/routes';
 import { routePath } from '../routing/routes';
-import { ServiceMenu } from '../services/ServiceMenu';
-import markMarkup from '../assets/brand/cma-mark.svg?raw';
+import { pixelBrand } from '../assets/brand/pixel/identity';
+import { useBrandTheme } from '../brand/AgentMascot';
+import { ThemeButton } from '../theme/ThemeButton';
+import { NewAgentEntry, type NewAgentAction } from './HomeMasthead';
+import { PressButton } from '../ui/Button';
 import './Sidebar.css';
-const markHtml = { __html: markMarkup };
+import styles from './Sidebar.module.css';
 
-/** One navigation row under the action row, such as Triggers. */
+/** A service destination in the sidebar footer. */
 export interface SidebarLink {
   readonly id: string;
   readonly label: string;
@@ -24,25 +26,26 @@ export interface SidebarLink {
  * Organization scope the control used to vanish, which read as the feature
  * having gone away rather than as "switch scope first".
  */
-export interface SidebarNewAgent {
-  readonly current?: boolean;
-  readonly onCreate: () => void;
+export interface SidebarNewAgent extends NewAgentAction {
+  /** Purely visual emphasis on the task-creation landing; never exposes aria-current. */
+  readonly active?: boolean;
   readonly label?: string;
   readonly icon?: ReactNode;
-  readonly unavailableReason?: string;
 }
 
 interface SidebarProps {
   readonly collapsed: boolean;
   readonly onToggleCollapsed?: () => void;
   readonly account: ReactNode;
+  readonly showTheme?: boolean;
   readonly navigation?: ReactNode;
   readonly newAgent?: SidebarNewAgent;
+  readonly reserveTwoLineRefusal?: boolean;
+  readonly onNewAgentNavigate?: () => void;
   /** Opens the command menu. Absent where there is nothing to search. */
   readonly onSearch?: () => void;
   readonly links?: readonly SidebarLink[];
   readonly onHome?: () => void;
-  readonly route?: AppRoute;
   readonly onNavigate?: (route: AppRoute) => void;
 }
 
@@ -57,16 +60,23 @@ export function Sidebar({
   collapsed,
   onToggleCollapsed,
   account,
+  showTheme = true,
   navigation,
   newAgent,
+  reserveTwoLineRefusal = false,
+  onNewAgentNavigate,
   onSearch,
   links = [],
   onHome,
-  route = { kind: 'agent_manager' },
   onNavigate,
 }: SidebarProps) {
-  const unavailableId = 'sidebar-new-agent-reason';
-  const [settingsHost, setSettingsHost] = useState<HTMLDivElement | null>(null);
+  const appearance = useBrandTheme();
+  const brand = collapsed ? pixelBrand.mark : pixelBrand.lockup;
+  const unavailableId = useId();
+  const unavailableReason = newAgent?.unavailableReason;
+  const creationDisabled = newAgent?.checking || unavailableReason !== undefined;
+  const reserveHelp = !collapsed && newAgent !== undefined;
+  const inlineGuidance = reserveHelp ? (newAgent?.inlineGuidance ?? unavailableReason) : undefined;
   return (
     <aside
       className={`sidebar${collapsed ? ' sidebar--collapsed' : ''}`}
@@ -86,9 +96,13 @@ export function Sidebar({
             else onNavigate?.({ kind: 'home' });
           }}
         >
-          <span className="sidebar__mark" aria-hidden="true" dangerouslySetInnerHTML={markHtml} />
+          <img
+            src={brand[appearance]}
+            alt=""
+            width={collapsed ? 32 : brand.width}
+            height={collapsed ? 32 : brand.height}
+          />
         </a>
-        <ServiceMenu route={route} collapsed={collapsed} onNavigate={onNavigate ?? (() => {})} />
         {onToggleCollapsed === undefined ? null : (
           <button
             type="button"
@@ -101,32 +115,60 @@ export function Sidebar({
           </button>
         )}
       </div>
-      {newAgent === undefined && onSearch === undefined && links.length === 0 ? null : (
-        <div className="sidebar__actions">
-          {newAgent === undefined ? null : (
+      {newAgent === undefined && onSearch === undefined ? null : (
+        <div
+          className={`sidebar__actions ${styles.sidebarActions}${reserveTwoLineRefusal ? ` ${styles.sidebarActionsWithLongRefusal}` : ''}`}
+        >
+          {newAgent === undefined ? null : newAgent.label === undefined &&
+            newAgent.icon === undefined ? (
+            <NewAgentEntry
+              {...newAgent}
+              collapsed={collapsed}
+              sidebar
+              onCreate={() => {
+                onNewAgentNavigate?.();
+                newAgent.onCreate();
+              }}
+            />
+          ) : (
             <>
-              <button
+              <PressButton
                 type="button"
-                className="sidebar__new"
-                aria-current={newAgent.current ? 'page' : undefined}
+                size="sm"
+                placement={`sidebar__new ${styles.create}${newAgent.active ? ' sidebar__new--active ${styles.sidebarAgentActive}' : ''}`}
                 aria-label={newAgent.label ?? 'New agent'}
+                aria-disabled={creationDisabled || undefined}
+                aria-describedby={unavailableReason === undefined ? undefined : unavailableId}
                 title={collapsed ? (newAgent.label ?? 'New agent') : undefined}
-                aria-disabled={newAgent.unavailableReason === undefined ? undefined : true}
-                aria-describedby={
-                  newAgent.unavailableReason === undefined ? undefined : unavailableId
-                }
-                onClick={() => {
-                  if (newAgent.unavailableReason === undefined) newAgent.onCreate();
+                busy={newAgent.checking || undefined}
+                onPress={() => {
+                  if (!creationDisabled) {
+                    onNewAgentNavigate?.();
+                    newAgent.onCreate();
+                  }
                 }}
               >
                 {newAgent.icon ?? <IconPlusOutline16 />}
                 <span>{newAgent.label ?? 'New agent'}</span>
-              </button>
-              {newAgent.unavailableReason === undefined ? null : (
-                <p id={unavailableId} className="sidebar__reason" hidden={collapsed}>
-                  {newAgent.unavailableReason}
-                </p>
-              )}
+              </PressButton>
+              {reserveHelp ? (
+                <div className={styles.helperSlot}>
+                  {inlineGuidance === undefined ? null : (
+                    <p
+                      id={inlineGuidance === unavailableReason ? unavailableId : undefined}
+                      aria-hidden={inlineGuidance !== unavailableReason || undefined}
+                      className={styles.helper}
+                    >
+                      {inlineGuidance}
+                    </p>
+                  )}
+                </div>
+              ) : null}
+              {unavailableReason !== undefined && inlineGuidance !== unavailableReason ? (
+                <span id={unavailableId} hidden>
+                  {unavailableReason}
+                </span>
+              ) : null}
             </>
           )}
           {onSearch === undefined ? null : (
@@ -143,13 +185,21 @@ export function Sidebar({
               <kbd className="sidebar__kbd">{SHORTCUT_HINT}</kbd>
             </button>
           )}
+        </div>
+      )}
+      <div className="sidebar__navigation" hidden={collapsed}>
+        {navigation}
+      </div>
+      {links.length === 0 ? null : (
+        <nav className="sidebar__services" aria-label="Services">
           {links.map((link) => (
             <a
               key={link.id}
               className="sidebar__link"
               href={routePath(link.route)}
+              aria-label={link.label}
               aria-current={link.current ? 'page' : undefined}
-              title={collapsed ? link.label : undefined}
+              title={link.label}
               onClick={(event) => {
                 if (!plainClick(event) || onNavigate === undefined) return;
                 event.preventDefault();
@@ -160,14 +210,11 @@ export function Sidebar({
               <span>{link.label}</span>
             </a>
           ))}
-        </div>
+        </nav>
       )}
-      <div className="sidebar__navigation" hidden={collapsed}>
-        <NavigationSettingsContext value={settingsHost}>{navigation}</NavigationSettingsContext>
-      </div>
-      <div className="sidebar__account">
+      <div className={`sidebar__account ${styles.sidebarAccount}`}>
         {account}
-        <div className="sidebar__settings" ref={setSettingsHost} />
+        {showTheme ? <ThemeButton placement="sidebar__theme" /> : null}
       </div>
     </aside>
   );

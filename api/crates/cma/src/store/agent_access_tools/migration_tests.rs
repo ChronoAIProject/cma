@@ -1,6 +1,6 @@
 use super::*;
 use layer2_core::sandbox::store::*;
-use tests::{key, persisted, publish, request};
+use tests::{key, persisted, publish, request, take_over_startup, write_open_fence};
 
 const OLD: &str = "https://old.example.test";
 const NEW: &str = "https://new.example.test";
@@ -33,20 +33,22 @@ async fn mongo_agent_access_domain_migration_preserves_live_credentials_and_conv
     migrated.authenticate_setup(&bearer).await.unwrap();
 
     let mut agent = store.get_agent(&original.agent_id).await.unwrap().unwrap();
-    agent.work.step = layer2_core::sandbox::AgentWorkStep::PublishConnection;
-    agent.work.lease = state
+    let original_lease = state
         .resource
         .lineage
         .agent
         .as_ref()
         .unwrap()
-        .work
-        .lease
-        .clone();
-    agent.work.lease.as_mut().unwrap().fence = 2;
-    agent.work.next_fence = 3;
+        .operation_lease()
+        .unwrap();
+    agent.status = layer2_core::sandbox::AgentStatus::Starting;
+    take_over_startup(&mut agent, original_lease);
     agent.revision += 1;
-    store.save_agent(agent.revision - 1, agent).await.unwrap();
+    store
+        .save_agent(agent.revision - 1, agent.clone())
+        .await
+        .unwrap();
+    write_open_fence(&store, &agent).await;
     assert!(migrated.resolve(&runtime, &open, 1).await.is_err());
     let retained = migrated.resolve(&runtime, &open, 2).await.unwrap().unwrap();
     let expected = HostedAccessToolBinding::new(

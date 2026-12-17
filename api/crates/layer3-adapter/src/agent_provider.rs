@@ -36,6 +36,11 @@ impl AgentProvider {
             Self::Codex => crate::codex::RESERVED_ENVIRONMENT_NAMES,
         }
     }
+
+    /// Catalog IDs reserved for skills supplied by the runtime.
+    pub fn reserved_skill_ids() -> impl Iterator<Item = &'static str> {
+        crate::codex::reserved_skill_ids()
+    }
 }
 
 #[cfg(test)]

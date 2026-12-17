@@ -11,9 +11,12 @@ use cmaeg_core::{
 };
 
 pub(crate) fn slot(channel: &ResolvedChannel, event: &EventRefPayload) -> String {
+    slot_for(&channel.definition.owner.subject, event)
+}
+pub(crate) fn slot_for(owner: &str, event: &EventRefPayload) -> String {
     registry::identifier(&(
         "native_whatsapp_form_slot_v1",
-        &channel.definition.owner.subject,
+        owner,
         &event.channel_id,
         &event.record_id,
         &event.event_id,
@@ -92,6 +95,7 @@ impl InteractionStore {
             whatsapp: None,
             native_whatsapp: None,
             native_whatsapp_flow: Some(Box::new(authority)),
+            whatsapp_flow_reply_pending: false,
             native_lark: None,
             discord: None,
             discord_edit: None,
@@ -163,21 +167,30 @@ impl InteractionStore {
             return Err(Error::Denied);
         }
         if let Phase::Bound { receipt, .. } = &a.phase {
-            let stored =
-                crate::whatsapp::receipts::Store::new(self.channels.clone(), self.keys.clone())
-                    .load(
-                        &card.channel_id,
-                        &receipt.source,
-                        &receipt.recipient,
-                        &receipt.message_id,
-                        super::super::now(),
-                    )
-                    .await
-                    .map_err(|_| Error::Unavailable)?
-                    .ok_or(Error::Denied)?;
-            if stored != *receipt {
-                return Err(Error::Denied);
-            }
+            self.verify_whatsapp_flow_bound_receipt(card, receipt)
+                .await?;
+        }
+        Ok(())
+    }
+    pub(crate) async fn verify_whatsapp_flow_bound_receipt(
+        &self,
+        card: &Card,
+        receipt: &crate::whatsapp::receipts::Receipt,
+    ) -> Result<(), Error> {
+        let stored =
+            crate::whatsapp::receipts::Store::new(self.channels.clone(), self.keys.clone())
+                .load(
+                    &card.channel_id,
+                    &receipt.source,
+                    &receipt.recipient,
+                    &receipt.message_id,
+                    super::super::now(),
+                )
+                .await
+                .map_err(|_| Error::Unavailable)?
+                .ok_or(Error::Denied)?;
+        if stored != *receipt {
+            return Err(Error::Denied);
         }
         Ok(())
     }
@@ -220,18 +233,47 @@ impl InteractionStore {
         let Phase::ConfirmedUnbound { key, receipt } = &a.phase else {
             return Err(Error::Denied);
         };
+        let expected_key = key.clone();
+        let expected_receipt = receipt.clone();
         crate::whatsapp::receipts::Store::new(self.channels.clone(), self.keys.clone())
-            .put(receipt)
+            .put(&expected_receipt)
             .await
             .map_err(|_| Error::Unavailable)?;
         a.phase = Phase::Bound {
-            key: key.clone(),
-            receipt: receipt.clone(),
+            key: expected_key.clone(),
+            receipt: expected_receipt.clone(),
         };
         card.reference = Some(self.reference(card)?);
         self.refresh_whatsapp_flow(card).await?;
-        self.save_whatsapp_flow(card, version).await?;
+        if let Err(error) = self.save_whatsapp_flow(card, version).await {
+            // Adopt the winning concurrent bind so every caller retains one canonical reference.
+            if let Ok((actual, _)) = self.load_whatsapp_flow(&card.id).await {
+                let bound = actual.native_whatsapp_flow.as_ref().is_some_and(|f| {
+                    matches!(&f.phase, Phase::Bound { key, receipt } if key == &expected_key && receipt == &expected_receipt)
+                });
+                if bound && self.refresh_whatsapp_flow(&actual).await.is_ok() {
+                    *card = actual;
+                    return card.reference.clone().ok_or(Error::Denied);
+                }
+            }
+            return Err(error);
+        }
         card.reference.clone().ok_or(Error::Denied)
+    }
+    pub(crate) async fn clear_whatsapp_flow_reply_pending(&self, id: &str) -> Result<(), Error> {
+        for _ in 0..2 {
+            let (mut card, version) = self.load_whatsapp_flow(id).await?;
+            if !card.whatsapp_flow_reply_pending {
+                return Ok(());
+            }
+            card.whatsapp_flow_reply_pending = false;
+            match self.save_whatsapp_flow(&card, version).await {
+                Ok(_) => return Ok(()),
+                Err(Error::Denied) => continue,
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
     }
 }
 pub(super) fn valid_reference(card: &Card, keys: &cmaeg_core::seal::MasterKeyRing) -> bool {
@@ -263,24 +305,16 @@ pub(super) fn valid_reference(card: &Card, keys: &cmaeg_core::seal::MasterKeyRin
 }
 
 impl InteractionStore {
-    pub(crate) async fn load_whatsapp_flow(&self, id: &str) -> Result<(Card, u64), Error> {
-        let records = self.channels.clone().whatsapp_flows();
-        let url = records.record_url(id).map_err(|_| Error::Denied)?;
-        let row = records.get(url.as_str()).await.map_err(|e| match e {
-            crate::records::RecordError::NotFound => Error::Denied,
-            _ => Error::Unavailable,
-        })?;
-        let (opened, named) = match cmaeg_core::seal::open_interaction(&self.keys, id, &row.blob) {
-            Ok(v) => (v, false),
-            Err(_) => (
-                cmaeg_core::seal::open_consumer_interaction(&self.keys, id, &row.blob)
-                    .map_err(|_| Error::Denied)?,
-                true,
-            ),
-        };
-        let card: Card = serde_json::from_slice(&opened.payload).map_err(|_| Error::Denied)?;
+    pub(crate) fn decode_whatsapp_flow_card(
+        &self,
+        id: &str,
+        bytes: &[u8],
+        named: bool,
+        version: u64,
+    ) -> Result<(Card, u64), Error> {
+        let card: Card = serde_json::from_slice(bytes).map_err(|_| Error::Denied)?;
         if card.id != id
-            || row.version == 0
+            || version == 0
             || card.expires_at <= super::super::now()
             || card.native_whatsapp_flow.is_none()
             || !super::valid(&card, &self.keys)
@@ -289,7 +323,27 @@ impl InteractionStore {
         {
             return Err(Error::Denied);
         }
-        Ok((card, row.version))
+        Ok((card, version))
+    }
+    /// Distinguish an absent deterministic slot (`Ok(None)`) from an existing
+    /// record that failed opening or validation (`Err(Error::Denied)`).
+    pub(crate) async fn load_whatsapp_flow_slot(
+        &self,
+        id: &str,
+    ) -> Result<Option<(Card, u64)>, Error> {
+        let records = self.channels.clone().whatsapp_flows();
+        let url = records.record_url(id).map_err(|_| Error::Denied)?;
+        let row = match records.get(url.as_str()).await {
+            Ok(row) => row,
+            Err(crate::records::RecordError::NotFound) => return Ok(None),
+            Err(_) => return Err(Error::Unavailable),
+        };
+        let (bytes, named) = self.open_card_blob(id, &row.blob)?;
+        self.decode_whatsapp_flow_card(id, &bytes, named, row.version)
+            .map(Some)
+    }
+    pub(crate) async fn load_whatsapp_flow(&self, id: &str) -> Result<(Card, u64), Error> {
+        self.load_whatsapp_flow_slot(id).await?.ok_or(Error::Denied)
     }
     async fn save_whatsapp_flow_record(
         &self,

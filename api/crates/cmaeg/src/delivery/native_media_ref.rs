@@ -26,7 +26,7 @@ impl Sender {
         whole: bool,
     ) -> Result<Option<MediaSeed>, ()> {
         let enabled = match &event.reply {
-            ReplyAddress::Telegram { .. } => self.relay.telegram_media_edits,
+            ReplyAddress::Telegram { .. } => true,
             ReplyAddress::Discord { .. } => self.relay.discord_media_edits,
             _ => false,
         };

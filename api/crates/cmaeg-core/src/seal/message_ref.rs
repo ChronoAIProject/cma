@@ -5,8 +5,8 @@ use crate::{
     require_string, ValidationError,
 };
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct MessageRefPayload {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -139,7 +139,8 @@ impl MessageRefPayload {
 }
 
 /// Bound native source and consumer authority, excluding the replaceable bot token.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct DiscordMessageDestination {
     pub bot_id: String,
@@ -154,14 +155,16 @@ pub struct DiscordMessageDestination {
     pub effects_only: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct DiscordEffectWindow {
     pub issued_at: i64,
     pub expires_at: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct RelayMessageDestination {
     pub platform: Platform,

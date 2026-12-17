@@ -15,6 +15,10 @@ async fn ownership_closure_is_loaded_once_for_a_resumable_cohort() {
                     .command
                     .get_document("filter")
                     .is_ok_and(|filter| filter.get_str("owner").ok() == Some("a"))
+                && event
+                    .command
+                    .get_document("projection")
+                    .is_ok_and(|projection| projection.contains_key("record.owner"))
             {
                 *observed.lock().unwrap() += 1;
             }

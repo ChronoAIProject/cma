@@ -20,10 +20,7 @@ pub(super) async fn delete(f: &Fixture, mapping: &BindingConversation) {
     agent
         .transition(AgentStatus::Deleted, crate::now_rfc3339(), None)
         .unwrap();
-    agent.work = crate::sandbox::AgentWorkState::new(
-        crate::sandbox::AgentWorkStep::None,
-        crate::now_rfc3339(),
-    );
+    agent.work = crate::sandbox::AgentWorkState::settled(crate::now_rfc3339());
     f.store.save_agent(revision, agent).await.unwrap();
 }
 fn reset_request(

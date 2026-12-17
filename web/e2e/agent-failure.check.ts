@@ -85,24 +85,25 @@ for (const path of ['live', 'durable', 'transcript'] as const) {
       });
       await page.goto('/agents/agt_contract');
       const summary = normalized
-        ? 'The Agent run failed because the upstream request timed out (524). Task effects may be incomplete. Review the conversation before sending another message.'
+        ? 'Check what finished in the conversation before sending another message.'
         : 'The Agent run failed. Its delivery or task effects may be incomplete. Review the conversation before sending another message.';
+      const heading = normalized ? 'Service request timed out' : 'Agent run failed';
       const check = async () => {
-        await expect(page.getByText('Agent run failed', { exact: true })).toBeVisible();
+        await expect(page.getByText(heading, { exact: true })).toHaveCount(1);
         await expect(page.getByText(summary, { exact: true })).toBeVisible();
-        await expect(
-          page.getByText(/A new message continues this Agent conversation/),
-        ).toBeVisible();
-        const details = page.locator('.message-stream__recovery details');
+        const details = page.getByRole('button', { name: 'Details', exact: true });
         if (normalized) {
-          await expect(details).not.toHaveAttribute('open');
-          await details.getByText('Technical details', { exact: true }).click();
-          await expect(details.getByText('HTTP status: 524', { exact: true })).toBeVisible();
-          await expect(
-            details.getByText('Category: upstream_timeout', { exact: true }),
-          ).toBeVisible();
+          const card = page.getByRole('article', { name: heading });
+          await expect(details).toHaveAttribute('aria-expanded', 'false');
+          await details.click();
+          await expect(card.getByText('HTTP status', { exact: true })).toHaveCount(0);
+          await expect(card.getByText('524', { exact: true })).toHaveCount(0);
+          await expect(card.getByText('Upstream request timed out', { exact: true })).toBeVisible();
         } else {
           await expect(details).toHaveCount(0);
+          await expect(
+            page.getByText(/A new message continues this Agent conversation/),
+          ).toBeVisible();
         }
         const dom = await page.locator('body').innerHTML();
         for (const privateText of [
@@ -116,7 +117,7 @@ for (const path of ['live', 'durable', 'transcript'] as const) {
           expect(dom).not.toContain(privateText);
         const text = await page.locator('.message-stream').innerText();
         expect(text.indexOf('Earlier answer')).toBeLessThan(text.indexOf('Current question'));
-        expect(text.indexOf('Partial answer')).toBeLessThan(text.indexOf('Agent run failed'));
+        expect(text.indexOf('Partial answer')).toBeLessThan(text.indexOf(heading));
         await expect(page.getByRole('button', { name: /^Thinking/ })).toHaveCount(0);
         expect(fixture.writes).toEqual([]);
         expect(fixture.unexpected).toEqual([]);
@@ -127,12 +128,9 @@ for (const path of ['live', 'durable', 'transcript'] as const) {
       persisted = true;
       if (path !== 'transcript') fixture.events = [...history, terminal];
       const reads = transcriptReads;
-      await page.evaluate(() => {
-        window.dispatchEvent(new Event('focus'));
-      });
-      await expect.poll(() => transcriptReads).toBeGreaterThan(reads);
       expect(fixture.writes).toEqual([]);
       await page.reload();
+      await expect.poll(() => transcriptReads).toBeGreaterThan(reads);
       await check();
       await page.screenshot({ path: info.outputPath('safe-failure.png'), fullPage: true });
     });

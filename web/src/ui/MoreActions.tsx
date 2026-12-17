@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useState, type Ref } from 'react';
 import { Menu, type MenuEntry } from './Menu';
-import { Button } from './Button';
+import { Button, type ButtonSize } from './Button';
 import { IconEllipsisOutline16 } from './icons';
 
 /**
@@ -14,10 +14,14 @@ export function MoreActions({
   items,
   onSelect,
   label = 'More actions',
+  anchorRef,
+  size = 'sm',
 }: {
   readonly items: readonly MenuEntry[];
   readonly onSelect: (id: string) => void;
   readonly label?: string;
+  readonly anchorRef?: Ref<HTMLButtonElement>;
+  readonly size?: ButtonSize;
 }) {
   const [open, setOpen] = useState(false);
   if (items.length === 0) return null;
@@ -34,7 +38,8 @@ export function MoreActions({
       }}
       anchor={
         <Button
-          size="sm"
+          ref={anchorRef}
+          size={size}
           variant="outline"
           icon={<IconEllipsisOutline16 />}
           aria-label={label}

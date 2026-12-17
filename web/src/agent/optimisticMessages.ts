@@ -37,6 +37,15 @@ export function useOptimisticMessages(
     };
   }, [scope]);
   const rows = stored.scope === scope && enabled ? stored.rows : [];
+  const restoredInput = (receipt: MessageAcceptance | null | undefined, original: string) => {
+    if (!session || !receipt || !('commandId' in receipt)) return original;
+    try {
+      const edit = session.journal.queuedInputs.confirmedEdits().get(receipt.commandId);
+      return edit?.responseId === receipt.responseId ? edit.text : original;
+    } catch {
+      return original;
+    }
+  };
   const update = (change: (rows: readonly OptimisticMessage[]) => readonly OptimisticMessage[]) => {
     if (!enabled || active.current !== scope) return;
     setStored((current) => ({ scope, rows: change(current.scope === scope ? current.rows : []) }));
@@ -50,6 +59,7 @@ export function useOptimisticMessages(
         return {
           key: intent.key,
           input: intent.body.text,
+          target: { responseId: intent.responseId, turn: intent.body.turn_sequence },
           state: intent.receipt === null ? ('pending' as const) : ('accepted' as const),
           receipt: intent.receipt ?? undefined,
         };
@@ -86,15 +96,19 @@ export function useOptimisticMessages(
     const previous = retained(mode);
     const source = mode === 'steer' || mode === 'interrupt' ? mode : undefined;
     let previousKey = previous?.key;
+    const ordinaryInput = mode === undefined || mode === 'queue' ? previous : retained();
+    const ordinaryInputReleased = session !== undefined && ordinaryInput === null;
     update((current) => [
       // A different next draft must not discard a refused message's text/files.
-      ...current.filter((row) => row.state !== 'not_sent' || row.content !== content),
+      ...current
+        .map((row) => ordinaryRefused(row, ordinaryInputReleased))
+        .filter((row) => row.state !== 'not_sent' || row.content !== content),
       ...(previous?.state === 'accepted' && !current.some((row) => row.key === previous.key)
         ? [
             {
               id: previous.key,
               key: previous.key,
-              content: previous.input,
+              content: restoredInput(previous.receipt, previous.input),
               state: 'accepted' as const,
               receipt: previous.receipt ?? undefined,
               source,
@@ -112,6 +126,9 @@ export function useOptimisticMessages(
       },
     ]);
     return {
+      discard() {
+        update((current) => current.filter((row) => row.id !== id));
+      },
       ordinaryInput() {
         // Only a conclusive inactive-target read can switch before submission.
         // Future receipt/recovery callbacks must now read the ordinary journal.
@@ -168,8 +185,19 @@ export function useOptimisticMessages(
   const input = enabled ? retained() : undefined;
   const steering = enabled ? retained('steer') : undefined;
   const interruption = enabled ? retained('interrupt') : undefined;
+  // The event stream can beat the interruption receipt. Only defer the local
+  // echo for the first new bound input after the interrupted turn. The journal
+  // and draft remain pending until the receipt proves the command identity.
+  const target =
+    interruption?.state === 'pending' && 'target' in interruption ? interruption.target : undefined;
+  const successor =
+    target && conversation?.turnOutcomes?.[target.turn] === 'interrupted'
+      ? conversation.messages.find(
+          (message) => message.role === 'user' && Number(message.runId) > target.turn,
+        )
+      : undefined;
   // The journal survives reload; its exact key owns the recoverable pending presentation.
-  const pending = [
+  const pending: OptimisticMessage[] = [
     { record: input, source: undefined },
     { record: steering, source: 'steer' as const },
     { record: interruption, source: 'interrupt' as const },
@@ -183,7 +211,7 @@ export function useOptimisticMessages(
           {
             id: record.key,
             key: record.key,
-            content: record.input,
+            content: restoredInput(record.receipt, record.input),
             state: record.state === 'pending' ? ('unconfirmed' as const) : ('accepted' as const),
             receipt: record.receipt ?? undefined,
             source,
@@ -192,6 +220,20 @@ export function useOptimisticMessages(
       : [],
   );
   const visible = [...rows, ...pending]
+    .filter(
+      (row) =>
+        !(
+          row.source === 'interrupt' &&
+          !row.receipt &&
+          (row.state === 'sending' ||
+            (row.state === 'unconfirmed' && row.key === interruption?.key)) &&
+          successor?.commandId &&
+          successor.responseId &&
+          successor.responseId !== target?.responseId &&
+          !row.queueBeforeSend?.includes(successor.commandId) &&
+          successor.content === row.content
+        ),
+    )
     .map((row): OptimisticMessage => {
       const record =
         row.source === 'steer' ? steering : row.source === 'interrupt' ? interruption : input;
@@ -205,7 +247,7 @@ export function useOptimisticMessages(
         record === null
       )
         return { ...row, state: 'not_sent' };
-      return row;
+      return ordinaryRefused(row, session !== undefined && input === null);
     })
     .filter(
       (row) =>
@@ -219,4 +261,16 @@ export function useOptimisticMessages(
         ),
     );
   return { begin, messages: visible };
+}
+
+function ordinaryRefused(row: OptimisticMessage, inputReleased: boolean): OptimisticMessage {
+  if (
+    inputReleased &&
+    row.source === undefined &&
+    row.key !== undefined &&
+    row.state === 'unconfirmed' &&
+    row.receipt === undefined
+  )
+    return { ...row, state: 'not_sent' };
+  return row;
 }

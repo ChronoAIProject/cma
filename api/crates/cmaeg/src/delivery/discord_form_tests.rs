@@ -32,6 +32,7 @@ async fn discord_modal_forms_are_default_off_and_native_report_is_honest() {
             channel: &f.channel,
             first_send_done: false,
             gate: &gate,
+            wire: None,
         };
         let (receipt, _) = sender.reply(&ctx, &f.original, &message()).await;
         assert!(matches!(
@@ -112,6 +113,7 @@ async fn discord_modal_ineligible_forms_retain_exact_previous_delivery_without_n
                 channel: &f.channel,
                 first_send_done: false,
                 gate: &gate,
+                wire: None,
             };
             let (receipt, _) = sender.reply(&ctx, &f.original, &outbound).await;
             assert!(
@@ -184,6 +186,7 @@ async fn discord_modal_auth_and_uncertain_delivery_do_not_fallback() {
             channel: &f.channel,
             first_send_done: false,
             gate: &gate,
+            wire: None,
         };
         let (receipt, _) = sender.reply(&ctx, &f.original, &message()).await;
         assert!(receipt.message_ref.is_none());

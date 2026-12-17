@@ -20,9 +20,47 @@ struct Stamp {
     inode: u64,
     mode: u32,
     size: u64,
+    directory: bool,
 }
 
 type Inventory = BTreeMap<PathBuf, Stamp>;
+
+/// A stage without a published intent has never supplied serving authority.
+/// Only the publisher holding the same retained source and outer lock may retry.
+pub(super) fn discard_conversion_stage(stage: &Path) -> Result<()> {
+    if !io::exists(stage)? {
+        return Ok(());
+    }
+    let mut contents = Inventory::new();
+    let names = [
+        "writer.lock",
+        "ledger.sqlite3",
+        "ledger.sqlite3-journal",
+        "emergency.reserve",
+    ];
+    entries(stage, &names, &mut contents)?;
+    let lock_path = stage.join("writer.lock");
+    let _writer = if contents.contains_key(&lock_path) {
+        let file = private_file(&lock_path, 0)?;
+        file.try_lock()
+            .map_err(|_| hold_at("conversion.stage_writer_held"))?;
+        Some(file)
+    } else {
+        None
+    };
+    for (path, identity) in &contents {
+        if identity.mode & 0o077 != 0 || identity.directory != (path == stage) {
+            return Err(hold_at("conversion.stage_identity"));
+        }
+    }
+    let mut current = Inventory::new();
+    entries(stage, &names, &mut current)?;
+    if current != contents {
+        return Err(hold_at("conversion.stage_identity"));
+    }
+    crate::fs_durability::remove_dir_all(stage)
+        .map_err(|error| io_failure("remove_stage_and_sync", "conversion.stage_cleanup", error))
+}
 
 fn entries(path: &Path, allowed: &[&str], inventory: &mut Inventory) -> Result<()> {
     if !io::exists(path)? {
@@ -62,6 +100,7 @@ fn stamp(path: &Path, inventory: &mut Inventory) -> Result<()> {
             inode: metadata.ino(),
             mode: metadata.mode(),
             size: if metadata.is_dir() { 0 } else { metadata.len() },
+            directory: metadata.is_dir(),
         },
     );
     Ok(())

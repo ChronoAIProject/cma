@@ -1,6 +1,7 @@
 import {
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -8,6 +9,7 @@ import {
   type RefObject,
   type ReactNode,
 } from 'react';
+import { flushSync } from 'react-dom';
 import {
   Background,
   Controls,
@@ -16,6 +18,7 @@ import {
   MarkerType,
   ReactFlow,
   useReactFlow,
+  type FitViewOptions,
   type Node,
   type NodeProps,
   type Edge,
@@ -32,66 +35,109 @@ type CardData = Record<string, unknown> & {
   onSelect?: (selection: ChannelSelection) => void;
 };
 type CardNode = Node<CardData, 'delivery'>;
-function Card({ data }: NodeProps<CardNode>) {
+function MapNode({ data }: { data: CardData }) {
   const { value } = data;
-  const label = `${value.key === 'toolsets' ? 'Toolsets' : value.selection.kind === 'producer' ? 'Producer' : value.selection.kind === 'consumer' ? 'Consumer' : 'Channel'}: ${value.title} (${value.subtitle})`;
+  const label = `${value.key === 'toolsets' ? 'Toolsets' : value.selection.kind === 'producer' ? 'Producer' : value.selection.kind === 'consumer' ? 'Consumer' : 'Channel'}: ${value.title}, ${value.subtitle}, ${value.detail}`;
   const content = (
     <>
       <span className="channel-map__icon" aria-hidden="true" data-identity={value.identity}>
         <ChannelNodeIcon node={value} />
       </span>
       <span className="channel-map__text">
-        <strong title={value.title}>{value.title}</strong>
-        <span title={value.subtitle}>{value.subtitle}</span>
+        <strong title={value.title}>{value.title}</strong>{' '}
+        <span title={value.subtitle}>{value.subtitle}</span>{' '}
         <small title={value.detail} data-pending={value.pending || undefined}>
           {value.detail}
         </small>
       </span>
     </>
   );
+  return data.onSelect ? (
+    <button
+      type="button"
+      className="channel-map__node nodrag nopan"
+      aria-label={label}
+      aria-pressed={data.selected}
+      aria-controls={data.inspectorId}
+      data-kind={value.selection.kind}
+      onClick={(event) => {
+        event.stopPropagation();
+        data.onSelect?.(value.selection);
+      }}
+    >
+      {content}
+    </button>
+  ) : (
+    <div
+      className="channel-map__node channel-map__node--illustration"
+      data-kind={value.selection.kind}
+    >
+      {content}
+    </div>
+  );
+}
+function Card({ data }: NodeProps<CardNode>) {
+  const { value, stacked } = data;
   return (
     <>
-      {value.selection.kind !== 'producer' && value.key !== 'toolsets' ? (
-        <Handle type="target" position={data.stacked ? Position.Top : Position.Left} />
-      ) : null}
-      {data.onSelect ? (
-        <button
-          type="button"
-          className="channel-map__node nodrag nopan"
-          aria-label={label}
-          aria-pressed={data.selected}
-          aria-controls={data.inspectorId}
-          data-kind={value.selection.kind}
-          onClick={(event) => {
-            event.stopPropagation();
-            data.onSelect?.(value.selection);
-          }}
-        >
-          {content}
-        </button>
-      ) : (
-        <div
-          className="channel-map__node channel-map__node--illustration"
-          data-kind={value.selection.kind}
-        >
-          {content}
-        </div>
+      {value.selection.kind !== 'producer' && value.key !== 'toolsets' && (
+        <Handle type="target" position={stacked ? Position.Top : Position.Left} />
       )}
-      {value.selection.kind !== 'consumer' ? (
-        <Handle type="source" position={data.stacked ? Position.Bottom : Position.Right} />
-      ) : null}
+      <MapNode data={data} />
+      {value.selection.kind !== 'consumer' && (
+        <Handle type="source" position={stacked ? Position.Bottom : Position.Right} />
+      )}
     </>
   );
 }
 const nodeTypes = { delivery: Card };
 const motion = '(prefers-reduced-motion: reduce)';
-const subscribe = (notify: () => void) => {
-  const query = window.matchMedia(motion);
+const stackedViewport = '(max-width: 900px)';
+const subscribeMedia = (media: string) => (notify: () => void) => {
+  const query = window.matchMedia(media);
   query.addEventListener('change', notify);
   return () => query.removeEventListener('change', notify);
 };
 
-export function DeliveryFlowCanvas({
+const subscribeMotion = subscribeMedia(motion);
+const subscribeStacked = subscribeMedia(stackedViewport);
+
+export function DeliveryFlowCanvas(props: Parameters<typeof Flow>[0]) {
+  const stacked = useSyncExternalStore(
+    subscribeStacked,
+    () => window.matchMedia(stackedViewport).matches,
+    () => false,
+  );
+  if (!stacked || props.illustrative) return <Flow {...props} />;
+  const { groups, toolsets, overlay, selected, onSelect, inspectorId } = props;
+  function renderNode(value: ChannelNode) {
+    return (
+      <MapNode
+        key={value.key}
+        data={{ value, selected: value.key === selected, stacked, onSelect, inspectorId }}
+      />
+    );
+  }
+  return (
+    <div className="studio-map-stack">
+      <div className="studio-map-stack__actions">{overlay}</div>
+      {groups.map((group, index) => (
+        <section key={index} aria-label={['Sources', 'Routing', 'Agents'][index]}>
+          <h3>{['Sources', 'Routing', 'Agents'][index]}</h3>
+          {group.map(renderNode)}
+        </section>
+      ))}
+      {toolsets && (
+        <section aria-label="Event tools">
+          <h3>Event tools</h3>
+          {renderNode(toolsets)}
+        </section>
+      )}
+    </div>
+  );
+}
+
+function Flow({
   groups,
   toolsets,
   overlay,
@@ -113,31 +159,64 @@ export function DeliveryFlowCanvas({
   useEffect(() => {
     const element = container.current;
     if (!element) return;
-    const observer = new ResizeObserver(() => setStacked(element.clientWidth < 640));
+    let frame: number | undefined;
+    let currentStacked = false;
+    const observer = new ResizeObserver(() => {
+      const nextStacked = element.clientWidth < 640;
+      if (frame !== undefined || nextStacked === currentStacked) return;
+      frame = requestAnimationFrame(() => {
+        frame = undefined;
+        currentStacked = element.clientWidth < 640;
+        // Commit before delivery so React Flow cannot flush a pending layout
+        // change while processing its own observer notifications.
+        flushSync(() => setStacked(currentStacked));
+      });
+    });
     observer.observe(element);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      if (frame !== undefined) cancelAnimationFrame(frame);
+    };
   }, []);
   const overlayElement = useRef<HTMLDivElement>(null);
   const [overlayHeight, setOverlayHeight] = useState(0);
   const hasOverlay = overlay !== undefined;
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = overlayElement.current;
     if (!element) return;
-    const observer = new ResizeObserver(() => setOverlayHeight(element.clientHeight));
+    let frame: number | undefined;
+    const measure = () => setOverlayHeight(element.clientHeight);
+    measure();
+    const observer = new ResizeObserver(() => {
+      if (frame !== undefined) return;
+      // The overlay height sizes its observed map ancestor. Resize it after this delivery.
+      frame = requestAnimationFrame(() => {
+        frame = undefined;
+        flushSync(measure);
+      });
+    });
     observer.observe(element);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      if (frame !== undefined) cancelAnimationFrame(frame);
+    };
   }, [hasOverlay]);
-  const padding = useMemo(
-    () => ({
-      top: `${overlayHeight + 48}px` as const,
-      bottom: '64px' as const,
-      left: '32px' as const,
-      right: '32px' as const,
-    }),
+  // React Flow can use these options while a resize fit is queued.
+  const automaticFitOptions = useMemo(
+    () =>
+      ({
+        padding: {
+          top: `${overlayHeight + 48}px`,
+          bottom: '64px',
+          left: '32px',
+          right: '32px',
+        },
+        maxZoom: 1,
+      }) satisfies FitViewOptions,
     [overlayHeight],
   );
   const reduced = useSyncExternalStore(
-    subscribe,
+    subscribeMotion,
     () => window.matchMedia(motion).matches,
     () => false,
   );
@@ -234,11 +313,15 @@ export function DeliveryFlowCanvas({
       }
     >
       <ReactFlow
+        aria-label="Delivery map"
+        aria-hidden={illustrative || undefined}
+        inert={illustrative || undefined}
+        proOptions={illustrative ? { hideAttribution: true } : undefined}
         nodes={nodes}
         edges={edges}
         nodeTypes={nodeTypes}
         fitView
-        fitViewOptions={{ padding }}
+        fitViewOptions={automaticFitOptions}
         minZoom={0.35}
         maxZoom={1.4}
         nodesDraggable={false}
@@ -253,15 +336,35 @@ export function DeliveryFlowCanvas({
         zoomOnDoubleClick={false}
         preventScrolling={!illustrative}
         ariaLabelConfig={{
+          // The library renders an unlabelable wrapper around already named buttons.
+          'controls.ariaLabel': undefined,
           'controls.zoomIn.ariaLabel': 'Zoom in delivery map',
           'controls.zoomOut.ariaLabel': 'Zoom out delivery map',
           'controls.fitView.ariaLabel': 'Fit delivery map',
         }}
       >
-        <ViewportFit container={container} reduced={reduced} padding={padding} />
+        <ViewportFit container={container} reduced={reduced} options={automaticFitOptions} />
         <Background gap={24} size={1} />
-        {!illustrative ? <Controls showInteractive={false} fitViewOptions={{ padding }} /> : null}
+        {!illustrative ? (
+          <Controls
+            showInteractive={false}
+            fitViewOptions={{ padding: automaticFitOptions.padding }}
+          />
+        ) : null}
       </ReactFlow>
+      {/* The static figure provides the text alternative. Keep the credit reachable outside its inert canvas. */}
+      {illustrative ? (
+        <div className="react-flow__panel bottom right react-flow__attribution">
+          <a
+            href="https://reactflow.dev"
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="React Flow attribution"
+          >
+            React Flow
+          </a>
+        </div>
+      ) : null}
       {overlay ? (
         <div ref={overlayElement} className="delivery-flow__overlay">
           {overlay}
@@ -274,16 +377,11 @@ export function DeliveryFlowCanvas({
 function ViewportFit({
   container,
   reduced,
-  padding,
+  options,
 }: {
   readonly container: RefObject<HTMLDivElement | null>;
   readonly reduced: boolean;
-  readonly padding: {
-    top: `${number}px`;
-    bottom: `${number}px`;
-    left: `${number}px`;
-    right: `${number}px`;
-  };
+  readonly options: FitViewOptions;
 }) {
   const { fitView } = useReactFlow();
   const frame = useRef<number | null>(null);
@@ -291,7 +389,7 @@ function ViewportFit({
     frame.current = null;
     const element = container.current;
     if (element && element.clientWidth > 0)
-      void fitView({ padding, maxZoom: 1, duration: reduced ? 0 : 200 });
+      void fitView({ ...options, duration: reduced ? 0 : 200 });
   });
   const scheduleFit = useEffectEvent(() => {
     if (frame.current !== null) cancelAnimationFrame(frame.current);
@@ -310,6 +408,6 @@ function ViewportFit({
   }, [container]);
   useEffect(() => {
     scheduleFit();
-  }, [padding, reduced, fitView]);
+  }, [options, reduced, fitView]);
   return null;
 }

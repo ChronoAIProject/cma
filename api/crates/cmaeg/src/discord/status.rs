@@ -120,6 +120,7 @@ impl From<super::GatewayError> for FailureCode {
             E::Unavailable => Self::Unavailable,
             E::InvalidConfiguration => Self::InvalidConfiguration,
             E::MissingMessageContentIntent => Self::MissingMessageContentIntent,
+            E::MessageContentUnconfirmed => Self::DisallowedIntents,
             E::RateLimited => Self::RateLimited,
             E::Protocol => Self::Protocol,
         }

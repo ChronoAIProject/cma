@@ -12,7 +12,6 @@ use mongodb::{Collection, Database};
 
 use super::MongoTriggerDefinitionStore;
 use crate::store::durability::majority_collection;
-use crate::store::schema::initialize_collections;
 
 mod admission;
 mod claims;
@@ -50,8 +49,9 @@ pub(in crate::store) struct LaunchCollections {
 }
 
 impl LaunchCollections {
-    pub(super) async fn open(database: &Database) -> Result<Self, StoreError> {
-        initialize_collections(
+    pub(super) async fn prepare_schema(database: &Database) -> Result<(), StoreError> {
+        use crate::store::schema::ensure_collections;
+        ensure_collections(
             database,
             &[
                 LAUNCHES,
@@ -62,7 +62,14 @@ impl LaunchCollections {
             ],
         )
         .await?;
-        let collections = Self {
+        let collections = Self::handles(database);
+        indexes::ensure(&collections).await?;
+        visitor_quota::ensure_indexes(&collections).await?;
+        Ok(())
+    }
+
+    pub(super) fn handles(database: &Database) -> Self {
+        Self {
             visitor_days: majority_collection(database, visitor_quota::COLLECTION),
             settings: majority_collection(database, "platform_settings"),
             admissions: majority_collection(database, "sandbox_admissions"),
@@ -72,10 +79,7 @@ impl LaunchCollections {
             events: majority_collection(database, LAUNCH_EVENTS),
             handoffs: majority_collection(database, SERVICE_HANDOFFS),
             input_protocols: majority_collection(database, INPUT_PROTOCOLS),
-        };
-        indexes::ensure(&collections).await?;
-        visitor_quota::ensure_indexes(&collections).await?;
-        Ok(collections)
+        }
     }
 }
 

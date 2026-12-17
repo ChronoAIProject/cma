@@ -1,7 +1,8 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { useId, useRef, useState } from 'react';
 import { Button } from '../ui/Button';
 import { IconCopyOutline16 } from '../ui/icons';
-import type { Channel } from './ChannelEditor';
+import type { Channel } from './channelTypes';
 
 type Endpoint = keyof Channel['endpoints'];
 
@@ -81,6 +82,7 @@ function EndpointRow({
       </div>
       <div className="gateway-endpoint__copy">
         <Button
+          variant="outline"
           size="sm"
           icon={<IconCopyOutline16 />}
           aria-label={`Copy ${name}`}
@@ -88,13 +90,13 @@ function EndpointRow({
         >
           Copy
         </Button>
-        <span role="status">
+        <AsyncStatus as="span" live="polite">
           {feedback === 'copied'
             ? 'Copied'
             : feedback === 'failed'
               ? 'Copy didn’t work. The address is selected to copy by hand.'
               : ''}
-        </span>
+        </AsyncStatus>
       </div>
     </li>
   );

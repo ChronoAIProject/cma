@@ -2,10 +2,7 @@ use super::*;
 const PATH: &str = "/api/v1/workspaces/wks_recovery/recover-prepare";
 pub(in crate::rest) async fn recovery_fixture() -> Fixture {
     let f = fixture(3);
-    let mut parent = stored_sandbox("sbx_recovery", "owner", SandboxStatus::Active, 4);
-    parent
-        .work
-        .schedule(SandboxWorkStep::WaitForCredentialRotation, NOW.into());
+    let parent = stored_sandbox("sbx_recovery", "owner", SandboxStatus::Active, 4);
     let mut workspace = stored_workspace(&parent, "wks_recovery");
     workspace.name = "project".into();
     workspace.path = "/home/cma/project".into();

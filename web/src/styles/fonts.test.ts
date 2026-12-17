@@ -55,7 +55,7 @@ function stack(value: string): string[] {
 }
 
 describe('the platform faces', () => {
-  it('vendors the seven selected families, their nine faces, and nothing else', () => {
+  it('vendors the eight selected families, their ten faces, and nothing else', () => {
     // Exact equality: a retired face lingering here would still ship dead bytes.
     expect(readdirSync(FONTS).sort()).toEqual([
       'Archivo-Variable.woff2',
@@ -65,11 +65,13 @@ describe('the platform faces', () => {
       'IBMPlexMono-Medium.woff2',
       'IBMPlexMono-Regular.woff2',
       'IBMPlexMono-SemiBold.woff2',
+      'Jersey25-Regular.woff2',
       'JetBrainsMono-Variable.woff2',
       'OFL-Archivo.txt',
       'OFL-FamiljenGrotesk.txt',
       'OFL-Geist.txt',
       'OFL-IBMPlexMono.txt',
+      'OFL-Jersey25.txt',
       'OFL-JetBrainsMono.txt',
       'OFL-Shrikhand.txt',
       'Shrikhand-Regular.woff2',
@@ -92,7 +94,7 @@ describe('the platform faces', () => {
     const faces = styleSheets().flatMap((css) =>
       [...css.matchAll(/@font-face\s*\{([^}]*)\}/g)].map((match) => match[1] ?? ''),
     );
-    expect(faces).toHaveLength(9);
+    expect(faces).toHaveLength(10);
 
     const declarations = faces.map((face) => ({
       family: /font-family:\s*'([^']+)'/.exec(face)?.[1] ?? '',
@@ -165,6 +167,13 @@ describe('the platform faces', () => {
         weight: '100 900',
         display: 'swap',
       },
+      {
+        family: 'Jersey 25',
+        file: 'Jersey25-Regular.woff2',
+        format: 'woff2',
+        weight: '400',
+        display: 'swap',
+      },
     ]);
 
     const files = readdirSync(FONTS);
@@ -217,20 +226,13 @@ describe('the platform faces', () => {
     expect(code).not.toContain('monospace');
   });
 
-  it('keeps the display width conventional in both appearances', () => {
-    const effects = readFileSync(join(STYLES, 'effects-typography.css'), 'utf8');
-    expect(property(blocks(effects, 'body'), '--ds-font-variation-display')).toBe('normal');
-    expect(
-      property(blocks(effects, 'body[data-ds-dark-theme]'), '--ds-font-variation-display'),
-    ).toBe('normal');
-  });
-
   it('licenses every family under OFL 1.1 with its own copyright line', () => {
     const licenses = [
       ['OFL-Archivo.txt', 'The Archivo Project Authors'],
       ['OFL-FamiljenGrotesk.txt', 'The Familjen Grotesk Project Authors'],
       ['OFL-Geist.txt', 'Vercel'],
       ['OFL-IBMPlexMono.txt', 'Copyright \u00a9 2017 IBM Corp.'],
+      ['OFL-Jersey25.txt', 'The Soft Type Project Authors'],
       ['OFL-JetBrainsMono.txt', 'JetBrains Mono Project Authors'],
       ['OFL-Shrikhand.txt', 'Jonny Pinhorn'],
     ] as const;

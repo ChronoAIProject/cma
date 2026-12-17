@@ -1,3 +1,4 @@
+import { createClient } from '@cma/client';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -91,10 +92,8 @@ it('retries the identical install intent after a lost response', async () => {
   expect(install.mock.calls[1]?.[2].idempotencyKey).toBe(install.mock.calls[0]?.[2].idempotencyKey);
 });
 it('uses authenticated Agent skill routes and rejects contradictory status responses', async () => {
-  const fetch = vi
-    .spyOn(globalThis, 'fetch')
-    .mockResolvedValue(new Response(JSON.stringify(pending), { status: 202 }));
-  const client = agentSkillsClient();
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json(pending, { status: 202 }));
+  const client = agentSkillsClient(createClient({ fetch: fetcher }).agents);
   await expect(
     client.installAgentSkill!(
       'agent/one',
@@ -102,23 +101,21 @@ it('uses authenticated Agent skill routes and rejects contradictory status respo
       { idempotencyKey: 'same' },
     ),
   ).resolves.toEqual(pending);
-  expect(fetch).toHaveBeenCalledWith(
+  expect(fetcher).toHaveBeenCalledWith(
     '/api/v1/agents/agent%2Fone/skills',
     expect.objectContaining({
       method: 'POST',
-      credentials: 'same-origin',
+      credentials: 'include',
       cache: 'no-store',
-      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': 'same' },
+      redirect: 'error',
+      headers: expect.objectContaining({ 'content-type': 'application/json' }),
       body: JSON.stringify({ id: 'typescript', version: '1.2' }),
     }),
   );
-  fetch.mockResolvedValue(
-    new Response(JSON.stringify({ ...pending, pending: false }), { status: 200 }),
-  );
+  expect(new Headers(fetcher.mock.calls[0]?.[1]?.headers).get('Idempotency-Key')).toBe('same');
+  fetcher.mockResolvedValue(Response.json({ ...pending, pending: false }));
   await expect(client.readAgentSkills!('agent-one')).rejects.toThrow('invalid skill status');
-  fetch.mockResolvedValue(
-    new Response(JSON.stringify({ items: [], pending: false }), { status: 200 }),
-  );
+  fetcher.mockResolvedValue(Response.json({ items: [], pending: false }));
   await expect(client.readAgentSkills!('agent-one')).rejects.toThrow('invalid skill status');
 });
 
@@ -292,11 +289,33 @@ it('starts a fresh user attempt with a fresh key after a definitive busy refusal
   );
   await openCatalog();
   await userEvent.click(await screen.findByRole('button', { name: 'Install TypeScript' }));
-  await screen.findByText('Wait until idle, then try again.');
+  expect(await screen.findByText(/When the Agent is ready, use Install/)).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Retry installation' })).not.toBeInTheDocument();
   await userEvent.click(screen.getByRole('button', { name: 'Install TypeScript' }));
   await waitFor(() => expect(install).toHaveBeenCalledTimes(2));
   expect(install.mock.calls[1]?.[1]).toEqual(install.mock.calls[0]?.[1]);
   expect(install.mock.calls[1]?.[2].idempotencyKey).not.toBe(
     install.mock.calls[0]?.[2].idempotencyKey,
   );
+});
+
+it.each([
+  [403, /permission to install/],
+  [409, /When the Agent is ready, use Install/],
+] as const)('shows a definite %s refusal in the Environment drawer', async (status, message) => {
+  const install = vi.fn().mockRejectedValue(new AgentSkillsError('Synthetic refusal', status));
+  render(
+    <CmaClientProvider
+      client={agentClient({ readAgentSkills: async () => empty, installAgentSkill: install })}
+      profiles={profiles()}
+    >
+      <SkillsSettings agentId="agent-one" catalogDrawerFor="Task one" active busy={false} />
+    </CmaClientProvider>,
+  );
+  await userEvent.click(await screen.findByRole('button', { name: 'Add skill to Task one' }));
+  const drawer = within(screen.getByRole('dialog', { name: 'Add skill to Task one' }));
+  await userEvent.click(await drawer.findByRole('button', { name: 'Install Skill' }));
+  expect(await drawer.findByRole('alert')).toHaveTextContent(message);
+  expect(drawer.queryByRole('button', { name: 'Retry installation' })).not.toBeInTheDocument();
+  expect(screen.queryByText('Synthetic refusal')).not.toBeInTheDocument();
 });

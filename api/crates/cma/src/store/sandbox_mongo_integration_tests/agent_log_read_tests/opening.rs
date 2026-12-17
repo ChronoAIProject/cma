@@ -17,6 +17,92 @@ fn first(limit: u16) -> AgentTranscriptPageRequest {
 }
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn legacy_usage_keeps_the_same_summary_and_selected_rows_after_a_metadata_revision() {
+    let fixture = Fixture::new(4, 1, true).await;
+    let store = &fixture.store;
+    let agent = &fixture.agent;
+    let summary = store
+        .agent_log_usage_projection(agent)
+        .await
+        .unwrap()
+        .unwrap();
+    let rows = store.agent_log_usage(agent).await.unwrap().unwrap();
+    let mut updated = agent.clone();
+    updated.revision += 1;
+    updated.updated_at = "2026-11-15T12:00:00Z".into();
+    store.save_agent(agent.revision, updated).await.unwrap();
+    assert_eq!(
+        store.agent_log_usage_projection(agent).await.unwrap(),
+        Some(summary)
+    );
+    assert_eq!(store.agent_log_usage(agent).await.unwrap(), Some(rows));
+    fixture.cleanup().await;
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable MongoDB replica set"]
+async fn privacy_export_pages_legacy_history_without_the_opening_index() {
+    let fixture = Fixture::new(50, 1, true).await;
+    let indexed = fixture
+        .store
+        .agent_log_export_page(&fixture.agent, &first(7))
+        .await
+        .unwrap()
+        .unwrap();
+    fixture
+        .store
+        .agent_log
+        .drop_index("agent_log_kind_sequence")
+        .await
+        .unwrap();
+    let mut request = first(7);
+    let mut messages = Vec::new();
+    loop {
+        let page = fixture
+            .store
+            .agent_log_export_page(&fixture.agent, &request)
+            .await
+            .unwrap()
+            .unwrap();
+        if request.turn.is_none() {
+            assert_eq!(page, indexed);
+        }
+        assert_eq!(
+            page.transcript.through_seq,
+            fixture.agent.conversation.last_seq
+        );
+        messages.extend(
+            page.transcript
+                .turns
+                .into_iter()
+                .flat_map(|turn| turn.messages),
+        );
+        let Some(next) = page.next else {
+            break;
+        };
+        request = next;
+    }
+    assert_eq!(messages, fixture.expected().turns.remove(0).messages);
+    fixture
+        .store
+        .agent_log
+        .delete_one(doc! {
+            "agent_id": fixture.agent.id.as_str(), "seq": 5_i64,
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        fixture
+            .store
+            .agent_log_export_page(&fixture.agent, &first(7))
+            .await,
+        Err(SandboxStoreError::SequenceConflict)
+    );
+    fixture.cleanup().await;
+}
+
+#[tokio::test]
 #[ignore = "requires a disposable MongoDB replica set"]
 async fn opening_first_window_and_usage_are_bounded_with_real_prefix_proof() {
     for messages in [1_000, 9_000] {
@@ -279,4 +365,35 @@ async fn opening_excluded_cohort_adds_no_optional_log_or_index_reads() {
         .iter()
         .all(|row| row.get_str("find").ok() == Some(AGENTS)));
     fixture.cleanup().await;
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable MongoDB replica set"]
+async fn indexed_transcript_cursor_excludes_a_later_queued_turn() {
+    let mut f = Fixture::new(8, 0, false).await;
+    let page = f
+        .store
+        .agent_log_transcript_page(&f.agent, &first(4))
+        .await
+        .unwrap()
+        .unwrap();
+    let mut messages = page.transcript.turns[0].messages.clone();
+    let mut next = page.next;
+    let original = f.expected();
+    f.append_turn(true).await;
+    while let Some(cursor) = next {
+        let page = f
+            .store
+            .agent_log_transcript_page(&f.agent, &cursor)
+            .await
+            .expect("an indexed continuation survives a new turn")
+            .unwrap();
+        assert_eq!(page.transcript.through_seq, original.through_seq);
+        assert_eq!(page.transcript.turns.len(), 1);
+        assert_eq!(page.transcript.turns[0].turn_sequence, 3);
+        messages.extend(page.transcript.turns.into_iter().next().unwrap().messages);
+        next = page.next;
+    }
+    assert_eq!(messages, original.turns[0].messages);
+    f.cleanup().await;
 }

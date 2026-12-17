@@ -7,7 +7,7 @@ use layer2_core::{
         agent_io::{external_event_key, AgentCommandStore},
         binding::*,
         store::{AgentStore, WorkspaceStore, WorktreeStore},
-        AgentStatus, AgentStopReason, AgentWorkState, AgentWorkStep,
+        AgentStatus, AgentStopReason, AgentWorkState,
     },
 };
 use serde_json::{json, Value};
@@ -75,7 +75,7 @@ async fn reset_routes_queued_event_to_successor_and_refuses_predecessor_replay()
                 (status == AgentStatus::Stopped).then_some(AgentStopReason::Owner),
             )
             .unwrap();
-        agent.work = AgentWorkState::new(AgentWorkStep::None, layer2_core::now_rfc3339());
+        agent.work = AgentWorkState::settled(layer2_core::now_rfc3339());
         store.save_agent(rev, agent.clone()).await.unwrap();
     }
     let mut workspace = store
@@ -84,10 +84,7 @@ async fn reset_routes_queued_event_to_successor_and_refuses_predecessor_replay()
         .unwrap()
         .unwrap();
     let revision = workspace.revision;
-    workspace.work = layer2_core::sandbox::WorkspaceWorkState::new(
-        layer2_core::sandbox::WorkspaceWorkStep::None,
-        layer2_core::now_rfc3339(),
-    );
+    workspace.work = layer2_core::sandbox::WorkspaceWorkState::new(layer2_core::now_rfc3339());
     workspace.revision += 1;
     store.save_workspace(revision, workspace).await.unwrap();
     let receipt = store

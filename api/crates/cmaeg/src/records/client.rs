@@ -5,7 +5,9 @@ use std::{fmt, sync::Arc, time::Duration};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use cmaeg_core::{channel::Secret, ids::RecordId};
 use reqwest::{Client, StatusCode, Url};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
+#[cfg(test)]
+use serde::Serialize;
 
 #[path = "client_guarded.rs"]
 mod guarded;
@@ -30,6 +32,12 @@ pub struct RecordHead {
     pub record_id: String,
     pub owner: String,
     pub version: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DiscoveryHead {
+    pub head: RecordHead,
+    pub is_replica: bool,
 }
 
 /// A versioned authority row that must be written with a guarded interaction
@@ -84,9 +92,18 @@ impl fmt::Display for RecordError {
 impl std::error::Error for RecordError {}
 
 #[derive(Debug, Clone)]
+enum ChannelCreateAuthority {
+    Legacy,
+    Fenced(Arc<str>),
+    Quarantined,
+}
+
+#[derive(Debug, Clone)]
 pub struct RecordClient {
     database: Option<super::mongo::MongoRecords>,
     channel_mutation_custody: bool,
+    channel_create_authority: ChannelCreateAuthority,
+    channel_cancel_enabled: bool,
     client: Client,
     base_url: Url,
     /// Earlier CMA origins whose sealed record URLs still name records here.
@@ -101,6 +118,8 @@ pub struct RecordClient {
     whatsapp_reaction_fixture: bool,
     #[cfg(test)]
     media_continuations_fixture: bool,
+    #[cfg(test)]
+    replica_discovery_ids: Arc<std::collections::BTreeSet<String>>,
 }
 
 impl RecordClient {
@@ -134,20 +153,35 @@ impl RecordClient {
         Ok(Self {
             database: None,
             channel_mutation_custody: false,
+            channel_create_authority: ChannelCreateAuthority::Legacy,
+            channel_cancel_enabled: false,
             client,
             base_url,
             retained_origins: Arc::from([]),
             record_path: RECORD_PATH,
             record_kind: super::RecordKind::Channel,
             retention: Default::default(),
-            service_token: crate::service_auth::ServiceAuth::Static(Secret::new(service_token)),
+            service_token: crate::service_auth::ServiceAuth::static_token(Secret::new(
+                service_token,
+            )),
             #[cfg(test)]
             thread_fences_fixture: false,
             #[cfg(test)]
             whatsapp_reaction_fixture: false,
             #[cfg(test)]
             media_continuations_fixture: false,
+            #[cfg(test)]
+            replica_discovery_ids: Arc::new(std::collections::BTreeSet::new()),
         })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_replica_discovery_ids(
+        mut self,
+        ids: impl IntoIterator<Item = String>,
+    ) -> Self {
+        self.replica_discovery_ids = Arc::new(ids.into_iter().collect());
+        self
     }
 
     pub fn with_channel_mutation_custody(mut self, enabled: bool) -> Self {
@@ -156,6 +190,43 @@ impl RecordClient {
     }
     pub(crate) fn channel_mutation_custody(&self) -> bool {
         self.channel_mutation_custody
+    }
+
+    pub(crate) fn channel_creates_fenced(&self) -> bool {
+        matches!(
+            self.channel_create_authority,
+            ChannelCreateAuthority::Fenced(_)
+        )
+    }
+
+    pub(crate) fn require_channel_create_authority(&self) -> Result<(), RecordError> {
+        if matches!(
+            self.channel_create_authority,
+            ChannelCreateAuthority::Quarantined
+        ) {
+            return Err(RecordError::Unavailable(
+                "Channel create writer authority unavailable".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn quarantine_channel_creates(mut self) -> Self {
+        self.channel_create_authority = ChannelCreateAuthority::Quarantined;
+        // Keep the guarded path for mutations of already-created Channels.
+        self.channel_mutation_custody = true;
+        self
+    }
+
+    pub(crate) fn channel_cancellation_enabled(&self) -> bool {
+        self.channel_cancel_enabled && self.channel_creates_fenced()
+    }
+
+    pub(crate) fn with_channel_create_fences(mut self, issuer: &str, receipts: bool) -> Self {
+        self.channel_create_authority = ChannelCreateAuthority::Fenced(Arc::from(issuer));
+        self.channel_cancel_enabled = receipts;
+        self.channel_mutation_custody = true;
+        self
     }
     pub fn with_database(mut self, database: super::mongo::MongoRecords) -> Self {
         self.database = Some(database);
@@ -219,17 +290,33 @@ impl RecordClient {
     pub fn record_url(&self, record_id: &str) -> Result<Url, RecordError> {
         self.check_thread_fence_transport()?;
         self.check_media_continuation_transport()?;
-        let record_path = self.record_path;
-        let id = uuid::Uuid::parse_str(record_id)
-            .map_err(|_| RecordError::Rejected("invalid record ID".into()))?;
-        if id.get_version_num() != 4 || id.to_string() != record_id {
+        let bytes = record_id.as_bytes();
+        let canonical = bytes.len() == 36
+            && bytes[14] == b'4'
+            && bytes.iter().enumerate().all(|(index, byte)| {
+                if matches!(index, 8 | 13 | 18 | 23) {
+                    *byte == b'-'
+                } else {
+                    byte.is_ascii_digit() || (b'a'..=b'f').contains(byte)
+                }
+            });
+        if !canonical {
+            // Preserve the existing distinction between malformed and noncanonical IDs.
+            uuid::Uuid::parse_str(record_id)
+                .map_err(|_| RecordError::Rejected("invalid record ID".into()))?;
             return Err(RecordError::Rejected(
                 "record ID must be a canonical UUID v4".into(),
             ));
         }
-        self.base_url
-            .join(&format!("{record_path}/{record_id}"))
-            .map_err(|error| RecordError::Rejected(format!("record URL is invalid: {error}")))
+        let mut path = [0u8; 128];
+        let prefix = self.record_path.as_bytes();
+        let end = prefix.len() + 1 + bytes.len();
+        path[..prefix.len()].copy_from_slice(prefix);
+        path[prefix.len()] = b'/';
+        path[prefix.len() + 1..end].copy_from_slice(bytes);
+        let mut url = self.base_url.clone();
+        url.set_path(std::str::from_utf8(&path[..end]).expect("ASCII record path"));
+        Ok(url)
     }
 
     pub async fn put(
@@ -282,15 +369,10 @@ impl RecordClient {
                 .await;
         }
         let response = self
-            .client
-            .delete(url)
-            .bearer_auth(
-                self.service_token
-                    .bearer()
-                    .await
-                    .map_err(|error| RecordError::Unavailable(error.to_string()))?
-                    .as_str(),
-            )
+            .service_token
+            .authorize(self.client.delete(url))
+            .await
+            .map_err(|error| RecordError::Unavailable(error.to_string()))?
             .query(&[("expected_version", expected_version)])
             .timeout(Duration::from_secs(5))
             .send()
@@ -306,6 +388,7 @@ impl RecordClient {
     }
 }
 
+#[cfg(test)]
 #[derive(Debug, Serialize)]
 struct PutRequest<'a> {
     owner: &'a str,
@@ -321,8 +404,9 @@ struct PutResponse {
 }
 
 #[derive(Debug, Deserialize)]
-struct GetResponse {
-    blob: String,
+struct GetResponse<'a> {
+    #[serde(borrow)]
+    blob: std::borrow::Cow<'a, str>,
     version: u64,
 }
 
@@ -377,6 +461,8 @@ mod thread_fences;
 
 #[path = "client_whatsapp_flows.rs"]
 mod whatsapp_flows;
+#[cfg(test)]
+pub(crate) use whatsapp_flows::probe_whatsapp_flows_with_timeout;
 
 #[path = "client_write.rs"]
 mod write;

@@ -9,14 +9,17 @@ for (const uncertain of [false, true]) {
     const boundary = new LocalStartup();
     boundary.sandbox = {
       ...boundary.sandbox,
-      status: 'rotating',
+      status: 'active',
       lifecycle: {
         pause: { allowed: false, reason: 'not_active' },
         revive: { allowed: false, reason: 'not_paused' },
-        operation: {
-          purpose: 'image_rotation',
-          phase: 'conversation_reopen',
+        result: {
+          state: 'failed',
+          code: 'runtime_update_parked',
+          operation_id: 'original-runtime-update',
           started_at: localTime,
+          continuing: false,
+          actions: ['observe', 'retire'],
         },
       },
       runtime_update: {
@@ -26,8 +29,8 @@ for (const uncertain of [false, true]) {
         update_available: true,
         state: 'failed',
         can_update: true,
+        started_at: localTime,
         failure: { code: 'runtime_unavailable', message: 'The runtime could not be reopened.' },
-        schedule: { timezone: 'Asia/Singapore', local_time: '02:00' },
         preserves_home: true,
       },
     };
@@ -68,19 +71,23 @@ for (const uncertain of [false, true]) {
         'not been confirmed',
       );
       await expect(
-        page.getByRole('alert').filter({ hasText: 'Delete response unavailable' }),
+        page.getByRole('alert').filter({ hasText: 'The request could not be confirmed' }),
       ).toBeVisible();
       expect(deletes).toHaveLength(1);
       await page.getByRole('button', { name: 'Check request', exact: true }).click();
     }
     await expect(
-      page.getByText('Sandbox delete request accepted. Cleanup continues in the background.'),
+      page.getByRole('list', { name: 'Current notifications' }).getByText('Deleting 1 environment'),
     ).toBeVisible();
     expect(deletes).toHaveLength(uncertain ? 2 : 1);
     expect(deletes[0]!.key).toBeTruthy();
     if (uncertain) expect(deletes[1]).toEqual(deletes[0]);
     await page.reload();
-    await page.getByRole('button', { name: /View Sandbox deletion status/ }).click();
+    await page
+      .getByRole('list', { name: 'Current notifications', exact: true })
+      .getByRole('button', { name: 'Deletion status', exact: true })
+      .click();
+    await page.getByRole('button', { name: /View deletion status for Sandbox/ }).click();
     const progress = page.getByRole('dialog', { name: 'Deleting Sandbox', exact: true });
     await expect(progress).toBeVisible();
     await progress.getByText('Cleanup progress', { exact: true }).click();

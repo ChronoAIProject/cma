@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
 import type { Page } from '@playwright/test';
 import type { AnswerDeliverable } from '../src/api-client/index';
+import type { AgentFileMutation } from '../src/api-client/agent-files';
 import { LocalStartup } from './agent-startup-fixtures';
 
-export const evidence = '/Users/liuyitian/code/cma-ui-worktrees/evidence/ticket-08';
 const digest = (body: Buffer) => createHash('sha256').update(body).digest('hex');
 const unsafe =
   '<script>window.previewExecuted = true</script><svg onload="window.previewExecuted=true"></svg>';
@@ -32,19 +32,26 @@ export const samples = [
   ],
 ] as const;
 
-export async function previewBoundary(page: Page, baseURL: string) {
+export const notesPath = 'cma/project/.worktrees/agt_contract/notes.txt';
+
+export async function previewBoundary(
+  page: Page,
+  baseURL: string,
+  deliveries: readonly (readonly [string, Buffer])[] = samples,
+  document?: Extract<AnswerDeliverable['reference']['resource'], { kind: 'document' }>,
+) {
   const boundary = new LocalStartup();
-  const items: AnswerDeliverable[] = samples.map(([name, body], index) => ({
+  const items: AnswerDeliverable[] = deliveries.map(([name, body], index) => ({
     id: `delivery_${String(index + 1).repeat(64)}`,
     reference: {
       agent_id: 'agt_contract',
-      resource: { kind: 'live_file', path: name },
+      resource: document ?? { kind: 'live_file', path: name },
       name,
-      media_type: 'application/octet-stream',
+      media_type: document ? 'text/markdown' : 'application/octet-stream',
       size_bytes: body.length,
       sha256: digest(body),
     },
-    status: 'unchecked',
+    status: document ? 'ready' : 'unchecked',
   }));
   const marker = items
     .map(
@@ -78,10 +85,16 @@ export async function previewBoundary(page: Page, baseURL: string) {
     revoked: false,
     saveStarted: false,
     saved: false,
+    saveCount: 0,
+    saveAborts: 0,
+    commitBeforeResponse: false,
     releaseSave: () => {},
     requests: [] as string[],
   };
   page.once('close', () => control.releaseSave());
+  page.on('requestfailed', (request) => {
+    if (request.method() === 'POST' && request.url().endsWith('/files')) control.saveAborts++;
+  });
   await page.route('**/api/v1/agents/agt_contract/answers/**', async (route) => {
     const path = decodeURIComponent(new URL(route.request().url()).pathname);
     control.requests.push(path);
@@ -91,7 +104,7 @@ export async function previewBoundary(page: Page, baseURL: string) {
     if (path.endsWith('/download'))
       return route.fulfill({
         contentType: 'application/octet-stream',
-        body: samples.find(([name]) => name === item.reference.name)![1],
+        body: deliveries.find(([name]) => name === item.reference.name)![1],
       });
     return route.fulfill({
       json: { ...identity, item: control.revoked ? { ...item, status: 'denied' } : item },
@@ -100,13 +113,14 @@ export async function previewBoundary(page: Page, baseURL: string) {
   let file = Buffer.from('Original notes');
   await page.route('**/api/v1/agents/agt_contract/files**', async (route) => {
     const url = new URL(route.request().url());
+    const path = url.searchParams.get('path') ?? '';
     if (url.pathname.endsWith('/tree'))
       return route.fulfill({
         json: {
-          path: '',
+          path,
           entries: [
             {
-              path: 'notes.txt',
+              path: path ? `${path}/notes.txt` : 'notes.txt',
               name: 'notes.txt',
               kind: 'file',
               size_bytes: file.length,
@@ -118,21 +132,40 @@ export async function previewBoundary(page: Page, baseURL: string) {
     if (url.pathname.endsWith('/content'))
       return route.fulfill({
         json: {
-          path: 'notes.txt',
+          path,
           content_base64: file.toString('base64'),
           size_bytes: file.length,
           sha256: digest(file),
         },
       });
     if (route.request().method() === 'POST') {
+      const body: unknown = route.request().postDataJSON();
+      if (
+        !body ||
+        typeof body !== 'object' ||
+        !('path' in body) ||
+        body.path !== notesPath ||
+        !('content_base64' in body) ||
+        typeof body.content_base64 !== 'string' ||
+        !('expected_sha256' in body) ||
+        body.expected_sha256 !== digest(file)
+      )
+        throw new Error('Invalid file save fixture request');
       control.saveStarted = true;
-      const body = route.request().postDataJSON() as { content_base64: string };
+      control.saveCount++;
+      const submitted = Buffer.from(body.content_base64, 'base64');
+      if (control.commitBeforeResponse) file = submitted;
       await new Promise<void>((resolve) => {
         control.releaseSave = resolve;
       });
-      file = Buffer.from(body.content_base64, 'base64');
+      file = submitted;
       await route.fulfill({
-        json: { path: 'notes.txt', size_bytes: file.length, sha256: digest(file) },
+        json: {
+          path: body.path,
+          size_bytes: file.length,
+          sha256: digest(file),
+          deleted: null,
+        } satisfies AgentFileMutation,
       });
       control.saved = true;
       return;

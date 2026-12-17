@@ -3,12 +3,29 @@ use layer2_core::sandbox::{store::AgentLogStore, TypedFailure};
 
 #[tokio::test]
 async fn retained_provider_failure_v2_http_get_and_events_are_safe_for_both_readers() {
+    for (class, expected_code, summary) in [
+        (
+            "PRIVATE_CLASS_SENTINEL",
+            "agent_turn_failed",
+            "The Agent run failed.",
+        ),
+        (
+            "provider_turn_failed",
+            "provider_turn_failed",
+            "The underlying cause is unknown.",
+        ),
+    ] {
+        check_retained_failure(class, expected_code, summary).await;
+    }
+}
+
+async fn check_retained_failure(class: &str, public_code: &str, summary: &str) {
     for indexed in [false, true] {
         let mut kinds = beginning();
         kinds.extend([message("<p>503 assistant output remains</p>"), AgentLogKind::TurnFailed {
-            turn_sequence: 3, failure: TypedFailure { class: "PRIVATE_CLASS_SENTINEL".into(), detail: "unexpected status 503: <html>PRIVATE_BODY_SENTINEL https://failure.invalid X-Private-Header</html>".into() },
+            turn_sequence: 4, failure: TypedFailure { class: class.into(), detail: "unexpected status 503: <html>PRIVATE_BODY_SENTINEL https://failure.invalid X-Private-Header</html>".into() },
         }]);
-        let f = make(kinds).await;
+        let f = make_bound(kinds).await;
         let mut reads = f.reads.clone();
         if !indexed {
             for row in f.source.data.rows.values() {
@@ -20,12 +37,7 @@ async fn retained_provider_failure_v2_http_get_and_events_are_safe_for_both_read
             reads = reads.with_response_logs(None);
         }
         let commands = AgentCommandService::new(
-            Arc::new(BindingStore {
-                inner: f.store.clone(),
-                bind_after_response_reads: 0,
-                bound: AtomicBool::new(true),
-                response_reads: AtomicUsize::new(0),
-            }),
+            Arc::new(BoundCommands(f.store.clone())),
             f.access.clone(),
             Arc::new(Authority),
         );
@@ -71,7 +83,7 @@ async fn retained_provider_failure_v2_http_get_and_events_are_safe_for_both_read
                     "public payload exposed {private}: {wire}"
                 );
             }
-            assert!(wire.contains("agent_turn_failed") && wire.contains("The Agent run failed."));
+            assert!(wire.contains(public_code) && wire.contains(summary));
             assert!(wire.contains("503 assistant output remains"));
         }
     }

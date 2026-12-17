@@ -12,6 +12,8 @@ mod dispatch_batches;
 mod legacy;
 #[path = "github_integrations/lifecycle.rs"]
 mod lifecycle;
+#[path = "github_integrations/readiness.rs"]
+mod readiness;
 #[path = "github_integrations/registration.rs"]
 mod registration;
 #[path = "github_integrations/retirement.rs"]
@@ -27,7 +29,7 @@ mod startup;
 #[path = "github_integrations/webhooks.rs"]
 mod webhooks;
 
-use super::binary_support::{free_address, spawn_ready, MountedSecrets};
+use super::binary_support::{EphemeralGateway, MountedSecrets};
 use super::*;
 
 struct Fixture {
@@ -36,8 +38,9 @@ struct Fixture {
     nyxid: FakeNyxid,
     files: MountedSecrets,
     database: database::DatabaseFixture,
-    children: Vec<tokio::process::Child>,
+    children: Vec<EphemeralGateway>,
     base: String,
+    public_origin: String,
     client: Client,
     shared_schema: bool,
     authoring: bool,
@@ -47,7 +50,8 @@ struct Fixture {
 impl Fixture {
     async fn new(migrated: bool) -> Self {
         let database =
-            database::DatabaseFixture::new(std::path::Path::new(env!("CARGO_BIN_EXE_cmaeg"))).await;
+            database::DatabaseFixture::replicas(std::path::Path::new(env!("CARGO_BIN_EXE_cmaeg")))
+                .await;
         if migrated {
             let admin = database.admin.database(&database.name);
             cmaeg::github::migrate(&admin).await.unwrap();
@@ -74,50 +78,38 @@ impl Fixture {
             database,
             children: Vec::new(),
             base: String::new(),
+            public_origin: String::new(),
             client: Client::new(),
             shared_schema: false,
             authoring: false,
             routed_records: Vec::new(),
         };
-        fixture.base = fixture.replica_with_flag(Some(true)).await;
-        if migrated {
-            fixture.wait_for_github(&fixture.base).await;
-        }
+        fixture.base = if migrated {
+            fixture.replica().await
+        } else {
+            fixture.spawn_replica().await
+        };
+        fixture.public_origin = fixture.base.clone();
         fixture
     }
 
     async fn replica(&mut self) -> String {
-        let base = self.replica_with_flag(Some(true)).await;
-        self.wait_for_github(&base).await;
+        let base = self.spawn_replica().await;
+        let child = self
+            .children
+            .last_mut()
+            .expect("just started GitHub replica");
+        readiness::wait_for_github(&self.client, child).await;
         base
     }
 
-    async fn wait_for_github(&self, base: &str) {
-        tokio::time::timeout(std::time::Duration::from_secs(10), async {
-            loop {
-                let capabilities = self
-                    .read(base, "/v1/github/capabilities", "token-alice")
-                    .await
-                    .json::<serde_json::Value>()
-                    .await
-                    .unwrap();
-                if capabilities["store_ready"] == true {
-                    break;
-                }
-                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-            }
-        })
-        .await
-        .expect("GitHub integration storage becomes available");
-    }
-
-    async fn replica_with_flag(&mut self, enabled: Option<bool>) -> String {
-        let address = free_address();
+    async fn spawn_replica(&mut self) -> String {
+        let address = "127.0.0.1:0";
         let base = format!("http://{address}");
         let mut command = self
             .files
-            .command(&address, &self.cma, &self.nyxid, &self.provider);
-        self.database.configure(&mut command);
+            .command(address, &self.cma, &self.nyxid, &self.provider);
+        self.database.configure_gateway(&mut command);
         command.env(
             "CMAEG_MONGODB_AUTHORITY_MODE",
             if self.shared_schema {
@@ -129,6 +121,14 @@ impl Fixture {
         command
             .env("CMAEG_CMA_BASE_URL", self.provider.base_url())
             .env(
+                "CMAEG_PUBLIC_URL",
+                if self.public_origin.is_empty() {
+                    &base
+                } else {
+                    &self.public_origin
+                },
+            )
+            .env(
                 "CMAEG_PUBLIC_API_URL",
                 if self.base.is_empty() {
                     &base
@@ -136,22 +136,10 @@ impl Fixture {
                     &self.base
                 },
             )
+            .env_remove("CMAEG_REPLICA_ADDRESS")
             .env_remove("CMAEG_GITHUB_CONFIG_FILE");
-        match enabled {
-            Some(enabled) => {
-                command.env("CMAEG_GITHUB_ENABLED", enabled.to_string());
-            }
-            None => {
-                command.env_remove("CMAEG_GITHUB_ENABLED");
-            }
-        }
         if self.authoring {
-            command.env("CMAEG_DYNAMIC_SOURCES_WRITES_ENABLED", "true")
-                .env("CMAEG_MULTI_CONSUMER_WRITES_ENABLED", "true")
-                .env("CMAEG_CUSTOM_DURABLE_EXECUTION_ENABLED", "true")
-                .env("CMAEG_ROUTED_RECOVERY_ENABLED", "true")
-                .env("CMAEG_ROUTED_ADMISSION_ENABLED", "true")
-                .env("CMAEG_NON_HUMAN_PROVIDERS", "cma_codex")
+            command.env("CMAEG_NON_HUMAN_PROVIDERS", "cma_codex")
                 .env("CMAEG_PROVIDERS", json!([{
                     "slug":"cma_codex","base_url":self.provider.base_url(),"kind":"responses_http",
                     "paths":{"agent_card":"/.well-known/agent-card.json","binding":"/api/v1/cmaeg/bindings/{binding_id}",
@@ -168,9 +156,10 @@ impl Fixture {
         let log = self
             .files
             .dir
-            .join(format!("github-{}.log", self.children.len()));
-        self.children
-            .push(spawn_ready(command, &address, &log).await);
+            .join(format!("github-{}.log", uuid::Uuid::new_v4()));
+        let gateway = EphemeralGateway::start(command, &log).await;
+        let base = gateway.base.clone();
+        self.children.push(gateway);
         base
     }
 

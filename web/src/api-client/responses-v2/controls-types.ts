@@ -5,6 +5,7 @@ import {
   integer,
   nullable,
   object,
+  optional,
   positiveInteger,
   record,
   tagged,
@@ -44,8 +45,9 @@ const steerText = (value: unknown) => {
     throw new ProtocolError('steer text must contain 1 through 262144 bytes of meaningful text');
   return parsed;
 };
+const cancel = strict({ type: enumeration('cancel') });
 export const v2ControlCommand = tagged({
-  cancel: strict({ type: enumeration('cancel') }),
+  cancel,
   steer: strict({ type: enumeration('steer'), text: steerText }),
   resolve_approval: strict({
     type: enumeration('resolve_approval'),
@@ -53,11 +55,12 @@ export const v2ControlCommand = tagged({
     decision: enumeration('allow', 'deny', 'abort'),
   }),
 });
-export const v2ControlRequest = strict({
+const observationFields = {
   turn_sequence: positiveInteger,
   expected_agent_revision: positiveInteger,
-  command: v2ControlCommand,
-});
+};
+export const v2ControlRequest = strict({ ...observationFields, command: v2ControlCommand });
+export const v2ControlReceiptRequest = strict({ ...observationFields, command: cancel });
 const commandStatus = strict({
   object: enumeration('cma.agent.command'),
   receipt: strict({
@@ -76,6 +79,7 @@ const commandStatus = strict({
     'failed',
     'cancelled',
   ),
+  review_required: optional(boolean),
   queue_deadline: controlIdentifier,
   turn_sequence: nullable(positiveInteger),
   observed_cursor: nullable(integer),
@@ -152,6 +156,13 @@ export function v2ResponseControl(value: unknown): V2ResponseControl {
     throw new ProtocolError('control receipt target is inconsistent');
   return result;
 }
+export const v2ControlReceiptObservation = tagged(
+  {
+    admitted: strict({ state: enumeration('admitted'), control: v2ResponseControl }),
+    unknown: strict({ state: enumeration('unknown') }),
+  },
+  'state',
+);
 /** Source or control command delivery state; completed control is not cancellation confirmation. */
 export type V2CommandStatus = Output<typeof commandStatus>;
 /** Strict immutable intent: preserve the revision, turn, command and key on retry. */
@@ -159,6 +170,8 @@ export type V2ResponseControlRequest = Output<typeof v2ControlRequest>;
 export type V2ResponseControlCommand = Output<typeof v2ControlCommand>;
 export type V2ResponseControls = Output<typeof observation>;
 export type V2ResponseControl = Output<typeof control>;
+export type V2ControlReceiptRequest = Output<typeof v2ControlReceiptRequest>;
+export type V2ControlReceiptObservation = Output<typeof v2ControlReceiptObservation>;
 /** Terminal command status does not establish the selected response's terminal outcome. */
 export function commandIsTerminal(command: V2CommandStatus): boolean {
   return ['completed', 'failed', 'cancelled'].includes(command.status);

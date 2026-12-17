@@ -118,8 +118,10 @@ impl BindingMediaService for Service {
             })
         );
         Ok(AgentResponseReading {
+            output_binding: None,
             deferred_failure_detail: None,
             command: CommandStatusView {
+                review_required: false,
                 receipt: CommandReceiptView {
                     command_id: AgentCommandId("cmd_media_contract".into()),
                     agent_id: AgentId("agt_contract".into()),

@@ -38,6 +38,16 @@ impl CodexAdapter {
         self.hosted.write_agent_file(handle, &request).await
     }
 
+    pub(super) async fn rename_agent_file_protected(
+        &self,
+        handle: &RuntimeHandle,
+        request: &crate::AgentFileRenameRequest,
+    ) -> crate::Result<crate::AgentFileRenameReceipt> {
+        let mut request = request.clone();
+        protect_provider_credentials(request.owner_access, &mut request.protected_paths);
+        self.hosted.rename_agent_file(handle, &request).await
+    }
+
     pub(super) async fn delete_agent_file_protected(
         &self,
         handle: &RuntimeHandle,

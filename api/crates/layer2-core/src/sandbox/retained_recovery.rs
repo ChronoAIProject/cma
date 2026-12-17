@@ -4,9 +4,9 @@ use std::{collections::BTreeSet, sync::Arc, time::Duration};
 use serde::{Deserialize, Serialize};
 
 use super::{
+    retained_admission::{Admission, Operation},
     store::{SandboxStore, SandboxStoreError},
-    Agent, AgentStatus, RetainedReopenService, RuntimeBinding, Sandbox, SandboxStatus,
-    SandboxWorkStep, Workspace,
+    Agent, AgentStatus, RetainedReopenService, RuntimeBinding, Sandbox, SandboxStatus, Workspace,
 };
 use crate::{Caller, Capability, SandboxId};
 
@@ -86,9 +86,9 @@ impl RetainedRecoverySnapshot {
             return Err(D::TerminalFailure);
         }
         if sandbox.work.lease.is_some()
-            || sandbox.work.step != SandboxWorkStep::None
-            || sandbox.lifecycle.operation.is_some()
+            || sandbox.in_flight_operation().is_some()
             || sandbox.lifecycle.checkpoint_capture.is_some()
+            || sandbox.lifecycle.background_checkpoint.is_some()
             || sandbox.lifecycle.runtime_provision.is_some()
             || sandbox.lifecycle.unpublished_recovery.is_some()
         {
@@ -106,11 +106,8 @@ impl RetainedRecoverySnapshot {
             .ok_or(D::UnsupportedImageAuthority)?;
         if !hex(digest, 64)
             || sandbox
-                .profile
-                .content
-                .runtime_image
-                .as_ref()
-                .is_some_and(|image| image != &binding.runtime_version)
+                .effective_custom_runtime_image()
+                .is_some_and(|image| image != binding.runtime_version)
             || sandbox.runtime_update_request().is_some_and(|request| {
                 request.completed_at.is_none() && request.target_version != binding.runtime_version
             })
@@ -121,7 +118,7 @@ impl RetainedRecoverySnapshot {
             .lifecycle
             .home
             .as_ref()
-            .filter(|home| !home.released && home.native_pool.is_some())
+            .filter(|home| home.retained_native_claim().is_some())
             .ok_or(D::UnsupportedImageAuthority)?;
         let attachment = home
             .attachment()
@@ -167,9 +164,8 @@ impl RetainedRecoverySnapshot {
             }
             // Live-child settlement is a distinct admission. A read-only
             // assessment never retires a turn or clears dispatch authority.
-            if agent.work.step.is_pending()
+            if !agent.work.is_settled()
                 || agent.work.lease.is_some()
-                || !agent.work.cleanup_debt.is_empty()
                 || agent.requested_stop_reason.is_some()
                 || agent.conversation.active_turn.is_some()
                 || !agent.conversation.queued_messages.is_empty()
@@ -212,7 +208,7 @@ impl RetainedRecoverySnapshot {
             if workspace.status == super::WorkspaceStatus::Failed {
                 return Err(D::TerminalFailure);
             }
-            if workspace.work.lease.is_some() || workspace.work.step.is_pending() {
+            if !workspace.work_is_settled() {
                 return Err(D::ChildActivity);
             }
         }
@@ -255,7 +251,7 @@ pub enum RetainedRecoveryError {
 pub struct RetainedRecoveryService {
     store: Arc<dyn SandboxStore>,
     inspector: Arc<dyn RetainedRecoveryInspector>,
-    permits: tokio::sync::Semaphore,
+    admission: Admission,
 }
 
 struct AssessmentObservation {
@@ -282,7 +278,7 @@ impl RetainedRecoveryService {
         Self {
             store,
             inspector,
-            permits: tokio::sync::Semaphore::new(1),
+            admission: Admission::new(),
         }
     }
 
@@ -303,10 +299,7 @@ impl RetainedRecoveryService {
         if !caller.authorization.allows(Capability::UseOwnSandboxes) {
             return Err(RetainedRecoveryError::Forbidden);
         }
-        let _permit = self
-            .permits
-            .try_acquire()
-            .map_err(|_| RetainedRecoveryError::Unavailable)?;
+        let admission = reopening.map_or(&self.admission, |service| &service.admission);
         let mut observation = AssessmentObservation {
             started: tokio::time::Instant::now(),
             outcome: "cancelled",
@@ -314,7 +307,12 @@ impl RetainedRecoveryService {
             admission_enabled: false,
         };
         use RetainedRecoveryDisposition as D;
-        let assessment = tokio::time::timeout(Duration::from_secs(20), async {
+        let deadline = observation.started + Duration::from_secs(20);
+        let _permit = admission
+            .acquire(Operation::Assess, &caller.subject, id, deadline)
+            .await
+            .ok_or(RetainedRecoveryError::Unavailable)?;
+        let assessment = tokio::time::timeout_at(deadline, async {
             // Bound the initial authorization read too. No child/log/native
             // evidence is loaded before ownership has been established.
             self.store

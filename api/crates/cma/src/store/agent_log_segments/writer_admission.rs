@@ -130,14 +130,14 @@ pub(in crate::store) async fn read(
 ) -> Result<Option<Admission>, TransactionLogError> {
     operation.validate()?;
     let incarnation = digest::incarnation(agent);
-    let row = database
-        .collection::<Document>(COLLECTION)
-        .find_one(
-            doc! {"_id":publication::identity(agent.id.as_str(), &incarnation, &operation.key)},
-        )
-        .session(session)
-        .await
-        .map_err(TransactionLogError::Driver)?;
+    let row = crate::store::stale_turns::find_with_proof_budget(
+        &database.collection::<Document>(COLLECTION),
+        doc! {"_id":publication::identity(agent.id.as_str(), &incarnation, &operation.key)},
+        session,
+        false,
+    )
+    .await
+    .map_err(TransactionLogError::Driver)?;
     let value = row.map(Admission::read).transpose()?;
     if let Some(value) = &value {
         if value.agent_id != agent.id.as_str()

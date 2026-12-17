@@ -28,8 +28,10 @@ pub struct Binding {
     pub runtime_container_id: Option<String>,
     pub restart_count: Option<i32>,
     pub runtime_generation: Option<u64>,
-    pub pvc_name: String,
-    pub pvc_uid: String,
+    #[serde(rename = "pvc_name")]
+    pub volume_name: String,
+    #[serde(rename = "pvc_uid")]
+    pub volume_uid: String,
     pub kind: BindingKind,
     pub cpu_limit_cores: Option<f64>,
     pub memory_limit_bytes: Option<f64>,
@@ -71,12 +73,12 @@ impl Binding {
             if self.kind == BindingKind::Compute {
                 "pod"
             } else {
-                "pvc"
+                layer3_adapter::sandbox_metrics::VOLUME_IDENTITY_KIND
             },
             if self.kind == BindingKind::Compute {
                 self.pod_uid.as_deref().unwrap_or("")
             } else {
-                &self.pvc_uid
+                &self.volume_uid
             }
         )
     }
@@ -314,6 +316,34 @@ impl Default for Billing {
         }
     }
 }
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UsageLifecycleAvailability {
+    Authoritative,
+    Unavailable,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UsageMetricLifecycle {
+    pub availability: UsageLifecycleAvailability,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operation_purpose: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parked_runtime_update: Option<bool>,
+}
+impl UsageMetricLifecycle {
+    pub const fn unavailable() -> Self {
+        Self {
+            availability: UsageLifecycleAvailability::Unavailable,
+            status: None,
+            operation_purpose: None,
+            parked_runtime_update: None,
+        }
+    }
+}
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Row {
@@ -321,6 +351,8 @@ pub struct Row {
     pub name: String,
     pub owner: Owner,
     pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lifecycle: Option<UsageMetricLifecycle>,
     pub runtime_version: Option<String>,
     pub agent_count: u64,
     pub last_activity_at: Option<u64>,

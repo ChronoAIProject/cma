@@ -1,5 +1,7 @@
 use super::*;
 
+mod create_default_stack;
+
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn fresh_database_initializes_every_schema_v1_collection_and_index() {
@@ -84,7 +86,9 @@ async fn concurrent_admission_serializes_the_limit_and_default_name_allocation()
     for result in results {
         match result {
             Ok(SandboxAdmissionResult::Created(sandbox)) => admitted.push(sandbox),
-            Err(SandboxStoreError::LimitReached { limit: 3, live: 3 }) => {}
+            Err(SandboxStoreError::LimitReached {
+                limit: 3, live: 3, ..
+            }) => {}
             other => panic!("unexpected concurrent admission result: {other:?}"),
         }
     }

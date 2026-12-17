@@ -85,6 +85,11 @@ impl MediaSendGate {
             .require_reply_open(&self.plan, &self.target)
             .await
             .map_err(|_| refused())?;
+        self.store
+            .0
+            .require_turn_running(&self.plan, &self.target)
+            .await
+            .map_err(|_| refused())?;
         let current = current_target(self.authority.as_ref(), &self.plan, &self.target)
             .await
             .map_err(|_| refused())?;

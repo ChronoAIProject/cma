@@ -35,20 +35,23 @@ it('keeps header and selected sidebar status together across stream and navigati
       update = options.onEvent;
     },
   });
-  render(
+  const show = (hierarchyRevision: number) => (
     <CmaClientProvider client={client}>
       <Console
         user={{ id: 'owner', handle: 'Owner', visitor: false, capabilities: ['use_own_sandboxes'] }}
+        hierarchyRevision={hierarchyRevision}
         route={{ kind: 'agent', agentId: 'agt_1' }}
         onNavigate={vi.fn()}
         onSignOut={vi.fn()}
       />
-    </CmaClientProvider>,
+    </CmaClientProvider>
   );
+  const { rerender } = render(show(0));
+  await act(async () => vi.dynamicImportSettled());
   await act(() => vi.advanceTimersByTimeAsync(0));
-  const header = () => document.querySelector('.agent-toolbar__title');
+  const header = () => document.querySelector('.agent-toolbar__status');
   const row = () => document.querySelector('.tree-row[data-node-id="agent:agt_1"]');
-  expect(header()).toHaveAttribute('title', expect.stringContaining('· Ready'));
+  expect(header()).toHaveTextContent('Ready');
   expect(row()).toHaveTextContent('Status unavailable');
   expect(update).toBeDefined();
   await act(async () =>
@@ -60,7 +63,7 @@ it('keeps header and selected sidebar status together across stream and navigati
       delta: [{ op: 'replace', path: '/status', value: 'working' }],
     }),
   );
-  expect(header()).toHaveAttribute('title', expect.stringContaining('· Working'));
+  expect(header()).toHaveTextContent('Working');
   expect(row()).toHaveTextContent('Working');
   workspace = {
     ...workspace,
@@ -70,8 +73,9 @@ it('keeps header and selected sidebar status together across stream and navigati
       updatedAt: '2026-09-06T00:11:00Z',
     })),
   };
-  await act(() => vi.advanceTimersByTimeAsync(15000));
-  expect(header()).toHaveAttribute('title', expect.stringContaining('· Stopped'));
+  rerender(show(1));
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  expect(header()).toHaveTextContent('Agent stopped');
   expect(row()).toHaveTextContent('Stopped');
   expect(screen.getByText('The repository is ready.')).toBeInTheDocument();
 });

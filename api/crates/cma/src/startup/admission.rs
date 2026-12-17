@@ -1,14 +1,22 @@
+use crate::auth::identity_retry::SubmissionDeadline;
+#[cfg(test)]
 use axum::{
     extract::{Request, State},
-    http::{header::RETRY_AFTER, Method, StatusCode},
+    http::Method,
     middleware::{self, Next},
-    response::{IntoResponse, Response},
-    Json, Router,
+    Router,
 };
-use std::sync::Arc;
+use axum::{
+    http::{header::RETRY_AFTER, StatusCode},
+    response::{IntoResponse, Response},
+    Json,
+};
+use std::sync::{Arc, Weak};
 use tokio::sync::watch;
+#[cfg(test)]
 use tower::Layer as _;
 
+#[cfg(test)]
 use crate::agent_manager::relay::{Relay, DRAIN};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -54,11 +62,13 @@ impl Admission {
         *self.phase.borrow() == Phase::Draining
     }
 
+    #[cfg(test)]
     pub(crate) async fn stopping(&self) {
         let mut phase = self.phase.subscribe();
         let _ = phase.wait_for(|phase| *phase == Phase::Draining).await;
     }
 
+    #[cfg(test)]
     pub(super) async fn serving(&self) -> bool {
         let mut phase = self.phase.subscribe();
         let established = phase.wait_for(|phase| *phase != Phase::Starting).await;
@@ -79,10 +89,12 @@ impl Admission {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn finish_drain(&self, result: &Result<(), String>) {
         self.drained.send_replace(Some(result.is_ok()));
     }
 
+    #[cfg(test)]
     pub(crate) fn wrap(&self, app: Router, relay: Option<Arc<Relay>>) -> Router {
         // Apply the gate around routing itself, including CORS preflight,
         // fallback routes and relay ingress.
@@ -91,6 +103,7 @@ impl Admission {
     }
 }
 
+#[cfg(test)]
 async fn gate(
     State((admission, relay)): State<(Admission, Option<Arc<Relay>>)>,
     mut request: Request,
@@ -113,15 +126,49 @@ async fn gate(
     };
     let mut response = match (method, request.uri().path()) {
         (&Method::GET | &Method::HEAD, "/livez") => crate::health::liveness().await.into_response(),
-        _ => (
-            StatusCode::SERVICE_UNAVAILABLE,
-            [(RETRY_AFTER, "1")],
-            Json(serde_json::json!({"status":"not-ready", "reason":reason})),
-        )
-            .into_response(),
+        _ => unavailable(reason),
     };
     if let Some(relay) = relay.filter(|_| phase == Phase::Draining) {
         relay.mark_draining_file_read(&request, &mut response);
     }
     response
+}
+
+pub(crate) const HEADER_BUDGET: std::time::Duration = std::time::Duration::from_millis(1500);
+
+/// A disconnected caller cannot start a write after authentication. Once
+/// admitted, the generation owns the write through completion.
+#[derive(Clone)]
+pub(crate) struct PostDispatch(Weak<SubmissionDeadline>);
+
+impl PostDispatch {
+    pub(crate) fn track(
+        request: &mut axum::extract::Request,
+        until: tokio::time::Instant,
+    ) -> Arc<SubmissionDeadline> {
+        let waiting = Arc::new(SubmissionDeadline::new(until));
+        request
+            .extensions_mut()
+            .insert(Self(Arc::downgrade(&waiting)));
+        waiting
+    }
+
+    pub(crate) fn start_if_live(request: &axum::extract::Request) -> bool {
+        let Some(dispatch) = request.extensions().get::<Self>() else {
+            return true;
+        };
+        dispatch
+            .0
+            .upgrade()
+            .is_some_and(|waiting| waiting.start_if_live())
+    }
+}
+
+pub(crate) fn unavailable(reason: &'static str) -> Response {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        [(RETRY_AFTER, "1")],
+        Json(serde_json::json!({"status":"not-ready", "reason":reason})),
+    )
+        .into_response()
 }

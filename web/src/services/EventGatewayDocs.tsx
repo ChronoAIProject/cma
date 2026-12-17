@@ -1,6 +1,5 @@
-import { memo } from 'react';
+import { memo, useRef } from 'react';
 import { PageHeader } from '../ui/PageHeader';
-import { useDocumentTitle } from '../ui/useDocumentTitle';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { AppRoute } from '../routing/routes';
@@ -8,6 +7,7 @@ import integration from '../../../api/crates/cmaeg/assets/docs/public/CMAEG_Inte
 import architecture from '../../../api/crates/cmaeg/assets/docs/public/CMAEG_Architecture.md?raw';
 import protocol from '../../../api/crates/cmaeg/assets/docs/public/CMAEG_Protocol.md?raw';
 import { GATEWAY_DIAGRAM_SIZES } from './gatewayDiagramSizes';
+import { useDocsFocus } from './useDocsFocus';
 import './EventGatewayDocs.css';
 
 export const GATEWAY_DOCUMENTS = [
@@ -217,9 +217,11 @@ const DocumentSection = memo(function DocumentSection({
 export function EventGatewayDocs({
   onNavigate,
 }: { readonly onNavigate?: (route: AppRoute) => void } = {}) {
-  useDocumentTitle('Event Gateway Protocol');
+  const heading = useRef<HTMLHeadingElement>(null);
+  const article = useRef<HTMLElement>(null);
+  useDocsFocus(heading, 'event_gateway_protocol', article);
   return (
-    <div className="gateway-docs">
+    <div className="gateway-docs" data-print-document>
       <div className="gateway-docs__header">
         <PageHeader
           breadcrumb={[
@@ -231,6 +233,7 @@ export function EventGatewayDocs({
             { label: 'Event Gateway Protocol' },
           ]}
           title="Event Gateway Protocol"
+          headingRef={heading}
           description={
             <>
               <p>
@@ -265,7 +268,7 @@ export function EventGatewayDocs({
             </div>
           ))}
         </nav>
-        <article>
+        <article ref={article}>
           {DOCUMENT_CONTENTS.map((document) => (
             <DocumentSection key={document.id} document={document} />
           ))}

@@ -15,6 +15,9 @@ pub(super) fn guidance(class: &str) -> &'static str {
             "Check the skills in the Agent Profile, publish a corrected revision, and create a replacement.",
         "terminal_validation" | "workspace_runtime_rejected" | "agent_runtime_rejected" | "agent_runtime_unsupported" =>
             "Check the selected profile and its commands before creating a replacement. Contact the deployment operator if the problem persists.",
+        layer2_core::sandbox::Workspace::REMOVAL_SANDBOX_PAUSED_CLASS => {
+            layer2_core::sandbox::Workspace::PAUSED_REMOVAL_RECOVERY
+        }
         "retryable_transient" | "workspace_dependency_unavailable" | "agent_runtime_unavailable"
         | "agent_store_unavailable" | "agent_skill_source_unavailable" =>
             "Check again later. Contact the deployment operator if the dependency remains unavailable.",
@@ -59,6 +62,10 @@ mod tests {
         assert!(capacity.contains("Waiting or restarting does not free"));
         assert!(capacity.contains("Keep its history"));
         assert!(capacity.contains("explicitly create a replacement"));
+        assert_eq!(
+            guidance(layer2_core::sandbox::Workspace::REMOVAL_SANDBOX_PAUSED_CLASS),
+            layer2_core::sandbox::Workspace::PAUSED_REMOVAL_RECOVERY
+        );
         assert!(!guidance("private upstream error").contains("private upstream error"));
     }
 }

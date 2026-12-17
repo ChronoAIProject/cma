@@ -15,6 +15,7 @@ pub(super) struct RepositoryRefusal {
     pub code: &'static str,
     pub sibling: bool,
     pub before_marker: bool,
+    pub delay_initial_renewal: bool,
 }
 
 #[tokio::test]
@@ -46,6 +47,7 @@ async fn repository_task_public_source_failure_preserves_identity_without_dispat
                 code: failure,
                 sibling: false,
                 before_marker: false,
+                delay_initial_renewal: false,
             }),
             false,
         )
@@ -62,6 +64,7 @@ async fn repository_task_public_failure_preserves_a_sandbox_with_another_workspa
             code: "repository_archive_unavailable",
             sibling: true,
             before_marker: false,
+            delay_initial_renewal: false,
         }),
         false,
     )
@@ -85,8 +88,9 @@ pub(super) async fn retain_another_workspace(
     sibling.name = "retained-workspace".into();
     sibling.path = "/home/cma/retained-workspace".into();
     sibling.revision = 1;
-    sibling.work =
-        layer2_core::sandbox::WorkspaceWorkState::new(WorkspaceWorkStep::None, now.clone());
+    sibling.work.ready_at = now.clone();
+    sibling.work.attempts = 0;
+    sibling.work.lease = None;
     sibling.status = WorkspaceStatus::Ready;
     sibling.ready_at = Some(now);
     sibling.resolved_commit = Some("b".repeat(40));
@@ -123,12 +127,14 @@ pub(super) async fn assert_other_workspace_preserved(
 pub(super) struct RepositoryConnection {
     state: Mutex<ServiceRequirementState>,
     observed: Mutex<Vec<ServiceRequirementState>>,
+    discover_missing: bool,
 }
 impl RepositoryConnection {
-    pub(super) fn new() -> Arc<Self> {
+    pub(super) fn new(discover_missing: bool) -> Arc<Self> {
         Arc::new(Self {
             state: Mutex::new(ServiceRequirementState::Missing),
             observed: Mutex::new(Vec::new()),
+            discover_missing,
         })
     }
     pub(super) fn prerequisite(self: &Arc<Self>) -> Arc<dyn SandboxCredentialPrerequisite> {
@@ -152,9 +158,13 @@ impl RepositoryConnection {
             ServiceRequirementState::Unknown,
         ] {
             *self.state.lock().unwrap() = state;
-            let (_, replay) = create(service, input, "default-environment-task").await;
-            assert_eq!(replay["id"], receipt["id"]);
-            tokio::time::timeout(Duration::from_secs(15), async {
+            // Recovery must publish the initial missing state via background discovery.
+            if state != ServiceRequirementState::Missing || !self.discover_missing {
+                let (_, replay) = create(service, input, "default-environment-task").await;
+                assert_eq!(replay["id"], receipt["id"]);
+            }
+            let mut last_operation = Value::Null;
+            let waited = tokio::time::timeout(Duration::from_secs(120), async {
                 loop {
                     let operation: Value = serde_json::from_str(
                         &cross_interface_tests::read(service, operation_path).await,
@@ -163,16 +173,22 @@ impl RepositoryConnection {
                     if operation["status"] == "waiting_for_connection"
                         && self.observed.lock().unwrap().contains(&state)
                     {
+                        assert_eq!(operation["id"], receipt["id"]);
                         assert!(operation["agent_id"].is_null());
                         assert_eq!(operation["connection"]["services"], json!(["api-github"]));
                         break;
                     }
                     assert_ne!(operation["status"], "failed", "{operation}");
+                    last_operation = operation;
                     tokio::time::sleep(Duration::from_millis(20)).await;
                 }
             })
-            .await
-            .unwrap();
+            .await;
+            assert!(
+                waited.is_ok(),
+                "connection state {state:?} was not published: {last_operation}; observed {:?}",
+                self.observed.lock().unwrap()
+            );
             let sandboxes = harness
                 .store
                 .list_sandboxes(&SubjectId::new("owner"), &PageRequest::default())

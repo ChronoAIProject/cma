@@ -2,9 +2,56 @@
 use super::*;
 use domain::{
     capacity_prefix,
-    checkpoint::{read, replay, replay_at_anchor, write, write_from_row, Authority},
+    checkpoint::{replay, replay_at_anchor, write, write_from_row, Authority},
 };
-use layer2_core::sandbox::{store::AgentMessageCheckpoint, AgentUpdateOutcome};
+use layer2_core::sandbox::{store::AgentMessageCheckpoint, AgentStatus, AgentUpdateOutcome};
+
+pub(in crate::store) async fn apply_turn_policy(
+    store: &MongoSandboxStore,
+    proof: &layer2_core::sandbox::turn_timeout::TurnTimeoutSettlement,
+    scope: &mut TransactionScope<'_>,
+) -> Result<layer2_core::sandbox::agent_io::AdmittedAgentCommand, ApplyError> {
+    let conflict = || ApplyError::Domain(SandboxStoreError::Conflict);
+    let snapshot = proof.snapshot();
+    let lane = scope
+        .find_one(
+            &store.agent_command_orders,
+            doc! {"_id":snapshot.agent.id.as_str()},
+        )
+        .await
+        .map_err(ApplyError::Driver)?
+        .ok_or_else(conflict)?;
+    let mut lane =
+        crate::store::agent_commands::lane_records::read(&lane, snapshot.agent.id.as_str())
+            .map_err(|_| conflict())?;
+    let settled = proof.settle_command(&mut lane).map_err(|_| conflict())?;
+    let (_, publication) = Box::pin(apply(
+        store,
+        (&snapshot.agent, None),
+        snapshot.checkpoint.as_ref(),
+        proof.checkpoint(),
+        Some(proof.mutation()),
+        &Authority::TurnPolicy,
+        scope,
+    ))
+    .await?;
+    if publication.is_none() {
+        return Err(conflict());
+    }
+    crate::store::agent_commands::worker_apply::write(
+        store,
+        &settled,
+        proof.command().revision,
+        &lane,
+        scope.session(),
+    )
+    .await
+    .map_err(|error| match error {
+        crate::store::agent_commands::ApplyError::Driver(error) => ApplyError::Driver(error),
+        _ => conflict(),
+    })?;
+    Ok(settled)
+}
 
 pub(in crate::store) async fn apply_stale_turn(
     store: &MongoSandboxStore,
@@ -48,13 +95,21 @@ pub(in crate::store) async fn apply(
         Authority::Capacity(proof) => Some(proof.as_ref()),
         _ => None,
     };
-    let row = scope
-        .find_one(&store.agents, doc! { "_id": current.id.as_str() })
-        .await
-        .map_err(ApplyError::Driver)?
-        .ok_or(ApplyError::Domain(SandboxStoreError::NotFound))?;
-    let actual_agent = read_agent(&row).map_err(ApplyError::Domain)?;
-    let actual = read(&row).map_err(ApplyError::Domain)?;
+    let reanchor = mutation.is_none()
+        && previous
+            .and_then(|value| value.reanchored(current))
+            .as_ref()
+            == Some(next);
+    let replay_authority =
+        (matches!(authority, Authority::Live) || capacity.is_some()).then(|| {
+            domain::publication::ReplayAuthority {
+                expected: mutation.map_or(current, |mutation| &mutation.agent),
+                capacity: capacity.is_some(),
+                repair_anchor: reanchor,
+            }
+        });
+    let (mut row, actual_agent, actual) =
+        super::read_and_fence_checkpoint(store, &current.id, replay_authority, next, scope).await?;
     if let Some(guard) = guard {
         if actual_agent != *current {
             return Err(ApplyError::Domain(SandboxStoreError::Conflict));
@@ -66,21 +121,18 @@ pub(in crate::store) async fn apply(
             scope.session(),
         ))
         .await?;
-    } else if actual.as_ref().is_some_and(|checkpoint| {
-        Some(checkpoint.runtime_generation) > current.conversation.runtime_generation
-    }) {
+    } else if actual_agent.status == AgentStatus::Restarting
+        || actual.as_ref().is_some_and(|checkpoint| {
+            Some(checkpoint.runtime_generation) > current.conversation.runtime_generation
+        })
+    {
         return Err(ApplyError::Domain(SandboxStoreError::Conflict));
     }
     let project = |agent: &Agent| match guard {
         Some(guard) => guard.project(agent).map_err(ApplyError::Domain),
         None => Ok(agent.clone()),
     };
-    if mutation.is_none()
-        && previous
-            .and_then(|value| value.reanchored(current))
-            .as_ref()
-            == Some(next)
-    {
+    if reanchor {
         if let Some(outcome) =
             replay_at_anchor(actual.as_ref(), next, true).map_err(ApplyError::Domain)?
         {
@@ -125,10 +177,11 @@ pub(in crate::store) async fn apply(
                 .map_err(ApplyError::Domain)?;
         }
         let receipt = Box::pin(super::apply(
-            if matches!(authority, Authority::StaleTurn) {
-                PublicationSource::StaleTurn
-            } else {
-                PublicationSource::Checkpoint
+            match authority {
+                Authority::Live => PublicationSource::Live(&mut row),
+                Authority::StaleTurn => PublicationSource::StaleTurn,
+                Authority::TurnPolicy => PublicationSource::TurnPolicy,
+                _ => PublicationSource::Checkpoint,
             },
             store,
             mutation,
@@ -141,6 +194,36 @@ pub(in crate::store) async fn apply(
         if receipt.logs != next.outcome.appended {
             return Err(ApplyError::Domain(SandboxStoreError::Conflict));
         }
+        if matches!(authority, Authority::Live | Authority::StaleTurn) && next.outcome.turn_closed {
+            use crate::store::agent_commands::{self, targeted_control};
+            Box::pin(async {
+                targeted_control::settle_published_interrupt(
+                    store,
+                    current,
+                    &receipt,
+                    scope.session(),
+                )
+                .await?;
+                if let Some(turn) = next.outcome.completed_turn(current) {
+                    agent_commands::reconcile::settle_published_response(
+                        store,
+                        current,
+                        turn,
+                        &receipt,
+                        scope.session(),
+                    )
+                    .await?;
+                }
+                Ok(())
+            })
+            .await
+            .map_err(|error| match error {
+                agent_commands::ApplyError::Driver(error) => ApplyError::Driver(error),
+                agent_commands::ApplyError::Domain(error) => {
+                    ApplyError::Domain(agent_commands::binding::domain_error(error))
+                }
+            })?;
+        }
         publication = Some(receipt);
         &mutation.agent
     } else {
@@ -152,14 +235,12 @@ pub(in crate::store) async fn apply(
         }
         current
     };
-    if matches!(authority, Authority::StaleTurn) {
-        // Both writers set the exact checkpoint in the publication CAS.
-    } else if mutation.is_some() {
-        // Publication can adopt or advance the log envelope. Its original row
-        // cannot certify the new format/head; retain the post-publication read.
-        write(store, updated, Some(next), scope.session()).await?;
-    } else {
+    if mutation.is_none() {
         write_from_row(store, updated, &row, Some(next), scope.session()).await?;
+    } else if matches!(authority, Authority::Reopen(_) | Authority::Capacity(_)) {
+        // These writers require the post-publication envelope. Other writers
+        // install the exact checkpoint when they advance the Agent.
+        write(store, updated, Some(next), scope.session()).await?;
     }
     if let Some(proof) = capacity {
         // Replace the active checkpoint with the compact receipt before adding

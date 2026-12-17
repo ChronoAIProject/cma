@@ -20,19 +20,15 @@ async fn group_setup(
 ) {
     let (mut sender, mut channel, mut event, _, server) = media_setup(vec![]).await;
     let graph = Graph::new(replies);
-    sender.relay = sender
-        .relay
-        .with_native_whatsapp_groups(true)
-        .with_native_whatsapp_templates(true)
-        .with_whatsapp(
-            whatsapp::Client::production()
-                .unwrap()
-                .with_transport(graph.clone()),
-            Arc::new(whatsapp::receipts::Store::new(
-                server.records.clone(),
-                sender.keys.clone(),
-            )),
-        );
+    sender.relay = sender.relay.with_whatsapp(
+        whatsapp::Client::production()
+            .unwrap()
+            .with_transport(graph.clone()),
+        Arc::new(whatsapp::receipts::Store::new(
+            server.records.clone(),
+            sender.keys.clone(),
+        )),
+    );
     Arc::make_mut(&mut channel).definition.sources = vec![group::source_group()];
     event.reply = ReplyAddress::WhatsappGroup(group::reply());
     (sender, channel, event, graph, server)
@@ -94,13 +90,11 @@ async fn native_whatsapp_group_text_media_and_templates_preserve_exact_destinati
     }
 }
 #[tokio::test]
-async fn native_whatsapp_group_effects_refuse_disabled_revoked_and_unsupported_paths_before_graph()
-{
-    for defect in 0..7 {
-        let (mut sender, mut channel, event, graph, _server) = group_setup(vec![]).await;
+async fn native_whatsapp_group_effects_refuse_revoked_and_unsupported_paths_before_graph() {
+    for defect in 1..6 {
+        let (sender, mut channel, event, graph, _server) = group_setup(vec![]).await;
         let mut message = message("Hello".into());
         match defect {
-            0 => sender.relay = sender.relay.with_native_whatsapp_groups(false),
             1 => Arc::make_mut(&mut channel).definition.sources = vec![whatsapp::tests::source()],
             2 => Arc::make_mut(&mut channel).definition.secrets.whatsapp = None,
             3 => {
@@ -113,10 +107,6 @@ async fn native_whatsapp_group_effects_refuse_disabled_revoked_and_unsupported_p
                     json!({"text":"Choose","blocks":[{"type":"buttons","id":"choose","options":[{"id":"one","label":"One"}]}]}),
                 )
                 .unwrap()
-            }
-            6 => {
-                sender.relay = sender.relay.with_native_whatsapp_templates(false);
-                message = group::template();
             }
             _ => unreachable!(),
         }

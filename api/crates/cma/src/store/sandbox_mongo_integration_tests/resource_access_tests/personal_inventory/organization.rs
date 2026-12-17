@@ -7,10 +7,10 @@ use std::time::Instant;
 mod fences;
 
 const PATH: &str = "/api/v1/agents?organization=owner&limit=200";
-async fn owned(rows: usize, distinct: bool) -> fixture::Fixture {
+pub(super) async fn owned(rows: usize, distinct: bool) -> fixture::Fixture {
     owned_with_command_observer(rows, distinct, true).await
 }
-async fn owned_with_command_observer(
+pub(super) async fn owned_with_command_observer(
     rows: usize,
     distinct: bool,
     observe_commands: bool,
@@ -47,7 +47,7 @@ async fn owned_with_command_observer(
         .unwrap();
     f
 }
-fn app(f: &fixture::Fixture, batched: bool) -> axum::Router {
+pub(super) fn app(f: &fixture::Fixture, batched: bool) -> axum::Router {
     let store = if batched { &f.store } else { &f.legacy };
     f.app_with_authority(store.clone(), store.clone(), false, f.identity.auth(false))
 }
@@ -123,8 +123,8 @@ async fn organization_public_pages_preserve_redaction_cursors_and_complete_comma
             assert!(stats.commands.contains_key("auth_subjects/find"));
             if limit == 200 {
                 assert!(
-                    stats.commands.keys().any(|key| key.ends_with("/getMore")),
-                    "count discovery getMore: {stats:?}"
+                    !stats.commands.keys().any(|key| key.ends_with("/getMore")),
+                    "small discovery rows fit in a single batch: {stats:?}"
                 );
             }
             let next = format!("{path}&cursor={}", new.1["next"].as_str().unwrap());
@@ -146,70 +146,29 @@ async fn organization_public_pages_preserve_redaction_cursors_and_complete_comma
 #[ignore = "requires disposable MongoDB replica set and optimized quiet-host build"]
 async fn organization_one_hundred_concurrent_public_readers_meet_budgets() {
     let mut percentiles = Vec::new();
-    for distinct in [false, true] {
-        // Match production observation: count actual server commands without
-        // adding eager full-reply BSON decoding to every measured request.
-        let f = owned_with_command_observer(201, distinct, false).await;
-        for reader in 2..101 {
-            f.identity.add_reader(reader).await;
-        }
-        let app = app(&f, true);
-        let expected = request(&app, PATH).await;
-        assert_eq!(expected.0, StatusCode::OK, "{expected:?}");
-        assert_eq!(expected.1["items"].as_array().unwrap().len(), 200);
-        for reader in 1..101 {
-            assert_eq!(
-                public::request_cookie(&app, PATH, &identity::cookie(reader)).await,
-                expected
-            );
-        }
-        profile::server(&f, true).await;
-        f.meter.take();
-        let barrier = Arc::new(tokio::sync::Barrier::new(101));
-        let mut readers = tokio::task::JoinSet::new();
-        for reader in 1..101 {
-            let (app, barrier, expected) = (app.clone(), barrier.clone(), expected.clone());
-            readers.spawn(async move {
-                barrier.wait().await;
-                let start = Instant::now();
-                assert_eq!(
-                    public::request_cookie(&app, PATH, &identity::cookie(reader)).await,
-                    expected
-                );
-                start.elapsed().as_micros()
-            });
-        }
-        barrier.wait().await;
-        let mut times = Vec::new();
-        while let Some(result) = readers.join_next().await {
-            times.push(result.unwrap());
-        }
-        times.sort_unstable();
-        let mut stats = f.meter.take();
-        profile::server(&f, false).await;
-        let server = profile::server_report(&f).await;
-        stats.commands = server.commands;
-        stats.failed = server.failed;
-        println!("ORGANIZATION_CONCURRENT readers=100 limit=200 distinct={distinct} p95_us={} p99_us={} commands={} map={:?}", times[94], times[98], stats.count(), stats.commands);
-        assert!(stats.count() <= 2000, "{stats:?}");
-        assert_eq!(stats.count(), stats.checkouts);
-        assert_eq!(stats.failed, 0);
-        assert_eq!(stats.commands.get("agents/aggregate"), Some(&200));
+    for (distinct, observed, sample) in concurrency::paired_waves(organization_readers).await {
+        let commands = &observed.stats;
+        let timed = &sample.stats;
+        let (p95, p99) = (sample.times[94], sample.times[98]);
+        println!("ORGANIZATION_CONCURRENT readers=100 limit=200 distinct={distinct} p95_us={p95} p99_us={p99} commands={} map={:?}", commands.count(), commands.commands);
+        observed.assert_complete();
+        sample.assert_complete();
         assert_eq!(
-            stats.commands,
+            commands.commands,
             std::collections::BTreeMap::from([
                 ("activity/insert".into(), 100),
                 ("agents/aggregate".into(), 200),
-                ("auth_browser_logins/find".into(), 200),
-                ("auth_subjects/find".into(), 200),
+                ("auth_browser_logins/find".into(), 100),
+                ("auth_subjects/find".into(), 100),
+                ("auth_browser_logins/aggregate".into(), 100),
                 ("request_rate_limits/findAndModify".into(), 100),
                 ("resource_policies/aggregate".into(), 100),
-                ("resource_policies/getMore".into(), 100),
                 ("resource_shares/aggregate".into(), 200),
             ])
         );
-        percentiles.push((distinct, times[94], times[98]));
-        f.close().await;
+        assert_eq!(timed.checkouts, commands.count());
+        assert_eq!(commands.count(), commands.checkouts);
+        percentiles.push((distinct, p95, p99));
     }
     assert!(
         percentiles.iter().all(|(_, p95, _)| *p95 < 1_000_000),
@@ -219,4 +178,89 @@ async fn organization_one_hundred_concurrent_public_readers_meet_budgets() {
         percentiles.iter().all(|(_, _, p99)| *p99 < 2_000_000),
         "p99 target: {percentiles:?}"
     );
+}
+
+struct Wave {
+    stats: meter::Stats,
+    counts: Arc<concurrency::Readers>,
+    times: Vec<u128>,
+}
+
+impl Wave {
+    fn assert_complete(&self) {
+        self.counts.assert_complete(&self.times);
+        let stats = &self.stats;
+        assert!(stats.checkouts <= 2000, "{stats:?}");
+        assert_eq!(stats.checkout_failed, 0);
+        assert_eq!(stats.failed, 0);
+    }
+}
+
+async fn organization_readers(distinct: bool, observe: bool) -> Wave {
+    use tracing::instrument::WithSubscriber;
+    let deadlines = profile::dispatch(None);
+    let f = owned_with_command_observer(201, distinct, observe).await;
+    for reader in 2..101 {
+        f.identity.add_reader(reader).await;
+    }
+    let app = app(&f, true);
+    let expected = request(&app, PATH).await;
+    assert_eq!(expected.0, StatusCode::OK, "{expected:?}");
+    assert_eq!(expected.1["items"].as_array().unwrap().len(), 200);
+    for reader in 1..101 {
+        assert_eq!(
+            public::request_cookie(&app, PATH, &identity::cookie(reader)).await,
+            expected
+        );
+    }
+    f.meter.take();
+    let (app, counts) = concurrency::Readers::observe(app);
+    let barrier = Arc::new(tokio::sync::Barrier::new(101));
+    let mut readers = tokio::task::JoinSet::new();
+    let mut profiles = Vec::new();
+    for reader in 1..101 {
+        let (app, barrier, expected) = (app.clone(), barrier.clone(), expected.clone());
+        let counts = counts.clone();
+        // Sample only the observed wave. Keep the timed wave free of phase tracing.
+        let dispatch = if observe && reader % 20 == 1 {
+            let phases = profile::Profile::default();
+            let dispatch = phases.dispatch();
+            profiles.push(phases);
+            dispatch
+        } else {
+            deadlines.clone()
+        };
+        readers.spawn(async move {
+            barrier.wait().await;
+            let start = Instant::now();
+            let result = public::request_cookie(&app, PATH, &identity::cookie(reader))
+                .with_subscriber(dispatch)
+                .await;
+            counts.check_page(&result, &expected, start.elapsed().as_micros());
+            start.elapsed().as_micros()
+        });
+    }
+    barrier.wait().await;
+    let mut times = Vec::new();
+    while let Some(result) = readers.join_next().await {
+        times.push(result.unwrap());
+    }
+    times.sort_unstable();
+    let stats = f.meter.take();
+    f.close().await;
+    println!("ORGANIZATION_WAVE distinct={distinct} observe={observe} stats={stats:?}");
+    if observe {
+        profile::report(
+            &profiles
+                .iter()
+                .map(profile::Profile::take)
+                .collect::<Vec<_>>(),
+        );
+    }
+    counts.report(&times);
+    Wave {
+        stats,
+        counts,
+        times,
+    }
 }

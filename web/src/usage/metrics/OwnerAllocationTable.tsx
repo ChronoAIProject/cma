@@ -44,7 +44,11 @@ export function OwnerAllocationTable({
                 <TableCell align="end">{displayQuantity(row.allocated_hours)}</TableCell>
                 <TableCell align="end">{displayQuantity(row.sandbox_count)}</TableCell>
                 <TableCell>
-                  <AllocationCoverageStatus value={row} />
+                  <AllocationCoverageStatus
+                    value={row}
+                    scope="sandboxes"
+                    context={ownerAllocationText(row)}
+                  />
                 </TableCell>
               </tr>
             ))}

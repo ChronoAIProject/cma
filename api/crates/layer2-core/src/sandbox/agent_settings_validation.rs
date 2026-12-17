@@ -26,7 +26,7 @@ pub(super) fn validate_settings_mutation(
             && mutation.admission_guard.is_some()
             && current.status == AgentStatus::Ready
             && next.status == AgentStatus::Ready
-            && current.work.step == super::AgentWorkStep::None
+            && current.work.is_settled()
             && current.conversation.active_turn.is_none()
             && current
                 .conversation
@@ -63,8 +63,16 @@ pub(super) fn validate_settings_mutation(
     }
 }
 
+pub(super) enum SettingsWrite {
+    Request(Option<super::AgentSettingsAuthorization>),
+    Restore {
+        owner: std::sync::Arc<crate::agent_ownership::Authority>,
+        settings: super::AgentSettings,
+    },
+}
+
 pub(super) struct SettingsInputGuard {
-    pub authority: Option<super::AgentSettingsAuthorization>,
+    pub write: SettingsWrite,
     pub store: std::sync::Arc<dyn super::AgentOperationStore>,
     pub target: super::AgentRuntimeTarget,
     pub sequence: u64,
@@ -78,7 +86,7 @@ impl layer3_adapter::ConversationInputGuard for SettingsInputGuard {
                 "agent settings authority changed before dispatch".into(),
             )
         };
-        if let Some(authority) = &self.authority {
+        if let SettingsWrite::Request(Some(authority)) = &self.write {
             authority.current_snapshot().await.map_err(|_| refused())?;
         }
         let agent = self
@@ -95,7 +103,7 @@ impl layer3_adapter::ConversationInputGuard for SettingsInputGuard {
             .ok_or_else(refused)?;
         let valid = agent.status == AgentStatus::Ready
             && agent.requested_stop_reason.is_none()
-            && agent.work.step == super::AgentWorkStep::None
+            && agent.work.is_settled()
             && agent.conversation.conversation_id.as_ref() == Some(&self.target.conversation_id)
             && agent.conversation.runtime_generation == Some(self.target.runtime_generation)
             && agent
@@ -104,25 +112,37 @@ impl layer3_adapter::ConversationInputGuard for SettingsInputGuard {
                 .as_ref()
                 .is_some_and(|operation| {
                     operation.sequence == self.sequence
-                        && operation.state == AgentOperationDelivery::DispatchFenced
-                        && matches!(
-                            operation.intent,
-                            AgentOperationIntent::UpdateSettings { .. }
-                        )
+                        && match &self.write {
+                            SettingsWrite::Request(_) => {
+                                operation.state == AgentOperationDelivery::DispatchFenced
+                                    && matches!(operation.intent, AgentOperationIntent::UpdateSettings { .. })
+                            }
+                            SettingsWrite::Restore { owner, settings } => {
+                                owner.token.agent_id == agent.id
+                                    && agent.conversation.active_turn.is_none()
+                                    && agent.conversation.settings.as_ref() == Some(settings)
+                                    && operation.runtime_generation == self.target.runtime_generation
+                                    && operation.blocks_dispatch()
+                                    && matches!(&operation.intent, AgentOperationIntent::UpdateSettings { settings: desired, .. } if desired == settings)
+                            }
+                        }
                 })
             && parent.owner == agent.owner
-            && matches!(
-                parent.status,
-                super::SandboxStatus::Active | super::SandboxStatus::CredentialRotating
-            )
+            && parent.status == super::SandboxStatus::Active
             && parent.lifecycle.checkpoint_capture.is_none();
-        if valid {
-            if let Some(authority) = &self.authority {
+        if !valid {
+            return Err(refused());
+        }
+        match &self.write {
+            SettingsWrite::Request(Some(authority)) => {
                 authority.current_snapshot().await.map_err(|_| refused())?;
             }
-            Ok(())
-        } else {
-            Err(refused())
+            SettingsWrite::Restore { owner, .. } => {
+                use layer3_adapter::owner_protocol::TransportAuthority;
+                owner.check().await?;
+            }
+            SettingsWrite::Request(None) => {}
         }
+        Ok(())
     }
 }

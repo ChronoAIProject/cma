@@ -132,16 +132,24 @@ for (const touch of [true, false]) {
       await expect(menu.getByRole('menuitem', { name: 'Stop', exact: true })).toBeFocused();
       await expect(menu.getByRole('menuitem', { name: /^Delete/ })).toHaveAttribute(
         'aria-disabled',
-        'true',
+        'false',
       );
+      await page.keyboard.press('Escape');
+      await expect(menu).toHaveCount(0);
+      await expect(button).toBeFocused();
+      await button.press('Space');
+      await expect(menu).toBeVisible();
+      await expect(button).toHaveAttribute('aria-expanded', 'true');
       await page.keyboard.press('Escape');
       await expect(menu).toHaveCount(0);
       await expect(button).toBeFocused();
       await row.focus();
       await page.keyboard.press('Tab');
-      await expect(button).toBeFocused();
+      await expect(row.locator(':focus')).toHaveCount(0);
+      await page.keyboard.press('Shift+Tab');
+      await expect(row).toBeFocused();
+      await page.keyboard.press('Shift+F10');
       await visibleButton(button);
-      await page.keyboard.press('Enter');
       await expect(menu.getByRole('menuitem', { name: 'Stop', exact: true })).toBeFocused();
       await page.keyboard.press('Enter');
       const confirmation = page.getByRole('dialog', { name: 'Stop Agent', exact: true });
@@ -149,6 +157,18 @@ for (const touch of [true, false]) {
       noEffects(boundary);
       await confirmation.getByRole('button', { name: 'Cancel', exact: true }).click();
       await expect(confirmation).toHaveCount(0);
+      if (touch) await button.tap();
+      else await button.click();
+      await menu.getByRole('menuitem', { name: /^Delete/ }).click();
+      const deletion = page.getByRole('dialog', { name: 'Delete Agent', exact: true });
+      await expect(deletion).toBeVisible();
+      await expect(deletion.getByRole('checkbox')).not.toBeChecked();
+      await expect(
+        deletion.getByRole('button', { name: 'Stop and delete', exact: true }),
+      ).toBeDisabled();
+      noEffects(boundary);
+      await deletion.getByRole('button', { name: 'Cancel', exact: true }).click();
+      await expect(deletion).toHaveCount(0);
       await pointerMode(page, touch);
       noEffects(boundary);
     });
@@ -170,3 +190,55 @@ for (const touch of [true, false]) {
     });
   });
 }
+
+test('LOCAL paused task Options gives the keyboard to the menu', async ({
+  page,
+  baseURL,
+  browserName,
+}) => {
+  if (browserName === 'chromium') {
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+  }
+  const boundary = new LocalStartup();
+  boundary.sandbox = { ...boundary.sandbox, status: 'paused' };
+  boundary.agent = {
+    ...boundary.agent,
+    status: 'paused',
+    sandbox: { ...boundary.agent.sandbox, status: 'paused' },
+  };
+  boundary.workspace = {
+    ...boundary.workspace,
+    agents: boundary.workspace.agents.map((agent) => ({ ...agent, status: 'paused' })),
+  };
+  await boundary.route(page, baseURL!);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/agent-manager');
+  const row = page.locator(`[data-node-id="agent:${boundary.agent.id}"]`);
+  const options = row.getByRole('button', { name: /^Options for/ });
+  const menu = page.getByRole('menu');
+  const stop = menu.getByRole('menuitem', { name: /^Stop\b/ });
+  const resume = menu.getByRole('menuitem', { name: /^Open Sandbox to resume/ });
+  await options.click();
+  await expect(stop).toHaveAttribute('aria-disabled', 'true');
+  await page.keyboard.press('Escape');
+  await expect(options).toBeFocused();
+  for (const [opener, key] of [
+    [options, 'Enter'],
+    [row, 'Shift+F10'],
+  ] as const) {
+    await opener.press(key);
+    await expect(stop).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await expect(resume).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(menu).toHaveCount(0);
+    await expect(opener).toBeFocused();
+  }
+  await options.press('Enter');
+  await expect(stop).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(menu).toHaveCount(0);
+  await expect(options).not.toBeFocused();
+  noEffects(boundary);
+});

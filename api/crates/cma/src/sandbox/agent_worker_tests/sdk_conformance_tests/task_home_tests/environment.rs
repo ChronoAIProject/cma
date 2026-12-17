@@ -1,7 +1,6 @@
 use super::*;
-use crate::auth::{keys::KeyIssuer, persistence::SecretValue};
-use crate::sandbox::credential::{ManagedSandboxCredentials, OwnerTokenSource};
-use crate::sandbox::live_agent_stopper::DurableLiveAgentStopper;
+use crate::auth::keys::KeyIssuer;
+use crate::sandbox::credential::ManagedSandboxCredentials;
 use crate::sandbox::worker::{SandboxWorker, SandboxWorkerConfig, SandboxWorkerDependencies};
 use crate::sandbox::workspace_worker::{
     DurableProfileWorkspaceProvisioner, WorkspaceWorker, WorkspaceWorkerConfig,
@@ -15,16 +14,7 @@ use axum::{
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use ring::rand::{SecureRandom, SystemRandom};
 
-pub(super) struct LocalIdentity;
-
 use super::repository_connection_tests::{RepositoryConnection, RepositoryRefusal};
-
-#[async_trait::async_trait]
-impl OwnerTokenSource for LocalIdentity {
-    async fn token_for(&self, _: &SubjectId) -> Result<Option<SecretValue>, String> {
-        Ok(Some(SecretValue::new("local-task-owner".into())))
-    }
-}
 
 pub(super) async fn identity_provider() -> (String, tokio::task::JoinHandle<()>) {
     let routes = Router::new()
@@ -90,7 +80,7 @@ pub(super) async fn initial_task_environment(
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();
     let marker = source_failure
         .filter(|failure| failure.before_marker)
-        .map(|_| Arc::new(super::repository_marker::MarkerPause::default()));
+        .map(|failure| super::repository_marker::MarkerPause::new(failure.delay_initial_renewal));
     let database_client = match &marker {
         Some(marker) => marker.client(&uri).await,
         None => mongodb::Client::with_uri_str(&uri).await.unwrap(),
@@ -146,13 +136,15 @@ pub(super) async fn initial_task_environment(
         ]),
     )
     .await;
+    harness.backend.record_receiver_observations();
     let desktop_runtime = if desktop {
         Some(super::desktop::configure(&mut harness).await)
     } else {
         None
     };
-    let connection = RepositoryConnection::new();
-    let service = router_with_support(
+    let delay_initial_renewal = source_failure.is_some_and(|failure| failure.delay_initial_renewal);
+    let connection = RepositoryConnection::new(delay_initial_renewal);
+    let (service, lifecycle) = fixture_with_support(
         harness.store.clone(),
         harness.registry.clone(),
         &database,
@@ -166,8 +158,11 @@ pub(super) async fn initial_task_environment(
             machine_image: None,
         },
     )
-    .await
-    .0;
+    .await;
+    let lifecycle_drain = lifecycle.drain_handle();
+    if !delay_initial_renewal {
+        lifecycle.resume_pending();
+    }
     let (provider, provider_task) = identity_provider().await;
     let credentials = ManagedSandboxCredentials::new(
         Arc::new(KeyIssuer::new(
@@ -175,7 +170,7 @@ pub(super) async fn initial_task_environment(
             provider,
             DEPLOYMENT_ID,
         )),
-        Arc::new(LocalIdentity),
+        Arc::new(authority::LocalIdentity),
         stores.sandbox_credentials.clone(),
     );
     let profiles = Arc::new(
@@ -212,16 +207,7 @@ pub(super) async fn initial_task_environment(
                     WorkspaceService::new(harness.store.clone(), profiles.clone()),
                     workspace_worker.clone(),
                 )),
-                agents: Arc::new(DurableLiveAgentStopper::new(
-                    harness.store.clone(),
-                    harness.registry.clone(),
-                )),
                 registry: harness.registry.clone(),
-                updates: harness.updates.clone(),
-                operations: AgentOperationService::new(
-                    harness.store.clone(),
-                    harness.registry.clone(),
-                ),
             },
             config,
         )
@@ -252,17 +238,19 @@ pub(super) async fn initial_task_environment(
         assert_eq!(status, StatusCode::ACCEPTED, "{receipt}");
         (key.to_owned(), receipt)
     };
-    let operation_path = format!(
-        "/api/v1/agent-lifecycle/{}",
-        receipt["id"].as_str().unwrap()
-    );
+    let operation_id = receipt["id"].as_str().unwrap();
+    let operation_path = format!("/api/v1/agent-lifecycle/{operation_id}");
+    if let Some(marker) = marker.as_ref().filter(|_| delay_initial_renewal) {
+        marker
+            .expire_initial_claim(&database, &lifecycle, operation_id)
+            .await;
+    }
     if repository.is_some() {
         connection
             .allow_after_blocked_states(&service, &harness, &input, &receipt, &operation_path)
             .await;
     }
     if let Some(marker) = marker {
-        let operation_id = receipt["id"].as_str().unwrap();
         let refusal = source_failure.unwrap();
         let sandbox = marker
             .fail_before_marker(
@@ -285,6 +273,7 @@ pub(super) async fn initial_task_environment(
         )
         .await;
         provider_task.abort();
+        lifecycle_drain.drain(Duration::from_secs(5)).await.unwrap();
         database.drop().await.unwrap();
         return;
     }
@@ -358,12 +347,9 @@ pub(super) async fn initial_task_environment(
         assert!(first.write_confirmed_at.is_none() && first.execution_observed_at.is_none());
         assert!(!harness
             .backend
-            .requests()
-            .await
+            .open_agent_complete_observations()
             .iter()
-            .any(|(_, request)| matches!(request,
-            layer3_adapter::wire::RequestFrame::OpenAgent(frame)
-                if frame.request.agent_id.as_str() == agent_id.as_str())));
+            .any(|call| call.request.request.resources.agent_id.as_str() == agent_id.as_str()));
         let (status, replay) = create(&service, &input, "default-environment-task").await;
         assert_eq!(status, StatusCode::ACCEPTED, "{replay}");
         assert_eq!(replay["id"], receipt["id"]);
@@ -395,6 +381,7 @@ pub(super) async fn initial_task_environment(
             .await;
         }
         provider_task.abort();
+        lifecycle_drain.drain(Duration::from_secs(5)).await.unwrap();
         database.drop().await.unwrap();
         return;
     }
@@ -411,11 +398,14 @@ pub(super) async fn initial_task_environment(
         )
         .await;
         phase = String::from("waiting for the first task to be delivered");
+        let command =
+            first_task::BoundFirstTask::open(&harness, &agent_id, "task-environment").await;
         loop {
             if retry_unavailable.agent(&harness, &agent_id).await.is_none() {
                 tokio::time::sleep(Duration::from_millis(20)).await;
                 continue;
             }
+            command.run().await;
             let transcript: Value = serde_json::from_str(
                 &cross_interface_tests::read(&service, &transcript_path).await,
             )
@@ -492,5 +482,6 @@ pub(super) async fn initial_task_environment(
         server.abort();
     }
     provider_task.abort();
+    lifecycle_drain.drain(Duration::from_secs(5)).await.unwrap();
     database.drop().await.unwrap();
 }

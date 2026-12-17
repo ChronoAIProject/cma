@@ -9,6 +9,11 @@ use crate::{now_rfc3339, AgentId, Caller};
 pub trait AgentInstructionPolicy: Send + Sync {
     fn owner_prompt(&self, agent: &Agent) -> String;
     fn compose(&self, agent: &Agent, owner_prompt: &str) -> String;
+    /// Instructions already pinned for this Agent supersede the deployment's
+    /// default whenever maintenance refreshes its managed context.
+    fn pinned_managed_guidance(&self, _agent: &Agent) -> Option<&'static str> {
+        None
+    }
 }
 
 pub(super) struct UnmanagedInstructions;
@@ -162,7 +167,7 @@ impl AgentOperationService {
         self.require_owner_authority(caller)?;
         update.validate()?;
         for _ in 0..super::agent_operation_service::MAX_OPERATION_COMMIT_RETRIES {
-            let current = self.owned_agent(caller, id).await?;
+            let (current, parent_snapshot) = self.owned_agent(caller, id).await?;
             if current.conversation.preferences.revision != update.expected_revision() {
                 return Err(AgentOperationError::PreferencesRevisionMismatch);
             }
@@ -193,7 +198,7 @@ impl AgentOperationService {
                             status: current.status,
                         });
                     }
-                    let (parent, _) = self.parent_admission(&current).await?;
+                    let (parent, _) = self.parent_admission(&current, parent_snapshot).await?;
                     let mut next = current.clone();
                     next.conversation.preferences.title = Some(title.clone());
                     next.conversation.preferences.revision =

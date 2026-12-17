@@ -33,7 +33,7 @@ impl AgentReadService {
         id: &AgentId,
     ) -> Result<AgentTranscript, AgentReadError> {
         let (lineage, held) = self
-            .owner_projection_authority(caller, id, crate::RuntimeCapability::Conversation)
+            .owner_detail_projection_authority(caller, id, crate::RuntimeCapability::Conversation)
             .await?;
         let mut result = self.read_transcript(&lineage.agent).await?;
         crate::sandbox::sanitize_agent_transcript(&mut result);
@@ -55,7 +55,7 @@ impl AgentReadService {
         id: &AgentId,
     ) -> Result<AgentUsageReading, AgentReadError> {
         let (lineage, held) = self
-            .owner_projection_authority(caller, id, crate::RuntimeCapability::Usage)
+            .owner_detail_projection_authority(caller, id, crate::RuntimeCapability::Usage)
             .await?;
         let result = self.read_usage(&lineage.agent).await?;
         self.finish_owner_projection(caller, id, &lineage, held, crate::RuntimeCapability::Usage)
@@ -106,8 +106,26 @@ impl AgentReadService {
         credential: Option<&str>,
         id: &AgentId,
     ) -> Result<AgentTranscript, AgentReadError> {
+        self.transcript_authorized_with_opening(context, credential, id, None)
+            .await
+    }
+
+    pub async fn transcript_authorized_with_opening(
+        &self,
+        context: &CallerContext,
+        credential: Option<&str>,
+        id: &AgentId,
+        opening: Option<&crate::account_deletion::OpeningAccountStanding>,
+    ) -> Result<AgentTranscript, AgentReadError> {
         let authorized = self
-            .authorized(context, credential, id, ResourceCapability::ViewHistory)
+            .authorized_detail_projection(
+                context,
+                credential,
+                id,
+                ResourceCapability::ViewHistory,
+                crate::RuntimeCapability::Conversation,
+                opening,
+            )
             .await?;
         let agent = authorized
             .snapshot
@@ -147,18 +165,37 @@ impl AgentReadService {
         {
             return Ok(transcript);
         }
+        self.read_legacy_transcript(agent, agent.conversation.last_seq)
+            .await
+    }
+
+    pub(super) async fn read_legacy_transcript(
+        &self,
+        agent: &Agent,
+        through: u64,
+    ) -> Result<AgentTranscript, AgentReadError> {
         let (entries, bounded) = match self.store.agent_log_transcript(agent).await {
             Ok(Some(entries)) => (entries, true),
             Ok(None) => (self.complete_log(agent).await?, false),
             Err(error) => return Err(super::store_error(error)),
         };
-        match fold_agent_log(agent, &entries) {
-            Ok(projection) => Ok(projection.transcript),
-            Err(_error) if bounded => {
-                let complete = self.complete_log(agent).await?;
-                fold_agent_log(agent, &complete)
-                    .map(|projection| projection.transcript)
-                    .map_err(AgentReadError::Corrupt)
+        let project = |entries: &[AgentLogEntry]| -> Result<AgentTranscript, String> {
+            let verified = fold_agent_log(agent, entries)?;
+            if through == agent.conversation.last_seq {
+                return Ok(verified.transcript);
+            }
+            // The aggregate describes the current head. Validate it above before
+            // materializing the immutable prefix named by the earlier page.
+            let mut fold = crate::sandbox::AgentTranscriptFold::default();
+            for entry in entries.iter().take_while(|row| row.seq <= through) {
+                fold.push(agent, entry.clone())?;
+            }
+            fold.finish_prefix(agent, through)
+        };
+        match project(&entries) {
+            Ok(transcript) => Ok(transcript),
+            Err(_) if bounded => {
+                project(&self.complete_log(agent).await?).map_err(AgentReadError::Corrupt)
             }
             Err(error) => Err(AgentReadError::Corrupt(error)),
         }
@@ -301,7 +338,14 @@ impl AgentReadService {
         id: &AgentId,
     ) -> Result<AgentUsageReading, AgentReadError> {
         let authorized = self
-            .authorized(context, credential, id, ResourceCapability::ViewDetails)
+            .authorized_detail_projection(
+                context,
+                credential,
+                id,
+                ResourceCapability::ViewDetails,
+                crate::RuntimeCapability::Usage,
+                None,
+            )
             .await?;
         let agent = authorized
             .snapshot
@@ -316,41 +360,6 @@ impl AgentReadService {
         Ok(usage)
     }
 
-    pub(super) async fn authorized(
-        &self,
-        context: &CallerContext,
-        credential: Option<&str>,
-        id: &AgentId,
-        capability: ResourceCapability,
-    ) -> Result<AuthorizedResource, AgentReadError> {
-        if ![
-            Capability::UseOwnSandboxes,
-            Capability::UseBindingConversations,
-            Capability::ReadAllSandboxes,
-            Capability::ControlAnySandbox,
-        ]
-        .into_iter()
-        .any(|capability| context.caller.authorization.allows(capability))
-        {
-            return Err(AgentReadError::Forbidden);
-        }
-        self.access
-            .as_ref()
-            .ok_or_else(|| {
-                AgentReadError::Unavailable("resource access service is not composed".into())
-            })?
-            .authorize(
-                context,
-                credential,
-                &ResourceTarget::Agent {
-                    agent_id: id.clone(),
-                },
-                capability,
-                AccessPurpose::Read,
-            )
-            .await
-            .map_err(access_error)
-    }
     pub(super) async fn finish_read(
         &self,
         authorized: &AuthorizedResource,
@@ -371,6 +380,49 @@ impl AgentReadService {
             )
             .await
             .map_err(access_error)
+    }
+
+    pub(super) async fn finish_conversation_read(
+        &self,
+        caller: &Caller,
+        source: &Agent,
+        held: Option<&AuthorizedResource>,
+    ) -> Result<Agent, AgentReadError> {
+        let current = if let Some(held) = held {
+            self.access
+                .as_ref()
+                .ok_or_else(|| {
+                    AgentReadError::Unavailable("resource access service is not composed".into())
+                })?
+                .current_read_snapshot(
+                    held,
+                    &ResourceTarget::Agent {
+                        agent_id: source.id.clone(),
+                    },
+                    ResourceCapability::ViewHistory,
+                )
+                .await
+                .map_err(access_error)?
+                .lineage
+                .agent
+                .ok_or_else(|| corrupt("Agent is absent at release"))?
+        } else {
+            self.owned_lineage(caller, &source.id).await?.agent
+        };
+        require_granted(&current, crate::RuntimeCapability::Conversation)?;
+        if current.id != source.id
+            || current.created_at != source.created_at
+            || current.sandbox_id != source.sandbox_id
+            || current.workspace_id != source.workspace_id
+            || current.worktree_id != source.worktree_id
+            || current.creation_worktree_id() != source.creation_worktree_id()
+            || current.owner != source.owner
+        {
+            return Err(AgentReadError::Unavailable(
+                "conversation source changed".into(),
+            ));
+        }
+        Ok(current)
     }
 }
 
@@ -402,6 +454,7 @@ pub(super) fn lineage(value: ResourceLineage) -> Result<AgentLineage, AgentReadE
 }
 pub(super) fn access_error(error: ResourceAccessError) -> AgentReadError {
     match error {
+        ResourceAccessError::OwnerAgentSandboxMissing => AgentReadError::SandboxMissing,
         ResourceAccessError::Access(AccessError::NotFound)
         | ResourceAccessError::Store(ResourceAccessStoreError::NotFound) => {
             AgentReadError::NotFound

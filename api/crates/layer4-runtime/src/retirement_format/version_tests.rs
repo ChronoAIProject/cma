@@ -35,9 +35,10 @@ async fn retirement_descriptor_and_database_versions_must_agree_and_v1_stays_rea
 #[tokio::test]
 async fn frozen_v1_descriptor_refuses_v2_before_installation_recovery() {
     let fixture = Fixture::new();
-    let request = layer3_adapter::InstallRequest::new("retirement-version-test", vec![]);
-    let record = crate::install_state::InstallRecord::started(&fixture.config, &request);
-    crate::install_state::write_initial(&fixture.config, &record).unwrap();
+    let record = crate::ledger_format::v1_reader::write_started_fixture(
+        &fixture.config,
+        "retirement-version-test",
+    );
     let path = fixture
         .config
         .checkpoint_root
@@ -64,7 +65,9 @@ async fn frozen_v1_descriptor_refuses_v2_before_installation_recovery() {
     fixture.reader().await.close().await.unwrap();
     assert_eq!(std::fs::read(path).unwrap(), original);
     assert_eq!(
-        crate::install_state::inspect(&fixture.config).unwrap(),
+        crate::install_state::inspect(&fixture.config)
+            .unwrap()
+            .map(|retained| serde_json::to_value(retained).unwrap()),
         Some(record)
     );
 }
@@ -79,6 +82,37 @@ fn unknown_descriptor_version_refuses_before_archive_open_or_installation_effect
     assert!(installation_marker(&fixture.config).is_err());
     assert!(!fixture.config.state_root.join(DATABASE).exists());
     assert!(!fixture.config.state_root.join("home-binding").exists());
+}
+
+#[tokio::test]
+async fn retirement_descriptor_reopens_with_its_exact_predecessor_binding() {
+    use sha2::{Digest, Sha256};
+
+    let fixture = Fixture::new();
+    let ledger = fixture.ledger(true).await.unwrap();
+    Arc::try_unwrap(ledger).ok().unwrap().close().await.unwrap();
+    let manifest = fixture
+        .config
+        .state_root
+        .join("mutation-ledger-v2.current.json");
+    let live = std::fs::read_to_string(&manifest).unwrap();
+    let prior = live.replacen("\"version\":4", "\"version\":2", 1);
+    assert_ne!(live, prior);
+    std::fs::write(&manifest, &prior).unwrap();
+    let archive = fixture.descriptor();
+    fixture.publish(&archive);
+
+    let mut converted: serde_json::Value = serde_json::from_str(&live).unwrap();
+    converted["predecessor"] = serde_json::json!({
+        "generation": fixture.config.generation,
+        "database_sha256": format!("{:x}", Sha256::digest(b"retained database")),
+    });
+    std::fs::write(&manifest, serde_json::to_vec(&converted).unwrap()).unwrap();
+    installation_marker(&fixture.config).unwrap();
+
+    converted["store"] = serde_json::Value::String(uuid::Uuid::nil().to_string());
+    std::fs::write(&manifest, serde_json::to_vec(&converted).unwrap()).unwrap();
+    assert!(installation_marker(&fixture.config).is_err());
 }
 
 #[tokio::test]

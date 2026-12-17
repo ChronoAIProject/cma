@@ -1,11 +1,14 @@
+use super::client_network::normalize_client_ip;
 use async_trait::async_trait;
 use axum::body::Body;
+use axum::extract::ConnectInfo;
 use layer1_public::rest::{LaunchQuota, LaunchQuotaError};
 use layer2_core::{
     ActivityQuery, ActivityRecord, ActivityService, ActivityStore, Authorization, Caller,
     Capability, Page, PlatformSettings, PlatformSettingsService, PlatformSettingsStore, StoreError,
     StoredPlatformSettings, SubjectId,
 };
+use std::net::SocketAddr;
 use std::{
     num::NonZeroU32,
     sync::Mutex,
@@ -17,6 +20,9 @@ use super::*;
 
 #[path = "rate_limit_relay_tests.rs"]
 mod relay_tests;
+
+#[path = "rate_limit/authenticated_route_tests.rs"]
+mod authenticated_route_tests;
 
 #[derive(Default)]
 struct NoopActivity;
@@ -39,6 +45,7 @@ impl MutableSettings {
         let mut settings = PlatformSettings::default();
         settings.limits.visitor_max_launches_per_day = visitor_launch_limit;
         Self(Mutex::new(StoredPlatformSettings {
+            changes: Default::default(),
             revision: 1,
             settings,
         }))
@@ -57,10 +64,12 @@ impl PlatformSettingsStore for MutableSettings {
         Ok(self.0.lock().unwrap().clone())
     }
 
-    async fn replace(
+    async fn replace_audited(
         &self,
         expected_revision: u64,
         settings: &PlatformSettings,
+        _: &layer2_core::PlatformSettingChanges,
+        _: &layer2_core::ActivityRecord,
     ) -> Result<StoredPlatformSettings, StoreError> {
         let mut stored = self.0.lock().unwrap();
         if stored.revision != expected_revision {
@@ -70,6 +79,7 @@ impl PlatformSettingsStore for MutableSettings {
             });
         }
         *stored = StoredPlatformSettings {
+            changes: Default::default(),
             revision: expected_revision + 1,
             settings: settings.clone(),
         };
@@ -138,12 +148,48 @@ fn tiers_are_generic_http_work_classes() {
 }
 
 #[test]
+fn only_trigger_navigation_posts_use_the_public_read_tier() {
+    for path in [
+        "/api/v1/triggers/public/pub_example/entry-intent",
+        "/api/v1/triggers/public/{public_id}/entry-intent",
+        "/api/v1/triggers/public/pub_example/open/plc_example",
+        "/api/v1/triggers/public/{public_id}/open/{placement_id}",
+    ] {
+        assert_eq!(
+            request_tier(&request(Method::POST, path), true, true),
+            RequestTier::Default,
+            "{path}"
+        );
+    }
+    for path in [
+        "/api/v1/triggers/public/pub_example",
+        "/api/v1/triggers/public/pub_example/badge.svg",
+        "/api/v1/triggers/public/pub_example/open/entry-intent",
+        "/api/v1/triggers/public/pub_example/button/plc_example",
+        "/api/v1/triggers/public/pub_example/open/plc_example/extra",
+        "/api/v1/triggers/public/pub_example/launches",
+        "/api/v1/triggers/public//entry-intent",
+        "/api/v1/triggers/public/pub_example/entry-intent/",
+        "/api/v1/triggers/public/pub_example/entry-intent/extra",
+    ] {
+        assert_eq!(
+            request_tier(&request(Method::POST, path), true, true),
+            RequestTier::Create,
+            "{path}"
+        );
+    }
+}
+
+#[test]
 fn public_discovery_and_auth_keep_network_scoped_budgets() {
     for path in [
         "/openapi.json",
         "/api/v1/conformance",
         "/api/v1/triggers/public/pub_example",
         "/api/v1/triggers/public/pub_example/badge.svg",
+        "/api/v1/triggers/public/pub_example/button/plc_example",
+        "/api/v1/triggers/public/pub_example/entry-intent",
+        "/api/v1/triggers/public/pub_example/open/plc_example",
         "/.well-known/agent-card.json",
         "/auth/login",
     ] {
@@ -153,6 +199,7 @@ fn public_discovery_and_auth_keep_network_scoped_budgets() {
         "/api/v1/resources",
         "/api/v1/triggers/public/pub_example/launches",
         "/api/v1/triggers/public/pub_example/badge.svg/extra",
+        "/api/v1/triggers/public/pub_example/entry-intent/extra",
     ] {
         assert!(!uses_client_operation_key(path), "{path}");
     }

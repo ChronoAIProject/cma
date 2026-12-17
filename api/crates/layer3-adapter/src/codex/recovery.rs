@@ -7,18 +7,25 @@ use sha2::{Digest, Sha256};
 use crate::hosted::{NonexecutingRuntimeProof, RuntimeRecoveryCommand};
 use crate::{
     AdapterError, NonexecutingRecoveryVerification, RecoveryConversationHistory, Result,
-    RuntimeAdoptionRequest, RuntimeRecovery, RuntimeRecoveryInspection,
-    RuntimeRecoveryInspectionRequest, RuntimeRecoveryQuiescence, RuntimeRecoveryQuiescenceRequest,
-    SandboxAdapter,
+    RuntimeAdoptionRequest, RuntimeHandle, RuntimeObservation, RuntimeRecovery,
+    RuntimeRecoveryInspection, RuntimeRecoveryInspectionError, RuntimeRecoveryInspectionRequest,
+    RuntimeRecoveryQuiescence, RuntimeRecoveryQuiescenceRequest, SandboxAdapter,
 };
 
 use super::CodexAdapter;
 use crate::recovery_diagnostics::{Observation, Reason, Stage};
 
+#[path = "recovery_refusal_code.rs"]
+mod refusal_code;
+
 const LIMIT: usize = 64 * 1024;
 
 #[async_trait::async_trait]
 impl RuntimeRecovery for CodexAdapter {
+    async fn observe_runtime(&self, handle: &RuntimeHandle) -> Result<Option<RuntimeObservation>> {
+        self.hosted.observe_runtime_exact(handle).await
+    }
+
     async fn inspect_idle_reopen(
         &self,
         request: &RuntimeRecoveryInspectionRequest,
@@ -60,25 +67,28 @@ impl RuntimeRecovery for CodexAdapter {
     async fn suspend_nonexecuting_recovery(
         &self,
         request: &NonexecutingRecoveryVerification,
+        permit: &crate::RuntimeTransitionPermit,
     ) -> Result<()> {
         let proof = self.fresh_nonexecuting_proof(request).await?;
         self.hosted
-            .suspend_nonexecuting_runtime(&request.source, &proof)
+            .suspend_nonexecuting_runtime(&request.source, &proof, permit)
             .await
     }
 
     async fn inspect_recovery(
         &self,
         request: &RuntimeRecoveryInspectionRequest,
-    ) -> Result<RuntimeRecoveryInspection> {
+    ) -> std::result::Result<RuntimeRecoveryInspection, RuntimeRecoveryInspectionError> {
         self.verify_recovery_identity(request).await?;
         let input = recovery_input(request)?;
         let output = self.provider_recovery_command(request, &input).await?;
         self.verify_recovery_identity(request).await?;
-        Observation::new(Stage::History).adapter(
-            checked_inspection(request, &input, output),
-            Reason::CorruptHistory,
-        )
+        Observation::new(Stage::History)
+            .adapter(
+                checked_inspection(request, &input, output),
+                Reason::CorruptHistory,
+            )
+            .map_err(Into::into)
     }
 
     async fn quiesce_recovery(
@@ -167,10 +177,11 @@ impl CodexAdapter {
         &self,
         request: &RuntimeRecoveryInspectionRequest,
         input: &Value,
-    ) -> Result<Value> {
+    ) -> std::result::Result<Value, RuntimeRecoveryInspectionError> {
+        let inspect = input["action"] == "inspect";
         let input = serde_json::to_vec(input).map_err(|_| invalid())?;
         if input.len() > LIMIT {
-            return Err(invalid());
+            return Err(invalid().into());
         }
         let command = RuntimeRecoveryCommand {
             program: "/usr/bin/python3".into(),
@@ -201,13 +212,20 @@ impl CodexAdapter {
         })?;
         if response["version"] != 1 {
             observation.finish(Reason::CorruptHistory);
-            return Err(invalid());
+            return Err(invalid().into());
         }
         if response["status"] == "refused" {
-            observation.finish(provider_refusal(
-                response["code"].as_str().unwrap_or_default(),
-            ));
-            return Err(invalid());
+            let code = response["code"].as_str();
+            let reason = provider_refusal(code.unwrap_or_default());
+            observation.finish(reason);
+            observation.provider_refusal(|| refusal_code::redact(code));
+            if inspect && matches!(reason, Reason::Unavailable | Reason::Deadline) {
+                return Err(AdapterError::Unavailable(
+                    "original runtime recovery evidence is temporarily unavailable".into(),
+                )
+                .into());
+            }
+            return Err(RuntimeRecoveryInspectionError::Refused);
         }
         Ok(response)
     }

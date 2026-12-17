@@ -59,13 +59,35 @@ impl H2Peer {
         model_credit_required: bool,
     ) -> Router {
         // Cleartext prior knowledge selects real H2 framing; all proxy policy is shared.
+        let client =
+            transport::Client::Default(proxy_client(builder.http2_prior_knowledge(), true));
+        self.with_client(credential, client, true, model_credit_required)
+    }
+
+    pub async fn bounded_router(&self, model_proxy: bool) -> Router {
+        self.with_client(
+            credential().await,
+            transport::Client::test_h2(),
+            model_proxy,
+            false,
+        )
+    }
+
+    fn with_client(
+        &self,
+        credential: CredentialHolder,
+        client: transport::Client,
+        model_proxy: bool,
+        model_credit_required: bool,
+    ) -> Router {
         let state = ProxyState {
             target: TargetBase::parse(&format!("{}/api/v1/proxy/s/chrono-llm-public", self.origin))
                 .unwrap(),
             credential,
-            client: proxy_client(builder.http2_prior_knowledge()),
+            client,
+            github_client: None,
             allowed_host: None,
-            model_proxy: true,
+            model_proxy,
             model_credit_required,
         };
         Router::new().fallback(any(forward)).with_state(state)
@@ -142,10 +164,10 @@ async fn serve(
 pub(super) async fn credential() -> CredentialHolder {
     let credential = CredentialHolder::new();
     credential
-        .install(&CredentialFrame {
-            operation_id: "h2-contract-install".into(),
+        .install(&CredentialPlan {
             value: RuntimeCredential::new("h2-scoped-fixture"),
             custody_generation: Some(1),
+            github_route: None,
         })
         .await
         .unwrap();

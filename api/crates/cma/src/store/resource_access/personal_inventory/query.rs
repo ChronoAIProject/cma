@@ -1,5 +1,6 @@
 //! Deduplicate identifiers before fetching complete parent records.
 use super::*;
+use crate::store::resource_access::snapshot_lineage::LineageCollections;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(in crate::store) fn plan(
@@ -7,16 +8,25 @@ pub(in crate::store) fn plan(
     agents: &[Agent],
     captured: bool,
 ) -> Vec<Document> {
+    plan_from(store.into(), store.resource_shares.name(), agents, captured)
+}
+
+pub(super) fn plan_from(
+    store: LineageCollections<'_>,
+    shares_collection: &str,
+    agents: &[Agent],
+    captured: bool,
+) -> Vec<Document> {
     if agents.is_empty() {
         return vec![doc! {"$match":{"_id":{"$in":[]}}}];
     }
     let limit = agents.len();
-    let filter = ids(agents.iter().map(|agent| agent.id.as_str()));
     let mut pipeline = if captured {
         // These Agents were fully decoded from the preceding query in this
         // very same snapshot session. Fetch complete ancestry/evidence only.
         vec![doc! {"$match":{"_id":{"$in":[]}}}]
     } else {
+        let filter = ids(agents.iter().map(|agent| agent.id.as_str()));
         let mut rows = selection(filter, limit);
         rows.extend(frame("agent"));
         rows
@@ -24,32 +34,6 @@ pub(in crate::store) fn plan(
     // These identifiers are candidate hints only. Complete current records are
     // fetched on this snapshot; every Agent must still equal its selected row,
     // and every parent relationship is revalidated before anything is released.
-    for (kind, filter, collection) in [
-        (
-            "worktree",
-            ids(agents.iter().map(|a| a.worktree_id.as_str())),
-            &store.worktrees,
-        ),
-        (
-            "workspace",
-            ids(agents.iter().map(|a| a.workspace_id.as_str())),
-            &store.workspaces,
-        ),
-        (
-            "sandbox",
-            ids(agents.iter().map(|a| a.sandbox_id.as_str())),
-            &store.sandboxes,
-        ),
-        (
-            "policy",
-            ids(agents.iter().map(|a| a.sandbox_id.as_str())),
-            &store.resource_policies,
-        ),
-    ] {
-        let mut branch = selection(filter, limit);
-        branch.extend(frame(kind));
-        pipeline.push(doc! {"$unionWith":{"coll":collection.name(),"pipeline":branch}});
-    }
     let mut parents: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     for agent in agents {
         parents
@@ -57,26 +41,77 @@ pub(in crate::store) fn plan(
             .or_default()
             .push(agent.id.as_str());
     }
-    // Query equality deliberately includes array-valued projections. They must
-    // reach the complete decoder and fail just as on the singular read path.
-    let clauses = parents
-        .into_iter()
-        .map(|(sandbox, ids)| {
-            doc! {
-                "sandbox_id":sandbox, "$or":[
-                    {"selector_kind":"sandbox","selector_id":sandbox},
-                    {"selector_kind":"agent","selector_id":{"$in":ids}}
-                ]
-            }
-        })
-        .collect::<Vec<_>>();
+    let sandbox_ids = doc! {"_id":{"$in":parents.keys().copied().collect::<Vec<_>>()}};
+    for (kind, filter, collection) in [
+        (
+            "worktree",
+            ids(agents.iter().map(|a| a.worktree_id.as_str())),
+            store.worktrees,
+        ),
+        (
+            "workspace",
+            ids(agents.iter().map(|a| a.workspace_id.as_str())),
+            store.workspaces,
+        ),
+        ("sandbox", sandbox_ids.clone(), store.sandboxes),
+        ("policy", sandbox_ids, store.resource_policies),
+    ] {
+        let mut branch = selection(filter, limit);
+        branch.extend(frame(kind));
+        pipeline.push(doc! {"$unionWith":{"coll":collection.name(),"pipeline":branch}});
+    }
     let mut shares = selection(
-        doc! {"revoked":false,"$or":clauses},
+        share_filter(parents),
         limit * (MAX_ACTIVE_RESOURCE_SHARES + 1),
     );
     shares.extend(frame("share"));
-    pipeline.push(doc! {"$unionWith":{"coll":store.resource_shares.name(),"pipeline":shares}});
+    pipeline.push(doc! {"$unionWith":{"coll":shares_collection,"pipeline":shares}});
     pipeline
+}
+
+fn share_filter(parents: BTreeMap<&str, Vec<&str>>) -> Document {
+    let (sandboxes, agent_ids): (Vec<_>, Vec<_>) = parents.into_iter().unzip();
+    let selectors: Vec<_> = sandboxes
+        .iter()
+        .chain(agent_ids.iter().flatten())
+        .copied()
+        .collect();
+    // Use resource_share_selector to narrow both parent and selector
+    // candidates. Check their exact pairing before the limit.
+    //
+    // Query equality also matches an element of a malformed array. Preserve
+    // those matches so the full share decoder can refuse the record.
+    let values = |field: &str| doc! {"$cond":[{"$isArray":field},field,[field]]};
+    let selector_kinds = values("$selector_kind");
+    let selector_ids = values("$selector_id");
+    let sandbox_selector = doc! {"$and":[
+        {"$in":["sandbox",&selector_kinds]},
+        {"$in":["$$sandbox",&selector_ids]}
+    ]};
+    let agents_in_sandbox = doc! {"$arrayElemAt":[{"$literal":agent_ids},"$$sandbox_index"]};
+    let agent_selector = doc! {"$and":[
+        {"$in":["agent",selector_kinds]},
+        {"$gt":[{"$size":{"$setIntersection":[agents_in_sandbox,selector_ids]}},0]}
+    ]};
+    let exact_pair = doc! {"$anyElementTrue":[{"$map":{
+        "input":values("$sandbox_id"),
+        "as":"sandbox",
+        "in":{"$let":{
+            "vars":{"sandbox_index":{"$indexOfArray":[{"$literal":&sandboxes},"$$sandbox"]}},
+            "in":{"$cond":[
+                {"$gte":["$$sandbox_index",0]},
+                {"$or":[sandbox_selector,agent_selector]},
+                false
+            ]}
+        }}
+    }}]};
+    doc! {
+        "sandbox_id":{"$in":sandboxes},
+        "revoked":false,
+        "selector_kind":{"$in":["agent","sandbox"]},
+        "selector_id":{"$in":selectors},
+        "$expr":exact_pair
+    }
 }
 
 fn selection(filter: Document, limit: usize) -> Vec<Document> {

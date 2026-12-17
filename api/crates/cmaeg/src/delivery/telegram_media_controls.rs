@@ -31,8 +31,7 @@ impl Sender {
         else {
             return (unsupported(), effects);
         };
-        if !self.relay.telegram_media_controls_enabled()
-            || (event.consumer.is_some() && !self.relay.consumer_interactions_enabled())
+        if (event.consumer.is_some() && !self.relay.consumer_interactions_enabled())
             || message.validate().is_err()
             || message.native_attachments.len() != 1
             || message.thread_reply
@@ -205,20 +204,18 @@ impl Sender {
             receipt.delivery = outcome(Error::Unconfirmed);
             return (receipt, effects);
         };
-        if self.relay.telegram_media_control_edits {
-            let snapshot = crate::telegram::media_card_edit::observe(
-                &value,
-                bot_id,
-                chat_id,
-                thread_id.as_deref(),
-                &id,
-                kind,
-                &card.markup,
-            )
-            .ok();
-            if let Some(authority) = &mut card.card.native_telegram_media {
-                authority.snapshot = snapshot;
-            }
+        let snapshot = crate::telegram::media_card_edit::observe(
+            &value,
+            bot_id,
+            chat_id,
+            thread_id.as_deref(),
+            &id,
+            kind,
+            &card.markup,
+        )
+        .ok();
+        if let Some(authority) = &mut card.card.native_telegram_media {
+            authority.snapshot = snapshot;
         }
         match timeout_at(
             deadline,

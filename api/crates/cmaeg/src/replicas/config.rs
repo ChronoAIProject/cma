@@ -1,5 +1,5 @@
 //! Replica participation is an explicit protocol opt-in, never an inferred pod count.
-use std::{env, net::SocketAddr, time::Duration};
+use std::{env::VarError, net::SocketAddr, time::Duration};
 
 pub const CMAEG_REPLICAS_ENABLED: &str = "CMAEG_REPLICAS_ENABLED";
 pub const CMAEG_REPLICA_ADDRESS: &str = "CMAEG_REPLICA_ADDRESS";
@@ -14,11 +14,16 @@ pub struct Config {
 
 impl Config {
     pub fn from_env() -> Result<Self, &'static str> {
-        match env::var(CMAEG_REPLICAS_ENABLED) {
-            Ok(value) => Self::parse(Some(&value)),
-            Err(env::VarError::NotPresent) => Self::parse(None),
-            Err(_) => Err("CMAEG_REPLICAS_ENABLED must be true or false"),
-        }
+        use crate::effective_config::{parsed_bool, registry};
+        parsed_bool(&registry::CMAEG_REPLICAS_ENABLED, |input| {
+            match input {
+                Ok(value) => Self::parse(Some(&value)),
+                Err(VarError::NotPresent) => Self::parse(None),
+                Err(_) => Err("CMAEG_REPLICAS_ENABLED must be true or false"),
+            }
+            .map(|config| config.enabled)
+        })
+        .map(|enabled| Self { enabled })
     }
 
     fn parse(value: Option<&str>) -> Result<Self, &'static str> {
@@ -47,16 +52,21 @@ mod tests {
 
 /// Membership uses the configured pod address or a bound ephemeral loopback.
 pub(crate) fn direct_address(local_address: Option<SocketAddr>) -> Result<String, &'static str> {
-    resolve_address(env::var(CMAEG_REPLICA_ADDRESS), local_address)
+    use crate::effective_config::{masked, origin, registry, unicode};
+    let input = unicode(&registry::CMAEG_REPLICA_ADDRESS);
+    let source = origin(&input);
+    let address = resolve_address(input, local_address)?;
+    masked(&registry::CMAEG_REPLICA_ADDRESS, source);
+    Ok(address)
 }
 
 fn resolve_address(
-    configured: Result<String, env::VarError>,
+    configured: Result<String, VarError>,
     local_address: Option<SocketAddr>,
 ) -> Result<String, &'static str> {
     match (configured, local_address) {
         (Ok(value), _) => validate_address(&value),
-        (Err(env::VarError::NotPresent), Some(address)) if address.ip().is_loopback() => {
+        (Err(VarError::NotPresent), Some(address)) if address.ip().is_loopback() => {
             validate_address(&format!("http://{address}"))
         }
         _ => Err("CMAEG_REPLICA_ADDRESS is required in replica mode"),
@@ -116,7 +126,7 @@ fn direct_origin_rejects_untrusted_urls() {
 #[test]
 fn a_bound_loopback_is_only_a_fallback_for_an_absent_replica_address() {
     let bound = Some("127.0.0.1:12345".parse().unwrap());
-    let absent = Err(env::VarError::NotPresent);
+    let absent = Err(VarError::NotPresent);
     assert_eq!(
         resolve_address(absent.clone(), bound).unwrap(),
         "http://127.0.0.1:12345"

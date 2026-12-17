@@ -1,9 +1,8 @@
-import { render, screen, within } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { navigationFixture } from '../test/hierarchy';
 import { activityLabel } from './Tree';
-import { agentSignal } from './treePresentation';
 import { renderTree } from './Tree.test-support';
 
 it.each(['agent', 'sandbox'] as const)(
@@ -32,7 +31,7 @@ it.each(['agent', 'sandbox'] as const)(
       screen.getByRole('menuitem', { name: /^Delete Sandbox status is unavailable/ }),
     ).toHaveAttribute('aria-disabled', 'true');
     expect(
-      screen.queryByRole('menuitem', { name: 'Open Sandbox to resume' }),
+      screen.queryByRole('menuitem', { name: /^Open Sandbox to resume\b/ }),
     ).not.toBeInTheDocument();
     expect(onNavigate).not.toHaveBeenCalled();
   },
@@ -62,7 +61,7 @@ it.each([
     expect(remove).toHaveTextContent(
       'Resume the Sandbox before deleting this Agent and its Worktree.',
     );
-    const resume = screen.getByRole('menuitem', { name: 'Open Sandbox to resume' });
+    const resume = screen.getByRole('menuitem', { name: /^Open Sandbox to resume\b/ });
     expect(resume).toHaveAttribute('href', '/sandboxes/sbx_1');
     await user.click(resume);
     expect(onNavigate).toHaveBeenCalledExactlyOnceWith({ kind: 'sandbox', sandboxId: 'sbx_1' });
@@ -92,7 +91,7 @@ describe('Sandbox navigation tree', () => {
     expect(screen.queryByText('Automatic setup preview')).not.toBeInTheDocument();
   });
 
-  it('uses the selected Agent runtime directory and description without guessing another Agent cwd', () => {
+  it('keeps workspace paths and action targets stable when selecting an Agent with its own directory', () => {
     const items = navigationFixture().map((item) => ({
       ...item,
       workspaces: item.workspaces.map((workspace) => ({
@@ -107,57 +106,46 @@ describe('Sandbox navigation tree', () => {
       })),
     }));
     const selectedId = items[0]!.workspaces[0]!.agents[0]!.id;
-    const view = renderTree({ items, route: { kind: 'agent', agentId: selectedId } });
-    expect(screen.getByText('/home/cma/project-from-codex')).toHaveAttribute(
-      'title',
-      '/home/cma/project-from-codex',
-    );
+    const view = renderTree({
+      items,
+      groupDirectories: true,
+      route: { kind: 'agent', agentId: selectedId },
+    });
+    expect(screen.getByText('/workspaces/chrono-bot')).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Options for /workspaces/chrono-bot' }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('/home/cma/project-from-codex')).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Agent one/ })).toBeInTheDocument();
     expect(screen.queryByText('Investigate the failing deployment')).not.toBeInTheDocument();
     view.unmount();
     renderTree({ items });
-    expect(screen.getByText('/workspaces/chrono-bot')).toBeInTheDocument();
+    expect(screen.queryByText('/workspaces/chrono-bot')).not.toBeInTheDocument();
     expect(screen.queryByText('/home/cma/project-from-codex')).not.toBeInTheDocument();
   });
 
-  it('renders Sandbox, Workspace, and Agent rows without a Worktree navigation node', () => {
+  it('renders flattened Sandbox and Agent rows without a Worktree navigation node', () => {
     renderTree();
     expect(screen.getByText('Atlas')).toBeInTheDocument();
-    expect(screen.getByText('/workspaces/chrono-bot')).toBeInTheDocument();
+    expect(screen.queryByText('/workspaces/chrono-bot')).not.toBeInTheDocument();
     const agent = screen.getByText('Agent one').closest('[role="treeitem"]');
     expect(agent).not.toHaveAttribute('data-dimmed');
     expect(within(agent as HTMLElement).getByText('Ready')).toBeInTheDocument();
     expect(screen.queryByText('agent/one')).not.toBeInTheDocument();
-    // The Agent leads with its still, settled character rather than a generic glyph.
-    const character = agent?.querySelector('.tree-row__icon .character-avatar');
-    expect(character).toHaveAttribute('data-pose', 'idle');
-    expect(character).toHaveAttribute('data-motion', 'still');
-    expect(character).toHaveStyle({ width: '20px', height: '20px' });
+    const poster = agent?.querySelector('.tree-row__icon .agent-mascot__poster');
+    expect(poster?.getAttribute('src')).toContain('/ready/poster-');
+    expect(poster).toHaveAttribute('width', '32');
   });
 
-  it('dresses each Agent in its Sandbox colour', () => {
+  it('omits the colour dot from Agent sprites in a coloured Sandbox', () => {
     renderTree({
       items: navigationFixture().map((item) => ({
         ...item,
         sandbox: { ...item.sandbox, color: '#2f96fa' },
       })),
     });
-    const agent = screen.getByText('Agent one').closest('[role="treeitem"]');
-    const character = agent?.querySelector<HTMLElement>('.tree-row__icon .character-avatar');
-    expect(character?.style.color).toBe('rgb(47, 150, 250)');
-  });
-
-  it('lets approval and failure colours replace the Sandbox colour', () => {
-    for (const [status, tone] of [
-      ['waiting_approval', 'warning'],
-      ['failed', 'error'],
-    ] as const) {
-      const { container, unmount } = render(<>{agentSignal(status, 'agt_1', 20, '#2f96fa')}</>);
-      const character = container.querySelector<HTMLElement>('.character-avatar');
-      expect(character).toHaveAttribute('data-tone', tone);
-      expect(character?.style.color).toBe('');
-      unmount();
-    }
+    const agent = screen.getByRole('treeitem', { name: /Agent one/ });
+    expect(agent.querySelector('.tree-row__signal-color')).toBeNull();
   });
 });
 
@@ -262,10 +250,10 @@ describe('Flat Agent navigation', () => {
     );
   });
 
-  it('keeps Sandboxes and Workspaces in Sandbox view', () => {
+  it('flattens a single directory in Sandbox view', () => {
     renderTree({ view: 'sandbox' });
     expect(screen.getByText('Atlas')).toBeInTheDocument();
-    expect(screen.getByText('/workspaces/chrono-bot')).toBeInTheDocument();
+    expect(screen.queryByText('/workspaces/chrono-bot')).not.toBeInTheDocument();
     expect(screen.getByText('Agent one')).toBeInTheDocument();
   });
 });

@@ -1,32 +1,70 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import { Button } from '../ui/Button';
+import { Menu } from '../ui/Menu';
 import { Modal } from '../ui/Modal';
-import { compileTaskTemplate, templateDefinition, type TaskTemplateId } from './taskTemplateModel';
+import {
+  compileTaskTemplate,
+  editableTaskTemplate,
+  hasTaskTemplateContent,
+  templateDefinition,
+  type TaskTemplateId,
+} from './taskTemplateModel';
 import type { useTaskDraft } from './taskDraft';
 import { TaskDraftRecovery } from './TaskDraftRecovery';
 
 export function useTaskTemplateDraftSwitch(
   draft: ReturnType<typeof useTaskDraft>,
-  focus: (template: boolean) => void,
+  form: RefObject<HTMLFormElement | null>,
+  input: RefObject<HTMLTextAreaElement | null>,
   clearValidation: () => void,
 ) {
   const [confirmation, setConfirmation] = useState<'partial' | 'replace'>();
   const [copy, setCopy] = useState<'copied' | 'failed'>();
+  const [announcement, setAnnouncement] = useState('');
+  const [resumeOpen, setResumeOpen] = useState(false);
+  const frame = useRef<number | undefined>(undefined);
+  useEffect(
+    () => () => {
+      if (frame.current !== undefined) cancelAnimationFrame(frame.current);
+    },
+    [],
+  );
+  const focus = (id?: TaskTemplateId) => {
+    const previous = document.activeElement;
+    const fromMenu = previous?.closest('[role="menu"][aria-label="Task templates"]');
+    const trigger = form.current?.querySelector('.task-home__template-chip');
+    setAnnouncement(
+      id ? `Template changed to ${templateDefinition(id).name}.` : 'Switched to a free-text task.',
+    );
+    if (frame.current !== undefined) cancelAnimationFrame(frame.current);
+    // The menu restores its trigger as it closes. Treat that specific focus
+    // return as part of the selection, while respecting unrelated navigation.
+    frame.current = requestAnimationFrame(() => {
+      frame.current = undefined;
+      const active = document.activeElement;
+      if (active !== previous && active !== document.body && !(fromMenu && active === trigger))
+        return;
+      const target = id
+        ? form.current?.querySelector<HTMLInputElement>('[data-template-field]')
+        : input.current;
+      target?.focus();
+    });
+  };
   const select = (id: TaskTemplateId) => {
     if (!draft.selectTemplate(id)) return;
     clearValidation();
-    focus(true);
+    focus(id);
   };
   const switchToText = () => {
     if (!draft.clearTemplate()) return;
     setConfirmation(undefined);
     clearValidation();
-    focus(false);
+    focus();
   };
   const clear = () => {
     setCopy(undefined);
-    const compiled = draft.template && compileTaskTemplate(draft.template);
-    const hasFields = draft.template && Object.values(draft.template.fields).some(Boolean);
+    const compiled = draft.template && compileTaskTemplate(editableTaskTemplate(draft.template));
+    const hasFields = draft.template && hasTaskTemplateContent(draft.template);
     if (compiled?.issue && hasFields) setConfirmation('partial');
     else if (!compiled?.issue && draft.text && draft.text !== compiled?.text)
       setConfirmation('replace');
@@ -63,29 +101,57 @@ export function useTaskTemplateDraftSwitch(
       ) : null}
     </>
   );
+  const retained = draft.template ? [] : (draft.templates ?? []);
+  const [first] = retained;
   return {
     select,
     clear,
     feedback: (
       <>
+        <p className="sr-only" aria-live="polite" aria-atomic="true">
+          {announcement}
+        </p>
         <TaskDraftRecovery
           drafts={draft.recoverable}
           onRestore={(id) => {
             const saved = draft.recoverable.find((value) => value.id === id);
             if (!saved || !draft.restoreSavedDraft(id)) return;
             clearValidation();
-            focus(Boolean(saved.draft.template));
+            focus(saved.draft.template?.id);
           }}
         />
-        {!draft.template &&
-          draft.templates?.map((template) => (
-            <div key={template.id} className="task-home__status">
-              <p>Your {template.id} template draft is kept separately.</p>
-              <Button variant="outline" onClick={() => select(template.id)}>
-                Resume {template.id} template
-              </Button>
-            </div>
-          ))}
+        {retained.length > 1 ? (
+          <div className="task-home__status">
+            <Menu
+              label="Saved template drafts"
+              open={resumeOpen}
+              onClose={() => setResumeOpen(false)}
+              anchor={
+                <Button
+                  variant="outline"
+                  aria-haspopup="menu"
+                  aria-expanded={resumeOpen}
+                  onClick={() => setResumeOpen(!resumeOpen)}
+                >
+                  Resume template draft
+                </Button>
+              }
+              items={retained.map(({ id }) => ({ id, label: templateDefinition(id).name }))}
+              onSelect={(id) => {
+                setResumeOpen(false);
+                const saved = retained.find((template) => template.id === id);
+                if (saved) select(saved.id);
+              }}
+            />
+          </div>
+        ) : first ? (
+          <div className="task-home__status">
+            <p>Your {first.id} template draft is kept separately.</p>
+            <Button variant="outline" onClick={() => select(first.id)}>
+              Resume {first.id} template
+            </Button>
+          </div>
+        ) : null}
         {draft.error && !confirmation ? copyFields : null}
         <Modal
           open={confirmation !== undefined}

@@ -17,7 +17,7 @@ pub(super) fn sandbox() -> Sandbox {
                 runtime_image: None,
                 cpu_millis: 1_000,
                 memory_mib: 2_048,
-                nyxid_services: vec![],
+                service_scopes: vec![],
                 agent_provider: AgentProvider::default(),
                 model_access: ModelAccess::ChronoaiManaged,
                 max_workspaces: 4,
@@ -55,7 +55,7 @@ pub(super) fn sandbox() -> Sandbox {
             revoke_debt: vec![],
             sign_in: SandboxSignInState::NotRequired,
         },
-        work: SandboxWorkState::new(SandboxWorkStep::None, NOW.into()),
+        work: SandboxWorkState::settled(NOW.into()),
         limits: SandboxLimits {
             max_workspaces: 4,
             max_agents_per_workspace: 4,

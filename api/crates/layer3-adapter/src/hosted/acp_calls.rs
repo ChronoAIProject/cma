@@ -1,5 +1,5 @@
 //! RPC response deadlines advance only when startup output is durably acknowledged.
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::{Bridge, CALL_DEADLINE, RETAINED_HISTORY_IDLE_DEADLINE, SIGN_IN_DEADLINE};
 use crate::hosted::retained_json::JsonFrame;
@@ -78,12 +78,25 @@ impl Bridge {
         params: serde_json::Value,
         deadline: Duration,
     ) -> crate::Result<JsonFrame> {
-        let progress = if matches!(method, "initialize" | "session/load") {
+        let progress = if matches!(method, "initialize" | "session/load" | "session/resume") {
             self.output_observation().await
         } else {
             None
         };
         let mut waiting = self.begin(method, params).await?;
+        let initialize = (method == "initialize").then(|| {
+            let attempt_id = super::super::startup_timing::initialize_id(&self.request_namespace);
+            let sent_at = Instant::now();
+            tracing::info!(
+                parent: None,
+                event = "acp_startup",
+                phase = "initialize_request_sent",
+                agent_sha256 = %self.agent_correlation_digest,
+                %attempt_id,
+                "ACP initialize request sent"
+            );
+            (attempt_id, sent_at)
+        });
         let waiting = async {
             let lost = |_| {
                 make(
@@ -117,14 +130,27 @@ impl Bridge {
         };
         // Progress is durable ACK progress, never merely producer activity. An
         // absolute bound still limits a peer that keeps emitting output forever.
-        tokio::time::timeout(SIGN_IN_DEADLINE, waiting)
+        let frame = tokio::time::timeout(SIGN_IN_DEADLINE, waiting)
             .await
             .map_err(|_| {
                 make(
                     AdapterError::Unavailable,
                     format_args!("{method} exceeded its recovery deadline"),
                 )
-            })?
+            })??;
+        if let Some((attempt_id, sent_at)) = initialize {
+            tracing::info!(
+                parent: None,
+                event = "acp_startup",
+                phase = "initialize_reply_received",
+                agent_sha256 = %self.agent_correlation_digest,
+                %attempt_id,
+                elapsed_ms = sent_at.elapsed().as_millis(),
+                outcome = if frame.get("error").is_some() { "error" } else { "ok" },
+                "ACP initialize reply received"
+            );
+        }
+        Ok(frame)
     }
 }
 
@@ -141,3 +167,48 @@ pub(in crate::hosted) fn rpc_result(method: &str, frame: JsonFrame) -> crate::Re
 #[cfg(test)]
 #[path = "acp_error_tests.rs"]
 mod error_tests;
+
+#[cfg(test)]
+#[tokio::test]
+async fn first_retained_output_must_match_ready() {
+    use super::{ingress::fixture::fixture, output::HEADER_BYTES};
+    use crate::hosted::update_relay::UpdateRelay;
+
+    let fixture = fixture();
+    fixture.activate().await;
+    fixture
+        .bridge
+        .output
+        .as_ref()
+        .unwrap()
+        .lock()
+        .await
+        .set_acknowledged_prefix(Some(2));
+    assert_eq!(
+        fixture.bridge.output_observation().await.unwrap().latest(),
+        2
+    );
+    let (relay, capture) = UpdateRelay::capture_admitted(&fixture.policy).unwrap();
+    let payload = serde_json::json!({
+        "method": "session/update",
+        "params": {
+            "sessionId": "conversation",
+            "update": {
+                "sessionUpdate": "agent_message_chunk",
+                "content": {"type": "text", "text": "retained"}
+            }
+        }
+    });
+    let exact = fixture.retained(&payload, 3);
+    let gap = fixture.retained(&payload, 4);
+    for invalid in [gap.as_slice(), &exact[..HEADER_BYTES - 1]] {
+        assert!(matches!(
+            fixture.bridge.receive_output(invalid, &relay).await,
+            Err(AdapterError::Rejected(_))
+        ));
+        assert!(capture.take().unwrap().is_none());
+    }
+    fixture.bridge.receive_output(&exact, &relay).await.unwrap();
+    let delivery = capture.take().unwrap().unwrap();
+    assert_eq!(delivery.delivery().receipt.unwrap().source.cursor, 3);
+}

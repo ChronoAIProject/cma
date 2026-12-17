@@ -15,8 +15,7 @@ use layer2_core::profiles::{
 use layer2_core::sandbox::store::{InMemorySandboxStore, SandboxEventStore, SandboxStore};
 use layer2_core::sandbox::{
     RuntimeBinding, Sandbox, SandboxCredentialState, SandboxEventKind, SandboxLimits,
-    SandboxOrigin, SandboxSignInState, SandboxStatus, SandboxWorkState, SandboxWorkStep,
-    StoredSandboxRetirement,
+    SandboxOrigin, SandboxSignInState, SandboxStatus, SandboxWorkState, StoredSandboxRetirement,
 };
 use layer2_core::{
     ActivityAction, ActivityOutcome, ActivityQuery, ActivityRecord, ActivityService, ActivityStore,
@@ -41,10 +40,18 @@ const NOW: &str = "2026-09-05T00:00:00Z";
 #[derive(Default)]
 pub(crate) struct MemoryActivity {
     records: Mutex<Vec<ActivityRecord>>,
+    retention_days: std::sync::atomic::AtomicU32,
 }
 
 #[async_trait]
 impl ActivityStore for MemoryActivity {
+    fn retention_policy(&self) -> Option<std::time::Duration> {
+        let days = self
+            .retention_days
+            .load(std::sync::atomic::Ordering::Relaxed);
+        (days != 0).then_some(std::time::Duration::from_secs(u64::from(days) * 86_400))
+    }
+
     async fn append(&self, record: &ActivityRecord) -> Result<(), StoreError> {
         self.records.lock().unwrap().push(record.clone());
         Ok(())
@@ -62,6 +69,23 @@ impl ActivityStore for MemoryActivity {
                     .as_ref()
                     .is_none_or(|actor| record.actor.as_ref() == Some(actor))
                     && query.action.is_none_or(|action| record.action == action)
+                    && (!query.requests_only
+                        || (record
+                            .detail
+                            .get(layer2_core::DetailKey::RequestMethod)
+                            .is_some()
+                            && record
+                                .detail
+                                .get(layer2_core::DetailKey::RequestRoute)
+                                .is_some()))
+                    && !(query.exclude_successful_reads
+                        && matches!(
+                            record.action,
+                            ActivityAction::Read
+                                | ActivityAction::List
+                                | ActivityAction::GatewayRecordRead
+                        )
+                        && record.outcome == ActivityOutcome::Succeeded)
             })
             .take(query.limit as usize)
             .cloned()
@@ -74,13 +98,18 @@ impl ActivityStore for MemoryActivity {
 }
 
 pub(crate) struct MemorySettings {
+    reads: std::sync::atomic::AtomicUsize,
+    activity: Arc<MemoryActivity>,
     stored: Mutex<StoredPlatformSettings>,
 }
 
 impl Default for MemorySettings {
     fn default() -> Self {
         Self {
+            reads: Default::default(),
+            activity: Default::default(),
             stored: Mutex::new(StoredPlatformSettings {
+                changes: Default::default(),
                 revision: 0,
                 settings: PlatformSettings::default(),
             }),
@@ -91,13 +120,17 @@ impl Default for MemorySettings {
 #[async_trait]
 impl PlatformSettingsStore for MemorySettings {
     async fn read(&self) -> Result<StoredPlatformSettings, StoreError> {
+        self.reads
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Ok(self.stored.lock().unwrap().clone())
     }
 
-    async fn replace(
+    async fn replace_audited(
         &self,
         expected_revision: u64,
         settings: &PlatformSettings,
+        changes: &layer2_core::PlatformSettingChanges,
+        audit: &layer2_core::ActivityRecord,
     ) -> Result<StoredPlatformSettings, StoreError> {
         let mut stored = self.stored.lock().unwrap();
         if stored.revision != expected_revision {
@@ -106,7 +139,9 @@ impl PlatformSettingsStore for MemorySettings {
                 actual: stored.revision,
             });
         }
+        self.activity.records.lock().unwrap().push(audit.clone());
         *stored = StoredPlatformSettings {
+            changes: changes.clone(),
             revision: expected_revision + 1,
             settings: settings.clone(),
         };
@@ -135,8 +170,9 @@ pub(crate) struct Fixture {
     pub(crate) app: Router,
     pub(crate) sandboxes: Arc<InMemorySandboxStore>,
     pub(crate) profiles: Arc<InMemoryProfileStore>,
+    settings: Arc<PlatformSettingsService>,
     activity: Arc<MemoryActivity>,
-    names: Arc<crate::rest::public_names::tests::Names>,
+    pub(crate) names: Arc<crate::rest::public_names::tests::Names>,
 }
 
 pub(crate) fn fixture(inventory: bool) -> Fixture {
@@ -147,13 +183,33 @@ pub(crate) fn fixture_with_pools(
     inventory: bool,
     pools: Option<Arc<dyn warm_pools::WarmPoolAdministration>>,
 ) -> Fixture {
-    let activity = Arc::new(MemoryActivity::default());
+    fixture_with_configure(inventory, pools, |state, _| state)
+}
+
+fn fixture_with_options(
+    inventory: bool,
+    pools: Option<Arc<dyn warm_pools::WarmPoolAdministration>>,
+    diagnostics: Option<Arc<layer2_core::binding_diagnostics::BindingDiagnosticsService>>,
+) -> Fixture {
+    fixture_with_configure(inventory, pools, |state, _| match diagnostics {
+        Some(service) => state.with_binding_diagnostics(service),
+        None => state,
+    })
+}
+
+pub(crate) fn fixture_with_configure(
+    inventory: bool,
+    pools: Option<Arc<dyn warm_pools::WarmPoolAdministration>>,
+    configure: impl FnOnce(AdminState, &Arc<InMemorySandboxStore>) -> AdminState,
+) -> Fixture {
+    let store = Arc::new(MemorySettings::default());
+    let activity = store.activity.clone();
     let activity_service = ActivityService::new(activity.clone());
-    let settings = Arc::new(PlatformSettingsService::new(
-        Arc::new(MemorySettings::default()),
-        Arc::clone(&activity_service),
-    ));
     let sandboxes = Arc::new(InMemorySandboxStore::default());
+    let settings = Arc::new(
+        PlatformSettingsService::new(store, Arc::clone(&activity_service))
+            .with_sandbox_quotas(sandboxes.clone()),
+    );
     let profiles = Arc::new(InMemoryProfileStore::default());
     let retirement = Arc::new(StoredSandboxRetirement::new(sandboxes.clone()));
     let operators = Arc::new(
@@ -166,7 +222,7 @@ pub(crate) fn fixture_with_pools(
         .with_maintenance(sandboxes.clone()),
     );
     let names = crate::rest::public_names::tests::Names::seeded();
-    let mut state = AdminState::new(settings, operators, activity_service)
+    let mut state = AdminState::new(Arc::clone(&settings), operators, activity_service)
         .with_user_directory(layer2_core::UserDirectory::new(names.clone()))
         .with_maintenance(sandboxes.clone())
         .with_runtime_updates(Arc::new(
@@ -182,13 +238,17 @@ pub(crate) fn fixture_with_pools(
         state = state.with_warm_pools(pools);
     }
     Fixture {
-        app: router(state),
+        app: router(configure(state, &sandboxes)),
         sandboxes,
         profiles,
+        settings,
         activity,
         names,
     }
 }
+
+#[path = "admin/binding_holds_tests.rs"]
+pub(in crate::rest) mod binding_holds_tests;
 
 fn request(
     method: Method,
@@ -248,7 +308,7 @@ async fn response_json(response: Response) -> Value {
 }
 
 pub(crate) fn sandbox(id: &str, owner: &str, version: &str) -> Sandbox {
-    Sandbox {
+    let mut sandbox = Sandbox {
         id: SandboxId(id.into()),
         owner: SubjectId::new(owner),
         name: format!("Sandbox {id}"),
@@ -262,7 +322,7 @@ pub(crate) fn sandbox(id: &str, owner: &str, version: &str) -> Sandbox {
                 runtime_image: None,
                 cpu_millis: 1_000,
                 memory_mib: 2_048,
-                nyxid_services: vec![],
+                service_scopes: vec![],
                 agent_provider: layer2_core::profiles::AgentProvider::Codex,
                 model_access: layer2_core::profiles::ModelAccess::ChronoaiManaged,
                 max_workspaces: 4,
@@ -293,22 +353,21 @@ pub(crate) fn sandbox(id: &str, owner: &str, version: &str) -> Sandbox {
             revoke_debt: Vec::new(),
             sign_in: SandboxSignInState::NotRequired,
         },
-        work: SandboxWorkState::new(SandboxWorkStep::WaitForCredentialRotation, NOW.into()),
+        work: SandboxWorkState::settled(NOW.into()),
         limits: SandboxLimits {
             max_workspaces: 4,
             max_agents_per_workspace: 4,
         },
-        lifecycle: layer2_core::sandbox::SandboxLifecycleState {
-            runtime_generation_high_water: 1,
-            ..Default::default()
-        },
+        lifecycle: Default::default(),
         last_activity_at: NOW.into(),
         created_at: NOW.into(),
         updated_at: NOW.into(),
         retired_at: None,
         purge_after: None,
         revision: 1,
-    }
+    };
+    sandbox.lifecycle.runtime_generation_high_water = 1;
+    sandbox
 }
 
 pub(crate) fn agent_profile(id: &str, owner: &str, visibility: ProfileVisibility) -> AgentProfile {
@@ -352,6 +411,9 @@ async fn send(
 #[path = "admin/warm_pools_tests.rs"]
 mod warm_pool_tests;
 
+#[path = "admin/warm_pools_outcome_tests.rs"]
+mod warm_pool_outcome_tests;
+
 #[path = "admin/runtime_update_tests.rs"]
 mod runtime_update_tests;
 
@@ -363,3 +425,9 @@ mod route_contract_1;
 
 #[path = "admin/route_contract_2_tests.rs"]
 mod route_contract_2;
+#[path = "admin/runtime_migration_tests.rs"]
+mod runtime_migration_tests;
+#[path = "admin/sandbox_quotas_tests.rs"]
+mod sandbox_quotas_tests;
+#[path = "admin/settings_limits_tests.rs"]
+mod settings_limits_tests;

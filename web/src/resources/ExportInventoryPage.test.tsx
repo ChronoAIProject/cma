@@ -72,6 +72,7 @@ it('reads fresh authorized data before downloading instead of exporting the disp
 
 it('does not download a late export after the scope changes or access is refused', async () => {
   const createObjectURL = vi.fn();
+  const accessChanged = vi.fn();
   vi.stubGlobal(
     'URL',
     class extends URL {
@@ -87,7 +88,12 @@ it('does not download a late export after the scope changes or access is refused
       }),
   });
   const view = render(
-    <ExportInventoryPage client={client} options={{ organization: 'org' }} disabled={false} />,
+    <ExportInventoryPage
+      client={client}
+      options={{ organization: 'org' }}
+      disabled={false}
+      onAccessChanged={accessChanged}
+    />,
   );
   await userEvent.setup().click(screen.getByRole('button', { name: 'Export this page' }));
   view.rerender(
@@ -95,10 +101,12 @@ it('does not download a late export after the scope changes or access is refused
       client={client}
       options={{ organization: 'another-org' }}
       disabled={false}
+      onAccessChanged={accessChanged}
     />,
   );
   await act(async () => finish?.(Response.json({ items: [row] })));
   expect(createObjectURL).not.toHaveBeenCalled();
+  expect(accessChanged).not.toHaveBeenCalled();
   await userEvent.setup().click(screen.getByRole('button', { name: 'Export this page' }));
   await act(async () =>
     finish?.(
@@ -106,5 +114,10 @@ it('does not download a late export after the scope changes or access is refused
     ),
   );
   expect(await screen.findByRole('alert')).toHaveTextContent('Access removed');
+  expect(createObjectURL).not.toHaveBeenCalled();
+  expect(accessChanged).toHaveBeenCalledExactlyOnceWith(true);
+  await userEvent.setup().click(screen.getByRole('button', { name: 'Export this page' }));
+  await act(async () => finish?.(Response.json({ detail: 'Please retry' }, { status: 503 })));
+  expect(accessChanged.mock.calls).toEqual([[true], [false]]);
   expect(createObjectURL).not.toHaveBeenCalled();
 });

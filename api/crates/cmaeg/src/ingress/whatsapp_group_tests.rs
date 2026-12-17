@@ -3,20 +3,9 @@ use crate::whatsapp::groups::tests::{group_text, source_group, GROUP};
 use cmaeg_core::{activity::ConversationKind, seal::ReplyAddress};
 
 #[tokio::test]
-async fn native_whatsapp_group_ingress_gate_replay_and_original_consumer_custody() {
+async fn native_whatsapp_group_ingress_replay_and_original_consumer_custody() {
     let mut setup = Setup::new().await;
     Arc::make_mut(&mut setup.channel).definition.sources = vec![source_group()];
-    assert!(
-        matches!(setup.launch(setup.verified(group_text("wamid.original"),vec![])).await,LaunchOutcome::Refused(p) if p.status==422)
-    );
-    assert!(setup
-        .server
-        .store()
-        .load(&setup.identity("wamid.original"))
-        .await
-        .unwrap()
-        .is_none());
-    setup.state = setup.state.with_whatsapp_groups(true);
     admitted(
         setup
             .launch(setup.verified(group_text("wamid.original"), vec![]))
@@ -39,7 +28,6 @@ async fn native_whatsapp_group_ingress_gate_replay_and_original_consumer_custody
             matches!(event.reply,ReplyAddress::WhatsappGroup(ref reply) if reply.group_id==GROUP && reply.participant_id=="447700900123")
         );
     }
-    setup.state = setup.state.with_whatsapp_groups(false);
     let writes = setup.server.memory.writes.load(Ordering::SeqCst);
     admitted(
         setup
@@ -64,7 +52,6 @@ async fn native_whatsapp_group_media_keeps_independent_issuance_gates() {
         Arc::make_mut(&mut setup.channel).definition.sources = vec![source_group()];
         setup.state = setup
             .state
-            .with_whatsapp_groups(true)
             .with_media_enabled(media)
             .with_whatsapp_media(native);
         let mut message = crate::whatsapp::media_tests::message("document", "wamid.pdf", b"hello");

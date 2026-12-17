@@ -1,0 +1,67 @@
+.fields {
+  display: grid;
+  gap: 12px;
+  width: min(100%, 800px);
+  min-width: 0;
+  margin-inline: auto;
+  padding: 16px;
+  font: var(--dsw-font-s-14);
+  background: var(--dsw-alias-bg-layer-1);
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 12px;
+}
+
+.searchField,
+.results {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.searchField {
+  gap: 4px;
+}
+
+.results {
+  gap: 12px;
+}
+
+.fields .meta {
+  margin: 0;
+  color: var(--dsw-alias-label-secondary);
+  font: var(--dsw-font-xs-13);
+}
+
+.serviceRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+}
+
+.serviceRow > div,
+.fields .fixed > li {
+  overflow-wrap: anywhere;
+}
+
+.fixed {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.fields .fixed > li {
+  display: block;
+  height: auto;
+  min-height: 0;
+  padding: 8px 0;
+}
+
+.fixed > li + li {
+  border-block-start: 1px solid var(--dsw-alias-border-l2);
+}
+
+@media (max-width: 480px), (max-height: 480px) {
+  .serviceRow .action {
+    min-height: 44px;
+  }
+}

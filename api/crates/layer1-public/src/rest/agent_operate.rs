@@ -5,15 +5,20 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
     routing::post,
-    Json, Router,
+    Extension, Json, Router,
 };
+use layer2_core::account_deletion::OpeningAccountStanding;
 use layer2_core::sandbox::{AgentMessageOutcome, AgentStopReason};
 use layer2_core::AgentId;
+
+use super::agent_command_admission::AdmissionCaller;
 
 use super::agent_openapi_shapes::{
     AgentTextRequest, ApprovalDecisionRequest, InputAcceptedView, StopAgentRequest,
 };
-use super::agents::{execute_command, execute_empty_command, AgentRoutesState};
+use super::agents::{
+    execute_command, execute_command_with_claim, execute_empty_command, AgentRoutesState,
+};
 use super::idempotency::{operation_scope, IdempotencyKey, RequestBody};
 use super::instance_problem::InstanceProblem;
 use super::BodyProblem;
@@ -43,6 +48,7 @@ pub(crate) async fn input(
     State(state): State<AgentRoutesState>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     resource: Option<AuthenticatedResourceCaller>,
+    opening: Option<Extension<OpeningAccountStanding>>,
     Path(id): Path<String>,
     key: IdempotencyKey,
     body: Result<RequestBody<AgentTextRequest>, BodyProblem>,
@@ -50,7 +56,10 @@ pub(crate) async fn input(
     if state.commands.is_some() {
         return super::agent_command_admission::with_body(
             &state,
-            resource,
+            AdmissionCaller {
+                resource,
+                opening: opening.as_ref().map(|Extension(proof)| proof),
+            },
             key,
             format!("agent:input:{id}"),
             AgentId(id),
@@ -96,6 +105,7 @@ pub(crate) async fn steer(
     State(state): State<AgentRoutesState>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     resource: Option<AuthenticatedResourceCaller>,
+    opening: Option<Extension<OpeningAccountStanding>>,
     Path(id): Path<String>,
     key: IdempotencyKey,
     body: Result<RequestBody<AgentTextRequest>, BodyProblem>,
@@ -103,7 +113,10 @@ pub(crate) async fn steer(
     if state.commands.is_some() {
         return super::agent_command_admission::with_body(
             &state,
-            resource,
+            AdmissionCaller {
+                resource,
+                opening: opening.as_ref().map(|Extension(proof)| proof),
+            },
             key,
             format!("agent:steer:{id}"),
             AgentId(id),
@@ -144,13 +157,17 @@ pub(crate) async fn interrupt(
     State(state): State<AgentRoutesState>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     resource: Option<AuthenticatedResourceCaller>,
+    opening: Option<Extension<OpeningAccountStanding>>,
     Path(id): Path<String>,
     key: IdempotencyKey,
 ) -> Response {
     if state.commands.is_some() {
         return super::agent_command_admission::without_body(
             &state,
-            resource,
+            AdmissionCaller {
+                resource,
+                opening: opening.as_ref().map(|Extension(proof)| proof),
+            },
             key,
             format!("agent:interrupt:{id}"),
             AgentId(id),
@@ -192,6 +209,7 @@ pub(crate) async fn approval(
     State(state): State<AgentRoutesState>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     resource: Option<AuthenticatedResourceCaller>,
+    opening: Option<Extension<OpeningAccountStanding>>,
     Path((id, request_id)): Path<(String, String)>,
     key: IdempotencyKey,
     body: Result<RequestBody<ApprovalDecisionRequest>, BodyProblem>,
@@ -199,7 +217,10 @@ pub(crate) async fn approval(
     if state.commands.is_some() {
         return super::agent_command_admission::with_body(
             &state,
-            resource,
+            AdmissionCaller {
+                resource,
+                opening: opening.as_ref().map(|Extension(proof)| proof),
+            },
             key,
             operation_scope("agent:approval", &[&id, &request_id]),
             AgentId(id),
@@ -251,20 +272,45 @@ pub(crate) async fn stop(
     body: Result<RequestBody<StopAgentRequest>, BodyProblem>,
 ) -> Response {
     let service = state.agents.clone();
+    #[cfg(feature = "qualification-hooks")]
+    let qualification_state = state.clone();
     let operation_caller = caller.clone();
-    execute_command(
+    let agent_id = AgentId(id.clone());
+    execute_command_with_claim(
         &state,
         &caller,
         key,
         format!("agent:stop:{id}"),
         body,
-        move |body| async move {
-            let _reason = body.reason;
-            service
-                .stop(&operation_caller, &AgentId(id), AgentStopReason::Owner)
-                .await
-                .map_err(InstanceProblem::from_stop)?;
-            Ok(StatusCode::ACCEPTED.into_response())
+        move |body, _guard| {
+            #[cfg(feature = "qualification-hooks")]
+            let qualification = qualification_state.qualification_for(
+                _guard,
+                layer2_core::qualification::ControlOperation::Stop,
+                &agent_id,
+            );
+            async move {
+                let _reason = body.reason;
+                #[cfg(feature = "qualification-hooks")]
+                if let Some((checkpoint, context)) = qualification {
+                    service
+                        .stop_with_checkpoint(
+                            &operation_caller,
+                            &agent_id,
+                            AgentStopReason::Owner,
+                            context,
+                            checkpoint.as_ref(),
+                        )
+                        .await
+                        .map_err(InstanceProblem::from_stop)?;
+                    return Ok(StatusCode::ACCEPTED.into_response());
+                }
+                service
+                    .stop(&operation_caller, &agent_id, AgentStopReason::Owner)
+                    .await
+                    .map_err(InstanceProblem::from_stop)?;
+                Ok(StatusCode::ACCEPTED.into_response())
+            }
         },
     )
     .await

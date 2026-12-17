@@ -1,6 +1,7 @@
 use super::*;
 use crate::{
-    AdapterError, RuntimeFinalityReceipt, RuntimeProviderIncarnation, RuntimeProvisionReceipt,
+    AdapterError, RuntimeAllocationAbsence, RuntimeFinalityReceipt, RuntimeProviderIncarnation,
+    RuntimeProvisionReceipt,
 };
 
 pub(crate) const DISPATCH_LABEL: &str = "cma/provider-dispatch";
@@ -160,6 +161,85 @@ impl BatchSandboxReclaimer {
             ));
         }
         Ok(())
+    }
+
+    /// Read the original allocation and its Pods in the recorded provider scope.
+    /// A rebound name prevents release even if the original UID has disappeared.
+    pub async fn observe_allocation_absence(
+        &self,
+        original: &RuntimeProvisionReceipt,
+    ) -> crate::Result<RuntimeAllocationAbsence> {
+        original.validate()?;
+        self.require_finality_scope()?;
+        if self.scope.as_ref() != Some(&original.incarnation.scope)
+            || self.namespace != original.incarnation.namespace
+            || original.handle().as_str() != original.incarnation.name
+            || original.incarnation.name.len() > 253
+            || !original.incarnation.name.bytes().all(|byte| {
+                byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'-' | b'.')
+            })
+        {
+            return Err(AdapterError::Rejected(
+                "allocation absence belongs to another provider scope".into(),
+            ));
+        }
+        self.require_allocation_name_absent(&original.incarnation)
+            .await?;
+        let pods_version = self
+            .absent_owned_pods(&original.incarnation.uid)
+            .await?
+            .ok_or_else(|| {
+                AdapterError::Unavailable("original allocation still owns Pods".into())
+            })?;
+        if !crate::provider_finality::identifier(&pods_version) || pods_version == "0" {
+            return Err(AdapterError::Unavailable(
+                "Pod observation has no version".into(),
+            ));
+        }
+        let runtime_version = self
+            .require_allocation_name_absent(&original.incarnation)
+            .await?;
+        Ok(RuntimeAllocationAbsence {
+            original: original.incarnation.clone(),
+            runtime_version,
+            pods_version,
+        })
+    }
+
+    async fn require_allocation_name_absent(
+        &self,
+        original: &RuntimeProviderIncarnation,
+    ) -> crate::Result<String> {
+        let rows = self
+            .api
+            .list(&ListParams::default().fields(&format!("metadata.name={}", original.name)))
+            .await
+            .map_err(|error| kube_error("observe original allocation name", error))?;
+        if rows.items.len() > 1
+            || rows
+                .metadata
+                .continue_
+                .is_some_and(|value| !value.is_empty())
+        {
+            return Err(AdapterError::Rejected(
+                "allocation absence listing is incomplete".into(),
+            ));
+        }
+        if let Some(row) = rows.items.first() {
+            return Err(
+                if row.metadata.uid.as_deref() == Some(original.uid.as_str()) {
+                    AdapterError::Unavailable("original allocation is still present".into())
+                } else {
+                    AdapterError::Rejected("original allocation name was replaced".into())
+                },
+            );
+        }
+        rows.metadata
+            .resource_version
+            .filter(|value| crate::provider_finality::identifier(value) && value != "0")
+            .ok_or_else(|| {
+                AdapterError::Unavailable("allocation observation has no version".into())
+            })
     }
 
     pub(crate) async fn finalize_bound_runtime(

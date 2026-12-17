@@ -77,8 +77,10 @@ pub(crate) async fn warm_fixture(
         store,
         source: None,
         native: None,
+        measured: None,
         cluster: "fixture".into(),
         enabled: false,
+        zero_list_mode: false,
     };
     let holder = format!("warm-fixture-{}", uuid::Uuid::new_v4().simple());
     let result = worker.schedule_warm_views(&holder).await;

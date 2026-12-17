@@ -1,4 +1,8 @@
-use super::{error, ResponsesV2State};
+use super::{
+    error,
+    read_cycle::{read_category, ObservationFailures},
+    ResponsesV2State,
+};
 use crate::AuthenticatedResourceCaller;
 use axum::{
     extract::{Path, Query, State},
@@ -8,17 +12,18 @@ use axum::{
 };
 use layer2_core::{
     ids::{AgentCommandId, AgentResponseId},
-    sandbox::{
-        agent_io::{CommandStatusView, CommandSubmissionSource},
-        AgentEventStreamAuthorization,
-    },
+    sandbox::agent_io::{CommandAdmissionError, CommandLedgerError, CommandSubmissionSource},
     AgentId,
 };
-use serde::Deserialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
-
 type Auth = Result<AuthenticatedResourceCaller, crate::auth::NotAuthenticated>;
+pub(super) type Opening =
+    Option<axum::Extension<layer2_core::account_deletion::OpeningAccountStanding>>;
+
+#[path = "routes_authority.rs"]
+mod authority;
+use authority::{authorize, ReadPolicy};
 
 #[path = "routes_output.rs"]
 pub(super) mod output;
@@ -34,6 +39,9 @@ pub(super) struct CreateV2ResponseRequest {
     model: Option<String>,
     metadata: Option<BTreeMap<String, String>>,
     event_context: Option<super::event_context::EventContext>,
+    /// Admit only while this terminal Turn is still the latest, with no intervening input.
+    #[schema(minimum = 1, maximum = 9223372036854775807_u64)]
+    after_turn_sequence: Option<u64>,
     answer_context: Option<crate::conversation::AnswerContextRequest>,
     task_acceptance: Option<crate::rest::task_acceptance_shapes::TaskAcceptanceRequestView>,
     /// Exact provider binding generation; valid only with a binding credential.
@@ -41,7 +49,17 @@ pub(super) struct CreateV2ResponseRequest {
     binding_generation: Option<u64>,
     store: Option<bool>,
 }
-#[utoipa::path(post, path = "/api/v2/responses", tag = "responses v2", request_body = CreateV2ResponseRequest, params(("Idempotency-Key" = Option<String>, Header)), responses((status = 200, body = String, content_type = "text/event-stream"), (status = 422, body = Value)))]
+#[utoipa::path(
+    post, path = "/api/v2/responses", tag = "responses v2",
+    request_body = CreateV2ResponseRequest,
+    params(("Idempotency-Key" = Option<String>, Header)),
+    responses(
+        (status = 200, body = String, content_type = "text/event-stream"),
+        (status = 400, description = "Malformed or missing JSON (invalid_json)", body = error::ResponsesV2ErrorEnvelope),
+        (status = 409, description = "Command admission conflict", body = error::ResponsesV2ErrorEnvelope),
+        (status = 422, description = "Invalid request fields or reuse of a message key with different input (agent_command_key_conflict)", body = error::ResponsesV2ErrorEnvelope)
+    )
+)]
 pub(super) async fn create(
     State(state): State<ResponsesV2State>,
     auth: Auth,
@@ -50,7 +68,20 @@ pub(super) async fn create(
 ) -> Response {
     submit(state, auth, headers, body, None).await
 }
-#[utoipa::path(post, path = "/api/v2/agents/{agent_id}/responses", tag = "responses v2", request_body = CreateV2ResponseRequest, params(("agent_id" = String, Path), ("Idempotency-Key" = Option<String>, Header)), responses((status = 200, body = String, content_type = "text/event-stream"), (status = 422, body = Value)))]
+#[utoipa::path(
+    post, path = "/api/v2/agents/{agent_id}/responses", tag = "responses v2",
+    request_body = CreateV2ResponseRequest,
+    params(("agent_id" = String, Path), ("Idempotency-Key" = Option<String>, Header),
+        ("Prefer" = Option<String>, Header, description = "For keyed Agent input, return=minimal requests only the authorized receipt IDs.")),
+    responses(
+        (status = 200, body = String, content_type = "text/event-stream"),
+        (status = 204, description = "Durable input receipt. Observe the Agent or response independently.", headers(
+            ("x-cma-command-id" = String), ("x-cma-response-id" = String), ("Preference-Applied" = String))),
+        (status = 400, description = "Malformed or missing JSON (invalid_json)", body = error::ResponsesV2ErrorEnvelope),
+        (status = 409, description = "Command admission conflict", body = error::ResponsesV2ErrorEnvelope),
+        (status = 422, description = "Invalid request fields or reuse of a message key with different input (agent_command_key_conflict)", body = error::ResponsesV2ErrorEnvelope)
+    )
+)]
 pub(super) async fn create_alias(
     State(state): State<ResponsesV2State>,
     auth: Auth,
@@ -107,6 +138,11 @@ async fn submit(
     };
     let binding =
         auth.context.credential_source == layer2_core::resource_access::CredentialSource::Binding;
+    let receipt_only = !binding
+        && alias.is_some()
+        && headers.contains_key("idempotency-key")
+        && crate::agent_v2::preference(&headers, "return=minimal");
+    let credential_deadline = auth.context.credential_deadline();
     if !binding && body.get("event_context").is_some() {
         return error::error(
             StatusCode::FORBIDDEN,
@@ -141,11 +177,8 @@ async fn submit(
     };
     let binding_generation = binding_policy.as_ref().map(|policy| policy.generation);
     // A binding's URL and body may use different aliases of the same Agent.
-    let parse_alias = if binding && body.get("conversation").is_some() {
-        None
-    } else {
-        alias.clone()
-    };
+    let use_body_alias = binding && body.get("conversation").is_some();
+    let parse_alias = alias.as_ref().filter(|_| !use_body_alias).cloned();
     let mut submission = match super::parse::parse(body, parse_alias, key) {
         Ok(value) => value,
         Err(error) => return *error,
@@ -209,7 +242,7 @@ async fn submit(
         .as_ref()
         .filter(|_| submission.command.external_event().is_some())
         .and_then(|policy| policy.sender_context_revision);
-    if policy_revision.is_some() && submission.command.external_event().is_some() {
+    if policy_revision.is_some() {
         match tokio::time::timeout(
             std::time::Duration::from_secs(5),
             state.apply_sender_context(
@@ -225,23 +258,42 @@ async fn submit(
             Err(_) => return super::routing::error(super::BindingRouteError::SenderUnavailable),
         }
     }
-    let admitted = match state
-        .commands
-        .admit_at_binding_revision(
+    let admission = if binding {
+        state
+            .commands
+            .admit_at_binding_revision(
+                &auth.context,
+                credential.value(),
+                CommandSubmissionSource::Api,
+                submission.clone(),
+                policy_revision,
+            )
+            .await
+    } else {
+        state
+            .commands
+            .admit(
+                &auth.context,
+                credential.value(),
+                CommandSubmissionSource::Api,
+                submission.clone(),
+            )
+            .await
+    };
+    let retained_message = || {
+        state.commands.retained_binding_message(
             &auth.context,
             credential.value(),
-            CommandSubmissionSource::Api,
-            submission.clone(),
-            policy_revision,
+            &submission.agent_id,
+            &submission.idempotency_key,
         )
-        .await
-    {
+    };
+    let admitted = match admission {
         Ok(value) => value,
-        Err(layer2_core::sandbox::agent_io::CommandAdmissionError::Ledger(
-            layer2_core::sandbox::agent_io::CommandLedgerError::IdempotencyConflict,
-        )) if binding
-            && policy_revision.is_none()
-            && submission.command.external_event().is_some() =>
+        Err(CommandAdmissionError::Ledger(CommandLedgerError::IdempotencyConflict))
+            if binding
+                && policy_revision.is_none()
+                && submission.command.external_event().is_some() =>
         {
             match state.replay_sender_context(&auth, &submission).await {
                 Ok(Some(replay)) => match state
@@ -256,19 +308,51 @@ async fn submit(
                     .await
                 {
                     Ok(value) => value,
+                    Err(CommandAdmissionError::Ledger(CommandLedgerError::IdempotencyConflict)) => {
+                        return error::retained_message_conflict(retained_message().await);
+                    }
                     Err(value) => return error::binding_admission(value),
                 },
-                _ => {
-                    return error::binding_admission(
-                        layer2_core::sandbox::agent_io::CommandLedgerError::IdempotencyConflict
-                            .into(),
-                    )
-                }
+                Ok(None) => return error::retained_message_conflict(retained_message().await),
+                Err(response) => return *response,
             }
         }
+        Err(CommandAdmissionError::Ledger(CommandLedgerError::IdempotencyConflict)) => {
+            return if binding {
+                error::retained_message_conflict(retained_message().await)
+            } else {
+                error::message_key_reused()
+            };
+        }
         Err(value) if binding => return error::binding_admission(value),
+        Err(CommandAdmissionError::Ledger(CommandLedgerError::KnownAborted))
+            if headers.contains_key("idempotency-key") =>
+        {
+            return error::admission_aborted()
+        }
         Err(value) => return error::admission(value),
     };
+    if receipt_only {
+        if credential_deadline.is_some_and(|deadline| tokio::time::Instant::now() >= deadline) {
+            return error::unauthenticated();
+        }
+        let Some(id) = &admitted.receipt.response_id else {
+            return error::admission(CommandLedgerError::Corrupt.into());
+        };
+        return (
+            StatusCode::NO_CONTENT,
+            [
+                ("preference-applied", "return=minimal"),
+                ("cache-control", "private, no-store"),
+                ("x-cma-command-id", admitted.receipt.command_id.as_str()),
+                ("x-cma-response-id", id.as_str()),
+            ],
+        )
+            .into_response();
+    }
+    let mut failures =
+        ObservationFailures::new(crate::rest::request_id_from_headers(&headers), true, None);
+    failures.bind(&admitted.receipt);
     let authorization = match state
         .reads
         .authorize_event_stream(
@@ -279,7 +363,10 @@ async fn submit(
         .await
     {
         Ok(value) => value,
-        Err(value) => return error::read(value),
+        Err(value) => {
+            failures.record_open(("authorization_open", read_category(&value)));
+            return error::read(value);
+        }
     };
     super::stream::open(
         state,
@@ -287,29 +374,50 @@ async fn submit(
         admitted.receipt,
         None,
         Some(admitted.turn_sequence.is_some()),
+        failures,
     )
     .await
 }
 
-#[utoipa::path(get, path = "/api/v2/responses/{response_id}", tag = "responses v2", params(("response_id" = String, Path)), responses((status = 200, body = super::V2ResponseObject), (status = 404, body = Value)))]
+#[utoipa::path(
+    get, path = "/api/v2/responses/{response_id}", tag = "responses v2",
+    params(("response_id" = String, Path)),
+    responses(
+        (status = 200, body = super::V2ResponseObject),
+        (status = 404, description = "Response is missing or current access cannot be established (response_not_found)", body = error::ResponsesV2ErrorEnvelope),
+        (status = 503, description = "Caller-wide access checks or an authorized read are temporarily unavailable (response_unavailable)", body = error::ResponsesV2ErrorEnvelope,
+            headers(("Retry-After" = u64, description = "Seconds to wait before retrying")))
+    )
+)]
 pub(super) async fn retrieve(
     State(state): State<ResponsesV2State>,
     auth: Auth,
+    opening: Opening,
     Path(id): Path<String>,
     query: Result<Query<BTreeMap<String, String>>, axum::extract::rejection::QueryRejection>,
 ) -> Response {
     let Ok(auth) = auth else {
         return error::unauthenticated();
     };
-    match query { Ok(Query(query)) if query.is_empty() => {}, _ => return error::field("query", "responses_field_unsupported", "Retrieve the durable response without query parameters. Use the documented events extension for replay.") }
-    let (authorization, status) = match authorize(&state, &auth, &AgentResponseId(id)).await {
+    if let Err(error) = super::read_query::retrieve(query) {
+        return *error;
+    }
+    let (authorization, status) = match authorize(
+        &state,
+        &auth,
+        &AgentResponseId(id),
+        opening.as_deref(),
+        None,
+        ReadPolicy::Concealed,
+    )
+    .await
+    {
         Ok(value) => value,
         Err(value) => return *value,
     };
     match super::stream::snapshot(&state, &authorization, &status.receipt).await {
         Ok((response, _)) => {
             if state.reads.shared_observation_enabled()
-                && layer2_core::sandbox::agent_observation::observation_agent().is_some()
                 && serde_json::to_vec(&response).map_or(true, |bytes| {
                     bytes.len() > layer2_core::sandbox::store::indexed::OUTPUT_PAGE_BYTES
                 })
@@ -321,96 +429,66 @@ pub(super) async fn retrieve(
         Err(value) => value,
     }
 }
-#[derive(Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub(super) struct ReplayQuery {
-    starting_after: Option<u64>,
-}
-#[utoipa::path(get, path = "/api/v2/responses/{response_id}/events", tag = "responses v2", params(("response_id" = String, Path), ("starting_after" = Option<u64>, Query), ("Last-Event-ID" = Option<String>, Header)), responses((status = 200, body = String, content_type = "text/event-stream")))]
+#[utoipa::path(
+    get, path = "/api/v2/responses/{response_id}/events", tag = "responses v2",
+    params(("response_id" = String, Path), ("starting_after" = Option<u64>, Query), ("Last-Event-ID" = Option<String>, Header)),
+    responses(
+        (status = 200, description = "Response event stream. If starting_after or Last-Event-ID is ahead of durable events and the cursor is checked after headers, the stream sends one event: error frame with JSON data carrying code invalid_replay_cursor and no SSE id, then closes.", body = String, content_type = "text/event-stream"),
+        (status = 404, description = "Response is missing or current access cannot be established (response_not_found)", body = error::ResponsesV2ErrorEnvelope),
+        (status = 422, description = "Invalid replay cursor before the stream opens (invalid_replay_cursor). Includes malformed, conflicting, and overflowing cursors, or a future cursor detected before headers.", body = error::ResponsesV2ErrorEnvelope),
+        (status = 429, description = "Replay admission capacity exhausted", body = crate::rest::ProblemDocument,
+            content_type = "application/problem+json",
+            headers(("Retry-After" = u64, description = "Seconds to wait before retrying replay"))),
+        (status = 503, description = "Caller-wide access checks or an authorized read are temporarily unavailable before the stream opens (response_unavailable)", body = error::ResponsesV2ErrorEnvelope,
+            headers(("Retry-After" = u64, description = "Seconds to wait before retrying")))
+    )
+)]
 pub(super) async fn replay(
     State(state): State<ResponsesV2State>,
     auth: Auth,
+    opening: Opening,
     Path(id): Path<String>,
     headers: HeaderMap,
-    query: Result<Query<ReplayQuery>, axum::extract::rejection::QueryRejection>,
+    query: Result<Query<super::read_query::ReplayQuery>, axum::extract::rejection::QueryRejection>,
 ) -> Response {
     let Ok(auth) = auth else {
         return error::unauthenticated();
     };
-    let Ok(Query(query)) = query else {
-        return error::field(
-            "query",
-            "invalid_replay_cursor",
-            "Only starting_after is supported by this replay extension.",
-        );
+    let after = match super::read_query::replay_cursor(query, &headers) {
+        Ok(after) => after,
+        Err(error) => return *error,
     };
-    if headers.get_all("last-event-id").iter().count() > 1 {
-        return error::field(
-            "Last-Event-ID",
-            "invalid_replay_cursor",
-            "Supply one Last-Event-ID cursor.",
-        );
-    }
-    let header = match headers.get("last-event-id") {
-        None => None,
-        Some(value) => match value
-            .to_str()
-            .ok()
-            .and_then(|value| value.parse::<u64>().ok())
-        {
-            Some(value) => Some(value),
-            None => {
-                return error::field(
-                    "Last-Event-ID",
-                    "invalid_replay_cursor",
-                    "Last-Event-ID must be an unsigned event sequence number.",
-                )
-            }
-        },
-    };
-    if header
-        .zip(query.starting_after)
-        .is_some_and(|(a, b)| a != b)
+    let mut failures =
+        ObservationFailures::new(crate::rest::request_id_from_headers(&headers), false, after);
+    let (authorization, status) = match authorize(
+        &state,
+        &auth,
+        &AgentResponseId(id),
+        opening.as_deref(),
+        Some(&mut failures),
+        ReadPolicy::Concealed,
+    )
+    .await
     {
-        return error::field(
-            "starting_after",
-            "invalid_replay_cursor",
-            "The query cursor and Last-Event-ID must agree.",
-        );
-    }
-    let (authorization, status) = match authorize(&state, &auth, &AgentResponseId(id)).await {
         Ok(value) => value,
         Err(value) => return *value,
     };
+    if after == Some(u64::MAX) {
+        return error::field(
+            "starting_after",
+            "invalid_replay_cursor",
+            "The replay cursor is out of range.",
+        );
+    }
     super::stream::open(
         state,
         authorization,
         status.receipt,
-        query.starting_after.or(header),
-        // Replay is already an established read path. Preserve its legacy
-        // cursor error contract while allowing submit to use the unbound
-        // header fast path; a bound replay still carries the known hint.
+        after,
         status.turn_sequence.map(|_| true),
+        failures,
     )
     .await
-}
-async fn authorize(
-    state: &ResponsesV2State,
-    auth: &AuthenticatedResourceCaller,
-    id: &AgentResponseId,
-) -> Result<(AgentEventStreamAuthorization, CommandStatusView), Box<Response>> {
-    let credential = auth.credential.as_ref().map(|value| value.value());
-    let value = state
-        .commands
-        .response_status(&auth.context, credential, id)
-        .await
-        .map_err(|value| Box::new(error::admission(value)))?;
-    let authorization = state
-        .reads
-        .authorize_event_stream(&auth.context, credential, &value.receipt.agent_id)
-        .await
-        .map_err(|value| Box::new(error::read(value)))?;
-    Ok((authorization, value))
 }
 
 #[utoipa::path(get, path = "/api/v2", tag = "responses v2", responses((status = 200, body = Value)))]

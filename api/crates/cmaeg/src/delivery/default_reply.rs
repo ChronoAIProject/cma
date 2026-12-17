@@ -79,7 +79,13 @@ impl Sender {
                 let mut addressed = event.clone();
                 addressed.reply = ReplyAddress::None;
                 self.custom
-                    .reply(context.gate, context.channel, &addressed, message)
+                    .reply_with_wire(
+                        context.gate,
+                        context.channel,
+                        &addressed,
+                        message,
+                        context.wire,
+                    )
                     .await
             }
             DefaultDestination::Relay {

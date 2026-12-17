@@ -4,10 +4,7 @@ use super::{
 };
 use crate::{
     resource_access::ResourceOwner,
-    sandbox::{
-        Agent, AgentStatus, AgentWorkStep, Sandbox, SandboxStatus, SandboxWorkStep, Workspace,
-        WorkspaceStatus, WorkspaceWorkStep,
-    },
+    sandbox::{Agent, AgentStatus, Sandbox, SandboxStatus, Workspace, WorkspaceStatus},
     AgentId, SubjectId,
 };
 use serde::{Deserialize, Serialize};
@@ -279,11 +276,7 @@ pub fn reset_eligibility(
     if agent.status != AgentStatus::Deleted {
         return Err(refuse("partition_reset_agent_not_deleted"));
     }
-    if agent.work.step != AgentWorkStep::None
-        || agent.work.lease.is_some()
-        || !agent.work.cleanup_debt.is_empty()
-        || agent.requested_stop_reason.is_some()
-    {
+    if !agent.work.is_settled() || agent.requested_stop_reason.is_some() {
         return Err(refuse("partition_reset_cleanup_pending"));
     }
     let (Some(sandbox), Some(workspace)) = (sandbox, workspace) else {
@@ -298,11 +291,9 @@ pub fn reset_eligibility(
             sandbox.status,
             SandboxStatus::Active | SandboxStatus::Paused
         )
-        || sandbox.work.step != SandboxWorkStep::None
-        || sandbox.work.lease.is_some()
+        || sandbox.credential.pending.is_some()
+        || !sandbox.credential.revoke_debt.is_empty()
         || workspace.status != WorkspaceStatus::Ready
-        || workspace.work.step != WorkspaceWorkStep::None
-        || workspace.work.lease.is_some()
     {
         return Err(refuse("partition_reset_parents_unavailable"));
     }
@@ -310,6 +301,29 @@ pub fn reset_eligibility(
 }
 
 impl super::BindingService {
+    pub async fn conversation_reset_receipt(
+        &self,
+        caller: &crate::Caller,
+        mut request: ConversationResetRequest,
+    ) -> Result<Option<ConversationResetReceipt>, BindingError> {
+        request.manager = caller.subject.clone();
+        request.validate()?;
+        let binding = self
+            .read_for_retirement(caller, &request.binding_id)
+            .await?;
+        let scope = if request.idempotency_binding_id == request.binding_id {
+            binding.clone()
+        } else {
+            self.read_for_retirement(caller, &request.idempotency_binding_id)
+                .await?
+        };
+        request.authorize(&binding, &scope)?;
+        self.store
+            .conversation_reset_state(&request.idempotency_binding_id)
+            .await?
+            .replay(&request)
+    }
+
     pub async fn reset_conversation(
         &self,
         caller: &crate::Caller,

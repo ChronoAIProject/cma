@@ -1,6 +1,51 @@
 use super::*;
 
 #[tokio::test(start_paused = true)]
+async fn local_hold_metric_reports_failure_backoff_and_clear_only_when_enabled() {
+    let recorder = metrics_exporter_prometheus::PrometheusBuilder::new().build_recorder();
+    let handle = recorder.handle();
+    let _recording = metrics::set_default_local_recorder(&recorder);
+    for enabled in [false, true] {
+        let (_, reconciler) = setup(1, Duration::ZERO).await;
+        let reconciler = reconciler.with_binding_hold_metrics(enabled);
+        let row = sandbox(0);
+        reconciler
+            .binding_holds
+            .begin(&row, &[])
+            .unwrap()
+            .unavailable();
+        drop(reconciler.binding_holds.report_on_drop());
+        assert!(reconciler.binding_is_held(&row.id));
+        if !enabled {
+            assert!(!handle.render().contains("cma_sandbox_binding_holds_local"));
+            continue;
+        }
+        assert!(handle
+            .render()
+            .lines()
+            .any(|line| line == "cma_sandbox_binding_holds_local 1"));
+        tokio::time::advance(Duration::from_secs(29)).await;
+        assert!(reconciler.binding_holds.begin(&row, &[]).is_none());
+        assert!(handle
+            .render()
+            .lines()
+            .any(|line| line == "cma_sandbox_binding_holds_local 1"));
+        tokio::time::advance(Duration::from_secs(1)).await;
+        reconciler
+            .binding_holds
+            .begin(&row, &[])
+            .unwrap()
+            .complete();
+        drop(reconciler.binding_holds.report_on_drop());
+        assert!(!reconciler.binding_is_held(&row.id));
+        assert!(handle
+            .render()
+            .lines()
+            .any(|line| line == "cma_sandbox_binding_holds_local 0"));
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn raced_recovery_is_reported_separately_from_cancellation() {
     let (_store, reconciler) = setup(1, Duration::ZERO).await;
     let output = Output::default();
@@ -21,7 +66,7 @@ async fn raced_recovery_is_reported_separately_from_cancellation() {
 
 #[tokio::test(start_paused = true)]
 async fn binding_failures_back_off_across_sweeps_and_success_resets_attempts() {
-    let (store, reconciler) = setup(2, Duration::ZERO).await;
+    let (_, reconciler) = setup(2, Duration::ZERO).await;
     let output = Output::default();
     let subscriber = tracing_subscriber::fmt()
         .without_time()
@@ -31,39 +76,35 @@ async fn binding_failures_back_off_across_sweeps_and_success_resets_attempts() {
     let _guard = tracing::subscriber::set_default(subscriber);
     let span = tracing::info_span!("caller", private_context = "private conversation");
     let _entered = span.enter();
-    for (attempt, delay) in [30, 60, 120, 240, 300, 300].into_iter().enumerate() {
-        store.fail("get", "sbx_000", Failure::Unavailable);
-        complete(&reconciler).await;
-        assert!(reconciler.binding_holds.contains("sbx_000"));
-        assert_eq!(
-            store
-                .keys("get")
-                .iter()
-                .filter(|id| *id == "sbx_000")
-                .count(),
-            attempt + 1
-        );
-        assert!(!store.keys("pause").contains(&"sbx_000".into()));
-        assert!(store.keys("pause").contains(&"sbx_001".into()));
+    let row = sandbox(0);
+    for delay in [30, 60, 120, 240, 300, 300] {
+        reconciler
+            .binding_holds
+            .begin(&row, &[])
+            .unwrap()
+            .unavailable();
+        drop(reconciler.binding_holds.report_on_drop());
+        assert!(reconciler.binding_is_held(&row.id));
+        assert!(!reconciler.binding_is_held(&sandbox(1).id));
         tokio::time::advance(Duration::from_secs(delay - 1)).await;
-        complete(&reconciler).await;
-        assert_eq!(
-            store
-                .keys("get")
-                .iter()
-                .filter(|id| *id == "sbx_000")
-                .count(),
-            attempt + 1
-        );
+        assert!(reconciler.binding_holds.begin(&row, &[]).is_none());
         tokio::time::advance(Duration::from_secs(1)).await;
     }
-    complete(&reconciler).await;
-    assert!(!reconciler.binding_holds.contains("sbx_000"));
-    store.fail("get", "sbx_000", Failure::Corrupt);
-    complete(&reconciler).await;
+    reconciler
+        .binding_holds
+        .begin(&row, &[])
+        .unwrap()
+        .complete();
+    assert!(!reconciler.binding_is_held(&row.id));
+    reconciler.binding_holds.begin(&row, &[]).unwrap().refused();
+    drop(reconciler.binding_holds.report_on_drop());
     tokio::time::advance(Duration::from_secs(30)).await;
-    complete(&reconciler).await;
-    assert!(!reconciler.binding_holds.contains("sbx_000"));
+    reconciler
+        .binding_holds
+        .begin(&row, &[])
+        .unwrap()
+        .complete();
+    assert!(!reconciler.binding_is_held(&row.id));
     let logs = String::from_utf8(output.0.lock().unwrap().clone()).unwrap();
     let holds = logs
         .lines()
@@ -72,42 +113,10 @@ async fn binding_failures_back_off_across_sweeps_and_success_resets_attempts() {
     assert!(holds
         .iter()
         .any(|line| line.contains("reason=\"unavailable\"") && line.contains("held_bindings=1")));
-    assert!(holds.iter().any(|line| line.contains("reason=\"corrupt\"")));
+    assert!(holds.iter().any(|line| line.contains("reason=\"refused\"")));
     assert!(holds.iter().all(|line| !line.contains("sbx_")
         && !line.contains("private conversation")
         && !line.contains("fixture")));
-}
-
-#[tokio::test(start_paused = true)]
-async fn timeout_and_cancellation_hold_the_row_but_release_the_cursor() {
-    for cancel in [false, true] {
-        let (store, reconciler) = setup(2, Duration::ZERO).await;
-        store.fail("get", "sbx_000", Failure::Deadline);
-        let started = Instant::now();
-        if cancel {
-            assert!(tokio::time::timeout(
-                Duration::from_secs(1),
-                reconciler.run_due(SystemTime::now())
-            )
-            .await
-            .is_err());
-            assert_eq!(started.elapsed(), Duration::from_secs(1));
-        }
-        complete(&reconciler).await;
-        if !cancel {
-            assert_eq!(started.elapsed(), OPERATION);
-        }
-        assert!(reconciler.binding_holds.contains("sbx_000"));
-        assert_eq!(store.keys("get"), ["sbx_000", "sbx_001"]);
-        assert_eq!(store.keys("pause"), ["sbx_001"]);
-        // The interval begins at completion, not at the start of slow I/O.
-        tokio::time::advance(Duration::from_secs(29)).await;
-        complete(&reconciler).await;
-        assert!(reconciler.binding_holds.contains("sbx_000"));
-        tokio::time::advance(Duration::from_secs(1)).await;
-        complete(&reconciler).await;
-        assert!(!reconciler.binding_holds.contains("sbx_000"));
-    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -142,11 +151,20 @@ async fn held_binding_retains_foreign_handle_and_home_owner_while_other_orphans_
     store.inner.save_sandbox(1, held.clone()).await.unwrap();
     complete(&reconciler).await;
     assert!(reconciler.binding_holds.contains("sbx_000"));
-    assert!(reconciler.binding_holds.contains("sbx_foreign"));
+    let remaining = reconciler.adapter.runtime_inventory().await.unwrap();
+    let owned = remaining.iter().find(|row| row.handle == runtime).unwrap();
+    assert!(reconciler.binding_holds.protects_runtime(owned));
+    let custody = BindingResources::from_global_authority([&held], &remaining);
+    let mut aliased_home =
+        crate::sandbox::reconciliation::startup::targets::inventory_fixture::Homes::new(
+            "foreign", 1,
+        )
+        .rows
+        .remove(0);
+    aliased_home.request.sandbox_id = owned.sandbox_id.clone();
+    assert!(custody.protects_home(&aliased_home));
     assert_eq!(store.inner.get_sandbox(&held.id).await.unwrap(), Some(held));
     assert!(!store.keys("runtime_fence").contains(&"sbx_foreign".into()));
-    let remaining = reconciler.adapter.runtime_inventory().await.unwrap();
-    assert!(remaining.iter().any(|r| r.handle == runtime));
     assert!(!remaining.iter().any(|r| r.handle == orphan));
     assert_eq!(store.keys("pause"), ["sbx_001"]);
 }
@@ -189,15 +207,225 @@ async fn each_ambiguous_binding_protects_its_runtime_owner() {
         expected.push(row);
     }
     complete(&reconciler).await;
-    assert_eq!(store.keys("get"), ["sbx_000", "sbx_001"]);
-    assert!(reconciler.binding_holds.contains("sbx_foreign"));
+    // Both observed leases and both saved maintenance candidates were read.
     assert_eq!(
-        reconciler.adapter.runtime_inventory().await.unwrap().len(),
-        2
+        store.keys("get"),
+        ["sbx_000", "sbx_001", "sbx_000", "sbx_001"]
     );
+    let remaining = reconciler.adapter.runtime_inventory().await.unwrap();
+    assert_eq!(remaining.len(), 2);
+    assert!(remaining
+        .iter()
+        .all(|row| reconciler.binding_holds.protects_runtime(row)));
     assert!(store.keys("runtime_fence").is_empty());
     assert!(store.keys("pause").is_empty());
     for row in expected {
         assert_eq!(store.inner.get_sandbox(&row.id).await.unwrap(), Some(row));
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn terminal_retired_sandboxes_skip_binding_rereads_while_live_rows_reconcile() {
+    let (store, reconciler) = setup(5, Duration::ZERO).await;
+    for index in [0, 2, 4] {
+        let mut row = sandbox(index);
+        row.status = SandboxStatus::Retired;
+        row.retired_at = Some(row.updated_at.clone());
+        row.revision += 1;
+        row.validate().unwrap();
+        store.inner.save_sandbox(1, row).await.unwrap();
+    }
+    complete(&reconciler).await;
+    // Binding rereads skip the terminal rows. The manual-update phase then
+    // rereads each Active maintenance candidate once; retired rows never.
+    assert!(store.keys("direct_get").is_empty());
+    assert_eq!(store.keys("get"), ["sbx_001", "sbx_003"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn retired_sandbox_clears_its_hold_and_reclaims_an_orphan_runtime() {
+    let (store, reconciler) = setup(2, Duration::ZERO).await;
+    // A held row retires before the next page.
+    reconciler
+        .binding_holds
+        .begin(&sandbox(0), &[])
+        .unwrap()
+        .unavailable();
+    assert!(reconciler.binding_is_held(&SandboxId("sbx_000".into())));
+
+    // Both sandboxes retire before sweep 2; sbx_001 still has an orphan provider runtime.
+    for index in [0, 1] {
+        let mut row = sandbox(index);
+        row.status = SandboxStatus::Retired;
+        row.retired_at = Some(row.updated_at.clone());
+        row.lifecycle.runtime_generation_high_water = 1;
+        row.revision += 1;
+        row.validate().unwrap();
+        store.inner.save_sandbox(1, row).await.unwrap();
+    }
+    let orphan = reconciler
+        .adapter
+        .provision(&SandboxSpec {
+            sandbox_id: "sbx_001".into(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+
+    // The next sweep clears the terminal row's hold and reclaims the orphan.
+    tokio::time::advance(Duration::from_secs(30)).await;
+    complete(&reconciler).await;
+    assert!(!reconciler.binding_is_held(&SandboxId("sbx_000".into())));
+    assert!(reconciler
+        .adapter
+        .runtime_inventory()
+        .await
+        .unwrap()
+        .iter()
+        .all(|observed| observed.handle != orphan));
+    // The terminal binding is settled from its page snapshot. The orphan's
+    // physical removal still needs a fresh read of its durable owner.
+    assert!(store.keys("direct_get").is_empty());
+    assert_eq!(store.keys("get"), ["sbx_001"]);
+
+    // Sweep 3 performs zero get_sandbox rereads for either settled retired sandbox.
+    let before_sweep3 = store.keys("get").len();
+    complete(&reconciler).await;
+    assert_eq!(store.keys("get").len(), before_sweep3);
+}
+
+#[path = "reconciliation_binding_policy_tests.rs"]
+mod policy_tests;
+
+#[tokio::test(start_paused = true)]
+async fn native_claim_waits_for_exact_runtime_proof_before_reclamation() {
+    use super::home_inventory::{reconciler, ConfirmedLeader};
+    use crate::sandbox::reconciliation::homes::{HomeInventory, HomeInventoryStep, OrphanLease};
+    use crate::sandbox::reconciliation::startup::targets::inventory_fixture::Homes;
+    use std::sync::{Arc, Mutex};
+
+    use layer3_adapter::agent_sandbox::{
+        NativePoolBinding, NativePoolClaim, NativePoolClaimRequest, NativePoolPodPolicy,
+        NativePoolSpec,
+    };
+
+    let local = Homes::new("local", 2);
+    let native = Homes::new("native", 0);
+    let (_, reconciler) = reconciler(&local, &native).await;
+    let lease = OrphanLease {
+        member_instance_id: "fixture-manager".into(),
+        placement_revision: 1,
+        fence: 1,
+    };
+    let authority = ConfirmedLeader(Mutex::new(Some(lease.clone())));
+    let mut inventory = HomeInventory::new(lease, Default::default());
+    let home = local.rows[0].request.clone();
+    inventory.install_claims(vec![NativePoolClaim {
+        name: "fixture-claim".into(),
+        uid: "fixture-claim-uid".into(),
+        resource_version: "1".into(),
+        sandbox_name: Some("fixture-member".into()),
+        request: NativePoolClaimRequest {
+            pool: NativePoolBinding {
+                spec: NativePoolSpec {
+                    cold_canary: false,
+                    generation: 0,
+                    image: layer3_adapter::RuntimeImage {
+                        uri: format!("registry.example/runtime@sha256:{}", "a".repeat(64)),
+                        labels: Default::default(),
+                    },
+                    cpu_millis: 1_000,
+                    memory_mib: 1_024,
+                    home: home.policy.clone(),
+                },
+                pod_policy: NativePoolPodPolicy {
+                    runtime_class: None,
+                    service_account: "fixture".into(),
+                    image_pull_secrets: vec![],
+                    template_network_policy: None,
+                    fs_group_change_policy: None,
+                },
+                name: "fixture-pool".into(),
+                uid: "fixture-pool-uid".into(),
+                template_name: "fixture-template".into(),
+                template_uid: "fixture-template-uid".into(),
+                config_sha256: "a".repeat(64),
+            },
+            home,
+            runtime_generation: 1,
+        },
+    }]);
+    inventory.install_runtime_scan(Box::pin(async {
+        tokio::time::sleep(Duration::from_secs(6)).await;
+        Ok(Vec::new())
+    }));
+
+    let late = local.rows[0].request.sandbox_id.clone();
+    let adapter = Arc::clone(&reconciler.adapter);
+    let exact_id = late.clone();
+    inventory.install_exact_runtime_read(Box::new(move |sandbox_id| {
+        Box::pin(async move {
+            assert_eq!(sandbox_id, exact_id);
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            adapter
+                .provision(&SandboxSpec {
+                    sandbox_id: exact_id,
+                    ..Default::default()
+                })
+                .await?;
+            Ok(true)
+        })
+    }));
+    for _ in 0..12 {
+        assert_eq!(
+            inventory.advance(&reconciler, &authority).await.unwrap(),
+            HomeInventoryStep::Yielded
+        );
+        if inventory.has_runtime_proof() {
+            break;
+        }
+    }
+    assert!(inventory.has_runtime_proof());
+    // The in-memory adapter has no native claim owner. Entering the claim
+    // deletion path before checking runtime presence would fail this step.
+    assert_eq!(
+        inventory.advance(&reconciler, &authority).await.unwrap(),
+        HomeInventoryStep::Yielded
+    );
+
+    inventory.install_exact_runtime_read(Box::new(move |sandbox_id| {
+        Box::pin(async move {
+            assert_eq!(sandbox_id, late);
+            Err(layer3_adapter::AdapterError::Unsupported(
+                "fixture partial read".into(),
+            ))
+        })
+    }));
+    assert_eq!(
+        inventory.advance(&reconciler, &authority).await.unwrap(),
+        HomeInventoryStep::Yielded
+    );
+    assert!(local.removed.lock().unwrap().is_empty());
+
+    let orphan = local.rows[1].request.sandbox_id.clone();
+    inventory.install_exact_runtime_read(Box::new(move |sandbox_id| {
+        Box::pin(async move {
+            assert_eq!(sandbox_id, orphan);
+            Ok(false)
+        })
+    }));
+    for _ in 0..2 {
+        assert_eq!(
+            inventory.advance(&reconciler, &authority).await.unwrap(),
+            HomeInventoryStep::Yielded
+        );
+    }
+    assert_eq!(
+        inventory.advance(&reconciler, &authority).await.unwrap(),
+        HomeInventoryStep::Complete
+    );
+    assert_eq!(
+        *local.removed.lock().unwrap(),
+        [local.rows[1].request.volume_id.clone()]
+    );
 }

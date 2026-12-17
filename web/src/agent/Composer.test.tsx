@@ -120,8 +120,7 @@ it('retains an editable draft and reports saving while holding both Enter and Se
       busy={false}
       inputAvailability={{
         allowed: false,
-        notice: 'Saving progress. Messages will be available when saving finishes.',
-        savingStartedAt: '2026-09-08T00:00:00Z',
+        notice: 'Progress is being saved. Messages will be available when saving finishes.',
       }}
       onSend={onSend}
       onStop={vi.fn()}
@@ -131,11 +130,14 @@ it('retains an editable draft and reports saving while holding both Enter and Se
   await actor.type(field, '  Keep this draft  {Enter}');
   expect(field).toBeEnabled();
   expect(field).toHaveValue('  Keep this draft  ');
-  expect(field).toHaveAccessibleDescription(/Saving progress/);
+  expect(field).toHaveAccessibleDescription(
+    'Progress is being saved. Messages will be available when saving finishes. Draft only',
+  );
   expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
-  expect(screen.getByRole('status').querySelector('time')).toHaveAttribute(
-    'dateTime',
-    '2026-09-08T00:00:00Z',
+  const notice = screen.getByRole('status');
+  expect(notice).toBeVisible();
+  expect(notice).toHaveTextContent(
+    'Progress is being saved. Messages will be available when saving finishes.',
   );
   expect(onSend).not.toHaveBeenCalled();
   rerender(
@@ -237,7 +239,7 @@ it('keeps a failed admission draft byte-for-byte and clears only the accepted dr
   expect(field).toHaveValue('First draft edited');
 });
 
-it('fits new content after each change without accumulating the previous height', () => {
+it('keeps the same fixed editor when a multiline draft is cleared', () => {
   render(
     <Composer
       status="ready"
@@ -249,12 +251,14 @@ it('fits new content after each change without accumulating the previous height'
     />,
   );
   const field = screen.getByRole('textbox', { name: 'Message' });
-  Object.defineProperty(field, 'scrollHeight', { configurable: true, value: 140 });
-  fireEvent.change(field, { target: { value: 'Multiple lines' } });
-  expect(field.style.height).toBe('140px');
-  Object.defineProperty(field, 'scrollHeight', { configurable: true, value: 24 });
+  const send = screen.getByRole('button', { name: 'Send message' });
+  fireEvent.change(field, { target: { value: 'First line\nSecond line\nThird line' } });
+  expect(send).toBeEnabled();
+  expect(field.style.height).toBe('');
   fireEvent.change(field, { target: { value: '' } });
-  expect(field.style.height).toBe('24px');
+  expect(screen.getByRole('textbox', { name: 'Message' })).toBe(field);
+  expect(field.style.height).toBe('');
+  expect(send).toBeDisabled();
 });
 
 it('replaces Send with Stop while an Agent response is running', async () => {
@@ -327,6 +331,34 @@ it('clears the running composer state when the recorded turn completes', () => {
   expect(screen.getByPlaceholderText('Reply to Chrono Agent…')).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Stop response' })).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Send message' })).toBeInTheDocument();
+});
+
+it('keeps focus and draft text when queueing becomes unavailable during a turn', async () => {
+  const actor = userEvent.setup();
+  const onSend = vi.fn();
+  const draw = (allowed: boolean) => (
+    <Composer
+      status="working"
+      running
+      queueWhileRunning
+      inputAvailability={{ allowed, notice: allowed ? undefined : 'Sandbox pause is in progress.' }}
+      busy={false}
+      onSend={onSend}
+      onStop={vi.fn()}
+    />
+  );
+  const { rerender } = render(draw(true));
+  const field = screen.getByRole('textbox', { name: 'Message' });
+  await actor.type(field, 'Draft follow-up');
+  expect(screen.getByRole('button', { name: 'Queue message' })).toBeEnabled();
+  rerender(draw(false));
+  expect(field).toHaveAttribute('placeholder', 'Keep a draft until sending is available');
+  expect(screen.getByRole('button', { name: 'Queue message' })).toBeDisabled();
+  expect(field).toHaveFocus();
+  await actor.keyboard('{Enter}');
+  expect(field).toHaveValue('Draft follow-up');
+  expect(field).toHaveFocus();
+  expect(onSend).not.toHaveBeenCalled();
 });
 
 it('keeps every control inside the box and offers steering only while a turn runs', async () => {

@@ -13,13 +13,18 @@ pub(super) async fn working(
     Agent,
     AdmittedAgentCommand,
 ) {
-    let (client, name, store, agent) = super::super::retained_assessment::fixture(suffix).await;
-    assert!(store
-        .due_agent_work(NOW, 20)
-        .await
-        .unwrap()
-        .contains(&agent.id));
-    let ready = super::super::worker_discovery::finish_legacy_connection(&store, agent).await;
+    let (client, name, store, agent) =
+        super::super::retained_assessment::adopted_starting_fixture(suffix).await;
+    let agent = super::super::worker_discovery::publish_adopted_startup(&store, &agent).await;
+    let (working, command) = begin_working(&store, agent).await;
+    (client, name, store, working, command)
+}
+
+pub(super) async fn begin_working(
+    store: &MongoSandboxStore,
+    ready: Agent,
+) -> (Agent, AdmittedAgentCommand) {
+    assert!(ready.work.is_settled());
     let parent = store.get_sandbox(&ready.sandbox_id).await.unwrap().unwrap();
     let command = record(
         store
@@ -44,7 +49,7 @@ pub(super) async fn working(
     // Keep custody through runtime output. The actual settlement transaction,
     // including abort/unknown retries, must clear this exact original claim.
     let working = store.get_agent(&ready.id).await.unwrap().unwrap();
-    (client, name, store, working, command)
+    (working, command)
 }
 
 pub(super) fn chunk(content: &str) -> ConversationUpdate {

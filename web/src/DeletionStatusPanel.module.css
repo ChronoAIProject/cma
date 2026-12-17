@@ -1,0 +1,4 @@
+.pendingBadge {
+  box-sizing: border-box;
+  min-inline-size: min(100%, 11.5625rem);
+}

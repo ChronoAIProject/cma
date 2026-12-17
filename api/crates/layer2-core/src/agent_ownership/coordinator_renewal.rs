@@ -16,23 +16,69 @@ impl OwnershipCoordinator {
         started: Instant,
         now_ms: i64,
     ) -> Result<(), OwnershipError> {
-        let obsolete = || renewal_obsolete(authority);
+        self.renew_owned_with_episode(authority, started, now_ms, None)
+            .await
+    }
+
+    pub(super) async fn renew_owned_with_episode(
+        &self,
+        authority: &Arc<Authority>,
+        started: Instant,
+        now_ms: i64,
+        episode: Option<super::super::heartbeat_retry::TransientEpisode>,
+    ) -> Result<(), OwnershipError> {
+        if self.contains_failures() {
+            // Read the receiver outcome before rechecking retirement: a
+            // concurrent retirement can register a failure between the two.
+            if let Some(error) = authority
+                .settlement_error()
+                .filter(|_| !renewal_obsolete(authority))
+            {
+                return Err(error);
+            }
+        }
+        let normalize = || {
+            self.contains_failures()
+                && self.is_ready()
+                && episode.is_some_and(|episode| authority.retire_retry_expiry(episode))
+        };
         let fatal = |stage, error| self.maintenance_error(stage, Some(authority), error);
-        if self
-            .live_renewal_deadline(authority, "owner_dispatch_deadline")?
-            .is_none()
-        {
+        if self.contains_failures() && !authority.is_current() && normalize() {
             return Ok(());
         }
-        let renewal = tokio::time::timeout(
-            Duration::from_millis(STORE_DEADLINE_MS),
-            self.store.renew(&authority.token),
-        );
+        let Some(previous_deadline) =
+            self.live_renewal_deadline(authority, "owner_dispatch_deadline")?
+        else {
+            return Ok(());
+        };
+        let renewal = tokio::time::timeout(Duration::from_millis(STORE_DEADLINE_MS), async {
+            #[cfg(feature = "qualification-hooks")]
+            if let Some(hook) = self.qualification_renewal.get() {
+                let window = super::qualification::RenewalWindow { started, now_ms };
+                if self.contains_failures() {
+                    return authority
+                        .renew_store_qualified(window, || hook.take_renewal(authority, window))
+                        .await;
+                }
+                if let Some(attempt) = hook.take_renewal(authority, window) {
+                    let result = attempt.write.await;
+                    return attempt
+                        .waiter
+                        .deliver(result, window, &authority.token)
+                        .await;
+                }
+            }
+            if self.contains_failures() {
+                authority.renew_store_owned().await
+            } else {
+                self.store.renew(&authority.token).await
+            }
+        });
         tokio::pin!(renewal);
         let result = tokio::select! {
             biased;
             _ = authority.revoked() => {
-                if !obsolete() {
+                if !renewal_obsolete(authority) && !normalize() {
                     return Err(fatal("owner_active_deadline", OwnershipError::Stale));
                 }
                 // A deliberate handoff/cancellation must not revive authority.
@@ -41,74 +87,35 @@ impl OwnershipCoordinator {
             }
             result = &mut renewal => result,
         };
+        // Use the dispatch deadline so the sample shows how close the call came to losing the lease.
+        let headroom = previous_deadline.saturating_duration_since(Instant::now());
+        metrics::histogram!("cma_agent_ownership_renewal_headroom_seconds")
+            .record(headroom.as_secs_f64());
         let reason = match result {
             Err(_) => "renewal_call_timeout",
             Ok(Err(OwnershipError::Unavailable(_))) => "renewal_store_unavailable",
-            Ok(Err(OwnershipError::Stale)) if obsolete() => return Ok(()),
+            Ok(Err(OwnershipError::Stale)) if renewal_obsolete(authority) => return Ok(()),
             Ok(Err(error)) => return Err(fatal("owner_store_renew", error)),
-            Ok(Ok(lease)) => return self.apply_renewal(authority, started, now_ms, &lease),
+            Ok(Ok(lease)) => {
+                // A different token is an invariant failure, not a late success
+                // for this captured authority, even if it has since retired.
+                require_same_token(&authority.token, &lease)
+                    .map_err(|error| fatal("owner_same_token", error))?;
+                let until = deadline(started, now_ms, lease.expires_at_ms)
+                    .map_err(|error| fatal("owner_store_deadline", error))?;
+                if self.contains_failures() && !authority.is_current() && normalize() {
+                    return Ok(());
+                }
+                let Some(_member) = self.member_for_owner_publication(authority)? else {
+                    return Ok(());
+                };
+                return match authority.renew_until(until) {
+                    Ok(()) => Ok(()),
+                    Err(_) if renewal_obsolete(authority) => Ok(()),
+                    Err(error) => Err(fatal("owner_local_renew", error)),
+                };
+            }
         };
-        self.contain_unavailable_renewal(authority, reason)
-    }
-
-    pub(super) fn apply_renewal(
-        &self,
-        authority: &Authority,
-        started: Instant,
-        now_ms: i64,
-        lease: &OwnershipLease,
-    ) -> Result<(), OwnershipError> {
-        let fatal = |stage, error| self.maintenance_error(stage, Some(authority), error);
-        // Even a retired capture must never accept a result for another token.
-        require_same_token(&authority.token, lease)
-            .map_err(|error| fatal("owner_same_token", error))?;
-        let until = deadline(started, now_ms, lease.expires_at_ms)
-            .map_err(|error| fatal("owner_store_deadline", error))?;
-        if self
-            .live_renewal_deadline(authority, "owner_result_deadline")?
-            .is_none()
-        {
-            return Ok(());
-        }
-        match authority.renew_until(until) {
-            Ok(()) => Ok(()),
-            Err(_) if self.is_ready() && renewal_obsolete(authority) => Ok(()),
-            Err(error) => Err(fatal("owner_local_renew", error)),
-        }
-    }
-
-    pub(super) fn live_renewal_deadline(
-        &self,
-        authority: &Authority,
-        stage: &'static str,
-    ) -> Result<Option<Instant>, OwnershipError> {
-        if renewal_obsolete(authority) {
-            return Ok(None);
-        }
-        #[cfg(test)]
-        let _ = BEFORE_RENEWAL_DEADLINE.try_with(|hook| hook(authority, stage));
-
-        let deadline = authority
-            .established_deadline()
-            .filter(|until| *until > Instant::now());
-        let stale = || self.maintenance_error(stage, Some(authority), OwnershipError::Stale);
-        if !self.is_ready() {
-            return Err(stale());
-        }
-        // Cancellation and handoff publish their cause before clearing the
-        // deadline. Reclassify after observing the deadline under its lock.
-        if renewal_obsolete(authority) {
-            return Ok(None);
-        }
-        deadline.map(Some).ok_or_else(stale)
-    }
-
-    pub(super) fn contain_unavailable_renewal(
-        &self,
-        authority: &Authority,
-        reason: &'static str,
-    ) -> Result<(), OwnershipError> {
-        let fatal = |stage, error| self.maintenance_error(stage, Some(authority), error);
         if renewal_obsolete(authority) {
             return Ok(());
         }
@@ -141,6 +148,170 @@ impl OwnershipCoordinator {
             ReceiverCancellation::NotLive => {
                 Err(fatal("owner_containment_deadline", OwnershipError::Stale))
             }
+        }
+    }
+
+    pub(super) fn apply_renewal(
+        &self,
+        authority: &Authority,
+        started: Instant,
+        now_ms: i64,
+        lease: &OwnershipLease,
+    ) -> Result<(), OwnershipError> {
+        let fatal = |stage, error| self.maintenance_error(stage, Some(authority), error);
+        require_same_token(&authority.token, lease)
+            .map_err(|error| fatal("owner_same_token", error))?;
+        let until = deadline(started, now_ms, lease.expires_at_ms)
+            .map_err(|error| fatal("owner_store_deadline", error))?;
+        let Some(member) = self.member_for_owner_publication(authority)? else {
+            return Ok(());
+        };
+        match authority.renew_until(until) {
+            Ok(()) => Ok(()),
+            Err(_) if Instant::now() < *member && renewal_obsolete(authority) => Ok(()),
+            Err(error) => Err(fatal("owner_local_renew", error)),
+        }
+    }
+
+    // Keep stop_admission serialized with the final validity check and lease extension.
+    fn member_for_owner_publication(
+        &self,
+        authority: &Authority,
+    ) -> Result<Option<std::sync::MutexGuard<'_, Instant>>, OwnershipError> {
+        let member = self.member_deadline.lock().unwrap();
+        let deadline =
+            self.owner_deadline_under_member_lock(authority, "owner_result_deadline", *member)?;
+        Ok(deadline.map(|_| member))
+    }
+
+    pub(super) fn live_renewal_deadline(
+        &self,
+        authority: &Authority,
+        stage: &'static str,
+    ) -> Result<Option<Instant>, OwnershipError> {
+        let member = self.member_deadline.lock().unwrap();
+        self.owner_deadline_under_member_lock(authority, stage, *member)
+    }
+
+    fn owner_deadline_under_member_lock(
+        &self,
+        authority: &Authority,
+        stage: &'static str,
+        member: Instant,
+    ) -> Result<Option<Instant>, OwnershipError> {
+        if renewal_obsolete(authority) {
+            return Ok(None);
+        }
+        #[cfg(test)]
+        let _ = BEFORE_RENEWAL_DEADLINE.try_with(|hook| hook(authority, stage));
+        let deadline = authority
+            .established_deadline()
+            .filter(|until| *until > Instant::now());
+        let stale = || self.maintenance_error(stage, Some(authority), OwnershipError::Stale);
+        if *self.failed.borrow() || Instant::now() >= member {
+            return Err(stale());
+        }
+        if self.is_draining() {
+            if self.planned_legacy_stop() && (deadline.is_some() || renewal_obsolete(authority)) {
+                return Ok(None);
+            }
+            return Err(stale());
+        }
+        if renewal_obsolete(authority) {
+            return Ok(None);
+        }
+        deadline.map(Some).ok_or_else(stale)
+    }
+
+    pub(super) fn contain_unavailable_renewal(
+        &self,
+        authority: &Authority,
+        reason: &'static str,
+    ) -> Result<(), OwnershipError> {
+        let fatal = |stage, error| self.maintenance_error(stage, Some(authority), error);
+        if renewal_obsolete(authority) {
+            return Ok(());
+        }
+        if !self.is_ready() {
+            return Err(fatal("member_before_containment", OwnershipError::Stale));
+        }
+        let outcome = authority.cancel_receiver();
+        if !self.is_ready() {
+            return Err(fatal("member_after_containment", OwnershipError::Stale));
+        }
+        match outcome {
+            ReceiverCancellation::CancelledWhileLive => {
+                use sha2::{Digest, Sha256};
+                let agent_sha256 = format!(
+                    "{:x}",
+                    Sha256::digest(authority.token.agent_id.as_str().as_bytes())
+                );
+                let instance_sha256 = format!("{:x}", Sha256::digest(self.instance_id.as_bytes()));
+                tracing::warn!(scope = "agent", stage = "owner_store_renew", reason,
+                    outcome = "cancelled_while_live", %agent_sha256, %instance_sha256,
+                    epoch = authority.token.epoch, "Unavailable renewal cancelled one Agent authority");
+                Ok(())
+            }
+            ReceiverCancellation::AlreadySafelyCancelled => Ok(()),
+            ReceiverCancellation::NotLive if authority.retiring.load(Ordering::Acquire) => Ok(()),
+            ReceiverCancellation::NotLive => {
+                Err(fatal("owner_containment_deadline", OwnershipError::Stale))
+            }
+        }
+    }
+
+    /// Ensure the placement view has fresh validity before a receiver challenge.
+    /// Renews the local member lease when the local deadline limits placement;
+    /// otherwise refreshes peer membership from the store.
+    pub async fn refresh_placement_for_grant(
+        &self,
+        min_remaining: Duration,
+    ) -> Result<ConfirmedMembership, OwnershipError> {
+        let local_limited = {
+            let current = *self.member_deadline.lock().unwrap();
+            current.saturating_duration_since(Instant::now()) <= min_remaining
+        };
+        if local_limited {
+            let _maintenance = self.maintenance.lock().await;
+            // A preceding grant can already have renewed the local member.
+            // Reuse its confirmation only if every peer has enough validity.
+            if !self.is_ready() {
+                return Err(OwnershipError::Stale);
+            }
+            if let MembershipUpdate::Confirmed(view) = &*self.membership_updates.borrow() {
+                if view.valid_until.saturating_duration_since(Instant::now()) > min_remaining {
+                    return Ok(view.clone());
+                }
+            }
+            // Contained heartbeats own the deadline through reply validation
+            // and across retries. Refresh placement without racing that writer.
+            let retry = self.retry.try_lock().ok();
+            let can_renew = !self.contains_failures()
+                || retry.as_ref().is_some_and(|state| state.episode.is_none());
+            let still_limited = {
+                let current = *self.member_deadline.lock().unwrap();
+                current.saturating_duration_since(Instant::now()) <= min_remaining
+            };
+            if still_limited && can_renew {
+                let on_drain =
+                    |stage| Err(self.maintenance_error(stage, None, OwnershipError::Stale));
+                if self.refresh_membership(on_drain).await?.is_none() {
+                    return Err(OwnershipError::Unavailable(
+                        "member lease renewal skipped during placement refresh".into(),
+                    ));
+                }
+            } else {
+                drop(retry);
+                self.refresh_membership_view().await?;
+            }
+        } else {
+            self.refresh_membership_view().await?;
+        }
+        match &*self.membership_updates.borrow() {
+            MembershipUpdate::Confirmed(view) if Instant::now() < view.valid_until => {
+                Ok(view.clone())
+            }
+            _ => Err(OwnershipError::Stale),
         }
     }
 }

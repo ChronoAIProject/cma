@@ -64,7 +64,7 @@ pub(super) struct Drain {
     pub drain_timeout: std::time::Duration,
     pub native_lark_controls: crate::native_lark::control_recovery::Worker,
     pub whatsapp_form_worker: Option<crate::whatsapp::forms::worker::Worker>,
-    pub native_discord: Option<crate::discord::lifecycle::Worker>,
+    pub native_discord: crate::discord::lifecycle::Worker,
     pub routed_workers: Vec<crate::serve_routed::Worker>,
     pub github_initialization: Option<crate::github::Initialization>,
     pub delivery_engine: crate::delivery::engine::DeliveryEngine,
@@ -77,9 +77,7 @@ impl Drain {
         if let Some(worker) = &self.whatsapp_form_worker {
             worker.stop();
         }
-        if let Some(worker) = &self.native_discord {
-            worker.stop();
-        }
+        self.native_discord.stop();
         for worker in &self.routed_workers {
             worker.stop_scheduling();
         }
@@ -101,12 +99,7 @@ impl Drain {
                 }
                 drained
             },
-            async {
-                match &mut self.native_discord {
-                    Some(worker) => worker.drain(deadline).await,
-                    None => true,
-                }
-            },
+            self.native_discord.drain(deadline),
             self.native_lark_controls.drain(deadline),
             async {
                 match &mut self.whatsapp_form_worker {

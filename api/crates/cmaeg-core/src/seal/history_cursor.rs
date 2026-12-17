@@ -3,7 +3,6 @@ use super::{open, seal, MasterKeyRing, OpenError, Opened, SealError, TokenKind};
 use crate::{channel::valid_discord_id, conversation_history::HISTORY_PAGE_SIZE, ValidationError};
 use serde::{Deserialize, Serialize};
 use std::{fmt, str::FromStr};
-use utoipa::ToSchema;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -62,9 +61,10 @@ impl HistoryCursorPayload {
     }
 }
 
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(transparent)]
-#[schema(value_type = String)]
+#[cfg_attr(feature = "openapi", schema(value_type = String))]
 pub struct HistoryCursor(String);
 impl fmt::Debug for HistoryCursor {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

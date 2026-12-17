@@ -1,18 +1,31 @@
 //! One participating process: renew, rebalance, revoke receivers, then release.
+mod configuration;
 mod containment;
 mod drain;
+mod drain_contained;
+#[cfg(test)]
+mod drain_contained_mongo_tests;
+mod drain_episode;
+mod receiver_containment;
+#[cfg(test)]
+pub(crate) use drain::handoff as drain_receiver_for_test;
+pub(crate) use drain_episode::DrainCause;
 mod maintenance;
 pub(crate) mod relay;
 mod renewal;
 mod retirement;
+pub(crate) mod shard_router;
+pub(crate) mod takeover;
 use crate::{sandbox::LiveAgentRegistry, store::MongoSandboxStore};
+#[cfg(test)]
+use layer2_core::AgentId;
 use layer2_core::{
-    agent_ownership::{Member, OwnershipCoordinator, PROTOCOL_VERSION},
+    agent_ownership::{MaintenancePolicy, Member, OwnershipCoordinator, PROTOCOL_VERSION},
     sandbox::store::AgentStore,
-    AgentId,
 };
+#[cfg(test)]
+use std::collections::BTreeMap;
 use std::{
-    collections::BTreeMap,
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex, OnceLock,
@@ -23,18 +36,26 @@ use tokio::time::Instant;
 
 pub(crate) struct AgentManager {
     pub coordinator: Arc<OwnershipCoordinator>,
-    store: Arc<MongoSandboxStore>,
+    ownership: Option<Arc<crate::store::agent_ownership::MongoAgentOwnership>>,
+    mongo_store: Option<Arc<MongoSandboxStore>>,
+    store: Arc<dyn AgentStore>,
     registry: Arc<LiveAgentRegistry>,
     serving: AtomicBool,
+    confirmed_ownership: Mutex<Instant>,
+    failed_by_expiry: AtomicBool,
     retired_cursor: std::sync::atomic::AtomicUsize,
-    retired_since: Mutex<BTreeMap<AgentId, Instant>>,
+    unconfirmed_cursor: std::sync::atomic::AtomicUsize,
     drain: tokio::sync::Mutex<bool>,
-    handoffs: Mutex<BTreeMap<AgentId, Instant>>,
-    contained: containment::ContainedHandoffs,
+    drain_episode: OnceLock<drain_episode::DrainEpisode>,
+    contained: receiver_containment::ContainedHandoffs,
     lifecycle: OnceLock<crate::agent_lifecycle::LifecycleDrain>,
+    containment_times: Mutex<containment::IntentTimes>,
+    supervisor: tokio::sync::Mutex<Option<tokio::task::JoinHandle<Result<(), ()>>>>,
+    supervisor_outcome: OnceLock<Result<(), String>>,
 }
 
 impl AgentManager {
+    #[cfg(test)]
     pub async fn register(
         store: Arc<MongoSandboxStore>,
         registry: Arc<LiveAgentRegistry>,
@@ -43,13 +64,54 @@ impl AgentManager {
         cleanup_pacing: bool,
         batch_renewal: bool,
     ) -> Result<Arc<Self>, String> {
-        // Dormant until activation: startup can outlast a lease, and peers must
-        // not place Agents on, or invite claims by, a process not yet serving.
-        let coordinator = OwnershipCoordinator::prepare_with_options(
-            store
-                .agent_ownership
-                .clone()
-                .ok_or("ownership store is missing")?,
+        Self::register_with_policy_options(
+            store,
+            registry,
+            address,
+            capacity,
+            cleanup_pacing,
+            MaintenancePolicy::Legacy,
+            batch_renewal,
+        )
+        .await
+    }
+
+    #[cfg(test)]
+    pub async fn register_with_policy(
+        store: Arc<MongoSandboxStore>,
+        registry: Arc<LiveAgentRegistry>,
+        address: String,
+        capacity: u32,
+        cleanup_pacing: bool,
+        policy: MaintenancePolicy,
+    ) -> Result<Arc<Self>, String> {
+        Self::register_with_policy_options(
+            store,
+            registry,
+            address,
+            capacity,
+            cleanup_pacing,
+            policy,
+            false,
+        )
+        .await
+    }
+
+    pub async fn register_with_policy_options(
+        store: Arc<MongoSandboxStore>,
+        registry: Arc<LiveAgentRegistry>,
+        address: String,
+        capacity: u32,
+        cleanup_pacing: bool,
+        policy: MaintenancePolicy,
+        batch_renewal: bool,
+    ) -> Result<Arc<Self>, String> {
+        let ownership = store
+            .agent_ownership
+            .clone()
+            .ok_or("ownership store is missing")?;
+        let coordinator = OwnershipCoordinator::prepare_with_policy_options(
+            ownership.clone(),
             Member {
                 instance_id: store
                     .agent_manager_instance()
@@ -63,28 +125,66 @@ impl AgentManager {
                 max_owned_agents: capacity,
             },
             cleanup_pacing,
+            policy,
             batch_renewal,
         );
         registry.install_ownership(coordinator.clone());
+        coordinator.install_pause_lookup(store.clone());
         let manager = Arc::new(Self {
             coordinator,
+            ownership: Some(ownership),
+            mongo_store: Some(store.clone()),
             store,
             registry,
             serving: AtomicBool::new(false),
+            confirmed_ownership: Mutex::new(Instant::now()),
+            failed_by_expiry: AtomicBool::new(false),
             retired_cursor: std::sync::atomic::AtomicUsize::new(0),
-            retired_since: Mutex::default(),
+            unconfirmed_cursor: std::sync::atomic::AtomicUsize::new(0),
             drain: tokio::sync::Mutex::new(false),
-            handoffs: Mutex::new(BTreeMap::new()),
+            drain_episode: OnceLock::new(),
             contained: Default::default(),
             lifecycle: OnceLock::new(),
+            containment_times: Mutex::default(),
+            supervisor: tokio::sync::Mutex::new(None),
+            supervisor_outcome: OnceLock::new(),
         });
         Ok(manager)
     }
 
-    /// Contain a transient receiver housekeeping failure to that receiver
-    /// instead of stopping the process (#3069). Off unless configured.
+    #[cfg(test)]
+    pub(crate) fn for_test(
+        coordinator: Arc<OwnershipCoordinator>,
+        store: Arc<dyn AgentStore>,
+        registry: Arc<LiveAgentRegistry>,
+    ) -> Arc<Self> {
+        registry.install_ownership(coordinator.clone());
+        Arc::new(Self {
+            serving: AtomicBool::new(coordinator.is_ready()),
+            confirmed_ownership: Mutex::new(Instant::now()),
+            failed_by_expiry: AtomicBool::new(false),
+            coordinator,
+            ownership: None,
+            mongo_store: None,
+            store,
+            registry,
+            retired_cursor: std::sync::atomic::AtomicUsize::new(0),
+            unconfirmed_cursor: std::sync::atomic::AtomicUsize::new(0),
+            drain: tokio::sync::Mutex::new(false),
+            drain_episode: OnceLock::new(),
+            contained: Default::default(),
+            lifecycle: OnceLock::new(),
+            containment_times: Mutex::default(),
+            supervisor: tokio::sync::Mutex::new(None),
+            supervisor_outcome: OnceLock::new(),
+        })
+    }
+
+    /// Extend legacy receiver containment to transient lease release failures.
     pub fn enable_receiver_containment(&self) {
-        self.contained.enable();
+        if !self.coordinator.contains_failures() {
+            self.contained.enable();
+        }
     }
 
     pub fn register_lifecycle(
@@ -96,29 +196,41 @@ impl AgentManager {
             .map_err(|_| "Agent Manager lifecycle already registered".into())
     }
 
-    /// Register membership and start renewal at serving entry, once startup
-    /// has proved this process can serve the work it would own.
     pub async fn activate(self: &Arc<Self>) -> Result<(), String> {
         if self.lifecycle.get().is_none() {
             return Err("Agent Manager lifecycle drain is missing".into());
         }
-        let first = !self.coordinator.is_registered();
+        let mut supervisor = self.supervisor.lock().await;
+        let confirmation_started = Instant::now();
         self.coordinator
             .activate()
             .await
             .map_err(|_| "Agent Manager membership registration failed")?;
-        if first {
-            renewal::spawn(self);
-        }
         if !self.coordinator.is_ready() {
             return Err("Agent Manager membership expired during startup".into());
         }
+        if supervisor.is_none() {
+            *supervisor = Some(renewal::spawn(self));
+        }
+        self.confirm_ownership(confirmation_started);
         self.serving.store(true, Ordering::Release);
         Ok(())
     }
 
     pub fn is_ready(&self) -> bool {
         self.serving.load(Ordering::Acquire) && self.coordinator.is_ready()
+    }
+
+    fn confirm_ownership(&self, started: Instant) {
+        *self.confirmed_ownership.lock().unwrap() = started;
+    }
+
+    pub(crate) fn confirmed_since(&self, loss: Instant) -> bool {
+        self.is_ready() && *self.confirmed_ownership.lock().unwrap() >= loss
+    }
+
+    pub(crate) fn failed_by_expiry(&self) -> bool {
+        self.failed_by_expiry.load(Ordering::Acquire)
     }
 
     pub async fn failed(&self) {

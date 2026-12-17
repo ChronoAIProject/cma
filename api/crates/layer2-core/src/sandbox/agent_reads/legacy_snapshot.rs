@@ -1,5 +1,5 @@
 //! Complete compatibility reads for consumers not yet using cursor pages.
-use super::*;
+use super::{visibility::ResponseLogView, *};
 
 impl AgentReadService {
     pub async fn event_stream_snapshot(
@@ -24,7 +24,24 @@ impl AgentReadService {
             .lineage
             .agent
             .ok_or_else(|| corrupt("authorized event snapshot has no Agent"))?;
+        self.complete_event_stream_snapshot(agent, authorization.resource().2)
+            .await
+    }
+
+    pub(super) async fn complete_event_stream_snapshot(
+        &self,
+        agent: Agent,
+        personal: bool,
+    ) -> Result<AgentEventStreamSnapshot, AgentReadError> {
         let entries = self.complete_log(&agent).await?;
+        Self::project_complete_snapshot(agent, entries, ResponseLogView::from_personal(personal))
+    }
+
+    pub(super) fn project_complete_snapshot(
+        agent: Agent,
+        entries: Vec<AgentLogEntry>,
+        view: ResponseLogView,
+    ) -> Result<AgentEventStreamSnapshot, AgentReadError> {
         fold_agent_log(&agent, &entries).map_err(AgentReadError::Corrupt)?;
         Ok(AgentEventStreamSnapshot {
             source_generation: None,
@@ -37,7 +54,7 @@ impl AgentReadService {
             head: agent.conversation.last_seq,
             history: entries
                 .into_iter()
-                .map(|entry| AgentVisibleLogEntry::from_entry(entry, authorization.resource().2))
+                .map(|entry| AgentVisibleLogEntry::from_response_entry(entry, view))
                 .collect(),
         })
     }

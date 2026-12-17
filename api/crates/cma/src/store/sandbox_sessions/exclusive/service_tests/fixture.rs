@@ -9,7 +9,7 @@ use layer2_core::sandbox::store::{AgentStore, WorkspaceStore, WorktreeStore};
 use layer2_core::sandbox::{
     Agent, AgentReadService, Sandbox, SandboxResourceReadError, SandboxResourceReader,
     SandboxResourceReading, Workspace, WorkspaceOrigin, WorkspaceSource, WorkspaceStatus,
-    WorkspaceWorkState, WorkspaceWorkStep, Worktree, WorktreeStatus,
+    WorkspaceWorkState, Worktree, WorktreeStatus,
 };
 use layer2_core::{Authorization, Capability, WorkspaceProfileId};
 
@@ -22,9 +22,9 @@ pub(super) struct Services {
     pub(super) caller: Caller,
 }
 
-struct Resources;
+pub(super) struct Resources;
 
-struct NoOrganizations;
+pub(super) struct NoOrganizations;
 #[async_trait::async_trait]
 impl OrganizationAuthority for NoOrganizations {
     async fn organization_choices(
@@ -92,7 +92,7 @@ impl Services {
             source: WorkspaceSource::Empty,
             resolved_commit: None,
             status: WorkspaceStatus::Ready,
-            work: WorkspaceWorkState::new(WorkspaceWorkStep::None, now.clone()),
+            work: WorkspaceWorkState::new(now.clone()),
             next_worktree_number: 3,
             created_at: now.clone(),
             ready_at: Some(now.clone()),

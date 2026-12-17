@@ -72,7 +72,7 @@ impl BotSetupService {
                 || setup
                     .configuration
                     .sandbox
-                    .nyxid_services
+                    .service_scopes
                     .iter()
                     .any(|id| id.as_str() == service.id || id.as_str() == service.slug);
         }

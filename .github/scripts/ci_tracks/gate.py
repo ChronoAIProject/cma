@@ -15,10 +15,14 @@ EXPECTED = {
     "eg": {"rust-test-build", "eg", "eg-images", "runtime-images", "omarchy"},
     "web": {"web", "web-images"},
 }
+RUNTIME = {"runtime-images", "omarchy"}
+PRODUCT_IMAGES = RUNTIME | {"am-images", "eg-images", "web-images"}
 
 
-def evaluate(track, needs, *, full=False):
+def evaluate(track, needs, *, full=False, split=False, image_skip_enabled=False):
     expected = EXPECTED[track]
+    if split and track == "eg":
+        expected = expected - RUNTIME
     if set(needs) != expected | {"changes"}:
         raise ValueError("missing or unexpected gate dependency")
     changes = needs["changes"]
@@ -35,7 +39,16 @@ def evaluate(track, needs, *, full=False):
         raise ValueError("inconsistent test track outputs")
     if full and not all(tracks.values()):
         raise ValueError("full CI event requires every product track")
-    deployables(json.loads(outputs.get("deployables", "null")))
+    images = deployables(json.loads(outputs.get("deployables", "null")))
+    image_candidate = outputs.get("pr_image_candidate")
+    if split and image_candidate not in ("none", "mongo-validation-only"):
+        raise ValueError("invalid PR image candidate")
+    if split and image_candidate == "mongo-validation-only" and (
+        full or images
+        or not any(tracks[product] for product in ("am", "eg", "web"))
+    ):
+        raise ValueError("PR image candidate conflicts with required coverage")
+    skip_images = split and image_skip_enabled and image_candidate == "mongo-validation-only"
     for rust_track in ("am", "eg"):
         packages = json.loads(outputs.get(rust_track + "_packages", "null"))
         if not isinstance(packages, list) or any(not isinstance(name, str) for name in packages) or packages != sorted(set(packages)):
@@ -47,25 +60,33 @@ def evaluate(track, needs, *, full=False):
     selected = outputs.get(track)
     if selected not in {"true", "false"} or (track == "repo" and selected != "true"):
         raise ValueError("invalid track selection")
-    if selected == "false":
-        # The archive can succeed for the other Rust product; this track's
-        # own jobs must actually be skipped, rather than failing then hidden.
-        own_jobs = expected - {"rust-test-build", "runtime-images", "omarchy"}
-        if any(needs[job].get("result") != "skipped" for job in own_jobs):
-            raise ValueError("unselected track has unexpected job results")
-        return "skipped-by-path"
-    failed = {job: needs[job].get("result", "missing") for job in expected
-              if needs[job].get("result") != "success"}
-    if failed:
-        raise ValueError("required children did not succeed: " + json.dumps(failed, sort_keys=True))
-    return "passed"
+    required = expected.copy() if tracks[track] else set()
+    if track in ("am", "eg") and (tracks["am"] or tracks["eg"]):
+        required.update(expected & (RUNTIME | {"rust-test-build"}))
+    if skip_images:
+        required -= PRODUCT_IMAGES
+    for job in expected:
+        result = needs[job].get("result")
+        if result != ("success" if job in required else "skipped"):
+            raise ValueError(f"unexpected result for {job}: {result}")
+    return "passed" if required else "skipped-by-path"
 
 
 def main():
     try:
         event = json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text())
-        full = full_ci_required(event, os.environ['GITHUB_EVENT_NAME'], os.environ['GITHUB_REPOSITORY'])
-        result = evaluate(sys.argv[1], json.loads(os.environ["NEEDS"]), full=full)
+        event_name, repository = os.environ['GITHUB_EVENT_NAME'], os.environ['GITHUB_REPOSITORY']
+        full = full_ci_required(event, event_name, repository)
+        if sys.argv[2:] not in ([], ["--split"]):
+            raise ValueError("invalid gate options")
+        image_skip_enabled = (
+            os.environ.get("PR_IMAGE_SKIP_ENABLED") == "true" and not full
+            and event_name == "pull_request"
+            and event['pull_request']['head']['repo']['full_name'] == repository
+        )
+        result = evaluate(sys.argv[1], json.loads(os.environ["NEEDS"]), full=full,
+                          split=sys.argv[2:] == ["--split"],
+                          image_skip_enabled=image_skip_enabled)
     except (IndexError, KeyError, OSError, TypeError, ValueError) as error:
         print(f"::error::Track gate failed: {error}")
         return 1

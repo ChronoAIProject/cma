@@ -8,9 +8,26 @@ use mongodb::bson::{doc, Document};
 use mongodb::Database;
 
 pub(super) const DOCUMENT_SCHEMA_VERSION: i64 = 1;
+mod audit;
+pub(super) mod floor_indexes;
 pub(in crate::store) mod index_contract_v1;
+pub(super) use audit::audit_command;
 
-/// Create every collection in a fresh database, then reject unsupported rows.
+/// Register an index in the startup schema plan or create it for an explicit
+/// store provisioner.
+pub(crate) async fn startup_indexes<T: Send + Sync>(
+    collection: &mongodb::Collection<T>,
+    indexes: impl IntoIterator<Item = mongodb::IndexModel>,
+) -> mongodb::error::Result<()> {
+    let indexes: Vec<_> = indexes.into_iter().collect();
+    if super::migrations::startup_schema::record_indexes(collection.name(), &indexes) {
+        return Ok(());
+    }
+    collection.create_indexes(indexes).await.map(|_| ())
+}
+
+/// Provision collections for fixtures, then verify startup floors.
+#[cfg(test)]
 pub(super) async fn initialize_collections(
     database: &Database,
     collections: &[&str],
@@ -19,17 +36,21 @@ pub(super) async fn initialize_collections(
     verify_existing_collections(database, collections).await
 }
 
-/// Preserve reader guards without bootstrapping collections for converted stores.
+/// Verify required singleton and writer floors. Stored rows are validated when
+/// read. The exhaustive version audit is an explicit migration command.
 pub(super) async fn verify_existing_collections(
     database: &Database,
     collections: &[&str],
 ) -> Result<(), StoreError> {
-    refuse_unknown_versions(database, collections).await?;
+    if collections.contains(&super::settings::SETTINGS) {
+        super::billing_authority::require_legacy_compatible(database).await?;
+    }
     if collections.contains(&super::work_schema::floor::COLLECTION) {
         super::work_schema::floor::verify(database).await?;
     }
     if collections.contains(&"agents") {
-        super::agent_log_segments::schema::verify(database).await?;
+        super::agent_log_segments::verify_startup(database).await?;
+        super::turn_timeouts::floor::verify(database).await?;
     }
     Ok(())
 }
@@ -39,10 +60,16 @@ pub(super) async fn ensure_collections(
     database: &Database,
     collections: &[&str],
 ) -> Result<(), StoreError> {
+    if super::migrations::startup_schema::record_collections(collections) {
+        return Ok(());
+    }
     let existing: HashSet<_> = database
         .list_collection_names()
         .await
-        .map_err(|error| StoreError::Unavailable(format!("list schema-v1 collections: {error}")))?
+        .map_err(|error| {
+            crate::startup::observe_mongo_startup_error(&error);
+            StoreError::Unavailable(format!("list schema-v1 collections: {error}"))
+        })?
         .into_iter()
         .collect();
     for name in collections.iter().filter(|name| !existing.contains(**name)) {
@@ -51,6 +78,7 @@ pub(super) async fn ensure_collections(
                 .list_collection_names()
                 .await
                 .map_err(|list_error| {
+                    crate::startup::observe_mongo_startup_error(&list_error);
                     StoreError::Unavailable(format!(
                         "recheck schema-v1 collection after create failure: {list_error}"
                     ))
@@ -58,6 +86,7 @@ pub(super) async fn ensure_collections(
                 .iter()
                 .any(|candidate| candidate == name);
             if !appeared {
+                crate::startup::observe_mongo_startup_error(&error);
                 return Err(StoreError::Unavailable(format!(
                     "create schema-v1 collection {name}: {error}"
                 )));
@@ -72,11 +101,23 @@ pub(super) async fn refuse_unknown_versions(
     database: &Database,
     collections: &[&str],
 ) -> Result<(), StoreError> {
+    refuse_unknown_versions_with_quarantine(database, collections, false).await
+}
+
+pub(super) async fn refuse_unknown_versions_with_quarantine(
+    database: &Database,
+    collections: &[&str],
+    contain_documents: bool,
+) -> Result<(), StoreError> {
     for name in collections {
         let session_leases = *name == super::sandbox_mongo::SANDBOX_SESSIONS;
+        let mut filter = unknown_version_filter(name);
+        if contain_documents && *name == "sandboxes" {
+            filter = super::sandbox_quarantine::exclude(filter);
+        }
         let mut unsupported = database
             .collection::<Document>(name)
-            .find(unknown_version_filter(name))
+            .find(filter)
             .limit(if session_leases { 0 } else { 1 })
             .projection(if session_leases {
                 doc! {} // The complete shape must match the known legacy writer.
@@ -113,6 +154,14 @@ pub(super) async fn refuse_unknown_versions(
     Ok(())
 }
 
+pub(super) fn log_held_document(collection: &str, id: Option<&mongodb::bson::Bson>) {
+    use sha2::{Digest, Sha256};
+
+    let identity_sha256 = id.map(|id| format!("{:x}", Sha256::digest(id.to_string())));
+    tracing::error!(target: "cma_startup", parent: None, collection, identity_sha256,
+        "Corrupt Mongo document held in place");
+}
+
 pub(super) fn require_current(version: i64) -> Result<(), StoreError> {
     if version == DOCUMENT_SCHEMA_VERSION {
         Ok(())
@@ -123,13 +172,19 @@ pub(super) fn require_current(version: i64) -> Result<(), StoreError> {
     }
 }
 
-fn unknown_version_filter(collection: &str) -> Document {
-    let versions = if matches!(collection, "agents" | "agent_reuse_bindings" | "bots") {
+pub(super) fn unknown_version_filter(collection: &str) -> Document {
+    let versions = if collection == "sandboxes" {
+        super::work_schema::SANDBOX_VERSIONS.to_vec()
+    } else if matches!(collection, "agents" | "agent_reuse_bindings" | "bots") {
         vec![1_i64, 2]
-    } else if matches!(
-        collection,
-        "sandboxes" | "workspaces" | "sandbox_credentials"
-    ) {
+    } else if collection == "sandbox_credentials" {
+        vec![
+            1_i64,
+            super::work_schema::RENEWED_VERSION,
+            super::work_schema::PREPARED_VERSION,
+            super::turn_timeouts::floor::VERSION,
+        ]
+    } else if collection == "workspaces" {
         vec![
             1_i64,
             super::work_schema::RENEWED_VERSION,
@@ -315,7 +370,7 @@ mod tests {
         assert_eq!(versions("agent_log"), mongodb::bson::bson!([1_i64]));
         assert_eq!(
             versions("sandboxes"),
-            mongodb::bson::bson!([1_i64, 3_i64, 4_i64])
+            mongodb::bson::bson!([1_i64, 3_i64, 4_i64, 5_i64, 6_i64, 7_i64])
         );
         assert_eq!(
             versions("workspaces"),

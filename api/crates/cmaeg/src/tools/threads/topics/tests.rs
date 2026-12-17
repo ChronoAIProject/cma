@@ -123,22 +123,20 @@ async fn fixture_with_consent(
     let raw = json!({"update_id":101,"message":{"message_id":800,"date":now()-5,
         "chat":{"id":chat,"type":if chat<0 {"supergroup"} else {"private"}},"from":{"id":51,"is_bot":false,"first_name":"Alice"},
         "text":"Please finish this topic","is_topic_message":true,"message_thread_id":topic}});
-    fixture_with_native_message(named, consent, raw, false).await
+    fixture_with_native_message(named, consent, raw).await
 }
 async fn fixture_with_native_message(
     named: bool,
     consent: bool,
     raw: Value,
-    general_enabled: bool,
 ) -> (App, Arc<Telegram>) {
-    fixture_with_grants(named, consent, false, raw, general_enabled).await
+    fixture_with_grants(named, consent, false, raw).await
 }
 async fn fixture_with_grants(
     named: bool,
     consent: bool,
     creation: bool,
     raw: Value,
-    general_enabled: bool,
 ) -> (App, Arc<Telegram>) {
     let mut app = App::new(None, named).await;
     app.definition.sources = vec![serde_json::from_value(
@@ -182,15 +180,11 @@ async fn fixture_with_grants(
     .await;
     app.source_body = raw;
     let telegram = Arc::new(Telegram::default());
-    app.state.telegram_topics = Some(Arc::new(
-        TelegramTopics::new(Arc::new(
-            TelegramClient::production(Duration::from_secs(1))
-                .unwrap()
-                .with_transport(telegram.clone()),
-        ))
-        .with_general_topics(general_enabled)
-        .with_creation(creation),
-    ));
+    app.state.telegram_topics = Some(Arc::new(TelegramTopics::new(Arc::new(
+        TelegramClient::production(Duration::from_secs(1))
+            .unwrap()
+            .with_transport(telegram.clone()),
+    ))));
     app.state.discord_threads = None;
     app.mount().await;
     (app, telegram)
@@ -234,9 +228,8 @@ async fn exact_topic_rest_replay_and_truthful_discovery_for_original_consumer() 
             .is_none());
         let tools = crate::mcp::catalog::view(&app.state);
         assert!(tools.iter().any(|t| t.name == "manageThread"));
-        assert!(!tools
-            .iter()
-            .any(|t| matches!(t.name, "listEventThreads" | "createEventThread")));
+        assert!(tools.iter().any(|t| t.name == "createEventThread"));
+        assert!(!tools.iter().any(|t| t.name == "listEventThreads"));
         for _ in 0..2 {
             assert_eq!(
                 body(app.manage(app.target(), "close", "stable-close").await).await,
@@ -262,8 +255,14 @@ async fn exact_topic_rest_replay_and_truthful_discovery_for_original_consumer() 
             "confirmed"
         );
         assert_eq!(telegram.writes().len(), 2);
-        assert_eq!(app.create("no-create").await.status(), 403);
+        assert_eq!(
+            create::create(&app, json!({"name":"Review"}), "no-create")
+                .await
+                .status(),
+            403
+        );
         assert_eq!(app.list("active").await.status(), 403);
+        assert_eq!(telegram.writes().len(), 2);
     }
 }
 
@@ -393,86 +392,7 @@ async fn current_consent_credential_and_consumer_custody_are_rechecked_after_per
 }
 
 #[tokio::test]
-async fn unknown_write_survives_new_keys_restart_and_expiry_without_duplicate_effects() {
-    let (mut app, telegram) = fixture(false, -100, 123).await;
-    telegram
-        .0
-        .lock()
-        .unwrap()
-        .overrides
-        .insert("closeForumTopic".into(), (500, json!({"ok":false})));
-    let first = body(app.manage(app.target(), "close", "unknown").await).await;
-    assert_eq!(first["outcome"]["status"], "unknown");
-    telegram.0.lock().unwrap().overrides.clear();
-    app.state.telegram_topics = Some(Arc::new(TelegramTopics::new(Arc::new(
-        TelegramClient::production(Duration::from_secs(1))
-            .unwrap()
-            .with_transport(telegram.clone()),
-    ))));
-    app.mount().await;
-    assert_eq!(
-        body(app.manage(app.target(), "close", "unknown").await).await,
-        first
-    );
-    assert_eq!(
-        body(app.manage(app.target(), "reopen", "another-key").await).await["outcome"]["status"],
-        "unknown"
-    );
-    assert_eq!(telegram.writes().len(), 1);
-    app.backend.expire_at(app.event.expires_at + 1);
-    let records = app.backend.records();
-    let fences: Vec<_> = records
-        .iter()
-        .filter(|(id, row)| {
-            cmaeg_core::seal::open_interaction(&app.state.keys, id, &row.blob)
-                .ok()
-                .and_then(|v| serde_json::from_slice::<Value>(&v.payload).ok())
-                .is_some_and(|v| v["kind"] == "telegram_topic_fence_v1")
-        })
-        .collect();
-    assert_eq!(fences.len(), 1);
-    let store = ledger::Store::telegram(app.state.resolver.record_client(), app.state.keys.clone());
-    assert!(store
-        .acquire_topic("77", "-100", "123", &app.definition.owner.subject)
-        .await
-        .unwrap()
-        .is_none());
-}
-
-#[tokio::test]
-async fn persistent_fence_includes_chat_local_topic_and_blocks_concurrent_opposite_actions() {
-    let (app, telegram) = fixture(false, -100, 123).await;
-    let store = ledger::Store::telegram(app.state.resolver.record_client(), app.state.keys.clone());
-    let owner = &app.definition.owner.subject;
-    let held = store
-        .acquire_topic("77", "-100", "123", owner)
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(store
-        .acquire_topic("77", "-100", "123", owner)
-        .await
-        .unwrap()
-        .is_none());
-    assert!(store
-        .acquire_topic("77", "-200", "123", owner)
-        .await
-        .unwrap()
-        .is_some());
-    assert_eq!(
-        body(app.manage(app.target(), "reopen", "held").await).await["outcome"]["status"],
-        "unknown"
-    );
-    assert!(telegram.0.lock().unwrap().calls.is_empty());
-    store.release(held).await.unwrap();
-    assert_eq!(
-        body(app.manage(app.target(), "close", "free").await).await["outcome"]["status"],
-        "confirmed"
-    );
-}
-
-#[tokio::test]
-async fn topic_mcp_close_and_reopen_share_rest_replay_and_gate() {
+async fn topic_mcp_close_and_reopen_share_rest_replay_and_require_a_topic_client() {
     let (mut app, telegram) = fixture(true, -100, 123).await;
     for action in ["close", "reopen"] {
         let response = reqwest::Client::new().post(format!("{}/mcp", app.base)).bearer_auth(&app.key)
@@ -496,48 +416,6 @@ async fn topic_mcp_close_and_reopen_share_rest_replay_and_gate() {
         403
     );
     assert_eq!(telegram.writes().len(), 2);
-}
-
-#[tokio::test]
-async fn topic_deadline_or_lost_receipt_keeps_fence_across_restart() {
-    for lost_receipt in [false, true] {
-        let (mut app, telegram) = fixture(false, -100, 123).await;
-        if lost_receipt {
-            let fail = app.backend.fail_put.clone();
-            telegram.0.lock().unwrap().write_hook = Some(Box::new(move || {
-                fail.store(true, std::sync::atomic::Ordering::SeqCst)
-            }));
-        } else {
-            let mut client = TelegramTopics::new(Arc::new(
-                TelegramClient::production(Duration::from_secs(1))
-                    .unwrap()
-                    .with_transport(telegram.clone()),
-            ));
-            client.budget = Duration::from_millis(400);
-            app.state.telegram_topics = Some(Arc::new(client));
-            telegram.0.lock().unwrap().delay = Duration::from_secs(1);
-            app.mount().await;
-        }
-        assert_eq!(
-            body(app.manage(app.target(), "close", "first").await).await["outcome"]["status"],
-            "unknown"
-        );
-        app.backend
-            .fail_put
-            .store(false, std::sync::atomic::Ordering::SeqCst);
-        telegram.0.lock().unwrap().delay = Duration::ZERO;
-        app.state.telegram_topics = Some(Arc::new(TelegramTopics::new(Arc::new(
-            TelegramClient::production(Duration::from_secs(1))
-                .unwrap()
-                .with_transport(telegram.clone()),
-        ))));
-        app.mount().await;
-        assert_eq!(
-            body(app.manage(app.target(), "reopen", "other-key").await).await["outcome"]["status"],
-            "unknown"
-        );
-        assert_eq!(telegram.writes().len(), 1);
-    }
 }
 
 #[tokio::test]
@@ -615,3 +493,6 @@ async fn telegram_validates_names_on_non_rename_actions_before_dispatch() {
     }
     assert!(telegram.0.lock().unwrap().calls.is_empty());
 }
+
+#[path = "recovery_tests.rs"]
+mod recovery;

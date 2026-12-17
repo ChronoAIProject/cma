@@ -1,0 +1,60 @@
+name: Verify the protected staging Web retry controller
+
+on:
+  push:
+    branches: [develop]
+    paths:
+      - .github/workflows/staging-web-retry-controller.yml
+      - .github/scripts/staging_cd_web_retry_controller.py
+  workflow_call:
+    secrets:
+      CMA_INFRA_APP_PRIVATE_KEY:
+        required: true
+    outputs:
+      revision:
+        value: ${{ jobs.verify.outputs.revision }}
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/develop' && github.repository == 'ChronoAIProject/cma'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: chrono-ai-staging
+    outputs:
+      revision: ${{ steps.controller.outputs.revision }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - name: Install the configuration parser
+        run: 'python3 -m pip install --disable-pip-version-check --only-binary=:all: PyYAML==6.0.3'
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        id: infra-token
+        continue-on-error: true
+        with:
+          app-id: ${{ vars.CMA_INFRA_APP_ID }}
+          private-key: ${{ secrets.CMA_INFRA_APP_PRIVATE_KEY }}
+          owner: ChronoAIProject
+          repositories: cma-infra
+          permission-contents: read
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        id: infra-token-retry
+        if: steps.infra-token.outcome == 'failure'
+        with:
+          app-id: ${{ vars.CMA_INFRA_APP_ID }}
+          private-key: ${{ secrets.CMA_INFRA_APP_PRIVATE_KEY }}
+          owner: ChronoAIProject
+          repositories: cma-infra
+          permission-contents: read
+      - name: Verify the pinned controller keeps prepared Web retry disabled
+        id: controller
+        env:
+          CD_INFRA_TOKEN: ${{ steps.infra-token.outputs.token || steps.infra-token-retry.outputs.token }}
+          CD_INFRA_REF: b8a5f6169b16fb7c45a1ff09baa9226849bcc116
+        run: python3 -B .github/scripts/staging_cd_web_retry_controller.py

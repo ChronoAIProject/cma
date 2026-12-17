@@ -5,7 +5,7 @@ async fn agent_control_requests_validate_exact_identity_lineage_status_and_revis
     let store = ready_store(1).await;
     let creation = created(store.admit_agent(admission("control-cas")).await.unwrap());
     let agent = creation.agent;
-    let original = agent.clone();
+    let original = store.get_agent(&agent.id).await.unwrap().unwrap();
 
     let mut missing = stop_request(&agent, AgentStopReason::Owner);
     missing.target.agent_id = AgentId("agt_missing".into());
@@ -129,5 +129,9 @@ async fn agent_control_concurrent_identical_stop_requests_mutate_once() {
     assert_eq!(scheduled, 1);
     let stored = store.get_agent(&creation.agent.id).await.unwrap().unwrap();
     assert_eq!(stored.revision, creation.agent.revision + 1);
-    assert_eq!(stored.work.step, AgentWorkStep::FenceInteraction);
+    assert_eq!(stored.status, AgentStatus::Stopping);
+    assert_eq!(
+        stored.operation_lease().unwrap().op_kind,
+        crate::sandbox::lifecycle::MajorOpKind::StopAgent,
+    );
 }

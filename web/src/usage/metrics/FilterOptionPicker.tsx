@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useState } from 'react';
+import { AsyncStatus } from '../../ui/AsyncStatus';
+import { useEffect, useState } from 'react';
 import type { UsageFilterOptionsQuery } from '@cma/client';
 import { Button } from '../../ui/Button';
 import { Menu } from '../../ui/Menu';
 import { IconChevronDownOutline14 } from '../../ui/icons';
-import { useUsageRead } from './useReport';
+import { useUsageFilterOptions } from '../../data/usageMembers';
+import { userOption } from './FilterOptionPickerUser';
 import { MetricsNotice } from './MetricsNotice';
 import type { MetricsClient } from './model';
 
@@ -23,7 +25,7 @@ export function FilterOptionPicker({
   readonly onChange: (value: string) => void;
   readonly active: boolean;
 }) {
-  const label = kind === 'owner' ? 'Owner' : kind === 'sandbox' ? 'Sandbox' : 'Runtime version';
+  const label = kind === 'owner' ? 'User' : kind === 'sandbox' ? 'Sandbox' : 'Runtime version';
   const all = kind === 'owner' ? 'Everyone' : kind === 'sandbox' ? 'All Sandboxes' : 'Any runtime';
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
@@ -43,40 +45,35 @@ export function FilterOptionPicker({
     return () => clearTimeout(timer);
   }, [search, query.search]);
   const cursor = query.cursors.at(-1);
-  const load = useCallback(
-    (signal: AbortSignal) =>
-      api.options({
-        kind,
-        owner,
-        search: query.search.trim(),
-        cursor,
-        limit: 50,
-        signal,
-      }),
-    [api, kind, owner, query.search, cursor],
+  const page = useUsageFilterOptions(
+    api,
+    kind,
+    owner,
+    { search: query.search.trim(), cursor },
+    active && open && search === query.search,
   );
-  const page = useUsageRead(load, active && open && search === query.search, api);
-  const resolve = useCallback(
-    (signal: AbortSignal) =>
-      api.options({
-        kind,
-        owner,
-        selected: value,
-        limit: 1,
-        signal,
-      }),
-    [api, kind, owner, value],
+  const selected = useUsageFilterOptions(
+    api,
+    kind,
+    owner,
+    { selected: value },
+    active && !!value && (kind === 'owner' || chosen?.value !== value),
   );
-  const selected = useUsageRead(resolve, active && !!value && chosen?.value !== value, api);
+  const match = selected.data?.items.find((item) => item.value === value);
   const current =
-    chosen?.value === value ? chosen : selected.data?.items.find((item) => item.value === value);
+    chosen?.value === value && (kind !== 'owner' || selected.loading)
+      ? chosen
+      : match && kind === 'owner'
+        ? userOption(match)
+        : match;
   const currentLabel = !value
     ? all
     : (current?.label ??
       (selected.loading ? `Loading ${label.toLowerCase()}…` : `${label} unavailable`));
   const waiting = search !== query.search || page.loading;
   const failure = page.error ?? (value && !current ? selected.error : undefined);
-  const options = waiting || page.error ? [] : (page.data?.items ?? []);
+  const items = waiting || page.error ? [] : (page.data?.items ?? []);
+  const options = kind === 'owner' ? items.flatMap((item) => userOption(item) ?? []) : items;
   const retry = () => {
     page.retry();
     selected.retry();
@@ -128,23 +125,30 @@ export function FilterOptionPicker({
         }
         footer={
           <div className="usage-option-footer">
-            {waiting && <p role="status">Loading {label.toLowerCase()} choices…</p>}
+            {waiting && (
+              <AsyncStatus as="p" live="polite">
+                Loading {label.toLowerCase()} choices…
+              </AsyncStatus>
+            )}
             <MetricsNotice
               failure={failure || undefined}
               onRetry={retry}
               retryLabel="Retry choices"
             />
             {!waiting && !failure && options.length === 0 && (
-              <p role="status">No matching {label.toLowerCase()} choices.</p>
+              <AsyncStatus as="p" live="polite">
+                No matching {label.toLowerCase()} choices.
+              </AsyncStatus>
             )}
             {value && !current && !selected.loading && !selected.error && (
-              <p role="status">
+              <AsyncStatus as="p" live="polite">
                 The selected {label.toLowerCase()} is no longer available. Clear it or choose
                 another.
-              </p>
+              </AsyncStatus>
             )}
             <div className="usage-option-pages">
               <Button
+                variant="outline"
                 size="sm"
                 disabled={waiting || query.cursors.length === 1}
                 onClick={() =>
@@ -154,6 +158,7 @@ export function FilterOptionPicker({
                 Previous choices
               </Button>
               <Button
+                variant="outline"
                 size="sm"
                 disabled={waiting || !!page.error || !page.data?.next}
                 onClick={() => {

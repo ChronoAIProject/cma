@@ -1,4 +1,5 @@
 use super::*;
+use crate::sandbox::SandboxOrigin;
 
 pub(super) fn workspace(
     sandbox: &Sandbox,
@@ -15,10 +16,36 @@ pub(super) fn workspace(
         .workspace_name()
         .map_err(|error| WorkspaceServiceError::InvalidProfile(error.to_string()))?;
     let source = match &revision.content.location {
-        WorkspaceLocation::RepositorySnapshot { url, reference } => {
+        WorkspaceLocation::RepositorySnapshot { url, reference, .. } => {
             WorkspaceSource::RepositorySnapshot {
                 url: url.clone(),
                 reference: reference.clone(),
+                source_commit: None,
+            }
+        }
+        WorkspaceLocation::PublicRepositorySnapshot {
+            url,
+            commit,
+            operation_id,
+        } => {
+            if origin != (WorkspaceOrigin::SandboxProfile { index: 0 })
+                || sandbox.origin
+                    != (SandboxOrigin::Lifecycle {
+                        operation_id: operation_id.clone(),
+                    })
+                || sandbox.profile.content.workspace_profiles.as_slice()
+                    != [WorkspaceProfileRef {
+                        id: revision.profile_id.clone(),
+                        revision: revision.revision,
+                    }]
+            {
+                return Err(WorkspaceServiceError::InvalidProfile(
+                    "public repository source belongs to its original lifecycle allocation".into(),
+                ));
+            }
+            WorkspaceSource::PublicRepositorySnapshot {
+                url: url.clone(),
+                commit: commit.clone(),
                 source_commit: None,
             }
         }
@@ -39,7 +66,7 @@ pub(super) fn workspace(
         source,
         resolved_commit: None,
         status: WorkspaceStatus::Preparing,
-        work: WorkspaceWorkState::new(WorkspaceWorkStep::Prepare, now.clone()),
+        work: WorkspaceWorkState::new(now.clone()),
         next_worktree_number: 1,
         created_at: now,
         ready_at: None,
@@ -92,6 +119,9 @@ pub(super) fn store_error(error: SandboxStoreError) -> WorkspaceServiceError {
     match error {
         SandboxStoreError::NotFound => WorkspaceServiceError::NotFound,
         SandboxStoreError::SandboxNotReady => WorkspaceServiceError::SandboxNotReady,
+        SandboxStoreError::WorkspaceRemovalSandboxPaused => {
+            WorkspaceServiceError::RemovalSandboxPaused
+        }
         SandboxStoreError::WorkspaceNameConflict | SandboxStoreError::Duplicate => {
             WorkspaceServiceError::NameConflict
         }
@@ -118,9 +148,18 @@ impl WorkspaceService {
         if !caller.authorization.allows(Capability::ControlAnySandbox) {
             require(caller)?;
         }
-        self.store
+        let workspace = self
+            .store
             .begin_workspace_prepare_recovery(id, caller, operation_id, now_rfc3339())
             .await
-            .map_err(store_error)
+            .map_err(store_error)?;
+        if let Some(wake) = self
+            .prepare_recovery_wake
+            .get()
+            .filter(|_| workspace.status == WorkspaceStatus::Preparing)
+        {
+            wake.notify_one();
+        }
+        Ok(workspace)
     }
 }

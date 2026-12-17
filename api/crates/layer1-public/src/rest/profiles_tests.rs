@@ -97,6 +97,7 @@ impl MemorySettingsStore {
         let mut settings = PlatformSettings::default();
         settings.marketplace.enabled = marketplace_enabled;
         Self(Mutex::new(StoredPlatformSettings {
+            changes: Default::default(),
             revision: 0,
             settings,
         }))
@@ -115,10 +116,12 @@ impl PlatformSettingsStore for MemorySettingsStore {
         Ok(self.0.lock().unwrap().clone())
     }
 
-    async fn replace(
+    async fn replace_audited(
         &self,
         expected_revision: u64,
         settings: &PlatformSettings,
+        _: &layer2_core::PlatformSettingChanges,
+        _: &layer2_core::ActivityRecord,
     ) -> Result<StoredPlatformSettings, StoreError> {
         let mut stored = self.0.lock().unwrap();
         if stored.revision != expected_revision {
@@ -128,6 +131,7 @@ impl PlatformSettingsStore for MemorySettingsStore {
             });
         }
         *stored = StoredPlatformSettings {
+            changes: Default::default(),
             revision: expected_revision + 1,
             settings: settings.clone(),
         };

@@ -3,7 +3,7 @@
 import { expect, it } from 'vitest';
 import { fixtureReply } from './devFixtures';
 import { agentEvents, agentId } from './fixtures/agent';
-import { channelActivity, teamChannel } from './fixtures/eventGateway';
+import { channelActivity, reviewChannel, teamChannel } from './fixtures/eventGateway';
 
 it('leaves application modules and pages to Vite', () => {
   for (const path of ['/', '/event-gateway', '/src/api/client.ts', '/@vite/client', '/authority'])
@@ -17,7 +17,7 @@ it('answers the Event Gateway page reads from fixtures', () => {
   });
   expect(fixtureReply('GET', '/api/event-gateway/v1/channels')).toEqual({
     status: 200,
-    json: { items: [teamChannel], next_cursor: null },
+    json: { items: [teamChannel, reviewChannel], next_cursor: null },
   });
   const stream = fixtureReply(
     'GET',
@@ -25,6 +25,11 @@ it('answers the Event Gateway page reads from fixtures', () => {
   );
   expect(stream).toHaveProperty('stream');
   expect((stream as { stream: string }).stream).toContain(JSON.stringify(channelActivity));
+  expect(
+    fixtureReply('GET', '/api/event-gateway/v1/channels/channel-review/activity/stream'),
+  ).toEqual({
+    stream: ': no activity\n\n',
+  });
 });
 
 it('returns a typed 404 for a read without a fixture instead of the HTML page', () => {

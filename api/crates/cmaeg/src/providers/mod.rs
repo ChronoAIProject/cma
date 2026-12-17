@@ -4,21 +4,23 @@ mod binding;
 mod client;
 mod client_types;
 mod context;
-mod context_retry;
+mod context_failure;
 pub(crate) mod trace_contract;
-pub(crate) use context_retry::diagnostics::attach_request_hash as attach_context_request_hash;
-pub(crate) use context_retry::ContextFailure;
+pub(crate) use context_failure::diagnostics::attach_request_hash as attach_context_request_hash;
+pub(crate) use context_failure::ContextFailure;
 mod conversation;
 mod inspection;
-pub use inspection::ConversationInspection;
+pub use inspection::{ConversationInspection, DesiredProfileDrift, ResetAdvice};
 mod frozen;
 mod management_auth;
 mod media_continuations;
 mod permits;
 mod preparation;
 mod probe;
+mod profile_transfer;
 mod recovery;
 mod registry;
+pub(crate) use registry::valid_provider_slug;
 mod reset;
 mod responses;
 mod sse;
@@ -38,8 +40,9 @@ pub use client_types::{
     TurnEvents, TurnRequest, TurnStream,
 };
 pub use context::EventContextSnapshot;
-pub(crate) use frozen::FrozenSubmission;
+pub(crate) use frozen::{FrozenSubmission, FrozenSubmissionTelemetry};
 pub use probe::AgentCardProbe;
+pub(crate) use profile_transfer::ProfileTransferRequest;
 pub use recovery::{RecoveryEvent, RecoveryIdentity, RecoverySnapshot, RecoveryStream};
 pub use registry::{
     PreparationPaths, ProviderEntry, ProviderKind, ProviderPath, ProviderPaths, ProviderRegistry,

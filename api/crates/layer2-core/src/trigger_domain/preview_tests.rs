@@ -64,7 +64,7 @@ fn fixture(
         runtime_image: None,
         cpu_millis: 2_000,
         memory_mib: 4_096,
-        nyxid_services: Vec::new(),
+        service_scopes: Vec::new(),
         agent_provider: AgentProvider::default(),
         model_access: ModelAccess::ChronoaiManaged,
         max_workspaces: 8,
@@ -171,6 +171,53 @@ fn assert_mismatch(
         error,
         TriggerError::new("trigger_reference_mismatch", field)
     );
+}
+
+#[test]
+fn machine_preview_discloses_desktop_and_preserves_historical_standard_digest() {
+    let mut data = fixture(
+        Vec::new(),
+        directory_workspace("wkp_test", "workspace", &[]),
+        &[],
+        Vec::new(),
+    );
+    let inline = serde_json::json!({
+        "agent": {
+            "model": "gpt-5",
+            "reasoning_effort": "high",
+            "permission_mode": "guarded",
+            "skills": [],
+            "system_prompt": "",
+            "services": []
+        }
+    });
+    let mut content = data.revision.content.clone();
+    content.target.inline = Some(serde_json::from_value(inline).unwrap());
+    data.revision = TriggerRevision::new(1, content.clone(), PUBLISHED.into()).unwrap();
+    let legacy = serde_json::to_value(&data.revision).unwrap();
+    assert!(legacy["content"]["target"]["inline"]
+        .get("machine_included")
+        .is_none());
+    let mut explicit = legacy.clone();
+    explicit["content"]["target"]["inline"]["machine_included"] = serde_json::json!(false);
+    let decoded: TriggerRevision = serde_json::from_value(explicit).unwrap();
+    decoded.validate().unwrap();
+    assert_eq!(serde_json::to_value(decoded).unwrap(), legacy);
+    let standard = preview(&data);
+    assert!(serde_json::to_value(&standard.technical)
+        .unwrap()
+        .get("machine_included")
+        .is_none());
+    content.target.inline.as_mut().unwrap().machine_included = true;
+    data.revision = TriggerRevision::new(1, content, PUBLISHED.into()).unwrap();
+    let machine = preview(&data);
+    assert!(machine.technical.machine_included);
+    assert!(machine
+        .what_happens
+        .iter()
+        .any(|line| line.contains("Omarchy Machine")));
+    assert_eq!(machine.trust, standard.trust);
+    assert_eq!(machine.always_review, standard.always_review);
 }
 
 #[test]

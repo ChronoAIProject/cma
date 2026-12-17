@@ -11,14 +11,17 @@ mod lifecycle_templates;
 pub(super) mod message_feedback;
 mod models;
 mod pagination;
+mod profile_readability;
 mod settings;
 mod shared_settings;
 pub(super) mod skill_result_fixture;
 mod skills;
+mod stopped_stop;
 mod task_titles;
 pub(super) mod worktree_recovery;
 pub(crate) use conversation_fixtures::{
-    authorized_conversation_fixture, conversation_fixture, conversation_fixture_with_registry,
+    authorized_conversation_fixture, conversation_fixture,
+    conversation_fixture_with_context_defaults, conversation_fixture_with_registry,
 };
 
 use async_trait::async_trait;
@@ -40,11 +43,11 @@ use layer2_core::sandbox::store::{
 use layer2_core::sandbox::{
     Agent, AgentLogKind, AgentOperationService, AgentOrigin, AgentReadService,
     AgentRuntimeConnection, AgentRuntimeError, AgentRuntimeRegistry, AgentRuntimeTarget,
-    AgentService, AgentStatus, AgentStopReason, AgentWorkState, AgentWorkStep, ConversationState,
-    RuntimeBinding, Sandbox, SandboxCredentialState, SandboxLimits, SandboxOrigin,
-    SandboxResourceReadError, SandboxResourceReader, SandboxResourceReading, SandboxSignInState,
-    SandboxStatus, SandboxWorkState, SandboxWorkStep, Workspace, WorkspaceOrigin, WorkspaceSource,
-    WorkspaceStatus, WorkspaceWorkState, WorkspaceWorkStep, Worktree, WorktreeStatus,
+    AgentService, AgentStatus, AgentStopReason, AgentWorkState, ConversationState, RuntimeBinding,
+    Sandbox, SandboxCredentialState, SandboxLimits, SandboxOrigin, SandboxResourceReadError,
+    SandboxResourceReader, SandboxResourceReading, SandboxSignInState, SandboxStatus,
+    SandboxWorkState, Workspace, WorkspaceOrigin, WorkspaceSource, WorkspaceStatus,
+    WorkspaceWorkState, Worktree, WorktreeStatus,
 };
 use layer2_core::{
     AgentId, AgentProfileId, Authorization, Capability, OperationClaim, OperationReservation,
@@ -353,7 +356,7 @@ fn agent_profile_content() -> AgentProfileContent {
 }
 
 pub(super) fn sandbox(id: &str, owner: &str) -> Sandbox {
-    Sandbox {
+    let mut sandbox = Sandbox {
         id: SandboxId(id.into()),
         owner: SubjectId::new(owner),
         name: "research".into(),
@@ -367,7 +370,7 @@ pub(super) fn sandbox(id: &str, owner: &str) -> Sandbox {
                 runtime_image: None,
                 cpu_millis: 1_000,
                 memory_mib: 2_048,
-                nyxid_services: vec![ServiceId::new("api-github")],
+                service_scopes: vec![ServiceId::new("api-github")],
                 agent_provider: AgentProvider::Codex,
                 model_access: ModelAccess::ChronoaiManaged,
                 max_workspaces: 4,
@@ -398,22 +401,21 @@ pub(super) fn sandbox(id: &str, owner: &str) -> Sandbox {
             revoke_debt: vec![],
             sign_in: SandboxSignInState::NotRequired,
         },
-        work: SandboxWorkState::new(SandboxWorkStep::None, NOW.into()),
+        work: SandboxWorkState::settled(NOW.into()),
         limits: SandboxLimits {
             max_workspaces: 4,
             max_agents_per_workspace: 4,
         },
-        lifecycle: layer2_core::sandbox::SandboxLifecycleState {
-            runtime_generation_high_water: 1,
-            ..Default::default()
-        },
+        lifecycle: Default::default(),
         last_activity_at: NOW.into(),
         created_at: NOW.into(),
         updated_at: NOW.into(),
         retired_at: None,
         purge_after: None,
         revision: 1,
-    }
+    };
+    sandbox.lifecycle.runtime_generation_high_water = 1;
+    sandbox
 }
 
 pub(super) fn workspace(id: &str, sandbox_id: &str, owner: &str) -> Workspace {
@@ -440,7 +442,7 @@ pub(super) fn workspace(id: &str, sandbox_id: &str, owner: &str) -> Workspace {
         source: WorkspaceSource::Empty,
         resolved_commit: Some("c".repeat(40)),
         status: WorkspaceStatus::Ready,
-        work: WorkspaceWorkState::new(WorkspaceWorkStep::None, NOW.into()),
+        work: WorkspaceWorkState::new(NOW.into()),
         next_worktree_number: 1,
         created_at: NOW.into(),
         ready_at: Some(NOW.into()),
@@ -473,6 +475,7 @@ pub(crate) fn seeded_agent(
         capabilities: agent_capabilities(),
         status,
         conversation: ConversationState {
+            turn_timeout: None,
             preferences: Default::default(),
             managed_guidance_revision: 0,
             observations: Default::default(),
@@ -485,7 +488,7 @@ pub(crate) fn seeded_agent(
             operation: None,
             queued_messages: vec![],
         },
-        work: AgentWorkState::new(AgentWorkStep::None, NOW.into()),
+        work: AgentWorkState::settled(NOW.into()),
         failure: None,
         title: Some(format!("Agent {id}")),
         created_at: NOW.into(),
@@ -533,13 +536,15 @@ pub(crate) async fn insert_agent(
             worktree_id: agent.worktree_id.clone(),
         },
     );
-    kinds.insert(
-        1,
-        AgentLogKind::ConversationOpened {
-            conversation_id: agent.conversation.conversation_id.clone().unwrap(),
-            runtime_generation: 1,
-        },
-    );
+    if let Some(conversation_id) = &agent.conversation.conversation_id {
+        kinds.insert(
+            1,
+            AgentLogKind::ConversationOpened {
+                conversation_id: conversation_id.clone(),
+                runtime_generation: agent.conversation.runtime_generation.unwrap(),
+            },
+        );
+    }
     for kind in kinds {
         store
             .append_agent_log(&agent.id, NOW.into(), kind)
@@ -734,6 +739,10 @@ async fn create_replays_exactly_and_exposes_only_public_state() {
 
 #[tokio::test]
 async fn paused_parent_creation_returns_201_and_replays_without_a_second_revival() {
+    use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+    use layer2_core::sandbox::store::SandboxEventStore;
+    use layer2_core::sandbox::SandboxEventKind;
+
     let fixture = fixture().await;
     let current = fixture
         .store
@@ -741,14 +750,18 @@ async fn paused_parent_creation_returns_201_and_replays_without_a_second_revival
         .await
         .unwrap()
         .unwrap();
-    let mut paused = current.clone();
-    paused.status = SandboxStatus::Paused;
-    paused.runtime = None;
+    let mut paused =
+        super::instances_tests::runtime_update_tests::retained::reopen::paused_with_retained_home(
+            current.clone(),
+        );
     paused.lifecycle.checkpoints =
         super::instances_tests::paused_sandbox(fixture.sandbox_id.as_str(), OWNER)
             .lifecycle
             .checkpoints;
     paused.revision = current.revision + 1;
+    assert!(paused.in_flight_operation().is_none());
+    let previous_fence = paused.operation_lease().map_or(0, |lease| lease.op_fence);
+    let original_binding = paused.retained_runtime_binding().cloned();
     fixture
         .store
         .save_sandbox(current.revision, paused)
@@ -774,13 +787,14 @@ async fn paused_parent_creation_returns_201_and_replays_without_a_second_revival
         .await
         .unwrap()
         .unwrap();
-    assert!(matches!(
-        parent.lifecycle.operation,
-        Some(layer2_core::sandbox::SandboxLifecycleOperation::Revive {
-            cause: layer2_core::sandbox::SandboxReviveCause::AgentCreation,
-            ..
-        })
-    ));
+    assert_eq!(parent.status, SandboxStatus::Reviving);
+    let lease = parent
+        .in_flight_operation()
+        .expect("creation admits Revive");
+    assert_eq!(lease.op_kind, MajorOpKind::ReviveSandbox);
+    assert_eq!(lease.phase, OpExecPhase::Executing);
+    assert_eq!(lease.op_fence, previous_fence + 1);
+    assert_eq!(parent.retained_runtime_binding().cloned(), original_binding);
     let replay = response(
         &fixture.router,
         request(
@@ -800,6 +814,24 @@ async fn paused_parent_creation_returns_201_and_replays_without_a_second_revival
             .await
             .unwrap(),
         Some(parent)
+    );
+    let events = fixture
+        .store
+        .sandbox_events(&fixture.sandbox_id, 0, 100)
+        .await
+        .unwrap();
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| matches!(
+                event.kind,
+                SandboxEventKind::StatusChanged {
+                    from: SandboxStatus::Paused,
+                    to: SandboxStatus::Reviving,
+                }
+            ))
+            .count(),
+        1
     );
     let value: Value = serde_json::from_slice(&admitted.1).unwrap();
     assert_eq!(value["status"], "starting");
@@ -1075,6 +1107,26 @@ async fn stop_is_idempotent_and_delete_names_the_live_state_conflict() {
     let fixture = fixture().await;
     let ready = seeded_agent("agt_stop", AgentStatus::Ready, 2, None);
     insert_agent(&fixture.store, ready.clone(), vec![]).await;
+    let delete_path = format!("/api/v1/agents/{}", ready.id);
+    // Ready is live and Stopping is unfinished on an Active Sandbox: neither can be deleted.
+    let (status, problem) = json_response(
+        &fixture.router,
+        request(
+            Method::DELETE,
+            &delete_path,
+            OWNER,
+            Some("delete-live"),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(problem["code"], "agent_not_stopped");
+    assert_eq!(
+        fixture.store.get_agent(&ready.id).await.unwrap(),
+        Some(ready.clone())
+    );
+
     let stop_path = format!("/api/v1/agents/{}/stop", ready.id);
     let body = json!({});
     let first = response(
@@ -1102,19 +1154,25 @@ async fn stop_is_idempotent_and_delete_names_the_live_state_conflict() {
     assert_eq!(first, replay);
     assert_eq!(first.0, StatusCode::ACCEPTED);
 
+    let stopping = fixture.store.get_agent(&ready.id).await.unwrap().unwrap();
+    assert_eq!(stopping.status, AgentStatus::Stopping);
     let (status, problem) = json_response(
         &fixture.router,
         request(
             Method::DELETE,
-            &format!("/api/v1/agents/{}", ready.id),
+            &delete_path,
             OWNER,
-            Some("delete-live"),
+            Some("delete-stopping"),
             None,
         ),
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
     assert_eq!(problem["code"], "agent_not_stopped");
+    assert_eq!(
+        fixture.store.get_agent(&ready.id).await.unwrap(),
+        Some(stopping)
+    );
 }
 
 #[tokio::test]

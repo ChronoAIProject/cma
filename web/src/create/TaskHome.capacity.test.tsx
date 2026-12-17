@@ -1,3 +1,4 @@
+import { selectTaskTemplate } from '../test/taskTemplateSelection';
 import type { SandboxCapacity } from '@cma/client';
 import type { CmaWebClient } from '../api/client';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -8,6 +9,7 @@ import { sandboxFixture } from '../test/hierarchy';
 import { taskExperience } from '../test/taskExperience';
 import { lifecycleStorageKey } from './lifecycleIntent';
 import { TaskHome } from './TaskHome';
+import { AgentLifecycleCard } from './AgentLifecycleCard';
 
 const full = {
   resource: 'sandbox' as const,
@@ -30,6 +32,34 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.useRealTimers();
   sessionStorage.clear();
+});
+
+it.each([
+  { name: 'Task home', Form: TaskHome },
+  { name: 'Agent creation', Form: AgentLifecycleCard },
+])('$name subscribes to quota only when creating a new Sandbox', async ({ Form }) => {
+  vi.useFakeTimers();
+  const read = vi.fn().mockResolvedValue(full);
+  const props = {
+    client: client({ readSandboxCapacity: read }),
+    viewerId: 'owner',
+    canCreateSandbox: true,
+    onCreated: vi.fn(),
+    onClose: vi.fn(),
+  };
+  const view = render(<Form {...props} sandboxId="sandbox-a" />);
+  await act(() => vi.advanceTimersByTimeAsync(20_000));
+  await act(async () => {
+    fireEvent.focus(window);
+  });
+  expect(read).toHaveBeenCalledTimes(0);
+
+  view.rerender(<Form {...props} />);
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  expect(read).toHaveBeenCalledTimes(1);
+  view.rerender(<Form {...props} workspaceId="workspace-b" />);
+  await act(() => vi.advanceTimersByTimeAsync(20_000));
+  expect(read).toHaveBeenCalledTimes(1);
 });
 
 it('keeps ten parents counted with eight Agents and browses every owner inventory page', async () => {
@@ -62,17 +92,17 @@ it('keeps ten parents counted with eight Agents and browses every owner inventor
       onCreated={() => {}}
     />,
   );
-  expect(await screen.findByText('All 10 Sandbox environment slots are in use')).toBeVisible();
+  expect(await screen.findByText('Environment limit reached')).toBeVisible();
   fireEvent.change(screen.getByLabelText('Your task'), { target: { value: 'Keep this task' } });
   expect(screen.getByRole('button', { name: 'Start task' })).toBeDisabled();
   expect(screen.getByLabelText('Your task')).toBeEnabled();
-  fireEvent.click(screen.getByRole('button', { name: 'Manage environments' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Environments' }));
   const dialog = await screen.findByRole('dialog', { name: 'Manage environments' });
   expect(await within(dialog).findByRole('link', { name: 'Empty paused' })).toHaveAttribute(
     'href',
     '/sandboxes/empty-paused',
   );
-  expect(within(dialog).getByText(/Deleting — still uses one Sandbox slot/)).toBeVisible();
+  expect(within(dialog).getByText('Deleting · Sandbox slot in use')).toBeVisible();
   expect(list).toHaveBeenCalledTimes(2);
   expect(list.mock.calls.every(([options]) => options?.excludeRetired === true)).toBe(true);
   expect(create).not.toHaveBeenCalled();
@@ -180,6 +210,7 @@ it('retains an accepted quota failure until the owner deliberately starts anothe
   fireEvent.click(screen.getByRole('button', { name: 'Start another task' }));
   expect(sessionStorage.getItem(lifecycleStorageKey('owner'))).toBeNull();
   expect(screen.getByLabelText('Your task')).toHaveValue('Keep my accepted task');
+  await waitFor(() => expect(screen.getByLabelText('Your task')).toHaveFocus());
   expect(create).toHaveBeenCalledTimes(1);
 });
 
@@ -194,12 +225,12 @@ it('revalidates an expired snapshot before fresh submission', async () => {
       onCreated={() => {}}
     />,
   );
-  await screen.findByText('1 environment slot left');
+  await screen.findByText('1 slot left');
   fireEvent.change(screen.getByLabelText('Your task'), { target: { value: 'Check first' } });
   const now = Date.now();
   vi.spyOn(Date, 'now').mockReturnValue(now + 11_000);
   fireEvent.click(screen.getByRole('button', { name: 'Start task' }));
-  expect(await screen.findByText('All 10 Sandbox environment slots are in use')).toBeVisible();
+  expect(await screen.findByText('Environment limit reached')).toBeVisible();
   expect(read).toHaveBeenCalledTimes(2);
   expect(create).not.toHaveBeenCalled();
 });
@@ -214,6 +245,7 @@ it.each(['ctrlKey', 'metaKey', 'submit'])(
         client={client({
           readSandboxCapacity: async () => snapshot,
           readTaskTemplateSupport: async () => true,
+          readTaskTemplateV2Support: async () => true,
           readTaskTitleModeSupport: async () => true,
           createAgentLifecycle: create,
         })}
@@ -222,8 +254,8 @@ it.each(['ctrlKey', 'metaKey', 'submit'])(
         onCreated={() => {}}
       />,
     );
-    await screen.findByText('1 environment slot left');
-    fireEvent.click(screen.getByRole('button', { name: 'Research a topic' }));
+    await screen.findByText('1 slot left');
+    selectTaskTemplate('Research a topic');
     const topic = screen.getByLabelText('Topic');
     fireEvent.change(topic, { target: { value: 'Retained research topic' } });
     await waitFor(() => expect(screen.getByRole('button', { name: 'Start task' })).toBeEnabled());
@@ -231,7 +263,7 @@ it.each(['ctrlKey', 'metaKey', 'submit'])(
     vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 11_000);
     if (submission === 'submit') fireEvent.submit(topic.closest('form')!);
     else fireEvent.keyDown(topic, { key: 'Enter', [submission]: true });
-    expect(await screen.findByText('All 10 Sandbox environment slots are in use')).toBeVisible();
+    expect(await screen.findByText('Environment limit reached')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Start task' })).toBeDisabled();
     expect(topic).toHaveValue('Retained research topic');
     expect(create).not.toHaveBeenCalled();
@@ -245,9 +277,9 @@ it.each(['ctrlKey', 'metaKey', 'submit'])(
     expect(create).toHaveBeenCalledWith(
       expect.objectContaining({
         title_mode: 'automatic',
-        template: { id: 'research', version: 1, fields: { topic: 'Retained research topic' } },
+        template: { id: 'research', version: 2, fields: { topic: 'Retained research topic' } },
         initial_message:
-          'Research Retained research topic and summarize the key findings, with links to sources.',
+          'Research the following topic:\n\nRetained research topic\n\nSummarize the key findings, with links to sources.',
       }),
       expect.anything(),
     );
@@ -266,9 +298,9 @@ it('converges after committed retirement within fifteen seconds without any subm
       onCreated={() => {}}
     />,
   );
-  await screen.findByText('All 10 Sandbox environment slots are in use');
+  await screen.findByText('Environment limit reached');
   snapshot = free;
   await act(() => vi.advanceTimersByTimeAsync(10_000));
-  expect(screen.getByText('1 environment slot left')).toBeVisible();
+  expect(screen.getByText('1 slot left')).toBeVisible();
   expect(create).not.toHaveBeenCalled();
 });

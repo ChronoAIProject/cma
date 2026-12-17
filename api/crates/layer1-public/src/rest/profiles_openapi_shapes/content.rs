@@ -100,7 +100,11 @@ impl From<WorkspaceLocationBody> for layer2_core::profiles::WorkspaceLocation {
     fn from(value: WorkspaceLocationBody) -> Self {
         match value {
             WorkspaceLocationBody::RepositorySnapshot { url, reference } => {
-                Self::RepositorySnapshot { url, reference }
+                Self::RepositorySnapshot {
+                    url,
+                    reference,
+                    connection_id: None,
+                }
             }
             WorkspaceLocationBody::GitRepository { url, reference } => {
                 Self::GitRepository { url, reference }
@@ -113,9 +117,17 @@ impl From<WorkspaceLocationBody> for layer2_core::profiles::WorkspaceLocation {
 impl From<layer2_core::profiles::WorkspaceLocation> for WorkspaceLocationBody {
     fn from(value: layer2_core::profiles::WorkspaceLocation) -> Self {
         match value {
-            layer2_core::profiles::WorkspaceLocation::RepositorySnapshot { url, reference } => {
-                Self::RepositorySnapshot { url, reference }
-            }
+            layer2_core::profiles::WorkspaceLocation::RepositorySnapshot {
+                url, reference, ..
+            } => Self::RepositorySnapshot { url, reference },
+            layer2_core::profiles::WorkspaceLocation::PublicRepositorySnapshot {
+                url,
+                commit,
+                ..
+            } => Self::RepositorySnapshot {
+                url,
+                reference: Some(commit),
+            },
             layer2_core::profiles::WorkspaceLocation::GitRepository { url, reference } => {
                 Self::GitRepository { url, reference }
             }
@@ -207,7 +219,7 @@ impl From<SandboxProfileContentBody> for layer2_core::profiles::SandboxProfileCo
             runtime_image: None,
             cpu_millis: value.cpu_millis,
             memory_mib: value.memory_mib,
-            nyxid_services: value
+            service_scopes: value
                 .nyxid_services
                 .into_iter()
                 .map(layer2_core::ServiceId::new)
@@ -252,7 +264,7 @@ impl From<layer2_core::profiles::SandboxProfileContent> for SandboxProfileConten
             cpu_millis: value.cpu_millis,
             memory_mib: value.memory_mib,
             nyxid_services: value
-                .nyxid_services
+                .service_scopes
                 .into_iter()
                 .map(|service| service.to_string())
                 .collect(),

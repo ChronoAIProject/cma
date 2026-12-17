@@ -187,3 +187,18 @@ async fn stalled_provider_is_bounded_and_cancelled_without_retry() {
     assert_eq!(provider.calls.load(Ordering::SeqCst), 2);
     assert_eq!(provider.cancelled.load(Ordering::SeqCst), 2);
 }
+
+#[tokio::test]
+async fn wpv2_zero_list_mode_disables_admin_runtime_inventory_even_when_flagged_on() {
+    let provider = Provider::new(Reply::Complete(vec![row("a", 1, "running")]));
+    let manager = Manager::new_with_zero_list(
+        "manager-wpv2",
+        provider.clone(),
+        flags(Some("true")).unwrap(),
+        true,
+    );
+    let (status, body) = manager.get(true).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert_eq!(body["code"], "operator_service_unavailable");
+    assert_eq!(provider.calls.load(Ordering::SeqCst), 0);
+}

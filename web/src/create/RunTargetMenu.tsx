@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Button } from '../ui/Button';
+import styles from './TaskComposer.module.css';
 import { Menu } from '../ui/Menu';
 import { IconChevronDownOutline14, IconCloudOutline16 } from '../ui/icons';
 
@@ -10,6 +11,7 @@ export function RunTargetMenu({
   machineIncluded,
   machineIncludedAvailable,
   frozen,
+  compact = false,
   onMachineChange,
 }: {
   readonly workspaceId?: string;
@@ -18,10 +20,12 @@ export function RunTargetMenu({
   readonly machineIncluded: boolean;
   readonly machineIncludedAvailable: boolean;
   readonly frozen: boolean;
+  readonly compact?: boolean;
   readonly onMachineChange: (value: boolean) => void;
 }) {
   const [open, setOpen] = useState(false);
   const showRecordedDesktop = frozen && recordedDesktop;
+  const label = machineIncluded ? 'Cloud computer · Shared desktop' : 'Cloud computer';
   return (
     <Menu
       open={open}
@@ -35,13 +39,16 @@ export function RunTargetMenu({
       ]}
       anchor={
         <Button
-          placement="task-home__tool"
+          placement={`${styles.composerTool} ${styles.composerRunTarget}`}
+          data-compact={compact || undefined}
+          aria-label={label}
+          title={label}
           icon={<IconCloudOutline16 />}
           aria-haspopup="menu"
           aria-expanded={open}
           onClick={() => setOpen(!open)}
         >
-          Cloud computer{machineIncluded ? ' · Shared desktop' : ''}
+          <span>{label}</span>
           <IconChevronDownOutline14 />
         </Button>
       }

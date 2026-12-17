@@ -13,6 +13,107 @@ use serde_json::{json, Value};
 use tower::ServiceExt;
 
 #[tokio::test]
+async fn reported_exit_codes_cross_the_durable_replay_boundary() {
+    let fixture = fixture(true, false).await;
+    let policy = serde_json::from_value(json!({
+        "mode":"all", "accounts":[], "capabilities":["replay_presentation","tool_exit_codes"]
+    }))
+    .unwrap();
+    let recorder = DurableAgentUpdateRecorder::with_writer_policy(fixture.store.clone(), policy);
+    let legacy_recorder =
+        DurableAgentUpdateRecorder::with_writer_policy(fixture.store.clone(), task_policy());
+    let mut assembly = AgentMessageAssembly::default();
+    for (id, code, recorder) in [
+        ("first", json!(7), &recorder),
+        ("second", json!(23), &recorder),
+        ("unknown", Value::Null, &recorder),
+        ("malformed", json!("23"), &recorder),
+        ("writer-disabled", json!(23), &legacy_recorder),
+    ] {
+        for update in [
+            json!({"sessionUpdate":"tool_call", "toolCallId":id, "title":"Example command", "kind":"execute", "status":"in_progress"}),
+            json!({"sessionUpdate":"tool_call_update", "toolCallId":id, "status":"failed", "rawOutput":{"formatted_output":"same output", "exit_code":code}}),
+        ] {
+            recorder
+                .record_update(
+                    &AgentId("agt_fixture".into()),
+                    1,
+                    &mut assembly,
+                    &AgentRuntimeUpdate::Said(serde_json::from_value(update).unwrap()),
+                    layer2_core::now_rfc3339(),
+                )
+                .await
+                .unwrap();
+        }
+    }
+    recorder
+        .record_update(
+            &AgentId("agt_fixture".into()),
+            1,
+            &mut assembly,
+            &AgentRuntimeUpdate::Said(
+                serde_json::from_value(json!({
+                    "sessionUpdate":"tool_call_update", "toolCallId":"unknown",
+                    "rawOutput":{"exit_code":0}
+                }))
+                .unwrap(),
+            ),
+            layer2_core::now_rfc3339(),
+        )
+        .await
+        .unwrap();
+    let snapshot = async |prefer: &'static str| {
+        let mut req = request(Method::GET, SNAPSHOT, "owner-a", None, None);
+        req.headers_mut().insert("prefer", prefer.parse().unwrap());
+        let response = fixture.router.clone().oneshot(req).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 1024 * 1024).await.unwrap())
+            .unwrap()
+    };
+    let without_codes = snapshot("cma-tool-output").await;
+    let with_codes = snapshot("cma-tool-output, cma-tool-exit-codes").await;
+    let codes: Vec<_> = with_codes["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| &entry["kind"])
+        .filter(|kind| kind["type"] == "tool_exit_code_reported")
+        .cloned()
+        .collect();
+    assert_eq!(
+        codes,
+        vec![
+            json!({"type":"tool_exit_code_reported", "call_id":"first", "exit_code":7}),
+            json!({"type":"tool_exit_code_reported", "call_id":"second", "exit_code":23}),
+            json!({"type":"tool_exit_code_reported", "call_id":"unknown", "exit_code":0}),
+        ]
+    );
+    assert!(!without_codes
+        .to_string()
+        .contains("tool_exit_code_reported"));
+    assert_eq!(
+        without_codes["through_cursor"],
+        with_codes["through_cursor"]
+    );
+    let mut tail = request(
+        Method::GET,
+        &format!("{EVENTS}?follow=false"),
+        "owner-a",
+        None,
+        None,
+    );
+    tail.headers_mut()
+        .insert("prefer", "cma-tool-exit-codes".parse().unwrap());
+    let response = fixture.router.clone().oneshot(tail).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+    let body = String::from_utf8_lossy(&body);
+    for code in [7, 23, 0] {
+        assert!(body.contains(&format!("\"exit_code\":{code}")));
+    }
+}
+
+#[tokio::test]
 async fn reported_output_crosses_durable_snapshot_tail_and_response_boundaries_without_status_invention(
 ) {
     let fixture = fixture(true, false).await;
@@ -29,7 +130,7 @@ async fn reported_output_crosses_durable_snapshot_tail_and_response_boundaries_w
                 &AgentId("agt_fixture".into()),
                 1,
                 &mut assembly,
-                AgentRuntimeUpdate::Said(serde_json::from_value(update).unwrap()),
+                &AgentRuntimeUpdate::Said(serde_json::from_value(update).unwrap()),
                 layer2_core::now_rfc3339(),
             )
             .await

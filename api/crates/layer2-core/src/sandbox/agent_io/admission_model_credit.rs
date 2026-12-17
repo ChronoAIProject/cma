@@ -1,9 +1,49 @@
 use super::*;
 use crate::sandbox::{
-    model_credit::{AdmissionHold, AgentTurnFunding, Checkpoint},
+    model_credit::{AdmissionHold, AgentTurnFunding, Checkpoint, FundingError},
     task_experience::TaskExperiencePolicy,
     AgentApprovalDecision,
 };
+
+pub(super) struct ModelCreditRefusal {
+    funding: Option<Arc<AgentTurnFunding>>,
+    pending: Option<AdmissionHold>,
+}
+
+pub(super) struct ReservationPolicy<'a> {
+    pub(super) requires_funding: bool,
+    pub(super) may_refresh: bool,
+    pub(super) sandbox_fence: Option<u64>,
+    pub(super) retained_append: Option<&'a crate::sandbox::Agent>,
+}
+
+impl ModelCreditRefusal {
+    pub(super) async fn settle(&mut self) -> Result<(), CommandAdmissionError> {
+        if let Some(held) = &self.pending {
+            let funding = self.funding.as_ref().ok_or(CommandLedgerError::Corrupt)?;
+            report_refusal(funding, held).await?;
+            self.pending = None;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for ModelCreditRefusal {
+    fn drop(&mut self) {
+        let (Some(funding), Some(held)) = (self.funding.take(), self.pending.take()) else {
+            return;
+        };
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.spawn(async move {
+                if report_refusal(&funding, &held).await.is_err() {
+                    tracing::warn!(
+                        "Could not settle a definitively refused model credit participant"
+                    );
+                }
+            });
+        }
+    }
+}
 
 impl AgentCommandService {
     pub fn with_task_experience(self: Arc<Self>, policy: Arc<TaskExperiencePolicy>) -> Arc<Self> {
@@ -11,6 +51,13 @@ impl AgentCommandService {
             task_experience: policy,
             ..(*self).clone()
         })
+    }
+
+    pub(super) fn model_credit_refusal(&self) -> ModelCreditRefusal {
+        ModelCreditRefusal {
+            funding: self.model_funding.clone(),
+            pending: None,
+        }
     }
 
     pub fn with_model_credit_required(self: Arc<Self>, required: bool) -> Arc<Self> {
@@ -30,25 +77,47 @@ impl AgentCommandService {
         })
     }
 
+    pub fn supports_folded_outer_claim(&self) -> bool {
+        self.store.supports_folded_outer_claim()
+    }
+
     pub(super) async fn reserve_with_model_credit(
         &self,
         authorized: &AuthorizedResource,
         target: &ResourceTarget,
         mut request: CommandReservation,
-        required: bool,
+        policy: ReservationPolicy<'_>,
+        deferred_refusal: &mut ModelCreditRefusal,
     ) -> Result<Result<CommandReservationResult, CommandLedgerError>, CommandAdmissionError> {
         let capability = command_capability(&request.envelope.command);
-        let funding = required
+        let funding = policy
+            .requires_funding
             .then(|| {
                 self.model_funding
                     .as_ref()
                     .ok_or(AgentOperationError::ModelFundingUnsupported)
             })
             .transpose()?;
-        let hold = if let Some(funding) = funding {
-            let held = self
-                .reserve_model_credit(funding, authorized, &request)
+        let mut refusal = self.model_credit_refusal();
+        if let Some(funding) = funding {
+            self.reserve_model_credit(funding, authorized, &request, &mut refusal)
                 .await?;
+            let held = refusal
+                .pending
+                .as_ref()
+                .ok_or(CommandLedgerError::Corrupt)?;
+            if let Some(previous) = deferred_refusal.pending.as_ref() {
+                // Register the successor before retiring the known-aborted
+                // participant so the same reservation stays funded throughout.
+                if held.checkpoint != previous.checkpoint {
+                    refusal.settle().await?;
+                    return Err(CommandLedgerError::Conflict.into());
+                }
+                if let Err(error) = deferred_refusal.settle().await {
+                    refusal.settle().await?;
+                    return Err(error);
+                }
+            }
             let identity = held
                 .checkpoint
                 .reservation
@@ -61,31 +130,59 @@ impl AgentCommandService {
             request.envelope.correlation_id = command_ref;
             request.response_id = Some(identity.response_id.clone());
             if let Err(error) = self.fence(authorized, target, capability).await {
-                report_refusal(funding, &held).await?;
+                refusal.settle().await?;
                 return Err(error);
             }
-            Some((funding, held))
-        } else {
-            None
-        };
-        let mut definitively_refused = hold.is_some();
+        }
+        let key_sha256 = request.key_sha256.clone();
         let result = self
             .with_authority_bound(authorized, capability, async {
-                // Cancellation after this point may leave a durable receipt.
-                definitively_refused = false;
-                let result = self.store.reserve_command(request).await;
-                definitively_refused = hold
-                    .as_ref()
-                    .is_some_and(|(_, held)| admission_refused(&result, &held.checkpoint));
+                // During the store call a dropped future may hide a commit.
+                let in_flight = refusal.pending.take();
+                let result = match (policy.sandbox_fence, policy.retained_append) {
+                    (Some(fence), _) => {
+                        self.store
+                            .reserve_command_at_sandbox_fence(request, fence)
+                            .await
+                    }
+                    (None, Some(observed)) => {
+                        self.store.reserve_retained_append(request, observed).await
+                    }
+                    (None, None) => self.store.reserve_command(request).await,
+                };
+                refusal.pending =
+                    in_flight.filter(|held| admission_refused(&result, &held.checkpoint));
                 result
             })
             .await;
-        if let Some((funding, held)) = hold.filter(|_| definitively_refused) {
-            report_refusal(funding, &held).await?;
+        if !matches!(&result, Ok(Ok(CommandReservationResult::Created(_)))) {
+            crate::sandbox::agent_io::outer_completion::clear_current_outer_completion_sealed();
+        }
+        if crate::sandbox::agent_io::outer_completion::current_outer_completion_needs_fallback(
+            &key_sha256,
+        ) {
+            refusal.settle().await?;
+            return Err(CommandLedgerError::Conflict.into());
+        }
+        if policy.may_refresh && matches!(&result, Ok(Err(CommandLedgerError::KnownAborted))) {
+            deferred_refusal.pending = refusal.pending.take();
+        } else {
+            refusal.settle().await?;
         }
         // An unavailable write or a failed authorization response may hide a commit.
         // Keep the exact hold so a worker can settle it from the durable receipt.
-        self.fence(authorized, target, capability).await?;
+        // Fresh personal-owner commands under a static-response outer completion
+        // return no private state and were already fenced inside the snapshot tx.
+        let skip_post_commit_fence = !policy.requires_funding
+            && matches!(&result, Ok(Ok(CommandReservationResult::Created(_))))
+            && crate::sandbox::agent_io::outer_completion::current_outer_operation_completion(
+                &key_sha256,
+            )
+            .is_some()
+            && is_personal_owner_direct(authorized, target, capability);
+        if !skip_post_commit_fence {
+            self.fence(authorized, target, capability).await?;
+        }
         result
     }
 
@@ -94,16 +191,32 @@ impl AgentCommandService {
         funding: &AgentTurnFunding,
         authorized: &AuthorizedResource,
         request: &CommandReservation,
-    ) -> Result<AdmissionHold, CommandAdmissionError> {
+        refusal: &mut ModelCreditRefusal,
+    ) -> Result<(), CommandAdmissionError> {
         let lineage = &authorized.snapshot.lineage;
         let agent = lineage.agent.as_ref().ok_or(CommandLedgerError::Corrupt)?;
         self.with_authority_bound(
             authorized,
             command_capability(&request.envelope.command),
-            funding.reserve_admission(request, agent, &lineage.sandbox),
+            async {
+                // Keep confirmed custody even if the outer authorization fence
+                // expires as this funding request returns.
+                refusal.pending = Some(
+                    funding
+                        .reserve_admission(request, agent, &lineage.sandbox)
+                        .await?,
+                );
+                Ok::<(), FundingError>(())
+            },
         )
         .await?
         .map_err(|error| AgentOperationError::from(error).into())
+    }
+
+    pub(in crate::sandbox::agent_io) fn require_unfunded_admission(
+        &self,
+    ) -> Result<(), AgentOperationError> {
+        crate::sandbox::model_credit::require_available(self.model_credit_required)
     }
 
     pub(in crate::sandbox::agent_io) fn require_model_credit(
@@ -119,9 +232,11 @@ impl AgentCommandService {
                     ..
                 }
         );
-        crate::sandbox::model_credit::require_available(
-            self.model_credit_required && potentially_billable,
-        )
+        if potentially_billable {
+            self.require_unfunded_admission()
+        } else {
+            Ok(())
+        }
     }
 }
 
@@ -132,6 +247,26 @@ async fn report_refusal(
     bounded(funding.refuse_admission(held))
         .await?
         .map_err(|error| AgentOperationError::from(error).into())
+}
+
+fn is_personal_owner_direct(
+    authorized: &AuthorizedResource,
+    target: &ResourceTarget,
+    capability: ResourceCapability,
+) -> bool {
+    authorized.binding.is_none()
+        && authorized
+            .decision
+            .revalidation_deadline(capability)
+            .is_none()
+        && authorized.decision.require(capability).is_ok()
+        && authorized.snapshot.scope(target).is_ok_and(|scope| {
+            matches!(
+                &scope.owner,
+                crate::resource_access::ResourceOwner::Person { subject }
+                    if subject == &authorized.caller.subject
+            )
+        })
 }
 
 fn admission_refused(
@@ -146,15 +281,21 @@ fn admission_refused(
             })
         }
         Ok(CommandReservationResult::Created(_))
-        | Err(CommandLedgerError::Corrupt | CommandLedgerError::Unavailable) => false,
+        | Err(
+            CommandLedgerError::Corrupt
+            | CommandLedgerError::Unavailable
+            | CommandLedgerError::ControlBusy,
+        ) => false,
         Err(
             CommandLedgerError::Budget(_)
+            | CommandLedgerError::OwnerBudgetExhausted { .. }
             | CommandLedgerError::AdmissionPaused
             | CommandLedgerError::SessionCapacityUnavailable
             | CommandLedgerError::Invalid
             | CommandLedgerError::NotFound
             | CommandLedgerError::IdempotencyConflict
             | CommandLedgerError::Conflict
+            | CommandLedgerError::KnownAborted
             | CommandLedgerError::StaleClaim
             | CommandLedgerError::NotAdmissible
             | CommandLedgerError::QueueFull,

@@ -64,7 +64,7 @@ fn native_whatsapp_changes_refuse_groups_ambiguous_and_malformed_payloads() {
     }
 }
 #[test]
-fn native_whatsapp_changes_gate_requires_new_consent_but_allows_retention_and_removal() {
+fn native_whatsapp_changes_authoring_accepts_consent_retention_and_removal() {
     use crate::channels::{
         definition::fixture,
         write_gate::{self, WriteFlags},
@@ -77,20 +77,8 @@ fn native_whatsapp_changes_gate_requires_new_consent_but_allows_retention_and_re
         panic!()
     };
     *message_events = true;
-    let flags = WriteFlags {
-        native_whatsapp: true,
-        ..Default::default()
-    };
-    assert!(write_gate::check(Some(&legacy), &enabled, flags).is_err());
-    assert!(write_gate::check(Some(&enabled), &enabled, flags).is_ok());
-    assert!(write_gate::check(Some(&enabled), &legacy, flags).is_ok());
-    assert!(write_gate::check(
-        Some(&legacy),
-        &enabled,
-        WriteFlags {
-            native_whatsapp_message_events: true,
-            ..flags
-        }
-    )
-    .is_ok());
+    let flags = WriteFlags::default();
+    write_gate::check(Some(&legacy), &enabled, flags).unwrap();
+    write_gate::check(Some(&enabled), &enabled, flags).unwrap();
+    write_gate::check(Some(&enabled), &legacy, flags).unwrap();
 }

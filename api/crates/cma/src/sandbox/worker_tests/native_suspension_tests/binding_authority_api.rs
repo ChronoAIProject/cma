@@ -5,7 +5,7 @@ use axum::{
         ws::{Message, WebSocketUpgrade},
         State,
     },
-    http::{Request, StatusCode},
+    http::{header, Request, StatusCode},
     response::{IntoResponse, Response},
     routing::any,
     Json, Router,
@@ -24,16 +24,23 @@ pub(super) const POD: &str = "/api/v1/namespaces/cma-test/pods/warm-member";
 pub(super) const VOLUME: &str =
     "/api/v1/namespaces/cma-test/persistentvolumeclaims/home-warm-member";
 
+const POD_METADATA: &str = "application/json;as=PartialObjectMetadata;g=meta.k8s.io;v=v1";
+
+type DeleteCheck = Box<dyn Fn() -> futures_util::future::BoxFuture<'static, ()> + Send>;
+
 #[derive(Default)]
-pub(super) struct ApiState {
+pub(in crate::sandbox::worker_tests) struct ApiState {
     pub rows: BTreeMap<String, Value>,
     pub calls: Vec<(String, String)>,
     pub assignments: Vec<RuntimeBootstrapRequest>,
     pub assignment_boundaries: Vec<usize>,
+    pub before_delete: Option<DeleteCheck>,
+    pub before_refused_claim: Option<DeleteCheck>,
+    pub lose_member_delete: bool,
     version: u64,
 }
 
-pub(super) struct Api {
+pub(in crate::sandbox::worker_tests) struct Api {
     pub client: kube::Client,
     pub state: Arc<Mutex<ApiState>>,
     task: tokio::task::JoinHandle<()>,
@@ -75,8 +82,34 @@ async fn request(State(state): State<Arc<Mutex<ApiState>>>, request: Request<Bod
     } else {
         serde_json::from_slice(&bytes).unwrap()
     };
-    let mut state = state.lock().unwrap();
     let path = parts.uri.path();
+    if parts.method == "POST" && path.ends_with("/sandboxclaims") {
+        let hold = {
+            let mut state = state.lock().unwrap();
+            let hold = state.before_refused_claim.as_ref().map(|f| f());
+            if hold.is_some() {
+                state.calls.push((parts.method.to_string(), path.into()));
+            }
+            hold
+        };
+        if let Some(hold) = hold {
+            assert!(body["metadata"]["annotations"]["cma/create-allocation-dispatch"].is_string());
+            hold.await;
+            return (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(json!({"apiVersion":"v1","kind":"Status","status":"Failure",
+                    "reason":"Invalid","message":"fixture Claim rejection","code":422})),
+            )
+                .into_response();
+        }
+    }
+    if parts.method == "DELETE" {
+        let check = state.lock().unwrap().before_delete.as_ref().map(|f| f());
+        if let Some(check) = check {
+            check.await;
+        }
+    }
+    let mut state = state.lock().unwrap();
     state.calls.push((parts.method.to_string(), path.into()));
     let missing = json!({"apiVersion":"v1","kind":"Status","status":"Failure","reason":"NotFound","code":404});
     let (code, value) = match parts.method.as_str() {
@@ -110,6 +143,17 @@ async fn request(State(state): State<Arc<Mutex<ApiState>>>, request: Request<Bod
                 })
                 .map(|(_, row)| row.clone())
                 .collect();
+            if path.ends_with("/pods")
+                && parts
+                    .headers
+                    .get(header::ACCEPT)
+                    .is_some_and(|accept| accept == POD_METADATA)
+                && url
+                    .query_pairs()
+                    .any(|(key, value)| key == "sendInitialEvents" && value == "true")
+            {
+                return initial_pod_metadata(&items, state.version);
+            }
             let (version, kind) = match path.rsplit('/').next().unwrap() {
                 "pods" => ("v1", "PodList"),
                 "persistentvolumeclaims" => ("v1", "PersistentVolumeClaimList"),
@@ -152,6 +196,29 @@ async fn request(State(state): State<Arc<Mutex<ApiState>>>, request: Request<Bod
             state.rows.insert(path.into(), row.clone());
             (200, row)
         }
+        "DELETE" if state.before_delete.is_some() && state.rows.contains_key(path) => {
+            let metadata = &state.rows[path]["metadata"];
+            assert_eq!(
+                body["preconditions"],
+                json!({"uid":metadata["uid"],"resourceVersion":metadata["resourceVersion"]})
+            );
+            state.rows.remove(path);
+            if path == MEMBER {
+                state.rows.remove(POD);
+                state.rows.remove(VOLUME);
+                if std::mem::take(&mut state.lose_member_delete) {
+                    return (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Json(json!({"message":"fixture lost delete receipt"})),
+                    )
+                        .into_response();
+                }
+            }
+            (
+                200,
+                json!({"apiVersion":"v1","kind":"Status","status":"Success","code":200}),
+            )
+        }
         "DELETE" => (
             403,
             json!({"apiVersion":"v1","kind":"Status","status":"Failure","reason":"Forbidden","code":403}),
@@ -159,6 +226,23 @@ async fn request(State(state): State<Arc<Mutex<ApiState>>>, request: Request<Bod
         _ => panic!("unexpected fixture method"),
     };
     (StatusCode::from_u16(code).unwrap(), Json(value)).into_response()
+}
+
+fn initial_pod_metadata(pods: &[Value], version: u64) -> Response {
+    let end = json!({
+        "resourceVersion": version.to_string(),
+        "annotations": {"k8s.io/initial-events-end": "true"}
+    });
+    let events = pods.iter().map(|pod| ("ADDED", &pod["metadata"]));
+    let mut body = Vec::new();
+    for (kind, metadata) in events.chain(std::iter::once(("BOOKMARK", &end))) {
+        let event = json!({"type": kind, "object": {
+            "apiVersion": "meta.k8s.io/v1", "kind": "PartialObjectMetadata", "metadata": metadata
+        }});
+        serde_json::to_writer(&mut body, &event).unwrap();
+        body.push(b'\n');
+    }
+    ([(header::CONTENT_TYPE, "application/json")], body).into_response()
 }
 
 fn merge(target: &mut Value, patch: &Value) {

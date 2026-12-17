@@ -39,6 +39,7 @@ impl AgentMessageCheckpoint {
             || self.active_turn == Some(0)
             || (self.active_turn.is_none() && !self.assembly.is_empty())
             || self.assembly.content.len() > MAX_DURABLE_AGENT_MESSAGE_BYTES
+            || (self.assembly.text_published && self.assembly.is_empty())
             || self
                 .assembly
                 .message_id
@@ -115,6 +116,48 @@ impl AgentMessageCheckpoint {
             checkpoint.after_seq = next.conversation.last_seq;
             return Some(checkpoint);
         }
+        // A runtime reconnect can advance runtime_generation while the same turn
+        // remains active. Preserve already-published text so turn close can still
+        // emit the closing AgentMessage and close the open output-index extent.
+        if current.conversation.conversation_id == next.conversation.conversation_id
+            && current.conversation.conversation_id.as_deref() == Some(&self.native_conversation_id)
+            && current.conversation.runtime_generation == Some(self.runtime_generation)
+            && current.conversation.active_turn.is_some()
+            && current.conversation.active_turn == next.conversation.active_turn
+            && self.active_turn == current.conversation.active_turn
+            && current.conversation.runtime_generation != next.conversation.runtime_generation
+            && self.assembly.text_published
+        {
+            if let Some(generation) = next
+                .conversation
+                .runtime_generation
+                .filter(|generation| *generation > 0)
+            {
+                let mut checkpoint = self.clone();
+                checkpoint.runtime_generation = generation;
+                if self.matches(current) && next.conversation.last_seq >= self.after_seq {
+                    checkpoint.after_seq = next.conversation.last_seq;
+                }
+                checkpoint.output = None;
+                return Some(checkpoint);
+            }
+        }
+        // Starting a new turn on the same conversation and generation with no
+        // open assembly keeps the checkpoint anchored so silent timeouts or
+        // stale-turn checks do not reject on a prior idle turn's anchor.
+        if current.conversation.conversation_id == next.conversation.conversation_id
+            && current.conversation.runtime_generation == next.conversation.runtime_generation
+            && current.conversation.active_turn.is_none()
+            && next.conversation.active_turn.is_some_and(|turn| turn > 0)
+            && next.conversation.last_seq >= self.after_seq
+            && self.matches(current)
+            && self.assembly.is_empty()
+        {
+            let mut checkpoint = self.clone();
+            checkpoint.active_turn = next.conversation.active_turn;
+            checkpoint.after_seq = next.conversation.last_seq;
+            return Some(checkpoint);
+        }
         if current.conversation.conversation_id != next.conversation.conversation_id
             || current.conversation.runtime_generation != next.conversation.runtime_generation
             || current.conversation.active_turn != next.conversation.active_turn
@@ -144,3 +187,7 @@ pub struct AgentMessageSnapshot {
     pub agent: Agent,
     pub checkpoint: Option<AgentMessageCheckpoint>,
 }
+
+#[cfg(test)]
+#[path = "agent_message_checkpoint_tests.rs"]
+mod tests;

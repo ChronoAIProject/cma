@@ -1,14 +1,12 @@
-import { useState } from 'react';
+import { AsyncStatus } from '../ui/AsyncStatus';
+import { useId, useRef } from 'react';
 import type { AgentModelOption, AgentSettingsView } from '../api/client';
 import { Button } from '../ui/Button';
-import { Menu } from '../ui/Menu';
+import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
 import { Popover } from '../ui/Popover';
-import {
-  IconChevronDownOutline14,
-  IconChevronRightOutline14,
-  IconRefreshOutline14,
-} from '../ui/icons';
+import { IconChevronUpOutline14, IconRefreshOutline14, IconSparkle16 } from '../ui/icons';
 import { EffortSlider } from './EffortSlider';
+import styles from './ModelEffortPicker.module.css';
 import { EFFORT_STOPS, effortLabel, modelEntries, modelLabel } from './settingsChoices';
 
 /** What the catalog says about choosing a model, under the model row. */
@@ -23,7 +21,7 @@ function CatalogNotice({
   readonly error?: string;
   readonly onRetry: () => void;
 }) {
-  if (loading) return <p role="status">Loading available models…</p>;
+  if (loading) return <AsyncStatus kind="loading" message="Loading available models…" />;
   if (error !== undefined)
     return (
       <div role="alert" className="model-effort__catalog-error">
@@ -33,25 +31,21 @@ function CatalogNotice({
         </Button>
       </div>
     );
-  if (models.length === 0) return <p role="status">No models are available for this Agent.</p>;
+  if (models.length === 0)
+    return <AsyncStatus kind="empty" message="No models are available for this Agent." />;
   if (models.every((model) => !model.available))
     return (
-      <p role="status">
-        Model changes are unavailable for this Agent. You can still change reasoning effort and
-        permissions.
-      </p>
+      <AsyncStatus
+        kind="empty"
+        message="Model changes are unavailable for this Agent. You can still change reasoning effort."
+      />
     );
   return null;
 }
 
-/**
- * Model and reasoning effort as one chip and its card — the shared style contracts
- *
- * The two are chosen together in practice — a model and how hard it thinks —
- * so they share one control instead of two pickers. The card changes only
- * the draft: applying it stays the explicit, separate step its owner keeps.
- */
 export function ModelEffortPicker({
+  open,
+  onOpenChange,
   value,
   saved,
   models,
@@ -61,6 +55,8 @@ export function ModelEffortPicker({
   disabled,
   onChange,
 }: {
+  readonly open: boolean;
+  readonly onOpenChange: (open: boolean) => void;
   readonly value: AgentSettingsView;
   /** The Agent's confirmed settings, which Reset returns to. */
   readonly saved?: AgentSettingsView;
@@ -72,9 +68,16 @@ export function ModelEffortPicker({
   readonly disabled: boolean;
   readonly onChange: (value: AgentSettingsView) => void;
 }) {
-  const [open, setOpen] = useState(false);
-  const [listOpen, setListOpen] = useState(false);
+  const group = useId();
   const model = modelLabel(models, value.model);
+  const entries = modelEntries(models, value.model, !modelsLoading && modelsError === undefined);
+  const list = useRef<HTMLDivElement>(null);
+  const { itemRef } = useFocusRecovery({
+    rootRef: list,
+    keys: entries.map((option) => option.id),
+    fallbackRef: list,
+    active: open,
+  });
   const effort = effortLabel(value.reasoning_effort);
   const matchesSaved =
     saved === undefined ||
@@ -83,30 +86,66 @@ export function ModelEffortPicker({
     <Popover
       open={open}
       label="Model and reasoning effort"
-      placement="agent-settings__model"
+      placement={styles.placement}
       cardClassName="model-effort"
-      onClose={() => {
-        setListOpen(false);
-        setOpen(false);
-      }}
-      anchor={
+      side="top"
+      align="start"
+      onClose={() => onOpenChange(false)}
+      anchor={(trigger) => (
         <button
+          {...trigger}
           type="button"
           className="composer-chip"
           aria-label={`Model and reasoning effort: ${model}, ${effort}`}
-          aria-haspopup="dialog"
-          aria-expanded={open}
           title={`Model: ${model} · Reasoning effort: ${effort}`}
-          onClick={() => setOpen((was) => !was)}
+          onClick={() => onOpenChange(!open)}
         >
-          <span className="composer-chip__label">
-            {model} <span className="model-effort__chip-effort">{effort}</span>
+          <IconSparkle16 className="model-effort__icon" />
+          <span className={`composer-chip__label ${styles.label}`}>
+            {model} <span className={styles.effort}>{effort}</span>
           </span>
-          <IconChevronDownOutline14 className="composer-chip__caret" />
+          <IconChevronUpOutline14 className={`composer-chip__caret ${styles.caret}`} />
         </button>
-      }
+      )}
     >
+      <div
+        ref={list}
+        tabIndex={-1}
+        className="model-effort__list"
+        role="radiogroup"
+        aria-label="Model"
+      >
+        {entries.map((option, index) => (
+          <label ref={itemRef(option.id)} className="model-effort__model" key={option.id}>
+            <input
+              type="radio"
+              name={group}
+              value={option.id}
+              checked={option.id === value.model}
+              disabled={disabled || modelsLoading || option.disabled}
+              aria-label={option.label}
+              aria-describedby={option.reason ? group + '-reason-' + index : undefined}
+              onChange={() => onChange({ ...value, model: option.id })}
+            />
+            <span>
+              {option.label}
+              {option.reason ? (
+                <small id={group + '-reason-' + index}>{option.reason}</small>
+              ) : null}
+            </span>
+          </label>
+        ))}
+      </div>
+      <div className="model-effort__catalog">
+        <CatalogNotice
+          models={models}
+          loading={modelsLoading}
+          error={modelsError}
+          onRetry={onRetryModels}
+        />
+      </div>
       <div className="model-effort__head">
+        <span>Reasoning effort</span>
         <p className="model-effort__effort">{effort}</p>
         <Button
           size="sm"
@@ -118,44 +157,6 @@ export function ModelEffortPicker({
             if (saved !== undefined)
               onChange({ ...value, model: saved.model, reasoning_effort: saved.reasoning_effort });
           }}
-        />
-      </div>
-      <Menu
-        open={listOpen && !disabled}
-        placement="model-effort__list"
-        side="top"
-        align="start"
-        dense
-        label="Model"
-        selectedId={value.model}
-        items={modelEntries(models, value.model)}
-        onClose={() => setListOpen(false)}
-        onSelect={(id) => {
-          setListOpen(false);
-          onChange({ ...value, model: id });
-        }}
-        anchor={
-          <button
-            type="button"
-            className="model-effort__model"
-            aria-label="Model"
-            aria-haspopup="menu"
-            aria-expanded={listOpen && !disabled}
-            title={`Model: ${model}`}
-            disabled={disabled || modelsLoading || models.length === 0}
-            onClick={() => setListOpen((was) => !was)}
-          >
-            <span className="model-effort__model-name">{model}</span>
-            <IconChevronRightOutline14 />
-          </button>
-        }
-      />
-      <div className="model-effort__catalog">
-        <CatalogNotice
-          models={models}
-          loading={modelsLoading}
-          error={modelsError}
-          onRetry={onRetryModels}
         />
       </div>
       <EffortSlider

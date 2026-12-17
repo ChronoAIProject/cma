@@ -1,4 +1,5 @@
 use super::*;
+use layer3_adapter::hosted::HostedMutation;
 
 #[derive(Default)]
 pub(in super::super) struct RetirementProbePause {
@@ -7,11 +8,107 @@ pub(in super::super) struct RetirementProbePause {
 }
 
 impl NativeBackend {
+    pub(super) fn record_agent_receiver_mutation(&self, request: &HostedMutation) {
+        let operation = match request {
+            HostedMutation::OpenComplete(_) => "agent-receiver:open",
+            HostedMutation::RestoreAndReopen(_) => "agent-receiver:batch-reopen",
+            HostedMutation::Restart(_) => "agent-receiver:restart",
+            HostedMutation::Stop(_) => "agent-receiver:stop",
+            HostedMutation::PurgeSlot(_) => "agent-receiver:purge",
+            _ => return,
+        };
+        self.calls.push(operation);
+    }
+
+    pub(super) fn record_agent_receiver_attachment(&self) {
+        self.calls.push("agent-receiver:attach");
+    }
+
+    pub(in super::super) fn agent_receiver_calls(&self) -> Vec<String> {
+        self.calls
+            .snapshot()
+            .into_iter()
+            .filter(|call| call.starts_with("agent-receiver:"))
+            .collect()
+    }
+
+    pub(super) fn retirement_preflight(
+        &self,
+        request: &RequestFrame,
+    ) -> layer3_adapter::Result<()> {
+        if matches!(request, RequestFrame::RuntimeStatus(_))
+            && self.fail_retirement_status_preflight.load(Ordering::SeqCst)
+        {
+            return Err(layer3_adapter::AdapterError::Unavailable(
+                "runtime assignment retired during inspection".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    pub(super) fn retirement_exchange(
+        &self,
+        handle: &RuntimeHandle,
+        request: &RequestFrame,
+    ) -> Option<(
+        Arc<layer3_adapter::hosted::ProviderHostedControlTransport>,
+        RuntimeHandle,
+    )> {
+        if !matches!(request, RequestFrame::RuntimeStatus(_)) {
+            return None;
+        }
+        let transport = self.inspection_transport.lock().unwrap().clone()?;
+        Some((transport, handle.clone()))
+    }
+
+    pub(super) fn retirement_mutation(
+        &self,
+        request: &HostedMutation,
+    ) -> Option<(
+        Arc<layer3_adapter::hosted::ProviderHostedControlTransport>,
+        RuntimeHandle,
+    )> {
+        if !matches!(request, HostedMutation::Stop(_)) {
+            return None;
+        }
+        let transport = self.close_transport.lock().unwrap().clone()?;
+        self.calls.push("receiver-close-attempt");
+        Some((transport, RuntimeHandle::new("local-runtime")))
+    }
+
+    pub(super) async fn probe_retirement_fixture(
+        &self,
+        handle: &RuntimeHandle,
+        request: &ProviderSandboxRequest,
+        owner: &layer3_adapter::owner_protocol::TransportOwner,
+    ) -> layer3_adapter::Result<layer3_adapter::RetirementReceiverProbe> {
+        let receiver = layer3_adapter::receiver_failure::RetirementReceiver {
+            runtime: handle.clone(),
+            owner: owner.clone(),
+            pod: layer3_adapter::RetirementPod {
+                uid: super::super::retirement_case6::records::pod().uid,
+                container_id: None,
+                restart_count: None,
+            },
+        };
+        use layer3_adapter::RetirementReceiverProbe;
+        if self
+            .challenge_retirement_fixture(handle, request, &receiver)
+            .await?
+        {
+            Ok(RetirementReceiverProbe::Unreachable(receiver.pod))
+        } else {
+            Ok(RetirementReceiverProbe::Reachable(receiver.pod))
+        }
+    }
+
     pub(super) fn check_retirement_fixture_pod(
         &self,
         pod: &layer3_adapter::RetirementPod,
     ) -> layer3_adapter::Result<()> {
-        if *pod != super::super::retirement_case6::records::pod()
+        let expected = super::super::retirement_case6::records::pod();
+        if pod.uid != expected.uid
+            || (!pod.is_uid_only() && *pod != expected)
             || self.retirement_incarnation.load(Ordering::SeqCst) != 0
         {
             return Err(layer3_adapter::AdapterError::Rejected(
@@ -28,6 +125,15 @@ impl NativeBackend {
         receiver: &layer3_adapter::receiver_failure::RetirementReceiver,
     ) -> layer3_adapter::Result<bool> {
         self.check_retirement_fixture_pod(&receiver.pod)?;
+        if self
+            .row
+            .lock()
+            .await
+            .as_ref()
+            .is_some_and(|row| row.observation.lifecycle.state == "suspended")
+        {
+            return Err(absent());
+        }
         if &receiver.runtime != handle || self.request().await.metadata != request.metadata {
             return Err(layer3_adapter::AdapterError::Rejected(
                 "runtime changed".into(),
@@ -68,7 +174,22 @@ impl NativeBackend {
         handle: &RuntimeHandle,
         request: &ProviderSandboxRequest,
         home: &layer3_adapter::HomeVolumeAttachment,
+        pod: Option<&layer3_adapter::RetirementPod>,
     ) -> layer3_adapter::Result<()> {
+        if let Some(pod) = pod {
+            self.check_retirement_fixture_pod(pod)?;
+        } else {
+            if self
+                .row
+                .lock()
+                .await
+                .as_ref()
+                .is_none_or(|row| row.observation.lifecycle.state != "suspended")
+            {
+                return Err(absent());
+            }
+            self.calls.push("retire-suspended");
+        }
         self.calls.push("retire-alternative");
         let homes = self
             .retirement_home

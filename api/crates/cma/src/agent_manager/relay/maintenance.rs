@@ -7,8 +7,11 @@ use axum::{
     Extension, Json,
 };
 use layer2_core::{
-    agent_ownership::{candidates, PROTOCOL_VERSION},
-    sandbox::store::{AgentStore, SandboxStore},
+    agent_ownership::PROTOCOL_VERSION,
+    sandbox::{
+        store::{AgentStore, SandboxStore},
+        RetainedRuntimeHydrator, Sandbox,
+    },
 };
 use layer3_adapter::{
     hosted::HostedControlTransport,
@@ -23,6 +26,7 @@ const MAX_REPLY: usize = 16 * 1024 * 1024;
 
 pub(super) struct Maintenance {
     store: Arc<crate::store::MongoSandboxStore>,
+    hydrator: Arc<dyn RetainedRuntimeHydrator>,
     transports: BTreeMap<String, Arc<dyn HostedControlTransport>>,
 }
 
@@ -45,6 +49,7 @@ impl Relay {
     pub(crate) fn install_controls(
         self: &Arc<Self>,
         store: Arc<crate::store::MongoSandboxStore>,
+        hydrator: Arc<dyn RetainedRuntimeHydrator>,
         controls: Controls,
     ) {
         let transports = controls
@@ -53,7 +58,11 @@ impl Relay {
             .collect();
         assert!(
             self.maintenance
-                .set(Maintenance { store, transports })
+                .set(Maintenance {
+                    store,
+                    hydrator,
+                    transports
+                })
                 .is_ok(),
             "maintenance relay installed twice"
         );
@@ -63,29 +72,48 @@ impl Relay {
     }
 
     pub(super) async fn control_destination(&self, id: &AgentId) -> Result<Destination, ()> {
-        if let Ok(destination) = self.destination(id).await {
-            return Ok(destination);
+        match self.destination(id).await {
+            Ok(destination) => Ok(destination),
+            Err(reason) => self.claim_destination(id, reason).await,
         }
+    }
+
+    async fn claim_destination(&self, id: &AgentId, previous: Refusal) -> Result<Destination, ()> {
+        let started = tokio::time::Instant::now();
         let membership = bounded(self.coordinator.store.membership())
             .await
             .map_err(|_| ())?;
         membership.require_compatible().map_err(|_| ())?;
-        if bounded(self.coordinator.store.owner(id))
+        if let Some(owner) = bounded(self.coordinator.store.owner(id))
             .await
             .map_err(|_| ())?
-            .is_some_and(|owner| owner.expires_at_ms > membership.now_ms)
+            .filter(|owner| owner.expires_at_ms > membership.now_ms)
         {
-            return Err(());
+            if previous != Refusal::OwnerMissing || !self.coordinator.is_ready() {
+                return Err(());
+            }
+            return self
+                .destination_for_owner(id, owner, membership, started, None)
+                .await
+                .map_err(|_| ());
         }
-        let member = candidates(id, &membership, None)
+        let target = bounded(self.coordinator.store.placement_target(id))
+            .await
             .map_err(|_| ())?
-            .first()
-            .copied()
+            .ok_or(())?;
+        let member = self
+            .coordinator
+            .store
+            .parent_placement()
+            .ok_or(())?
+            .preferred_member(&target.sandbox_id, &membership)
+            .map_err(|_| ())?
+            .filter(|member| member.can_claim(membership.now_ms))
             .cloned()
             .ok_or(())?;
         if member.instance_id == self.coordinator.instance_id {
             self.coordinator
-                .acquire(id)
+                .acquire_for_relay(id)
                 .await
                 .map_err(|_| ())?
                 .ok_or(())?;
@@ -109,7 +137,139 @@ impl Relay {
         })
     }
 
-    async fn check_lineage(&self, id: &AgentId, handle: &RuntimeHandle) -> Result<bool, ()> {
+    async fn settings_destination(
+        &self,
+        id: &AgentId,
+        deadline: tokio::time::Instant,
+    ) -> Result<Destination, Refusal> {
+        let (started, membership, owner) = self.read_owner(id, None).await?;
+        let Some(draining) = membership
+            .members
+            .iter()
+            .find(|member| member.instance_id == owner.token.instance_id)
+            .filter(|member| member.draining && member.is_live(membership.now_ms))
+        else {
+            return self
+                .destination_for_owner(id, owner, membership, started, None)
+                .await;
+        };
+
+        self.after_owner_change(id, started, deadline, Some(draining))
+            .await
+    }
+
+    // A heartbeat may wake a request during a handoff or pending acquisition.
+    // Only this Agent's committed grant can address the single settings PATCH.
+    async fn after_owner_change(
+        &self,
+        id: &AgentId,
+        started: tokio::time::Instant,
+        deadline: tokio::time::Instant,
+        draining: Option<&Member>,
+    ) -> Result<Destination, Refusal> {
+        use layer2_core::agent_ownership::{MembershipUpdate, STORE_DEADLINE_MS};
+        let mut updates = self.coordinator.subscribe_membership();
+        let progress = updates.wait_for(|update| match update {
+            MembershipUpdate::Unavailable { .. } => true,
+            MembershipUpdate::Confirmed(view) => {
+                view.sample_started_at >= started
+                    && draining.is_none_or(|draining| {
+                        view.membership
+                            .members
+                            .iter()
+                            .find(|member| member.instance_id == draining.instance_id)
+                            .is_none_or(|member| member.owned_agents < draining.owned_agents)
+                    })
+            }
+        });
+        let until = deadline.min(started + Duration::from_millis(STORE_DEADLINE_MS));
+        let confirmed = matches!(
+            &*tokio::time::timeout_at(until, progress)
+                .await
+                .map_err(|_| match draining {
+                    Some(_) => Refusal::OwnerMemberUnavailable,
+                    None => Refusal::OwnerMissing,
+                })?
+                .map_err(|_| Refusal::MembershipUnavailable)?,
+            MembershipUpdate::Confirmed(_)
+        );
+        if !confirmed {
+            return Err(Refusal::MembershipUnavailable);
+        }
+        tokio::time::timeout_at(deadline, self.destination(id))
+            .await
+            .map_err(|_| Refusal::OwnerLookupUnavailable)?
+    }
+
+    pub(super) async fn ingress_destination(
+        &self,
+        id: &AgentId,
+        settings_deadline: Option<tokio::time::Instant>,
+    ) -> Result<Destination, Refusal> {
+        let Some(deadline) = settings_deadline else {
+            return self.destination(id).await;
+        };
+        match self.settings_destination(id, deadline).await {
+            Err(Refusal::OwnerMissing) => {}
+            result => return result,
+        }
+        if !bounded(self.coordinator.store.has_owner_history(id))
+            .await
+            .map_err(|_| Refusal::OwnerLookupUnavailable)?
+        {
+            return Err(Refusal::OwnerMissing);
+        }
+
+        let destination = self
+            .claim_destination(id, Refusal::OwnerMissing)
+            .await
+            .map_err(|_| Refusal::AuthorityChanged(AuthorityCheck::ControlDestination))?;
+        if destination.token.epoch != 0 {
+            return Ok(destination);
+        }
+
+        // Invite the preferred member to acquire. Only a subsequent durable owner
+        // observation can address the signed public mutation.
+        let request = axum::http::Request::head(format!("{PREFIX}/control/{id}"))
+            .body(axum::body::Body::empty())
+            .map_err(|_| Refusal::InvalidAgent)?;
+        let until = destination
+            .authority
+            .established_deadline()
+            .ok_or(Refusal::OwnerMissing)?;
+        let response = forward::send(
+            self,
+            destination,
+            &request,
+            &[],
+            None,
+            deadline.min(until),
+            None,
+        )
+        .await
+        .map_err(|_| Refusal::AuthorityChanged(AuthorityCheck::ControlDestination))?;
+        // A competing claimant can publish while this read-only invitation is
+        // refused. Only the committed destination can receive the first PATCH.
+        if !matches!(
+            response.status(),
+            axum::http::StatusCode::NO_CONTENT | axum::http::StatusCode::SERVICE_UNAVAILABLE
+        ) {
+            return Err(Refusal::OwnerMissing);
+        }
+        let started = tokio::time::Instant::now();
+        match self.destination(id).await {
+            Err(Refusal::OwnerMissing) => {
+                self.after_owner_change(id, started, deadline, None).await
+            }
+            result => result,
+        }
+    }
+
+    async fn check_lineage(
+        &self,
+        id: &AgentId,
+        handle: &RuntimeHandle,
+    ) -> Result<Option<Sandbox>, ()> {
         let maintenance = self.maintenance.get().ok_or(())?;
         let agent = tokio::time::timeout(Duration::from_secs(2), maintenance.store.get_agent(id))
             .await
@@ -122,7 +282,7 @@ impl Relay {
             {
                 return Err(());
             }
-            return Ok(false);
+            return Ok(None);
         };
         let sandbox = tokio::time::timeout(
             Duration::from_secs(2),
@@ -134,11 +294,12 @@ impl Relay {
         .ok_or(())?;
         if sandbox
             .runtime
+            .as_ref()
             .is_none_or(|runtime| runtime.runtime_id != handle.as_str())
         {
             return Err(());
         }
-        Ok(true)
+        Ok(Some(sandbox))
     }
 
     async fn control_call(
@@ -248,8 +409,8 @@ impl OwnerControlRouter for Relay {
     ) -> Option<layer3_adapter::Result<ResponseFrame>> {
         let id = AgentId(agent_target(request)?.into());
         match self.check_lineage(&id, handle).await {
-            Ok(false) => None,
-            Ok(true) => Some(
+            Ok(None) => None,
+            Ok(Some(_)) => Some(
                 self.control_call(transport, handle, request, &id)
                     .await
                     .map_err(|error| error.into_adapter("Agent owner control unavailable")),
@@ -265,29 +426,39 @@ pub(super) async fn serve(
     Json(call): Json<Call>,
 ) -> Response {
     let Some(authority) = layer2_core::agent_ownership::execution_authority() else {
-        return http::unavailable();
+        return control_unavailable(Refusal::ExecutionAuthorityMissing);
     };
-    if agent_target(&call.request) != Some(authority.token.agent_id.as_str())
-        || !matches!(
-            relay
-                .check_lineage(&authority.token.agent_id, &call.handle)
-                .await,
-            Ok(true)
-        )
-    {
-        return http::unavailable();
+    if agent_target(&call.request) != Some(authority.token.agent_id.as_str()) {
+        return control_unavailable(Refusal::AuthorityChanged(AuthorityCheck::ExecutionAgent));
     }
-    let Some(transport) = relay
-        .maintenance
-        .get()
-        .and_then(|maintenance| maintenance.transports.get(&call.transport))
+    let Ok(Some(sandbox)) = relay
+        .check_lineage(&authority.token.agent_id, &call.handle)
+        .await
     else {
-        return http::unavailable();
+        return control_unavailable(Refusal::AuthorityChanged(AuthorityCheck::ControlLineage));
     };
-    match tokio::time::timeout(
-        Duration::from_secs(60),
-        transport.exchange(&call.handle, call.request),
-    )
+    let Some(binding) = sandbox.runtime.as_ref() else {
+        return control_unavailable(Refusal::AuthorityChanged(AuthorityCheck::ControlLineage));
+    };
+    let Some((hydrator, transport)) = relay.maintenance.get().and_then(|maintenance| {
+        maintenance
+            .transports
+            .get(&call.transport)
+            .map(|transport| (&maintenance.hydrator, transport))
+    }) else {
+        return control_unavailable(Refusal::ControlTransportMissing);
+    };
+    match tokio::time::timeout(Duration::from_secs(60), async {
+        // The sender's process-local native binding does not travel with the signed frame.
+        hydrator
+            .hydrate(&sandbox, binding)
+            .await
+            .map_err(|err| (err, Refusal::ControlBindingUnavailable))?;
+        transport
+            .exchange(&call.handle, call.request)
+            .await
+            .map_err(|err| (err, Refusal::ControlExchangeFailed))
+    })
     .await
     {
         Ok(Ok(response)) => Json(Reply {
@@ -295,9 +466,13 @@ pub(super) async fn serve(
             response,
         })
         .into_response(),
-        Ok(Err(error)) => call_failure::response(error),
-        _ => http::unavailable(),
+        Ok(Err((error, reason))) => call_failure::response(error, reason),
+        _ => control_unavailable(Refusal::ControlExchangeDeadline),
     }
+}
+
+pub(super) fn control_unavailable(reason: Refusal) -> Response {
+    (Extension(reason), http::unavailable()).into_response()
 }
 
 fn unavailable() -> layer3_adapter::AdapterError {

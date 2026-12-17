@@ -1,8 +1,9 @@
 use super::tests::{close, Fixture};
 use super::*;
 use crate::ledger_storage::fault_vfs::{Event, Vfs};
+use crate::mutation_journal::HistoricalAgentRemoval;
 use crate::mutation_journal::Status;
-use layer3_adapter::{wire::AgentCloseReceipt, AgentSlot};
+use layer3_adapter::AgentSlot;
 
 async fn open(fixture: &Fixture, vfs: &Vfs, create: bool) -> Ledger {
     let storage = Storage::open_fault_vfs(fixture.database(), create, 32_768, vfs.name())
@@ -20,8 +21,8 @@ async fn open(fixture: &Fixture, vfs: &Vfs, create: bool) -> Ledger {
         guard: None,
     }
 }
-fn receipt() -> AgentCloseReceipt {
-    AgentCloseReceipt {
+fn receipt() -> HistoricalAgentRemoval {
+    HistoricalAgentRemoval {
         operation_id: close().operation_id,
         request_sha256: close().request_sha256,
         agent_id: AgentSlot::new("agent"),
@@ -134,7 +135,10 @@ async fn full_and_sync_failures_at_each_transaction_boundary_hold_and_reopen_ato
                     ledger.finish(terminal.unwrap()).await.unwrap();
                 }
                 let replay = ledger.begin(close()).await.unwrap().record;
-                assert_eq!(replay.receipt::<AgentCloseReceipt>().unwrap(), receipt());
+                assert_eq!(
+                    replay.receipt::<HistoricalAgentRemoval>().unwrap(),
+                    receipt()
+                );
                 assert_eq!(ledger.snapshot().await.unwrap().terminal, 1);
             }
             ledger.close().await.unwrap();
@@ -169,7 +173,7 @@ async fn directory_sync_failure_after_unlink_never_becomes_an_acknowledged_termi
             .await
             .unwrap()
             .record
-            .receipt::<AgentCloseReceipt>()
+            .receipt::<HistoricalAgentRemoval>()
             .unwrap(),
         receipt()
     );
@@ -213,7 +217,10 @@ async fn extra_survives_namespace_loss_while_full_control_loses_acknowledged_rec
         let record = ledger.begin(close()).await.unwrap().record;
         let snapshot = ledger.snapshot().await.unwrap();
         if extra {
-            assert_eq!(record.receipt::<AgentCloseReceipt>().unwrap(), receipt());
+            assert_eq!(
+                record.receipt::<HistoricalAgentRemoval>().unwrap(),
+                receipt()
+            );
             assert_eq!((snapshot.terminal, snapshot.pending), (1, 0));
         } else {
             assert_eq!(record.status(), Status::Started);
@@ -258,7 +265,7 @@ async fn failed_extra_barrier_then_namespace_loss_recovers_started_without_repea
             .await
             .unwrap()
             .record
-            .receipt::<AgentCloseReceipt>()
+            .receipt::<HistoricalAgentRemoval>()
             .unwrap(),
         receipt()
     );
@@ -266,5 +273,84 @@ async fn failed_extra_barrier_then_namespace_loss_recovers_started_without_repea
         ledger.snapshot().await.unwrap().emergency_remaining_bytes,
         0
     );
+    ledger.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn v4_terminal_write_fault_rolls_back_rank_and_eviction() {
+    let fixture = Fixture::new();
+    let vfs = Vfs::new();
+    let ledger = open(&fixture, &vfs, true).await;
+    let scope = MutationScope::Sandbox;
+    let outcome = || MutationOutcome::Completed {
+        receipt: serde_json::json!({"verified":true}),
+    };
+    let request = |n| super::ring_tests::mutation(scope.clone(), n, "publish");
+    for n in 1..=256 {
+        let permit = ledger.admit_mutation(n, request(n)).await.unwrap().unwrap();
+        ledger.begin_mutation(&permit).await.unwrap().unwrap();
+        ledger
+            .finish_mutation(&permit, outcome())
+            .await
+            .unwrap()
+            .unwrap();
+    }
+    let last = ledger
+        .admit_mutation(257, request(257))
+        .await
+        .unwrap()
+        .unwrap();
+    ledger.begin_mutation(&last).await.unwrap().unwrap();
+    vfs.state.arm(Event::JournalWrite);
+    assert_eq!(
+        ledger
+            .finish_mutation(&last, outcome())
+            .await
+            .unwrap_err()
+            .code,
+        "mutation_ledger_storage_hold"
+    );
+    assert!(vfs.state.events().contains(&Event::JournalWrite));
+    ledger.close().await.unwrap();
+
+    let ledger = open(&fixture, &vfs, false).await;
+    let first = ledger
+        .admit_mutation(257, request(1))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(matches!(
+        ledger.begin_mutation(&first).await.unwrap().unwrap(),
+        MutationEntry::Settled(_)
+    ));
+    let last = ledger
+        .admit_mutation(257, request(257))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(matches!(
+        ledger.begin_mutation(&last).await.unwrap().unwrap(),
+        MutationEntry::Started
+    ));
+    ledger
+        .finish_mutation(&last, outcome())
+        .await
+        .unwrap()
+        .unwrap();
+    ledger
+        .storage
+        .call(|db| {
+            let evidence: (i64, i64, i64) = db
+                .query_row(
+                    "SELECT count(*),min(terminal_rank),max(terminal_rank) FROM mutation_receipts",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )
+                .unwrap();
+            assert_eq!(evidence, (256, 2, 257));
+            Ok(())
+        })
+        .await
+        .unwrap();
     ledger.close().await.unwrap();
 }

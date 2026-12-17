@@ -1,9 +1,14 @@
-import { act, fireEvent, render, renderHook, screen } from '@testing-library/react';
+import { act, fireEvent, screen } from '@testing-library/react';
+import {
+  renderWithQueryClient as render,
+  renderHookWithQueryClient as renderHook,
+} from '../../test/query';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError } from '@cma/client';
 import { defaultSelection } from './model';
 import { metricsClient } from './testFixtures';
-import { useUsageRead, useUsageReport } from './useReport';
+import { useUsageReport } from '../../data/usageReport';
+import { useUsageRead } from '../../data/usage';
 import { FilterOptionPicker } from './FilterOptionPicker';
 
 afterEach(() => vi.useRealTimers());
@@ -65,7 +70,7 @@ it('shares a failed member read with discovery, including remounts and rapid ret
   vi.useFakeTimers();
   const api = metricsClient();
   const load = vi.fn().mockRejectedValue(new ApiError(429, 'Busy'));
-  const read = renderHook(() => useUsageRead(load, true, api));
+  const read = renderHook(() => useUsageRead(['test-member'], load, true, api));
   await act(async () => {});
   const deadline = Date.now() + 66000;
   act(() => read.result.current.retry());
@@ -75,19 +80,19 @@ it('shares a failed member read with discovery, including remounts and rapid ret
   const view = render(
     <FilterOptionPicker api={api} kind="owner" value="" onChange={() => {}} active />,
   );
-  fireEvent.click(screen.getByRole('button', { name: 'Owner: Everyone' }));
+  fireEvent.click(screen.getByRole('button', { name: 'User: Everyone' }));
   await act(async () => {});
-  expect(screen.getByText('Loading owner choices…')).toBeInTheDocument();
+  expect(screen.getByText('Loading user choices…')).toBeInTheDocument();
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   expect(api.options).not.toHaveBeenCalled();
-  fireEvent.change(screen.getByRole('textbox', { name: 'Search owner choices' }), {
+  fireEvent.change(screen.getByRole('textbox', { name: 'Search user choices' }), {
     target: { value: 'Research' },
   });
   await act(async () => vi.advanceTimersByTimeAsync(500));
   expect(api.options).not.toHaveBeenCalled();
   api.options.mockRejectedValueOnce(new ApiError(503, 'Unavailable'));
   await act(async () => vi.advanceTimersByTimeAsync(deadline - Date.now() + 3000));
-  expect(screen.getByText('No matching owner choices.')).toBeInTheDocument();
+  expect(screen.getByText('No matching user choices.')).toBeInTheDocument();
   expect(api.options).toHaveBeenCalledTimes(2);
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   view.unmount();

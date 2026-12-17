@@ -7,6 +7,7 @@ export interface Intent {
   readonly key: string;
   readonly body: AgentLifecycleCreateInput;
   readonly receipt?: AgentLifecycleCreateReceipt;
+  readonly admission?: 'unadmitted';
   readonly agentId?: string;
 }
 export interface AgentBinding {
@@ -58,6 +59,8 @@ function parse(raw: string, { workspaceId, sandboxId }: IntentScope): Intent {
     intent.body.workspace_id !== workspaceId ||
     intent.body.sandbox_id !== sandboxId ||
     (intent.agentId !== undefined && (typeof intent.agentId !== 'string' || !intent.agentId)) ||
+    (intent.admission !== undefined &&
+      (intent.admission !== 'unadmitted' || intent.receipt !== undefined)) ||
     (intent.receipt !== undefined && (typeof intent.receipt.id !== 'string' || !intent.receipt.id))
   )
     throw new Error();
@@ -88,6 +91,18 @@ function read(key: string, scope: IntentScope) {
 function compare(key: string, scope: IntentScope, expected: Intent | undefined) {
   if (!same(read(key, scope), expected))
     throw new Error('The saved request changed. Reopen this page to recover it.');
+}
+export function lifecycleIntentKey(scope: IntentScope, intent: Intent) {
+  return intent.agentId ? lifecycleRecoveryKey(scope, bindingFor(intent)) : pendingKey(scope);
+}
+
+export function isCurrentLifecycleIntent(scope: IntentScope, intent: Intent) {
+  try {
+    compare(lifecycleIntentKey(scope, intent), scope, intent);
+    return true;
+  } catch {
+    return false;
+  }
 }
 function archive(scope: IntentScope, intent: Intent) {
   const key = lifecycleRecoveryKey(scope, bindingFor(intent));
@@ -148,16 +163,20 @@ export function retainLifecycleIntent(
   scope: IntentScope,
   expected: Intent | undefined,
   next?: Intent,
+  beforeRemove?: () => void,
 ) {
   const pending = pendingKey(scope);
-  const key = expected?.agentId ? lifecycleRecoveryKey(scope, bindingFor(expected)) : pending;
+  const key = expected ? lifecycleIntentKey(scope, expected) : pending;
   compare(key, scope, expected);
   if (next) {
     parse(encode(next), scope);
     if (
       expected &&
       (next.key !== expected.key ||
-        !same({ ...expected, receipt: next.receipt, agentId: next.agentId }, next) ||
+        !same(
+          { ...expected, receipt: next.receipt, agentId: next.agentId, admission: next.admission },
+          next,
+        ) ||
         (expected.receipt && expected.receipt.id !== next.receipt?.id) ||
         (expected.agentId && expected.agentId !== next.agentId))
     )
@@ -172,6 +191,7 @@ export function retainLifecycleIntent(
       compare(key, scope, next);
     }
   } else {
+    beforeRemove?.();
     sessionStorage.removeItem(key);
     compare(key, scope, undefined);
   }

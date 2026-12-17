@@ -24,8 +24,11 @@ impl Fixture {
             .append_sandbox_event(&parent.id, NOW.into(), SandboxEventKind::Created)
             .await
             .unwrap();
+        // Seed a Workspace retained from before retirement.
+        let retained = workspace(&parent, "wks_retained", "retained");
         store
-            .create_workspace(workspace(&parent, "wks_retained", "retained"))
+            .workspaces
+            .insert_one(crate::store::workspaces::workspace_document(&retained).unwrap())
             .await
             .unwrap();
         Self {
@@ -50,6 +53,7 @@ impl Fixture {
                 provider_identity: "a".repeat(64),
                 request_digest: "b".repeat(64),
             },
+            owner_authority: None,
             original_holder: "original-issuer".into(),
             original_fence: 1,
             created_at: NOW.into(),
@@ -73,6 +77,20 @@ impl Fixture {
             )
             .await
             .unwrap();
+    }
+
+    /// Retained unclaimed ordinary work uses the queue hint. Newly persisted
+    /// Sandboxes carry it only with an ordinary lease.
+    pub async fn queue_ordinary_work(&self) {
+        let queued = self
+            .rows("sandboxes")
+            .update_one(
+                doc! {"_id":self.parent.id.as_str(), "work_pending":false},
+                doc! {"$set":{"work_pending":true}},
+            )
+            .await
+            .unwrap();
+        assert_eq!(queued.modified_count, 1);
     }
 
     pub async fn purge(&self) -> Result<(), SandboxStoreError> {

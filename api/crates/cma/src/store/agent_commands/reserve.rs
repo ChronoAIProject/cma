@@ -1,19 +1,43 @@
 use crate::store::agent_log_telemetry::ScanCaller;
 use layer2_core::sandbox::agent_io::{
-    validate_command_reservation, CommandLedgerError, CommandReservation, CommandReservationResult,
+    validate_command_reservation, validate_command_reservation_policy, AdmittedAgentCommand,
+    AgentCommand, CommandLedgerError, CommandReservation, CommandReservationResult,
 };
-use mongodb::bson::doc;
+use layer2_core::sandbox::lifecycle::{admit, AdmissionDecision, AdmissionRequest, AdmissionState};
+use layer2_core::sandbox::{Agent, AgentStatus};
+use mongodb::bson::{doc, Document};
 use mongodb::ClientSession;
 
 use super::super::agent_log_integrity::{
     integrity_document, trusted_summary, SemanticCheckpoint, TransactionLogError,
 };
 use super::super::agents::read_agent;
-use super::super::sandbox_mongo::{
-    require_version, signed, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION,
-};
-use super::super::sandboxes::read_sandbox;
+use super::super::sandbox_mongo::{require_version, signed, MongoSandboxStore};
 use super::{records, ApplyError};
+pub(super) use bulk_write::try_ordered_writes;
+use bulk_write::{CommandInsert, OrderWrite, ReservationWrites};
+use fences::{read_reservation_parent, require_admission_fence};
+
+mod bulk_write;
+pub(super) mod direct;
+mod direct_snapshot;
+pub(super) mod fences;
+mod snapshot;
+mod snapshot_stages;
+
+#[derive(Clone, Copy)]
+pub(super) enum ReservationGuard<'a> {
+    Exact,
+    Sandbox(u64),
+    RetainedAppend(&'a Agent),
+    Control {
+        response_fence: &'a mongodb::bson::Document,
+        binding: &'a layer2_core::sandbox::agent_io::TargetedControlBinding,
+        cancel: Option<&'a mongodb::bson::Document>,
+        replacement: Option<&'a CommandReservation>,
+        queued: Option<&'a layer2_core::sandbox::agent_io::QueuedInterruptBinding>,
+    },
+}
 
 pub(in crate::store) async fn apply(
     store: &MongoSandboxStore,
@@ -35,64 +59,166 @@ pub(in crate::store) async fn apply_with_cause(
     cause: layer2_core::admission::AdmissionCause,
     session: &mut ClientSession,
 ) -> Result<CommandReservationResult, ApplyError> {
+    apply_reservation(
+        store,
+        request,
+        cause,
+        false,
+        ReservationGuard::Exact,
+        session,
+    )
+    .await
+    .map(|(result, _)| result)
+}
+
+type ReservationResult = (CommandReservationResult, Option<Box<AdmittedAgentCommand>>);
+
+pub(super) async fn apply_guarded(
+    store: &MongoSandboxStore,
+    request: &CommandReservation,
+    guard: ReservationGuard<'_>,
+    session: &mut ClientSession,
+) -> Result<ReservationResult, ApplyError> {
+    apply_reservation(
+        store,
+        request,
+        layer2_core::admission::AdmissionCause::Fresh,
+        false,
+        guard,
+        session,
+    )
+    .await
+}
+
+impl MongoSandboxStore {
+    /// Stage the first prompt in the session that creates the Starting Agent.
+    pub async fn reserve_startup(
+        &self,
+        tx: &mut ClientSession,
+        request: &CommandReservation,
+        cause: layer2_core::admission::AdmissionCause,
+    ) -> Result<CommandReservationResult, ApplyError> {
+        request.validate()?;
+        if !matches!(request.envelope.command, AgentCommand::Message { .. }) {
+            return Err(CommandLedgerError::Invalid.into());
+        }
+        apply_reservation(self, request, cause, true, ReservationGuard::Exact, tx)
+            .await
+            .map(|(result, _)| result)
+    }
+}
+
+async fn apply_reservation(
+    store: &MongoSandboxStore,
+    request: &CommandReservation,
+    cause: layer2_core::admission::AdmissionCause,
+    pending_startup: bool,
+    guard: ReservationGuard<'_>,
+    session: &mut ClientSession,
+) -> Result<ReservationResult, ApplyError> {
+    let replacement = match guard {
+        ReservationGuard::Control { replacement, .. } => replacement,
+        _ => None,
+    };
+    // A pair has one binding and one authorization snapshot, but the message
+    // carries its own continuation, capability, queue slot and budget charge.
+    let message = replacement.unwrap_or(request);
+    let has_message = matches!(message.envelope.command, AgentCommand::Message { .. });
     store
         .bindings
         .conversation_authority(request.binding.as_ref(), session)
         .await?;
     super::super::media_uploads::require_continuation(store, &request.envelope, session).await?;
-    let cause = if request.envelope.continuation.is_some() {
+    if let Some(message) = replacement {
+        super::super::media_uploads::require_continuation(store, &message.envelope, session)
+            .await?;
+    }
+    let cause = if message.envelope.continuation.is_some() {
         // The store has proved the original accepted source and parent receipt.
         layer2_core::admission::AdmissionCause::Continuation
     } else {
         cause
     };
-    if let Some(existing) = store
-        .agent_commands
-        .find_one(doc! { "scope": request.scope(), "key_sha256": &request.key_sha256 })
-        .session(&mut *session)
-        .await?
+    let (agent_row, mut prefetched) = match snapshot::load_initial(
+        store,
+        request,
+        pending_startup,
+        replacement,
+        session,
+    )
+    .await?
     {
-        return Ok(request.replay(records::read(&existing)?)?);
+        snapshot::InitialRead::Existing(existing) => {
+            if existing.contains_key("queued_interrupt") {
+                return Err(CommandLedgerError::IdempotencyConflict.into());
+            }
+            return Ok((request.replay(records::read(&existing)?)?, None));
+        }
+        snapshot::InitialRead::Loaded {
+            agent_row,
+            prefetched,
+        } => (agent_row, prefetched),
+    };
+    // Already accepted scope/key replay returned above. Controls for accepted
+    // turns keep their existing validation; only new messages are closed.
+    if has_message && agent_row.contains_key("channel_reuse_cleanup_admission") {
+        return Err(CommandLedgerError::NotAdmissible.into());
     }
-    if let Some(key) = request.envelope.external_event_key() {
+    let agent = read_agent(&agent_row).map_err(|_| CommandLedgerError::Corrupt)?;
+    if pending_startup {
+        if agent_row.get_str("status").ok() != Some(AgentStatus::Starting.as_str()) {
+            return Err(CommandLedgerError::NotAdmissible.into());
+        }
         if store
             .agent_commands
-            .find_one(doc! { "external_event_key": key })
+            .find_one(doc! {
+                "agent_id": agent.id.as_str(), "status": records::PENDING_STARTUP,
+            })
+            .projection(doc! {"_id": 1})
             .session(&mut *session)
             .await?
             .is_some()
         {
-            return Err(CommandLedgerError::IdempotencyConflict.into());
+            return Err(CommandLedgerError::Conflict.into());
         }
     }
-    store.bindings.current_input(request, session).await?;
-    let agent_row = store
-        .agents
-        .find_one(doc! { "_id": request.envelope.agent_id.as_str() })
-        .session(&mut *session)
-        .await?
-        .ok_or(CommandLedgerError::NotFound)?;
-    // Already accepted scope/key replay returned above. Controls for accepted
-    // turns keep their existing validation; only new messages are closed.
-    if matches!(
-        request.envelope.command,
-        layer2_core::sandbox::agent_io::AgentCommand::Message { .. }
-    ) && agent_row.contains_key("channel_reuse_cleanup_admission")
+    let (parent_row, policy_from_snapshot) = match prefetched.as_mut().and_then(|snap| {
+        snap.parent_row
+            .take_if(|row| row.get_str("_id").ok() == Some(agent.sandbox_id.as_str()))
+    }) {
+        Some(row) => (row, true),
+        None => (
+            store
+                .sandboxes
+                .find_one(doc! { "_id": agent.sandbox_id.as_str() })
+                .session(&mut *session)
+                .await?
+                .ok_or(CommandLedgerError::NotFound)?,
+            false,
+        ),
+    };
+    let sandbox_fence = match guard {
+        ReservationGuard::Sandbox(fence) => Some(fence),
+        _ => None,
+    };
+    let parent = read_reservation_parent(&parent_row, sandbox_fence)?;
+    match guard {
+        ReservationGuard::RetainedAppend(observed) => {
+            request.validate_retained_append(observed, &agent, &parent)?;
+        }
+        _ => validate_command_reservation(request, &agent, &parent)?,
+    }
+    if let Some(message) = replacement {
+        validate_command_reservation(message, &agent, &parent)?;
+    }
+    if has_message
+        && admit(
+            AdmissionState::new(parent.status),
+            AdmissionRequest::Turn(agent.status),
+        ) != AdmissionDecision::Admit
     {
         return Err(CommandLedgerError::NotAdmissible.into());
     }
-    let agent = read_agent(&agent_row).map_err(|_| CommandLedgerError::Corrupt)?;
-    let parent = store
-        .sandboxes
-        .find_one(doc! { "_id": agent.sandbox_id.as_str() })
-        .session(&mut *session)
-        .await?
-        .as_ref()
-        .map(read_sandbox)
-        .transpose()
-        .map_err(|_| CommandLedgerError::Corrupt)?
-        .ok_or(CommandLedgerError::NotFound)?;
-    validate_command_reservation(request, &agent, &parent)?;
     if agent.bootstrap_operation(&parent).is_some() {
         let workspace = store
             .workspaces
@@ -118,116 +244,103 @@ pub(in crate::store) async fn apply_with_cause(
                 doc! {"$inc": {"agent_command_admission_fence": 1_i64}},
             )
             .session(&mut *session)
-            .await?;
-        if fenced.matched_count != 1 {
-            return Err(CommandLedgerError::Conflict.into());
-        }
+            .await;
+        require_admission_fence(
+            fenced,
+            "bootstrap_workspace_fence",
+            request,
+            agent.revision,
+            parent.revision,
+        )?;
     }
-    let policy = store
-        .resource_policies
-        .find_one(doc! { "_id": parent.id.as_str() })
-        .session(&mut *session)
-        .await?
+    let policy_row = if policy_from_snapshot {
+        prefetched.as_mut().and_then(|snap| snap.policy_row.take())
+    } else {
+        store
+            .resource_policies
+            .find_one(doc! { "_id": parent.id.as_str() })
+            .session(&mut *session)
+            .await?
+    };
+    let policy = policy_row
         .as_ref()
         .map(super::super::resource_access::read_inventory_policy)
         .transpose()
         .map_err(|_| CommandLedgerError::Corrupt)?;
-    layer2_core::sandbox::agent_io::validate_command_reservation_policy(
-        request,
-        &parent,
-        policy.as_ref(),
-    )?;
-
-    if matches!(
-        request.envelope.command,
-        layer2_core::sandbox::agent_io::AgentCommand::Message { .. }
-    ) {
-        let now = layer2_core::seconds_from_rfc3339(&request.admitted_at)
-            .ok_or(CommandLedgerError::Invalid)?;
-        super::super::budget::reserve_command(
-            store,
-            &agent,
-            request.envelope.command_id.as_str(),
-            now,
-            cause,
-            request.binding.is_some(),
-            session,
-        )
-        .await
-        .map_err(|error| match error {
-            super::super::agent_conversation_store::ApplyError::Driver(error) => {
-                ApplyError::Driver(error)
-            }
-            super::super::agent_conversation_store::ApplyError::Domain(
-                layer2_core::sandbox::store::SandboxStoreError::Budget(reason),
-            ) => ApplyError::Domain(CommandLedgerError::Budget(reason)),
-            super::super::agent_conversation_store::ApplyError::Domain(
-                layer2_core::sandbox::store::SandboxStoreError::AdmissionPaused,
-            ) => ApplyError::Domain(CommandLedgerError::AdmissionPaused),
-            super::super::agent_conversation_store::ApplyError::Domain(
-                layer2_core::sandbox::store::SandboxStoreError::SessionCapacityUnavailable,
-            ) => ApplyError::Domain(CommandLedgerError::SessionCapacityUnavailable),
-            _ => ApplyError::Domain(CommandLedgerError::Unavailable),
-        })?;
+    validate_command_reservation_policy(request, &parent, policy.as_ref())?;
+    if let Some(message) = replacement {
+        validate_command_reservation_policy(message, &parent, policy.as_ref())?;
     }
 
     // Real writes serialize resource retirement and policy changes against the observation. These
     // additive top-level fences do not change the old aggregate wire records.
-    super::super::agent_log_segments::ordinary::source(store, &agent, &agent_row, session)
-        .await
-        .map_err(map_integrity_error)?;
-    let parent_revision =
-        signed(parent.revision, "Sandbox revision").map_err(|_| CommandLedgerError::Corrupt)?;
+    let prefetched_log = prefetched.as_mut().and_then(|snap| snap.log_source.take());
+    let log_source = super::super::agent_log_segments::ordinary::source_with_prefetched(
+        store,
+        &agent,
+        &agent_row,
+        prefetched_log,
+        session,
+    )
+    .await
+    .map_err(map_integrity_error)?;
     let agent_fence =
         super::super::agent_capacity_recovery::source::envelope_filter(&agent, &agent_row)
             .map_err(|_| CommandLedgerError::Corrupt)?;
-    let result = store
-        .agents
-        .update_one(
-            agent_fence,
-            doc! { "$inc": { "agent_command_admission_fence": 1_i64 } },
-        )
-        .session(&mut *session)
-        .await?;
-    if result.matched_count != 1 {
-        return Err(CommandLedgerError::Conflict.into());
-    }
-    let result = store
-        .sandboxes
-        .update_one(
-            crate::store::work_schema::query(doc! {
-                "_id": parent.id.as_str(),
-                "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-                "revision": parent_revision,
-            }),
-            doc! { "$inc": { "agent_command_admission_fence": 1_i64 } },
-        )
-        .session(&mut *session)
-        .await?;
-    if result.matched_count != 1 {
-        return Err(CommandLedgerError::Conflict.into());
-    }
+    let parent_fence = fences::prepare_parent_fence(
+        request,
+        fences::ParentFenceContext {
+            agent: &agent,
+            parent: &parent,
+            parent_row: &parent_row,
+            policy_row: policy_row.as_ref(),
+            pending_startup,
+            sandbox_fence,
+        },
+    )?;
 
-    let waiting = store
-        .agent_commands
-        .count_documents(doc! { "agent_id": agent.id.as_str(), "$or": [
-            {"status": "queued"},
-            {"status": "waiting_action", "channel_admission.execution_hold": "worker_unavailable"},
-            {"status": "waiting_action", "channel_control_admission.execution_hold": "worker_unavailable"}
-        ] })
-        .session(&mut *session)
-        .await?;
-    if waiting >= u64::from(request.queue_capacity) {
-        return Err(CommandLedgerError::QueueFull.into());
+    let waiting = match &prefetched {
+        Some(snap) => snap.waiting,
+        None => {
+            store
+                .agent_commands
+                .count_documents(snapshot::waiting_filter(agent.id.as_str()))
+                .session(&mut *session)
+                .await?
+        }
+    };
+    request.require_queue_capacity(waiting)?;
+    if let Some(message) = replacement {
+        message
+            .require_queue_capacity(waiting.checked_add(1).ok_or(CommandLedgerError::Corrupt)?)?;
     }
-    if let Some(expected) =
-        layer2_core::sandbox::agent_io::AnswerContext::from_command(&request.envelope.command)?
+    if has_message {
+        let now = layer2_core::seconds_from_rfc3339(&message.admitted_at)
+            .ok_or(CommandLedgerError::Invalid)?;
+        let prefetched_settings = prefetched
+            .as_mut()
+            .and_then(|snap| snap.budget_settings_row.take());
+        super::super::budget::reserve_command(
+            store,
+            &agent,
+            message.envelope.command_id.as_str(),
+            now,
+            cause,
+            message.binding.is_some(),
+            prefetched_settings,
+            session,
+        )
+        .await?;
+    }
+    if let Some((turn, expected_answer)) =
+        layer2_core::sandbox::agent_io::admission_predecessor(&message.envelope.command)?
     {
+        let cursor = expected_answer.map_or(turn, |a| a.answer_sequence);
         if store
             .agent_commands
             .find_one(doc! {
                 "agent_id": agent.id.as_str(),
-                "record.receipt.event_cursor": { "$gte": expected.answer_sequence as i64 },
+                "record.receipt.event_cursor": { "$gte": cursor as i64 },
                 "record.receipt.envelope.command.type": "message",
             })
             .session(&mut *session)
@@ -236,13 +349,22 @@ pub(in crate::store) async fn apply_with_cause(
         {
             return Err(CommandLedgerError::NotAdmissible.into());
         }
-        let answer = match super::super::agent_log_segments::ordinary::answer(
-            store, &agent, &agent_row, session,
-        )
-        .await
-        .map_err(map_integrity_error)?
-        {
-            Some(answer) => answer,
+        let matches_checkpoint = |semantic: &SemanticCheckpoint| match expected_answer {
+            Some(answer) => semantic.answer_context() == Some(answer),
+            None => semantic.latest_turn() == Some(turn),
+        };
+        let matches_history = match log_source {
+            Some((head, state)) => match expected_answer {
+                Some(answer) => {
+                    super::super::agent_log_segments::ordinary::answer(
+                        store, &head, &state, session,
+                    )
+                    .await
+                    .map_err(map_integrity_error)?
+                        == Some(answer)
+                }
+                None => state.latest_turn == Some(turn),
+            },
             None => match trusted_summary(
                 store,
                 &agent,
@@ -254,9 +376,7 @@ pub(in crate::store) async fn apply_with_cause(
             .await
             .map_err(map_integrity_error)?
             {
-                Some(summary) => summary
-                    .semantic()
-                    .and_then(SemanticCheckpoint::answer_context),
+                Some(summary) => summary.semantic().is_some_and(matches_checkpoint),
                 None => {
                     let mut entries = Vec::new();
                     let summary = super::super::agent_log::scan_complete_log_with_session(
@@ -299,81 +419,199 @@ pub(in crate::store) async fn apply_with_cause(
                             doc! { "$set": { "agent_log_integrity_v1": integrity } },
                         )
                         .session(&mut *session)
-                        .await?;
-                    if repaired.matched_count != 1 {
-                        return Err(CommandLedgerError::Conflict.into());
-                    }
-                    semantic.answer_context()
+                        .await;
+                    require_admission_fence(
+                        repaired,
+                        "answer_context_agent_fence",
+                        request,
+                        agent.revision,
+                        parent.revision,
+                    )?;
+                    matches_checkpoint(&semantic)
                 }
             },
         };
-        layer2_core::sandbox::agent_io::require_answer_context(request, &agent, waiting, answer)?;
+        layer2_core::sandbox::agent_io::require_idle_predecessor(&agent, waiting, matches_history)?;
     }
-    if store
-        .agent_commands
-        .find_one(doc! { "_id": request.envelope.command_id.as_str() })
-        .session(&mut *session)
-        .await?
-        .is_some()
-    {
-        return Err(CommandLedgerError::Conflict.into());
-    }
-    let previous = store
-        .agent_command_orders
-        .find_one(doc! { "_id": agent.id.as_str() })
-        .session(&mut *session)
-        .await?;
-    let order = match previous {
-        Some(previous) => {
-            require_version(&previous).map_err(|_| CommandLedgerError::Corrupt)?;
-            let previous_order = previous
-                .get_i64("last_order")
-                .map_err(|_| CommandLedgerError::Corrupt)?;
-            if previous_order < 1 {
-                return Err(CommandLedgerError::Corrupt.into());
-            }
-            let order = previous_order
-                .checked_add(1)
-                .ok_or(CommandLedgerError::Corrupt)?;
-            let updated = store
-                .agent_command_orders
-                .update_one(
-                    doc! { "_id": agent.id.as_str(), "last_order": previous_order },
-                    doc! { "$set": { "last_order": order } },
-                )
-                .session(&mut *session)
-                .await?;
-            if updated.matched_count != 1 {
-                return Err(CommandLedgerError::Conflict.into());
-            }
-            order
-        }
+    let command_id_exists = match &prefetched {
+        Some(snap) => snap.command_id_exists,
         None => {
-            store.agent_command_orders.insert_one(doc! { "_id": agent.id.as_str(), "document_schema_version": DOCUMENT_SCHEMA_VERSION, "last_order": 1_i64 }).session(&mut *session).await?;
-            1
+            let id = request.envelope.command_id.as_str();
+            let filter = match replacement {
+                Some(message) => {
+                    doc! { "_id": {"$in": [id, message.envelope.command_id.as_str()]} }
+                }
+                None => doc! { "_id": id },
+            };
+            store
+                .agent_commands
+                .find_one(filter)
+                .session(&mut *session)
+                .await?
+                .is_some()
         }
     };
+    if command_id_exists
+        || replacement
+            .is_some_and(|message| message.envelope.command_id == request.envelope.command_id)
+    {
+        tracing::info!(agent_hash = %request.admission_agent_hash(),
+            condition = "command_id_exists",
+            expected_agent_revision = request.expected_agent_revision,
+            observed_agent_revision = agent.revision,
+            expected_sandbox_revision = request.parent.expected_revision,
+            observed_sandbox_revision = parent.revision,
+            "Command admission identity refused");
+        return Err(CommandLedgerError::Conflict.into());
+    }
+    let previous = match prefetched.as_mut() {
+        Some(snap) => snap.order_row.take(),
+        None => {
+            store
+                .agent_command_orders
+                .find_one(doc! { "_id": agent.id.as_str() })
+                .session(&mut *session)
+                .await?
+        }
+    };
+    let (order, order_write) = next_order(previous, replacement.is_some())?;
     let target_turn = (!matches!(
         request.envelope.command,
         layer2_core::sandbox::agent_io::AgentCommand::Message { .. }
     ))
     .then_some(agent.conversation.active_turn)
     .flatten();
-    let record = request.record(order as u64, agent.conversation.last_seq, target_turn)?;
-    if let Some(evidence) = &request.admission_audit {
-        let audit = layer2_core::sandbox::agent_io::CommandAuthorizationAudit::new(
+    let record = request.record(order, agent.conversation.last_seq, target_turn)?;
+    let mut first = prepare_insert(
+        store,
+        &agent_row,
+        &parent_row,
+        request,
+        &record,
+        pending_startup,
+        session,
+    )
+    .await?;
+    let response_fence = if let ReservationGuard::Control {
+        binding,
+        cancel,
+        response_fence,
+        queued,
+        ..
+    } = guard
+    {
+        binding.validate(&record)?;
+        first.command.insert(
+            "explicit_control",
+            crate::store::sandbox_mongo::record_bson(binding)
+                .map_err(|_| CommandLedgerError::Corrupt)?,
+        );
+        if let Some(cancel) = cancel {
+            first.command.insert("turn_cancel", cancel.clone());
+        }
+        if let Some(queued) = queued {
+            if cancel.is_none() || replacement.is_none() {
+                return Err(CommandLedgerError::Corrupt.into());
+            }
+            first.command.insert(
+                "queued_interrupt",
+                crate::store::sandbox_mongo::record_bson(queued)
+                    .map_err(|_| CommandLedgerError::Corrupt)?,
+            );
+        }
+        Some(response_fence)
+    } else {
+        None
+    };
+    let (second, message) = if let Some(message) = replacement {
+        let record = Box::new(message.record(order + 1, agent.conversation.last_seq, None)?);
+        let insert = prepare_insert(
+            store,
+            &agent_row,
+            &parent_row,
+            message,
             &record,
-            layer2_core::sandbox::agent_io::CommandAuthorizationEffect::Admission,
-            vec![evidence.clone()],
-        )?;
-        super::audit::append(store, &audit, session).await?;
-    }
-    store
-        .agent_commands
-        .insert_one(records::document(&record)?)
-        .session(session)
+            false,
+            session,
+        )
         .await?;
-    Ok(CommandReservationResult::Created(Box::new(record)))
+        (Some(insert), Some(record))
+    } else {
+        (None, None)
+    };
+    bulk_write::commit_writes(
+        store,
+        ReservationWrites {
+            agent_id: agent.id.as_str(),
+            agent_fence,
+            parent_fence,
+            response_fence,
+            order_write,
+            first,
+            replacement: second,
+            direct_claim_doc: None,
+            request,
+            agent_revision: agent.revision,
+            parent_revision: parent.revision,
+        },
+        session,
+    )
+    .await?;
+    Ok((CommandReservationResult::Created(Box::new(record)), message))
+}
+
+fn next_order(
+    previous: Option<Document>,
+    paired: bool,
+) -> Result<(u64, OrderWrite), CommandLedgerError> {
+    let count = 1 + i64::from(paired);
+    let Some(previous) = previous else {
+        return Ok((1, OrderWrite::Insert { order: count }));
+    };
+    require_version(&previous).map_err(|_| CommandLedgerError::Corrupt)?;
+    let previous_order = previous
+        .get_i64("last_order")
+        .map_err(|_| CommandLedgerError::Corrupt)?;
+    if previous_order < 1 {
+        return Err(CommandLedgerError::Corrupt);
+    }
+    // One compare-and-set reserves both contiguous orders, including on retry.
+    let order = previous_order
+        .checked_add(count)
+        .ok_or(CommandLedgerError::Corrupt)?;
+    Ok((
+        previous_order as u64 + 1,
+        OrderWrite::Update {
+            previous_order,
+            order,
+        },
+    ))
+}
+
+async fn prepare_insert(
+    store: &MongoSandboxStore,
+    agent: &Document,
+    parent: &Document,
+    request: &CommandReservation,
+    record: &AdmittedAgentCommand,
+    pending_startup: bool,
+    session: &mut ClientSession,
+) -> Result<CommandInsert, ApplyError> {
+    let audit = match &request.admission_audit {
+        Some(evidence) => {
+            let audit = layer2_core::sandbox::agent_io::CommandAuthorizationAudit::new(
+                record,
+                layer2_core::sandbox::agent_io::CommandAuthorizationEffect::Admission,
+                vec![evidence.clone()],
+            )?;
+            Some(super::audit::document(&audit)?)
+        }
+        None => None,
+    };
+    let command =
+        super::binding::admission_document(store, agent, parent, record, pending_startup, session)
+            .await?;
+    Ok(CommandInsert { audit, command })
 }
 
 fn map_integrity_error(error: TransactionLogError) -> ApplyError {

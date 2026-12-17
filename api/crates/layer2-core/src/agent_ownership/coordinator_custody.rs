@@ -1,0 +1,257 @@
+use super::*;
+use crate::agent_ownership::lease_operation::unresolved;
+
+impl OwnershipCoordinator {
+    pub async fn poll_acquisitions(&self) -> Result<(), OwnershipError> {
+        if self.is_draining() {
+            return Ok(());
+        }
+        let Ok(_admission) = self.acquisition.try_read() else {
+            return Ok(());
+        };
+        let until = Instant::now() + Duration::from_secs(2);
+        match self.finish_acquisitions(until, true).await {
+            Ok(()) | Err(OwnershipError::Unavailable(_)) => {}
+            Err(error) => return Err(error),
+        }
+        if !self.contains_failures() {
+            // These tokens were never published and have no attached work.
+            let unpublished = self
+                .owned()
+                .await
+                .into_iter()
+                .filter(|authority| authority.is_unpublished());
+            let releases =
+                stream::iter(unpublished).for_each_concurrent(4, |authority| async move {
+                    let _ = self
+                        .handoff(
+                            &authority,
+                            authority.revoke_transports_with_pauses(self.pause_lookup()),
+                        )
+                        .await;
+                });
+            let _ = tokio::time::timeout_at(until, releases).await;
+        }
+        Ok(())
+    }
+    /// Close admission and confirm the durable placement withdrawal before
+    /// waiting for receiver work or releasing any of its authorities.
+    pub async fn confirm_draining(&self, until: Instant) -> Result<(), OwnershipError> {
+        self.stop_admission();
+        if !self.is_registered() {
+            // Registration checks the drain latch under this same lock. If
+            // it was already in flight, its row may exist even after an error.
+            let _activation =
+                retirement::stage(until, async { Ok(self.acquisition.write().await) }).await?;
+            if self.registration.lock().unwrap().is_some() {
+                return Ok(());
+            }
+        }
+        // A normal heartbeat and a durable withdrawal must reach the store in order.
+        // stop_admission has already fenced local publication while this waits.
+        let _maintenance = if self.contains_failures() {
+            None
+        } else {
+            Some(retirement::within(until, async { Ok(self.maintenance.lock().await) }).await?)
+        };
+        let membership =
+            match retirement::stage(until, self.store.heartbeat(&self.instance_id, true)).await {
+                Ok(membership) => membership,
+                Err(OwnershipError::Unavailable(_)) => {
+                    retirement::stage(until, self.store.membership()).await?
+                }
+                Err(error) => return Err(error),
+            };
+        membership.require_compatible()?;
+        let mut rows = membership
+            .members
+            .iter()
+            .filter(|member| member.instance_id == self.instance_id);
+        let member = rows.next().ok_or(OwnershipError::Stale)?;
+        if rows.next().is_some() || !member.is_live(membership.now_ms) || !member.draining {
+            return Err(OwnershipError::Stale);
+        }
+        tracing::info!(parent: None,
+            stage = "confirmed_membership_drain",
+            store_time_ms = membership.now_ms,
+            expires_at_ms = member.expires_at_ms,
+            "Member drain confirmed");
+        Ok(())
+    }
+
+    /// Confirm placement withdrawal, then settle admitted owner writes.
+    pub async fn prepare_drain(&self, until: Instant) -> Result<(), OwnershipError> {
+        self.confirm_draining(until).await?;
+        self.quiesce_drain(until).await
+    }
+
+    /// Confirm durable expiry after local admission and renewal have stopped.
+    pub async fn confirm_expired_membership(&self, until: Instant) -> Result<(), OwnershipError> {
+        if !self.is_draining() || !self.membership_expired() {
+            return Err(OwnershipError::Stale);
+        }
+        retirement::within(until, async {
+            while !retirement::stage(until, self.store.member_expiry_confirmed(&self.instance_id))
+                .await?
+            {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            Ok(())
+        })
+        .await
+    }
+
+    /// Join acquisitions and renewals after confirming placement withdrawal.
+    pub async fn quiesce_drain(&self, until: Instant) -> Result<(), OwnershipError> {
+        if !self.is_draining() {
+            return Err(OwnershipError::Stale);
+        }
+        // Keep time for local work and known exact-token releases even when
+        // an acquisition's store reply is still unresolved.
+        let custody_until =
+            until.min(Instant::now() + Duration::from_millis(3 * STORE_DEADLINE_MS));
+        let _maintenance =
+            retirement::within(custody_until, async { Ok(self.retry.lock().await) }).await?;
+        let _admission =
+            retirement::within(custody_until, async { Ok(self.acquisition.write().await) }).await?;
+        let acquisitions = self.finish_acquisitions(custody_until, false).await;
+        let renewals = stream::iter(self.owned().await)
+            .map(|authority| async move { authority.join_renewal_until(custody_until).await })
+            .buffer_unordered(4)
+            .collect::<Vec<_>>()
+            .await;
+        let mut error = None;
+        for result in std::iter::once(acquisitions).chain(renewals) {
+            if let Err(reason) = result {
+                retain_error(&mut error, reason);
+            }
+        }
+        error.map_or(Ok(()), Err)
+    }
+
+    async fn finish_acquisitions(
+        &self,
+        until: Instant,
+        skip_busy_agents: bool,
+    ) -> Result<(), OwnershipError> {
+        let mut guards = Vec::new();
+        let operations: Vec<_> = self
+            .owned
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|(id, slot)| {
+                let operation = slot.acquisition.as_ref()?;
+                if skip_busy_agents {
+                    let guard = self.agent_acquisitions.try_lock(id)?;
+                    guards.push(guard);
+                }
+                Some((id.clone(), slot.authority.clone(), operation.clone()))
+            })
+            .collect();
+        let results = stream::iter(operations)
+            .map(|(id, authority, operation)| async move {
+                let result = async {
+                    let outcome = operation.join_until(until).await?;
+                    // Normal maintenance can observe a confirmed grant before the
+                    // next request. Drain may only settle the outstanding write.
+                    let publish = skip_busy_agents
+                        && authority.is_none()
+                        && self
+                            .confirm_late_grant(&id, &operation, &outcome, until)
+                            .await;
+                    self.reconcile_acquisition(&id, outcome, until)
+                        .await
+                        .map(|outcome| (outcome, publish))
+                }
+                .await;
+                (id, authority, operation, result)
+            })
+            .buffer_unordered(4)
+            .collect::<Vec<_>>()
+            .await;
+        let mut error = None;
+        for (id, authority, operation, result) in results {
+            let (outcome, publish) = match result {
+                Ok(outcome) => outcome,
+                Err(reason) => {
+                    retain_error(&mut error, reason);
+                    continue;
+                }
+            };
+            let mut completion = match &authority {
+                Some(authority) => {
+                    match retirement::within(until, async { Ok(authority.cleanup.lock().await) })
+                        .await
+                    {
+                        Ok(state) => Some(state),
+                        Err(reason) => {
+                            retain_error(&mut error, reason);
+                            continue;
+                        }
+                    }
+                }
+                None => None,
+            };
+            if let Err(reason) = self.join_replaced_renewal(&id, &outcome, until).await {
+                retain_error(&mut error, reason);
+                continue;
+            }
+            if let Err(reason) =
+                self.apply_acquisition(&id, &operation, outcome, completion.as_deref_mut(), publish)
+            {
+                retain_error(&mut error, reason);
+            }
+        }
+        drop(guards);
+        if !skip_busy_agents
+            && self
+                .owned
+                .lock()
+                .unwrap()
+                .values()
+                .any(|slot| slot.acquisition.is_some())
+        {
+            error.get_or_insert_with(unresolved);
+        }
+        error.map_or(Ok(()), Err)
+    }
+
+    /// Observe termination of every introduced write task even after drain was
+    /// incomplete. This never converts an uncertain durable result to success.
+    pub async fn abort_operations_until(&self, until: Instant) -> Result<(), OwnershipError> {
+        let operations: Vec<_> = self
+            .owned
+            .lock()
+            .unwrap()
+            .values()
+            .filter_map(|slot| slot.acquisition.clone())
+            .collect();
+        let acquisitions = stream::iter(operations)
+            .map(|operation| async move { operation.abort_until(until).await })
+            .buffer_unordered(4)
+            .collect::<Vec<_>>()
+            .await;
+        let renewals = stream::iter(self.owned().await)
+            .map(|authority| async move { authority.abort_renewal_until(until).await })
+            .buffer_unordered(4)
+            .collect::<Vec<_>>()
+            .await;
+        let mut error = None;
+        for result in acquisitions.into_iter().chain(renewals) {
+            if let Err(reason) = result {
+                retain_error(&mut error, reason);
+            }
+        }
+        error.map_or(Ok(()), Err)
+    }
+}
+
+fn retain_error(first: &mut Option<OwnershipError>, next: OwnershipError) {
+    if first.is_none()
+        || (matches!(first, Some(OwnershipError::Unavailable(_)))
+            && !matches!(next, OwnershipError::Unavailable(_)))
+    {
+        *first = Some(next);
+    }
+}

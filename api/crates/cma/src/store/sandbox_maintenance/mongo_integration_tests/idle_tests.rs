@@ -1,6 +1,6 @@
-use super::platform_stop_integration_tests::workspace;
+use super::platform_stop_integration_tests::{preparing_workspace, workspace};
 use super::*;
-use layer2_core::sandbox::store::SandboxSessionStore;
+use layer2_core::sandbox::{store::SandboxSessionStore, InactivityPauseRefusal as Refusal};
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
@@ -9,7 +9,7 @@ async fn ordinary_inactivity_fences_workspace_work_after_the_evidence_snapshot()
         let (client, name, store) = database().await;
         let (sandbox, ready) = fixture(&store, "sbx_workspace_race").await;
         let replica = MongoSandboxStore::open(&client, &name).await.unwrap();
-        let idle = workspace(&sandbox, WorkspaceWorkStep::None);
+        let idle = workspace(&sandbox);
         store.create_workspace(idle.clone()).await.unwrap();
         let mut session = client.start_session().await.unwrap();
         start_transaction(&mut session).await.unwrap();
@@ -17,13 +17,11 @@ async fn ordinary_inactivity_fences_workspace_work_after_the_evidence_snapshot()
             .await
             .unwrap();
         let mut working = idle.clone();
-        working
-            .work
-            .schedule(WorkspaceWorkStep::Prepare, LATER.into());
+        working.status = WorkspaceStatus::Removing;
+        working.work = WorkspaceWorkState::new(LATER.into());
         if leased {
             working
-                .work
-                .claim(
+                .claim_work(
                     "workspace-worker".into(),
                     LATER,
                     "2026-09-05T01:00:00Z".into(),
@@ -69,6 +67,7 @@ async fn agentless_inactivity_requires_complete_old_child_and_session_evidence()
         "recent_runtime",
         "recent_activity",
         "bad_activity",
+        "terminal_command",
     ] {
         let (client, name, store) = database().await;
         let mut sandbox = active_sandbox("sbx_agentless");
@@ -83,7 +82,7 @@ async fn agentless_inactivity_requires_complete_old_child_and_session_evidence()
         }
         store.create_sandbox(sandbox.clone()).await.unwrap();
         if case.contains("workspace") || case == "unknown_ready" {
-            let mut child = workspace(&sandbox, WorkspaceWorkStep::None);
+            let mut child = workspace(&sandbox);
             if case == "recent_workspace" {
                 child.ready_at = Some(LATER.into());
             }
@@ -91,9 +90,7 @@ async fn agentless_inactivity_requires_complete_old_child_and_session_evidence()
                 child.ready_at = None;
             }
             if case == "workspace_work" {
-                child
-                    .work
-                    .schedule(WorkspaceWorkStep::Prepare, IDLE_AT.into());
+                child = preparing_workspace(&sandbox);
             }
             store.create_workspace(child).await.unwrap();
         }
@@ -103,19 +100,51 @@ async fn agentless_inactivity_requires_complete_old_child_and_session_evidence()
                 .await
                 .unwrap();
         }
-        let expected = if ["empty", "idle_workspace"].contains(&case) {
+        if case == "terminal_command" {
+            let mut terminal = ready_agent(&sandbox, "agt_terminal_command");
+            terminal
+                .transition(
+                    AgentStatus::Stopped,
+                    IDLE_AT.into(),
+                    Some(layer2_core::sandbox::AgentStopReason::Owner),
+                )
+                .unwrap();
+            store
+                .agents
+                .insert_one(agent_document(&terminal).unwrap())
+                .await
+                .unwrap();
+            store
+                .agent_commands
+                .insert_one(doc! {
+                    "_id": "command_fixture",
+                    "agent_id": terminal.id.as_str(),
+                    "status": "queued",
+                })
+                .await
+                .unwrap();
+        }
+        let refusal = match case {
+            "empty" | "idle_workspace" => None,
+            "recent_workspace" => Some(Refusal::RecentWorkspaceActivity),
+            "workspace_work" => Some(Refusal::PendingWorkspaceWork),
+            "desktop" => Some(Refusal::OpenSession),
+            "recent_runtime" => Some(Refusal::RecentRuntimeActivity),
+            "recent_activity" => Some(Refusal::RecentSandboxActivity),
+            "terminal_command" => Some(Refusal::PendingCommand),
+            _ => Some(Refusal::InvalidActivityTime),
+        };
+        let expected = if refusal.is_none() {
             SandboxMaintenanceOutcome::Scheduled
         } else {
             SandboxMaintenanceOutcome::NotEligible
         };
-        assert_eq!(
-            store
-                .preview_inactivity_pause(pause(&sandbox.id))
-                .await
-                .unwrap(),
-            expected,
-            "{case}"
-        );
+        let preview = store
+            .preview_inactivity_pause_with_reason(pause(&sandbox.id))
+            .await
+            .unwrap();
+        assert_eq!(preview.outcome, expected, "{case}");
+        assert_eq!(preview.refusal, refusal, "{case}");
         assert_eq!(
             store.get_sandbox(&sandbox.id).await.unwrap(),
             Some(sandbox.clone())
@@ -161,10 +190,7 @@ async fn agentless_pause_conflicts_with_new_workspace_or_owner_session() {
             .unwrap()
             .is_empty());
         if new_work {
-            let mut child = workspace(&sandbox, WorkspaceWorkStep::Prepare);
-            child.status = WorkspaceStatus::Preparing;
-            child.ready_at = None;
-            child.resolved_commit = None;
+            let child = preparing_workspace(&sandbox);
             replica
                 .admit_workspace(WorkspaceAdmission {
                     binding: None,
@@ -322,7 +348,7 @@ async fn live_agent_inactivity_waits_a_full_interval_after_recent_sandbox_activi
             agent.conversation.active_turn = Some(1);
         }
         insert_agent(&store, &agent, IDLE_AT).await;
-        let mut added = workspace(&sandbox, WorkspaceWorkStep::None);
+        let mut added = workspace(&sandbox);
         added.id = WorkspaceId("wks_added_by_owner".into());
         added.name = "added".into();
         added.path = "/home/cma/added".into();

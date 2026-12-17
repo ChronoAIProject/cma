@@ -1,0 +1,7 @@
+.legal-consent__documents {
+  /* Leave room for the 4px focus ring inside the modal's scroll area. */
+  padding-block: var(--space-1);
+}
+.legal-consent__message {
+  margin-block: var(--space-1);
+}

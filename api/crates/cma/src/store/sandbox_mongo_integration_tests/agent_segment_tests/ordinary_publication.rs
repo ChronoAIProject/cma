@@ -1,4 +1,5 @@
 //! Actual adopted roots: runtime assembly, publication and command settlement.
+use super::super::command_ledger_tests::work_tests::with_legacy_command_rows;
 use super::admission_contexts::support::{claim_request, live_request, message_mutation, record};
 use super::*;
 use crate::store::agent_conversation_store as conversation;
@@ -9,6 +10,7 @@ use layer2_core::sandbox::agent_io::*;
 use layer2_core::sandbox::{AgentMessageAssembly, AgentUpdateRecorder, DurableAgentUpdateRecorder};
 use std::sync::Arc;
 mod settlement;
+mod settlement_campaign;
 mod support;
 mod uncertain;
 mod writer_caller_tests;
@@ -24,7 +26,7 @@ async fn adopted_agent_publishes_runtime_output_after_restart_and_settles_comman
             &current.id,
             1,
             &mut AgentMessageAssembly::default(),
-            chunk("prefix "),
+            &chunk("prefix "),
             layer2_core::now_rfc3339(),
         )
         .await
@@ -68,7 +70,7 @@ async fn adopted_agent_publishes_runtime_output_after_restart_and_settles_comman
             &current.id,
             1,
             &mut AgentMessageAssembly::default(),
-            chunk("suffix"),
+            &chunk("suffix"),
             layer2_core::now_rfc3339(),
         )
         .await
@@ -80,7 +82,7 @@ async fn adopted_agent_publishes_runtime_output_after_restart_and_settles_comman
             &current.id,
             1,
             &mut AgentMessageAssembly::default(),
-            layer3_adapter::ConversationUpdate::TurnEnded(layer3_adapter::PromptResponse::new(
+            &layer3_adapter::ConversationUpdate::TurnEnded(layer3_adapter::PromptResponse::new(
                 layer3_adapter::TurnStopReason::EndTurn,
             )),
             layer2_core::now_rfc3339(),
@@ -97,6 +99,15 @@ async fn adopted_agent_publishes_runtime_output_after_restart_and_settles_comman
         })
         .collect();
     assert_eq!(answers, ["prefix suffix"]);
+    assert_eq!(
+        reopened
+            .get_command(&command.receipt.envelope.command_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .status,
+        AgentResponseStatus::Completed
+    );
     let settled = crate::store::agent_log_telemetry::isolated_test(async {
         let settled = reopened
             .reconcile_command(&command.receipt.envelope.command_id)

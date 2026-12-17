@@ -282,8 +282,7 @@ fn mismatched_replay_and_corrupt_terminal_are_refused_before_sync() {
 async fn legacy_store_propagates_barrier_failure_and_replays_original_outcome() {
     use crate::mutation_store::{Begin as StoreBegin, Cursor, Store};
     for status in [Status::Completed, Status::Failed, Status::Indeterminate] {
-        let mut fixture = Fixture::new(&format!("store-barrier-{status:?}"), status, false);
-        fixture.config.legacy_journal_recovery_enabled = true;
+        let fixture = Fixture::new(&format!("store-barrier-{status:?}"), status, false);
         let store = Store::new(fixture.config.clone(), None);
         for failure in [
             Step::File(fixture.path.clone()),
@@ -457,4 +456,42 @@ fn production_barriers_preserve_terminal_across_modeled_cache_loss_and_second_re
             }
         }
     }
+}
+
+#[test]
+fn owner_stop_close_proof_checks_durability_of_the_visible_terminal_record() {
+    let fixture = Fixture::new("close-proof-durability", Status::Completed, false);
+    let path = &fixture.path;
+    assert!(!fixture.temporary.exists());
+    let guard = FaultGuard::arm(Some(Step::Directory(fixture.directory().into())));
+    assert_eq!(
+        find_proof_record(
+            &fixture.config,
+            &fixture.operation.operation_id,
+            &fixture.operation.subject
+        )
+        .unwrap_err()
+        .code,
+        "mutation_journal_io_failed"
+    );
+    assert_eq!(guard.completed(), [Step::File(path.clone())]);
+    assert_eq!(std::fs::read(path).unwrap(), fixture.terminal_bytes);
+    drop(guard);
+
+    let guard = FaultGuard::arm(None);
+    let proof = find_proof_record(
+        &fixture.config,
+        &fixture.operation.operation_id,
+        &fixture.operation.subject,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(proof, fixture.terminal);
+    assert_eq!(
+        guard.completed(),
+        [
+            Step::File(path.clone()),
+            Step::Directory(fixture.directory().into())
+        ]
+    );
 }

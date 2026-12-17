@@ -1,124 +1,42 @@
+use super::binding::stop_invalidated_links;
 use super::*;
+use crate::hosted::{HostedMutation, HostedMutationReceipt};
+
+pub(super) struct AttachmentMutation {
+    epoch: Option<u64>,
+    operation: AttachmentOperation,
+    issued: BTreeMap<AgentSlot, (u64, u64)>,
+    _active: Vec<Arc<()>>,
+}
 
 impl ProviderHostedControlTransport {
-    /// Legacy archive protocol for callers that explicitly supply storage authority.
-    /// CMA production uses the archive-free constructors below.
-    pub fn new(
-        client: SandboxClient,
-        archive_factory: Arc<dyn CheckpointArchiveStoreFactory>,
-    ) -> crate::Result<Self> {
-        RuntimeEndpoint::parse(client.base_url(), "runtime.invalid")?;
-        Self::with_discovery(
-            RuntimeDiscovery::Provider(Arc::new(client)),
-            Some(archive_factory),
-        )
-    }
-
-    /// Retained runtimes remain addressable, including release of preexisting writer holds.
-    /// No new checkpoint, restore, or archive transfer is permitted.
-    pub fn for_retained_opensandbox(client: SandboxClient) -> crate::Result<Self> {
-        RuntimeEndpoint::parse(client.base_url(), "runtime.invalid")?;
-        Self::with_discovery(RuntimeDiscovery::Provider(Arc::new(client)), None)
-    }
-
-    pub fn for_agent_sandbox(
-        client: crate::agent_sandbox::AgentSandboxClient,
-    ) -> crate::Result<Self> {
-        Self::for_agent_sandbox_with_transport(client, NativeRuntimeTransport::Direct)
-    }
-
-    pub fn for_agent_sandbox_with_transport(
-        client: crate::agent_sandbox::AgentSandboxClient,
-        mode: NativeRuntimeTransport,
-    ) -> crate::Result<Self> {
-        let mut transport =
-            Self::with_discovery(RuntimeDiscovery::AgentSandbox(Arc::new(client)), None)?;
-        transport.native_transport = mode;
-        Ok(transport)
-    }
-
-    fn with_discovery(
-        client: RuntimeDiscovery,
-        archive_factory: Option<Arc<dyn CheckpointArchiveStoreFactory>>,
-    ) -> crate::Result<Self> {
-        let http = reqwest::Client::builder()
-            .connect_timeout(CONNECT_DEADLINE)
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .map_err(|error| {
-                AdapterError::Unavailable(format!(
-                    "runtime HTTP client could not be built: {error}"
-                ))
-            })?;
-        let runtime_capacity = match &client {
-            RuntimeDiscovery::AgentSandbox(client) => client.runtime_capacity(),
-            RuntimeDiscovery::Provider(_) => {
-                RuntimeCapacityAuthority::new(Default::default()).map_err(AdapterError::Rejected)?
-            }
-        };
-        Ok(Self {
-            desktop_http: reqwest::Client::builder()
-                .connect_timeout(Duration::from_secs(3))
-                .redirect(reqwest::redirect::Policy::none())
-                .retry(reqwest::retry::never())
-                .build()
-                .map_err(|_| {
-                    AdapterError::Unavailable("desktop control client could not be built".into())
-                })?,
-            owner_router: None,
-            output_json_budget: false,
-            client,
-            http,
-            archive_factory,
-            state: Arc::new(Mutex::new(TransportState::default())),
-            subscriptions: None,
-            coordinated_ingress: false,
-            retained_json: false,
-            bounded_raw_output: false,
-            shared_runtime_output: false,
-            native_transport: NativeRuntimeTransport::Direct,
-            legacy_receiver_image: None,
-            #[cfg(test)]
-            native_http_budget: runtime_capacity.requests.clone(),
-            runtime_capacity,
-            bounded_permission_state: false,
-            bounded_update_relay: false,
-        })
-    }
-
-    pub(super) fn require_supported_operation(&self, request: &RequestFrame) -> crate::Result<()> {
-        let native_writer_resume = matches!(self.client, RuntimeDiscovery::AgentSandbox(_))
-            && matches!(request, RequestFrame::ResumeCheckpointWriters(_));
-        if self.archive_factory.is_none()
-            && (native_writer_resume
-                || matches!(
-                    request,
-                    RequestFrame::Checkpoint(_)
-                        | RequestFrame::CheckpointForTeardown(_)
-                        | RequestFrame::BootstrapRestore(_)
-                        | RequestFrame::Restore(_)
-                ))
-        {
-            return Err(AdapterError::Unsupported(
-                "CMA archives are retired; Sandbox state belongs to its persistent volume".into(),
-            ));
-        }
-        Ok(())
-    }
-
     pub(super) async fn endpoint(&self, handle: &RuntimeHandle) -> crate::Result<RuntimeEndpoint> {
+        self.endpoint_for(handle, native_pool::NativeHttpLane::Control)
+            .await
+    }
+
+    pub(super) async fn endpoint_for(
+        &self,
+        handle: &RuntimeHandle,
+        lane: native_pool::NativeHttpLane,
+    ) -> crate::Result<RuntimeEndpoint> {
         match &self.client {
             RuntimeDiscovery::Provider(client) => {
                 let advertised = client.endpoint(handle.as_str(), SUPERVISOR_PORT).await?;
                 RuntimeEndpoint::parse(client.base_url(), &advertised.endpoint)
             }
             RuntimeDiscovery::AgentSandbox(client) => {
-                let (identity, cached) = self.native_endpoint_state(handle).await;
-                let binding = match cached {
-                    Some(binding) if self.native_transport != NativeRuntimeTransport::Direct => {
-                        binding
-                    }
-                    _ => client.pod_binding(handle).await?,
+                let (identity, cached) = self.native_endpoint_state_for(handle, lane).await;
+                let hint = match self.native_transport {
+                    NativeRuntimeTransport::Direct => None,
+                    // Initial status is pinned to the acknowledged incarnation.
+                    // HTTP checkout proves any change from the cached slot.
+                    _ => crate::agent_sandbox::relay_readiness_retry::acknowledged_pod(handle)
+                        .or(cached),
+                };
+                let binding = match hint {
+                    Some(binding) => binding,
+                    None => client.pod_binding(handle).await?,
                 };
                 let address = std::net::SocketAddr::new(binding.pod_ip, SUPERVISOR_PORT);
                 let endpoint =
@@ -146,5 +64,430 @@ impl ProviderHostedControlTransport {
                 endpoint.control_token().unwrap_or_default(),
             ),
         }
+    }
+    pub(super) async fn attachment_mutation(
+        &self,
+        handle: &RuntimeHandle,
+        mutation: &HostedMutation,
+        provenance: &crate::wire::v4::MutationProvenance,
+        operation: &str,
+    ) -> crate::Result<AttachmentMutation> {
+        let slots: Vec<_> = match mutation {
+            HostedMutation::OpenComplete(_)
+            | HostedMutation::PrepareResources(_)
+            | HostedMutation::Restart(_)
+            | HostedMutation::PurgeSlot(_) => mutation.slot().into_iter().collect(),
+            HostedMutation::RestoreAndReopen(batch) => batch
+                .request
+                .agents
+                .iter()
+                .map(|agent| &agent.agent_id)
+                .collect(),
+            _ => Vec::new(),
+        };
+        let mut state = self.state.lock().await;
+        let epoch = state.runtime_epochs.get(handle).copied();
+        let mut issued = BTreeMap::new();
+        let mut active = Vec::new();
+        let origin = provenance.originating_fence;
+        let operation_key = AttachmentOperation {
+            domain: match mutation {
+                HostedMutation::RestoreAndReopen(_) => AttachmentDomain::Sandbox,
+                _ => AttachmentDomain::Agent,
+            },
+            origin,
+            boot: provenance.runtime.boot_id.clone(),
+            operation: operation.to_owned(),
+        };
+        if slots.iter().any(|slot| {
+            state
+                .attachment_order
+                .get(&(handle.clone(), (*slot).clone()))
+                .is_some_and(|order| !order.can_issue(&operation_key))
+        }) {
+            return Err(AdapterError::Rejected(
+                "attachment mutation history cannot order this operation at its originating fence"
+                    .into(),
+            ));
+        }
+        for slot in slots {
+            state.next_attachment_mutation += 1;
+            let next = state.next_attachment_mutation;
+            let order = state
+                .attachment_order
+                .entry((handle.clone(), slot.clone()))
+                .or_default();
+            if let Some((sequence, reservation)) = order.issue(operation_key.clone(), next) {
+                issued.insert(slot.clone(), (origin, sequence));
+                active.push(reservation);
+            }
+        }
+        Ok(AttachmentMutation {
+            epoch,
+            operation: operation_key,
+            issued,
+            _active: active,
+        })
+    }
+
+    pub(super) async fn forget_unadmitted_attachment(
+        &self,
+        handle: &RuntimeHandle,
+        stamp: &AttachmentMutation,
+    ) {
+        let mut state = self.state.lock().await;
+        if state.runtime_epochs.get(handle).copied() != stamp.epoch {
+            return;
+        }
+        for (slot, order) in &stamp.issued {
+            if let std::collections::btree_map::Entry::Occupied(mut slot) =
+                state.attachment_order.entry((handle.clone(), slot.clone()))
+            {
+                let entry = slot.get_mut();
+                // A concurrent retry may have received a reply or caused the effect.
+                if entry.accepted != Some(*order)
+                    && entry
+                        .issued
+                        .get(&stamp.operation)
+                        .is_some_and(|issued| !issued.retried && issued.sequence == order.1)
+                {
+                    entry.issued.remove(&stamp.operation);
+                }
+                if entry.issued.is_empty()
+                    && entry.accepted.is_none()
+                    && !entry.has_forgotten_operations()
+                {
+                    slot.remove();
+                }
+            }
+        }
+    }
+
+    pub(super) async fn remember_attachment_receipts(
+        &self,
+        handle: &RuntimeHandle,
+        provenance: &crate::wire::v4::MutationProvenance,
+        stamp: AttachmentMutation,
+        receipt: &HostedMutationReceipt,
+    ) -> crate::Result<()> {
+        use crate::wire::v4::AgentReopenOutcome;
+
+        let mut state = self.state.lock().await;
+        if state.runtime_epochs.get(handle).copied() != stamp.epoch {
+            return Ok(());
+        }
+        let mut closed_links = Vec::new();
+        let mut record = |slot: &AgentSlot,
+                          operation: &str,
+                          fence,
+                          attachment: Option<(&crate::ConversationId, Option<uuid::Uuid>)>,
+                          apply: bool| {
+            let order = stamp.issued.get(slot).copied();
+            let key = (handle.clone(), slot.clone());
+            let current = state
+                .attachment_order
+                .get(&key)
+                .and_then(|entry| entry.accepted);
+            let domain = stamp.operation.domain;
+            let Some((conversation, confirmed_stream)) = attachment else {
+                if order.is_some_and(|order| {
+                    let entry = &state.attachment_order[&key];
+                    (current == Some(order) && state.attachment_receipts.contains_key(&key))
+                        || (entry.latest(domain) == order && entry.pending(domain).is_some())
+                }) {
+                    return Err(AdapterError::Rejected(
+                        "mutation replay changed an attachment to a fault".into(),
+                    ));
+                }
+                if apply {
+                    closed_links.extend(state.invalidate_attachment(
+                        &key,
+                        order,
+                        &stamp.operation,
+                        fence,
+                    ));
+                }
+                return Ok(());
+            };
+            let Some(order) = order else {
+                return Ok(());
+            };
+            let entry = &state.attachment_order[&key];
+            let pending = entry.latest(domain) == order && entry.pending(domain).is_some();
+            let previous = if pending {
+                entry.pending(domain)
+            } else {
+                state.attachment_receipts.get(&key)
+            };
+            if let Some(previous) = previous.filter(|previous| {
+                previous.identity.boot_id == provenance.runtime.boot_id
+                    && previous.identity.rt_op_id == operation
+            }) {
+                if !pending && current.is_some() && current != Some(order) {
+                    if order < entry.latest(domain) {
+                        return Ok(());
+                    }
+                    return Err(AdapterError::Rejected(
+                        "mutation replay changed its originating fence".into(),
+                    ));
+                }
+                if &previous.identity.conversation_id != conversation {
+                    return Err(AdapterError::Rejected(
+                        "mutation replay changed the attachment conversation".into(),
+                    ));
+                }
+                if !apply {
+                    return Ok(());
+                }
+                if let Some(stream) = confirmed_stream {
+                    if *previous.stream.get_or_init(|| stream) != stream {
+                        return Err(AdapterError::Rejected(
+                            "mutation replay changed the pinned output stream".into(),
+                        ));
+                    }
+                }
+                if fence > previous.identity.authority_fence {
+                    let entry = state
+                        .attachment_order
+                        .get_mut(&key)
+                        .expect("receipt has an order");
+                    entry.renew(domain, fence);
+                    if pending {
+                        entry.raise_pending_authority(domain, fence);
+                    } else {
+                        state
+                            .attachment_receipts
+                            .get_mut(&key)
+                            .unwrap()
+                            .identity
+                            .authority_fence = fence;
+                        state.advance_slot_epoch(&key);
+                    }
+                }
+                if !pending {
+                    closed_links.extend(state.take_covered_invalidated_link(
+                        &key,
+                        &stamp.operation,
+                        fence,
+                    ));
+                }
+                return Ok(());
+            }
+            if current == Some(order) {
+                return Err(AdapterError::Rejected(
+                    "mutation replay changed the attachment identity".into(),
+                ));
+            }
+            if !apply
+                || !state
+                    .attachment_order
+                    .get_mut(&key)
+                    .expect("issued order")
+                    .advance(&stamp.operation, order, fence)
+            {
+                return Ok(());
+            }
+            let stream = confirmed_stream.map_or_else(Default::default, |stream| {
+                Arc::new(std::sync::OnceLock::from(stream))
+            });
+            let receipt = super::AttachmentReceipt {
+                identity: crate::hosted::HostedAttachmentIdentity {
+                    runtime: handle.clone(),
+                    slot: slot.clone(),
+                    authority_fence: fence,
+                    boot_id: provenance.runtime.boot_id.clone(),
+                    rt_op_id: operation.to_owned(),
+                    conversation_id: conversation.clone(),
+                    stream_id: None,
+                },
+                stream,
+            };
+            let needs_confirmation =
+                state.links.contains_key(&key) || state.needs_attachment_proof(&key, domain);
+            let entry = state.attachment_order.get_mut(&key).unwrap();
+            if needs_confirmation {
+                entry.remember_pending(domain, receipt);
+            } else {
+                entry.select(domain);
+                state.advance_slot_epoch(&key);
+                closed_links.extend(state.take_covered_invalidated_link(
+                    &key,
+                    &stamp.operation,
+                    fence,
+                ));
+                state.attachment_receipts.insert(key, receipt);
+            }
+            Ok(())
+        };
+        match receipt {
+            HostedMutationReceipt::OpenComplete(reply) => record(
+                &reply.receipt.resources.agent_id,
+                &reply.receipt.rt_op_id,
+                reply.authority_fence,
+                Some((&reply.receipt.conversation_id, None)),
+                true,
+            )?,
+            HostedMutationReceipt::PrepareResources(reply) => record(
+                &reply.receipt.resources.agent_id,
+                &reply.receipt.rt_op_id,
+                reply.authority_fence,
+                Some((
+                    &reply.receipt.conversation_id,
+                    Some(reply.receipt.output_stream_id),
+                )),
+                true,
+            )?,
+            HostedMutationReceipt::Restart(reply) => record(
+                &reply.receipt.reopened.agent_id,
+                &reply.receipt.rt_op_id,
+                reply.authority_fence,
+                Some((&reply.receipt.reopened.conversation_id, None)),
+                true,
+            )?,
+            HostedMutationReceipt::PurgeSlot(reply) => record(
+                &reply.receipt.slot,
+                &reply.receipt.rt_op_id,
+                reply.authority_fence,
+                None,
+                true,
+            )?,
+            HostedMutationReceipt::RestoreAndReopen(reply) => {
+                for apply in [false, true] {
+                    for outcome in &reply.receipt.agents {
+                        let (slot, attachment) = match outcome {
+                            AgentReopenOutcome::Reopened(agent) => {
+                                (&agent.agent_id, Some((&agent.conversation_id, None)))
+                            }
+                            AgentReopenOutcome::AgentFault(fault) => (&fault.agent_id, None),
+                        };
+                        record(
+                            slot,
+                            &reply.receipt.rt_op_id,
+                            reply.authority_fence,
+                            attachment,
+                            apply,
+                        )?;
+                    }
+                }
+            }
+            _ => {}
+        }
+        drop(state);
+        stop_invalidated_links(closed_links).await;
+        Ok(())
+    }
+
+    pub(super) async fn attachment_identity(
+        &self,
+        key: &(RuntimeHandle, AgentSlot),
+        authority_fence: u64,
+        conversation_id: &str,
+    ) -> crate::Result<(
+        Option<crate::hosted::HostedAttachmentIdentity>,
+        Option<Arc<std::sync::OnceLock<uuid::Uuid>>>,
+    )> {
+        use super::super::hosted_control_transport::current_attachment_identity;
+
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            let mut counts = self.attachment_identity_lookups.lock().unwrap();
+            *counts.entry(key.clone()).or_default() += 1;
+        }
+
+        let supplied_identity = current_attachment_identity();
+        let (mut identity, pinned_stream) = {
+            let state = self.state.lock().await;
+            let order = state.attachment_order.get(key);
+            // A caller carrying its durable identity selects that exact candidate.
+            // Legacy unqualified reconnect can try a successor in the selected domain.
+            let cached = state.attachment_receipts.get(key);
+            match supplied_identity {
+                Some(mut supplied) => {
+                    let local = cached
+                        .into_iter()
+                        .chain(
+                            [AttachmentDomain::Sandbox, AttachmentDomain::Agent]
+                                .into_iter()
+                                .filter_map(|domain| order?.pending(domain)),
+                        )
+                        .find(|entry| {
+                            entry.identity.boot_id == supplied.boot_id
+                                && entry.identity.rt_op_id == supplied.rt_op_id
+                        });
+                    if let Some(entry) = local {
+                        if supplied.conversation_id != entry.identity.conversation_id
+                            || supplied.authority_fence == 0
+                        {
+                            return Err(AdapterError::Rejected(
+                                "attachment differs from the accepted runtime receipt".into(),
+                            ));
+                        }
+                        supplied.authority_fence =
+                            supplied.authority_fence.max(entry.identity.authority_fence);
+                    } else if order.is_some_and(|slot| slot.settled(&supplied)) {
+                        return Err(AdapterError::Rejected(
+                            "attachment receipt was superseded or purged".into(),
+                        ));
+                    }
+                    (Some(supplied), local.map(|entry| Arc::clone(&entry.stream)))
+                }
+                None => {
+                    let candidate = order
+                        .and_then(|slot| slot.pending(slot.selected_domain?))
+                        .filter(|pending| {
+                            pending.identity.conversation_id.0.as_ref() == conversation_id
+                                && pending.identity.authority_fence <= authority_fence
+                        });
+                    match candidate.or(cached) {
+                        Some(entry) => (
+                            Some(entry.identity.clone()),
+                            Some(Arc::clone(&entry.stream)),
+                        ),
+                        None if order.and_then(|slot| slot.accepted).is_none() => (None, None),
+                        None => {
+                            return Err(AdapterError::Rejected(
+                                "attachment receipt was superseded or purged".into(),
+                            ))
+                        }
+                    }
+                }
+            }
+        };
+        if let Some(identity) = &mut identity {
+            if let Some(stream) = pinned_stream
+                .as_ref()
+                .and_then(|stream| stream.get().copied())
+            {
+                if identity
+                    .stream_id
+                    .is_some_and(|expected| expected != stream)
+                {
+                    return Err(AdapterError::Rejected(
+                        "attachment changed the pinned output stream".into(),
+                    ));
+                }
+                identity.stream_id = Some(stream);
+            }
+        }
+        if let Some(identity) = &identity {
+            if identity.runtime != key.0
+                || identity.slot != key.1
+                || identity.authority_fence == 0
+                || identity.authority_fence > authority_fence
+                || identity.conversation_id.0.as_ref() != conversation_id
+                || identity.boot_id.len() != 32
+                || !identity
+                    .boot_id
+                    .bytes()
+                    .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+                || !super::super::reply::valid_sha256(&identity.rt_op_id)
+                || identity.stream_id.is_some_and(|stream| stream.is_nil())
+            {
+                return Err(AdapterError::Rejected(
+                    "attachment differs from the accepted runtime receipt".into(),
+                ));
+            }
+        }
+        Ok((identity, pinned_stream))
     }
 }

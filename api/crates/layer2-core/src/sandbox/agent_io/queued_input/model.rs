@@ -95,6 +95,8 @@ pub struct AdmittedQueuedInput {
 pub enum QueuedInputOutcome {
     Applied(Box<AdmittedQueuedInput>),
     NotAdmitted,
+    /// A local observation was stale before any edit or receipt could be written.
+    StaleObservation,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QueuedInputView {
@@ -102,19 +104,28 @@ pub struct QueuedInputView {
     pub command_revision: u64,
     pub text: String,
     pub editable: bool,
+    pub send_now_eligible: bool,
 }
 impl QueuedInputView {
-    pub fn from_record(record: &AdmittedAgentCommand) -> Result<Self, CommandLedgerError> {
+    pub fn for_actor(
+        record: &AdmittedAgentCommand,
+        actor: &AgentActor,
+        now: &str,
+    ) -> Result<Self, CommandLedgerError> {
         record.validate()?;
         let AgentCommand::Message { input, .. } = record.effective_command()? else {
             return Err(CommandLedgerError::Corrupt);
         };
+        let queued = super::super::queued_cancellation_eligible(record);
         Ok(Self {
             response: CommandStatusView::from_record(record),
             command_revision: record.revision,
             text: input.into_text().map_err(|_| CommandLedgerError::Corrupt)?,
-            editable: queued_input_editable_actor(record)
-                && super::super::queued_cancellation_eligible(record),
+            editable: queued && queued_input_editable_actor(record),
+            send_now_eligible: queued
+                && &record.receipt.envelope.actor == actor
+                && !record.queue_expired(now)
+                && super::super::queued_interrupt::promotable_input(record),
         })
     }
 }

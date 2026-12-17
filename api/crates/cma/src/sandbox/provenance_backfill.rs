@@ -87,8 +87,15 @@ impl AgentProvenanceBackfill {
                     continue;
                 }
             }
-            let batch = match scan
-                .run(|| self.store.scan_agent_provenance_backfill(&page))
+            let (batch, pending) = match scan
+                .run(|| async {
+                    let batch = self.store.scan_agent_provenance_backfill(&page).await?;
+                    let pending = self
+                        .store
+                        .filter_missing_provenance(batch.items.clone())
+                        .await?;
+                    Ok((batch, pending))
+                })
                 .await
             {
                 Ok(Some(batch)) => batch,
@@ -100,7 +107,7 @@ impl AgentProvenanceBackfill {
             };
             let mut recorded = 0_u16;
             let mut refused = 0_u16;
-            for id in &batch.items {
+            for id in &pending {
                 loop {
                     match item.run(|| self.store.backfill_agent_provenance(id)).await {
                         Ok(Some(ProvenanceBackfillOutcome::Recorded)) => recorded += 1,

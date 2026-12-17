@@ -30,6 +30,7 @@ fn a_telegram_form_becomes_a_telegram_source_with_its_secrets() {
         topic_creation: _,
         message_events: _,
         channel_posts: _,
+        member_join_chat_ids: _,
         bot_id,
         bot_username,
         admission,
@@ -183,6 +184,16 @@ fn malformed_forms_are_refused_with_fixed_text() {
             vec![("expected_version", "1"), ("expected_version", "2")],
             "could not be read",
         ),
+        (
+            vec![
+                ("expected_version", "1"),
+                ("type", "telegram"),
+                ("bot_id", "7000000001"),
+                ("telegram_bot_token", "first"),
+                ("telegram_bot_token", "second"),
+            ],
+            "could not be read",
+        ),
     ] {
         let error = parse(&form(&fields)).err().expect("refused");
         assert!(error.contains(expected), "{fields:?}: {error}");
@@ -190,8 +201,38 @@ fn malformed_forms_are_refused_with_fixed_text() {
 }
 
 #[test]
+fn credential_values_preserve_surrounding_whitespace_untrimmed() {
+    let parsed = parse(&form(&[
+        ("expected_version", "1"),
+        ("type", "telegram"),
+        ("bot_id", "7000000001"),
+        ("telegram_bot_token", "  spaced-token  "),
+        ("telegram_webhook_secret", "   "),
+    ]))
+    .unwrap();
+    assert_eq!(
+        parsed
+            .request
+            .credentials
+            .telegram_bot_token
+            .as_ref()
+            .map(Secret::as_str),
+        Some("  spaced-token  ")
+    );
+    assert_eq!(
+        parsed
+            .request
+            .credentials
+            .telegram_webhook_secret
+            .as_ref()
+            .map(Secret::as_str),
+        Some("   ")
+    );
+}
+
+#[test]
 fn a_kept_submission_never_holds_a_secret_or_the_csrf_value() {
-    let kept = Submitted::of(&form(&[
+    let kept = submitted(&form(&[
         ("csrf", "csrf-value"),
         ("type", "telegram"),
         ("bot_id", "7000000001"),

@@ -15,24 +15,10 @@ impl SandboxEventStore for InMemorySandboxStore {
             .iter()
             .rev()
             .take_while(|event| {
-                !(event.appended_at.as_str() >= admitted_at
-                    && matches!(
-                        event.kind,
-                        SandboxEventKind::WorkStepCompleted {
-                            step: crate::sandbox::SandboxWorkStep::RunLifecycleOperation
-                        }
-                    ))
-            })
-            .filter(|event| {
                 event.appended_at.as_str() >= admitted_at
-                    && matches!(
-                        event.kind,
-                        SandboxEventKind::WorkStepFailed {
-                            step: crate::sandbox::SandboxWorkStep::RunLifecycleOperation,
-                            ..
-                        }
-                    )
+                    && !historical_lifecycle_event(&event.kind, "work_step_completed")
             })
+            .filter(|event| historical_lifecycle_event(&event.kind, "work_step_failed"))
             .last()
             .map(|event| event.appended_at.clone()))
     }
@@ -63,4 +49,10 @@ impl SandboxEventStore for InMemorySandboxStore {
             |event| event.seq,
         )
     }
+}
+
+fn historical_lifecycle_event(kind: &SandboxEventKind, tag: &str) -> bool {
+    matches!(kind, SandboxEventKind::Historical(payload)
+        if payload["type"].as_str() == Some(tag)
+            && payload["step"]["kind"].as_str() == Some("run_lifecycle_operation"))
 }

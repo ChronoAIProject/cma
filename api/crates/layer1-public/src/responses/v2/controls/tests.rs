@@ -11,6 +11,62 @@ use layer2_core::{
 use serde_json::{json, Value};
 
 #[tokio::test]
+async fn sdk_cancel_refuses_known_responses_without_admitting_work() {
+    let f = fixture(true).await;
+    let response = "/api/v2/responses/resp_control_source";
+    let cancel = format!("{response}/cancel");
+    let (status, before) = call(&f.router, Method::GET, response, "owner-a", None, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(before["status"], "in_progress");
+
+    let (status, error) = call(&f.router, Method::POST, &cancel, "owner-a", None, None).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(error["error"]["type"], "invalid_request_error");
+    assert_eq!(error["error"]["code"], "response_cancel_unsupported");
+    assert!(error["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("GET /api/v2"));
+
+    assert_eq!(
+        call(&f.router, Method::GET, response, "owner-a", None, None).await,
+        (StatusCode::OK, before)
+    );
+    assert_eq!(
+        f.store
+            .command_work_page(&PageRequest::default())
+            .await
+            .unwrap()
+            .items
+            .len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn sdk_cancel_conceals_missing_and_inaccessible_responses() {
+    let f = fixture(true).await;
+    let response = "/api/v2/responses/resp_control_source";
+    let missing = "/api/v2/responses/resp_missing";
+    let expected = call(&f.router, Method::GET, missing, "owner-a", None, None).await;
+    assert_eq!(expected.0, StatusCode::NOT_FOUND);
+    for (path, subject) in [(response, "unrelated"), (missing, "owner-a")] {
+        assert_eq!(
+            call(
+                &f.router,
+                Method::POST,
+                &format!("{path}/cancel"),
+                subject,
+                None,
+                None
+            )
+            .await,
+            expected
+        );
+    }
+}
+
+#[tokio::test]
 async fn response_controls_recover_exact_intent_and_command_status_without_private_fields() {
     let f = fixture(true).await;
     let body = intent(&f, json!({"type":"cancel"})).await;

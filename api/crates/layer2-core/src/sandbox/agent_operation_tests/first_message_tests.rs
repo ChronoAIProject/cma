@@ -246,7 +246,7 @@ async fn ambiguous_first_message_never_resends_automatically() {
             &agent.id,
             3,
             &mut assembly,
-            layer3_adapter::ConversationUpdate::Said(
+            &layer3_adapter::ConversationUpdate::Said(
                 layer3_adapter::SessionUpdate::AvailableCommandsUpdate(
                     layer3_adapter::AvailableCommandsUpdate::new(vec![
                         layer3_adapter::AvailableCommand::new("review", "Review the worktree"),
@@ -274,7 +274,7 @@ async fn ambiguous_first_message_never_resends_automatically() {
             &agent.id,
             3,
             &mut assembly,
-            layer3_adapter::ConversationUpdate::TurnEnded(layer3_adapter::PromptResponse::new(
+            &layer3_adapter::ConversationUpdate::TurnEnded(layer3_adapter::PromptResponse::new(
                 layer3_adapter::TurnStopReason::EndTurn,
             )),
             LATEST.into(),
@@ -664,7 +664,7 @@ fn completing_ambiguous_sender(
                     &id,
                     3,
                     &mut assembly,
-                    layer3_adapter::ConversationUpdate::TurnEnded(
+                    &layer3_adapter::ConversationUpdate::TurnEnded(
                         layer3_adapter::PromptResponse::new(
                             layer3_adapter::TurnStopReason::EndTurn,
                         ),

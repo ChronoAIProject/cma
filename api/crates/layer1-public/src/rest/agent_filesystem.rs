@@ -3,21 +3,25 @@
 //! All paths are relative to `/home/` in the runtime. Authorization is
 //! revalidated by the layer-2 service before each operation, so revoked shares
 //! stop working immediately.
+use super::transfer_budget::TransferBudget;
 use crate::{AuthenticatedCaller, AuthenticatedResourceCaller, DelegatedCredential};
 use axum::{
-    extract::{Path, Query, State},
+    body::{Body, HttpBody},
+    extract::{MatchedPath, Path, Query, State},
     http::{header, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post},
-    Json, Router,
+    Extension, Json, Router,
 };
 use base64::Engine as _;
-use layer2_core::sandbox::agent_filesystem::{AgentFileError, AgentFileService};
+use layer2_core::sandbox::agent_filesystem::{AgentFileError, AgentFileService, FileWriteTarget};
 use layer2_core::AgentId;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 const MAX_AGENT_FILE_BYTES: u64 = 32 * 1024 * 1024;
+const FILE_REQUEST_BYTES: usize = (MAX_AGENT_FILE_BYTES.div_ceil(3) * 4 + 4096) as usize;
+const FILE_CONTENT: &str = "/api/v1/agents/{id}/files/content";
 #[path = "agent_browser.rs"]
 pub(crate) mod browser;
 #[path = "agent_browser_control.rs"]
@@ -26,15 +30,22 @@ pub(crate) mod browser_control;
 pub(crate) mod environment;
 use utoipa::ToSchema;
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct FileQuery {
+pub struct FileQuery {
     #[serde(default)]
-    path: String,
+    pub path: String,
     #[serde(default)]
-    max_bytes: Option<u64>,
+    pub max_bytes: Option<u64>,
     #[serde(default)]
     recursive: bool,
+}
+
+impl FileQuery {
+    pub fn is_preview(&self) -> bool {
+        const MAX_PREVIEW_BYTES: u64 = 1024 * 1024;
+        matches!(self.max_bytes, Some(1..=MAX_PREVIEW_BYTES)) && !self.path.is_empty()
+    }
 }
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -45,6 +56,17 @@ pub(crate) struct WriteFileRequest {
     content_base64: String,
     #[serde(default)]
     directory: bool,
+}
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RenameFileRequest {
+    path: String,
+    new_path: String,
+}
+#[derive(Serialize, ToSchema)]
+pub(crate) struct FileRenameView {
+    path: String,
+    new_path: String,
 }
 #[derive(Serialize, ToSchema)]
 pub(crate) struct FileEntryView {
@@ -96,31 +118,69 @@ pub fn agent_filesystem_router(service: Arc<AgentFileService>) -> Router {
             "/api/v1/agents/{id}/files",
             post(write)
                 .delete(remove)
-                .layer(axum::extract::DefaultBodyLimit::max(
-                    (MAX_AGENT_FILE_BYTES.div_ceil(3) * 4 + 4096) as usize,
-                )),
+                .layer(axum::extract::DefaultBodyLimit::max(FILE_REQUEST_BYTES)),
+        )
+        .route(
+            "/api/v1/agents/{id}/files/rename",
+            post(rename).layer(axum::extract::DefaultBodyLimit::max(4096)),
         )
         .route("/api/v1/agents/{id}/files/tree", get(list))
         .route(
-            "/api/v1/agents/{id}/files/content",
+            FILE_CONTENT,
             get(read).layer(axum::middleware::from_fn(
                 super::dependency_diagnostics::file_content,
             )),
         )
         .route("/api/v1/agents/{id}/files/download", get(download))
-        .layer(axum::middleware::from_fn(bounded_request))
+        .layer(axum::middleware::from_fn_with_state(
+            Arc::new(FileBudget::new()),
+            bounded_request,
+        ))
         .layer(axum::middleware::from_fn(private_headers))
         .with_state(service)
 }
+struct FileBudget {
+    transfers: TransferBudget,
+    operations: TransferBudget,
+}
+
+impl FileBudget {
+    fn new() -> Self {
+        Self {
+            transfers: TransferBudget::new(),
+            operations: TransferBudget::new(),
+        }
+    }
+}
+
 async fn bounded_request(
+    State(slots): State<Arc<FileBudget>>,
     request: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> Response {
-    static CAPACITY: std::sync::OnceLock<tokio::sync::Semaphore> = std::sync::OnceLock::new();
-    let Ok(_permit) = CAPACITY
-        .get_or_init(|| tokio::sync::Semaphore::new(2))
-        .try_acquire()
-    else {
+    let path = request
+        .extensions()
+        .get::<MatchedPath>()
+        .map(MatchedPath::as_str);
+    let upload =
+        path == Some("/api/v1/agents/{id}/files") && request.method() == axum::http::Method::POST;
+    let length = upload
+        .then(|| request.body().size_hint().exact())
+        .flatten()
+        .and_then(|n| usize::try_from(n).ok())
+        .filter(|n| *n < FILE_REQUEST_BYTES);
+    let transfer = upload
+        || matches!(
+            path,
+            Some(FILE_CONTENT | "/api/v1/agents/{id}/files/download")
+        )
+        || path.is_none();
+    let permit = if transfer {
+        file_permit(&slots.transfers, prepared_preview(&request), length).await
+    } else {
+        slots.operations.operation().await.map(Some).ok_or(())
+    };
+    let Ok(_permit) = permit else {
         return super::problem_response(
             StatusCode::TOO_MANY_REQUESTS,
             super::problem_document(
@@ -131,7 +191,20 @@ async fn bounded_request(
             ),
         );
     };
-    match tokio::time::timeout(std::time::Duration::from_secs(60), next.run(request)).await {
+    let admitted = async {
+        let request = if let Some(limit) = length {
+            // Enforce even an incorrect body hint before JSON extraction.
+            let (parts, body) = request.into_parts();
+            let Ok(bytes) = axum::body::to_bytes(body, limit).await else {
+                return StatusCode::BAD_REQUEST.into_response();
+            };
+            axum::extract::Request::from_parts(parts, Body::from(bytes))
+        } else {
+            request
+        };
+        next.run(request).await
+    };
+    match tokio::time::timeout(std::time::Duration::from_secs(60), admitted).await {
         Ok(response) => response,
         Err(_) => super::problem_response(
             StatusCode::GATEWAY_TIMEOUT,
@@ -144,6 +217,36 @@ async fn bounded_request(
         ),
     }
 }
+fn prepared_preview(request: &axum::extract::Request) -> bool {
+    matches!(
+        *request.method(),
+        axum::http::Method::GET | axum::http::Method::HEAD
+    ) && request
+        .extensions()
+        .get::<MatchedPath>()
+        .map(MatchedPath::as_str)
+        == Some(FILE_CONTENT)
+        && request
+            .extensions()
+            .get::<FileQuery>()
+            .is_some_and(FileQuery::is_preview)
+}
+
+async fn file_permit(
+    slots: &TransferBudget,
+    prepared: bool,
+    length: Option<usize>,
+) -> Result<Option<tokio::sync::SemaphorePermit<'_>>, ()> {
+    if prepared {
+        return Ok(None);
+    }
+    slots
+        .acquire(length, FILE_REQUEST_BYTES)
+        .await
+        .map(Some)
+        .ok_or(())
+}
+
 async fn private_headers(
     request: axum::extract::Request,
     next: axum::middleware::Next,
@@ -167,7 +270,7 @@ async fn list(
     resource: Option<AuthenticatedResourceCaller>,
     Path(id): Path<String>,
     query: Result<Query<FileQuery>, axum::extract::rejection::QueryRejection>,
-) -> Result<Json<FileListView>, FileProblem> {
+) -> Result<Response, FileProblem> {
     let Query(query) = query.map_err(|_| FileProblem(AgentFileError::Invalid))?;
     let value = service
         .list(
@@ -178,7 +281,7 @@ async fn list(
             &query.path,
         )
         .await?;
-    Ok(Json(FileListView {
+    Ok(super::conversation_json::json(FileListView {
         path: value.path,
         entries: value
             .entries
@@ -203,9 +306,17 @@ async fn read(
     AuthenticatedCaller(caller): AuthenticatedCaller,
     resource: Option<AuthenticatedResourceCaller>,
     Path(id): Path<String>,
-    query: Result<Query<FileQuery>, axum::extract::rejection::QueryRejection>,
+    uri: axum::http::Uri,
+    prepared: Option<Extension<FileQuery>>,
 ) -> Result<Json<FileReadView>, FileProblem> {
-    let Query(query) = query.map_err(|_| FileProblem(AgentFileError::Invalid))?;
+    let query = match prepared {
+        Some(Extension(query)) => query,
+        None => {
+            Query::<FileQuery>::try_from_uri(&uri)
+                .map_err(|_| FileProblem(AgentFileError::Invalid))?
+                .0
+        }
+    };
     let value = service
         .read(
             &caller,
@@ -268,6 +379,7 @@ async fn write(
     State(service): State<Arc<AgentFileService>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     resource: Option<AuthenticatedResourceCaller>,
+    target: Option<Extension<FileWriteTarget>>,
     Path(id): Path<String>,
     body: Result<Json<WriteFileRequest>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Json<FileMutationView>, FileProblem> {
@@ -288,6 +400,7 @@ async fn write(
             body.expected_sha256,
             body.content_base64,
             body.directory,
+            target.as_deref(),
         )
         .await?;
     Ok(Json(FileMutationView {
@@ -324,6 +437,32 @@ async fn remove(
         size_bytes: None,
         sha256: None,
         deleted: Some(value.deleted),
+    }))
+}
+
+#[utoipa::path(post, path = "/api/v1/agents/{id}/files/rename", tag = "agents",
+    params(("id" = String, Path)), request_body = RenameFileRequest,
+    responses((status = 200, body = FileRenameView)))]
+async fn rename(
+    State(service): State<Arc<AgentFileService>>,
+    AuthenticatedCaller(caller): AuthenticatedCaller,
+    resource: Option<AuthenticatedResourceCaller>,
+    Path(id): Path<String>,
+    body: Result<Json<RenameFileRequest>, axum::extract::rejection::JsonRejection>,
+) -> Result<Json<FileRenameView>, FileProblem> {
+    let Json(body) = body.map_err(|_| FileProblem(AgentFileError::Invalid))?;
+    let value = service
+        .rename(
+            &caller,
+            context(&resource),
+            credential(&resource),
+            &AgentId(id),
+            (&body.path, &body.new_path),
+        )
+        .await?;
+    Ok(Json(FileRenameView {
+        path: value.path,
+        new_path: value.new_path,
     }))
 }
 
@@ -383,6 +522,11 @@ impl IntoResponse for FileProblem {
                 "invalid_file_request",
                 "File path or content is invalid.",
             ),
+            AgentFileError::NameTooLong => (
+                StatusCode::BAD_REQUEST,
+                "file_name_too_long",
+                "File and folder names must be at most 255 UTF-8 bytes.",
+            ),
             AgentFileError::NotReady => (
                 StatusCode::CONFLICT,
                 "file_runtime_not_ready",
@@ -392,6 +536,21 @@ impl IntoResponse for FileProblem {
                 StatusCode::CONFLICT,
                 "file_conflict",
                 "The file changed; refresh before saving.",
+            ),
+            AgentFileError::RenameDisabled => (
+                StatusCode::CONFLICT,
+                "file_rename_disabled",
+                "File rename is not enabled.",
+            ),
+            AgentFileError::NameTaken => (
+                StatusCode::CONFLICT,
+                "file_name_taken",
+                "A file or folder already has that name. Choose a different name.",
+            ),
+            AgentFileError::RenamePermission => (
+                StatusCode::FORBIDDEN,
+                "file_rename_permission",
+                "This folder does not allow renaming. Choose a writable folder or ask the owner to check its permissions.",
             ),
             AgentFileError::Unsupported => (
                 StatusCode::CONFLICT,
@@ -410,85 +569,5 @@ impl IntoResponse for FileProblem {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use axum::{
-        body::{to_bytes, Body},
-        extract::DefaultBodyLimit,
-        http::{Method, Request},
-    };
-    use serde_json::json;
-    use tower::ServiceExt as _;
-
-    #[test]
-    fn filesystem_openapi_contains_the_editor_and_download_contracts() {
-        let document = serde_json::to_value(super::super::openapi::document()).unwrap();
-        for (path, method) in [
-            ("/api/v1/agents/{id}/files", "post"),
-            ("/api/v1/agents/{id}/files", "delete"),
-            ("/api/v1/agents/{id}/files/tree", "get"),
-            ("/api/v1/agents/{id}/files/content", "get"),
-            ("/api/v1/agents/{id}/files/download", "get"),
-        ] {
-            assert!(
-                document["paths"][path][method].is_object(),
-                "{method} {path}"
-            );
-        }
-        assert!(
-            document["components"]["schemas"]["WriteFileRequest"]["properties"]["expected_sha256"]
-                .is_object()
-        );
-        assert!(
-            document["components"]["schemas"]["WriteFileRequest"]["properties"]["directory"]
-                .is_object()
-        );
-    }
-
-    #[tokio::test]
-    async fn filesystem_route_has_a_dedicated_body_limit_and_never_caches_denials() {
-        let (_, access, _, _) = super::super::shared_agent_tests::fixture(
-            super::super::shared_agent_tests::Reply::Member,
-        )
-        .await;
-        let (adapter, _) = layer3_adapter::codex::CodexAdapter::in_memory(Default::default());
-        let router = agent_filesystem_router(AgentFileService::new(access, Arc::new(adapter)))
-            .layer(DefaultBodyLimit::max(2 * 1024 * 1024));
-        let encoded = base64::engine::general_purpose::STANDARD.encode(vec![0; 3 * 1024 * 1024]);
-        let mut request = Request::builder()
-            .method(Method::POST)
-            .uri("/api/v1/agents/agt_shared_read/files")
-            .header(header::CONTENT_TYPE, "application/json")
-            .body(Body::from(
-                serde_json::to_vec(&json!({"path":"photo.bin","content_base64":encoded})).unwrap(),
-            ))
-            .unwrap();
-        let caller = super::super::resource_access_tests::context("owner-a");
-        request
-            .extensions_mut()
-            .insert(crate::AuthenticatedSubject(caller.caller.subject.clone()));
-        request
-            .extensions_mut()
-            .insert(caller.caller.authorization.clone());
-        request.extensions_mut().insert(caller);
-        let response = router.oneshot(request).await.unwrap();
-        assert_eq!(response.status(), StatusCode::CONFLICT);
-        assert_eq!(
-            response.headers()[header::CACHE_CONTROL],
-            "private, no-store"
-        );
-        assert_eq!(
-            response.headers()[header::X_CONTENT_TYPE_OPTIONS],
-            "nosniff"
-        );
-        let value: serde_json::Value =
-            serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
-        assert!(
-            matches!(
-                value["code"].as_str(),
-                Some("file_runtime_not_ready" | "file_runtime_unsupported")
-            ),
-            "{value}"
-        );
-    }
-}
+#[path = "agent_filesystem_tests.rs"]
+mod tests;

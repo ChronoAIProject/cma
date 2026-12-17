@@ -1,6 +1,8 @@
 import { vi } from 'vitest';
+import { ApiError } from '@cma/client';
 import { metricsClient } from '../usage/metrics/testFixtures';
 import type {
+  ActivitySummary,
   AdminProfileSummary,
   AdminSandboxDetail,
   AdminSandboxSummary,
@@ -12,6 +14,14 @@ import type {
 import type { OperatorClient } from './client';
 
 export const now = '2026-09-06T01:00:00Z';
+export const activityRow = (id: string): ActivitySummary => ({
+  id,
+  at: now,
+  actor: null,
+  action: 'read',
+  target: { kind: 'resource', id },
+  outcome: { status: 'succeeded' },
+});
 export const sandboxRow: AdminSandboxSummary = {
   id: 'sbx-1',
   name: 'Research Sandbox',
@@ -110,8 +120,15 @@ export const publicProfile = (kind: ProfileKind) => ({
 });
 export function operatorClient() {
   const admin = {
+    readOwnerSandboxQuota: vi.fn<OperatorClient['admin']['readOwnerSandboxQuota']>(),
+    listOwnerRequests: vi.fn<OperatorClient['admin']['listOwnerRequests']>(),
+    changeOwnerSandboxQuota: vi.fn<OperatorClient['admin']['changeOwnerSandboxQuota']>(),
+    searchActivityActors: vi
+      .fn<OperatorClient['admin']['searchActivityActors']>()
+      .mockResolvedValue([]),
     listWarmPools: vi.fn<OperatorClient['admin']['listWarmPools']>().mockResolvedValue({
       items: [warmPool],
+      default_selectable_pool_id: warmPool.id,
       default_cpu_millis: 1000,
       default_memory_mib: 1024,
       default_config_sha256: 'd'.repeat(64),
@@ -129,16 +146,32 @@ export function operatorClient() {
         target_replicas: body.target_replicas,
         revision: body.expected_revision + 1,
       })),
+    reconcileWarmPool: vi
+      .fn<OperatorClient['admin']['reconcileWarmPool']>()
+      .mockImplementation(async (id, body) => ({
+        ...warmPool,
+        id,
+        revision: body.expected_revision,
+      })),
+    sandboxOverview: vi.fn<OperatorClient['admin']['sandboxOverview']>().mockResolvedValue({
+      observed_at: '2026-01-01T12:00:00Z',
+      running: 12,
+      paused: 4,
+      transitioning: 1,
+      retiring: 2,
+      failed: 0,
+    }),
     listSandboxes: vi
       .fn<OperatorClient['admin']['listSandboxes']>()
       .mockResolvedValue({ items: [sandboxRow], next: null }),
+    bindingHolds: vi.fn<OperatorClient['admin']['bindingHolds']>(),
     readSandbox: vi.fn<OperatorClient['admin']['readSandbox']>().mockResolvedValue(detail),
     sandboxEvents: vi.fn<OperatorClient['admin']['sandboxEvents']>().mockResolvedValue([
       {
         sandbox_id: sandboxRow.id,
         seq: 1,
         appended_at: now,
-        kind: { type: 'status_changed', from: 'installing', to: 'active' },
+        kind: { type: 'status_changed', from: 'provisioning', to: 'active' },
       },
     ]),
     retireSandbox: vi
@@ -150,6 +183,12 @@ export function operatorClient() {
     retireProfile: vi
       .fn<OperatorClient['admin']['retireProfile']>()
       .mockResolvedValue({ ...profileRow, retired_at: now }),
+    readRuntimeSwitches: vi
+      .fn<OperatorClient['admin']['readRuntimeSwitches']>()
+      .mockRejectedValue(new ApiError(404, 'Unavailable')),
+    readEffectiveConfig: vi
+      .fn<OperatorClient['admin']['readEffectiveConfig']>()
+      .mockRejectedValue(new ApiError(404, 'Unavailable')),
     readSettings: vi.fn<OperatorClient['admin']['readSettings']>().mockResolvedValue(stored),
     readSpend: vi
       .fn<OperatorClient['admin']['readSpend']>()

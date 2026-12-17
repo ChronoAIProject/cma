@@ -1,12 +1,14 @@
 import type { Agent, AgentListOptions, Cma, OperationOptions } from '@cma/client';
 import { agentDisplayTitle } from '../agent/presentation';
 import { measuredUsageReader } from './metrics/readMeasuredUsage';
-import type { ReadMeasuredUsage } from './metrics/useMeasuredUsage';
+import type { ReadMeasuredUsage } from '../data/usage';
 import type { MetricsClient } from './metrics/model';
 
 /** Account usage deliberately exposes only owner-scoped SDK operations. */
 export interface UsageClient {
   readonly readMeasuredUsage: ReadMeasuredUsage;
+  readonly accountQuotas?: Cma['accountQuotas'];
+  readonly sandboxStanding?: Cma['sandboxStanding'];
   readonly usageMetrics: MetricsClient;
   readonly usage: Pick<Cma['usage'], 'events'>;
   readonly agents: {
@@ -45,6 +47,8 @@ function agentName(agent: Pick<Agent, 'id' | 'title' | 'owner_title' | 'runtime_
 export function createUsageClient(client: Cma): UsageClient {
   return {
     readMeasuredUsage: measuredUsageReader(client.auth),
+    accountQuotas: client.accountQuotas,
+    sandboxStanding: client.sandboxStanding,
     usageMetrics: client.usageMetrics,
     usage: client.usage,
     agents: {

@@ -24,6 +24,11 @@ impl NativeBackend {
                 "fixture retained conversation rejected".into(),
             ));
         }
+        if self.fail_reopen_transiently.load(Ordering::SeqCst) {
+            return Err(AdapterError::Unavailable(
+                "fixture retained conversation temporarily unavailable".into(),
+            ));
+        }
         let cursors = self.reopen_output.cursors.lock().unwrap().clone();
         let (ack, mut acknowledgements) = mpsc::channel(1);
         for cursor in cursors {
@@ -53,6 +58,24 @@ impl NativeBackend {
                 .lock()
                 .unwrap()
                 .push(source.cursor);
+        }
+        Ok(())
+    }
+}
+
+impl NativeBackend {
+    pub(super) fn credential_delivery_fault(&self) -> layer3_adapter::Result<()> {
+        self.credential_delivery_attempts
+            .fetch_add(1, Ordering::SeqCst);
+        if self.fail_credential_transiently.load(Ordering::SeqCst) {
+            return Err(AdapterError::Unavailable(
+                "fixture credential delivery unavailable".into(),
+            ));
+        }
+        if self.reject_credential.load(Ordering::SeqCst) {
+            return Err(AdapterError::Rejected(
+                "fixture credential delivery rejected".into(),
+            ));
         }
         Ok(())
     }

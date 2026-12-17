@@ -2,6 +2,9 @@
 import copy
 import hashlib
 from pathlib import Path
+import subprocess
+import sys
+import tempfile
 import types
 import unittest
 from unittest.mock import patch
@@ -23,6 +26,7 @@ class DesktopRecovery(unittest.TestCase):
         self.live = {p["pid"]: p for p in [process(1, 0), process(20, 1),
                      process(30, 20), process(40, 30), process(50, 20)]}
         self.command = b"/bin/bash\0/usr/local/bin/cma-desktop-session\0"
+        self.guardian = None
         self.environment = {b"HOME": b"/home/cma", b"DISPLAY": b":99"}
         self.source = m.DESKTOP_SOURCE
         self.real_readlink = m.os.readlink
@@ -34,17 +38,26 @@ class DesktopRecovery(unittest.TestCase):
     def read(self, path, *_):
         if path == "/proc/20/cmdline":
             return self.command
+        if self.guardian and path == f"/proc/{self.guardian}/cmdline":
+            return m.RUNTIME_PATH.encode() + b"\0" + m.DESKTOP_GUARDIAN + b"\0"
         return b"unrelated\0"
 
     def readlink(self, path):
         if path == "/proc/20/exe":
             return m.os.path.realpath("/bin/bash")
+        if self.guardian and path in ("/proc/1/exe", f"/proc/{self.guardian}/exe"):
+            return m.RUNTIME_PATH
         if not str(path).startswith("/proc/"):
             return self.real_readlink(path)
         self.fail("sandboxed browser processes must not require readable exe/environ: " + path)
 
     def plan(self):
         return {"services": m.services(self.live), "supervisor": self.live[1], "topology": []}
+
+    def enable_supervised_desktop(self):
+        self.guardian = 21
+        self.live[self.guardian] = process(self.guardian, 1)
+        self.live[20].update(ppid=self.guardian, sid=self.guardian)
 
     def test_installed_launcher_matches_reviewed_source(self):
         local = SOURCE / "../../../layer4-runtime/src/desktop-session.sh"
@@ -58,8 +71,16 @@ class DesktopRecovery(unittest.TestCase):
         self.source = m.OMARCHY_DESKTOP_SOURCE
         self.assertTrue(m.absent(self.plan(), self.live))
 
+    def test_pre_diagnostic_omarchy_launcher_keeps_recovery_authority(self):
+        self.source = "4544b0e5e66adfebc4da6d13a42e79c51133c72488fc8be5d41bf4e64e8948a3"
+        self.assertTrue(m.absent(self.plan(), self.live))
+
     def test_retained_omarchy_launcher_keeps_recovery_authority(self):
         self.source = "b2b88eaf39c2bf6e6018e2a6185d5461cbaabe1f66fa76562c898c24914af609"
+        self.assertTrue(m.absent(self.plan(), self.live))
+
+    def test_previous_browser_manager_launcher_keeps_recovery_authority(self):
+        self.source = "e7eab92f35acef315b47e8cddec219006e3dda409834836a5bcf2eab3ab0aa00"
         self.assertTrue(m.absent(self.plan(), self.live))
 
     def test_retained_xfce_launcher_keeps_recovery_authority(self):
@@ -80,6 +101,28 @@ class DesktopRecovery(unittest.TestCase):
         # still adopted by the launcher subreaper, never the runtime root.
         self.assertEqual({p["pid"] for p in m.services(self.live)}, {20, 30, 40, 50})
         self.assertTrue(m.absent(self.plan(), self.live))
+
+    def test_supervised_guardian_and_its_launcher_are_bound_to_the_recovery_plan(self):
+        self.enable_supervised_desktop()
+        with patch.object(m, "stdin_owner", return_value={"reader": "pipe:[1]"}) as stdin:
+            plan = self.plan()
+            self.assertEqual({p["pid"] for p in plan["services"]}, {20, 21, 30, 40, 50})
+            self.assertEqual(plan["services"][0]["desktopLauncher"]["pid"], 20)
+            stdin.assert_called_once_with(21, 1, (1, 21))
+            self.assertTrue(m.absent(plan, self.live))
+            self.live[20]["start"] += 1
+            with self.assertRaisesRegex(m.Refused, "desktop_changed"):
+                m.absent(plan, self.live)
+
+    def test_supervised_guardian_requires_control_pipe_and_exact_launcher(self):
+        self.enable_supervised_desktop()
+        with patch.object(m, "stdin_owner", side_effect=m.Refused("stdin_owner_mismatch")):
+            with self.assertRaisesRegex(m.Refused, "stdin_owner_mismatch"):
+                self.plan()
+        with patch.object(m, "stdin_owner", return_value={"reader": "pipe:[1]"}):
+            self.command = b"unrelated\0"
+            with self.assertRaisesRegex(m.Refused, "desktop_identity"):
+                self.plan()
 
     def test_unrelated_sibling_is_not_a_desktop_service(self):
         plan = self.plan()
@@ -132,6 +175,42 @@ class DesktopRecovery(unittest.TestCase):
                 self.environment = env
                 with self.assertRaisesRegex(m.Refused, "desktop_environment"):
                     m.services(self.live)
+
+
+@unittest.skipUnless(sys.platform == "linux", "requires the Linux desktop manager")
+class DesktopShutdown(unittest.TestCase):
+    def test_manager_releases_socket_and_reports_reaping_result(self):
+        source = SOURCE / "../../../layer4-runtime/src/desktop-browser.py"
+        if not source.is_file():
+            source = Path("/usr/local/bin/cma-desktop-browser")
+        worker = """
+import os, runpy, sys
+from pathlib import Path
+manager = runpy.run_path(sys.argv[1])
+serve = manager["serve"]
+serve.__globals__["RUNTIME"] = Path(sys.argv[2])
+def shutdown(self):
+    def proc_view(event, args):
+        if event == "open" and str(args[0]).endswith("/children"):
+            raise FileNotFoundError("task children unavailable")
+        if event == "open" and str(args[0]).endswith("/stat") and sys.argv[3] == "denied":
+            raise PermissionError("fixture denied proc stat")
+    sys.addaudithook(proc_view)
+    return False
+manager["Manager"].alive = shutdown
+serve(os.getpid(), False)
+"""
+        for view in ("readable", "denied"):
+            with self.subTest(view=view), tempfile.TemporaryDirectory() as runtime:
+                result = subprocess.run([sys.executable, "-I", "-c", worker, str(source), runtime, view],
+                                        capture_output=True, text=True, timeout=5)
+                self.assertFalse((Path(runtime) / "browser.sock").exists(),
+                                 "manager must release its socket even when reaping fails")
+                if view == "readable":
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                else:
+                    self.assertNotEqual(result.returncode, 0, "unreadable stat must fail shutdown")
+                    self.assertIn("fixture denied proc stat", result.stderr)
 
 
 if __name__ == "__main__":

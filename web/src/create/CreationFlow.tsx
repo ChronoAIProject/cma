@@ -41,7 +41,9 @@ export function CreationFlow({
           client={client}
           viewerId={viewerId}
           workspaceId={'workspaceId' in request ? request.workspaceId : undefined}
+          workspaceLabel={'workspaceId' in request ? request.workspaceLabel : undefined}
           sandboxId={'sandboxId' in request ? request.sandboxId : undefined}
+          sandboxLabel={'sandboxId' in request ? request.sandboxLabel : undefined}
           canCreateSandbox={canCreateSandbox}
           onCreated={onCreated}
         />
@@ -53,6 +55,7 @@ export function CreationFlow({
     return (
       <NewSandboxCard
         {...props}
+        opensSandbox
         onCreated={(sandbox) => onCreated({ kind: 'sandbox', sandboxId: sandbox.id })}
       />
     );

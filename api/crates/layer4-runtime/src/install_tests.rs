@@ -12,12 +12,15 @@ fn config(name: &str) -> RuntimeConfig {
     config
 }
 
-fn request(name: &str, command: &str) -> InstallRequest {
-    InstallRequest::bounded(
+fn request(name: &str, command: &str) -> InstallIntent {
+    InstallIntent::from_plan(
         format!("sandbox-install-v1:{name}"),
-        vec![command.into()],
-        5,
-        32 * 1024,
+        CommandPlan {
+            commands: vec![command.into()],
+            timeout_seconds: 5,
+            total_timeout_seconds: layer3_adapter::DEFAULT_TOTAL_TIMEOUT_SECONDS,
+            output_limit_bytes: 32 * 1024,
+        },
     )
 }
 
@@ -37,11 +40,34 @@ fn state_path(config: &RuntimeConfig) -> PathBuf {
 #[tokio::test]
 async fn completed_install_replays_after_recovery_without_rerunning() {
     let config = config("completed-replay");
-    let request = request("completed-replay", "printf 'ran\\n' >> runs");
-    let first = run(&config, &request).await.unwrap();
+    let operation = "a".repeat(64);
+    let plan = CommandPlan {
+        commands: vec!["printf 'ran\\n' >> runs".into()],
+        timeout_seconds: 2,
+        total_timeout_seconds: 3,
+        output_limit_bytes: 1024,
+    };
+    let first = run_bootstrap(&config, &operation, plan.clone())
+        .await
+        .unwrap();
+    let bytes = std::fs::read(state_path(&config)).unwrap();
+    let stored: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(
+        stored["request"],
+        serde_json::json!({
+            "operation_id": operation,
+            "request_sha256": "2f569757eaa65017c385fd1aa737063e485f5c0046f1926cb854a2a89d76ca9e",
+            "commands": ["printf 'ran\\n' >> runs"],
+            "timeout_s": 2,
+            "total_timeout_s": 3,
+            "output_limit": 1024,
+        })
+    );
     recover(&config).unwrap();
-    let replay = run(&config, &request).await.unwrap();
+    let replay = run_bootstrap(&config, &operation, plan).await.unwrap();
     assert_eq!(replay, first);
+    assert_eq!(replay.operation_id, operation);
+    assert_eq!(std::fs::read(state_path(&config)).unwrap(), bytes);
     assert_eq!(
         std::fs::read_to_string(config.home.join("runs")).unwrap(),
         "ran\n"
@@ -139,7 +165,7 @@ fn corrupt_journal_fails_closed_during_recovery() {
 fn completed_record_with_semantically_invalid_receipt_is_corrupt() {
     let config = config("invalid-receipt");
     let request = request("invalid-receipt", "true");
-    let receipt = InstallReceipt {
+    let receipt = InstallCompletion {
         operation_id: request.operation_id.clone(),
         request_sha256: request.request_sha256.clone(),
         commands: Vec::new(),
@@ -191,10 +217,10 @@ fn install_state_directory_iteration_is_bounded() {
 #[test]
 fn terminal_install_temp_is_promoted_after_crash_before_rename() {
     let config = config("temp-recovery");
-    let request = InstallRequest::new("install-temp-recovery", Vec::new());
+    let request = InstallIntent::new("install-temp-recovery", Vec::new());
     let started = InstallRecord::started(&config, &request);
     assert!(crate::install_state::write_initial(&config, &started).unwrap());
-    let receipt = InstallReceipt {
+    let receipt = InstallCompletion {
         operation_id: request.operation_id.clone(),
         request_sha256: request.request_sha256.clone(),
         commands: Vec::new(),
@@ -209,6 +235,46 @@ fn terminal_install_temp_is_promoted_after_crash_before_rename() {
         crate::install_state::load(&config).unwrap(),
         Some(InstallRecord::Completed { .. })
     ));
+    cleanup(&config);
+}
+
+#[tokio::test]
+async fn unpublished_install_records_recover_without_replaying_uncertain_commands() {
+    let config = config("torn-publication");
+    let request = request("torn-publication", "touch must-not-run");
+    let started = InstallRecord::started(&config, &request);
+    let directory = config.checkpoint_root.join(".install-publication");
+    std::fs::create_dir_all(&directory).unwrap();
+    let write_prefix = |record: &InstallRecord| {
+        use sha2::{Digest as _, Sha256};
+        let bytes = serde_json::to_vec(record).unwrap();
+        let path = directory.join(format!("{:x}.partial", Sha256::digest(&bytes)));
+        std::fs::write(&path, &bytes[..bytes.len() / 2]).unwrap();
+        path
+    };
+    let interrupted_intent = write_prefix(&started);
+    assert!(!state_path(&config).exists());
+    assert_eq!(recover(&config).unwrap(), RecoveryState::Absent);
+    assert!(crate::install_state::write_initial(&config, &started).unwrap());
+    assert!(!interrupted_intent.exists());
+    assert_eq!(
+        crate::install_state::inspect(&config).unwrap(),
+        Some(started)
+    );
+
+    let failure = RuntimeError::rejected("command_failed", "fixture");
+    let terminal = InstallRecord::failed(&config, &request, &failure);
+    write_prefix(&terminal);
+    // Older writers used the recovery-visible replacement path directly.
+    use sha2::{Digest as _, Sha256};
+    let key = Sha256::digest(request.operation_id.as_bytes());
+    let legacy = state_directory(&config).join(format!(".install-{key:x}.tmp"));
+    std::fs::write(&legacy, b"{\"state\":\"failed\"").unwrap();
+    assert_eq!(recover(&config).unwrap(), RecoveryState::Terminal);
+    assert!(!legacy.exists());
+    let refused = run(&config, &request).await.unwrap_err();
+    assert_eq!(refused.code, "install_outcome_unknown");
+    assert!(!config.home.join("must-not-run").exists());
     cleanup(&config);
 }
 

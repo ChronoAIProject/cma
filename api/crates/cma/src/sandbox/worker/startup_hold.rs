@@ -1,5 +1,6 @@
 use super::support::WorkerFailure;
 use layer3_adapter::RuntimeStartupFailureClass;
+#[cfg(test)]
 use std::time::Duration;
 
 fn detail(class: RuntimeStartupFailureClass) -> &'static str {
@@ -16,6 +17,7 @@ fn detail(class: RuntimeStartupFailureClass) -> &'static str {
     }
 }
 
+#[cfg(test)]
 pub(in crate::sandbox::worker) fn delay(base: Duration, attempts: u32) -> Duration {
     Duration::from_secs(30)
         .saturating_mul(1_u32 << attempts.min(4))
@@ -24,6 +26,7 @@ pub(in crate::sandbox::worker) fn delay(base: Duration, attempts: u32) -> Durati
 }
 
 impl WorkerFailure {
+    #[cfg(test)]
     pub(in crate::sandbox::worker) fn is_startup_hold(&self) -> bool {
         self.startup_hold
     }

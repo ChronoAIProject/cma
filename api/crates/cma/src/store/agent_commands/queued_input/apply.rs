@@ -35,7 +35,16 @@ pub(super) async fn apply(
             Ok::<_, CommandLedgerError>((record, binding))
         })
         .transpose()?;
-    let (agent, parent) = fences::current(store, &request.cancellation, session).await?;
+    let Some((agent, parent, _)) =
+        fences::current_with_observation(store, &request.cancellation, session, |agent, parent| {
+            request
+                .cancellation
+                .current_observation_matches(agent, parent)
+        })
+        .await?
+    else {
+        return Ok(QueuedInputOutcome::StaleObservation);
+    };
     if let Some((record, binding)) = retained {
         let response = store
             .agent_commands
@@ -47,7 +56,7 @@ pub(super) async fn apply(
             .transpose()?
             .ok_or(CommandLedgerError::Corrupt)?;
         let result = request.replay(record, Some(binding), response)?;
-        fences::resources(store, &agent, &parent, session).await?;
+        fences::resources(store, &agent, &parent, None, session).await?;
         return Ok(QueuedInputOutcome::Applied(Box::new(result)));
     }
     let mut response = store
@@ -64,7 +73,7 @@ pub(super) async fn apply(
         // A committed source write excludes older in-flight cancellation or
         // dispatch. The source revision can never return to the old intent.
         fences::source(store, &response, session).await?;
-        fences::resources(store, &agent, &parent, session).await?;
+        fences::resources(store, &agent, &parent, None, session).await?;
         return Ok(QueuedInputOutcome::NotAdmitted);
     }
     let document = store
@@ -93,7 +102,7 @@ pub(super) async fn apply(
             .record(lane.last_order, agent.conversation.last_seq, None)?;
     record.status = AgentResponseStatus::Completed;
     let result = request.bind(record, response)?;
-    fences::resources(store, &agent, &parent, session).await?;
+    fences::resources(store, &agent, &parent, None, session).await?;
     worker_apply::write(store, &result.response, revision, &lane, session).await?;
     if let Some(evidence) = &request.cancellation.command.admission_audit {
         audit::append(

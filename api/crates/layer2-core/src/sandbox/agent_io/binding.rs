@@ -5,7 +5,7 @@ use crate::sandbox::{
 
 use super::{
     AdmittedAgentCommand, AgentCommand, AgentInputOrder, AgentOwner, AgentResponseStatus,
-    CommandDispatch, CommandLane, CommandLedgerError,
+    CommandDispatch, CommandLane, CommandLedgerError, InterruptBindReject,
 };
 
 /// Called only inside the Agent/log transaction, with the same snapshot's lane,
@@ -26,6 +26,7 @@ pub fn bind_command_dispatch(
         .starts_with("binding:")
         && mutation.execution_fence.is_none()
     {
+        InterruptBindReject::Authorization.record();
         return Err(CommandLedgerError::Conflict);
     }
     let claim = mutation
@@ -40,6 +41,7 @@ pub fn bind_command_dispatch(
     if let Some(fence) = &mutation.execution_fence {
         fence
             .require_envelope(&command.receipt.envelope)
+            .inspect_err(|_| InterruptBindReject::Authorization.record())
             .map_err(|_| CommandLedgerError::Conflict)?;
     } else if let Some(fence) = &mutation.trigger_execution_fence {
         fence
@@ -48,23 +50,25 @@ pub fn bind_command_dispatch(
         if !super::is_bound_trigger_first(command, current) {
             return Err(CommandLedgerError::Conflict);
         }
-    } else if matches!(
-        command.receipt.envelope.actor,
-        super::AgentActor::Channel { .. } | super::AgentActor::Trigger { .. }
-    ) || matches!(
-        command.receipt.envelope.source.kind,
-        super::AgentSourceKind::Channel | super::AgentSourceKind::Trigger
-    ) || command.receipt.envelope.owner
-        != (AgentOwner::Person {
-            subject: current.owner.clone(),
-        })
+    } else if command.receipt.envelope.is_first_message()
+        || matches!(
+            command.receipt.envelope.actor,
+            super::AgentActor::Channel { .. }
+        )
+        || command.receipt.envelope.source.kind == super::AgentSourceKind::Channel
+        || command.receipt.envelope.owner
+            != (AgentOwner::Person {
+                subject: current.owner.clone(),
+            })
     {
         return Err(CommandLedgerError::Conflict);
     }
     if mutation.admission_guard.is_none()
+        || command.predates_owner_restart(current)
+        || current.status == AgentStatus::Restarting
         || command.status != AgentResponseStatus::Queued
         || command.work.dispatch.is_some()
-        || command.queue_expired(now)
+        || InterruptBindReject::QueueExpired.when(command.queue_expired(now))
         || mutation.agent.id != current.id
         || command.receipt.envelope.agent_id != current.id
         || current.requested_stop_reason.is_some()
@@ -91,7 +95,8 @@ pub fn bind_command_dispatch(
             .last_seq
             .checked_add(1)
             .ok_or(CommandLedgerError::Corrupt)?
-        || operation.runtime_generation != mutation.runtime_generation
+        || InterruptBindReject::RuntimeGeneration
+            .when(operation.runtime_generation != mutation.runtime_generation)
         || operation.state != AgentOperationDelivery::DispatchFenced
         || operation.dispatch_fenced_at != mutation.appended_at
         || mutation.agent.conversation.active_turn != Some(operation.turn_sequence)
@@ -174,13 +179,14 @@ pub fn bind_command_dispatch(
             (AgentOperationIntent::send_message(&text), Some(text))
         }
         control => {
-            if command.target_turn.is_none()
-                || command.target_turn != current.conversation.active_turn
-                || command.target_turn != Some(operation.turn_sequence)
-                || mutation
-                    .agent_logs
-                    .iter()
-                    .any(|kind| matches!(kind, AgentLogKind::TurnStarted { .. }))
+            if InterruptBindReject::TargetTurn.when(
+                command.target_turn.is_none()
+                    || command.target_turn != current.conversation.active_turn
+                    || command.target_turn != Some(operation.turn_sequence),
+            ) || mutation
+                .agent_logs
+                .iter()
+                .any(|kind| matches!(kind, AgentLogKind::TurnStarted { .. }))
             {
                 return Err(CommandLedgerError::Conflict);
             }

@@ -12,7 +12,7 @@ pub use crate::whatsapp::forms::service::{
 #[cfg(test)]
 #[allow(dead_code)]
 #[path = "../../tests/fake_cma.rs"]
-mod fake_cma;
+pub(crate) mod fake_cma;
 mod history;
 mod thread_history;
 pub use history::DiscordConversationHistory;
@@ -20,12 +20,14 @@ mod native_lark_history;
 pub use native_lark_history::NativeLarkConversationHistory;
 mod threads;
 pub use thread_history::{DiscordThreadHistory, ThreadHistory, ThreadHistoryMessage};
+pub use threads::sender_stop::SenderStopCoordinator;
 pub use threads::{DiscordThreads, TelegramTopics};
 mod download_access;
 mod media_links;
 mod media_redemption;
 pub(crate) mod message_effects;
 pub(crate) mod reply_targets;
+pub(crate) mod side_messages;
 pub(crate) mod state;
 pub use attachment_view::{
     AttachmentImage, AttachmentImageOrigin, AttachmentStatus, AttachmentText, AttachmentTextSource,
@@ -53,6 +55,8 @@ pub use message_effects::whatsapp::{ReceivedMessageContext, WhatsappReactionsCli
 pub use message_effects::{MessageEffectReceipt, MessageEffectsCapabilities, MessageEffectsClient};
 pub use reply_targets::ReplyTargetResponse;
 pub use state::ToolsState;
+mod router_state;
+pub(crate) use router_state::ToolsRouterState;
 
 fn routed_reply_error(error: crate::turns::routed::ExecutionError) -> cmaeg_core::problem::Problem {
     use crate::turns::routed::ExecutionError;

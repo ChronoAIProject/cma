@@ -1,6 +1,6 @@
 //! Publish failed Workspace preparation under the original work fence.
 use super::*;
-use layer2_core::sandbox::store::RepositoryPreparationRuntime;
+use layer2_core::sandbox::store::{RepositoryPreparationRuntime, SandboxTransaction};
 
 impl WorkspaceWorker {
     pub(super) async fn handle_failure(
@@ -23,8 +23,12 @@ impl WorkspaceWorker {
             .runtime
             .as_ref()
             .filter(|binding| {
-                workspace.work.step == WorkspaceWorkStep::Prepare
-                    && matches!(workspace.source, WorkspaceSource::RepositorySnapshot { .. })
+                workspace.is_initial_preparation()
+                    && matches!(
+                        workspace.source,
+                        WorkspaceSource::RepositorySnapshot { .. }
+                            | WorkspaceSource::PublicRepositorySnapshot { .. }
+                    )
                     && !failure.retryable
                     && matches!(
                         failure.class,
@@ -48,6 +52,24 @@ impl WorkspaceWorker {
             .await
     }
 
+    pub(super) async fn reschedule(
+        &self,
+        mut workspace: Workspace,
+        ready_at: SystemTime,
+    ) -> Result<(), SandboxStoreError> {
+        let expected = workspace.revision;
+        let fence = claimed_fence(&workspace, &self.config.holder)?;
+        workspace
+            .work
+            .retry(&self.config.holder, fence, rfc3339_at(ready_at))
+            .map_err(|_| SandboxStoreError::Conflict)?;
+        workspace.revision = expected.checked_add(1).ok_or(SandboxStoreError::Conflict)?;
+        self.dependencies
+            .store
+            .save_workspace(expected, workspace)
+            .await
+    }
+
     async fn settle_failure(
         &self,
         mut workspace: Workspace,
@@ -55,44 +77,29 @@ impl WorkspaceWorker {
         now: SystemTime,
         repository_runtime: Option<Box<RepositoryPreparationRuntime>>,
     ) -> Result<(), SandboxStoreError> {
-        let expected = workspace.revision;
-        let fence = claimed_fence(&workspace, &self.config.holder)?;
-        let stamp = rfc3339_at(now);
+        self.record_prepare_failure(&mut workspace, &failure);
         if failure.retryable {
-            workspace
-                .work
-                .retry(
-                    &self.config.holder,
-                    fence,
-                    rfc3339_at(now + self.config.retry_delay),
-                )
-                .map_err(|_| SandboxStoreError::Conflict)?;
-            workspace.revision = expected.checked_add(1).ok_or(SandboxStoreError::Conflict)?;
-            return self
-                .dependencies
-                .store
-                .save_workspace(expected, workspace)
-                .await;
+            let delay = if failure.custody_deferred {
+                self.config.pending_delay()
+            } else {
+                self.config.retry_delay
+            };
+            return self.reschedule(workspace, now + delay).await;
         }
-        let recovering_prepare = workspace.work.step == WorkspaceWorkStep::RecoverPrepare;
-        workspace
-            .work
-            .advance(
-                &self.config.holder,
-                fence,
-                WorkspaceWorkStep::None,
-                stamp.clone(),
-            )
-            .map_err(|_| SandboxStoreError::Conflict)?;
+        let expected = workspace.revision;
+        claimed_fence(&workspace, &self.config.holder)?;
+        let stamp = rfc3339_at(now);
+        workspace.work.reset_schedule(stamp.clone());
         let typed = failure.typed();
-        if recovering_prepare {
-            let attempt = workspace
-                .work
-                .prepare_recovery
-                .as_mut()
-                .and_then(|recovery| recovery.attempts.last_mut())
-                .ok_or(SandboxStoreError::WorkspaceRecoveryConflict)?;
-            attempt.failed = Some(typed.clone());
+        if workspace.status == WorkspaceStatus::Preparing {
+            if let Some(recovery) = workspace.work.prepare_recovery.as_mut() {
+                let attempt = recovery
+                    .attempts
+                    .last_mut()
+                    .filter(|attempt| attempt.failed.is_none() && attempt.completion.is_none())
+                    .ok_or(SandboxStoreError::WorkspaceRecoveryConflict)?;
+                attempt.failed = Some(typed.clone());
+            }
         }
         workspace
             .transition(WorkspaceStatus::Failed, stamp.clone(), Some(typed.clone()))

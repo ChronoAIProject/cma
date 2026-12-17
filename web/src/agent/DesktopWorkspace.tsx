@@ -1,8 +1,5 @@
-import type { ReactNode } from 'react';
 import type { AgentDetail } from '../api/types';
-import { Button } from '../ui/Button';
-import { DesktopPanel } from './DesktopPanel';
-import type { DesktopPreparationScope } from './desktopPreparation';
+import type { AgentController } from './controllerTypes';
 
 /** Match the public desktop service's runtime availability gate. */
 export function desktopRuntimeReady(detail: Pick<AgentDetail, 'status' | 'sandbox'>) {
@@ -12,55 +9,36 @@ export function desktopRuntimeReady(detail: Pick<AgentDetail, 'status' | 'sandbo
   );
 }
 
-/** Keep the conversation at the same tree position when the viewer is toggled. */
-export function DesktopWorkspace({
-  agentId,
-  open,
-  runtimeReady,
-  running,
-  onClose,
-  children,
-  preparation,
-}: {
-  readonly agentId: string;
-  readonly open: boolean;
-  readonly runtimeReady: boolean;
-  readonly running: boolean;
-  readonly onClose: () => void;
-  readonly children: ReactNode;
-  readonly preparation?: DesktopPreparationScope;
-}) {
-  return (
-    <div className="agent-workspace">
-      <div className="agent-workspace__panes" data-desktop={open || undefined}>
-        {children}
-        {open ? (
-          <DesktopPanel
-            key={agentId}
-            agentId={agentId}
-            runtimeReady={runtimeReady}
-            running={running}
-            onClose={onClose}
-            preparation={preparation}
-          />
-        ) : null}
-      </div>
-    </div>
-  );
-}
-
-export function DesktopToggle({
-  open,
-  onToggle,
-}: {
-  readonly open: boolean;
-  readonly onToggle: () => void;
-}) {
-  return (
-    <div className="agent-surface__desktop-action">
-      <Button size="sm" aria-expanded={open} aria-controls="machine-desktop" onClick={onToggle}>
-        {open ? 'Hide machine desktop' : 'Open machine desktop'}
-      </Button>
-    </div>
-  );
+/** A live parent can outpace the Agent snapshot after a message-driven resume. */
+export function desktopResumeRefresh(
+  {
+    progressObservation,
+    resourceAvailability,
+    refreshDetail,
+  }: Pick<AgentController, 'progressObservation' | 'resourceAvailability' | 'refreshDetail'>,
+  agentId: string | undefined,
+  viewerId: string,
+  detail?: AgentDetail,
+) {
+  const sandbox = progressObservation?.sandbox;
+  if (
+    !detail?.desktop ||
+    detail.id !== agentId ||
+    progressObservation?.stale !== false ||
+    sandbox?.id !== detail.sandbox.id ||
+    sandbox.owner !== viewerId ||
+    resourceAvailability.state !== 'live' ||
+    sandbox.status !== 'active' ||
+    !sandbox.lifecycle ||
+    sandbox.lifecycle.operation ||
+    !sandbox.runtimeVersion?.trim() ||
+    sandbox.runtimeVersion !== resourceAvailability.runtimeVersion
+  )
+    return;
+  if (
+    ['paused', 'reviving', 'active'].includes(detail.sandbox.status) &&
+    ['paused', 'ready', 'working', 'waiting_approval'].includes(detail.status) &&
+    !desktopRuntimeReady(detail)
+  )
+    return refreshDetail;
 }

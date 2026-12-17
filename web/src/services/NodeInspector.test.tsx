@@ -1,10 +1,10 @@
-import { fireEvent, render, screen, within, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
-import { afterEach, expect, it, vi } from 'vitest';
-import { NodeInspector } from './NodeInspector';
-import { Section, TextField } from './channelForm/Fields';
-import type { Channel } from './ChannelEditor';
+import { expect, it } from 'vitest';
+import { Inspector } from './studio/Inspector';
+import { Section, TextField } from './studio/FieldControls';
+import type { Channel } from './channelTypes';
 import type { ChannelSelection } from './channelTopology';
 
 const channel: Channel = {
@@ -22,7 +22,6 @@ const channel: Channel = {
     nyxid_callback_url: 'https://example.test/callback',
   },
 };
-afterEach(() => vi.restoreAllMocks());
 function Editor() {
   const [value, setValue] = useState('');
   const [extra, setExtra] = useState(false);
@@ -45,65 +44,184 @@ function Editor() {
     </>
   );
 }
-it('navigates actual conditional settings, excludes nested fields and retains drafts through toolsets', async () => {
-  const scroll = vi.fn();
-  Element.prototype.scrollIntoView = scroll;
+it('keeps the draft and disclosures through tab and tool switches', async () => {
   const tree = (selection: ChannelSelection) => (
-    <NodeInspector channel={channel} id="settings" selection={selection}>
+    <Inspector channel={channel} id="settings" selection={selection}>
       <Editor />
-    </NodeInspector>
+    </Inspector>
   );
   const { rerender } = render(tree({ kind: 'channel' }));
-  const nav = screen.getByRole('navigation', { name: 'Configuration sections' });
-  await screen.findByRole('button', { name: 'Connection' });
-  expect(within(nav).queryByRole('button', { name: 'Nested field' })).not.toBeInTheDocument();
+  const tabs = screen.getByRole('tablist', { name: 'Channel inspector' });
+  const connection = within(tabs).getByRole('tab', { name: 'Connection' });
+  expect(connection).toHaveAttribute('aria-selected', 'true');
+  expect(within(tabs).getAllByRole('tab')).toHaveLength(4);
   await userEvent.type(screen.getByLabelText('Draft name'), 'Unsaved edit');
   await userEvent.click(screen.getByRole('button', { name: 'Toggle reply settings' }));
-  const destination = await within(nav).findByRole('button', { name: 'Reply settings' });
-  await userEvent.click(destination);
-  expect(scroll).toHaveBeenCalled();
-  expect(document.activeElement).toHaveTextContent('Conditional reply settings');
+  await userEvent.click(within(tabs).getByRole('tab', { name: 'Advanced / JSON' }));
+  expect(screen.getByText('Conditional reply settings')).not.toBeVisible();
+
   rerender(tree({ kind: 'toolsets' }));
-  const toolsLink = await screen.findByRole('button', { name: 'Event tools' });
-  const catalog = screen.getByRole('region', { name: 'Tool catalog' });
-  expect(screen.queryByRole('heading', { name: 'Tool catalog' })).not.toBeInTheDocument();
-  await userEvent.click(toolsLink);
-  expect(within(catalog).getByRole('group', { name: 'Event tools' })).toHaveFocus();
-  expect(
-    screen.getAllByText('Available tools depend on the event, platform and permissions.'),
-  ).toHaveLength(1);
-  expect(within(nav).queryByRole('button', { name: 'Connection' })).not.toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: 'Event tools' })).toHaveFocus();
+  expect(screen.queryByRole('tablist')).not.toBeInTheDocument();
   expect(screen.getByText('Tool availability is not reported by this gateway.')).toBeVisible();
   expect(screen.queryByText('readEventContext')).not.toBeInTheDocument();
   expect(screen.getByText(/Existing agent. Uses its current tool setup./)).toBeVisible();
+
   rerender(tree({ kind: 'channel' }));
-  expect(await screen.findByLabelText('Draft name')).toHaveValue('Unsaved edit');
-  expect(within(nav).queryByRole('button', { name: 'Event tools' })).not.toBeInTheDocument();
+  expect(connection).toHaveAttribute('aria-selected', 'true');
+  expect(screen.getByLabelText('Draft name')).toHaveValue('Unsaved edit');
+  expect(screen.getByText('Conditional reply settings')).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Toggle reply settings' }));
-  await waitFor(() =>
-    expect(within(nav).queryByRole('button', { name: 'Reply settings' })).not.toBeInTheDocument(),
-  );
+  expect(screen.queryByText('Conditional reply settings')).not.toBeInTheDocument();
 });
 
-it('hides unavailable section links while retaining pending controls', () => {
+it('shows send availability while retaining a mounted draft', async () => {
   const tree = (available: boolean) => (
-    <NodeInspector
+    <Inspector
       channel={channel}
       id="availability"
       selection={{ kind: 'channel' }}
       sendAvailable={available}
       testsAvailable={available}
-      send={<input aria-label="Pending send" defaultValue="Keep original intent" />}
+      renderSend={available ? () => <p>Send to saved destination</p> : undefined}
       tests={<p>Run check</p>}
     >
       <Editor />
-    </NodeInspector>
+    </Inspector>
   );
   const { rerender } = render(tree(false));
-  const nav = screen.getByRole('navigation', { name: 'Configuration sections' });
-  expect(within(nav).queryByRole('button', { name: 'Send message' })).not.toBeInTheDocument();
-  expect(within(nav).queryByRole('button', { name: 'Tests' })).not.toBeInTheDocument();
+  await userEvent.type(screen.getByLabelText('Draft name'), 'Keep original intent');
+  await userEvent.click(screen.getByRole('tab', { name: 'Send Message' }));
+  expect(screen.getByText('Choose a saved relay source to send a message.')).toBeVisible();
   rerender(tree(true));
-  expect(screen.getByLabelText('Pending send')).toHaveValue('Keep original intent');
-  expect(within(nav).getByRole('button', { name: 'Send message' })).toBeVisible();
+  expect(screen.getByText('Send to saved destination')).toBeVisible();
+  await userEvent.click(screen.getByRole('tab', { name: 'Connection' }));
+  expect(screen.getByLabelText('Draft name')).toHaveValue('Keep original intent');
+  expect(screen.getByText('Run check')).toBeVisible();
+});
+
+it('shows saved sender and chat rules separately and scopes ID disclosure to the source', async () => {
+  const relay = {
+    source_id: 'source-fixture',
+    type: 'nyxid_relay',
+    platform: 'telegram',
+    bot_id: 'bot-before',
+    admission: {
+      type: 'scoped',
+      senders: { type: 'allowlist', ids: ['sender-without-name-1001'] },
+      chats: { type: 'allowlist', ids: ['private-chat-2002'] },
+      groups: 'mention_or_reply_to_bot',
+    },
+  };
+  const tree = (source: typeof relay) => (
+    <Inspector
+      channel={{ ...channel, definition: { ...channel.definition, sources: [source] } }}
+      id="saved-rules"
+      selection={{ kind: 'producer', index: 0 }}
+    >
+      <Editor />
+    </Inspector>
+  );
+  const { rerender } = render(tree(relay));
+  const summary = screen.getByRole('region', { name: 'Who can trigger' });
+  expect(summary).toHaveTextContent('Both the sender and the conversation must match.');
+  expect(summary).toHaveTextContent(/quoted messages, threads, and authorized history/i);
+  expect(summary).toHaveTextContent('1 sender ID');
+  expect(summary).toHaveTextContent('1 conversation ID');
+  expect(summary).not.toHaveTextContent('sender-without-name-1001');
+  await userEvent.click(within(summary).getByRole('button', { name: 'Show full IDs' }));
+  expect(summary).toHaveTextContent('sender-without-name-1001');
+  expect(summary).toHaveTextContent('private-chat-2002');
+  rerender(tree({ ...relay, bot_id: 'bot-after' }));
+  expect(screen.getByRole('region', { name: 'Who can trigger' })).not.toHaveTextContent(
+    'sender-without-name-1001',
+  );
+});
+
+it.each([
+  ['mention_or_reply_to_bot', 'Mention or reply to the bot'],
+  [undefined, 'Saved trigger rules are unavailable for this source.'],
+])('reports the saved group policy %s in the producer overview', (groups, expected) => {
+  const saved = {
+    ...channel,
+    definition: {
+      ...channel.definition,
+      sources: [
+        {
+          type: 'nyxid_relay',
+          platform: 'telegram',
+          admission: { type: 'scoped', senders: { type: 'open' }, chats: { type: 'open' }, groups },
+        },
+      ],
+    },
+  };
+  render(
+    <Inspector channel={saved} id="producer" selection={{ kind: 'producer', index: 0 }}>
+      <Editor />
+    </Inspector>,
+  );
+  expect(screen.getByRole('region', { name: 'Who can trigger' })).toHaveTextContent(expected);
+});
+
+it('supports keyboard tab selection and returns focus to the canvas opener', async () => {
+  function Workspace() {
+    const [open, setOpen] = useState(false);
+    return (
+      <>
+        <button type="button" onClick={() => setOpen(true)}>
+          Open settings
+        </button>
+        <Inspector
+          channel={channel}
+          id="keyboard"
+          selection={{ kind: 'channel' }}
+          open={open}
+          onClose={() => setOpen(false)}
+          renderSend={() => <p>Send body</p>}
+        >
+          <Editor />
+        </Inspector>
+      </>
+    );
+  }
+  const user = userEvent.setup();
+  render(<Workspace />);
+  const opener = screen.getByRole('button', { name: 'Open settings' });
+  await user.click(opener);
+  expect(screen.getByRole('heading', { name: 'Channel settings' })).toHaveFocus();
+  await user.click(screen.getByRole('tab', { name: 'Connection' }));
+  await user.keyboard('{ArrowRight}{ArrowRight}');
+  const send = screen.getByRole('tab', { name: 'Send Message' });
+  expect(send).toHaveFocus();
+  expect(send).toHaveAttribute('aria-selected', 'true');
+  expect(screen.getByRole('tabpanel', { name: 'Send Message' })).toHaveTextContent('Send body');
+  await user.keyboard('{Escape}');
+  expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
+  expect(opener).toHaveFocus();
+});
+
+it('copies the same redacted JSON shown for the selected source', async () => {
+  const user = userEvent.setup();
+  const source = {
+    type: 'custom',
+    auth: { type: 'hmac', signing_secret: 'fixture-signing-value' },
+    private_settings: { credential: 'fixture-private-value' },
+  };
+  render(
+    <Inspector
+      channel={{ ...channel, definition: { ...channel.definition, sources: [source] } }}
+      selection={{ kind: 'producer', index: 0 }}
+      id="preview"
+    >
+      {null}
+    </Inspector>,
+  );
+  await user.click(screen.getByRole('tab', { name: 'Advanced / JSON' }));
+  const json = screen.getByRole('region', { name: 'Saved JSON' });
+  const preview = json.querySelector('pre')!.textContent!;
+  expect(JSON.parse(preview)).toEqual({ type: 'custom', authentication: 'hmac' });
+  expect(json).not.toHaveTextContent(/fixture-signing-value|fixture-private-value/);
+  await user.click(within(json).getByRole('button', { name: 'Copy redacted JSON' }));
+  expect(await navigator.clipboard.readText()).toBe(preview);
+  expect(within(json).getByRole('status')).toHaveTextContent('Redacted JSON copied.');
 });

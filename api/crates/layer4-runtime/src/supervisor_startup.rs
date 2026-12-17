@@ -5,7 +5,9 @@ use super::*;
 
 const DEFAULT_DESKTOP_STARTUP_BUDGET: Duration = Duration::from_secs(30);
 const EXTENDED_DESKTOP_STARTUP_BUDGET: Duration = Duration::from_secs(90);
-const DESKTOP_PROBE_INTERVAL: Duration = Duration::from_millis(100);
+const DESKTOP_OBSERVATION_INTERVAL: Duration = Duration::from_millis(100);
+#[cfg(test)]
+use crate::desktop_process::legacy::DESKTOP_PROBE_INTERVAL;
 
 struct Prepared {
     boot_id: String,
@@ -26,6 +28,8 @@ fn prepare(config: &RuntimeConfig, indexed: bool) -> Result<Prepared> {
             "sandbox home is not a directory",
         ));
     }
+    // Boot identifies the actual supervisor process. Lifecycle operations
+    // retain their admitted key across attempts independently of this value.
     let boot_id = uuid::Uuid::new_v4().simple().to_string();
     let _removal_writer = crate::workspace_removal_writer::claim(config, &boot_id)?;
     let selection = if indexed {
@@ -48,6 +52,20 @@ impl Supervisor {
         config: RuntimeConfig,
         writer_boundary: SupervisorBoundary,
     ) -> Result<Arc<Self>> {
+        let supervisor = Self::prepare_supervisor(config, writer_boundary).await?;
+        let desktop_started = tokio::time::Instant::now();
+        let supervisor = Self::finish_startup(supervisor).await?;
+        if supervisor.desktop_process.is_some() {
+            supervisor.observe_desktop_ready(desktop_started);
+        }
+        supervisor.start_workspace_sweeper();
+        Ok(supervisor)
+    }
+
+    pub(super) async fn prepare_supervisor(
+        config: RuntimeConfig,
+        writer_boundary: SupervisorBoundary,
+    ) -> Result<Arc<Self>> {
         // The archive is a required admission dependency once activated. Open
         // it before even home-generation publication or installation recovery.
         let retirement = crate::retirement_format::select(&config)?
@@ -60,9 +78,7 @@ impl Supervisor {
             .expect("production format selection")
             .open(&config)
             .await?;
-        let supervisor =
-            Self::from_prepared(config, writer_boundary, prepared, ledger, retirement)?;
-        Self::finish_startup(supervisor).await
+        Self::from_prepared(config, writer_boundary, prepared, ledger, retirement)
     }
 
     pub(super) async fn finish_startup(supervisor: Arc<Self>) -> Result<Arc<Self>> {
@@ -74,55 +90,97 @@ impl Supervisor {
         .await
     }
 
-    async fn finish_startup_with_probe<Fut: Future<Output = bool>>(
-        supervisor: Arc<Self>,
-        mut connect: impl FnMut() -> Fut,
-    ) -> Result<Arc<Self>> {
-        if supervisor.config.machine_included {
-            let budget = if supervisor.config.extended_desktop_startup {
-                EXTENDED_DESKTOP_STARTUP_BUDGET
-            } else {
-                DEFAULT_DESKTOP_STARTUP_BUDGET
-            };
-            let started = tokio::time::Instant::now();
-            let ready = match &supervisor.desktop_process {
-                #[cfg(target_os = "linux")]
-                Some(crate::desktop_process::DesktopSession::Supervised(desktop)) => {
-                    desktop.ready(budget).await
-                }
-                _ => {
-                    let ready = async {
-                        while !connect().await {
-                            tokio::time::sleep(DESKTOP_PROBE_INTERVAL).await;
-                        }
-                    };
-                    tokio::select! {
-                        biased;
-                        _ = tokio::time::sleep(budget) => false,
-                        _ = ready => true,
-                    }
-                }
-            };
-            if !ready {
-                tracing::error!(
-                    elapsed_ms = started.elapsed().as_millis(),
-                    "initial desktop did not become ready"
-                );
-                if let Some(desktop) = &supervisor.desktop_process {
-                    desktop.shutdown().await;
-                }
-                return Err(RuntimeError::unavailable(
-                    "desktop_start_failed",
-                    "desktop did not become ready",
-                ));
-            }
-            tracing::info!(
-                elapsed_ms = started.elapsed().as_millis(),
-                "initial desktop ready"
-            );
+    pub(crate) fn observe_listener_ready(&self, since: std::time::Instant) {
+        tracing::info!(
+            event = "bootstrap_phase",
+            phase = "listener_ready",
+            boot = self.boot_id(),
+            elapsed_ms = since.elapsed().as_millis() as u64,
+            "runtime control listener bound"
+        );
+    }
+
+    fn desktop_startup_budget(&self) -> Duration {
+        if self.config.extended_desktop_startup {
+            EXTENDED_DESKTOP_STARTUP_BUDGET
+        } else {
+            DEFAULT_DESKTOP_STARTUP_BUDGET
         }
-        supervisor.recover_journals().await?;
+    }
+
+    fn observe_desktop_ready(self: &Arc<Self>, since: tokio::time::Instant) {
+        use crate::desktop_process::DesktopState;
+
+        let handle = Arc::downgrade(self);
+        let boot = self.boot_id().to_owned();
+        let deadline = tokio::time::Instant::now()
+            + self.desktop_startup_budget()
+            + DESKTOP_OBSERVATION_INTERVAL;
+        // Evidence follows the desktop state without holding a supervisor
+        // reference across waits or gating the caller that binds the listener.
+        tokio::spawn(async move {
+            loop {
+                match handle.upgrade().and_then(|runtime| runtime.desktop_state()) {
+                    Some(DesktopState::Ready) => {
+                        tracing::info!(
+                            event = "bootstrap_phase",
+                            phase = "desktop_ready",
+                            boot,
+                            elapsed_ms = since.elapsed().as_millis() as u64,
+                            "initial desktop readiness observed"
+                        );
+                        return;
+                    }
+                    Some(DesktopState::Starting | DesktopState::Restarting)
+                        if tokio::time::Instant::now() < deadline =>
+                    {
+                        tokio::time::sleep(DESKTOP_OBSERVATION_INTERVAL).await;
+                    }
+                    _ => return,
+                }
+            }
+        });
+    }
+
+    async fn finish_startup_with_probe<Fut>(
+        supervisor: Arc<Self>,
+        connect: impl FnMut() -> Fut + Send + 'static,
+    ) -> Result<Arc<Self>>
+    where
+        Fut: Future<Output = bool> + Send + 'static,
+    {
+        if let Err(error) = supervisor.recover_journals().await {
+            supervisor.shutdown_desktop().await;
+            return Err(error);
+        }
+        if supervisor.config.machine_included {
+            if let Some(desktop) = &supervisor.desktop_process {
+                desktop
+                    .start_background_with_probe(supervisor.desktop_startup_budget(), connect)
+                    .await;
+            }
+        }
         Ok(supervisor)
+    }
+
+    #[cfg(test)]
+    pub(super) async fn start_with_stalled_desktop(config: RuntimeConfig) -> Result<Arc<Self>> {
+        let mut supervisor =
+            Self::prepare_supervisor(config, SupervisorBoundary::default()).await?;
+        let inner = Arc::get_mut(&mut supervisor).expect("unpublished supervisor fixture");
+        inner.config.machine_included = true;
+        inner.desktop_process = Some(crate::desktop_process::DesktopSession::Legacy(Box::new(
+            crate::desktop_process::legacy::LegacyDesktop::probe_only("fixture-desktop".into()),
+        )));
+        Self::finish_startup_with_probe(supervisor, std::future::pending::<bool>).await
+    }
+
+    #[cfg(test)]
+    pub(super) async fn wait_for_desktop_ready(&self) -> bool {
+        match &self.desktop_process {
+            Some(desktop) => desktop.wait_initial_ready().await,
+            None => true,
+        }
     }
 
     // Existing V1 fixtures deliberately keep their original format.
@@ -134,6 +192,16 @@ impl Supervisor {
         let prepared = prepare(&config, false)?;
         crate::retirement_format::require_absent(&config)?;
         Self::from_prepared(config, writer_boundary, prepared, None, None)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_ready_desktop_for_test(mut self: Arc<Self>, token: String) -> Arc<Self> {
+        let inner = Arc::get_mut(&mut self).expect("unique supervisor fixture");
+        inner.config.machine_included = true;
+        inner.desktop_process = Some(crate::desktop_process::DesktopSession::Legacy(Box::new(
+            crate::desktop_process::legacy::LegacyDesktop::ready_for_test(token),
+        )));
+        self
     }
 
     fn from_prepared(
@@ -153,25 +221,7 @@ impl Supervisor {
             Some(reader) => reader.verify()?,
             None => crate::retirement_format::require_absent(&config)?,
         }
-        let install_state = crate::install::recover(&config)?;
-        let restored = home
-            .as_ref()
-            .map(|home| home.restore_completed(&install_state))
-            .transpose()?
-            .unwrap_or(false);
-        let (phase, restore_bootstrap) = match install_state {
-            RecoveryState::Completed => (Phase::Installed, None),
-            RecoveryState::Inherited(receipt) => (
-                if restored {
-                    Phase::Installed
-                } else {
-                    Phase::RestorePending
-                },
-                Some(receipt),
-            ),
-            RecoveryState::Absent | RecoveryState::Terminal => (Phase::Provisioned, None),
-        };
-        let checkpoint = CheckpointStore::new(&config);
+        let phase = super::recovery::recover_installation_phase(&config, home.as_ref())?;
         let desktop_process = if config.machine_included {
             Some(crate::desktop_process::DesktopSession::start(&config)?)
         } else {
@@ -196,13 +246,14 @@ impl Supervisor {
             boot_id,
             phase: RwLock::new(phase),
             allow_unowned_preparation: phase == Phase::Provisioned,
-            restore_bootstrap: RwLock::new(restore_bootstrap),
-            operation_gate: Arc::new(Mutex::new(())),
+            operation_gate: Arc::new(RwLock::new(())),
+            slot_gates: std::sync::Mutex::new(HashMap::new()),
+            worktree_gate: Arc::new(Mutex::new(())),
+            spawn_slot_gate: Arc::new(Mutex::new(())),
             credential: CredentialHolder::new(),
             agents: RwLock::new(BTreeMap::new()),
+            dormant_slots: RwLock::new(BTreeMap::new()),
             browsers: Mutex::new(BTreeMap::new()),
-            checkpoint,
-            held_checkpoint: Arc::new(Mutex::new(None)),
             resources: crate::resources::Sampler::new(
                 crate::resources::Roots::default(),
                 std::time::Instant::now(),
@@ -221,3 +272,7 @@ impl Supervisor {
 #[cfg(test)]
 #[path = "supervisor_startup_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "home_restore_preflight_tests.rs"]
+mod home_restore_preflight_tests;

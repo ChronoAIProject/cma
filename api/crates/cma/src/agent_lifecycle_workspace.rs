@@ -116,25 +116,20 @@ impl InlineAgentLifecycle {
                 .read(caller, &AgentId(id.clone()))
                 .await
                 .map_err(agent_error)?;
-            if agent.workspace_id != workspace.id
-                || agent.sandbox_id != sandbox.id
-                || agent.origin
-                    != (AgentOrigin::Lifecycle {
-                        operation_id: input.lease.id.clone(),
-                    })
-            {
-                return Err(AgentLifecycleProvisioningError::Conflict(
-                    "the recorded Agent belongs to another lifecycle context".into(),
-                ));
-            }
+            bootstrap::validate_recorded_agent(
+                &agent,
+                &sandbox.id,
+                &workspace.id,
+                &input.lease.id,
+            )?;
             agent.id
         } else {
             let profile = validation::agent_content_for(
                 &input.request.profile.clone().unwrap_or_default(),
                 input.behavior,
             )?;
-            let revision = self
-                .profiles
+            let profiles = self.lifecycle_profiles(&caller.subject, &input.lease);
+            let revision = profiles
                 .create_agent_for_owner(
                     &caller.subject,
                     &format!("agent-manager:{}:agent", input.key),
@@ -148,7 +143,7 @@ impl InlineAgentLifecycle {
             // transactional admission preserves one Agent/worktree per origin.
             let agent = self
                 .agents
-                .create_for_lifecycle_with_preparation(
+                .create_lifecycle_agent(
                     caller,
                     input.actor.as_ref(),
                     &workspace.id,
@@ -167,6 +162,7 @@ impl InlineAgentLifecycle {
                         purpose: validation::first_message_purpose(&input.request),
                         desktop: input.request.desktop,
                     },
+                    self.child_admission_token(&input.lease),
                 )
                 .await
                 .map_err(|error| contextual_error(error, workspace.id.as_str()))?;

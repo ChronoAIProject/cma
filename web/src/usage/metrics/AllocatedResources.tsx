@@ -4,21 +4,25 @@ import { displayQuantity, metricValue } from './model';
 
 /** Period totals lead; current capacity is a separate, explicitly labelled snapshot. */
 export function AllocatedResources({
+  compact = false,
   capacity,
   period,
 }: {
+  readonly compact?: boolean;
   readonly capacity: UsageMetricRow['allocation'];
   readonly period: UsageMetricRow['allocated_period'];
 }) {
   return (
     <section className="usage-allocation-period" aria-label="Allocated resource-hours">
-      <div>
-        <h3>Allocated resource-hours</h3>
-        <p className="usage-section-description">
-          Capacity reserved over the report period. Resource-hours describe allocation; billing is
-          separate.
-        </p>
-      </div>
+      {!compact && (
+        <div>
+          <h3>Allocated resource-hours</h3>
+          <p className="usage-section-description">
+            Capacity reserved over the report period. Resource-hours describe allocation; billing is
+            separate.
+          </p>
+        </div>
+      )}
       <div className="usage-metric-cards" role="region" aria-label="Allocated capacity now">
         {(
           [
@@ -41,7 +45,7 @@ export function AllocatedResources({
           </dl>
         ))}
       </div>
-      <AllocationHistory value={period} />
+      <AllocationHistory value={period} scope="sandboxes" overlay={compact} />
     </section>
   );
 }

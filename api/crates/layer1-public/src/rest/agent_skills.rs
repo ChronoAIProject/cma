@@ -14,7 +14,7 @@ use axum::{
 };
 use layer2_core::{
     profiles::{SkillRef, SkillSource},
-    sandbox::{Agent, AgentSkillInstallStatus},
+    sandbox::{Agent, AgentEffect, AgentSkillInstallStatus},
     AgentId, SkillId,
 };
 use serde::{Deserialize, Serialize};
@@ -72,7 +72,7 @@ impl From<Agent> for AgentSkillsView {
             .work
             .receipts
             .iter()
-            .any(|r| r.step == layer2_core::sandbox::AgentWorkStep::MaterializeHome);
+            .any(|receipt| receipt.effect == AgentEffect::MaterializeHome);
         let mut items = agent
             .work
             .resolved_skills
@@ -147,14 +147,23 @@ impl From<Agent> for AgentSkillsView {
         }
     }
 }
+/// The authorized reader can show durable installation records while no
+/// execution owner can confirm support or accept an installation.
+#[derive(Clone, Copy)]
+pub struct RetainedSkillStatus;
+
 #[utoipa::path(get, operation_id = "read_agent_skills", path = "/api/v1/agents/{id}/skills", tag = "agents",
     params(("id" = String, Path)), responses((status = 200, body = AgentSkillsView), (status = 404, body = crate::rest::ProblemDocument)))]
 pub(crate) async fn read(
     State(state): State<AgentRoutesState>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     Path(id): Path<String>,
+    retained: Option<axum::Extension<RetainedSkillStatus>>,
 ) -> Result<Json<AgentSkillsView>, InstanceProblem> {
     let lineage = state.reads.lineage(&caller, &AgentId(id)).await?;
+    if retained.is_some() {
+        return Ok(Json(AgentSkillsView::from(lineage.agent)));
+    }
     Ok(Json(
         view(
             lineage.agent,
@@ -175,11 +184,7 @@ async fn view(
     let (can_add, can_upgrade) = layer2_core::sandbox::agent_live_skills::capacity(&agent);
     let mut view = AgentSkillsView::from(agent);
     if idle
-        && matches!(
-            sandbox.status,
-            layer2_core::sandbox::SandboxStatus::Active
-                | layer2_core::sandbox::SandboxStatus::CredentialRotating
-        )
+        && sandbox.status == layer2_core::sandbox::SandboxStatus::Active
         && sandbox.lifecycle.checkpoint_capture.is_none()
     {
         view.can_install = match support {

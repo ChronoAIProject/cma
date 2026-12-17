@@ -22,6 +22,25 @@ pub(super) struct Lease {
     pub authorization: Option<String>,
     pub checkpoint: Option<Checkpoint>,
 }
+pub(super) fn source_lease_record_id(bot_id: &str) -> String {
+    crate::connections::store::index_id("discord-gateway-ownership-v1", &[bot_id])
+}
+
+pub(crate) fn matches_source_lease_head(
+    id: &str,
+    owner: &str,
+    payload: &serde_json::Value,
+) -> bool {
+    Lease::deserialize(payload).is_ok_and(|lease| {
+        lease.kind == "discord_gateway_v1"
+            && !lease.bot_id.is_empty()
+            && !lease.owner.is_empty()
+            && lease.owner == owner
+            && lease.epoch > 0
+            && source_lease_record_id(&lease.bot_id) == id
+    })
+}
+
 #[derive(Clone)]
 pub(super) struct Authority {
     pub owner: String,

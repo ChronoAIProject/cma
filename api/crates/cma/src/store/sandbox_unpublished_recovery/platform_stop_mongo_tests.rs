@@ -5,6 +5,7 @@ use layer2_core::budget::{
     BudgetError, BudgetPolicy, BudgetSettings, CloudObservation, CloudSpendPolicy,
     PlatformBudgetPolicy, PlatformPeriodLedger,
 };
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::PlatformSettings;
 
 async fn spend_stop(store: &MongoSandboxStore) -> PlatformBudgetPolicy {
@@ -83,19 +84,34 @@ async fn failed_platform_pause_cannot_admit_runtime_recovery_until_lift() {
     let mut failed = request.snapshot.sandbox.clone();
     failed.status = SandboxStatus::Active;
     failed.failure = None;
+    let mut pause = ActiveOpLease::successor(
+        failed.operation_lease(),
+        "fixture-platform-pause".into(),
+        MajorOpKind::PauseSandbox,
+        "pause-worker".into(),
+        i64::try_from(layer2_core::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1000,
+    )
+    .unwrap();
     failed
-        .begin_pause(NOW.into(), Some(PLATFORM_SPEND_PAUSE_NOTICE.into()))
-        .unwrap();
-    let fence = failed
-        .work
-        .claim("pause-worker".into(), NOW, "2026-09-05T01:00:00Z".into())
-        .unwrap();
-    failed
-        .fail_lifecycle(
-            "runtime suspension unavailable".into(),
-            "pause-worker",
-            fence,
+        .begin_pause(
             NOW.into(),
+            Some(PLATFORM_SPEND_PAUSE_NOTICE.into()),
+            pause.clone(),
+        )
+        .unwrap();
+    // Seed the retained failure that predates the current recovery admission.
+    pause.phase = OpExecPhase::FencingRollback;
+    failed.hydrate_operation_lease(Some(pause.clone()));
+    failed.lifecycle.home_recovery = None;
+    failed.lifecycle.paused_notice = None;
+    failed
+        .transition(
+            SandboxStatus::Failed,
+            NOW.into(),
+            Some(TypedFailure {
+                class: "pause_failed".into(),
+                detail: "runtime suspension unavailable".into(),
+            }),
         )
         .unwrap();
     assert_eq!(failed.status, SandboxStatus::Failed);
@@ -103,12 +119,14 @@ async fn failed_platform_pause_cannot_admit_runtime_recovery_until_lift() {
         failed.runtime.is_some(),
         "failure precedes runtime suspension"
     );
+    let mut row = crate::store::sandboxes::sandbox_document(&failed, 0).unwrap();
+    row.insert(
+        "op_lease",
+        mongodb::bson::serialize_to_document(&pause).unwrap(),
+    );
     store
         .sandboxes
-        .replace_one(
-            doc! {"_id": failed.id.as_str()},
-            crate::store::sandboxes::sandbox_document(&failed, 0).unwrap(),
-        )
+        .replace_one(doc! {"_id": failed.id.as_str()}, row)
         .await
         .unwrap();
     request.snapshot = store

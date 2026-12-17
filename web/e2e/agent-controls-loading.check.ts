@@ -30,7 +30,11 @@ for (const pages of [1, 3, 10])
       const snapshot = [...fixture.items];
       const through = snapshot.length;
       const marks: Record<string, number> = {};
-      const requests: { start: number; end?: number }[] = [];
+      const requests: { after: number; start: number; end?: number }[] = [];
+      let releaseHistory: () => void = () => {};
+      const historyPending = new Promise<void>((resolve) => {
+        releaseHistory = resolve;
+      });
       let queued = true;
       const queueWrites: unknown[] = [];
       let started = 0;
@@ -83,9 +87,14 @@ for (const pages of [1, 3, 10])
           const after = Number(
             new URL(route.request().url()).searchParams.get('page_cursor')?.split('.').at(-1) ?? 0,
           );
-          const entry = { start: elapsed(), end: undefined as number | undefined };
+          const entry: (typeof requests)[number] = { after, start: elapsed() };
           requests.push(entry);
-          await new Promise((resolve) => setTimeout(resolve, 5000));
+          // Hold the first page to exercise live controls before history completes.
+          // Repeat delays on later pages would also exercise periodic refresh.
+          if (after === 0) {
+            if (baseline) await new Promise((resolve) => setTimeout(resolve, 5000));
+            else await historyPending;
+          }
           const next = after + 3;
           await route.fulfill({
             json: {
@@ -149,6 +158,7 @@ for (const pages of [1, 3, 10])
         await page.goto('/agents/agt_contract');
         await page.getByText('Recorded request', { exact: true }).waitFor();
         marks.transcript = elapsed();
+        await page.getByRole('button', { name: 'Show Agent computer', exact: true }).click();
         await expect.poll(() => fixture.streams.size).toBe(1);
         if (active)
           fixture.append({
@@ -206,12 +216,16 @@ for (const pages of [1, 3, 10])
         await expect.poll(() => queueWrites.length).toBe(1);
         await takeover.click();
         await expect(page.getByRole('button', { name: 'Return to Agent' })).toBeEnabled();
-        await expect(page.getByText('Loading conversation activity.', { exact: true })).toHaveCount(
-          0,
-          { timeout: 70_000 },
-        );
+        releaseHistory();
+        await expect(
+          page
+            .locator('.agent-surface')
+            .getByText('Loading conversation activity.', { exact: true }),
+        ).toHaveCount(0, { timeout: 70_000 });
         marks.historyComplete = elapsed();
-        expect(requests).toHaveLength(pages);
+        expect(requests.map(({ after }) => after)).toEqual(
+          Array.from({ length: pages }, (_, pageIndex) => pageIndex * 3),
+        );
         await expect(page.getByRole('button', { name: 'Return to Agent' })).toBeEnabled();
         await expect(remove).toHaveCount(0);
         await expect(stop).toHaveCount(0);
@@ -228,6 +242,7 @@ for (const pages of [1, 3, 10])
         expect(fixture.boundary.errors).toEqual([]);
         expect(fixture.boundary.unexpected).toEqual([]);
       } finally {
+        releaseHistory();
         clearInterval(heartbeat);
         await info.attach('control-readiness.json', {
           body: JSON.stringify({

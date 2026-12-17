@@ -1,16 +1,144 @@
-import type { AgentResourceState } from './controllerTypes';
+import type { AgentController, AgentResourceState } from './controllerTypes';
 import { transientReadFailure } from './loadAgent';
-import { ApiError } from '@cma/client';
+import { ApiError, SandboxFundingError } from '@cma/client';
 import { IdentityChangedError, isIdentityChanged } from './transport/identity';
+import { unsupportedTurnCondition } from './transport/inputRefusal';
+import { isInterruptionRefusal } from './transport/interruption';
+import { approvalBaselineMessage } from './transport/approvalBaseline';
+import { isModelBudgetRefusal, limitMessage } from '../vocabulary/limits';
 import { readableError } from '../vocabulary/errors';
+import { WorkspaceReadUnavailable } from '../api/rest/workspaceRead';
 import { currentAgentStatus } from './status';
-import { STOPPED_AGENT_MESSAGE, STOP_RESPONSE_GUIDANCE } from './stopAgentCopy';
+import {
+  RESTART_AVAILABLE_MESSAGE,
+  STOPPED_AGENT_MESSAGE,
+  STOP_RESPONSE_GUIDANCE,
+} from './stopAgentCopy';
+
+export const WORKSPACE_READ_RECONNECTING =
+  'Workspace status is temporarily unavailable (HTTP 503). Reconnecting.';
+
+const expiredSignIn = 'Your sign-in has expired. Reload the page to sign in again.';
+const deniedAccess = 'You do not have access to this Agent.';
+
+export function isAgentAccessIssue(message: string | undefined) {
+  return message === expiredSignIn || message === deniedAccess;
+}
+
+export function agentReadyIssue(
+  state: Extract<AgentResourceState, { status: 'ready' }>,
+  control: {
+    readonly pendingInterruption?: boolean;
+    readonly stopRetry?: unknown;
+    readonly actionError?: string;
+  },
+  issues: readonly (string | undefined)[],
+) {
+  if (state.workspaceUnavailable) return WORKSPACE_READ_RECONNECTING;
+  const showActionError =
+    !control.pendingInterruption && (!control.stopRetry || isAgentAccessIssue(control.actionError));
+  return (
+    issues.find((issue) => issue !== undefined) ??
+    (showActionError ? control.actionError : undefined)
+  );
+}
+
+function agentDetailReadMessage(error: unknown): string | undefined {
+  const access = accessIssue(error);
+  if (access) return access;
+  if (error instanceof ApiError && error.status === 404)
+    return 'This Agent is no longer available. Return to Agents to select another.';
+  if (
+    error instanceof WorkspaceReadUnavailable ||
+    isIdentityChanged(error) ||
+    approvalBaselineMessage(error) !== undefined ||
+    (typeof error === 'object' && error !== null && 'name' in error && error.name === 'AbortError')
+  )
+    return errorMessage(error);
+}
+
+export function agentReadFailure(
+  error: unknown,
+  retryAt?: number,
+): Extract<AgentResourceState, { status: 'error' }> {
+  return {
+    status: 'error',
+    message: agentDetailReadMessage(error),
+    ...(error instanceof WorkspaceReadUnavailable ? { workspaceUnavailable: true } : {}),
+    ...(retryAt === undefined ? {} : { retryAt }),
+  };
+}
+
+function agentHistoryIssue(
+  state: Extract<AgentResourceState, { status: 'ready' }>,
+): string | undefined {
+  if (state.historyLoading) return 'Loading conversation activity.';
+  if (state.historyUnavailable) return 'Earlier activity could not be loaded. Retrying…';
+}
+
+function accessIssue(error: unknown): string | undefined {
+  if (!(error instanceof ApiError)) return;
+  if (error.status === 401) return expiredSignIn;
+  if (error.status === 403) return deniedAccess;
+}
 
 export function errorMessage(error: unknown): string {
+  if (error instanceof SandboxFundingError) return 'The Agent operation did not complete.';
+  const approval = approvalBaselineMessage(error);
+  if (approval !== undefined) return approval;
   if (isIdentityChanged(error)) return new IdentityChangedError().message;
+  const access = accessIssue(error);
+  if (access) return access;
+  if (error instanceof ApiError && error.code === 'response_control_conflict')
+    return 'We couldn’t confirm the action. Please try again.';
+  if (error instanceof ApiError && error.code === 'capability_unsupported')
+    return 'This Agent can’t interrupt the current task. You can queue your message instead.';
+  if (
+    error instanceof ApiError &&
+    ['invalid_interrupt_request', 'response_interrupt_not_admitted'].includes(error.code ?? '')
+  )
+    return 'Your message wasn’t sent. Please try again.';
+  if (
+    error instanceof ApiError &&
+    ['invalid_control_request', 'response_control_not_admitted'].includes(error.code ?? '')
+  )
+    return 'The action didn’t go through. Please try again.';
+  if (error instanceof WorkspaceReadUnavailable) return `${error.message} Check again shortly.`;
   if (error instanceof ApiError && error.code === 'sandbox_checkpoint_in_progress')
     return 'Progress is being saved. Your input was not accepted. Try again after saving finishes.';
-  return readableError(error, 'The Agent operation did not complete.');
+  if (unsupportedTurnCondition(error))
+    return 'This server cannot check the previous turn. Your message is still a draft.';
+  const limit = error instanceof ApiError ? limitMessage(error) : undefined;
+  return limit ?? readableError(error, 'The Agent operation did not complete.');
+}
+
+export function isLegacySuggestionRefusal(error: unknown): error is ApiError {
+  return (
+    error instanceof ApiError &&
+    ((error.status === 422 &&
+      ['invalid_run_request', 'invalid_answer_context'].includes(error.code ?? '')) ||
+      (error.status === 409 && error.code === 'agent_not_ready') ||
+      isModelBudgetRefusal(error) ||
+      error instanceof SandboxFundingError)
+  );
+}
+
+export function isV2InputRefusal(error: unknown, mode: 'send' | 'steer' | 'interrupt'): boolean {
+  if (error instanceof SandboxFundingError) return mode === 'send';
+  if (mode === 'send' && unsupportedTurnCondition(error)) return true;
+  if (mode === 'interrupt' && isInterruptionRefusal(error)) return true;
+  return (
+    error instanceof ApiError &&
+    ((error.status === 422 &&
+      ['invalid_response_input', 'invalid_answer_context', 'invalid_control_request'].includes(
+        error.code ?? '',
+      )) ||
+      (error.status === 409 &&
+        ['response_control_not_admitted', 'agent_command_not_admissible'].includes(
+          error.code ?? '',
+        )) ||
+      isModelBudgetRefusal(error))
+  );
 }
 
 export function stoppedInputMessage(
@@ -26,7 +154,9 @@ export function stoppedInputMessage(
     current.detail.id === agentId &&
     currentAgentStatus(current.detail, current.conversation) === 'stopped'
   )
-    return `${STOPPED_AGENT_MESSAGE} ${STOP_RESPONSE_GUIDANCE}`;
+    return current.detail.restartAvailable
+      ? RESTART_AVAILABLE_MESSAGE
+      : `${STOPPED_AGENT_MESSAGE} ${STOP_RESPONSE_GUIDANCE}`;
 }
 
 /** A transient projection failure must not cancel an already admitted send. */
@@ -36,7 +166,12 @@ export function retainHistoryOnFailure(
   agentId: string,
 ): AgentResourceState | undefined {
   return transientReadFailure(error) && current.status === 'ready' && current.detail.id === agentId
-    ? { ...current, historyLoading: false, historyUnavailable: true }
+    ? {
+        ...current,
+        historyLoading: false,
+        historyUnavailable: true,
+        ...(error instanceof WorkspaceReadUnavailable ? { workspaceUnavailable: true } : {}),
+      }
     : undefined;
 }
 
@@ -46,4 +181,25 @@ export function agentReadRetryAt(state: AgentResourceState): number {
     : state.status === 'ready'
       ? (state.historyRetryAt ?? 0)
       : 0;
+}
+
+export function ownerAgentIssue(
+  state: Extract<AgentResourceState, { status: 'ready' }>,
+  controller: AgentController,
+  historyIncomplete: boolean,
+  connectionError: string | undefined,
+  gateError: string | undefined,
+) {
+  const historyIssue = agentHistoryIssue(state);
+  const streamIssue = state.detail.status === 'failed' ? undefined : controller.streamError;
+  const recoveryNotice =
+    historyIncomplete || state.workspaceUnavailable || streamIssue !== undefined;
+  const issue = agentReadyIssue(state, controller, [
+    streamIssue,
+    historyIssue,
+    connectionError,
+    gateError,
+  ]);
+  const historyRetry = !state.historyLoading && issue === historyIssue ? historyIssue : undefined;
+  return { issue, recoveryNotice, historyIssue, historyRetry };
 }

@@ -4,19 +4,22 @@ use std::collections::BTreeSet;
 
 use async_trait::async_trait;
 
+use crate::agent_ownership::{ScopedCursor, WorkScope};
+use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use crate::sandbox::runtime_recovery_agents::recover_agent;
 use crate::sandbox::{
-    Agent, AgentLogKind, RuntimeBinding, Sandbox, SandboxEventKind, SandboxStatus,
+    Agent, AgentLogKind, AgentStatus, RuntimeBinding, Sandbox, SandboxEventKind, SandboxStatus,
 };
 use crate::{seconds_from_rfc3339, SandboxId};
 
-use super::{Page, PageRequest, SandboxStoreError};
+use super::{Page, PageRequest, SandboxStore, SandboxStoreError};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SandboxRuntimeLossRequest {
     pub sandbox_id: SandboxId,
     pub expected_revision: u64,
     pub expected_runtime: Option<RuntimeBinding>,
+    pub expected_lease: Option<ActiveOpLease>,
     /// Preserve a storage-owning provider object while replacing its process.
     pub retain_runtime: bool,
     /// Set only after proof of exact whole-Sandbox native retirement finality.
@@ -47,6 +50,7 @@ pub struct SandboxRuntimeLossAgentMutation {
 pub struct SandboxRuntimeLossMutation {
     pub expected_revision: u64,
     pub sandbox: Sandbox,
+    pub recovery_image: Option<String>,
     pub agents: Vec<SandboxRuntimeLossAgentMutation>,
     pub events: Vec<SandboxEventKind>,
     pub outcome: SandboxRuntimeLossOutcome,
@@ -59,14 +63,38 @@ pub enum SandboxRuntimeLossApplication {
     Complete(SandboxRuntimeLossOutcome),
 }
 
+pub enum ReconciliationSandbox {
+    Missing,
+    Quarantined,
+    Present(Box<Sandbox>),
+}
+
+pub enum ReconciliationHomeReservation {
+    Missing,
+    Held,
+    Present(Box<crate::sandbox::SandboxHome>),
+}
+
 #[async_trait]
-pub trait SandboxReconciliationStore: Send + Sync {
+pub trait SandboxReconciliationStore: SandboxStore {
+    /// Read the owned row after checking unowned authority. Quarantine holds its
+    /// provider resources even when the stored aggregate cannot be decoded.
+    async fn reconciliation_sandbox(
+        &self,
+        id: &SandboxId,
+    ) -> Result<ReconciliationSandbox, SandboxStoreError> {
+        Ok(match self.get_sandbox(id).await? {
+            Some(sandbox) => ReconciliationSandbox::Present(Box::new(sandbox)),
+            None => ReconciliationSandbox::Missing,
+        })
+    }
+
     /// Read the exact unowned home reservation before the fresh owned Sandbox read.
     async fn unowned_home_reservation(
         &self,
         _id: &SandboxId,
-    ) -> Result<Option<crate::sandbox::SandboxHome>, SandboxStoreError> {
-        Ok(None)
+    ) -> Result<ReconciliationHomeReservation, SandboxStoreError> {
+        Ok(ReconciliationHomeReservation::Missing)
     }
 
     /// Read unowned home authority before owned authority, across atomic warm claims.
@@ -88,12 +116,75 @@ pub trait SandboxReconciliationStore: Send + Sync {
         Ok(false)
     }
 
-    /// Page every Sandbox, regardless of owner or lifecycle state, by stable ID.
-    /// Cursors are exclusive. Runtime reclaim requires reaching the end of this scan.
+    /// Page global authority by stable ID. This scan is reserved for global
+    /// proof and must run under the current leader claim.
     async fn sandbox_runtime_authority(
         &self,
         page: &PageRequest,
     ) -> Result<Page<Sandbox>, SandboxStoreError>;
+
+    /// Discover retained rows in the current placement before applying the
+    /// exclusive page cursor. The caller must discard cursors and candidates
+    /// when the placement revision changes. A local page grants no global proof.
+    async fn sandbox_runtime_authority_in(
+        &self,
+        _scope: &WorkScope<'_>,
+        _page: &ScopedCursor<PageRequest>,
+    ) -> Result<Page<Sandbox>, SandboxStoreError> {
+        Err(SandboxStoreError::Unavailable(
+            "scoped runtime authority is unavailable".into(),
+        ))
+    }
+
+    async fn sandbox_maintenance_candidates_in(
+        &self,
+        scope: &WorkScope<'_>,
+        page: &ScopedCursor<PageRequest>,
+    ) -> Result<Page<SandboxId>, SandboxStoreError> {
+        let page = self.sandbox_runtime_authority_in(scope, page).await?;
+        Ok(Page {
+            items: page.items.into_iter().map(|sandbox| sandbox.id).collect(),
+            next: page.next,
+        })
+    }
+
+    /// Verify a durably admitted operation before notifying its executor.
+    async fn has_due_sandbox_operation(
+        &self,
+        _scope: &WorkScope<'_>,
+        _id: &SandboxId,
+    ) -> Result<bool, SandboxStoreError> {
+        Ok(false)
+    }
+
+    /// Wake the scheduler that acquires and executes the fenced operation.
+    fn wake_sandbox_executor(&self) {}
+
+    /// Admit a successor for a settled automatic Revive whose replacement boot was lost.
+    async fn recover_lost_revive(
+        &self,
+        _sandbox: &Sandbox,
+        _scope: &WorkScope<'_>,
+    ) -> Result<bool, SandboxStoreError> {
+        Ok(false)
+    }
+
+    async fn claim_global_reconciliation(
+        &self,
+        _namespace: &str,
+        _scope: &WorkScope<'_>,
+    ) -> Result<Option<u64>, SandboxStoreError> {
+        Ok(None)
+    }
+
+    async fn confirm_global_reconciliation(
+        &self,
+        _namespace: &str,
+        _scope: &WorkScope<'_>,
+        _fence: u64,
+    ) -> Result<bool, SandboxStoreError> {
+        Ok(false)
+    }
 
     /// Fence the observed Sandbox revision and runtime, read every Agent and exact
     /// log head, and atomically publish recovery plus the resulting logs/events.
@@ -141,15 +232,10 @@ pub fn apply_sandbox_runtime_loss(
         if agent.conversation.last_seq != *log_head {
             return Err(SandboxStoreError::SequenceConflict);
         }
-        if let Some(outcome) = precheck_agent_time(agent, request)? {
+        if let Some(outcome) = precheck_agent_recovery(current, agent, request)? {
             return Ok(SandboxRuntimeLossApplication::Complete(outcome));
         }
-        if request.native_retirement_finality && !retirement_debt_is_local(agent) {
-            return Ok(SandboxRuntimeLossApplication::Complete(
-                SandboxRuntimeLossOutcome::NotEligible,
-            ));
-        }
-        if !agent.status.is_live() {
+        if !agent.status.is_live() && agent.status != AgentStatus::Stopping {
             continue;
         }
         let (next, logs) = recover_agent(
@@ -180,20 +266,29 @@ pub fn apply_sandbox_runtime_loss(
         .collect::<Vec<_>>();
     let mut sandbox = current.clone();
     sandbox
-        .recover_runtime_loss(
+        .recover_runtime_loss_with_cause(
             &recovered,
             request.retain_runtime,
+            request.interruption_cause,
             request.observed_at.clone(),
         )
         .map_err(|error| corrupt(&error.to_string()))?;
-    if current.status != SandboxStatus::Retiring {
-        sandbox.lifecycle.interruption = Some(super::super::SandboxInterruption {
-            cause: request.interruption_cause,
-            detected_at: request.observed_at.clone(),
-            memory_limit_mib: current.profile.content.memory_mib,
-        });
-        sandbox
-            .validate()
+    // Native loss recovery admits a replacement incarnation on the retained
+    // Home. Reserve its generation at admission, before any provider effect.
+    if sandbox.status == SandboxStatus::Reviving
+        && request.retain_runtime
+        && sandbox.lifecycle.suspended_runtime.is_some()
+        && sandbox
+            .lifecycle
+            .home
+            .as_ref()
+            .is_some_and(|home| home.retained_native_claim().is_some())
+    {
+        sandbox.lifecycle.runtime_generation_high_water =
+            crate::sandbox::next_replacement_runtime_generation(
+                sandbox.lifecycle.runtime_generation_high_water,
+                &recovered,
+            )
             .map_err(|error| corrupt(&error.to_string()))?;
     }
     if sandbox.status != current.status {
@@ -213,10 +308,24 @@ pub fn apply_sandbox_runtime_loss(
     } else {
         SandboxRuntimeLossOutcome::RecoveryScheduled
     };
+    let recovery_image = if sandbox.lifecycle.suspended_runtime.is_none()
+        && sandbox.status == SandboxStatus::Reviving
+        && sandbox
+            .operation_lease()
+            .is_some_and(|lease| lease.op_kind == MajorOpKind::ReviveSandbox)
+    {
+        current
+            .runtime
+            .as_ref()
+            .map(|binding| binding.runtime_version.clone())
+    } else {
+        None
+    };
     Ok(SandboxRuntimeLossApplication::Persist(Box::new(
         SandboxRuntimeLossMutation {
             expected_revision: current.revision,
             sandbox,
+            recovery_image,
             agents: changes,
             events,
             outcome,
@@ -241,13 +350,14 @@ pub fn precheck_sandbox_runtime_loss(
     current
         .validate()
         .map_err(|error| corrupt(&error.to_string()))?;
-    if current.revision != request.expected_revision || current.runtime != request.expected_runtime
+    if current.revision != request.expected_revision
+        || current.runtime != request.expected_runtime
+        || current.operation_lease() != request.expected_lease.as_ref()
     {
         return Ok(Some(SandboxRuntimeLossOutcome::Superseded));
     }
     if request.native_retirement_finality
-        && (current.status != SandboxStatus::Retiring
-            || current.work.step != super::super::SandboxWorkStep::StopAgents
+        && (!has_retirement_custody(current)
             || request.retain_runtime
             || current
                 .runtime
@@ -275,7 +385,7 @@ pub fn precheck_runtime_loss_agents<'a>(
     let mut ids = BTreeSet::new();
     for agent in agents {
         validate_agent_identity(current, agent, &mut ids)?;
-        if let Some(outcome) = precheck_agent_time(agent, request)? {
+        if let Some(outcome) = precheck_agent_recovery(current, agent, request)? {
             return Ok(Some(outcome));
         }
     }
@@ -298,10 +408,64 @@ fn validate_agent_identity<'a>(
     Ok(())
 }
 
-fn precheck_agent_time(
+#[doc(hidden)]
+pub fn is_native_retirement_sandbox(sandbox: &Sandbox) -> bool {
+    sandbox
+        .runtime
+        .as_ref()
+        .is_some_and(|binding| binding.runtime_id.starts_with("agent-sandbox:"))
+        || sandbox
+            .lifecycle
+            .suspended_runtime
+            .as_deref()
+            .is_some_and(|binding| binding.runtime_id.starts_with("agent-sandbox:"))
+        || sandbox
+            .lifecycle
+            .home
+            .as_ref()
+            .is_some_and(|home| home.request.policy.is_native_vct())
+}
+
+fn non_native_retirement_restart_eligible(
+    sandbox: &Sandbox,
+    request: &SandboxRuntimeLossRequest,
+) -> bool {
+    has_retirement_custody(sandbox)
+        && !request.native_retirement_finality
+        && !request.retain_runtime
+        && !is_native_retirement_sandbox(sandbox)
+        && sandbox.lifecycle.suspended_runtime.is_none()
+        && sandbox.runtime.as_ref().is_some_and(|binding| {
+            binding.boot_id.is_some()
+                && binding
+                    .provision_generation
+                    .is_some_and(|generation| generation > 0)
+        })
+}
+
+fn has_retirement_custody(sandbox: &Sandbox) -> bool {
+    sandbox.status == SandboxStatus::Retiring
+        && sandbox
+            .operation_lease()
+            .is_some_and(|lease| lease.op_kind == MajorOpKind::RetireSandbox)
+}
+
+fn precheck_agent_recovery(
+    sandbox: &Sandbox,
     agent: &Agent,
     request: &SandboxRuntimeLossRequest,
 ) -> Result<Option<SandboxRuntimeLossOutcome>, SandboxStoreError> {
+    if sandbox.status == SandboxStatus::Retiring {
+        if agent.status == AgentStatus::Restarting
+            && !request.native_retirement_finality
+            && !non_native_retirement_restart_eligible(sandbox, request)
+        {
+            return Ok(Some(SandboxRuntimeLossOutcome::NotEligible));
+        }
+        if !retirement_debt_is_local(agent) {
+            return Ok(Some(SandboxRuntimeLossOutcome::NotEligible));
+        }
+    }
     let updated_at = seconds_from_rfc3339(&agent.updated_at)
         .ok_or_else(|| corrupt("stored Agent update time is invalid"))?;
     Ok(
@@ -318,12 +482,9 @@ mod tests;
 /// Keep this check in the aggregate transaction as well as before provider I/O.
 #[doc(hidden)]
 pub fn retirement_debt_is_local(agent: &Agent) -> bool {
-    agent.work.cleanup_debt.iter().all(|debt| {
-        matches!(
-            debt.step,
-            crate::sandbox::AgentWorkStep::AddWorktree
-                | crate::sandbox::AgentWorkStep::MaterializeHome
-                | crate::sandbox::AgentWorkStep::OpenConversation
-        )
-    })
+    agent
+        .work
+        .cleanup_debt
+        .iter()
+        .all(|debt| debt.is_retirement_local())
 }

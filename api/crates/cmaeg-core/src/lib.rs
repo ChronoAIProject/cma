@@ -3,7 +3,6 @@
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
 
 /// Channel definitions and their validation rules.
 pub mod channel;
@@ -46,10 +45,12 @@ pub mod seal;
 pub mod ids;
 
 /// OpenAPI views of protocol serialization shapes.
+#[cfg(feature = "openapi")]
 pub mod schema;
 
 /// A first validation failure, expressed as a JSON pointer into the value.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ValidationError {
     /// Pointer to the invalid value, such as `/profile/model`.
@@ -93,6 +94,34 @@ pub(crate) fn require_string(
         return Err(ValidationError::new(
             pointer,
             format!("must contain at most {max} bytes"),
+        ));
+    }
+    Ok(())
+}
+
+/// Return a validation failure for a required identifier or display-name string.
+///
+/// Rejects empty or Unicode whitespace-only values, strictly rejects leading or
+/// trailing Unicode whitespace rather than silently mutating persisted values,
+/// and enforces the `1..=max` UTF-8 byte bound. Free-form fields that
+/// intentionally permit whitespace continue to use [`require_string`].
+pub(crate) fn require_trimmed_string(
+    value: &str,
+    pointer: &str,
+    max: usize,
+) -> Result<(), ValidationError> {
+    require_string(value, pointer, 1, max)?;
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return Err(ValidationError::new(
+            pointer,
+            "must not be empty or whitespace-only",
+        ));
+    }
+    if trimmed.len() != value.len() {
+        return Err(ValidationError::new(
+            pointer,
+            "must not have leading or trailing whitespace",
         ));
     }
     Ok(())

@@ -48,24 +48,31 @@ it.each(['', '-1', 'garbage', '999999999999999', new Date(0).toUTCString()])(
 it('supplies one enforced retry schedule while preserving unrelated established cadence', async () => {
   vi.useFakeTimers();
   try {
-    const { observeRead } = await import('./readObserver');
+    const { watchRecovery } = await import('../../data/readScheduler');
+    const { createReadRuntime } = await import('../../data/readRuntime');
+    const runtime = createReadRuntime();
     const { retrySchedule, rateLimitDelay } = await import('./readRetry');
     vi.spyOn(Math, 'random').mockReturnValue(0);
     const error = new ApiError(429, 'Busy', undefined, undefined, 12_000);
     expect(rateLimitDelay(error, 5000)).toBe(12_000);
     expect(rateLimitDelay(new ApiError(503, 'Offline'), 5000)).toBe(5000);
     const read = vi.fn(async () => retrySchedule(error, 1));
-    const observer = observeRead(read);
+    const observer = watchRecovery(
+      runtime,
+      { identity: ['owner', 0, 'manager', 'agent', 'fixture', 'retry'] },
+      read,
+    );
     await vi.advanceTimersByTimeAsync(0);
     for (let i = 0; i < 11; i++) {
-      observer.refresh();
-      observer.hint();
+      observer.refresh('mutation');
+      observer.refresh('event');
       await vi.advanceTimersByTimeAsync(1000);
     }
     expect(read).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(1000);
     expect(read).toHaveBeenCalledTimes(2);
     observer.dispose();
+    runtime.queryClient.clear();
   } finally {
     vi.useRealTimers();
   }

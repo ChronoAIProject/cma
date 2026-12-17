@@ -161,13 +161,18 @@ async fn discovery_refuses_metadata_spec_readiness_or_template_identity_drift() 
             "target" => row["spec"]["replicas"] = json!(1001),
             _ => row["status"]["readyReplicas"] = json!(-1),
         }
+        let dynamic: kube::api::DynamicObject = serde_json::from_value(row.clone()).unwrap();
+        assert!(fixture.client.discover(&dynamic).await.is_err(), "{change}");
         fixture
             .state
             .lock()
             .unwrap()
             .list_replies
             .push_back((200, page(vec![row], None, "1")));
-        assert!(fixture.client.inventory().await.is_err(), "{change}");
+        assert!(
+            fixture.client.inventory().await.unwrap().is_empty(),
+            "{change}"
+        );
     }
 }
 
@@ -215,4 +220,64 @@ async fn inventory_requires_complete_consistent_nonduplicating_bounded_pages() {
             .all(|(call, _)| call.starts_with("GET ") || call.starts_with("POST ")));
         assert!(state.list_queries[1].contains("continue=next"));
     }
+}
+
+#[tokio::test]
+async fn recorded_pool_definition_absence_checks_surviving_identity() {
+    let fixture = Fixture::new().await;
+    let binding = fixture.client.configure(&spec(), 2).await.unwrap().binding;
+    let pool = format!(
+        "{}/sandboxwarmpools/{}",
+        super::fixture::prefix(),
+        binding.name
+    );
+    let template = format!(
+        "{}/sandboxtemplates/{}",
+        super::fixture::prefix(),
+        binding.template_name
+    );
+    for (missing, surviving) in [(&pool, &template), (&template, &pool)] {
+        let original = fixture.state.lock().unwrap().rows.remove(missing).unwrap();
+        let expected = crate::AdapterError::NativePoolDefinitionAbsent {
+            pool: missing == &pool,
+            template: missing == &template,
+        };
+        assert_eq!(
+            fixture.client.bound_resources(&binding).await.unwrap_err(),
+            expected
+        );
+        let old_uid = {
+            let mut state = fixture.state.lock().unwrap();
+            let object = state.rows.get_mut(surviving).unwrap();
+            let uid = object["metadata"]["uid"].clone();
+            object["metadata"]["uid"] = json!("replacement");
+            uid
+        };
+        assert!(matches!(
+            fixture.client.bound_resources(&binding).await,
+            Err(crate::AdapterError::NativePoolBindingUidMismatch)
+        ));
+        {
+            let mut state = fixture.state.lock().unwrap();
+            state.rows.get_mut(surviving).unwrap()["metadata"]["uid"] = old_uid;
+            state.rows.insert(missing.clone(), original);
+        }
+        fixture.client.bound_resources(&binding).await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn zero_list_mode_inventory_fails_closed_when_reflector_not_synced() {
+    let fixture = Fixture::new().await;
+    fixture.state.lock().unwrap().calls.clear();
+    let zero_list = fixture.client.clone().with_zero_list_mode(true);
+    let err = zero_list.inventory().await.unwrap_err();
+    assert!(
+        matches!(err, crate::AdapterError::Unavailable(ref msg) if msg == "warm pool reflector not synced"),
+        "expected unsynced reflector unavailable error, got {err:?}"
+    );
+    assert!(
+        fixture.state.lock().unwrap().calls.is_empty(),
+        "zero-LIST pool inventory must fail closed with zero K8s LIST calls when reflector is not synced"
+    );
 }

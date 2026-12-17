@@ -16,8 +16,8 @@ async function captureThemes(page: Page, info: TestInfo, name: string) {
   }
 }
 
-for (const purpose of ['image_rotation', 'revive'] as const) {
-  test(`LOCAL task menu retires its parked ${purpose} environment through explicit confirmation`, async ({
+for (const parkedStatus of ['active', 'paused'] as const) {
+  test(`LOCAL task menu retires its parked ${parkedStatus} environment through explicit confirmation`, async ({
     page,
     baseURL,
   }, info) => {
@@ -25,11 +25,10 @@ for (const purpose of ['image_rotation', 'revive'] as const) {
     const boundary = new LocalStartup();
     boundary.sandbox = {
       ...boundary.sandbox,
-      status: purpose === 'revive' ? 'reviving' : 'rotating',
+      status: parkedStatus,
       lifecycle: {
         pause: { allowed: false },
         revive: { allowed: false },
-        operation: { purpose, phase: 'conversation_reopen', started_at: localTime },
         result: {
           state: 'failed',
           code: 'runtime_update_parked',
@@ -72,7 +71,7 @@ for (const purpose of ['image_rotation', 'revive'] as const) {
     );
     const deletes: { path: string; key?: string; body: string | null }[] = [];
     let inaccessible = false;
-    const uncertain = purpose === 'revive';
+    const uncertain = parkedStatus === 'paused';
     await page.route(`**/api/v1/sandboxes/${boundary.sandbox.id}`, async (route) => {
       const request = route.request();
       if (request.method() === 'GET')
@@ -100,15 +99,20 @@ for (const purpose of ['image_rotation', 'revive'] as const) {
     });
     await page.goto('/agent-manager');
     await navigation(page, true);
+    await page.locator('.runtime-attention > summary').click();
     const menu = resourceRow(page, 'agent', boundary.agent.id).getByRole('button', {
       name: /^Options for/,
     });
     await menu.click();
     const remove = page.getByRole('menuitem', { name: /^Delete environment…/ });
     await expect(remove).not.toHaveAttribute('aria-disabled', 'true');
-    await expect(page.getByRole('menuitem', { name: /^Stop\b/ })).toContainText(
-      'Delete environment',
-    );
+    const stop = page.getByRole('menuitem', { name: /^Stop\b/ });
+    if (parkedStatus === 'paused') {
+      await expect(stop).toHaveAttribute('aria-disabled', 'true');
+      await expect(stop).toContainText('Delete environment');
+    } else {
+      await expect(stop).toBeEnabled();
+    }
     await expect(page.getByRole('menuitem', { name: /^Delete (?!environment)/ })).toHaveAttribute(
       'aria-disabled',
       'true',
@@ -138,7 +142,7 @@ for (const purpose of ['image_rotation', 'revive'] as const) {
       await pending.getByRole('button', { name: 'Check request', exact: true }).click();
     }
     await expect(
-      page.getByText('Sandbox delete request accepted. Cleanup continues in the background.'),
+      page.getByRole('list', { name: 'Current notifications' }).getByText('Deleting 1 environment'),
     ).toBeVisible();
     expect(deletes).toHaveLength(uncertain ? 2 : 1);
     expect(deletes[0]).toMatchObject({
@@ -149,13 +153,20 @@ for (const purpose of ['image_rotation', 'revive'] as const) {
     expect(deletes[0]!.key).toBeTruthy();
     if (uncertain) expect(deletes[1]).toEqual(deletes[0]);
     await page.reload();
-    await page.getByRole('button', { name: /View Sandbox deletion status/ }).click();
+    await page
+      .getByRole('list', { name: 'Current notifications' })
+      .getByRole('button', { name: 'Deletion status', exact: true })
+      .click();
+    await page.getByRole('button', { name: /View deletion status for Sandbox/ }).click();
     const progress = page.getByRole('dialog', { name: 'Deleting Sandbox', exact: true });
     await expect(progress).toBeVisible();
     await expect(page.getByRole('dialog', { name: 'Sandbox deleted', exact: true })).toHaveCount(0);
     await captureThemes(page, info, 'accepted-progress');
     inaccessible = true;
-    await expect(progress).toContainText('Deletion could not be verified');
+    const unverified = page.getByRole('dialog', { name: 'Sandbox deletion status', exact: true });
+    await expect(unverified).toContainText('Deletion could not be verified');
+    await expect(unverified).toContainText('Needs verification');
+    await expect(unverified).not.toContainText(boundary.sandbox.name);
     await expect(page.getByRole('dialog', { name: 'Sandbox deleted', exact: true })).toHaveCount(0);
     inaccessible = false;
     boundary.sandbox = {
@@ -163,7 +174,7 @@ for (const purpose of ['image_rotation', 'revive'] as const) {
       status: 'retired',
       revision: boundary.sandbox.revision + 1,
     };
-    await progress.getByRole('button', { name: 'Refresh status', exact: true }).click();
+    await unverified.getByRole('button', { name: 'Refresh status', exact: true }).click();
     await expect(page.getByRole('dialog', { name: 'Sandbox deleted', exact: true })).toBeVisible();
     expect(deletes).toHaveLength(uncertain ? 2 : 1);
     expect(boundary.writes).toEqual([]);

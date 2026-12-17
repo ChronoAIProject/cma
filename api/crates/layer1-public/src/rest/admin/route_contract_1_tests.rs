@@ -11,6 +11,7 @@ async fn owner_names_follow_authorized_cross_owner_reads_and_never_grant_control
         .unwrap();
     for path in [
         "/api/v1/admin/sandboxes",
+        "/api/v1/admin/sandboxes/overview",
         "/api/v1/admin/sandboxes/sbx_names",
         "/api/v1/admin/activity",
     ] {
@@ -143,6 +144,46 @@ async fn settings_support_read_replace_presence_aware_patch_and_reset() {
     assert_eq!(reset["revision"], 3);
     assert_eq!(reset["settings"], initial["settings"]);
     assert_eq!(fixture.activity.records.lock().unwrap().len(), 4);
+}
+
+#[tokio::test]
+async fn platform_settings_attribution_requires_activity_permission_and_covers_only_changed_settings(
+) {
+    let fixture = fixture(false);
+    let changed = send(
+        &fixture.app,
+        Method::PATCH,
+        "/api/v1/admin/settings",
+        Some(json!({"expected_revision": 0, "marketplace": {"enabled": false}})),
+        [Capability::ConfigurePlatform],
+    )
+    .await;
+    assert_eq!(changed.status(), StatusCode::OK);
+    assert!(response_json(changed)
+        .await
+        .get("setting_changes")
+        .is_none());
+
+    let read = send(
+        &fixture.app,
+        Method::GET,
+        "/api/v1/admin/settings",
+        None,
+        [Capability::ConfigurePlatform, Capability::ReadActivityLog],
+    )
+    .await;
+    assert_eq!(read.status(), StatusCode::OK);
+    let read = response_json(read).await;
+    let changes = read["setting_changes"].as_object().unwrap();
+    assert_eq!(changes.len(), 1);
+    let stamp = &changes["marketplace"];
+    assert_eq!(stamp["revision"], 1);
+    assert!(stamp["actor_reference"]
+        .as_str()
+        .unwrap()
+        .starts_with("actor-"));
+    assert!(stamp.get("actor").is_none());
+    assert!(layer2_core::seconds_from_rfc3339(stamp["at"].as_str().unwrap()).is_some());
 }
 
 #[tokio::test]
@@ -391,6 +432,22 @@ async fn sandbox_routes_filter_read_events_and_retire_idempotently() {
     assert_eq!(listed["items"][0]["id"], "sbx_wanted");
     assert_eq!(listed["items"][0]["agent_count"], 0);
 
+    let overview = send(
+        &fixture.app,
+        Method::GET,
+        "/api/v1/admin/sandboxes/overview",
+        None,
+        [Capability::ReadAllSandboxes],
+    )
+    .await;
+    assert_eq!(overview.status(), StatusCode::OK);
+    let counts = response_json(overview).await;
+    assert_eq!(counts["running"], 2);
+    assert_eq!(counts["paused"], 0);
+    assert_eq!(counts["retiring"], 0);
+    assert!(counts["observed_at"].is_string());
+    assert!(counts.get("items").is_none());
+
     let detail = send(
         &fixture.app,
         Method::GET,
@@ -442,5 +499,7 @@ async fn sandbox_routes_filter_read_events_and_retire_idempotently() {
         .await
         .unwrap();
     assert_eq!(events.len(), 2);
-    assert_eq!(fixture.activity.records.lock().unwrap().len(), 5);
+    let records = fixture.activity.records.lock().unwrap();
+    assert_eq!(records.len(), 6);
+    assert_eq!(records[1].action, layer2_core::ActivityAction::Read);
 }

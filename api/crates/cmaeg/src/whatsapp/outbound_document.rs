@@ -3,8 +3,7 @@
 mod compound;
 #[path = "outbound_document/package.rs"]
 mod package;
-#[path = "outbound_document/xml.rs"]
-mod xml;
+pub(crate) use cmaeg_whatsapp::document_xml as xml;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Document {

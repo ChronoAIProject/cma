@@ -1,0 +1,10 @@
+[
+  {
+    "issue": 5407,
+    "source": "src/services/RelayCapabilities.tsx",
+    "primitive": "data",
+    "browserSpec": "migration/s2b-07.check.ts",
+    "scenario": "Gateway retains capability discovery while navigating to a consumer",
+    "status": "migrated"
+  }
+]

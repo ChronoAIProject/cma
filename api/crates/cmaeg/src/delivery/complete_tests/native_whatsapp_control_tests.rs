@@ -136,6 +136,7 @@ async fn native_whatsapp_buttons_and_lists_persist_before_send_then_bind_exact_r
                 channel: &f.channel,
                 first_send_done: false,
                 gate: &gate,
+                wire: None,
             };
             let (receipt, _) = sender.reply(&ctx, &f.event, &controls(list)).await;
             assert!(matches!(
@@ -196,6 +197,7 @@ async fn native_whatsapp_unknown_acceptance_and_binding_failure_never_consume_or
             channel: &f.channel,
             first_send_done: false,
             gate: &gate,
+            wire: None,
         };
         let (receipt, _) = sender.reply(&ctx, &f.event, &controls(false)).await;
         assert!(
@@ -241,6 +243,7 @@ async fn native_whatsapp_disabled_issuance_keeps_text_fallback_and_issued_callba
         channel: &f.channel,
         first_send_done: false,
         gate: &gate,
+        wire: None,
     };
     let (receipt, _) = sender.reply(&ctx, &f.event, &controls(false)).await;
     assert!(matches!(
@@ -286,6 +289,7 @@ async fn native_whatsapp_lost_binding_ack_recovers_exact_authority_without_resen
             channel: &f.channel,
             first_send_done: false,
             gate: &gate,
+            wire: None,
         };
         let (receipt, _) = sender.reply(&ctx, &f.event, &controls(false)).await;
         if mode == 4 {

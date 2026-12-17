@@ -146,6 +146,15 @@ pub struct LedgerBindingArtifactV1 {
 }
 
 impl LedgerBindingArtifactV1 {
+    pub fn parse_for(
+        bytes: &[u8],
+        accepted: &LedgerBindingV1,
+    ) -> Result<Self, LedgerBindingRefusal> {
+        let artifact = Self::parse(bytes)?;
+        artifact.binding.validate_for(accepted)?;
+        Ok(artifact)
+    }
+
     pub fn parse(bytes: &[u8]) -> Result<Self, LedgerBindingRefusal> {
         if bytes.len() > MAX_LEDGER_BINDING_BYTES {
             return Err(LedgerBindingRefusal::Oversized);

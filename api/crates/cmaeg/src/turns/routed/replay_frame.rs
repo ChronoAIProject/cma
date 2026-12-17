@@ -1,6 +1,14 @@
 //! Negotiated diagnostics do not participate in execution or delivery identity.
-use super::{storage, ExecutionError};
+use super::{storage, ExecutionError, ReplayEffect};
 use crate::providers::{parse_event, RecoveryEvent, ResponsesEvent, SseFrame};
+
+pub(super) fn bounded_effect_hash(effect: &ReplayEffect) -> Result<String, ExecutionError> {
+    let bytes = storage::bytes(effect)?;
+    if bytes.len() > 256 * 1024 {
+        return Err(ExecutionError::Invalid);
+    }
+    Ok(storage::hash(&bytes))
+}
 
 pub(super) fn hash(frame: &RecoveryEvent, negotiated: bool) -> Result<String, ExecutionError> {
     if !negotiated

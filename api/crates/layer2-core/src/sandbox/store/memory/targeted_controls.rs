@@ -21,7 +21,9 @@ pub(super) fn apply(
     let mode = if create { Mode::Reserve } else { Mode::Lookup };
     Ok(match execute(store, request, mode)? {
         TargetedControlInspection::Existing(existing) => Some(*existing),
-        TargetedControlInspection::Missing | TargetedControlInspection::NotAdmitted => None,
+        TargetedControlInspection::Missing
+        | TargetedControlInspection::MissingAfterOutputAdvance
+        | TargetedControlInspection::NotAdmitted => None,
     })
 }
 
@@ -47,6 +49,10 @@ fn execute(
         .agent_command_keys
         .get(&key)
         .map(|id| {
+            // Recovery may inspect the control before verifying the full pair.
+            if mode == Mode::Reserve && state.queued_interrupts.contains_key(id) {
+                return Err(CommandLedgerError::IdempotencyConflict);
+            }
             let record = state
                 .agent_commands
                 .get(id)
@@ -100,12 +106,23 @@ fn execute(
     // Match Mongo rollback: even an audit or sidecar failure after staging the
     // ordinary command leaves no key, order, audit or partial control behind.
     let mut candidate = state.clone();
+    let result = stage(&mut candidate, &request, &response)?;
+    request.command.require_current_authority()?;
+    *state = candidate;
+    Ok(TargetedControlInspection::Existing(Box::new(result)))
+}
+
+pub(super) fn stage(
+    candidate: &mut State,
+    request: &TargetedControlReservation,
+    response: &AdmittedAgentCommand,
+) -> Result<AdmittedTargetedControl, CommandLedgerError> {
     let CommandReservationResult::Created(record) =
-        super::agent_commands::reserve(&mut candidate, &request.command)?
+        super::agent_commands::reserve(candidate, &request.command)?
     else {
         return Err(CommandLedgerError::IdempotencyConflict);
     };
-    let result = request.bind(*record, &response)?;
+    let result = request.bind(*record, response)?;
     if candidate
         .targeted_controls
         .insert(result.binding.command_id.clone(), result.binding.clone())
@@ -113,12 +130,10 @@ fn execute(
     {
         return Err(CommandLedgerError::Corrupt);
     }
-    request.command.require_current_authority()?;
-    *state = candidate;
-    Ok(TargetedControlInspection::Existing(Box::new(result)))
+    Ok(result)
 }
 
-fn response(
+pub(super) fn response(
     state: &State,
     request: &TargetedControlReservation,
 ) -> Result<AdmittedAgentCommand, CommandLedgerError> {

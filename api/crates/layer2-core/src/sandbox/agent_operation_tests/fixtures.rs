@@ -82,6 +82,7 @@ pub(super) fn test_agent(status: AgentStatus, first_message: Option<&str>) -> Ag
         capabilities: full_capabilities(),
         status,
         conversation: ConversationState {
+            turn_timeout: None,
             preferences: Default::default(),
             managed_guidance_revision: 0,
             observations: Default::default(),
@@ -97,7 +98,7 @@ pub(super) fn test_agent(status: AgentStatus, first_message: Option<&str>) -> Ag
             operation: None,
             queued_messages: Vec::new(),
         },
-        work: AgentWorkState::new(AgentWorkStep::None, NOW.into()),
+        work: AgentWorkState::settled(NOW.into()),
         failure: None,
         title: None,
         created_at: NOW.into(),
@@ -115,19 +116,30 @@ pub(super) fn test_agent(status: AgentStatus, first_message: Option<&str>) -> Ag
 pub(super) async fn seed_active_parent(store: &InMemorySandboxStore) -> Sandbox {
     let mut sandbox = crate::sandbox::lifecycle_test_support::sandbox();
     sandbox.id = SandboxId("sbx_operations".into());
+    sandbox.lifecycle.home = Some(Box::new(
+        crate::sandbox::lifecycle_test_support::retained_launch_home(&sandbox.id),
+    ));
+    sandbox.lifecycle.runtime_generation_high_water = 1;
+    let binding = sandbox.runtime.as_mut().unwrap();
+    binding.provision_generation = Some(1);
+    binding.boot_id = Some("a".repeat(32));
     sandbox.revision = 1;
     store.create_sandbox(sandbox.clone()).await.unwrap();
     sandbox
 }
 
 pub(super) fn authorize_first_message_work(agent: &mut Agent, fence: u64) {
-    agent.work.step = AgentWorkStep::DispatchFirstMessage;
-    agent.work.next_fence = fence + 1;
-    agent.work.lease = Some(AgentWorkLease {
-        holder: WORKER.into(),
-        fence,
-        expires_at: "2026-09-05T00:05:00Z".into(),
-    });
+    use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+    let mut lease = ActiveOpLease::successor(
+        None,
+        format!("first-input:{}", agent.id),
+        MajorOpKind::Turn,
+        WORKER.into(),
+        crate::seconds_from_rfc3339(NOW).unwrap() as i64 * 1000,
+    )
+    .unwrap();
+    lease.op_fence = fence;
+    agent.hydrate_operation_lease(Some(lease));
 }
 
 pub(super) fn work_authority(fence: u64) -> AgentWorkAuthority {
@@ -217,7 +229,7 @@ pub(super) fn completing_sender(
                     &id,
                     3,
                     &mut AgentMessageAssembly::default(),
-                    ConversationUpdate::TurnEnded(PromptResponse::new(reason)),
+                    &ConversationUpdate::TurnEnded(PromptResponse::new(reason)),
                     LATEST.into(),
                 )
                 .await
@@ -334,6 +346,8 @@ impl AgentRuntimeRegistry for TestRuntimeRegistry {
 #[derive(Default)]
 pub(super) struct RejectingConversationStore {
     pub(super) inner: InMemorySandboxStore,
+    pub(super) hold_commit_reply: Option<tokio::sync::Notify>,
+    pub(super) parent_reads: AtomicUsize,
     pub(super) reject_commits: AtomicBool,
     pub(super) conflict_commits: AtomicBool,
     pub(super) commit_attempts: AtomicUsize,
@@ -396,6 +410,7 @@ impl SandboxStore for RejectingConversationStore {
     }
 
     async fn get_sandbox(&self, id: &SandboxId) -> Result<Option<Sandbox>, SandboxStoreError> {
+        self.parent_reads.fetch_add(1, Ordering::SeqCst);
         self.inner.get_sandbox(id).await
     }
 

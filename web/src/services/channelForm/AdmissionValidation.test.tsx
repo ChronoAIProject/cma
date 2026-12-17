@@ -1,10 +1,11 @@
 import { useRef, useState } from 'react';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
-import { AdvancedFields } from './AdvancedFields';
-import { TextField } from './Fields';
-import { SetupPolicy } from './SetupSections';
-import { ValidationError } from './ValidationError';
+import { fieldPointer, reconcileEntities, submissionIssue } from '../studio/fieldRegistry';
+import { AdvancedFields } from '../studio/StudioFields';
+import { TextField } from '../studio/FieldControls';
+import { SetupPolicy } from './studio.test-support';
+import { IssueSummary } from '../studio/IssueSummary';
 import type { Fields } from './model';
 
 const allowlist = { type: 'allowlist', sender_ids: ['sender-a', 'sender-a'] };
@@ -32,6 +33,11 @@ function Form({
 }) {
   const root = useRef<HTMLDivElement>(null);
   const [refused, setRefused] = useState(false);
+  const entities = reconcileEntities({ draft: value, routing: {}, credentials: {} });
+  const issue = submissionIssue(error, {
+    entities,
+    managedAdmission: Boolean(value.connection_ref),
+  });
   return (
     <div ref={root}>
       <TextField label="Channel name" value="Retained draft" onChange={vi.fn()} />
@@ -40,7 +46,16 @@ function Form({
       </AdvancedFields>
       <SetupPolicy value={value} onChange={onChange} />
       <button onClick={() => setRefused(true)}>Show refusal</button>
-      {refused ? <ValidationError error={error} canEdit root={root} /> : null}
+      {refused ? (
+        <IssueSummary
+          issue={{
+            path: issue.field && fieldPointer(issue.field, entities),
+            message: issue.message,
+          }}
+          canEdit
+          root={root}
+        />
+      ) : null}
     </div>
   );
 }

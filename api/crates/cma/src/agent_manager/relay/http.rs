@@ -1,13 +1,15 @@
 use super::*;
 use axum::{
-    body::{to_bytes, Body},
+    body::Body,
     extract::{Request, State},
-    http::{header, StatusCode},
+    http::{header, Method, StatusCode},
     middleware::Next,
     response::{IntoResponse, Response},
 };
-use environment_diagnostics::EnvironmentRead;
-use futures_util::StreamExt;
+use futures_util::{future::BoxFuture, StreamExt};
+use relay_diagnostics::{peer_live_forbidden, peer_live_refusal, RelayDiagnostic};
+
+pub(super) use public_access::authorize_public;
 
 pub(super) async fn route(
     State(relay): State<Arc<Relay>>,
@@ -26,12 +28,25 @@ pub(super) async fn route(
     response
 }
 
-async fn route_request(
+fn route_request(
     relay: Arc<Relay>,
     request: Request,
     next: Next,
     settings: bool,
+) -> BoxFuture<'static, Response> {
+    // Keep relay routing state out of the shared HTTP middleware poll frame.
+    Box::pin(route_request_inner(relay, request, next, settings))
+}
+
+async fn route_request_inner(
+    relay: Arc<Relay>,
+    mut request: Request,
+    next: Next,
+    settings: bool,
 ) -> Response {
+    if let Some(ingress::RefusedBody(observer)) = request.extensions().get() {
+        return capacity::refused(*observer);
+    }
     if relay.observation.get().is_some() && observation::eligible(&request) {
         return observation::route(&relay, request, next).await;
     }
@@ -40,25 +55,37 @@ async fn route_request(
     let file_read = !private && file_read::eligible(request.uri().path(), request.method());
     let cancellation = queued_cancellation::agent_id(&request);
     let is_cancellation = cancellation.is_some();
+    let mut diagnostic = RelayDiagnostic::from_request(&request);
     if let Some(id) = cancellation.as_ref().filter(|_| proof.is_none()) {
         return queued_cancellation::try_local(&relay, id, request, next).await;
     }
     let Some(id) = cancellation.or_else(|| agent_path(request.uri().path(), private)) else {
         return if private || proof.is_some() {
-            StatusCode::FORBIDDEN.into_response()
+            peer_live_forbidden(diagnostic.as_ref(), Refusal::InvalidAgent)
         } else {
             next.run(request).await
         };
     };
-    // With owner routing disabled, a Settings write still needs the owner's
-    // authority: without it the ownership fence refuses every commit. Serve it
-    // under a local owner and never forward it to a peer (#2267).
+    // Settings still needs the local owner's write fence when routing is disabled.
     let local_settings = settings && relay.settings_owner_routing.get().is_none();
     if local_settings && proof.is_some() {
         // An enabled ingress can reach a replica with this rollout still disabled.
         return StatusCode::FORBIDDEN.into_response();
     }
-    // Route operations whose publication or runtime effects require execution-owner authority.
+    // Stop admits durable work locally and keeps its control permit through the reply.
+    if !private && proof.is_none() && capacity::local_stop(request.uri().path(), request.method()) {
+        if request
+            .extensions()
+            .get::<layer1_public::AuthenticatedSubject>()
+            .is_none()
+        {
+            return next.run(request).await;
+        }
+        let Ok(permit) = relay.acquire_public(capacity::Class::Control).await else {
+            return capacity::refused(false);
+        };
+        return retain(next.run(request).await, permit);
+    }
     if !private
         && proof.is_none()
         && !settings
@@ -74,117 +101,172 @@ async fn route_request(
     {
         return layer1_public::auth::NotAuthenticated.into_response();
     }
-    let mut environment = EnvironmentRead::from_request(&request);
-    let observer = request
-        .uri()
-        .path()
-        .starts_with("/internal/agent-manager/v1/live/");
     let class = capacity::class(request.uri().path(), request.method());
-    let Ok(slot) = relay.acquire(class) else {
-        return capacity::refused(observer);
-    };
+    let observer = class == capacity::Class::Observer;
     // A draining receiver must authenticate the signed hop before reporting
     // handoff. Public ingress and unrelated coordinator failures still refuse.
-    let draining_file_peer = file_read && proof.is_some() && relay.coordinator.is_draining();
-    if !relay.coordinator.is_ready() && !draining_file_peer {
-        return unavailable_with(environment.as_ref(), Refusal::CoordinatorNotReady);
+    let write_handoff_route = relay.authentication.file_write_handoff_enabled()
+        && !private
+        && request.method() == axum::http::Method::POST
+        && request.uri().path().ends_with("/files");
+    let draining_peer = (file_read || write_handoff_route || settings)
+        && proof.is_some()
+        && relay.coordinator.is_draining();
+    if !relay.coordinator.is_ready() && !draining_peer {
+        return unavailable_with(diagnostic.as_ref(), Refusal::CoordinatorNotReady);
     }
     let body_limit = body_limit(request.uri().path());
-    let Ok(_body_budget) = relay
-        .body_budget
-        .clone()
-        .try_acquire_many_owned(body_limit as u32)
-    else {
-        metrics::counter!("cma_relay_refusals_total", "class" => "ordinary", "reason" => "body_budget").increment(1);
-        return capacity::refused(observer);
+    let pool = relay.body_intake(request.uri().path(), request.method());
+    let Ok(budget) = body_intake::take(pool, &mut request, body_limit) else {
+        metrics::counter!("cma_relay_refusals_total", "class" => class.label(), "reason" => "body_budget").increment(1);
+        return peer_live_refusal(
+            diagnostic.as_ref(),
+            Refusal::BodyBudgetExhausted,
+            capacity::refused(observer),
+        );
     };
     let (parts, body) = request.into_parts();
-    let bytes = match tokio::time::timeout(Duration::from_secs(5), to_bytes(body, body_limit)).await
-    {
-        Ok(Ok(bytes)) => bytes,
-        _ => return StatusCode::PAYLOAD_TOO_LARGE.into_response(),
+    let Ok((bytes, _body_budget)) = body_intake::collect(body, budget).await else {
+        return peer_live_refusal(
+            diagnostic.as_ref(),
+            Refusal::BodyTooLarge,
+            StatusCode::PAYLOAD_TOO_LARGE.into_response(),
+        );
     };
     let mut request = Request::from_parts(parts, Body::from(bytes.clone()));
-    if !private && !is_cancellation {
-        if let Err(refusal) = authorize_public(&relay, &id, &request, environment.as_ref()).await {
-            return refusal;
-        }
-    }
-    let (destination, reports_handoff) = if let Some(raw) = proof {
-        if request.headers().get_all(PROOF).iter().count() != 1 {
-            return StatusCode::FORBIDDEN.into_response();
-        }
-        let verified = raw.to_str().ok().and_then(|raw| {
-            relay
-                .authentication
-                .verify(
-                    raw,
-                    request.method(),
-                    request.uri(),
-                    ingress::headers(&request),
-                    &bytes,
-                )
-                .ok()
+    // For settings writes and catalogue reads, this replica's middleware verified the browser.
+    let browser_proof = request
+        .extensions_mut()
+        .remove::<crate::auth::relay::BrowserRelayProof>()
+        .filter(|_| {
+            settings
+                || (request.method() == Method::GET
+                    && public_operation(request.uri().path()) == Some("models"))
+                || proof.is_none()
         });
-        let Some(verified) = verified else {
-            return StatusCode::FORBIDDEN.into_response();
-        };
-        if let Some(environment) = environment.as_mut() {
-            environment.correlate_hop(raw.as_bytes());
-        }
-        if verified.owner.agent_id != id
-            || verified.owner.instance_id != relay.coordinator.instance_id
+    let file_write =
+        write_handoff_route && file_write::eligible(request.uri().path(), request.method(), &bytes);
+    let write_target = if !private && !is_cancellation {
+        match authorize_public(
+            &relay,
+            &id,
+            &request,
+            diagnostic.as_ref(),
+            browser_proof.as_ref(),
+            file_write && proof.is_none(),
+        )
+        .await
         {
-            return unavailable_with(environment.as_ref(), Refusal::AuthorityChanged);
+            Ok(target) => target,
+            Err(refusal) => return refusal,
         }
-        let membership = match bounded(relay.coordinator.store.membership()).await {
-            Ok(membership) => membership,
-            Err(_) => {
-                return unavailable_with(environment.as_ref(), Refusal::MembershipUnavailable)
-            }
-        };
-        if membership.require_compatible().is_err()
-            || !membership.members.iter().any(|member| {
-                member.instance_id == verified.sender
-                    && member.is_live(membership.now_ms)
-                    && !member.draining
-            })
+    } else {
+        None
+    };
+    let file_owner = request
+        .extensions_mut()
+        .remove::<file_identity::VerifiedOwner>();
+    let peer = match (file_owner.is_some(), proof) {
+        (false, Some(raw)) => match relay
+            .verify_peer(&request, &bytes, &id, diagnostic.as_mut())
+            .await
         {
-            if let Some(environment) = &environment {
-                environment.record(Refusal::MembershipUnavailable);
-            }
-            return StatusCode::FORBIDDEN.into_response();
+            Ok(verified) => Some((raw, verified)),
+            Err(refusal) => return refusal,
+        },
+        (false, None) if private => {
+            return peer_live_forbidden(diagnostic.as_ref(), Refusal::PeerProofMissing);
         }
+        _ => None,
+    };
+    let admission = if private || peer.is_some() || file_owner.is_some() {
+        relay.acquire(class)
+    } else {
+        relay.acquire_public(class).await
+    };
+    let Ok(slot) = admission else {
+        let response = capacity::refused(observer);
+        return if observer {
+            peer_live_refusal(
+                diagnostic.as_ref(),
+                Refusal::ObserverSlotsExhausted,
+                response,
+            )
+        } else {
+            response
+        };
+    };
+    let settings_deadline = (settings && !local_settings).then(forward::deadline);
+    let may_retarget = settings_deadline.is_some() && peer.is_none();
+    let (destination, reports_handoff) = if let Some(file_identity::VerifiedOwner(destination)) =
+        file_owner
+    {
+        if !relay.coordinator.is_ready()
+            || !destination.authority.is_current()
+            || bounded(relay.coordinator.store.check(&destination.token))
+                .await
+                .is_err()
+        {
+            return file_read::refusal(
+                diagnostic.as_ref(),
+                Refusal::AuthorityChanged(AuthorityCheck::VerifiedFileOwner),
+            );
+        }
+        request.headers_mut().remove(PROOF);
+        request.extensions_mut().insert(VerifiedPeer);
+        (destination, true)
+    } else if let Some((raw, (verified, membership))) = peer {
         let reports_handoff = file_read && verified.reports_file_handoff();
-        if reports_handoff && relay.coordinator.is_draining() {
-            return file_read::refusal(Refusal::CoordinatorNotReady);
+        let reports_write = (file_write && verified.reports_file_write_handoff())
+            || (settings && verified.reports_settings_handoff());
+        if reports_write && relay.coordinator.is_draining() {
+            return file_write::refusal(
+                &relay,
+                raw.as_bytes(),
+                diagnostic.as_ref(),
+                Refusal::CoordinatorNotReady,
+            );
         }
-        let destination = match if private
+        if reports_handoff && relay.coordinator.is_draining() {
+            return file_read::refusal(diagnostic.as_ref(), Refusal::CoordinatorNotReady);
+        }
+        let destination = if private
             && request
                 .uri()
                 .path()
                 .starts_with("/internal/agent-manager/v1/control/")
         {
+            if request.method() == Method::HEAD && relay.settings_owner_routing.get().is_none() {
+                return StatusCode::FORBIDDEN.into_response();
+            }
             relay
                 .control_destination(&id)
                 .await
-                .map_err(|_| Refusal::AuthorityChanged)
+                .map_err(|_| Refusal::AuthorityChanged(AuthorityCheck::ControlDestination))
         } else {
-            relay.destination(&id).await
-        } {
+            let peer_live_id = diagnostic.as_ref().and_then(RelayDiagnostic::peer_live_id);
+            relay
+                .destination_for_request(&id, peer_live_id, Some(membership))
+                .await
+        };
+        let destination = match destination {
             Ok(value) => value,
-            Err(Refusal::OwnerMissing) if reports_handoff => {
-                return file_read::refusal(Refusal::OwnerMissing);
+            Err(
+                reason @ (Refusal::OwnerMissing
+                | Refusal::OwnerMemberUnavailable
+                | Refusal::AuthorityChanged(_)),
+            ) if reports_write => {
+                return file_write::refusal(&relay, raw.as_bytes(), diagnostic.as_ref(), reason);
             }
-            Err(Refusal::OwnerMemberUnavailable) if reports_handoff => {
-                return file_read::refusal(Refusal::OwnerMemberUnavailable);
+            Err(reason) if reports_handoff && file_read::destination_changed(reason) => {
+                return file_read::refusal(diagnostic.as_ref(), reason);
             }
             Err(Refusal::CoordinatorNotReady)
                 if reports_handoff && relay.coordinator.is_draining() =>
             {
-                return file_read::refusal(Refusal::CoordinatorNotReady);
+                return file_read::refusal(diagnostic.as_ref(), Refusal::CoordinatorNotReady);
             }
-            Err(reason) => return unavailable_with(environment.as_ref(), reason),
+            Err(reason) => return unavailable_with(diagnostic.as_ref(), reason),
         };
         if destination.token != verified.owner
             && !(verified.owner.epoch == 0
@@ -195,10 +277,14 @@ async fn route_request(
                     .starts_with("/internal/agent-manager/v1/control/")
                 && destination.token.instance_id == verified.owner.instance_id)
         {
+            let reason = Refusal::AuthorityChanged(AuthorityCheck::SignedOwnerToken);
+            if reports_write {
+                return file_write::refusal(&relay, raw.as_bytes(), diagnostic.as_ref(), reason);
+            }
             return if reports_handoff {
-                file_read::refusal(Refusal::AuthorityChanged)
+                file_read::refusal(diagnostic.as_ref(), reason)
             } else {
-                unavailable_with(environment.as_ref(), Refusal::AuthorityChanged)
+                unavailable_with(diagnostic.as_ref(), reason)
             };
         }
         request.headers_mut().remove(PROOF);
@@ -209,89 +295,139 @@ async fn route_request(
                 .insert(queued_cancellation::Charged);
         }
         (destination, reports_handoff)
+    } else if request.method() == axum::http::Method::GET
+        && public_operation(request.uri().path()) == Some("environment")
+    {
+        // The descriptor reads the authorized Sandbox. A signed hop above still
+        // has to match its addressed owner during a mixed-version rollout.
+        return retain(next.run(request).await, slot);
     } else {
-        if private {
-            return StatusCode::FORBIDDEN.into_response();
-        }
-        match relay.destination(&id).await {
+        match relay.ingress_destination(&id, settings_deadline).await {
             Ok(value) => (value, false),
-            Err(reason) if serves_without_owner(request.uri().path(), reason) => {
-                // A stopped Agent holds no owner, and a draining owner cannot
-                // accept new work. Runtime file operations do not depend on
-                // owner authority, so serve the authorized request here.
+            Err(reason)
+                if file_read && bytes.is_empty() && file_read::destination_changed(reason) =>
+            {
                 return retain(next.run(request).await, slot);
             }
-            Err(reason) => return unavailable_with(environment.as_ref(), reason),
+            Err(reason @ (Refusal::OwnerMissing | Refusal::OwnerMemberUnavailable)) => {
+                match (request.method(), public_operation(request.uri().path())) {
+                    (&Method::GET | &Method::HEAD, Some("skills")) => {
+                        request
+                            .extensions_mut()
+                            .insert(layer1_public::rest::RetainedSkillStatus);
+                    }
+                    (&Method::GET | &Method::HEAD, Some("models")) => {}
+                    (_, Some(op)) if op == "files" || op.starts_with("files/") => {}
+                    _ => return unavailable_with(diagnostic.as_ref(), reason),
+                }
+                return retain(next.run(request).await, slot);
+            }
+            Err(reason) => return unavailable_with(diagnostic.as_ref(), reason),
         }
     };
-    if destination.member.instance_id == relay.coordinator.instance_id {
-        let response = destination
-            .authority
-            .run(next.run(request))
-            .await
-            .unwrap_or_else(|_| {
-                if reports_handoff {
-                    file_read::refusal(Refusal::AuthorityChanged)
+    let mut destination = destination;
+    let mut retargeted = false;
+    let (forwarded, deadline) = loop {
+        if destination.member.instance_id == relay.coordinator.instance_id {
+            let dispatch = destination.authority.run(async {
+                relay_diagnostics::peer_write_entered(&request, destination.token.epoch);
+                if file_write {
+                    layer3_adapter::file_receiver_retry::scope_conditional_write(next.run(request))
+                        .await
                 } else {
-                    unavailable_with(environment.as_ref(), Refusal::AuthorityChanged)
+                    file_read::run(next, request, file_read).await
                 }
             });
-        // One admission covers the owner response body, including live streams.
-        return retain(response, slot);
-    }
-    if private || local_settings {
-        // A retryable typed refusal: the caller may land on the owner next.
-        return unavailable();
-    }
-    let deadline = forward::deadline();
-    let forwarded = forward::send(
-        &relay,
-        destination,
-        &request,
-        bytes.as_ref(),
-        deadline,
-        environment.as_mut(),
-    )
-    .await;
-    match forward::handoff(&forwarded) {
-        Some(reason) if file_read => {
-            file_read::recover(&relay, &id, request, next, slot, deadline, reason).await
+            let result = match settings_deadline.filter(|_| retargeted) {
+                Some(deadline) => match tokio::time::timeout_at(deadline, dispatch).await {
+                    Ok(result) => result,
+                    Err(_) => {
+                        return unavailable_with(
+                            diagnostic.as_ref(),
+                            Refusal::HandoffRecoveryDeadline,
+                        )
+                    }
+                },
+                None => dispatch.await,
+            };
+            let response = result.unwrap_or_else(|_| {
+                let reason = Refusal::AuthorityChanged(AuthorityCheck::ExecutionGuard);
+                if reports_handoff {
+                    file_read::refusal(diagnostic.as_ref(), reason)
+                } else {
+                    unavailable_with(diagnostic.as_ref(), reason)
+                }
+            });
+            if let Some(diagnostic) = diagnostic.as_ref() {
+                diagnostic.record_control_response(&response);
+            }
+            // One admission covers the owner response body, including live streams.
+            return retain(response, slot);
         }
-        _ => forward::finish(forwarded, slot, deadline, environment.as_ref()),
+        if local_settings {
+            return unavailable_with(diagnostic.as_ref(), Refusal::OwnerNotLocal);
+        }
+        if private {
+            // A retryable typed refusal: the caller may land on the owner next.
+            return peer_live_refusal(diagnostic.as_ref(), Refusal::OwnerNotLocal, unavailable());
+        }
+        let claim =
+            match file_identity::project(&relay, &request, &bytes, browser_proof.as_ref()).await {
+                Ok(claim) => claim,
+                Err(refusal) => return refusal,
+            };
+        let epoch = destination.token.epoch;
+        let deadline = settings_deadline.unwrap_or_else(forward::deadline);
+        let forwarded = forward::send(
+            &relay,
+            destination,
+            &request,
+            bytes.as_ref(),
+            claim,
+            deadline,
+            diagnostic.as_mut(),
+        )
+        .await;
+        // Only the addressed receiver can certify that this exact PATCH did not
+        // enter the handler. Never replay an ambiguous or already entered write.
+        if !may_retarget
+            || retargeted
+            || !matches!(forwarded, Err(forward::Failure::WriteNotEntered))
+        {
+            break (forwarded, deadline);
+        }
+        retargeted = true;
+        destination = match tokio::time::timeout_at(
+            deadline,
+            relay.ingress_destination(&id, settings_deadline),
+        )
+        .await
+        {
+            Ok(Ok(current)) if current.token.epoch > epoch => current,
+            Ok(Err(reason)) => return unavailable_with(diagnostic.as_ref(), reason),
+            _ => break (forwarded, deadline),
+        };
+    };
+    let recovery = match &forwarded {
+        Err(forward::Failure::WriteNotEntered) if write_target.is_some() => Some((
+            relay_diagnostics::RecoveryTrigger::VerifiedWriteNotEntered,
+            write_target,
+        )),
+        _ if file_read => forward::handoff(&forwarded).map(|trigger| (trigger, None)),
+        _ => None,
+    };
+    if let Some((trigger, write_target)) = recovery {
+        return handoff_recovery::Recovery {
+            permit: slot,
+            deadline,
+            diagnostic: diagnostic.as_ref(),
+            trigger,
+            write_target,
+        }
+        .run(&relay, &id, request, next)
+        .await;
     }
-}
-
-pub(super) fn authorize_public<'a>(
-    relay: &'a Relay,
-    id: &'a AgentId,
-    request: &'a Request,
-    environment: Option<&'a EnvironmentRead>,
-) -> impl std::future::Future<Output = Result<(), Response>> + use<'a> {
-    let access = relay.public_access.get();
-    let context = request
-        .extensions()
-        .get::<layer2_core::resource_access::CallerContext>();
-    let credential = request
-        .extensions()
-        .get::<layer1_public::DelegatedCredential>()
-        .map(layer1_public::DelegatedCredential::value);
-    let input = context.map(|context| public_access::PublicRequest {
-        id,
-        method: request.method(),
-        uri: request.uri(),
-        headers: ingress::headers(request),
-        context,
-        credential,
-    });
-    async move {
-        let access = access
-            .ok_or_else(|| unavailable_with(environment, Refusal::AuthorizationUnavailable))?;
-        let input = input.ok_or_else(|| StatusCode::UNAUTHORIZED.into_response())?;
-        access
-            .authorize(input)
-            .await
-            .map_err(public_access::refusal)
-    }
+    forward::finish(forwarded, slot, deadline, diagnostic.as_ref())
 }
 
 #[derive(Clone)]
@@ -319,14 +455,16 @@ pub(super) fn agent_path(path: &str, private: bool) -> Option<AgentId> {
     Some(AgentId(id.into()))
 }
 
+fn public_operation(path: &str) -> Option<&str> {
+    let (_, operation) = path.strip_prefix("/api/v1/agents/")?.split_once('/')?;
+    Some(operation)
+}
+
 fn needs_owner(path: &str, method: &axum::http::Method) -> bool {
     if method == axum::http::Method::OPTIONS {
         return false;
     }
-    let Some((_, suffix)) = path
-        .strip_prefix("/api/v1/agents/")
-        .and_then(|path| path.split_once('/'))
-    else {
+    let Some(suffix) = public_operation(path) else {
         return false;
     };
     matches!(
@@ -343,19 +481,7 @@ fn needs_owner(path: &str, method: &axum::http::Method) -> bool {
         || suffix == "browser/control"
 }
 
-/// File requests need no execution owner. Only an absent or no longer live
-/// owner falls back locally; store and authority failures still refuse.
-fn serves_without_owner(path: &str, reason: Refusal) -> bool {
-    matches!(
-        reason,
-        Refusal::OwnerMissing | Refusal::OwnerMemberUnavailable
-    ) && path
-        .strip_prefix("/api/v1/agents/")
-        .and_then(|path| path.split_once('/'))
-        .is_some_and(|(_, suffix)| suffix == "files" || suffix.starts_with("files/"))
-}
-
-fn settings_patch(path: &str, method: &axum::http::Method) -> bool {
+pub(super) fn settings_patch(path: &str, method: &axum::http::Method) -> bool {
     method == axum::http::Method::PATCH
         && path
             .strip_prefix("/api/v1/agents/")
@@ -363,7 +489,7 @@ fn settings_patch(path: &str, method: &axum::http::Method) -> bool {
             .is_some_and(|(id, suffix)| !id.is_empty() && suffix == "settings")
 }
 
-fn body_limit(path: &str) -> usize {
+pub(super) fn body_limit(path: &str) -> usize {
     if path.ends_with("/attachments") {
         layer2_core::sandbox::agent_attachments::MAX_ATTACHMENT_BYTES
     } else if path.ends_with("/files") {
@@ -373,36 +499,15 @@ fn body_limit(path: &str) -> usize {
     }
 }
 
-pub(super) async fn forward(
-    relay: &Relay,
-    destination: Destination,
-    request: Request,
-    body: &[u8],
-    permit: capacity::Permit,
-    mut environment: Option<EnvironmentRead>,
-) -> Response {
-    let deadline = forward::deadline();
-    let outcome = forward::send(
-        relay,
-        destination,
-        &request,
-        body,
-        deadline,
-        environment.as_mut(),
-    )
-    .await;
-    forward::finish(outcome, permit, deadline, environment.as_ref())
-}
-
 pub(super) fn unavailable() -> Response {
     (StatusCode::SERVICE_UNAVAILABLE, [("retry-after", "1"), ("content-type", "application/problem+json")], axum::Json(serde_json::json!({
         "type":"about:blank", "title":"Agent owner unavailable", "status":503, "code":"agent_owner_unavailable"
     }))).into_response()
 }
 
-pub(super) fn unavailable_with(environment: Option<&EnvironmentRead>, reason: Refusal) -> Response {
-    if let Some(environment) = environment {
-        environment.record(reason);
+pub(super) fn unavailable_with(diagnostic: Option<&RelayDiagnostic>, reason: Refusal) -> Response {
+    if let Some(diagnostic) = diagnostic {
+        diagnostic.record(reason);
     }
     unavailable()
 }

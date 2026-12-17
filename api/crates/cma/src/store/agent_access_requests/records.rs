@@ -2,8 +2,10 @@ use layer2_core::ids::AgentCommandId;
 use layer2_core::sandbox::agent_access::{AgentAccessError, AgentAccessRequest, AgentAccessStatus};
 use layer2_core::sandbox::agent_access_tool::{AgentAccessProposal, AgentAccessRequester};
 use layer2_core::sandbox::agent_io::AgentAuthorizationRevision;
-use layer2_core::sandbox::{RuntimeBinding, SandboxCredentialAuthority};
-use layer2_core::ServiceId;
+use layer2_core::sandbox::{
+    RuntimeBinding, SandboxCredentialAuthority, ServiceConnectionSelection,
+};
+use layer2_core::{SandboxId, ServiceId};
 use mongodb::bson::{doc, Document};
 use serde::{Deserialize, Serialize};
 
@@ -58,11 +60,23 @@ pub(crate) enum AgentAccessDecision {
     Approved {
         command_key_hash: String,
         services: Vec<ServiceId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        connection: Option<ServiceConnectionSelection>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        connection_binding: Option<ConnectionApprovalBinding>,
         authorization: AgentAuthorizationRevision,
     },
     Denied {
         command_key_hash: String,
     },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ConnectionApprovalBinding {
+    pub sandbox_id: SandboxId,
+    pub scope_revision: u64,
+    pub credential_generation: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -100,19 +114,34 @@ pub(crate) struct AgentAccessProgress {
     pub notification_intent: Option<AgentAccessNotificationIntent>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hot_update: Option<AgentAccessHotUpdate>,
+    /// Fence observed at hot grant admission or proved at Revive completion.
+    /// Zero records a Sandbox with no retained operation. Older grants omit the field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sandbox_operation_fence: Option<u64>,
     pub pause_operation_id: Option<String>,
     pub grant_generation_floor: Option<u64>,
     pub revive_operation_id: Option<String>,
     pub delivered_credential: Option<SandboxCredentialAuthority>,
     pub delivered_runtime: Option<RuntimeBinding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivered_conversation_generation: Option<u64>,
     pub notification_command_id: Option<AgentCommandId>,
 }
 impl AgentAccessProgress {
+    pub(crate) fn delivered_conversation_generation(&self) -> Option<u64> {
+        self.delivered_conversation_generation.or_else(|| {
+            self.delivered_runtime
+                .as_ref()
+                .and_then(|runtime| runtime.provision_generation)
+        })
+    }
+
     pub(super) fn extends(&self, previous: &Self) -> bool {
         self.renewed_from == previous.renewed_from
             && (previous.notification_intent.is_none()
                 || self.notification_intent == previous.notification_intent)
             && (previous.hot_update.is_none() || self.hot_update == previous.hot_update)
+            && self.sandbox_operation_fence == previous.sandbox_operation_fence
             && (previous.pause_operation_id.is_none()
                 || self.pause_operation_id == previous.pause_operation_id)
             && (previous.grant_generation_floor.is_none()
@@ -123,6 +152,7 @@ impl AgentAccessProgress {
                 || self.delivered_credential == previous.delivered_credential)
             && (previous.delivered_runtime.is_none()
                 || self.delivered_runtime == previous.delivered_runtime)
+            && self.delivered_conversation_generation == previous.delivered_conversation_generation
             && (previous.notification_command_id.is_none()
                 || self.notification_command_id == previous.notification_command_id)
     }
@@ -150,6 +180,10 @@ pub(crate) struct AgentAccessRecord {
     pub scope_mode: AgentAccessScopeMode,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_scope_revision: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub catalog_bindings: Option<Vec<layer2_core::sandbox::agent_access_catalog::CatalogBinding>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation_sequence: Option<u64>,
     pub id: String,
     pub requester: AgentAccessRequester,
     pub proposal: AgentAccessProposal,
@@ -173,8 +207,10 @@ impl AgentAccessRecord {
             status: self.phase.status(),
             services: self.proposal.services.clone(),
             reason: self.proposal.reason.clone(),
+            conversation_sequence: self.conversation_sequence,
             retry_of: self.proposal.retry_of.clone(),
             error: self.error.clone(),
+            github_approval: None,
         }
     }
 
@@ -182,6 +218,22 @@ impl AgentAccessRecord {
         match &self.decision {
             Some(AgentAccessDecision::Approved { services, .. }) => Ok(services),
             _ => Err(AgentAccessError::Conflict),
+        }
+    }
+
+    pub(crate) fn approved_connection(&self) -> Option<&ServiceConnectionSelection> {
+        match &self.decision {
+            Some(AgentAccessDecision::Approved { connection, .. }) => connection.as_ref(),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn approved_connection_binding(&self) -> Option<&ConnectionApprovalBinding> {
+        match &self.decision {
+            Some(AgentAccessDecision::Approved {
+                connection_binding, ..
+            }) => connection_binding.as_ref(),
+            _ => None,
         }
     }
 
@@ -244,6 +296,12 @@ impl AgentAccessRecord {
                 self.phase,
                 AgentAccessPhase::Notifying | AgentAccessPhase::Succeeded
             ) && self.progress.delivered_runtime.is_none()
+            || self
+                .progress
+                .delivered_conversation_generation
+                .is_some_and(|generation| {
+                    generation == 0 || self.progress.delivered_runtime.is_none()
+                })
             || self.phase == AgentAccessPhase::Succeeded
                 && self.progress.notification_command_id.is_none()
             || self
@@ -277,6 +335,10 @@ impl AgentAccessRecord {
                             != intent.previous_commands.len()
                 })
             || self.phase == AgentAccessPhase::Updating && self.progress.hot_update.is_none()
+            || self.progress.sandbox_operation_fence.is_some_and(|fence| {
+                self.progress.hot_update.is_none()
+                    && (fence == 0 || self.progress.revive_operation_id.is_none())
+            })
             || self.progress.hot_update.as_ref().is_some_and(|hot| {
                 !matches!(
                     self.phase,
@@ -302,8 +364,23 @@ impl AgentAccessRecord {
             services,
             authorization,
             command_key_hash,
+            connection,
+            connection_binding,
         }) = &self.decision
         {
+            if connection
+                .as_ref()
+                .is_some_and(|selection| !selection.matches_scope(services))
+            {
+                return Err(AgentAccessError::Invalid);
+            }
+            if connection_binding.as_ref().is_some_and(|binding| {
+                connection.is_none()
+                    || binding.sandbox_id != self.requester.sandbox_id
+                    || Some(binding.scope_revision) != self.expected_scope_revision
+            }) {
+                return Err(AgentAccessError::Invalid);
+            }
             let services = services.iter().map(ToString::to_string).collect::<Vec<_>>();
             layer2_core::sandbox::agent_access::validate_access_services(&services)?;
             if command_key_hash.len() != 64

@@ -1,8 +1,10 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import type { Channel } from './ChannelEditor';
-import { ChannelOutboundMessage } from './ChannelOutboundMessage';
-import { outboundStorageKey } from './outboundJournal';
+import { ChannelStudio } from './studio/ChannelStudio';
+import type { Channel } from './channelTypes';
+import { SendPanel } from './studio/SendPanel';
+import { Inspector } from './studio/Inspector';
+import { outboundRecoveryKey, outboundStorageKey } from './outboundJournal';
 import { RelayCapabilitiesContext, type RelayDiscovery } from './RelayCapabilities';
 const channel = {
   channel_id: 'channel',
@@ -12,10 +14,18 @@ const channel = {
     sources: [{ type: 'nyxid_relay', platform: 'telegram', route_ids: ['saved-route'] }],
   },
 } as unknown as Channel;
-const capabilities = {
+const capabilities: RelayDiscovery = {
   status: 'ready',
-  authoring: { outbound_messages_writes_enabled: true },
-} as RelayDiscovery;
+  authoring: {
+    outbound_messages_writes_enabled: true,
+    dynamic_sources_writes_enabled: false,
+    relay_raw_verification_writes_enabled: false,
+    multi_consumer_writes_enabled: false,
+    native_bot_mentions_writes_enabled: false,
+    thread_contract_writes_enabled: false,
+    platforms: [{ id: 'telegram', label: 'Telegram', verification_modes: [] }],
+  },
+};
 const receipt = (status = 'prepared', delivery: unknown = null) => ({
   delivery_id: 'delivery',
   route_id: 'saved-route',
@@ -31,7 +41,7 @@ afterEach(() => {
 function view(owner = 'alice', current = channel, denied = vi.fn(), discovery = capabilities) {
   return render(
     <RelayCapabilitiesContext value={discovery}>
-      <ChannelOutboundMessage
+      <SendPanel
         owner={owner}
         channel={current}
         selection={{ kind: 'producer', index: 0 }}
@@ -47,6 +57,9 @@ it('requires preparation and explicit send and shows the saved destination', asy
     .mockResolvedValueOnce(json(receipt('committed', { outcome: 'confirmed' })));
   vi.stubGlobal('fetch', fetch);
   const mounted = view();
+  expect(screen.getByRole('button', { name: 'Saved destination' })).toHaveTextContent(
+    'saved-route',
+  );
   fireEvent.change(screen.getByLabelText('Message text'), { target: { value: 'hello' } });
   fireEvent.click(screen.getByRole('button', { name: 'Review message' }));
   await screen.findByRole('button', { name: 'Send message' });
@@ -60,6 +73,53 @@ it('requires preparation and explicit send and shows the saved destination', asy
   expect(screen.getByText('The platform accepted the message.')).toBeVisible();
   expect(fetch).toHaveBeenCalledTimes(2);
 });
+
+it.each([{ routeIds: undefined }, { routeIds: ['', '  '] }])(
+  'offers route configuration when no saved destination exists ($routeIds)',
+  ({ routeIds }) => {
+    const fetcher = vi.fn();
+    vi.stubGlobal('fetch', fetcher);
+    const current: Channel = {
+      ...channel,
+      provider: { slug: 'cma_codex', level: 'l2' },
+      definition: {
+        name: 'Relay channel',
+        sources: [{ type: 'nyxid_relay', platform: 'telegram', route_ids: routeIds }],
+      },
+      endpoints: { custom_event_url: '', nyxid_callback_url: 'https://example.test/relay' },
+    };
+    const selection = { kind: 'producer', index: 0 } as const;
+    render(
+      <RelayCapabilitiesContext value={capabilities}>
+        <Inspector
+          channel={current}
+          id="relay-inspector"
+          selection={selection}
+          renderSend={(onConfigureRoutes) => (
+            <SendPanel
+              onConfigureRoutes={onConfigureRoutes}
+              owner="alice"
+              channel={current}
+              selection={selection}
+              denied={vi.fn()}
+            />
+          )}
+        >
+          <ChannelStudio channel={current} section={selection} onDone={vi.fn()} denied={vi.fn()} />
+        </Inspector>
+      </RelayCapabilitiesContext>,
+    );
+    fireEvent.click(screen.getByRole('tab', { name: 'Send Message' }));
+    expect(screen.getByText(/No saved destinations/)).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Saved destination' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Review message' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Configure routes' }));
+    expect(screen.getByRole('group', { name: 'NyxID connection' })).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Add Route IDs' })).toBeVisible();
+    expect(fetcher).not.toHaveBeenCalled();
+  },
+);
 
 it('shows the QA provider error through send, two status reads and remount with no extra sends', async () => {
   const failed = {
@@ -79,6 +139,8 @@ it('shows the QA provider error through send, two status reads and remount with 
   fireEvent.click(screen.getByRole('button', { name: 'Review message' }));
   fireEvent.click(await screen.findByRole('button', { name: 'Send message' }));
   await screen.findByText(/The provider reported an error/);
+  expect(screen.getByRole('status')).toHaveTextContent('Sending failed.');
+  expect(screen.getByRole('status')).toHaveFocus();
   expect(screen.getByRole('status')).toHaveTextContent(
     'some or all of the message may have been sent',
   );
@@ -105,6 +167,64 @@ it('shows the QA provider error through send, two status reads and remount with 
   expect(fetch.mock.calls.map((call) => call[1]?.method)).toEqual(['POST', 'POST', 'GET', 'GET']);
   expect(sessionStorage.getItem(outboundStorageKey('alice', 'record'))).toBe(stored);
 });
+
+it.each(['false', 'true'])(
+  'replaces pending text when status reads report provider_failure with recovery enabled=%s (#2408)',
+  async (enabled) => {
+    vi.stubEnv('VITE_OUTBOUND_SEPARATE_MESSAGE_ENABLED', enabled);
+    const failed = {
+      ...receipt('committed', { outcome: 'unknown', reason: 'provider_failure' }),
+      rendering: { outcome: 'rendered' },
+    };
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(json(receipt(), 201))
+      .mockResolvedValueOnce(json(receipt('committed')))
+      .mockImplementation(async () => json(failed));
+    vi.stubGlobal('fetch', fetcher);
+    const mounted = view();
+    fireEvent.change(screen.getByLabelText('Message text'), {
+      target: { value: 'Synthetic notification' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Review message' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Send message' }));
+    await screen.findByText(/Delivery is in progress or uncertain/);
+    for (const count of [3, 4]) {
+      fireEvent.click(screen.getByRole('button', { name: 'Check delivery status' }));
+      await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(count));
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: 'Check delivery status' })).toBeEnabled(),
+      );
+      expect(screen.getByRole('status')).toHaveTextContent('Sending failed.');
+      expect(screen.getByRole('status')).toHaveTextContent('The provider reported an error.');
+      expect(screen.queryByText(/Delivery is in progress or uncertain/)).not.toBeInTheDocument();
+    }
+    mounted.unmount();
+    view();
+    expect(screen.getByRole('status')).toHaveTextContent('Sending failed.');
+    expect(screen.queryByRole('button', { name: 'Send message' })).not.toBeInTheDocument();
+    if (enabled === 'true') {
+      const separate = screen.getByRole('button', { name: 'Start a separate message' });
+      expect(separate).toBeDisabled();
+      fireEvent.click(screen.getByRole('checkbox', { name: /I understand/ }));
+      fireEvent.click(separate);
+      expect(screen.getByLabelText('Message text')).toHaveValue('');
+      expect(screen.getByRole('button', { name: 'Review message' })).toBeDisabled();
+      const archived = sessionStorage.getItem(outboundRecoveryKey('alice', 'record'));
+      expect(JSON.parse(archived!).intent.receipt).toEqual(failed);
+    } else {
+      expect(
+        screen.queryByRole('button', { name: 'Start a separate message' }),
+      ).not.toBeInTheDocument();
+    }
+    expect(fetcher.mock.calls.map((call) => call[1]?.method)).toEqual([
+      'POST',
+      'POST',
+      'GET',
+      'GET',
+    ]);
+  },
+);
 
 it('requires terminal confirmation after authoritative preparation expiry, including remount and status read', async () => {
   const fetch = vi
@@ -220,7 +340,7 @@ it('retains ambiguous commits and offers status checks without a resend action',
 });
 it('does not offer initiated sends without capability confirmation', () => {
   render(
-    <ChannelOutboundMessage
+    <SendPanel
       owner="alice"
       channel={channel}
       selection={{ kind: 'producer', index: 0 }}
@@ -230,25 +350,37 @@ it('does not offer initiated sends without capability confirmation', () => {
   expect(screen.queryByRole('button', { name: 'Review message' })).not.toBeInTheDocument();
 });
 
-it('recovers an uncertain preparation after remount with its exact original key and body', async () => {
-  const fetch = vi
-    .fn<typeof globalThis.fetch>()
-    .mockRejectedValueOnce(new TypeError('lost'))
-    .mockResolvedValueOnce(json(receipt(), 201));
-  vi.stubGlobal('fetch', fetch);
-  const mounted = view();
-  fireEvent.change(screen.getByLabelText('Message text'), { target: { value: 'retained text' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Review message' }));
-  await screen.findByText('lost');
-  mounted.unmount();
-  view();
-  expect(fetch).toHaveBeenCalledTimes(1);
-  expect(screen.getByText('retained text')).toBeVisible();
-  fireEvent.click(screen.getByRole('button', { name: 'Check saved request' }));
-  await screen.findByRole('button', { name: 'Send message' });
-  expect(fetch.mock.calls[1]?.[1]?.headers).toEqual(fetch.mock.calls[0]?.[1]?.headers);
-  expect(fetch.mock.calls[1]?.[1]?.body).toEqual(fetch.mock.calls[0]?.[1]?.body);
-});
+it.each([
+  ['retained', ['saved-route']],
+  ['removed', []],
+] as const)(
+  'recovers an uncertain preparation after remount with its exact original key and body when routes are %s',
+  async (_label, routeIds) => {
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockRejectedValueOnce(new TypeError('lost'))
+      .mockResolvedValueOnce(json(receipt(), 201));
+    vi.stubGlobal('fetch', fetch);
+    const mounted = view();
+    fireEvent.change(screen.getByLabelText('Message text'), { target: { value: 'retained text' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Review message' }));
+    await screen.findByText('lost');
+    mounted.unmount();
+    view('alice', {
+      ...channel,
+      definition: {
+        ...channel.definition,
+        sources: [{ type: 'nyxid_relay', platform: 'telegram', route_ids: routeIds }],
+      },
+    });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('retained text')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Check saved request' }));
+    await screen.findByRole('button', { name: 'Send message' });
+    expect(fetch.mock.calls[1]?.[1]?.headers).toEqual(fetch.mock.calls[0]?.[1]?.headers);
+    expect(fetch.mock.calls[1]?.[1]?.body).toEqual(fetch.mock.calls[0]?.[1]?.body);
+  },
+);
 it('isolates account and channel state and restores only the original owner slot', async () => {
   const fetch = vi.fn<typeof globalThis.fetch>().mockRejectedValue(new TypeError('lost'));
   vi.stubGlobal('fetch', fetch);

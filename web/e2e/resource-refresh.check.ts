@@ -85,6 +85,11 @@ for (const mode of ['unrelated', 'pending-history', 'own-sandbox'] as const) {
         });
       });
       await page.goto('/agents/agt_contract');
+      const computer = page.getByRole('complementary', { name: 'Agent computer', exact: true });
+      const opener = page.getByRole('button', { name: 'Show Agent computer', exact: true });
+      await expect(computer.or(opener).first()).toBeVisible();
+      if (!(await computer.isVisible())) await opener.click();
+      await computer.getByRole('tab', { name: 'Screen', exact: true }).click();
       const panel = page.getByRole('region', { name: 'Machine desktop', exact: true });
       await expect(panel.getByRole('status')).toContainText('Desktop is idle');
       await expect.poll(() => fixture.streams.size).toBe(1);
@@ -99,9 +104,17 @@ for (const mode of ['unrelated', 'pending-history', 'own-sandbox'] as const) {
       const before = requests.length;
       await page.getByRole('button', { name: `Options for ${name}`, exact: true }).click();
       await page.getByRole('menuitem', { name: 'Pause', exact: true }).click();
-      await expect(page.getByText('Pause request accepted.', { exact: true })).toBeVisible();
+      await expect(
+        page
+          .getByRole('list', { name: 'Current notifications' })
+          .getByText('Pause request accepted.', { exact: true }),
+      ).toBeVisible();
       status = 'paused';
-      await expect(page.getByText('Sandbox paused.', { exact: true })).toBeVisible();
+      await expect(
+        page
+          .getByRole('list', { name: 'Current notifications' })
+          .getByText('Sandbox paused.', { exact: true }),
+      ).toBeVisible();
       const afterPause = requests.slice(before);
       const historyReads = (paths: string[]) =>
         paths.filter((path) =>
@@ -124,9 +137,17 @@ for (const mode of ['unrelated', 'pending-history', 'own-sandbox'] as const) {
         expect(afterPause.filter((path) => path === '/api/v1/agents/agt_contract')).toHaveLength(2);
         await page.getByRole('button', { name: `Options for ${name}`, exact: true }).click();
         await page.getByRole('menuitem', { name: 'Resume', exact: true }).click();
-        await expect(page.getByText('Resume request accepted.', { exact: true })).toBeVisible();
+        await expect(
+          page
+            .getByRole('list', { name: 'Current notifications' })
+            .getByText('Resume request accepted.', { exact: true }),
+        ).toBeVisible();
         status = 'active';
-        await expect(page.getByText('Sandbox resumed.', { exact: true })).toBeVisible();
+        await expect(
+          page
+            .getByRole('list', { name: 'Current notifications' })
+            .getByText('Sandbox resumed.', { exact: true }),
+        ).toBeVisible();
         await expect(panel.getByRole('status')).toContainText('Desktop is idle');
         expect(historyReads(requests.slice(before))).toEqual([]);
       }

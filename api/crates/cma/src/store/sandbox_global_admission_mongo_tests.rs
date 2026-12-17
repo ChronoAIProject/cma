@@ -1,4 +1,5 @@
 //! Real transactions prove the fence spans owners and independent store handles.
+use super::owner_replicas::routed_store;
 use super::*;
 
 fn owned(index: usize) -> SandboxAdmission {
@@ -24,13 +25,11 @@ async fn different_owners_and_store_handles_cannot_overshoot_global_capacity() {
     let peer = Client::with_uri_str(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
         .await
         .unwrap();
-    let left = MongoSandboxStore::open(&client, &database)
+    let left = routed_store(&client, &database)
         .await
-        .unwrap()
         .with_global_sandbox_limit(3);
-    let right = MongoSandboxStore::open(&peer, &database)
+    let right = routed_store(&peer, &database)
         .await
-        .unwrap()
         .with_global_sandbox_limit(3);
     let barrier = std::sync::Arc::new(tokio::sync::Barrier::new(12));
     let results = futures_util::future::join_all((0..12).map(|index| {
@@ -63,9 +62,8 @@ async fn different_owners_and_store_handles_cannot_overshoot_global_capacity() {
         3
     );
     // Startup must accept the durable fence and recover capacity without a counter.
-    let restarted = MongoSandboxStore::open(&peer, &database)
+    let restarted = routed_store(&peer, &database)
         .await
-        .unwrap()
         .with_global_sandbox_limit(3);
     for (index, sandbox) in winners {
         assert_eq!(
@@ -85,11 +83,11 @@ async fn different_owners_and_store_handles_cannot_overshoot_global_capacity() {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn global_capacity_counts_legacy_and_paused_rows_until_retirement() {
     let (client, database) = database("global_legacy").await;
-    let legacy = MongoSandboxStore::open(&client, &database).await.unwrap();
+    let legacy = routed_store(&client, &database).await;
     let mut prior = owned(0).sandbox;
     prior.origin = SandboxOrigin::Manual;
     prior.status = SandboxStatus::Paused;
-    prior.work = SandboxWorkState::new(SandboxWorkStep::None, NOW.into());
+    prior.work = SandboxWorkState::settled(NOW.into());
     prior.lifecycle.checkpoints.latest = Some(
         layer2_core::sandbox::SandboxCheckpointRef::seal(
             &layer3_adapter::CheckpointReceipt {
@@ -125,7 +123,7 @@ async fn global_capacity_counts_legacy_and_paused_rows_until_retirement() {
     prior.status = SandboxStatus::Retired;
     prior.retired_at = Some(LATER.into());
     prior.purge_after = Some(LATER.into());
-    prior.work = SandboxWorkState::new(SandboxWorkStep::Purge, LATER.into());
+    prior.work = SandboxWorkState::settled(LATER.into());
     prior.updated_at = LATER.into();
     prior.revision += 1;
     store.save_sandbox(1, prior).await.unwrap();
@@ -144,9 +142,8 @@ async fn global_capacity_counts_legacy_and_paused_rows_until_retirement() {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn global_capacity_query_failure_rolls_back_and_does_not_claim_resources() {
     let (client, database) = database("global_failure").await;
-    let store = MongoSandboxStore::open(&client, &database)
+    let store = routed_store(&client, &database)
         .await
-        .unwrap()
         .with_global_sandbox_limit(1);
     store
         .sandboxes
@@ -195,15 +192,18 @@ async fn global_capacity_query_failure_rolls_back_and_does_not_claim_resources()
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn owner_limit_and_failed_insert_do_not_spend_global_capacity() {
     let (client, database) = database("global_owner_limit").await;
-    let store = MongoSandboxStore::open(&client, &database)
+    let store = routed_store(&client, &database)
         .await
-        .unwrap()
         .with_global_sandbox_limit(2);
     let mut denied = owned(0);
     denied.live_limit = 0;
     assert_eq!(
         store.admit_sandbox(denied).await.unwrap_err(),
-        SandboxStoreError::LimitReached { limit: 0, live: 0 }
+        SandboxStoreError::LimitReached {
+            limit: 0,
+            live: 0,
+            usage: Default::default()
+        }
     );
     let first = owned(0);
     store.admit_sandbox(first.clone()).await.unwrap();

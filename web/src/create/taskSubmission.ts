@@ -1,6 +1,18 @@
 import type { KeyboardEvent } from 'react';
 import { validRepository, validRepositoryRef } from './repository';
-import { compileTaskTemplate, type TaskTemplate, type TemplateIssue } from './taskTemplateModel';
+import { spreadsheetLinkIssue } from './spreadsheetLinkValidation';
+import {
+  compileTaskTemplate,
+  editableTaskTemplate,
+  type TaskTemplate,
+  type TemplateIssue,
+} from './taskTemplateModel';
+
+export function taskTemplateForSubmission(
+  template: TaskTemplate | undefined,
+): TaskTemplate | undefined {
+  return template && editableTaskTemplate(template);
+}
 
 export function taskSubmission(
   draft: {
@@ -32,7 +44,13 @@ export function taskSubmission(
                       (!draft.repositoryUrl || !validRepositoryRef(draft.repositoryRef))
                     ? 'Enter a valid repository ref with a repository URL.'
                     : undefined;
-  return { text: compiled.text, issue: compiled.issue ?? (message ? { message } : undefined) };
+  return {
+    text: compiled.text,
+    issue:
+      compiled.issue ??
+      (draft.template ? spreadsheetLinkIssue(draft.template) : undefined) ??
+      (message ? { message } : undefined),
+  };
 }
 export function submitTaskOnShortcut(event: KeyboardEvent<HTMLFormElement>) {
   const target = event.target;

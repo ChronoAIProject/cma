@@ -1,7 +1,8 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import type { Channel } from './ChannelEditor';
-import { ChannelOutboundMessage } from './ChannelOutboundMessage';
+import type { Channel } from './channelTypes';
+import { SendPanel } from './studio/SendPanel';
+import type { ChannelSelection } from './channelTopology';
 import {
   outboundRecoveryKey,
   outboundStorageKey,
@@ -14,7 +15,9 @@ const channel = {
   channel_id: 'channel',
   record_id: 'record',
   version: 1,
-  definition: { sources: [{ type: 'nyxid_relay', platform: 'telegram', route_ids: ['route'] }] },
+  definition: {
+    sources: [{ type: 'nyxid_relay', platform: 'telegram', route_ids: ['route', 'next-route'] }],
+  },
 } as unknown as Channel;
 const intent: OutboundIntent = {
   draft: {
@@ -41,7 +44,7 @@ function view(owner = 'alice', record = 'record', enabled = true, denied = vi.fn
         } as RelayDiscovery
       }
     >
-      <ChannelOutboundMessage
+      <SendPanel
         owner={owner}
         channel={{ ...channel, record_id: record }}
         selection={{ kind: 'producer', index: 0 }}
@@ -61,6 +64,36 @@ function saved() {
   vi.stubEnv('VITE_OUTBOUND_SEPARATE_MESSAGE_ENABLED', 'true');
   storeOutboundIntent(outboundStorageKey('alice', 'record'), intent);
 }
+
+it('shows the original destination after checking the receipt and cancelling a different route', async () => {
+  saved();
+  const receipt = { delivery_id: 'next-delivery', route_id: 'next-route', status: 'prepared' };
+  const fetcher = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(json(receipt, 201))
+    .mockResolvedValueOnce(json(intent.receipt))
+    .mockResolvedValueOnce(json({ ...receipt, status: 'cancelled' }));
+  vi.stubGlobal('fetch', fetcher);
+  view();
+  separate();
+  fireEvent.click(screen.getByRole('button', { name: 'Saved destination' }));
+  fireEvent.click(screen.getByRole('option', { name: 'next-route' }));
+  fireEvent.change(screen.getByLabelText('Message text'), { target: { value: 'New draft' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Review message' }));
+  await screen.findByText('Destination: next-route');
+  const previous = within(screen.getByRole('region', { name: 'Previous unconfirmed delivery' }));
+  fireEvent.click(previous.getByRole('button', { name: 'Check previous delivery status' }));
+  await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  await screen.findByText('Cancelled before sending.');
+  expect(previous.getByText('Destination: route')).toBeVisible();
+  expect(previous.queryByText('Destination: next-route')).toBeNull();
+  expect(fetcher.mock.calls.map(([, request]) => request?.method)).toEqual([
+    'POST',
+    'GET',
+    'DELETE',
+  ]);
+});
 function separate() {
   fireEvent.click(screen.getByRole('checkbox', { name: /I understand/ }));
   fireEvent.click(screen.getByRole('button', { name: 'Start a separate message' }));
@@ -161,6 +194,117 @@ it('isolates previous receipts across owners and channel records and keeps reads
       (call) => call[1]?.method === 'GET' && String(call[0]).endsWith('/delivery'),
     ),
   ).toBe(true);
+});
+
+it.each([
+  ['cancelled', null, false],
+  ['prepared', null, false],
+  ['committed', { outcome: 'unknown' }, true],
+] as const)(
+  'keeps a %s outbound receipt out of consumer inspectors',
+  (status, delivery, uncertain) => {
+    storeOutboundIntent(outboundStorageKey('alice', 'record'), {
+      draft: intent.draft,
+      receipt: { delivery_id: 'delivery', route_id: 'route', status, delivery },
+      uncertain,
+    });
+    const inspector = (selection: ChannelSelection) => (
+      <SendPanel owner="alice" channel={channel} selection={selection} denied={vi.fn()} />
+    );
+    const composer = () => screen.queryByRole('region', { name: 'Send to saved destination' });
+    const { rerender } = render(inspector({ kind: 'producer', index: 0 }));
+    expect(composer()).toBeVisible();
+    rerender(inspector({ kind: 'consumer', id: 'reviewer' }));
+    expect(composer()).toBeNull();
+    rerender(inspector({ kind: 'channel' }));
+    expect(composer()).toBeVisible();
+  },
+);
+
+it('shows a retained receipt on its producer and keeps channel recovery when the producer is removed', () => {
+  const onOpenProducer = vi.fn();
+  storeOutboundIntent(outboundStorageKey('alice', 'record'), {
+    draft: intent.draft,
+    receipt: { delivery_id: 'delivery', route_id: 'route', status: 'cancelled', delivery: null },
+    uncertain: false,
+  });
+  const current = {
+    ...channel,
+    definition: {
+      ...channel.definition,
+      sources: [
+        ...channel.definition.sources,
+        { type: 'nyxid_relay', platform: 'whatsapp', route_ids: ['other-route'] },
+      ],
+    },
+  };
+  const inspector = (selection: ChannelSelection, selectedChannel = current) => (
+    <RelayCapabilitiesContext
+      value={
+        { status: 'ready', authoring: { outbound_messages_writes_enabled: true } } as RelayDiscovery
+      }
+    >
+      <SendPanel
+        owner="alice"
+        channel={selectedChannel}
+        selection={selection}
+        denied={vi.fn()}
+        onOpenProducer={onOpenProducer}
+      />
+    </RelayCapabilitiesContext>
+  );
+  const { rerender } = render(inspector({ kind: 'producer', index: 0 }));
+  expect(screen.getByText('Old draft')).toBeVisible();
+  expect(screen.getByText('Cancelled before sending.')).toBeVisible();
+
+  for (const index of [1, 2]) {
+    rerender(inspector({ kind: 'producer', index }));
+    expect(screen.queryByRole('region', { name: 'Send to saved destination' })).toBeNull();
+  }
+
+  rerender(
+    inspector(
+      { kind: 'channel' },
+      {
+        ...current,
+        definition: { ...current.definition, sources: current.definition.sources.slice(1) },
+      },
+    ),
+  );
+  expect(screen.getByText('Old draft')).toBeVisible();
+  expect(screen.getByText('Cancelled before sending.')).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'New message' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Dismiss receipt' }));
+  expect(onOpenProducer).not.toHaveBeenCalled();
+  expect(sessionStorage.getItem(outboundStorageKey('alice', 'record'))).toBeNull();
+});
+
+it('opens the receipt’s saved producer when starting a new message from channel settings', () => {
+  const key = outboundStorageKey('alice', 'record');
+  storeOutboundIntent(key, {
+    draft: intent.draft,
+    receipt: { delivery_id: 'delivery', route_id: 'route', status: 'cancelled' },
+    uncertain: false,
+  });
+  const onOpenProducer = vi.fn();
+  render(
+    <RelayCapabilitiesContext
+      value={
+        { status: 'ready', authoring: { outbound_messages_writes_enabled: true } } as RelayDiscovery
+      }
+    >
+      <SendPanel
+        owner="alice"
+        channel={channel}
+        selection={{ kind: 'channel' }}
+        denied={vi.fn()}
+        onOpenProducer={onOpenProducer}
+      />
+    </RelayCapabilitiesContext>,
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'New message' }));
+  expect(onOpenProducer.mock.calls).toEqual([[0]]);
+  expect(sessionStorage.getItem(key)).toBeNull();
 });
 
 it('refuses another archive while the bounded slot is occupied and preserves both receipts', async () => {

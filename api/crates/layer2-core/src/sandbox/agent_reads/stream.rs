@@ -2,6 +2,7 @@ use super::*;
 use crate::resource_access::{
     AuthorizedResource, CallerContext, ResourceAccessSnapshot, ResourceAccessStoreError,
 };
+use crate::sandbox::agent_event_read_diagnostics as diagnostics;
 use std::{future::Future, time::Duration};
 
 const IO_BOUND: Duration = Duration::from_secs(15);
@@ -46,6 +47,35 @@ impl AgentEventStreamAuthorization {
         self.personal_caller.is_some()
     }
 
+    pub fn includes_bound_response_tools(&self) -> bool {
+        self.bound_response_view().includes_tools()
+    }
+
+    pub(super) fn bound_response_view(&self) -> super::visibility::ResponseLogView {
+        use super::visibility::ResponseLogView;
+        if self.is_personal_owner() {
+            ResponseLogView::Personal
+        } else if self.held.binding_authority().is_some() {
+            ResponseLogView::Binding
+        } else {
+            ResponseLogView::Shared
+        }
+    }
+
+    pub fn matches_request(&self, context: &CallerContext, id: &AgentId) -> bool {
+        &self.id == id && self.held.caller == context.caller && self.observing.is_none()
+    }
+
+    /// Use the owner's independently fenced durable read path after losing
+    /// shared read custody. Keep the original caller, lineage, and grant.
+    pub fn use_personal_durable_reads(&mut self) -> bool {
+        self.is_personal_owner() && self.observing.take().is_some()
+    }
+
+    pub fn can_review_external_approval(&self) -> bool {
+        self.is_personal_owner() && self.held.decision.allows(ResourceCapability::Interact)
+    }
+
     pub fn revalidation_deadline(&self) -> Option<tokio::time::Instant> {
         self.held
             .decision
@@ -59,18 +89,24 @@ impl AgentEventStreamAuthorization {
             .map_err(|error| authorized::access_error(error.into()))
     }
 
+    pub fn read_deadline(&self) -> tokio::time::Instant {
+        let deadline = tokio::time::Instant::now() + IO_BOUND;
+        self.revalidation_deadline()
+            .map_or(deadline, |expires| expires.min(deadline))
+    }
+
     pub(in crate::sandbox) async fn bounded<T>(
         &self,
         operation: impl Future<Output = Result<T, AgentReadError>>,
     ) -> Result<T, AgentReadError> {
         self.require()?;
-        let deadline = tokio::time::Instant::now() + IO_BOUND;
-        let deadline = self
-            .revalidation_deadline()
-            .map_or(deadline, |expires| expires.min(deadline));
+        let deadline = self.read_deadline();
         let result = tokio::time::timeout_at(deadline, operation).await;
         self.require()?;
-        result.map_err(|_| AgentReadError::Unavailable("event read timed out".into()))?
+        result.map_err(|_| {
+            diagnostics::deadline();
+            AgentReadError::Unavailable("event read timed out".into())
+        })?
     }
 }
 
@@ -98,9 +134,26 @@ impl AgentReadService {
         credential: Option<&str>,
         id: &AgentId,
     ) -> Result<AgentEventStreamAuthorization, AgentReadError> {
+        self.authorize_event_stream_with_opening_standing(context, credential, id, None)
+            .await
+    }
+
+    pub async fn authorize_event_stream_with_opening_standing(
+        &self,
+        context: &CallerContext,
+        credential: Option<&str>,
+        id: &AgentId,
+        opening: Option<&crate::account_deletion::OpeningAccountStanding>,
+    ) -> Result<AgentEventStreamAuthorization, AgentReadError> {
         let held = tokio::time::timeout(
             IO_BOUND,
-            self.authorized(context, credential, id, ResourceCapability::ViewHistory),
+            self.authorized_with_opening_standing(
+                context,
+                credential,
+                id,
+                ResourceCapability::ViewHistory,
+                opening,
+            ),
         )
         .await
         .map_err(|_| AgentReadError::Unavailable("event authorization timed out".into()))??;
@@ -124,10 +177,12 @@ impl AgentReadService {
         &self,
         authorization: &AgentEventStreamAuthorization,
     ) -> Result<(), AgentReadError> {
+        diagnostics::phase("authorization_recheck");
         authorization
             .bounded(self.current_event_stream_snapshot(authorization))
             .await
             .map(|_| ())
+            .inspect_err(diagnostics::failed)
     }
 
     /// A live batch retains its existing policy observation, while account
@@ -159,7 +214,21 @@ impl AgentReadService {
         &self,
         authorization: &AgentEventStreamAuthorization,
     ) -> Result<ResourceAccessSnapshot, AgentReadError> {
+        self.current_event_stream_snapshot_with_opening(authorization, None)
+            .await
+    }
+
+    pub(super) async fn current_event_stream_snapshot_with_opening(
+        &self,
+        authorization: &AgentEventStreamAuthorization,
+        opening: Option<&crate::account_deletion::OpeningAccountStanding>,
+    ) -> Result<ResourceAccessSnapshot, AgentReadError> {
         if authorization.observing.is_some() {
+            // The cohort checks recipient standing, but personal ownership
+            // only proves identity. Check it before the final custody fence.
+            if authorization.is_personal_owner() {
+                self.validate_event_stream_standing(authorization).await?;
+            }
             return self
                 .observation
                 .as_ref()
@@ -179,7 +248,12 @@ impl AgentReadService {
         // never construct a caller from the resource's recorded owner.
         let snapshot = if let Some(caller) = &authorization.personal_caller {
             access
-                .authorize_personal(caller, &target, ResourceCapability::ViewHistory)
+                .authorize_personal_with_opening_standing(
+                    caller,
+                    &target,
+                    ResourceCapability::ViewHistory,
+                    opening,
+                )
                 .await
                 .map(|value| value.snapshot)
         } else {

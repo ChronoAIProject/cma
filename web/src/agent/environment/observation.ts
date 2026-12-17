@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import type { ToolCall } from '../model';
+import { FileNavigationMemory } from '../files/useFileNavigation';
 
 interface OperationObservation {
   readonly toolCalls: readonly ToolCall[];
@@ -14,10 +15,12 @@ export class AgentComputerObservation {
       readonly client: object;
       readonly subject: string;
       readonly agentId?: string;
+      readonly authEpoch?: number;
     },
-    private readonly openTerminal?: () => void,
+    readonly openOperations?: (opener?: HTMLButtonElement) => void,
     private readonly closeComputer?: () => void,
   ) {}
+  readonly fileNavigation = new FileNavigationMemory();
   private value: OperationObservation | undefined;
   private readonly listeners = new Set<() => void>();
   private terminal: { readonly id: string; readonly revision: number } | undefined;
@@ -62,9 +65,9 @@ export class AgentComputerObservation {
       this.terminalListeners.delete(listener);
     };
   };
-  readonly selectTerminal = (id: string) => {
+  readonly selectTerminal = (id: string, opener?: HTMLButtonElement) => {
     this.terminal = { id, revision: (this.terminal?.revision ?? 0) + 1 };
-    this.openTerminal?.();
+    this.openOperations?.(opener);
     for (const listener of this.terminalListeners) listener();
   };
   publish(toolCalls: readonly ToolCall[] | undefined, activeRunId?: string, historyLoaded = true) {

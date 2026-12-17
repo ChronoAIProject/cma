@@ -7,11 +7,13 @@ import { AgentShareAccept } from './AgentShareAccept';
 /** Completes a link handoff by opening the Agent in the recipient's shared scope. */
 export function AgentSharePage({
   shareId,
+  owner,
   onScope,
   onRefresh,
   onNavigate,
 }: {
   readonly shareId: string;
+  readonly owner: string;
   readonly onScope: (scope: string) => void;
   readonly onRefresh: () => void;
   readonly onNavigate: (route: AppRoute) => void;
@@ -31,6 +33,12 @@ export function AgentSharePage({
       reason="This CMA deployment does not support shared Agent links. Ask the person who shared it to send the conversation another way."
     />
   ) : (
-    <AgentShareAccept client={client} shareId={shareId} onAccepted={accepted} />
+    <AgentShareAccept
+      key={owner}
+      client={client}
+      shareId={shareId}
+      owner={owner}
+      onAccepted={accepted}
+    />
   );
 }

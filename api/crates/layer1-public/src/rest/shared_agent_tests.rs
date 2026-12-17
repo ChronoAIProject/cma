@@ -180,9 +180,64 @@ fn request(path: &str, subject: &str) -> Request<Body> {
 }
 
 #[tokio::test]
+async fn v1_event_page_keeps_the_cursor_and_final_message_for_incremental_text() {
+    let fixture = agents_tests::fixture().await;
+    let agent = agents_tests::seeded_agent("agt_incremental", AgentStatus::Ready, 7, None);
+    agents_tests::insert_agent(
+        &fixture.store,
+        agent,
+        vec![
+            AgentLogKind::TurnStarted {
+                turn_sequence: 3,
+                model: None,
+                origin_key: None,
+            },
+            AgentLogKind::OwnerMessage {
+                content: "Prompt".into(),
+            },
+            AgentLogKind::AgentMessageDelta {
+                offset: 0,
+                content: "Reply".into(),
+            },
+            AgentLogKind::AgentMessage {
+                content: "Reply".into(),
+            },
+            AgentLogKind::TurnCompleted { turn_sequence: 3 },
+        ],
+    )
+    .await;
+    let (status, page) = json_response(
+        &fixture.router,
+        agents_tests::request(
+            axum::http::Method::GET,
+            "/api/v1/agents/agt_incremental/events?after=4&limit=2",
+            "owner-a",
+            None,
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(page["next"], 6);
+    let items = page["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[0]["seq"], 5);
+    assert_eq!(items[0]["kind"], json!({"type":"access_redacted"}));
+    assert_eq!(items[1]["seq"], 6);
+    assert_eq!(
+        items[1]["kind"],
+        json!({"type":"agent_message","content":"Reply"})
+    );
+}
+
+#[tokio::test]
 async fn owner_json_is_unchanged_and_shared_documents_contain_only_authorized_fields() {
     use layer2_core::sandbox::store::AgentLogStore;
     let (fixture, _, _, _) = fixture(Reply::Member).await;
+    let readability =
+        super::agents::agent_router(fixture.state.clone().with_sandbox_profile_readability(
+            Arc::new(layer2_core::profiles::InMemoryProfileStore::default()),
+        ));
     let target = ResourceTarget::Agent {
         agent_id: AgentId("agt_shared_read".into()),
     };
@@ -228,6 +283,8 @@ async fn owner_json_is_unchanged_and_shared_documents_contain_only_authorized_fi
             assert!(!encoded.contains(private), "{encoded}");
         }
         if suffix.is_empty() {
+            let enabled = json_response(&readability, request(&path, "recipient")).await;
+            assert_eq!(enabled, (status, body.clone()));
             assert_eq!(body["access"], "shared");
             assert!(body.get("profile").is_none());
             assert!(body.get("worktree").is_none());
@@ -387,6 +444,24 @@ async fn transcript_route_validates_queries_and_returns_source_continuations() {
     assert_eq!(page["next"]["turn"], 3);
     assert_eq!(page["next"]["after"], 4);
     assert_eq!(page["next"]["through"], page["through_seq"]);
+    use layer2_core::sandbox::store::{AgentLogStore, AgentStore};
+    let id = AgentId("agt_shared_read".into());
+    let mut agent = fixture.store.get_agent(&id).await.unwrap().unwrap();
+    fixture
+        .store
+        .append_agent_log(
+            &id,
+            "2026-09-05T00:00:01Z".into(),
+            AgentLogKind::ModeChanged {
+                mode: "later".into(),
+            },
+        )
+        .await
+        .unwrap();
+    let revision = agent.revision;
+    agent.revision += 1;
+    agent.conversation.last_seq += 1;
+    fixture.store.save_agent(revision, agent).await.unwrap();
     let (status, continuation) = json_response(
         &fixture.router,
         request(
@@ -398,7 +473,16 @@ async fn transcript_route_validates_queries_and_returns_source_continuations() {
         ),
     )
     .await;
-    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "an issued shared cursor survives an append"
+    );
+    assert_eq!(continuation["through_seq"], page["through_seq"]);
+    assert_eq!(
+        continuation["turns"][0]["messages"][1]["content"],
+        "Review complete"
+    );
     assert_eq!(
         continuation["turns"][0]["messages"]
             .as_array()

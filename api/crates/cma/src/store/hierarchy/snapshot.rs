@@ -1,3 +1,6 @@
+use std::sync::Arc;
+
+use crate::store::transaction_terminal::GuardedTerminal as _;
 use layer2_core::sandbox::{
     store::SandboxStoreError, SandboxHierarchyRecord, WorkspaceHierarchyRecord,
 };
@@ -8,8 +11,10 @@ use mongodb::{
 };
 
 use super::super::{
+    agent_task_status,
     agents::read_agent,
-    sandbox_mongo::{is_transient, start_transaction, MongoSandboxStore, TRANSACTION_ATTEMPTS},
+    read_transaction::{self, ReadStart},
+    sandbox_mongo::{is_transient, MongoSandboxStore, TRANSACTION_ATTEMPTS},
     sandboxes::read_sandbox,
     snapshot_collection::collection,
     workspaces::read_workspace,
@@ -17,6 +22,7 @@ use super::super::{
 };
 
 mod agent_projection;
+mod batch_page;
 mod batched;
 mod sandbox;
 
@@ -46,6 +52,15 @@ impl From<mongodb::error::Error> for Error {
 }
 
 impl MongoSandboxStore {
+    pub(crate) fn with_runtime_policy(
+        mut self,
+        policy: Arc<cma_runtime_policy::SnapshotCell>,
+    ) -> Self {
+        self.runtime_policy = Some(policy);
+        self
+    }
+
+    #[cfg(test)]
     pub(crate) fn with_sandbox_agent_projection(mut self, enabled: bool) -> Self {
         self.sandbox_agent_projection = enabled;
         self
@@ -76,17 +91,91 @@ pub(super) async fn read(
             .await
             .map_err(super::unavailable)?;
         if !snapshot_session {
-            start_transaction(&mut session)
+            match read_transaction::start(&mut session, "hierarchy")
                 .await
-                .map_err(super::unavailable)?;
+                .map_err(super::unavailable)?
+            {
+                ReadStart::Started => {}
+                ReadStart::Retry => continue,
+            }
         }
         let result = read_in_snapshot(store, &target, &mut session).await;
         // Snapshot sessions pin one atClusterTime across all reads without a
         // transaction or an abort checkout. Keep the rollout fallback unchanged.
         if !snapshot_session {
-            let _ = session.abort_transaction().await;
+            let _ = session.abort_guarded().await;
         }
         match result {
+            Ok(value) => return Ok(value),
+            Err(Error::Domain(error)) => return Err(error),
+            Err(Error::Driver(error)) if is_transient(&error) => continue,
+            Err(Error::Driver(error)) => return Err(super::unavailable(error)),
+        }
+    }
+    Err(SandboxStoreError::Unavailable(
+        "hierarchy snapshot retry budget exhausted".into(),
+    ))
+}
+
+pub(super) async fn read_batch(
+    store: &MongoSandboxStore,
+    ids: &[SandboxId],
+) -> Result<Vec<Option<layer2_core::sandbox::SandboxDetailRecord>>, SandboxStoreError> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    if ids.len() > usize::from(layer2_core::sandbox::store::MAX_PAGE_SIZE) {
+        return Err(SandboxStoreError::InvalidPage);
+    }
+    for _ in 0..TRANSACTION_ATTEMPTS {
+        let mut session = store
+            .client
+            .start_session()
+            .snapshot(true)
+            .await
+            .map_err(super::unavailable)?;
+        match batch_page::read(store, ids, &mut session).await {
+            Ok(value) => return Ok(value),
+            Err(Error::Domain(error)) => return Err(error),
+            Err(Error::Driver(error)) if is_transient(&error) => continue,
+            Err(Error::Driver(error)) => return Err(super::unavailable(error)),
+        }
+    }
+    Err(SandboxStoreError::Unavailable(
+        "hierarchy snapshot retry budget exhausted".into(),
+    ))
+}
+
+pub(super) async fn list_owner_details_page(
+    store: &MongoSandboxStore,
+    owner: &layer2_core::ids::SubjectId,
+    status: Option<layer2_core::sandbox::SandboxStatus>,
+    exclude_retired: bool,
+    page: &layer2_core::sandbox::store::PageRequest,
+) -> Result<
+    Option<layer2_core::sandbox::store::Page<layer2_core::sandbox::SandboxSummaryLineageRecord>>,
+    SandboxStoreError,
+> {
+    if page.limit == 0 || page.limit > layer2_core::sandbox::store::MAX_PAGE_SIZE {
+        return Err(SandboxStoreError::InvalidPage);
+    }
+    for _ in 0..TRANSACTION_ATTEMPTS {
+        let mut session = store
+            .client
+            .start_session()
+            .snapshot(true)
+            .await
+            .map_err(super::unavailable)?;
+        match batch_page::list_owner_details_once(
+            store,
+            owner,
+            status,
+            exclude_retired,
+            page,
+            &mut session,
+        )
+        .await
+        {
             Ok(value) => return Ok(value),
             Err(Error::Domain(error)) => return Err(error),
             Err(Error::Driver(error)) if is_transient(&error) => continue,
@@ -142,17 +231,36 @@ async fn read_in_snapshot(
                 read_agent,
             )
             .await?;
-            let task_activity_at =
-                super::super::agent_task_status::activity::read_many(store, &agents, session)
-                    .await?;
-            let task_started_at =
-                super::super::agent_task_status::active_starts(store, &agents, session).await?;
-            let (task_statuses, task_turns) =
-                super::super::agent_task_status::read_many_with_turns(store, &agents, session)
-                    .await?
-                    .into_iter()
-                    .map(|(id, (status, turn))| ((id.clone(), status), (id, turn)))
-                    .unzip();
+            let evidence = agent_task_status::read_workspace(store, &agents, session).await?;
+            let mut task_statuses = std::collections::HashMap::with_capacity(evidence.len());
+            let mut task_turns = std::collections::HashMap::with_capacity(evidence.len());
+            let mut task_activity_at = std::collections::HashMap::new();
+            let mut task_started_at = std::collections::HashMap::new();
+            for (id, evidence) in evidence {
+                let (status, turn) = evidence.observation;
+                task_statuses.insert(id.clone(), status);
+                task_turns.insert(id.clone(), turn);
+                if let Some(at) = evidence.task_started_at {
+                    task_started_at.insert(id.clone(), at);
+                }
+                if let Some(at) = evidence.activity_at {
+                    task_activity_at.insert(id, at);
+                }
+            }
+            for agent in &agents {
+                if agent.conversation.active_turn.is_some()
+                    && !task_started_at.contains_key(&agent.id)
+                {
+                    task_started_at.extend(
+                        agent_task_status::active_starts(
+                            store,
+                            std::slice::from_ref(agent),
+                            session,
+                        )
+                        .await?,
+                    );
+                }
+            }
             Ok(Reading::Workspace(Some(Box::new(
                 WorkspaceHierarchyRecord {
                     task_statuses,

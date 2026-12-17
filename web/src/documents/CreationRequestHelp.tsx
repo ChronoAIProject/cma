@@ -1,10 +1,13 @@
 import { useState } from 'react';
 import { DOCS_PATHS } from '../routing/docsRoutes';
 import { BUILD_INFO } from '../shell/build';
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { Button } from '../ui/Button';
+import { IconCopyOutline16 } from '../ui/icons';
 
 export interface CreationRequest {
   readonly title: string;
+  readonly markdown: string;
   readonly key: string;
   readonly startedAt: string;
 }
@@ -42,22 +45,31 @@ export function CreationRequestHelp({
       <pre tabIndex={0} aria-label="Request help details">
         {details}
       </pre>
-      <Button onClick={() => void copyDetails()}>Copy request details</Button>
-      <p role="status">
+      <div className="creation-request-help__actions">
+        <Button
+          variant="outline"
+          size="sm"
+          icon={<IconCopyOutline16 />}
+          onClick={() => void copyDetails()}
+        >
+          Copy request details
+        </Button>
+        <a
+          className="task-help-link"
+          href={DOCS_PATHS['find-your-outputs']}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          Open artifact help (new tab)
+        </a>
+      </div>
+      <AsyncStatus as="p" live="polite">
         {copy === 'copied'
           ? 'Request details copied.'
           : copy === 'failed'
             ? 'Could not copy. Select the details above and copy them manually.'
             : ''}
-      </p>
-      <a
-        className="task-help-link"
-        href={DOCS_PATHS['find-your-outputs']}
-        target="_blank"
-        rel="noopener noreferrer"
-      >
-        Open artifact help (new tab)
-      </a>
+      </AsyncStatus>
     </details>
   );
 }

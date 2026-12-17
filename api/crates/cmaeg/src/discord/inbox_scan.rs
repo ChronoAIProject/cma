@@ -64,30 +64,34 @@ impl InboxStore {
             .channels
             .clone()
             .interactions()
-            .list(None, after, 32)
+            .list_discovery(None, after, 32)
             .await
             .map_err(|_| GatewayError::Unavailable)?;
         if heads.len() > 32 {
             return Err(GatewayError::Protocol);
         }
         let mut previous = after;
-        for head in &heads {
-            if head.owner.is_empty()
-                || head.owner.len() > 512
-                || previous.is_some_and(|last| head.record_id.as_str() <= last)
+        for entry in &heads {
+            if entry.head.owner.is_empty()
+                || entry.head.owner.len() > 512
+                || previous.is_some_and(|last| entry.head.record_id.as_str() <= last)
             {
                 return Err(GatewayError::Protocol);
             }
-            previous = Some(&head.record_id);
+            previous = Some(&entry.head.record_id);
         }
-        let next_cursor = (heads.len() == 32).then(|| heads.last().unwrap().record_id.clone());
+        let next_cursor = (heads.len() == 32).then(|| heads.last().unwrap().head.record_id.clone());
         let mut page = Page {
             entries: Vec::new(),
             next_cursor,
             invalid: 0,
         };
-        for head in heads {
-            match self.entry(head, now).await {
+        for entry in heads {
+            // Discord inbox rows are immutable v1 non-replica records.
+            if entry.is_replica || entry.head.version != 1 {
+                continue;
+            }
+            match self.entry(entry.head, now).await {
                 Ok(Some(entry)) => page.entries.push(entry),
                 Ok(None) => {}
                 Err(GatewayError::Unavailable) => return Err(GatewayError::Unavailable),
@@ -179,3 +183,7 @@ impl InboxStore {
             .await
     }
 }
+
+#[cfg(test)]
+#[path = "inbox_scan_tests.rs"]
+mod tests;

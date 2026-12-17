@@ -40,7 +40,7 @@ impl Sender {
         message: &OutboundMessage,
     ) -> (IntentReceipt, SendEffects) {
         // Native sends do not consume or change a relay acknowledgement token.
-        let effects = SendEffects::default();
+        let mut effects = SendEffects::default();
         if crate::whatsapp::forms::compile::requested(message) {
             return (rejected("whatsapp_form_preparation_required"), effects);
         }
@@ -71,8 +71,7 @@ impl Sender {
             _ => return (unsupported(), effects),
         };
         if group.is_some()
-            && (!self.relay.native_whatsapp_groups_enabled()
-                || crate::interactions::has_controls(message)
+            && (crate::interactions::has_controls(message)
                 || message
                     .native_attachments
                     .iter()
@@ -102,11 +101,7 @@ impl Sender {
             None => None,
         };
         let media = !message.native_attachments.is_empty();
-        if (media
-            && (!self.relay.native_whatsapp_outbound_media_enabled()
-                || crate::interactions::has_controls(message)))
-            || (message.whatsapp_template.is_some()
-                && !self.relay.native_whatsapp_templates_enabled())
+        if (media && crate::interactions::has_controls(message))
             || message.reply_to.is_some()
             || message.thread_reply
             || message.validate().is_err()
@@ -145,7 +140,10 @@ impl Sender {
             rendering,
             ..rejected("empty_message")
         };
-        let deadline = Instant::now() + Duration::from_secs(60);
+        let deadline = ctx
+            .gate
+            .transport_deadline()
+            .unwrap_or_else(|| Instant::now() + Duration::from_secs(60));
         if structured.is_some() {
             let Some(interactions) = &self.relay.interactions else {
                 return (unsupported(), effects);
@@ -364,12 +362,19 @@ impl Sender {
                         retained_until: now + RETENTION,
                     };
                     confirmed += 1;
-                    if store.put(&receipt).await.is_err() {
+                    if !super::gate::within_deadline(
+                        ctx.gate,
+                        async { store.put(&receipt).await.is_ok() },
+                        false,
+                    )
+                    .await
+                    {
                         result.delivery = DeliveryOutcome::Unknown {
                             reason: "native_whatsapp_receipt_unconfirmed".into(),
                         };
                         break;
                     }
+                    effects.confirmed_part_ids.push(platform_id.clone());
                     if first.is_none() {
                         first = Some(platform_id);
                     }

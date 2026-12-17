@@ -6,7 +6,6 @@ import { createClient } from '@cma/client';
 import { createRestWebClient } from '../api/rest';
 import { CmaClientProvider } from '../api/context';
 import { WIRE_AGENT, WIRE_SANDBOX_DETAIL } from '../test/rest';
-import { ArtifactPublicationScope } from '../resources/artifactRecovery';
 import { AgentSidePanel } from '../agent/AgentSidePanel';
 import { TaskHome } from './TaskHome';
 import { taskDraftStorageKey } from './taskDraft';
@@ -45,7 +44,10 @@ it('drops a legacy desktop draft choice without changing its task or blocking su
   };
   vi.stubGlobal('fetch', transport);
   const client = {
-    ...createRestWebClient(createClient({ fetch: transport })),
+    ...createRestWebClient(createClient({ fetch: transport }), {
+      storage: sessionStorage,
+      currentUser: async () => 'owner',
+    }),
     readSandboxCapacity: async () => AVAILABLE_CAPACITY,
     taskExperience: taskExperience('owner'),
   };
@@ -65,7 +67,7 @@ it('drops a legacy desktop draft choice without changing its task or blocking su
   expect(JSON.parse(saved!)).not.toHaveProperty('desktop');
 });
 
-it('recovers a lost desktop creation receipt after reload into the same task Agent and browser', async () => {
+it('recovers a lost desktop creation receipt after reload into the same task Agent and Screen', async () => {
   const task = '  Open the research page\nkeep this exact task  ';
   const body = { name: 'New task', initial_message: task, desktop: true };
   const key = 'recorded-browser-task';
@@ -75,6 +77,7 @@ it('recovers a lost desktop creation receipt after reload into the same task Age
   );
   const requests: { body: string; key: string | null }[] = [];
   const reads: string[] = [];
+  const desktopAgent = { ...WIRE_AGENT, desktop: true };
   const transport: typeof fetch = async (input, options) => {
     const path = new URL(String(input), location.origin).pathname;
     reads.push(path);
@@ -107,7 +110,7 @@ it('recovers a lost desktop creation receipt after reload into the same task Age
         agent_id: 'agent-1',
         events: [],
       });
-    if (path.endsWith('/agents/agent-1')) return Response.json(WIRE_AGENT);
+    if (path.endsWith('/agents/agent-1')) return Response.json(desktopAgent);
     if (path.endsWith('/sandboxes/sandbox-1'))
       return Response.json({
         ...WIRE_SANDBOX_DETAIL,
@@ -133,37 +136,23 @@ it('recovers a lost desktop creation receipt after reload into the same task Age
         control: feature('unsupported'),
       });
     }
-    if (path.endsWith('/browser'))
-      return Response.json({
-        agent_id: 'agent-1',
-        runtime_incarnation: 'original-runtime',
-        context_id: 'original-browser',
-        state: 'live',
-        location: 'Local page',
-        observers: 1,
-        captures: 1,
-        bytes: 4,
-        min_interval_ms: 1000,
-        fresh_for_ms: 3000,
-        max_frame_bytes: 262144,
-        max_observers: 16,
-        frame: {
-          sequence: 1,
-          captured_at: new Date().toISOString(),
-          media_type: 'image/jpeg',
-          width: 1280,
-          height: 720,
-          data: '/9j/AA==',
-        },
+    if (path === '/api/v1/agents/agent-1/desktop')
+      return new Promise<Response>((_resolve, reject) => {
+        const signal = options?.signal;
+        signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
       });
     throw new Error(`Unexpected request ${path}`);
   };
   vi.stubGlobal('fetch', transport);
   const client = {
-    ...createRestWebClient(createClient({ fetch: transport })),
+    ...createRestWebClient(createClient({ fetch: transport }), {
+      storage: sessionStorage,
+      currentUser: async () => 'owner',
+    }),
     readSandboxCapacity: async () => AVAILABLE_CAPACITY,
     taskExperience: taskExperience('owner'),
   };
+  const desktopDetail = await client.readAgent(desktopAgent.id);
   const opened = vi.fn();
   function Journey() {
     const [agent, setAgent] = useState<string>();
@@ -172,11 +161,11 @@ it('recovers a lost desktop creation receipt after reload into the same task Age
         {agent ? (
           <AgentSidePanel
             agentId={agent}
+            detail={desktopDetail}
             shared={false}
             panel="browser"
             onClose={() => {}}
             onAccessChanged={() => {}}
-            publicationScope={new ArtifactPublicationScope()}
           />
         ) : (
           <TaskHome
@@ -193,15 +182,8 @@ it('recovers a lost desktop creation receipt after reload into the same task Age
     );
   }
   const first = render(<Journey />);
-  const toggle = computerOption('Agent browser');
-  expect(toggle).toBeChecked();
-  expect(toggle).toHaveAttribute('aria-disabled', 'true');
-  expect(toggle).toHaveAccessibleDescription(
-    'Agent browser choice is saved with the submitted task.',
-  );
-  expect(screen.getByRole('button', { name: /^Cloud computer/ })).toHaveTextContent(
-    /^Cloud computer$/,
-  );
+  expect(screen.queryByRole('button', { name: /^Cloud computer/ })).not.toBeInTheDocument();
+  expect(screen.getByRole('region', { name: 'Original request' }).textContent).toBe(task);
   expect(requests).toHaveLength(0);
   fireEvent.click(screen.getByRole('button', { name: 'Recover original task' }));
   await screen.findByText(
@@ -209,18 +191,18 @@ it('recovers a lost desktop creation receipt after reload into the same task Age
   );
   first.unmount();
   render(<Journey />);
-  expect(computerOption('Agent browser')).toBeChecked();
-  expect(computerOption('Agent browser')).toHaveAttribute('aria-disabled', 'true');
+  expect(screen.queryByRole('button', { name: /^Cloud computer/ })).not.toBeInTheDocument();
+  expect(screen.getByRole('region', { name: 'Original request' }).textContent).toBe(task);
   fireEvent.click(screen.getByRole('button', { name: 'Recover original task' }));
   await waitFor(() =>
     expect(opened).toHaveBeenCalledExactlyOnceWith({ kind: 'agent', agentId: 'agent-1' }),
   );
-  expect(await screen.findByAltText('Agent browser page')).toBeInTheDocument();
+  expect(await screen.findByRole('region', { name: 'Machine desktop' })).toBeVisible();
+  await waitFor(() => expect(reads).toContain('/api/v1/agents/agent-1/desktop'));
   expect(requests).toEqual([
     { body: JSON.stringify(body), key },
     { body: JSON.stringify(body), key },
   ]);
-  expect(reads).toContain('/api/v1/agents/agent-1/browser');
   expect(reads.some((path) => path.endsWith('/desktop-capability'))).toBe(false);
 });
 

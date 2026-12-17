@@ -6,7 +6,7 @@
 //! counts pending connection-lock acquisitions. Neither counts request permits.
 //! The production composition has one native pool per process. The pools gauge
 //! exposes additional same-role pools instead of silently overwriting them.
-use super::{NativeHttpLane, RuntimeWorkloadClass, MAX_HTTP_SESSIONS};
+use super::{NativeHttpLane, RuntimeWorkloadClass};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -70,9 +70,9 @@ pub(in crate::hosted::provider_transport) trait Observer:
 struct Metrics {
     role: &'static str,
     gauges: [metrics::Gauge; 7],
-    checkouts: [[metrics::Counter; 4]; 2],
-    waits: [[metrics::Histogram; 4]; 2],
-    refusals: [[[metrics::Counter; 2]; 3]; 2],
+    checkouts: [[metrics::Counter; 4]; 4],
+    waits: [[metrics::Histogram; 4]; 4],
+    refusals: [[[metrics::Counter; 2]; 3]; 4],
 }
 impl Metrics {
     fn new(role: &'static str) -> Self {
@@ -82,7 +82,7 @@ impl Metrics {
             gauge.increment(0.0);
             gauge
         });
-        let lanes = ["control", "ownership"];
+        let lanes = ["close_agent", "control", "ownership", "status"];
         let outcomes = [
             Outcome::Fresh,
             Outcome::Reused,
@@ -126,26 +126,33 @@ impl Observer for Metrics {
 pub(in crate::hosted::provider_transport) struct Pool {
     observer: Arc<dyn Observer>,
     reserve: usize,
+    limit: usize,
 }
 impl Pool {
-    pub(super) fn metrics(native: bool, reserve: usize) -> Arc<Self> {
+    pub(super) fn metrics(native: bool, limit: usize, reserve: usize) -> Arc<Self> {
         Self::new(
             Arc::new(Metrics::new(if native {
                 "native"
             } else {
                 "retained_provider"
             })),
+            limit,
             reserve,
         )
     }
     pub(in crate::hosted::provider_transport) fn new(
         observer: Arc<dyn Observer>,
+        limit: usize,
         reserve: usize,
     ) -> Arc<Self> {
         observer.record(Event::Gauge(Gauge::Pools, 1));
-        observer.record(Event::Gauge(Gauge::Capacity, MAX_HTTP_SESSIONS as i64));
+        observer.record(Event::Gauge(Gauge::Capacity, limit as i64));
         observer.record(Event::Gauge(Gauge::Reserve, reserve as i64));
-        Arc::new(Self { observer, reserve })
+        Arc::new(Self {
+            observer,
+            limit,
+            reserve,
+        })
     }
     pub(super) fn guard(self: &Arc<Self>, kind: Gauge) -> Guard {
         self.observer.record(Event::Gauge(kind, 1));
@@ -177,7 +184,7 @@ impl Drop for Pool {
     fn drop(&mut self) {
         self.observer.record(Event::Gauge(Gauge::Pools, -1));
         self.observer
-            .record(Event::Gauge(Gauge::Capacity, -(MAX_HTTP_SESSIONS as i64)));
+            .record(Event::Gauge(Gauge::Capacity, -(self.limit as i64)));
         self.observer
             .record(Event::Gauge(Gauge::Reserve, -(self.reserve as i64)));
     }

@@ -1,7 +1,9 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { connectionIntentStorageKey } from '../state/connections';
 import { ConnectionWizard } from './ConnectionWizard';
 import {
+  ConnectionFailure,
   subscriptionService,
   type ConnectionClient,
   type ConnectionReport,
@@ -12,7 +14,7 @@ import {
 const target: ConnectionTarget = { type: 'agent', id: 'agent-one' };
 const services = ['api-github', 'ornn-api', subscriptionService];
 const names = ['GitHub', 'Ornn skills', 'My Codex subscription'];
-const flush = () => act(async () => undefined);
+const flush = () => act(async () => vi.dynamicImportSettled());
 const poll = () =>
   act(async () => {
     await vi.advanceTimersByTimeAsync(2000);
@@ -33,6 +35,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
   vi.useRealTimers();
   vi.restoreAllMocks();
   sessionStorage.clear();
@@ -64,6 +67,75 @@ function fixture() {
   };
   return { client, connected, report };
 }
+
+it('cancels an in-flight readiness read when the wizard closes', async () => {
+  const { client, report } = fixture();
+  const ready = vi.fn();
+  let resolve!: (result: ConnectionReport) => void;
+  vi.mocked(client.check).mockReturnValueOnce(new Promise((complete) => (resolve = complete)));
+  const view = render(<ConnectionWizard target={target} client={client} onReady={ready} />);
+  await act(async () => {});
+  const signal = vi.mocked(client.check).mock.calls[0]?.[2];
+  expect(signal?.aborted).toBe(false);
+
+  view.unmount();
+  expect(signal?.aborted).toBe(true);
+  await act(async () => resolve({ ...report(), ready: true }));
+  await poll();
+  expect(ready).not.toHaveBeenCalled();
+  expect(client.check).toHaveBeenCalledOnce();
+});
+
+it.each([false, true])(
+  'cancels a hosted start acknowledged after manual GitHub repair (recovery=%s)',
+  async (recovery) => {
+    vi.stubEnv('VITE_CONNECTION_INTENT_RECOVERY_ENABLED', String(recovery));
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Response.json({ owner: 'owner' })),
+    );
+    const { client, report } = fixture();
+    let resolve!: (result: StartedConnection) => void;
+    vi.mocked(client.start).mockImplementationOnce(
+      () => new Promise((complete) => (resolve = complete)),
+    );
+    const ready = vi.fn();
+    render(<ConnectionWizard target={target} client={client} repositoryRecovery onReady={ready} />);
+    await flush();
+    fireEvent.click(screen.getByRole('button', { name: 'Connect all' }));
+    await flush();
+    const active = vi.mocked(client.start).mock.calls[0]![1];
+    vi.mocked(client.check).mockResolvedValue({
+      ...report(),
+      services: report().services.map((row) =>
+        row.service === active.service_id ? { ...row, connection_mode: 'manual' } : row,
+      ),
+    });
+    await poll();
+    expect(screen.getByRole('button', { name: 'Verify again' })).toBeVisible();
+    vi.mocked(client.cancel).mockClear();
+    const hosted = {
+      ...active,
+      owner: 'owner',
+      hosted_url: 'https://identity.example.test/github',
+      expires_at: new Date(Date.now() + 60_000).toISOString(),
+    };
+    await act(async () => resolve(hosted));
+    expect(client.cancel).toHaveBeenCalledExactlyOnceWith(target, hosted);
+    const key = JSON.stringify(target);
+    expect(sessionStorage.getItem(`cma.connection.${key}`)).toBeNull();
+    const recoveryState = sessionStorage.getItem(
+      connectionIntentStorageKey('owner', `${key}:false`),
+    );
+    if (recovery) {
+      expect(recoveryState).not.toBeNull();
+      expect(JSON.parse(recoveryState!).state.record).not.toHaveProperty('pending');
+    } else expect(recoveryState).toBeNull();
+    expect(popup.location.href).toBe('');
+    expect(ready).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Verify again' })).toBeVisible();
+  },
+);
 
 it('reuses the unacknowledged connection intent after a lost start response', async () => {
   vi.stubEnv('VITE_CONNECTION_INTENT_RECOVERY_ENABLED', 'true');
@@ -116,10 +188,8 @@ it('puts missing connections in a modal and returns focus after verification', a
     </>,
   );
   await flush();
-  expect(screen.getByRole('dialog', { name: 'Connect required services' })).toHaveAttribute(
-    'aria-modal',
-    'true',
-  );
+  expect(screen.getByRole('dialog', { name: 'Connect required services' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Return here' })).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Close' })).toHaveFocus();
   services.forEach((service) => connected.add(service));
   await poll();
@@ -143,20 +213,55 @@ it('cancels the active server intent when the connection modal is dismissed', as
   await flush();
   fireEvent.click(screen.getByRole('button', { name: 'Connect all' }));
   await flush();
-  fireEvent.keyDown(document, { key: 'Escape' });
+  fireEvent.keyDown(document.activeElement!, { key: 'Escape', code: 'Escape' });
   await flush();
   expect(client.cancel).toHaveBeenCalledOnce();
   expect(popup.close).toHaveBeenCalledOnce();
   expect(cancel).toHaveBeenCalledOnce();
 });
 
+it.each(['inline', 'dialog'] as const)(
+  'starts one connection without submitting the enclosing form in %s mode',
+  async (presentation) => {
+    const { client } = fixture();
+    const enclosingSubmit = vi.fn((event: React.FormEvent) => event.preventDefault());
+    const { container } = render(
+      <form onSubmit={enclosingSubmit}>
+        <ConnectionWizard
+          target={target}
+          client={client}
+          presentation={presentation}
+          onReady={vi.fn()}
+        />
+      </form>,
+    );
+    await flush();
+    const connect = screen.getByRole('button', { name: 'Connect all' });
+    expect(container.querySelector('form form')).toBeNull();
+    expect(connect).toHaveAttribute('type', presentation === 'dialog' ? 'submit' : 'button');
+    fireEvent.click(connect);
+    await flush();
+    expect(client.start).toHaveBeenCalledOnce();
+    expect(enclosingSubmit).not.toHaveBeenCalled();
+  },
+);
+
 it('one Connect all action verifies every service in sequence before continuing once', async () => {
   const { client, connected } = fixture();
   const ready = vi.fn();
-  render(<ConnectionWizard target={target} client={client} onReady={ready} />);
+  const description =
+    'CMA automatically continues opening your Sandbox once required connections are verified.';
+  render(
+    <ConnectionWizard target={target} client={client} onReady={ready} description={description} />,
+  );
   await flush();
+  expect(screen.getByText(description)).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Connect all' }));
   await flush();
+  expect(screen.getByText(description)).toBeVisible();
+  expect(
+    screen.queryByText('After authorizing, retry your original action.'),
+  ).not.toBeInTheDocument();
   expect(popup.location.href).toContain('api-github');
   expect(ready).not.toHaveBeenCalled();
   for (const service of services) {
@@ -285,7 +390,13 @@ it('cancels a late start response without navigating or continuing', async () =>
   const cancel = vi.fn();
   render(<ConnectionWizard target={target} client={client} onReady={ready} onCancel={cancel} />);
   await flush();
-  fireEvent.click(screen.getByRole('button', { name: 'Connect all' }));
+  const connect = screen.getByRole('button', { name: 'Connect all' });
+  fireEvent.click(connect);
+  fireEvent.click(connect);
+  await flush();
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  expect(client.start).toHaveBeenCalledOnce();
+  expect(screen.getByRole('button', { name: 'Preparing sign-in…' })).toBeDisabled();
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
   const started = {
     ...vi.mocked(client.start).mock.calls[0]![1],
@@ -348,6 +459,7 @@ it('fences pending starts when the selected sandbox changes', async () => {
   const view = render(<ConnectionWizard target={target} client={client} onReady={ready} />);
   await flush();
   fireEvent.click(screen.getByRole('button', { name: 'Connect all' }));
+  await flush();
   view.rerender(
     <ConnectionWizard
       target={{ type: 'sandbox', id: 'different' }}
@@ -377,4 +489,116 @@ it('names the subscription row and group without the agent provider', async () =
   // Other services keep the name their record gives them.
   expect(screen.getByText('GitHub')).toBeInTheDocument();
   expect(document.body.textContent).not.toMatch(/codex/i);
+});
+
+it('stops polling and hides dead actions on terminal connection_target_not_found', async () => {
+  const { client } = fixture();
+  vi.mocked(client.check).mockRejectedValue(
+    new ConnectionFailure(404, 'connection_target_not_found'),
+  );
+  const ready = vi.fn();
+  const cancel = vi.fn();
+  render(
+    <ConnectionWizard
+      target={target}
+      client={client}
+      presentation="dialog"
+      onReady={ready}
+      onCancel={cancel}
+    />,
+  );
+  await flush();
+  const dialog = screen.getByRole('dialog', { name: 'Connect required services' });
+  expect(dialog).toBeVisible();
+  expect(screen.getByText('CMA checks the required connections automatically.')).toBeVisible();
+  expect(screen.queryByText(/Checking your connections/)).not.toBeInTheDocument();
+  expect(screen.getByRole('region', { name: 'Required connections' })).toHaveAttribute(
+    'aria-busy',
+    'false',
+  );
+  const alert = screen.getByRole('alert');
+  expect(alert).toHaveTextContent('This Sandbox is no longer available');
+  expect(alert.textContent).not.toMatch(/session/i);
+  expect(screen.queryByRole('button', { name: 'Connect all' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Verify again' })).not.toBeInTheDocument();
+
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(60_000);
+  });
+  expect(client.check).toHaveBeenCalledOnce();
+  expect(vi.getTimerCount()).toBe(0);
+  expect(ready).not.toHaveBeenCalled();
+
+  const closeButtons = screen.getAllByRole('button', { name: 'Close' });
+  expect(closeButtons).toHaveLength(2);
+  fireEvent.click(closeButtons[1]!);
+  expect(cancel).toHaveBeenCalledOnce();
+});
+
+it('hides Checking status and Connect all on retryable check failure while offering Verify again', async () => {
+  const { client } = fixture();
+  vi.mocked(client.check).mockRejectedValue(new ConnectionFailure(503, 'identity_unavailable'));
+  render(
+    <ConnectionWizard
+      target={target}
+      client={client}
+      presentation="dialog"
+      onReady={vi.fn()}
+      onCancel={vi.fn()}
+    />,
+  );
+  await flush();
+  expect(screen.queryByText(/Checking your connections/)).not.toBeInTheDocument();
+  expect(screen.getByRole('region', { name: 'Required connections' })).toHaveAttribute(
+    'aria-busy',
+    'false',
+  );
+  expect(screen.queryByRole('button', { name: 'Connect all' })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Verify again' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled();
+  expect(screen.getByRole('alert')).toHaveTextContent('The connection could not be verified');
+});
+
+it('lights only satisfied progress segments even while a handoff is active', async () => {
+  const { client, connected } = fixture();
+  connected.add('api-github');
+  render(
+    <ConnectionWizard
+      target={target}
+      client={client}
+      presentation="dialog"
+      onReady={vi.fn()}
+      onCancel={vi.fn()}
+    />,
+  );
+  await flush();
+  const bar = screen.getByRole('progressbar', { name: 'Connection verification progress' });
+  expect(bar).toHaveAttribute('aria-valuenow', '1');
+  expect(bar).toHaveAttribute('aria-valuemax', '3');
+  expect(bar.querySelectorAll('[data-verified="true"]')).toHaveLength(1);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Connect all' }));
+  await flush();
+  expect(screen.getByText('Waiting for sign-in')).toBeVisible();
+  expect(bar).toHaveAttribute('aria-valuenow', '1');
+  expect(bar.querySelectorAll('[data-verified="true"]')).toHaveLength(1);
+});
+
+it('keeps Cancel available in inline mode after all connections are verified when onCancel is provided', async () => {
+  const { client, connected } = fixture();
+  connected.add('api-github');
+  connected.add('api-ornn');
+  connected.add('codex-oauth');
+  const onReady = vi.fn();
+  const onCancel = vi.fn();
+  render(
+    <ConnectionWizard target={target} client={client} onReady={onReady} onCancel={onCancel} />,
+  );
+  await flush();
+  expect(onReady).toHaveBeenCalledTimes(1);
+  expect(screen.getByText('All connections verified.')).toBeVisible();
+  const cancelButton = screen.getByRole('button', { name: 'Cancel' });
+  expect(cancelButton).toBeEnabled();
+  fireEvent.click(cancelButton);
+  expect(onCancel).toHaveBeenCalledTimes(1);
 });

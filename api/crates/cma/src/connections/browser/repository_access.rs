@@ -1,0 +1,125 @@
+use layer1_public::rest::repository_connection_facts::{
+    GitHubConnectionActions, GitHubConnectionFacts, GitHubInventoryFacts, GitHubInventoryStatus,
+    RepositoryAccessProjection,
+};
+use layer2_core::now_rfc3339;
+
+use super::*;
+use crate::trigger::{GitHubConnections, GitHubRepositoryNeed, GitHubScopeCheck, GITHUB_SERVICE};
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct RepositoryAccessRequest {
+    target: ConnectionTarget,
+    #[serde(default, rename = "active")]
+    _active: Option<ActiveConnection>,
+    #[serde(default)]
+    github_operation: Option<GitHubRepositoryNeed>,
+    #[serde(default)]
+    github_connection_id: Option<String>,
+}
+
+#[derive(Serialize)]
+struct GitHubScopeReport {
+    operation: GitHubRepositoryNeed,
+    #[serde(flatten)]
+    check: GitHubScopeCheck,
+}
+
+#[derive(Serialize)]
+struct RepositoryAccessReport {
+    owner: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    github: Option<GitHubConnections>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    github_scope_check: Option<GitHubScopeReport>,
+    #[serde(flatten)]
+    projection: RepositoryAccessProjection,
+}
+
+pub(super) async fn report(
+    State(state): State<Arc<BrowserConnections>>,
+    AuthenticatedCaller(caller): AuthenticatedCaller,
+    Json(request): Json<RepositoryAccessRequest>,
+) -> Result<Response, ConnectionError> {
+    let broker = state
+        .repository_access
+        .as_ref()
+        .ok_or(ConnectionError::NotFound)?;
+    if request.github_operation.is_some() && !state.repository_scope_check {
+        return Err(ConnectionError::NotFound);
+    }
+    let resolved = state
+        .targets
+        .repository_target(&caller, &request.target)
+        .await?;
+    if !resolved
+        .services
+        .iter()
+        .any(|service| service.as_str() == GITHUB_SERVICE)
+    {
+        return Err(ConnectionError::Invalid);
+    }
+    if request.github_connection_id.is_some() && request.github_operation.is_none() {
+        return Err(ConnectionError::Invalid);
+    }
+    let observe_accounts = state.github_connection_approval
+        && matches!(&request.target, ConnectionTarget::AgentServiceAccess { .. });
+    let github = broker
+        .github_connections(&caller.subject, observe_accounts)
+        .await;
+    let inventory_checked_at = now_rfc3339();
+    let github_scope_check = if let Some(operation) = request.github_operation {
+        let check = match request.github_connection_id.as_deref() {
+            Some(id) => {
+                broker
+                    .exact_github_scope_check(&caller.subject, id, operation)
+                    .await
+            }
+            None => github
+                .as_ref()
+                .map_or(GitHubScopeCheck::VerificationUnavailable, |github| {
+                    github.scope_check(operation)
+                }),
+        };
+        Some(GitHubScopeReport { operation, check })
+    } else {
+        None
+    };
+    let checked_at = now_rfc3339();
+    let assessment = request.github_connection_id.as_deref().and_then(|id| {
+        let report = github_scope_check.as_ref()?;
+        report
+            .check
+            .assessment(id, report.operation, checked_at.clone())
+    });
+    let inventory = github.as_ref().map_or_else(
+        || GitHubInventoryFacts {
+            status: GitHubInventoryStatus::Unavailable,
+            connections: Vec::new(),
+        },
+        |github| github.facts(&caller.subject, &inventory_checked_at),
+    );
+    let actions = GitHubConnectionActions {
+        can_preview: state.repository_scope_check && github.is_some(),
+        can_approve_exact_connection: observe_accounts && github.is_some(),
+        can_replace_retained_task_connection: false,
+        manage_url: github.as_ref().map(|github| github.manage_url().to_owned()),
+        new_connection: None,
+    };
+    Ok(no_store(RepositoryAccessReport {
+        owner: caller.subject.to_string(),
+        github,
+        github_scope_check,
+        projection: RepositoryAccessProjection {
+            ux_v1: Some(GitHubConnectionFacts {
+                target: request.target,
+                checked_at,
+                inventory,
+                binding: resolved.binding,
+                assessment,
+                actions,
+            }),
+        },
+    }))
+}

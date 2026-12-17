@@ -2,10 +2,15 @@
 
 Execute recovery_io.py + this source with python3 -I -c. Inspection is read-only;
 quiesce requires the exact inspected plan durably admitted by the caller. It sends
-SIGTERM only to ACP Node, allowing native app-server's stdin EOF shutdown. It
+SIGTERM only to the ACP bridge, allowing native app-server's stdin EOF shutdown. It
 never signals a native process or process group, nor invokes lifecycle APIs.
 """
 BRIDGES = {
+    "0b8b9ae3d74119d0780346c0b98c91a88c989eb72cd3275df6b9e1e1a89d7281",
+    "b2ea88eceac98988738f4fe53a8a7f602131c82bd27000609fdb6eaf26e68417",
+    "11c84d6c37f3b2e15020405a2301df3ed8c16ed2d9b05c3a3a43620bba78a7d4",
+    "ddb625f66a5a14d94df3512a525c4a674a359e564602c09085769c8b61e2bca1",
+    "e26bce27dbdcf4d665e081b4a81762542795e2af6453da2a2f050fab5110f484",
     "8f0c023269496f9ad21aa2958491772fefe65011b9aebaf674c67d2aaa9fbcf4",
     "fc9f74358c6ce5aeda4ac164c1daf83c513fb0f18df4b75f3d20bd0816fc6fa7",
     "113762e08aaa46cbea8ec3710e334024d13f1cc026a1c264130d5e642e0748c4",
@@ -17,21 +22,43 @@ NATIVES = {
     "cb0a15567e9a60a5820d54b0f6ae86d504dc3805c1eab21a47f70e3eb7b73a40",
     "e23d0be344d2496986c985cd3db61e6f649b1ddd900e6afc1b5aaabbffcbb4e2",
 }
+FORK_NATIVES = {
+    "e05a8deb55ea4618c74c6673739490be3699f42eb243192975027496d8c8571c",
+    "687c42cbaca48861097d0ce58da0d707fa2577f0f744c62c2cb6c65564c9c32e",
+    "e17dbfb3d34f82bfa5e61ad932b4205873d752e3ee3dd9df8bb6df3114311801",
+    "3d8c28edf09eceb91acbe069d65c290c40d0757c1c056a6faabcc64adc6fc699",
+    "59277d4b6c029c342b8c8596e080ed5529650fdab278beae3e929a5fc29a81f2",
+    "5454fb58c9437c30395d0eea87a5b524be99386c7dbdedff88f85769afc7807e",
+    "2e9fa83e46bd4b1fb7c60987e1e8cc9378739d46848eabcd6d6e2044ddd1769f",
+    "9fd08665fe8318bb176c3a7ca12a4713ffb4df523b9c136f96fa10337d6bf082",
+}
 LAUNCHER = "134063e133f0b4244fa3b251acf973d4fe4b4aeeacbdc135211bf480f59f1477"
 LAUNCHER_NATIVES = {
     LAUNCHER: NATIVES,
     "61b0194f3bb6534439c8d26a3ed57d0805f84b884588b761795323eeb92fcf70": {
         "c06a67fd8ac76508dc78bd99ce20c9f317b8d568beda59485f3f4134df9962d5",
         "b32ece31af06440da980b733fb8fefdd1f193439595fda84096f1caaceec543f",
-    },
+    } | FORK_NATIVES,
 }
 BRIDGE_PATH = "/usr/local/lib/node_modules/@agentclientprotocol/codex-acp/dist/index.js"
-RELAY_SOURCE = "e595835b6314ff0770fdf97817d6920295ea384a5ac3bfdd0476b90c81b79a4f"
-DESKTOP_SOURCE = "e7eab92f35acef315b47e8cddec219006e3dda409834836a5bcf2eab3ab0aa00"
+DIRECT_BRIDGE_PATH = "/usr/local/bin/codex-acp"
+DIRECT_NATIVES = NATIVES | LAUNCHER_NATIVES[
+    "61b0194f3bb6534439c8d26a3ed57d0805f84b884588b761795323eeb92fcf70"
+]
+RELAY_SOURCE = "66e1dca68df192e2187ed711ae5c4de19dfe4cab0d9f1ed50a866b37306d5287"
+RELAY_SOURCES = {
+    RELAY_SOURCE,
+    "50b1c236010050ec957ecec7ce6b52cc79edb58e2eaafefd3da7b9043b213032",
+    "e595835b6314ff0770fdf97817d6920295ea384a5ac3bfdd0476b90c81b79a4f",
+}
+DESKTOP_SOURCE = "1fe38d7b28e0bc04e045b7a8435ec6553837c865aa59e4ffa7e406db3cfc3135"
 # Retained Openbox/XFCE/Omarchy homes coexist with newly admitted desktop Machines.
-OMARCHY_DESKTOP_SOURCE = "4544b0e5e66adfebc4da6d13a42e79c51133c72488fc8be5d41bf4e64e8948a3"
+OMARCHY_DESKTOP_SOURCE = "b2b6292e1abc88a362ddb8814011571fffcba958129d55abfa2e32d4e4813cbe"
 DESKTOP_SOURCES = {
     DESKTOP_SOURCE, OMARCHY_DESKTOP_SOURCE,
+    "7f4cd658a49dc6480acce558b0dd9aad5daac32002cd851e258bb185235650b7",
+    "4544b0e5e66adfebc4da6d13a42e79c51133c72488fc8be5d41bf4e64e8948a3",
+    "e7eab92f35acef315b47e8cddec219006e3dda409834836a5bcf2eab3ab0aa00",
     "6910bdac6a24cc971f95bc0d2d10f19635a225e6a9f04b333d3555b4cec7ed7e",
     "7b290d8bcf9d95de46c43d069d8b1e73def32f55cfc2ede3e04b7720bc6e439e",
     "c03e804c28de395c7501001f390346f2c2ad29349eab2e17cf9929e7902bcf99",
@@ -39,11 +66,21 @@ DESKTOP_SOURCES = {
     "3127c5d454316efaf7e147665f871825aae2eda00cea250d2f89fd18f351263d",
 }
 DESKTOP_PATH = "/usr/local/bin/cma-desktop-session"
+RUNTIME_PATH = "/usr/local/bin/layer4-runtime"
+DESKTOP_GUARDIAN = b"--desktop-generation-guardian"
+
+
+def native_relay_argv(argv):
+    return argv == [RUNTIME_PATH.encode(), b"--relay", b"9090"]
+
+
+def python_relay_argv(argv):
+    return len(argv) == 5 and argv[:4] == [b"/usr/bin/python3", b"-I", b"-u", b"-c"] and sha(argv[4]) in RELAY_SOURCES
 
 
 def relay_command(command):
     argv = command.rstrip(b"\0").split(b"\0")
-    return len(argv) == 5 and argv[:4] == [b"/usr/bin/python3", b"-I", b"-u", b"-c"] and sha(argv[4]) == RELAY_SOURCE
+    return native_relay_argv(argv) or python_relay_argv(argv)
 
 
 def services(processes):
@@ -53,11 +90,17 @@ def services(processes):
         if pid == os.getpid() or item["ppid"] != 0:
             continue
         try:
-            if not relay_command(read(f"{PROC}/{pid}/cmdline", 32768, True)):
+            argv = read(f"{PROC}/{pid}/cmdline", 32768, True).rstrip(b"\0").split(b"\0")
+            if native_relay_argv(argv):
+                expected_exe = os.path.realpath(RUNTIME_PATH)
+            elif python_relay_argv(argv):
+                expected_exe = os.path.realpath("/usr/bin/python3")
+            else:
                 continue
-            require(os.readlink(f"{PROC}/{pid}/exe") == os.path.realpath("/usr/bin/python3")
-                    and b"CODEX_HOME" not in environment(pid)
-                    and not any(p["ppid"] == pid for p in processes.values()), "relay_identity")
+            require(os.readlink(f"{PROC}/{pid}/exe") == expected_exe,
+                    "relay_executable_mismatch")
+            require(b"CODEX_HOME" not in environment(pid), "relay_agent_scope")
+            require(not any(p["ppid"] == pid for p in processes.values()), "relay_child_process")
             result.append(proc_identity(pid))
         except FileNotFoundError:
             pass
@@ -65,29 +108,52 @@ def services(processes):
     return result + desktop_services(processes)
 
 
+def desktop_command(pid):
+    return read(f"{PROC}/{pid}/cmdline", 32768, True).rstrip(b"\0").split(b"\0")
+
+
 def desktop_services(processes):
     roots = []
+    launcher_command = [b"/bin/bash", DESKTOP_PATH.encode()]
     for pid, item in processes.items():
         if item["ppid"] != 1 or item["sid"] != pid:
             continue
         try:
-            command = read(f"{PROC}/{pid}/cmdline", 32768, True).rstrip(b"\0").split(b"\0")
-            if command != [b"/bin/bash", DESKTOP_PATH.encode()]:
+            command = desktop_command(pid)
+            launcher = pid
+            if command == [RUNTIME_PATH.encode(), DESKTOP_GUARDIAN]:
+                # The runtime holds the guardian's private control pipe for this generation.
+                require(os.readlink(f"{PROC}/1/exe") == os.readlink(f"{PROC}/{pid}/exe") == RUNTIME_PATH,
+                        "desktop_identity")
+                stdin = stdin_owner(pid, 1, (1, pid))
+                require(stdin["reader"].startswith("pipe:["), "desktop_identity")
+                launchers = [child for child, process in processes.items()
+                             if process["ppid"] == pid and process["sid"] == pid
+                             and desktop_command(child) == launcher_command]
+                require(len(launchers) == 1, "desktop_identity")
+                launcher = launchers[0]
+            elif command != launcher_command:
                 continue
-            require(os.readlink(f"{PROC}/{pid}/exe") == os.path.realpath("/bin/bash")
+            require(os.readlink(f"{PROC}/{launcher}/exe") == os.path.realpath("/bin/bash")
                     and digest_file(DESKTOP_PATH) in DESKTOP_SOURCES, "desktop_identity")
-            env = environment(pid)
+            env = environment(launcher)
             require(env.get(b"DISPLAY") == b":99" and env.get(b"HOME") == HOME.encode()
                     and b"CODEX_HOME" not in env, "desktop_environment")
-            roots.append({**proc_identity(pid), "desktopRoot": True})
+            root = proc_identity(pid)
+            require(all(root[key] == item[key] for key in ("start", "ppid", "sid")), "desktop_changed")
+            if launcher != pid:
+                child = proc_identity(launcher)
+                require(child["start"] == processes[launcher]["start"] and child["ppid"] == child["sid"] == pid,
+                        "desktop_changed")
+                root["desktopLauncher"] = child
+            roots.append({**root, "desktopRoot": True})
         except FileNotFoundError:
             pass
     require(len(roots) <= 1, "desktop_limit")
     if not roots:
         return []
     root = roots[0]
-    # The runtime makes this exact launcher a child subreaper. Even browser
-    # helpers that double-fork remain in its tree; unrelated siblings never do.
+    # The launcher or its guardian acts as the subreaper for desktop helpers.
     tree = descendants([root["pid"]], processes)
     require(len(tree) <= 256, "desktop_limit")
     return roots + [{k: processes[pid][k] for k in ("pid", "start", "ppid", "sid")}
@@ -189,55 +255,6 @@ def historical_turns(file, topology):
                 and terminal["ordinal"] > file["openTurnStarts"][turn]["ordinal"])]
 
 
-def topology(agent, processes, supervisor):
-    home = HOME + "/.cma/agents/" + agent["agentId"] + "/home"
-    candidates = []
-    for pid in processes:
-        try:
-            if environment(pid).get(b"CODEX_HOME") == home.encode():
-                candidates.append(pid)
-        except FileNotFoundError:
-            pass
-    if not candidates:
-        return {"agentId": agent["agentId"], "home": home, "processes": []}
-    bridges = [pid for pid in candidates if processes[pid]["ppid"] == supervisor["pid"]]
-    require(len(bridges) == 1, "bridge_topology")
-    bridge = bridges[0]
-    require(os.readlink(f"{PROC}/{bridge}/exe") == "/usr/local/bin/node", "bridge_topology")
-    command = read(f"{PROC}/{bridge}/cmdline", 32768, True).rstrip(b"\0").split(b"\0")
-    require(len(command) == 2 and os.path.basename(command[0]) == b"node"
-            and os.path.realpath(os.fsdecode(command[1])) == BRIDGE_PATH, "bridge_topology")
-    bridge_hash = digest_file(BRIDGE_PATH)
-    require(bridge_hash in BRIDGES and processes[bridge]["sid"] == bridge, "bridge_unsupported")
-    child = [pid for pid, p in processes.items() if p["ppid"] == bridge]
-    require(len(child) == 1, "native_topology")
-    launcher = child[0]
-    require(os.readlink(f"{PROC}/{launcher}/exe") == "/usr/local/bin/node", "launcher_topology")
-    command = read(f"{PROC}/{launcher}/cmdline", 32768, True).rstrip(b"\0").split(b"\0")
-    require(len(command) == 3 and os.path.basename(command[0]) == b"node" and command[2] == b"app-server", "launcher_topology")
-    launcher_path = os.path.realpath(os.fsdecode(command[1]))
-    launcher_hash = digest_file(launcher_path)
-    require(launcher_path.startswith("/usr/local/lib/node_modules/") and launcher_path.endswith("/codex/bin/codex.js")
-            and launcher_hash in LAUNCHER_NATIVES, "launcher_unsupported")
-    native = [pid for pid, p in processes.items() if p["ppid"] == launcher]
-    require(len(native) == 1, "native_topology")
-    native = native[0]
-    identity = proc_identity(native)
-    require(identity["exeSha256"] in LAUNCHER_NATIVES[launcher_hash] and native in candidates, "native_unsupported")
-    native_command = read(f"{PROC}/{native}/cmdline", 32768, True).rstrip(b"\0").split(b"\0")
-    require(len(native_command) == 2 and native_command[1] == b"app-server", "native_topology")
-    tree = descendants([bridge], processes)
-    require(set(candidates) <= tree and len(tree) <= 128, "native_topology")
-    owned = [proc_identity(pid) for pid in sorted(tree)]
-    cwd = os.readlink(f"{PROC}/{native}/cwd")
-    require(cwd.startswith(HOME + "/") and "/.worktrees/" in cwd and len(cwd) <= 1024, "cwd_mismatch")
-    require(os.readlink(f"{PROC}/{bridge}/cwd") == cwd, "cwd_mismatch")
-    return {"agentId": agent["agentId"], "home": home, "cwdSha256": sha(cwd.encode()), "processes": owned,
-            "bridgePid": bridge, "nativePid": native, "launcherPid": launcher,
-            "bridgeSha256": bridge_hash, "launcherPath": launcher_path, "launcherSha256": launcher_hash,
-            "stdin": stdin_owner(native, bridge, processes, launcher), **native_history_clock(native, home, identity)}
-
-
 def inspect(request):
     with boot_guard(request["runtime"]):
         ledger = idle_ledger(request["runtime"]) if request["action"] == "inspect_idle" else None
@@ -245,17 +262,18 @@ def inspect(request):
         retained_services = services(processes)
         service_pids = {p["pid"] for p in retained_services}
         agent_processes = {pid: p for pid, p in processes.items() if pid not in service_pids}
-        supervisors = []
+        runtime_pids = set()
         for pid in agent_processes:
             try:
-                if os.readlink(f"{PROC}/{pid}/exe") == "/usr/local/bin/layer4-runtime":
-                    supervisors.append(pid)
+                if os.readlink(f"{PROC}/{pid}/exe") == RUNTIME_PATH:
+                    runtime_pids.add(pid)
             except FileNotFoundError:
                 pass
-        require(len(supervisors) == 1, "supervisor_identity")
-        supervisor = proc_identity(supervisors[0])
+        require(1 in runtime_pids, "supervisor_identity")
+        supervisor = proc_identity(1)
         require(supervisor["pid"] == 1 and supervisor["ppid"] == 0, "supervisor_topology")
         agents = [topology(a, agent_processes, supervisor) for a in request["agents"]]
+        require(runtime_pids == {1} | {a["custodianPid"] for a in agents if "custodianPid" in a}, "supervisor_identity")
         permitted = {1, os.getpid()} | {p["pid"] for a in agents for p in a["processes"]} | service_pids
         require(set(processes) <= permitted, "unowned_process")
         history = [history_summary(a) for a in request["agents"]]
@@ -312,6 +330,7 @@ def validate_live(plan, allow_missing):
     agent_processes = {pid: p for pid, p in processes.items() if pid not in service_pids}
     require(proc_identity(plan["supervisor"]["pid"]) == plan["supervisor"], "supervisor_changed")
     for item in plan["topology"]:
+        pinned = {item.get(key) for key in ("custodianPid", "bridgePid", "launcherPid", "nativePid")}
         for process in item["processes"]:
             current = processes.get(process["pid"])
             if current is None and allow_missing:
@@ -319,20 +338,26 @@ def validate_live(plan, allow_missing):
             require(same_process(process, current), "process_changed")
             # Tool children may exec while their admitted native turn is running.
             # We never signal them; preserve their start identity until absent.
-            if process["pid"] in (item["bridgePid"], item["launcherPid"], item["nativePid"]):
+            if process["pid"] in pinned:
                 live = proc_identity(process["pid"])
                 require(all(live[k] == process[k] for k in ("pid", "start", "commandSha256", "exeSha256")), "process_changed")
         if item["processes"] and item["bridgePid"] in processes:
             for original in item["processes"]:
-                if original["pid"] in (item["bridgePid"], item["launcherPid"], item["nativePid"]):
+                if original["pid"] in pinned:
                     current = processes.get(original["pid"])
                     require(current is not None and all(current[k] == original[k] for k in ("ppid", "sid")), "native_topology_changed")
             require(proc_identity(item["bridgePid"]) == next(p for p in item["processes"] if p["pid"] == item["bridgePid"]), "bridge_changed")
-            require(digest_file(BRIDGE_PATH) == item["bridgeSha256"]
-                    and digest_file(item["launcherPath"]) == item.get("launcherSha256", LAUNCHER), "binary_changed")
-            require(stdin_owner(item["nativePid"], item["bridgePid"], agent_processes, item["launcherPid"]) == item["stdin"], "stdin_owner_mismatch")
+            if "custodianPid" in item:
+                require(processes[item["bridgePid"]]["pgrp"] == item["bridgePid"], "bridge_topology")
+                require(stdin_owner(item["bridgePid"], plan["supervisor"]["pid"], agent_processes) == item["bridgeStdin"], "stdin_owner_mismatch")
+            bridge_path = item.get("bridgePath", BRIDGE_PATH)
+            require(digest_file(bridge_path) == item["bridgeSha256"], "binary_changed")
+            if item.get("launcherPath") is not None:
+                require(digest_file(item["launcherPath"]) == item.get("launcherSha256", LAUNCHER), "binary_changed")
+            require(stdin_owner(item["nativePid"], item["bridgePid"], agent_processes, item.get("launcherPid")) == item["stdin"], "stdin_owner_mismatch")
     owned = {p["pid"] for a in plan["topology"] for p in a["processes"]}
-    permitted = descendants(owned, agent_processes) | {plan["supervisor"]["pid"], os.getpid()} | service_pids
+    custodians = {a["custodianPid"] for a in plan["topology"] if "custodianPid" in a}
+    permitted = custodians | descendants(owned - custodians, agent_processes) | {plan["supervisor"]["pid"], os.getpid()} | service_pids
     require(set(processes) <= permitted, "unowned_process")
     return processes
 

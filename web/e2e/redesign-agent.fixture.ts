@@ -19,6 +19,65 @@ export async function stoppedClock(page: Page) {
     Math.random = () => 0;
   });
 }
+type DesktopReadsWindow = Window & {
+  desktopFixture: { available: boolean; discoveryReads: number; sandboxReads: number };
+};
+
+export async function clockedDesktopReads(
+  page: Page,
+  desktopPath: string,
+  sandbox: LocalAgentV2['boundary']['sandbox'],
+) {
+  await page.addInitScript(
+    ({ desktopPath, sandbox }) => {
+      const sandboxPath = '/api/v1/sandboxes/' + sandbox.id;
+      const state = { available: false, discoveryReads: 0, sandboxReads: 0 };
+      (window as unknown as DesktopReadsWindow).desktopFixture = state;
+      const fetch = window.fetch.bind(window);
+      function json(value: unknown, status = 200) {
+        const headers = new Headers({ 'Content-Type': 'application/json' });
+        if (status === 503) headers.set('Retry-After', '1');
+        // Keep body delivery in JavaScript while virtual time crosses request deadlines.
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode(JSON.stringify(value)));
+            controller.close();
+          },
+        });
+        return new Response(stream, { status, headers });
+      }
+      window.fetch = async (input, init) => {
+        const url = new URL(input instanceof Request ? input.url : String(input), location.href);
+        const method = init?.method ?? (input instanceof Request ? input.method : 'GET');
+        if (url.origin === location.origin && method === 'GET') {
+          if (url.pathname === sandboxPath) {
+            state.sandboxReads++;
+            return json(sandbox);
+          }
+          if (url.pathname === desktopPath) {
+            state.discoveryReads++;
+            return state.available
+              ? json({ websocket_url: desktopPath + '/ws' })
+              : json({ code: 'desktop_runtime_unavailable', detail: 'Synthetic unavailable' }, 503);
+          }
+        }
+        return fetch(input, init);
+      };
+    },
+    { desktopPath, sandbox },
+  );
+  return {
+    discoveryReads: () =>
+      page.evaluate(() => (window as unknown as DesktopReadsWindow).desktopFixture.discoveryReads),
+    sandboxReads: () =>
+      page.evaluate(() => (window as unknown as DesktopReadsWindow).desktopFixture.sandboxReads),
+    makeAvailable: () =>
+      page.evaluate(() => {
+        (window as unknown as DesktopReadsWindow).desktopFixture.available = true;
+      }),
+  };
+}
+
 export async function liveHead(page: Page, fixture: LocalAgentV2) {
   await page.route('**/api/v2/agents/agt_contract/events/head', (route) =>
     route.fulfill({

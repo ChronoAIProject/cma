@@ -168,12 +168,18 @@ impl AgentOperationService {
                 metadata,
             });
         }
-        logs.extend(
-            next.conversation
-                .observations
-                .metadata
-                .record_task_preview(&text),
-        );
+        let onboarding_setup = self
+            .trigger_authority
+            .as_ref()
+            .is_some_and(|authority| authority.fence().binding().is_onboarding_setup());
+        if !onboarding_setup {
+            logs.extend(
+                next.conversation
+                    .observations
+                    .metadata
+                    .record_task_preview(&text),
+            );
+        }
         if let Some(authority) = &self.trigger_authority {
             super::agent_io::trigger::fence_first(
                 authority,
@@ -252,6 +258,7 @@ impl AgentOperationService {
         &self,
         current: Agent,
         parent: SandboxMutationGuard,
+        timing: &mut super::agent_io::InterruptTiming<'_>,
     ) -> Result<PreparedAgentOperation, AgentOperationError> {
         let turn_sequence = active_turn(&current)?;
         let target = runtime_target(&current)?;
@@ -259,7 +266,8 @@ impl AgentOperationService {
             RuntimeCapability::Conversation,
             RuntimeCapability::Interrupt,
         ];
-        self.require_runtime(&target, &required).await?;
+        let lookup = self.require_runtime(&target, &required);
+        timing.lookup(lookup).await?;
         let at = now_rfc3339();
         let operation_sequence = next_sequence(current.conversation.last_seq)?;
         let was_waiting = current.status == AgentStatus::WaitingApproval;
@@ -280,11 +288,16 @@ impl AgentOperationService {
                 to: AgentStatus::Working,
             });
         }
-        self.commit_admission(&current, next, logs, at, parent)
-            .await?;
+        let commit = self.commit_admission(&current, next, logs, at, parent);
+        let (_, committed) = timing.bind(commit).await?;
         Ok(PreparedAgentOperation {
             target,
-            operation_sequence,
+            operation_sequence: committed
+                .first()
+                .ok_or_else(|| {
+                    AgentOperationError::Corrupt("interrupt fence receipt is empty".into())
+                })?
+                .seq,
             turn_sequence,
             required,
             input: ConversationInput::Cancel,
@@ -388,7 +401,22 @@ impl AgentOperationService {
         target: &AgentRuntimeTarget,
         required: &[RuntimeCapability],
     ) -> Result<(), AgentOperationError> {
-        let connection = self.runtimes.resolve(target).await.map_err(runtime_error)?;
+        let connection = match self.runtimes.resolve(target).await {
+            Ok(connection) => connection,
+            Err(error) => {
+                if self.command_claim.is_some()
+                    && matches!(
+                        error,
+                        super::AgentRuntimeError::NotFound
+                            | super::AgentRuntimeError::StaleGeneration
+                    )
+                {
+                    self.runtimes.recover_missing_attachment(target).await;
+                    return Err(AgentOperationError::RuntimeAttachmentUnavailable(error));
+                }
+                return Err(AgentOperationError::RuntimeUnavailable(error.to_string()));
+            }
+        };
         connection
             .capabilities
             .require(required.iter().copied())
@@ -469,8 +497,4 @@ fn runtime_decision(decision: super::AgentApprovalDecision) -> PermissionDecisio
         super::AgentApprovalDecision::Deny => PermissionDecision::Deny,
         super::AgentApprovalDecision::Abort => PermissionDecision::Abort,
     }
-}
-
-fn runtime_error(error: super::AgentRuntimeError) -> AgentOperationError {
-    AgentOperationError::RuntimeUnavailable(error.to_string())
 }

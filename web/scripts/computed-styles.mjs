@@ -29,7 +29,31 @@ const DIST = 'dist/assets';
  * is the same failure as no check at all, and each of these is a decision
  * somebody made rather than a name that happened to be absent.
  */
-const EXEMPT = new Map();
+const EXEMPT = new Map([
+  ['--trigger-width', 'Menu and Picker positioners receive the measured width of their trigger.'],
+]);
+
+// Component-local values may be absent on body when every consumer supplies a default.
+const SCOPED_DEFAULTS = [
+  '--compact-history-height',
+  '--composer-draft-height',
+  '--composer-draft-inset',
+  '--composer-draft-min-height',
+  '--history-feedback-height',
+  '--page-header-heading-min-block-size',
+  '--queued-message-error-margin',
+  '--tab-inset',
+  '--textarea-max-height',
+  '--textarea-min-height',
+  '--textarea-min-height-offset',
+  '--textarea-panel-background',
+  '--textarea-panel-border',
+  '--textarea-panel-focus-ring',
+  '--textarea-panel-inset',
+  '--textarea-panel-min-height',
+  '--textarea-panel-radius',
+  '--workspace-row-height',
+];
 
 /** Every custom property the built sheets reference, with its owning scope. */
 function referenced() {
@@ -41,7 +65,7 @@ function referenced() {
     throw new Error(`no stylesheets in ${DIST} — run the build first`);
   }
   const flowCss = readFileSync('node_modules/@xyflow/react/dist/style.css', 'utf8');
-  return styleReferences(css, flowCss);
+  return styleReferences(css, flowCss, SCOPED_DEFAULTS);
 }
 
 /**
@@ -65,8 +89,8 @@ async function fills(page) {
   for (const size of sizes) {
     await page.setViewport({ width: size.width, height: size.height });
     const short = await page.evaluate(() => {
-      const root = document.getElementById('root');
-      const surface = root?.firstElementChild;
+      // Route navigation mounts its announcement alongside the service shell.
+      const surface = document.querySelector('#root > .service-shell');
       if (!surface) {
         return { missing: true };
       }
@@ -78,7 +102,7 @@ async function fills(page) {
       };
     });
     if (short.missing) {
-      problems.push(`${size.label}: nothing is mounted under #root`);
+      problems.push(`${size.label}: no service shell is mounted under #root`);
       continue;
     }
     /*

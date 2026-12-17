@@ -1,11 +1,18 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useQueuedInputs } from './queuedInputsStatus';
-import { deferred, entry, reconciliationHarness, status } from './queuedReconciliation.fixture';
+import {
+  deferred,
+  entry,
+  reconciliationHarness,
+  status,
+  unavailable,
+} from './queuedReconciliation.fixture';
 import { json, accepted } from './controller.fixture';
 import { queuedReceipt } from './queued.fixture';
+import { seedLegacyRemoval } from '../../test/agent';
 import { commandStatus } from './controls.fixture';
-import { queuePresentation } from '../queuePresentation';
+import type { ConversationMessage } from '../model';
 
 beforeEach(() => {
   sessionStorage.clear();
@@ -24,6 +31,71 @@ const page = () =>
     data: [entry(1)],
     next_after: null,
   });
+
+it('keeps a stream hint on observer replacement through a compatibility 404', async () => {
+  const h = reconciliationHarness();
+  const hook = renderHook(
+    ({ enabled, revision }) => useQueuedInputs(h.session, enabled, true, revision, identity),
+    { initialProps: { enabled: true, revision: '0' } },
+  );
+  await advance();
+  expect(h.list).toHaveBeenCalledOnce();
+  hook.rerender({ enabled: false, revision: '0' });
+
+  h.setRows([2]);
+  h.list.mockResolvedValueOnce(unavailable(404));
+  hook.rerender({ enabled: true, revision: '1' });
+  await advance();
+  expect(h.list).toHaveBeenCalledTimes(2);
+
+  await advance(1999);
+  expect(h.list).toHaveBeenCalledTimes(2);
+  expect(hook.result.current.items).toEqual([]);
+
+  await advance(101);
+  expect(h.list).toHaveBeenCalledTimes(3);
+  expect(hook.result.current.items.map(({ input }) => input)).toEqual(['Message 2']);
+  expect(h.fetch.mock.calls.every(([, init]) => init?.method !== 'POST')).toBe(true);
+  hook.unmount();
+});
+
+it('retains a hint received before an interrupted list is replaced', async () => {
+  const h = reconciliationHarness();
+  const first = deferred<Response>();
+  h.list.mockReturnValueOnce(first.promise);
+  const hook = renderHook(
+    ({ enabled, revision }) => useQueuedInputs(h.session, enabled, false, revision, identity),
+    { initialProps: { enabled: true, revision: '0' } },
+  );
+  try {
+    await advance();
+    expect(h.list).toHaveBeenCalledOnce();
+    h.setRows([2]);
+    hook.rerender({ enabled: true, revision: '1' });
+    await advance();
+    hook.rerender({ enabled: false, revision: '1' });
+    await advance(100);
+    h.list.mockResolvedValueOnce(unavailable(404));
+    hook.rerender({ enabled: true, revision: '1' });
+    await advance();
+    first.resolve(unavailable(404));
+    await advance(1999);
+    expect(h.list).toHaveBeenCalledTimes(2);
+    await advance(101);
+    expect(h.list).toHaveBeenCalledTimes(3);
+    expect(hook.result.current.items.map(({ input }) => input)).toEqual(['Message 2']);
+
+    hook.rerender({ enabled: false, revision: '1' });
+    h.list.mockResolvedValueOnce(unavailable(404));
+    hook.rerender({ enabled: true, revision: '1' });
+    await advance(5100);
+    expect(h.list).toHaveBeenCalledTimes(4);
+    expect(h.fetch.mock.calls.every(([, init]) => init?.method !== 'POST')).toBe(true);
+  } finally {
+    hook.unmount();
+  }
+});
+
 function mutationHarness() {
   const h = reconciliationHarness();
   h.setRows([1]);
@@ -85,15 +157,20 @@ it.each(['discovery', 'command'])(
     await advance(2000);
     await act(() => hook.result.current.remove(row));
     expect(hook.result.current.outcomes[0]?.kind).toBe('cancelled');
+    h.setRows([1]);
     await act(async () => late.resolve(source === 'discovery' ? page() : json(status(1))));
     await advance(100);
     expect(hook.result.current.items).toEqual([]);
     expect(hook.result.current.outcomes[0]?.kind).toBe('cancelled');
-    h.setRows([1]);
     act(() => hook.result.current.refresh());
     await advance(100);
     expect(hook.result.current.items).toEqual([]);
     expect(hook.result.current.outcomes[0]?.kind).toBe('cancelled');
+    h.setRows([]);
+    act(() => hook.result.current.refresh());
+    await advance(100);
+    expect(hook.result.current.items).toEqual([]);
+    expect(h.journal.queuedInputs.managedCommands().has('cmd_1')).toBe(false);
     hook.unmount();
   },
 );
@@ -110,10 +187,10 @@ it('preserves a confirmed edit revision through both late and stale discovery', 
   expect(hook.result.current.items[0]).toMatchObject({ revision: 8, input: 'Revised instruction' });
   hook.unmount();
 });
-it('keeps uncertain cancellation recovery ahead of a terminal read and reuses its original key after reload', async () => {
+it('reuses the original cancellation key and body after an inconclusive read and reload', async () => {
   const h = mutationHarness();
   h.loseReply();
-  h.command.mockImplementation(async () => json(status(1, 'cancelled')));
+  h.command.mockImplementation(async () => json(status(1, 'starting')));
   const first = renderHook(() => useQueuedInputs(h.session, true, false, '0', identity));
   await advance();
   await act(async () => {
@@ -127,21 +204,7 @@ it('keeps uncertain cancellation recovery ahead of a terminal read and reuses it
   await advance();
   const queue = second.result.current;
   expect(queue.items[0]?.needsRecovery).toBe(true);
-  const presented = queuePresentation(
-    {
-      messages: [],
-      toolCalls: [],
-      reasoning: [],
-      approvals: [],
-      plans: [],
-      recovery: [],
-      cursor: 0,
-    },
-    [],
-    queue,
-  );
-  expect(presented.items).toHaveLength(1);
-  expect(presented.outcomes).toEqual([]);
+  h.list.mockResolvedValueOnce(page());
   await act(() => second.result.current.recover(queue.items[0]!));
   expect(h.journal.queuedInputs.read()).toEqual([]);
   const writes = h.fetch.mock.calls.filter(([, init]) => init?.method === 'POST');
@@ -150,7 +213,176 @@ it('keeps uncertain cancellation recovery ahead of a terminal read and reuses it
   expect(new Headers(writes[1]?.[1]?.headers).get('idempotency-key')).toBe(intent.key);
   expect(second.result.current.items).toEqual([]);
   expect(second.result.current.outcomes[0]?.kind).toBe('cancelled');
+  act(() => second.result.current.refresh());
+  await advance();
+  expect(h.journal.queuedInputs.managedCommands().has('cmd_1')).toBe(false);
   second.unmount();
+});
+
+function removal(id: number, key = `key_${id}`) {
+  return {
+    key,
+    responseId: `resp_${id}`,
+    commandId: `cmd_${id}`,
+    revision: 7,
+    original: 'Same message',
+    action: 'remove' as const,
+  };
+}
+
+it.each(['cancelled', 'completed', 'expired'] as const)(
+  'clears uncertain cancellation after a verified %s read on reload',
+  async (outcome) => {
+    const h = mutationHarness();
+    h.loseReply();
+    const first = renderHook(() => useQueuedInputs(h.session, true, false, '0', identity));
+    await advance();
+    await act(async () => {
+      await expect(first.result.current.remove(first.result.current.items[0]!)).rejects.toThrow(
+        'Lost reply',
+      );
+    });
+    expect(h.journal.queuedInputs.read()).toHaveLength(1);
+    first.unmount();
+    h.command.mockImplementation(async () => json(status(1, outcome)));
+    const second = renderHook(() => useQueuedInputs(h.session, true, false, '0', identity));
+    await advance();
+    expect(h.journal.queuedInputs.read()).toEqual([]);
+    expect(second.result.current.items).toEqual([]);
+    expect(second.result.current.outcomes[0]).toMatchObject({ kind: outcome, terminal: true });
+    expect(h.fetch.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1);
+    second.unmount();
+  },
+);
+
+it('observes and resolves an older legacy cancellation even when another input is current', async () => {
+  const h = reconciliationHarness();
+  seedLegacyRemoval('agt_1', {
+    key: 'legacy_key',
+    responseId: 'resp_1',
+    commandId: null,
+    body: { source_command_id: 'cmd_1', expected_command_revision: 7 },
+  });
+  h.setRows([2]);
+  h.command.mockImplementation(async (id) => json(status(id, 'cancelled')));
+  const hook = renderHook(() => useQueuedInputs(h.session, true, false, '0', identity));
+  await advance();
+  expect(h.journal.queuedCancellation.read()).toBeNull();
+  expect(hook.result.current.items.map((item) => item.commandId)).toEqual(['cmd_2']);
+  expect(hook.result.current.outcomes[0]).toMatchObject({ commandId: 'cmd_1', kind: 'cancelled' });
+  expect(h.fetch.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
+  hook.unmount();
+});
+
+it('reads a pending cancellation through discovery failure and keeps it until the exact source confirms', async () => {
+  const h = mutationHarness();
+  h.loseReply();
+  const hook = renderHook(() => useQueuedInputs(h.session, true, true, '0', identity));
+  await advance();
+  h.list.mockImplementation(async () => unavailable(503));
+  h.command.mockImplementation(async () => unavailable(503));
+  await act(async () => {
+    await expect(hook.result.current.remove(hook.result.current.items[0]!)).rejects.toThrow(
+      'Lost reply',
+    );
+  });
+  const original = h.journal.queuedInputs.read()[0]!;
+  await advance(2000);
+  expect(h.command).toHaveBeenCalledWith(1);
+  expect(h.journal.queuedInputs.read()).toEqual([original]);
+  expect(hook.result.current.items[0]?.needsRecovery).toBe(true);
+
+  h.command.mockImplementation(async () => json(status(1, 'cancelled')));
+  await advance(10000);
+  expect(h.journal.queuedInputs.read()).toEqual([]);
+  expect(hook.result.current.items).toEqual([]);
+  expect(hook.result.current.outcomes[0]).toMatchObject({ kind: 'cancelled', terminal: true });
+  expect(h.fetch.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1);
+  hook.unmount();
+});
+
+it('rechecks only the retried removal when its source is parked for review', async () => {
+  const h = reconciliationHarness();
+  const original = h.fetch.getMockImplementation()!;
+  h.fetch.mockImplementation(async (url, init) =>
+    init?.method === 'POST' ? unavailable(409) : original(url, init),
+  );
+  h.journal.queuedInputs.retain(removal(1));
+  h.journal.queuedInputs.retain(removal(2));
+  const review = (id: number) => ({ ...status(id, 'starting'), review_required: true });
+  h.command.mockImplementation(async (id) => json(review(id)));
+  const hook = renderHook(() => useQueuedInputs(h.session, true, false, '0', identity));
+  await advance();
+  expect(h.command.mock.calls.map(([id]) => id).sort()).toEqual([1, 2]);
+  const retryFirst = () =>
+    act(async () => {
+      const row = hook.result.current.items.find((item) => item.commandId === 'cmd_1')!;
+      expect(row.needsRecovery).toBe(true);
+      await expect(hook.result.current.recover(row)).rejects.toMatchObject({ status: 409 });
+    });
+  await retryFirst();
+  await advance(10_000);
+  expect(h.command.mock.calls.slice(2)).toEqual([[1]]);
+  expect(h.journal.queuedInputs.read()).toEqual([removal(1), removal(2)]);
+
+  h.command.mockImplementation(async (id) => json(id === 1 ? status(id, 'cancelled') : review(id)));
+  await retryFirst();
+  await advance(10_000);
+  expect(h.command.mock.calls.slice(2)).toEqual([[1], [1]]);
+  expect(h.journal.queuedInputs.read()).toEqual([removal(2)]);
+  expect(hook.result.current.items).toMatchObject([{ commandId: 'cmd_2', needsRecovery: true }]);
+  expect(hook.result.current.outcomes).toMatchObject([{ commandId: 'cmd_2', kind: 'review' }]);
+  expect(h.journal.queuedInputs.managedCommands().has('cmd_1')).toBe(false);
+  const writes = h.fetch.mock.calls.filter(([, init]) => init?.method === 'POST');
+  expect(writes).toHaveLength(2);
+  expect(writes[1]?.[1]?.body).toBe(writes[0]?.[1]?.body);
+  for (const [, init] of writes)
+    expect(new Headers(init?.headers).get('idempotency-key')).toBe(removal(1).key);
+  hook.unmount();
+});
+
+it('uses exact durable user-message identity and keeps a second cancellation with identical text', async () => {
+  const h = reconciliationHarness();
+  h.journal.queuedInputs.retain(removal(1));
+  h.journal.queuedInputs.retain(removal(2));
+  h.setRows([1, 2]);
+  const message: ConversationMessage = {
+    id: 'event:3',
+    role: 'user',
+    content: 'Same message',
+    status: 'complete',
+    commandId: 'cmd_1',
+    responseId: 'resp_2',
+  };
+  const hook = renderHook(
+    ({ item }: { item: ConversationMessage }) =>
+      useQueuedInputs(h.session, true, false, item.responseId!, identity, 0, [item]),
+    { initialProps: { item: message } },
+  );
+  await advance();
+  expect(h.journal.queuedInputs.read()).toEqual([removal(1), removal(2)]);
+  hook.rerender({ item: { ...message, responseId: 'resp_1' } });
+  await advance(2000);
+  expect(h.journal.queuedInputs.read()).toEqual([removal(2)]);
+  expect(hook.result.current.items.map((item) => item.commandId)).toEqual(['cmd_2']);
+  expect(h.fetch.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
+  hook.unmount();
+});
+
+it('a late terminal read does not clear a replacement intent for the same source', async () => {
+  const h = reconciliationHarness();
+  const original = h.journal.queuedInputs.retain(removal(1));
+  const late = deferred<Response>();
+  h.command.mockReturnValueOnce(late.promise);
+  const hook = renderHook(() => useQueuedInputs(h.session, true, false, '0', identity));
+  await advance();
+  expect(h.command).toHaveBeenCalledTimes(1);
+  h.journal.queuedInputs.settle(original);
+  const replacement = h.journal.queuedInputs.retain(removal(1, 'replacement'));
+  await act(async () => late.resolve(json(status(1, 'completed'))));
+  expect(h.journal.queuedInputs.read()).toEqual([replacement]);
+  expect(hook.result.current.items[0]?.needsRecovery).toBe(true);
+  hook.unmount();
 });
 it('retains discovered commands in memory when status persistence is refused', async () => {
   const h = reconciliationHarness();

@@ -1,16 +1,17 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { ChannelEditor } from '../ChannelEditor';
+import { ChannelStudio } from '../studio/ChannelStudio';
 import {
   RelayCapabilitiesContext,
   nativeLarkUnavailable,
   type RelayDiscovery,
 } from '../RelayCapabilities';
-import { NodeFields, nodeCredentials } from './NodeFields';
-import { SourceFields } from './SourceFields';
-import { ChannelPolicyFields } from './ChannelPolicyFields';
+import { SourceRowWithFacts } from './studio.test-support';
+import { nodeCredentials } from '../studio/contracts/credentials';
+import { SourceFields } from '../studio/ConnectionPanel';
+import { ChannelPolicyFields } from './studio.test-support';
 import { channelRequest, credentialsPatch, defaultSource } from './model';
-import { validateRelayAuthoring } from './relayAuthoring';
+import { validateRelayAuthoring } from '../studio/contracts/sourceValidation';
 
 import {
   available,
@@ -193,7 +194,7 @@ it('shows exact app identity and human admission without relay resources or bot 
     expect.objectContaining({ identity: { ...identity, tenant_key: 'tenant_two' } }),
   );
   fireEvent.click(screen.getByRole('button', { name: 'Group messages' }));
-  expect(screen.queryByRole('menuitemradio', { name: 'reply to bot' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('option', { name: 'reply to bot' })).not.toBeInTheDocument();
 });
 it('discovers native controls and forms independently and explains the callback subscription', () => {
   const view = (controls?: boolean, forms?: boolean) => (
@@ -230,13 +231,11 @@ it('discovers native controls and forms independently and explains the callback 
 it('gates producer selection and places all masked credentials beside the producer', () => {
   const view = (discovery: RelayDiscovery) => (
     <RelayCapabilitiesContext value={discovery}>
-      <NodeFields
-        draft={{ sources: [source] }}
+      <SourceRowWithFacts
+        value={{ sources: [source] }}
         onChange={vi.fn()}
-        credentials={{}}
-        onCredentials={vi.fn()}
-        section={{ kind: 'channel' }}
-        create
+        credentials={{ value: {}, onChange: vi.fn() }}
+        section={{ kind: 'producer', index: 0 }}
         sourceCount={0}
         denied={vi.fn()}
       />
@@ -253,14 +252,15 @@ it('gates producer selection and places all masked credentials beside the produc
     expect(screen.queryByLabelText(label)).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Producer 1 connection type' }));
   expect(
-    screen.queryByRole('menuitemradio', { name: /^Direct Lark \/ Feishu app/ }),
+    screen.queryByRole('option', { name: /^Direct Lark \/ Feishu app/ }),
   ).not.toBeInTheDocument();
-  fireEvent.keyDown(document, { key: 'Escape' });
+  fireEvent.keyDown(screen.getByRole('listbox'), { key: 'Escape' });
   rerender(view(available));
   fireEvent.click(screen.getByRole('button', { name: 'Producer 1 connection type' }));
-  expect(
-    screen.getByRole('menuitemradio', { name: /^Direct Lark \/ Feishu app/ }),
-  ).not.toHaveAttribute('aria-disabled', 'true');
+  expect(screen.getByRole('option', { name: /^Direct Lark \/ Feishu app/ })).not.toHaveAttribute(
+    'aria-disabled',
+    'true',
+  );
 });
 it('preserves existing relay thread configuration without offering native thread following', () => {
   const change = vi.fn();
@@ -286,7 +286,7 @@ it('submits one atomic rotation and clears confirmed secret fields', async () =>
   vi.stubGlobal('fetch', fetcher);
   render(
     <RelayCapabilitiesContext value={available}>
-      <ChannelEditor
+      <ChannelStudio
         channel={channel}
         section={{ kind: 'producer', index: 0 }}
         onDone={vi.fn()}

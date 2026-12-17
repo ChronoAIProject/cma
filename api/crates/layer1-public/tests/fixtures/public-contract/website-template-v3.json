@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "task-template-valid-website-v3",
+      "operation": "POST /api/v1/agents",
+      "scenario": "lifecycle_contract_owner",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/agents",
+        "headers": {
+          "content-type": "application/json",
+          "idempotency-key": "synthetic-template"
+        },
+        "body": {
+          "name": "Task",
+          "template": {
+            "id": "website",
+            "version": 3,
+            "fields": {
+              "project": " synthetic project "
+            }
+          },
+          "initial_message": "Build a one-page website for synthetic project. Deliver a standalone index.html file that I can download and open directly in my browser."
+        }
+      },
+      "response": {
+        "status": 202,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "id": "operation-contract",
+          "status": "provisioning"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    }
+  ]
+}

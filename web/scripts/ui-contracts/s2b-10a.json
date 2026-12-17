@@ -1,0 +1,10 @@
+[
+  {
+    "issue": 5419,
+    "source": "src/agent/files/FileExplorer.tsx",
+    "primitive": "data",
+    "browserSpec": "migration/s2b-10a.check.ts",
+    "scenario": "opens a file preview through the current directory query",
+    "status": "migrated"
+  }
+]

@@ -99,6 +99,8 @@ impl IngressState {
                     observed_at: crate::activity::now(),
                     confirmed_at: Some(occurred.clone()),
                     answer_response_id: None,
+                    effect_id: None,
+                    confirmed_part_ids: Vec::new(),
                     platform_message_id: Some(receipt.message_id.clone()),
                     recipients: vec![ActivityRecipient {
                         kind: "native_lark_chat".into(),

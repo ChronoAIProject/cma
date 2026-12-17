@@ -7,7 +7,6 @@ import { taskExperience } from '../test/taskExperience';
 import { TaskHome } from './TaskHome';
 import { taskDraftStorageKey } from './taskDraft';
 
-const preparing = 'Preparing a cloud computer for your Agent…';
 afterEach(() => {
   sessionStorage.clear();
   vi.restoreAllMocks();
@@ -40,14 +39,14 @@ async function ready() {
 
 it('validates, normalizes, edits and removes a repository while preserving the task draft', async () => {
   const actor = userEvent.setup();
-  const { create } = draw();
+  const { container, create } = draw();
   await ready();
   await actor.type(screen.getByLabelText('Your task'), 'Preserve this task');
   const trigger = screen.getByRole('button', { name: 'Add git repo' });
   await actor.click(trigger);
   const dialog = screen.getByRole('dialog', { name: 'Add git repo' });
   const repo = within(dialog).getByLabelText('GitHub repository');
-  expect(dialog).toHaveAttribute('aria-modal', 'true');
+  expect(screen.queryByRole('textbox', { name: 'Your task' })).not.toBeInTheDocument();
   expect(repo).toHaveFocus();
   const add = within(dialog).getByRole('button', { name: 'Add repo' });
   expect(add).toBeDisabled();
@@ -63,7 +62,7 @@ it('validates, normalizes, edits and removes a repository while preserving the t
   await actor.type(within(dialog).getByLabelText('Repository ref'), 'feature/demo{Enter}');
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   expect(create).not.toHaveBeenCalled();
-  expect(screen.getByText('feature/demo')).toBeVisible();
+  expect(within(container).getByText('feature/demo', { exact: true })).toBeVisible();
   const key = taskDraftStorageKey('owner');
   expect(JSON.parse(sessionStorage.getItem(key)!)).toMatchObject({
     repositoryUrl: 'https://github.com/owner/repo',
@@ -94,8 +93,9 @@ it.each([false, true])(
     );
     const { create } = draw({ readTaskRepositorySupport: async () => false }, { workspaceId });
     await ready();
-    expect(screen.getByRole('button', { name: 'owner/repo' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'owner/repo' })).toHaveAccessibleDescription(
+    expect(screen.getByText('owner/repo')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'owner/repo' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Remove repository' })).toHaveAccessibleDescription(
       contextual ? /inherited/ : /unavailable/,
     );
     expect(screen.getByText('default')).toBeVisible();
@@ -103,8 +103,11 @@ it.each([false, true])(
     expect(screen.getByRole('alert')).toHaveTextContent('Repository tasks are unavailable');
     expect(create).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Remove repository' }));
-    expect(screen.getByRole('button', { name: 'Add git repo' })).toBeDisabled();
+    const add = screen.queryByRole('button', { name: 'Add git repo' });
+    if (contextual) expect(add).toBeDisabled();
+    else expect(add).not.toBeInTheDocument();
     expect(screen.getByLabelText('Your task')).toHaveValue('Retained task');
+    await waitFor(() => expect(screen.getByLabelText('Your task')).toHaveFocus());
   },
 );
 
@@ -133,10 +136,11 @@ it.each(['metaKey', 'ctrlKey'])(
     fireEvent.keyDown(input, { key: 'Enter', [modifier]: true });
     fireEvent.click(screen.getByRole('button', { name: 'Start task' }));
     await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
-    expect(screen.getByText(preparing)).toHaveAttribute('role', 'status');
-    expect(screen.getByRole('button', { name: 'Start task' })).toBeDisabled();
+    expect(screen.getByRole('status')).toHaveTextContent('Checking the original request');
+    expect(screen.queryByRole('button', { name: 'Start task' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
     await act(async () => reject(new Error('Receipt uncertain')));
-    expect(screen.queryByText(preparing)).not.toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('Checking the original request');
     expect(screen.getByRole('button', { name: 'Recover original task' })).toBeEnabled();
   },
 );
@@ -151,19 +155,26 @@ it.each(['queued', 'running', 'failed', 'waiting_for_connection', 'succeeded'])(
     await ready();
     fireEvent.change(screen.getByLabelText('Your task'), { target: { value: 'Prepare task' } });
     fireEvent.click(screen.getByRole('button', { name: 'Start task' }));
-    await screen.findByRole('region', { name: 'Agent provisioning progress' });
-    if (['queued', 'running'].includes(status)) {
-      expect(screen.getByText(preparing)).toBeVisible();
-      expect(screen.getAllByRole('status')).toHaveLength(1);
-    } else await waitFor(() => expect(screen.queryByText(preparing)).not.toBeInTheDocument());
-    if (status === 'failed')
-      expect(
-        screen.queryByText('Task progress and results appear in the conversation.'),
-      ).not.toBeInTheDocument();
-    else
-      expect(
-        screen.getByText('Task progress and results appear in the conversation.'),
-      ).toBeInTheDocument();
+    const expected =
+      status === 'failed'
+        ? 'Setup needs attention'
+        : status === 'waiting_for_connection'
+          ? 'Waiting for connection'
+          : status === 'succeeded'
+            ? 'Preparing your Agent'
+            : 'Getting its cloud computer ready';
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(expected));
+    expect(screen.getAllByRole('status')).toHaveLength(1);
+    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
+    const details = screen.getByText('Setup details').closest('details')!;
+    expect(details).not.toHaveAttribute('open');
+    expect(screen.queryByRole('region', { name: 'Agent provisioning progress' })).toBeNull();
+    details.open = true;
+    fireEvent(details, new Event('toggle'));
+    expect(screen.getByText('Request accepted')).toBeVisible();
+    expect(
+      await screen.findByRole('region', { name: 'Agent provisioning progress' }),
+    ).toBeVisible();
   },
 );
 
@@ -186,7 +197,7 @@ it('uses the shared keyboard menu, exposes the sole radio, and returns focus on 
   await waitFor(() => expect(trigger).toHaveFocus());
   expect(trigger).toHaveAttribute('aria-expanded', 'false');
   await actor.click(trigger);
-  fireEvent.pointerDown(document.body);
+  await actor.click(document.body);
   await waitFor(() => expect(trigger).toHaveAttribute('aria-expanded', 'false'));
 });
 
@@ -226,8 +237,10 @@ it.each([true, false])(
     await act(async () => resolve(supported));
     if (supported) expect(add).toBeEnabled();
     else {
-      expect(add).toBeDisabled();
-      expect(add).toHaveAccessibleDescription('Repository tasks are unavailable on this service.');
+      expect(add).not.toBeInTheDocument();
+      expect(
+        screen.queryByText('Repository tasks are unavailable on this service.'),
+      ).not.toBeInTheDocument();
     }
     expect(create).not.toHaveBeenCalled();
   },
@@ -271,9 +284,7 @@ it('does not call a pending repository check unsupported when submitting a retai
 
 it('treats an absent repository support reader as unsupported immediately', () => {
   draw({ readTaskRepositorySupport: undefined });
-  expect(screen.getByRole('button', { name: 'Add git repo' })).toHaveAccessibleDescription(
-    'Repository tasks are unavailable on this service.',
-  );
+  expect(screen.queryByRole('button', { name: 'Add git repo' })).not.toBeInTheDocument();
   expect(screen.queryByText('Checking repository support…')).not.toBeInTheDocument();
 });
 
@@ -314,7 +325,7 @@ it('keeps contextual task entry compact and describes the existing Sandbox truth
     screen.queryByRole('heading', { name: 'What should your Agent work on?' }),
   ).not.toBeInTheDocument();
   expect(screen.queryByText('New agent', { exact: true })).not.toBeInTheDocument();
-  expect(screen.getByText('Creating in Workspace workspace-owned')).toBeVisible();
+  expect(screen.getByText('In this Workspace')).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: /^Cloud computer/ }));
   expect(screen.getByRole('menuitemradio', { name: 'Cloud computer' })).toHaveAccessibleDescription(
     "This Sandbox's existing Linux machine",
@@ -322,8 +333,17 @@ it('keeps contextual task entry compact and describes the existing Sandbox truth
   fireEvent.keyDown(document, { key: 'Escape' });
   fireEvent.change(screen.getByLabelText('Your task'), { target: { value: 'Use this workspace' } });
   fireEvent.click(screen.getByRole('button', { name: 'Start task' }));
-  expect(await screen.findByText('Preparing your Agent…')).toHaveAttribute('role', 'status');
-  expect(screen.queryByText(preparing)).not.toBeInTheDocument();
+  await waitFor(() =>
+    expect(screen.getByRole('status')).toHaveTextContent('Getting its cloud computer ready'),
+  );
+  expect(screen.getByRole('region', { name: 'Original request' })).toHaveTextContent(
+    'Use this workspace',
+  );
+  const details = screen.getByText('Setup details').closest('details')!;
+  details.open = true;
+  fireEvent(details, new Event('toggle'));
+  expect(screen.getByText('Request accepted')).toBeVisible();
+  expect(details.querySelector('time')).toBeNull();
 });
 
 it.each([

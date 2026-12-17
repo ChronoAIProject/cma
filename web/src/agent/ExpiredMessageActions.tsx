@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Button } from '../ui/Button';
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { attachmentMarker } from './attachments';
 
 export function ExpiredMessageActions({
@@ -11,7 +12,7 @@ export function ExpiredMessageActions({
   readonly onRestore?: (text: string) => void;
   readonly disabled?: boolean;
 }) {
-  const [copyNotice, setCopyNotice] = useState('');
+  const [copyNotice, setCopyNotice] = useState<'copied' | 'failed'>();
   const attachmentStart = input?.lastIndexOf(attachmentMarker) ?? -1;
   const text = attachmentStart < 0 ? input : input?.slice(0, attachmentStart);
   const readable = text !== undefined && text.trim() !== '';
@@ -33,9 +34,9 @@ export function ExpiredMessageActions({
               onClick={async () => {
                 try {
                   await navigator.clipboard.writeText(text);
-                  setCopyNotice('Message text copied.');
+                  setCopyNotice('copied');
                 } catch {
-                  setCopyNotice('Could not copy. Select the message text and copy it manually.');
+                  setCopyNotice('failed');
                 }
               }}
             >
@@ -47,7 +48,16 @@ export function ExpiredMessageActions({
       ) : (
         <p>Message text is unavailable. It cannot be restored.</p>
       )}
-      {copyNotice ? <p role="status">{copyNotice}</p> : null}
+      {copyNotice ? (
+        <AsyncStatus
+          kind={copyNotice === 'copied' ? 'complete' : 'error'}
+          message={
+            copyNotice === 'copied'
+              ? 'Message text copied.'
+              : 'Could not copy. Select the message text and copy it manually.'
+          }
+        />
+      ) : null}
     </>
   );
 }

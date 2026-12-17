@@ -1,3 +1,4 @@
+use crate::agent_ownership::ReconciliationOwner;
 use crate::sandbox::store::{Page, PageRequest};
 use async_trait::async_trait;
 
@@ -14,6 +15,16 @@ pub trait AgentCommandWorkerStore: AgentCommandStore {
         &self,
         page: &PageRequest,
     ) -> Result<Page<AdmittedAgentCommand>, CommandLedgerError>;
+
+    /// The store may return lease observations with this page. None keeps
+    /// the separate owner read for adapters without a joined query.
+    async fn command_work_page_with_owners(
+        &self,
+        page: &PageRequest,
+    ) -> Result<(Page<AdmittedAgentCommand>, Option<Vec<ReconciliationOwner>>), CommandLedgerError>
+    {
+        Ok((self.command_work_page(page).await?, None))
+    }
 
     /// Read-only, nontransactional hints for at most one discovery page (50
     /// Agents). Missing or unreadable rows are absent, never evidence of loss.
@@ -40,6 +51,25 @@ pub trait AgentCommandWorkerStore: AgentCommandStore {
         &self,
         id: &crate::ids::AgentCommandId,
     ) -> Result<AdmittedAgentCommand, CommandLedgerError>;
+
+    /// An owner may recover a pending Stop after its exact turn ended. The
+    /// snapshot is a hint only. The store must prove the terminal, command
+    /// binding and expired writer in the same transaction as the retirement.
+    async fn recover_ended_interrupt(
+        &self,
+        _agent: &crate::sandbox::Agent,
+    ) -> Result<bool, CommandLedgerError> {
+        Ok(false)
+    }
+
+    /// A read-only hint for stores that claim an Interrupt in the dispatch
+    /// transaction. The transaction must reselect the command and entire lane.
+    async fn interrupt_lane(
+        &self,
+        _agent: &crate::AgentId,
+    ) -> Result<Option<super::CommandLane>, CommandLedgerError> {
+        Ok(None)
+    }
 
     /// One command at a time owns this Agent's dispatch lane. A lease takeover
     /// may reclaim an unfenced command, never one already bound to execution.

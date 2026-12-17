@@ -1,46 +1,50 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { CmaClientProvider } from '../api/context';
-import { agentClient, AGENT_DETAIL, AGENT_USAGE } from '../test/agent';
-import { AgentDetails } from './Details';
+import { agentClient, AGENT_USAGE } from '../test/agent';
 import { SessionSettings } from './SessionSettings';
-it('puts Sandbox identity, resources and key scope in Details and reads resources only while open', async () => {
-  const readAgentResources = vi.fn(() => new Promise<never>(() => {}));
-  const client = agentClient({ readAgentResources });
-  const draw = (open: boolean) => (
-    <CmaClientProvider client={client}>
-      <AgentDetails
-        detail={AGENT_DETAIL}
-        open={open}
-        availability={{ state: 'live', runtimeVersion: 'runtime' }}
-      />
-    </CmaClientProvider>
-  );
-  const view = render(draw(false));
-  await act(async () => {});
-  expect(readAgentResources).not.toHaveBeenCalled();
-  view.rerender(draw(true));
-  const machine = screen.getByRole('region', { name: 'Sandbox machine' });
-  expect(within(machine).getByText(AGENT_DETAIL.sandbox.id)).toBeVisible();
-  expect(within(machine).getByText('Agent key scope')).toBeVisible();
-  expect(within(machine).getByText('github')).toBeVisible();
-  await waitFor(() => expect(readAgentResources).toHaveBeenCalled());
-});
-it('keeps usage in the settings tooltip and accessible description without a composer ring', async () => {
+it('exposes exact context and token details from their separate composer buttons', async () => {
   const client = agentClient({
     readAgentSettings: async () => ({
       model: 'gpt-6',
       reasoning_effort: 'high',
       permission_mode: 'autonomous',
     }),
+    readAgentModels: async () => [{ id: 'gpt-6', label: 'GPT-6', available: true }],
+    updateAgentSettings: vi.fn(),
   });
   render(
     <CmaClientProvider client={client}>
-      <SessionSettings usage={AGENT_USAGE} agentId="agt_1" active runtimeReady busy={false} />
+      <SessionSettings
+        usage={{
+          ...AGENT_USAGE,
+          inputTokens: 186070,
+          outputTokens: 555,
+          contextUsed: 21264,
+          contextWindow: 258400,
+          currentTurn: { turnSequence: 3, inputTokens: 63218, outputTokens: 256 },
+        }}
+        agentId="agt_1"
+        active
+        runtimeReady
+      />
     </CmaClientProvider>,
   );
-  const chip = await screen.findByRole('button', { name: /^Agent settings:/ });
-  expect(chip).toHaveAttribute('title', expect.stringContaining('Context:'));
-  expect(chip).toHaveAccessibleDescription(expect.stringContaining('120 input'));
-  expect(screen.queryByRole('button', { name: 'Context usage' })).toBeNull();
+  const user = userEvent.setup();
+  await screen.findByRole('button', { name: /^Model and reasoning effort:/ });
+  const context = screen.getByRole('button', { name: 'Context usage: 8%' });
+  expect(context).not.toHaveAttribute('title');
+  expect(context).toHaveAccessibleDescription(/21,264 \/ 258,400 \(8%\)/);
+  expect(context).toHaveAccessibleDescription(
+    /This turn.*63,218 input · 256 output.*Cache split unknown/,
+  );
+  expect(context).toHaveAccessibleDescription(
+    /Agent total.*186,625 tokens · 186,070 input · 555 output · Cache split unknown/,
+  );
+  await user.hover(context);
+  const popover = screen.getByRole('dialog', { name: 'Composer usage' });
+  expect(popover).toHaveTextContent('21,264 / 258,400 (8%)');
+  expect(popover).toHaveTextContent('63,218 input · 256 output');
+  expect(popover).toHaveTextContent('186,625 tokens');
 });

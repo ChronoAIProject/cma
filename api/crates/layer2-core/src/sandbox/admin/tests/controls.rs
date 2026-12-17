@@ -1,6 +1,68 @@
 use super::*;
 use crate::profiles::ProfileVisibility;
-use crate::sandbox::SandboxWorkStep;
+use crate::sandbox::lifecycle::MajorOpKind;
+use crate::sandbox::lifecycle_tests::lease;
+
+#[tokio::test]
+async fn stopped_retirement_retries_only_at_the_current_revision_and_original_operation() {
+    let fixture = fixture();
+    let mut parent = sandbox(
+        "sbx_stopped_retirement",
+        "owner-a",
+        SandboxStatus::Active,
+        "v2",
+    );
+    let original_revision = parent.revision;
+    fixture
+        .sandboxes
+        .create_sandbox(parent.clone())
+        .await
+        .unwrap();
+    let at = "2026-11-26T00:00:00Z";
+    let operation = lease(None, "retire-stopped", MajorOpKind::RetireSandbox, at);
+    parent
+        .begin_retirement(at.into(), operation.clone())
+        .unwrap();
+    parent.work.attempts = crate::sandbox::work_retry::WORK_RETRY_BUDGET;
+    let fence = parent
+        .work
+        .claim("worker".into(), at, "2026-11-26T00:01:00Z".into())
+        .unwrap();
+    parent.stop_retirement_work("worker", fence).unwrap();
+    fixture
+        .sandboxes
+        .save_sandbox(original_revision, parent.clone())
+        .await
+        .unwrap();
+    let operator = caller([Capability::ControlAnySandbox]);
+    assert!(
+        !fixture
+            .service
+            .retire_sandbox(&operator, &parent.id, None)
+            .await
+            .unwrap()
+            .changed
+    );
+    assert!(matches!(
+        fixture
+            .service
+            .retire_sandbox(&operator, &parent.id, Some(parent.revision - 1))
+            .await,
+        Err(OperatorError::InvalidState(_))
+    ));
+    let result = fixture
+        .service
+        .retire_sandbox(&operator, &parent.id, Some(parent.revision))
+        .await
+        .unwrap();
+    assert!(result.changed);
+    assert_eq!(result.sandbox.status, SandboxStatus::Retiring);
+    assert_eq!(result.sandbox.operation_lease(), Some(&operation));
+    assert_eq!(result.sandbox.work.next_fence, parent.work.next_fence);
+    assert_eq!(result.sandbox.work.attempts, 0);
+    assert_eq!(result.sandbox.runtime, parent.runtime);
+    assert_eq!(result.sandbox.credential, parent.credential);
+}
 
 #[tokio::test]
 async fn retirement_uses_the_sandbox_transition_and_never_stops_an_agent_directly() {
@@ -23,12 +85,15 @@ async fn retirement_uses_the_sandbox_transition_and_never_stops_an_agent_directl
     let operator = caller([Capability::ControlAnySandbox]);
     let retired = fixture
         .service
-        .retire_sandbox(&operator, &sandbox.id)
+        .retire_sandbox(&operator, &sandbox.id, None)
         .await
         .unwrap();
     assert!(retired.changed);
     assert_eq!(retired.sandbox.status, SandboxStatus::Retiring);
-    assert_eq!(retired.sandbox.work.step, SandboxWorkStep::StopAgents);
+    let retirement = retired.sandbox.in_flight_operation().unwrap();
+    sandbox
+        .validate_operation_successor(retirement, MajorOpKind::RetireSandbox)
+        .unwrap();
     assert!(retired.sandbox.work.lease.is_none());
     assert_eq!(
         fixture
@@ -55,7 +120,7 @@ async fn retirement_uses_the_sandbox_transition_and_never_stops_an_agent_directl
 
     let again = fixture
         .service
-        .retire_sandbox(&operator, &sandbox.id)
+        .retire_sandbox(&operator, &sandbox.id, None)
         .await
         .unwrap();
     assert!(!again.changed);
@@ -79,19 +144,25 @@ async fn retirement_uses_the_sandbox_transition_and_never_stops_an_agent_directl
 
 #[tokio::test]
 async fn any_nonterminal_sandbox_can_enter_retirement() {
-    for status in [
-        SandboxStatus::Provisioning,
-        SandboxStatus::Installing,
-        SandboxStatus::Active,
-        SandboxStatus::Pausing,
-        SandboxStatus::Paused,
-        SandboxStatus::Reviving,
-        SandboxStatus::CredentialRotating,
-        SandboxStatus::Rotating,
-        SandboxStatus::Failed,
+    for (status, operation) in [
+        (SandboxStatus::Provisioning, None),
+        (
+            SandboxStatus::Provisioning,
+            Some(MajorOpKind::ProvisionSandbox),
+        ),
+        (SandboxStatus::Active, None),
+        (SandboxStatus::Pausing, None),
+        (SandboxStatus::Paused, None),
+        (SandboxStatus::Reviving, None),
+        (SandboxStatus::Active, Some(MajorOpKind::UpdateSandboxImage)),
+        (SandboxStatus::Rotating, None),
+        (SandboxStatus::Failed, None),
     ] {
         let fixture = fixture();
         let mut value = sandbox("sbx_any", "owner-a", status, "v2");
+        if let Some(kind) = operation {
+            value.hydrate_operation_lease(Some(lease(None, "previous-operation", kind, NOW)));
+        }
         if status == SandboxStatus::Failed {
             value.failure = Some(super::super::super::TypedFailure {
                 class: "terminal_validation".into(),
@@ -104,6 +175,7 @@ async fn any_nonterminal_sandbox_can_enter_retirement() {
             .retire_sandbox(
                 &caller([Capability::ControlAnySandbox]),
                 &SandboxId("sbx_any".into()),
+                None,
             )
             .await
             .unwrap();
@@ -175,7 +247,7 @@ async fn controls_require_only_control_any_sandbox_before_target_lookup() {
     assert_eq!(
         fixture
             .service
-            .retire_sandbox(&caller, &SandboxId("sbx_missing".into()))
+            .retire_sandbox(&caller, &SandboxId("sbx_missing".into()), None)
             .await,
         Err(OperatorError::Forbidden)
     );

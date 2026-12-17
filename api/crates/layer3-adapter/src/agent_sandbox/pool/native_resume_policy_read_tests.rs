@@ -53,8 +53,8 @@ async fn native_resume_policy_and_graph_reads_overlap_and_replay_reacquires_both
             .unwrap();
         assert_eq!(
             reads.calls.lock().unwrap().len(),
-            6,
-            "fresh graph and policy plus the idempotency check"
+            5,
+            "fresh overlapped graph and policy reads satisfy idempotency replay"
         );
     }
 }

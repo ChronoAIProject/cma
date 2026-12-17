@@ -13,17 +13,21 @@ export interface LifecycleWorkspace {
   path: string;
 }
 
-/** The Workspaces tab row whose path is exactly this Workspace's, and its New agent here. */
+/** Names can repeat, so match the Workspace entry by both its route and its exact path. */
 export function workspaceAgentButton(page: Page, workspace: LifecycleWorkspace) {
+  const link = page
+    .getByRole('link', { name: workspace.path, exact: true })
+    .and(page.locator(`a[href="/workspaces/${workspace.id}"]`));
   return page
-    .locator('.sandbox-table tbody tr')
-    .filter({ has: page.getByText(workspace.path, { exact: true }) })
+    .getByRole('region', { name: 'Workspace list', exact: true })
+    .locator(':scope > * > *')
+    .filter({ has: link })
     .getByRole('button', { name: /^New agent in / });
 }
 
-/** Workspace rows live in the Sandbox page's Workspaces tab. */
+/** Workspace entries live in the Sandbox page's Machine tab. */
 export async function openWorkspacesTab(page: Page) {
-  await page.getByRole('tab', { name: 'Workspaces', exact: true }).click();
+  await page.getByRole('tab', { name: 'Machine', exact: true }).click();
 }
 
 async function taskForm(page: Page, workspace: LifecycleWorkspace, message: string) {

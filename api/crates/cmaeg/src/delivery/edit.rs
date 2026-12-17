@@ -375,11 +375,9 @@ impl Sender {
             return unsupported();
         };
         let commonmark = self.relay.commonmark_for_platform(destination.platform);
-        let (part, rendering) = RelayText.whole_with_commonmark(
-            message,
-            &Capabilities::relay(destination.platform),
-            commonmark,
-        );
+        let capabilities = Capabilities::relay(destination.platform);
+        let (part, rendering) =
+            RelayText.whole_for_platform(message, &capabilities, destination.platform, commonmark);
         if part.text.is_empty()
             || (!commonmark
                 && text_limit(destination.platform)

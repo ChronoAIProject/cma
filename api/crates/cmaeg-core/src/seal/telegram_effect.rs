@@ -7,13 +7,13 @@ use crate::{
     ValidationError,
 };
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
 
 pub const TELEGRAM_EFFECT_TTL: i64 = 24 * 60 * 60;
 
 /// Facts from the authenticated native update, retained before normalization
 /// discards reply-to-bot evidence. These are never accepted from a tool caller.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct TelegramAdmissionProof {
     pub actor_id: String,
@@ -42,7 +42,8 @@ impl TelegramAdmissionProof {
 
 /// Bound to the containing MessageRef's channel, consumer, event and exact
 /// platform message. Missing on retained references and all relay messages.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct TelegramEffectAuthority {
     pub record_id: RecordId,

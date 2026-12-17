@@ -131,7 +131,7 @@ async fn organization_scope_connections_and_optional_service_deselection_remain_
     let ready = fixture.action(&missing, "done").await;
     assert_eq!(ready.step, SetupStep::ExternalBot);
     assert_eq!(
-        ready.configuration.sandbox.nyxid_services,
+        ready.configuration.sandbox.service_scopes,
         vec![crate::ServiceId::new("managed-id")]
     );
 }
@@ -191,7 +191,7 @@ async fn replay_cannot_borrow_another_actors_identity_or_a_revoked_grant() {
     fixture.dependencies.events.lock().unwrap().insert(
         "foreign".into(),
         SetupEvent {
-            reference: "cmaeg1.ev.fixture".into(),
+            reference: "channel-event-fixture".into(),
             occurred_at: crate::now_rfc3339(),
             actor: other_actor.clone(),
             event_id: "foreign".into(),

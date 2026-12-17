@@ -23,7 +23,11 @@
           "agent_id": "agt_contract",
           "state": "provisioning",
           "agent_status": null,
-          "incarnation": 0
+          "incarnation": 0,
+          "reset_advice": {
+            "eligible": false,
+            "reason": "partition_reset_disabled"
+          }
         },
         "bodyKind": "json"
       },

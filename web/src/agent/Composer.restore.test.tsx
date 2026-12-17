@@ -107,9 +107,11 @@ it('defaults to Keep editing and appends only after a separate explicit choice',
 it('asks before adding to an attachment-only draft and keeps its attachment', async () => {
   const { field, send } = setup();
   fireEvent.click(screen.getByRole('button', { name: 'Add existing attachment' }));
+  const draft = field();
   fireEvent.click(screen.getByRole('button', { name: 'Restore to draft' }));
   const dialog = screen.getByRole('dialog');
-  expect(field()).toHaveValue('');
+  expect(draft).toHaveValue('');
+  expect(screen.queryByRole('textbox', { name: 'Message' })).not.toBeInTheDocument();
   fireEvent.click(within(dialog).getByRole('button', { name: 'Add to current draft' }));
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   expect(field()).toHaveValue('Original message\nwith a second line');

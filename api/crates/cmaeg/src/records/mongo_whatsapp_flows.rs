@@ -31,78 +31,163 @@ pub(super) fn indexes_valid(indexes: &[IndexModel]) -> bool {
                 && i.options.as_ref().is_none_or(|o| o.unique != Some(true))
         })
 }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WhatsappFlowsReadiness {
+    Ready,
+    Unprovisioned,
+    Unavailable,
+}
+
+pub(super) fn grants_cover_whatsapp_flows(status: &Document, database: &str) -> Option<bool> {
+    let grants = status
+        .get_document("authInfo")
+        .ok()?
+        .get_array("authenticatedUserPrivileges")
+        .ok()?;
+    let mut covers = false;
+    for grant in grants {
+        let grant = grant.as_document()?;
+        let r = grant.get_document("resource").ok()?;
+        let actions = grant.get_array("actions").ok()?;
+        if actions.iter().any(|a| a.as_str().is_none()) {
+            return None;
+        }
+        if r.get_bool("anyResource").ok() == Some(true) {
+            covers = true;
+        } else if r.len() == 2 {
+            let (db, collection) = (r.get_str("db").ok()?, r.get_str("collection").ok()?);
+            let db_matches = db == database || db.is_empty();
+            let col_matches = collection == WHATSAPP_FLOWS
+                || (collection.is_empty()
+                    && actions
+                        .iter()
+                        .any(|a| a.as_str() != Some("listCollections")));
+            covers |= db_matches && col_matches;
+        } else if r.get_bool("cluster").ok() == Some(true) {
+            continue;
+        } else {
+            return None;
+        }
+    }
+    Some(covers)
+}
+
 impl MongoRecords {
-    pub(crate) async fn whatsapp_flows_ready(&self) -> Result<(), RecordError> {
-        let invalid =
-            || RecordError::Unavailable("persistent WhatsApp Forms storage is not ready".into());
-        let status = self
+    /// Distinguish positively unprovisioned clusters from transient or partial probe failures.
+    pub(crate) async fn whatsapp_flows_readiness(&self) -> WhatsappFlowsReadiness {
+        let Ok(status) = self
             .db
             .run_command(doc! {"connectionStatus":1,"showPrivileges":true})
             .await
-            .map_err(failure)?;
-        cma_service_auth::mongodb_authority::verify_shared_schema(
+        else {
+            return WhatsappFlowsReadiness::Unavailable;
+        };
+        let Ok(migration) = self
+            .db
+            .collection::<Document>(MIGRATIONS)
+            .find_one(doc! {"_id":"whatsapp_forms"})
+            .await
+        else {
+            return WhatsappFlowsReadiness::Unavailable;
+        };
+        let Some(has_grant) = grants_cover_whatsapp_flows(&status, self.db.name()) else {
+            return WhatsappFlowsReadiness::Unavailable;
+        };
+        if migration.is_none() && !has_grant {
+            return WhatsappFlowsReadiness::Unprovisioned;
+        }
+        if cma_service_auth::mongodb_authority::verify_shared_schema(
             &status,
             self.db.name(),
             &role(self.db.name(), false),
         )
-        .map_err(|_| invalid())?;
-        if self
-            .db
-            .collection::<Document>(MIGRATIONS)
-            .find_one(doc! {"_id":"whatsapp_forms","version":1})
-            .await
-            .map_err(failure)?
-            .is_none()
+        .is_err()
+            || migration.and_then(|doc| doc.get_i32("version").ok()) != Some(1)
         {
-            return Err(invalid());
+            return WhatsappFlowsReadiness::Unavailable;
         }
-        let indexes: Vec<IndexModel> = self
+        let Ok(cursor) = self
             .db
             .collection::<Document>(WHATSAPP_FLOWS)
             .list_indexes()
             .await
-            .map_err(failure)?
-            .try_collect()
-            .await
-            .map_err(failure)?;
-        if !indexes_valid(&indexes) {
-            return Err(invalid());
+        else {
+            return WhatsappFlowsReadiness::Unavailable;
+        };
+        match cursor.try_collect::<Vec<IndexModel>>().await {
+            Ok(indexes) if indexes_valid(&indexes) => WhatsappFlowsReadiness::Ready,
+            _ => WhatsappFlowsReadiness::Unavailable,
         }
-        Ok(())
+    }
+    #[cfg(test)]
+    pub(crate) async fn whatsapp_flows_ready(&self) -> Result<(), RecordError> {
+        (self.whatsapp_flows_readiness().await == WhatsappFlowsReadiness::Ready)
+            .then_some(())
+            .ok_or_else(|| {
+                RecordError::Unavailable("persistent WhatsApp Forms storage is not ready".into())
+            })
     }
 }
 pub async fn migrate(db: &Database) -> Result<(), RecordError> {
+    cma_service_migrations::marker(db, MIGRATIONS, "whatsapp_forms", "version", &[1], 1)
+        .await
+        .map_err(failure)?;
     // A separate optional marker preserves the base schema version and existing startup.
     let validator = doc! {"$jsonSchema":{"bsonType":"object","additionalProperties":false,"required":["_id","owner","blob","version","schema_version"],"properties":{
     "_id":{"bsonType":"string"},"owner":{"bsonType":"string","minLength":1,"maxLength":512},"blob":{"bsonType":"binData"},"version":{"bsonType":"long","minimum":1},"schema_version":{"enum":[1]},"guard_revision":{"bsonType":"long","minimum":0}}}};
-    match db.run_command(doc!{"create":WHATSAPP_FLOWS,"validator":validator.clone(),"validationLevel":"strict","validationAction":"error"}).await {
-        Ok(_)=>{}, Err(e) if matches!(e.kind.as_ref(),mongodb::error::ErrorKind::Command(c) if c.code == 48)=>{
-            db.run_command(doc!{"collMod":WHATSAPP_FLOWS,"validator":validator,"validationLevel":"strict","validationAction":"error"}).await.map_err(failure)?;
-        },Err(e)=>return Err(failure(e)),
-    }
-    db.collection::<Document>(WHATSAPP_FLOWS)
-        .create_index(IndexModel::builder().keys(doc! {"owner":1,"_id":1}).build())
-        .await
-        .map_err(failure)?;
-    let indexes: Vec<IndexModel> = db
-        .collection::<Document>(WHATSAPP_FLOWS)
-        .list_indexes()
-        .await
-        .map_err(failure)?
-        .try_collect()
-        .await
-        .map_err(failure)?;
-    if !indexes_valid(&indexes) {
-        return Err(RecordError::Rejected(
-            "WhatsApp Forms storage must have exact owner and ID indexes and no TTL".into(),
-        ));
-    }
-    db.run_command(doc!{"collMod":MIGRATIONS,"validator":super::schema::migration_validator(),"validationLevel":"strict","validationAction":"error"}).await.map_err(failure)?;
-    db.collection::<Document>(MIGRATIONS)
-        .update_one(doc! {"_id":"whatsapp_forms"}, doc! {"$set":{"version":1}})
-        .upsert(true)
-        .await
-        .map_err(failure)?;
+    // The published schema before 1f86a1b6 omitted only the optional guard revision.
+    let mut predecessor = validator.clone();
+    predecessor
+        .get_document_mut("$jsonSchema")
+        .unwrap()
+        .get_document_mut("properties")
+        .unwrap()
+        .remove("guard_revision");
+    cma_service_migrations::collection_with_predecessors(
+        db,
+        WHATSAPP_FLOWS,
+        validator,
+        true,
+        vec![predecessor],
+    )
+    .await
+    .map_err(failure)?;
+    cma_service_migrations::indexes(
+        db,
+        WHATSAPP_FLOWS,
+        vec![IndexModel::builder().keys(doc! {"owner":1,"_id":1}).build()],
+    )
+    .await
+    .map_err(failure)?;
+    cma_service_migrations::exact_indexes(
+        db,
+        WHATSAPP_FLOWS,
+        vec![IndexModel::builder().keys(doc! {"owner":1,"_id":1}).build()],
+        indexes_valid,
+    )
+    .await
+    .map_err(failure)?;
+    cma_service_migrations::collection_with_predecessors(
+        db,
+        MIGRATIONS,
+        super::schema::migration_validator_for(db)
+            .await
+            .map_err(failure)?,
+        false,
+        crate::records::mongo::migration_predecessors(),
+    )
+    .await
+    .map_err(failure)?;
+    cma_service_migrations::update(
+        db,
+        MIGRATIONS,
+        doc! {"_id":"whatsapp_forms"},
+        doc! {"$set":{"version":1}},
+        true,
+        false,
+    )
+    .await
+    .map_err(failure)?;
     Ok(())
 }
 #[cfg(test)]

@@ -23,9 +23,9 @@ const reviving: SandboxDetail = {
     pause: { allowed: false, reason: 'work_in_progress' },
     revive: { allowed: false, reason: 'not_paused' },
     operation: {
-      purpose: 'revive',
-      phase: 'conversation_reopen',
-      startedAt: '2026-11-18T00:00:00Z',
+      opId: 'revive-fixture',
+      opKind: 'revive_sandbox',
+      phase: 'executing',
     },
     result: {
       state: 'in_progress',
@@ -58,7 +58,11 @@ it('dispatches Delete for a parked runtime update while its lifecycle request re
   const remove = screen.getByRole('menuitem', { name: /^Delete Sandbox/ });
   expect(remove).not.toHaveAttribute('aria-disabled', 'true');
   fireEvent.click(remove);
-  expect(onAction).toHaveBeenCalledExactlyOnceWith({ kind: 'delete_sandbox', sandboxId: 'sbx_1' });
+  expect(onAction).toHaveBeenCalledExactlyOnceWith(
+    { kind: 'delete_sandbox', sandboxId: 'sbx_1' },
+    undefined,
+    expect.any(Function),
+  );
 });
 
 it.each(['in_progress', 'recoverable_pending'] as const)(
@@ -91,10 +95,11 @@ it.each(['in_progress', 'recoverable_pending'] as const)(
     const remove = screen.getByRole('menuitem', { name: /^Delete Sandbox/ });
     expect(remove).not.toHaveAttribute('aria-disabled', 'true');
     fireEvent.click(remove);
-    expect(onAction).toHaveBeenCalledExactlyOnceWith({
-      kind: 'delete_sandbox',
-      sandboxId: 'sbx_1',
-    });
+    expect(onAction).toHaveBeenCalledExactlyOnceWith(
+      { kind: 'delete_sandbox', sandboxId: 'sbx_1' },
+      undefined,
+      expect.any(Function),
+    );
   },
 );
 

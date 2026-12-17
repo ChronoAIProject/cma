@@ -1,7 +1,10 @@
 //! Provider-owned graceful recovery of an unpublished runtime incarnation.
 use serde::{Deserialize, Serialize};
 
-use crate::{AdapterError, Result, RuntimeAdoptionRequest, RuntimeHandle, RuntimeStatusRequest};
+use crate::{
+    AdapterError, Result, RuntimeAdoptionRequest, RuntimeHandle, RuntimeObservation,
+    RuntimeStatusRequest,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -35,6 +38,23 @@ pub struct RuntimeRecoveryInspection {
     pub runtime_process_absent: bool,
 }
 
+#[derive(Debug, thiserror::Error)]
+pub enum RuntimeRecoveryInspectionError {
+    #[error("original runtime recovery evidence is incomplete or changed")]
+    Refused,
+    #[error(transparent)]
+    Adapter(#[from] AdapterError),
+}
+
+impl From<RuntimeRecoveryInspectionError> for AdapterError {
+    fn from(error: RuntimeRecoveryInspectionError) -> Self {
+        match error {
+            RuntimeRecoveryInspectionError::Refused => Self::Rejected(error.to_string()),
+            RuntimeRecoveryInspectionError::Adapter(error) => error,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct RuntimeRecoveryQuiescenceRequest {
     pub source: RuntimeRecoveryInspectionRequest,
@@ -58,6 +78,14 @@ pub struct NonexecutingRecoveryVerification {
 
 #[async_trait::async_trait]
 pub trait RuntimeRecovery: Send + Sync {
+    /// Read-only exact provider observation for one persisted runtime handle
+    /// using a named provider GET without issuing any fleet inventory LIST.
+    async fn observe_runtime(&self, _handle: &RuntimeHandle) -> Result<Option<RuntimeObservation>> {
+        Err(AdapterError::Unsupported(
+            "exact runtime observation is unavailable".into(),
+        ))
+    }
+
     /// Read-only proof for reopening already restored, idle conversations.
     /// Requires complete settled history and no Agent/unowned process. This
     /// grants no authority to stop a process or suspend the retained runtime.
@@ -91,10 +119,12 @@ pub trait RuntimeRecovery: Send + Sync {
     }
 
     /// Final provider observation and suspension CAS under the same source proof.
-    /// The caller must already have committed the empty-Agent quiescence receipt.
+    /// The caller must already have committed the empty-Agent quiescence receipt
+    /// and a Suspend permit for the exact controller resource version.
     async fn suspend_nonexecuting_recovery(
         &self,
         _request: &NonexecutingRecoveryVerification,
+        _permit: &crate::RuntimeTransitionPermit,
     ) -> Result<()> {
         Err(AdapterError::Rejected(
             "nonexecuting runtime suspension is unsupported".into(),
@@ -105,7 +135,7 @@ pub trait RuntimeRecovery: Send + Sync {
     async fn inspect_recovery(
         &self,
         request: &RuntimeRecoveryInspectionRequest,
-    ) -> Result<RuntimeRecoveryInspection>;
+    ) -> std::result::Result<RuntimeRecoveryInspection, RuntimeRecoveryInspectionError>;
 
     /// Execute/replay a durable recovery plan after admission. The provider must
     /// journal before effects and retain all original history and user files.

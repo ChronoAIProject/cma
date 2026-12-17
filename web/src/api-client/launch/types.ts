@@ -67,14 +67,13 @@ export type ServiceRequirementState = Output<typeof serviceRequirementState>;
 export const serviceRequirement = object({ service: text, state: serviceRequirementState });
 export type ServiceRequirement = Output<typeof serviceRequirement>;
 export const launchRequirements = object({ services: array(serviceRequirement), checked_at: text });
-export const serviceConnectionMetadata = object({
+const serviceConnectionMetadata = object({
   service: text,
   state: serviceRequirementState,
   display_name: optional(text),
   connection_mode: optional(enumeration('hosted', 'manual', 'unknown')),
   setup_url: optional(text),
 });
-export type ServiceConnectionMetadata = Output<typeof serviceConnectionMetadata>;
 export const launchConnectionRequirements = object({
   services: array(serviceConnectionMetadata),
   checked_at: text,
@@ -198,6 +197,7 @@ export const triggerPreview = object({
   trust: object({ disclosures: array(triggerTrustDisclosure) }),
   technical: object({
     provider: enumeration('codex'),
+    machine_included: optional(boolean),
     model: optional(text),
     effort: thinkingEffort,
     size: object({ cpu_millis: integer, memory_mib: integer }),
@@ -225,20 +225,18 @@ export const existingLaunchAgent = object({
   first_message_excerpt: text,
 });
 export type ExistingLaunchAgent = Output<typeof existingLaunchAgent>;
-export const serviceConnectionState = enumeration(
+const serviceConnectionState = enumeration(
   'pending',
   'satisfied',
   'expired',
   'cancelled',
   'failed',
 );
-export type ServiceConnectionState = Output<typeof serviceConnectionState>;
 export const createdServiceConnection = object({
   handoff_id: text,
   hosted_url: text,
   expires_at: text,
 });
-export type CreatedServiceConnection = Output<typeof createdServiceConnection>;
 export const serviceConnectionStatus = object({
   handoff_id: text,
   launch_id: text,
@@ -247,7 +245,6 @@ export const serviceConnectionStatus = object({
   expires_at: text,
   updated_at: text,
 });
-export type ServiceConnectionStatus = Output<typeof serviceConnectionStatus>;
 export const createServiceConnectionRequest = object({
   service_id: text,
   launch_id: text,

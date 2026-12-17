@@ -1,4 +1,4 @@
-import { agentOperationDelivery, agentOperationKind, agentWorkStep } from '../agents/events.js';
+import { agentOperationDelivery, agentOperationKind } from '../agents/events.js';
 import { firstMessageDelivery, agentRuntimeMetadata } from '../agents/types.js';
 import { agentStatus } from '../instances/types.js';
 import {
@@ -10,11 +10,14 @@ import {
   nullable,
   optional,
   positiveInteger,
+  signedInt32,
   tagged,
   text,
   type Output,
   type Parser,
 } from '../schema.js';
+import { externalApprovalKind, type ExternalApprovalKind } from './external-approval.js';
+import { record } from '../schema.js';
 import { strict } from './schema.js';
 
 const failure = strict({ class: text, detail: text });
@@ -29,8 +32,6 @@ export const v2AgentEventKind = tagged({
   created: kind('created', { workspace_id: text, worktree_id: text }),
   conversation_available: kind('conversation_available', {}),
   runtime_changed: kind('runtime_changed', {}),
-  work_completed: kind('work_completed', { step: agentWorkStep }),
-  work_failed: kind('work_failed', { step: agentWorkStep, failure }),
   skill_installation_changed: kind('skill_installation_changed', {
     skill_id: text,
     status: enumeration('pending', 'installed', 'failed'),
@@ -55,6 +56,10 @@ export const v2AgentEventKind = tagged({
     call_id: text,
     output: strict({ text, truncated: boolean }),
   }),
+  tool_exit_code_reported: kind('tool_exit_code_reported', {
+    call_id: text,
+    exit_code: signedInt32,
+  }),
   approval_requested: kind('approval_requested', {
     approval_id: text,
     action: nullable(text),
@@ -75,11 +80,13 @@ export const v2AgentEventKind = tagged({
   runtime_metadata_changed: kind('runtime_metadata_changed', { metadata: agentRuntimeMetadata }),
   usage_updated: kind('usage_updated', {
     input_tokens: integer,
+    cached_input_tokens: optional(nullable(integer)),
     output_tokens: integer,
     context_used: integer,
     context_window: nullable(integer),
     turn_sequence: nullable(integer),
     turn_input_tokens: integer,
+    turn_cached_input_tokens: optional(nullable(integer)),
     turn_output_tokens: integer,
   }),
   mode_changed: kind('mode_changed', { mode: text }),
@@ -98,4 +105,15 @@ export const v2AgentEventKind = tagged({
   stopped: kind('stopped', { reason: text }),
   deleted: kind('deleted', {}),
 });
-export type V2AgentEventKind = Output<typeof v2AgentEventKind>;
+export type V2AgentEventKind = Output<typeof v2AgentEventKind> | ExternalApprovalKind;
+
+export function negotiatedAgentEventKind(
+  value: unknown,
+  externalApprovals = false,
+): V2AgentEventKind {
+  const type = record(value).type;
+  return externalApprovals &&
+    (type === 'external_approval_requested' || type === 'external_approval_resolved')
+    ? externalApprovalKind(value)
+    : v2AgentEventKind(value);
+}

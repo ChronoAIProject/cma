@@ -15,10 +15,7 @@ async fn ready(store: &MongoSandboxStore, index: usize, gap: bool) {
     agent.ready_at = Some(NOW.into());
     agent.conversation.conversation_id = Some(format!("conversation-{index}"));
     agent.conversation.runtime_generation = Some(1);
-    agent.work = layer2_core::sandbox::AgentWorkState::new(
-        layer2_core::sandbox::AgentWorkStep::None,
-        NOW.into(),
-    );
+    agent.work = layer2_core::sandbox::AgentWorkState::settled(NOW.into());
     agent.conversation.last_seq = 4;
     agent.validate_conversation().unwrap();
     store

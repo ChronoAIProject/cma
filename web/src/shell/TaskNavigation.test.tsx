@@ -1,6 +1,4 @@
-import { NavigationSettingsContext } from './sidebarContext';
-import type { ReactElement } from 'react';
-import { render as renderView, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import { createClient } from '@cma/client';
 import { expect, it, vi } from 'vitest';
 import userEvent from '@testing-library/user-event';
@@ -23,7 +21,6 @@ const permissions = {
 
 const taskNavigationProps = {
   scope: '',
-  choices: { options: [{ value: '', label: 'Personal' }], selected: undefined, unavailable: false },
   route: { kind: 'agent_manager' } as const,
   viewerId: 'task-navigation-viewer',
   permissions,
@@ -60,7 +57,7 @@ it('distinguishes an unstarted ready task from a successfully completed ready ta
   render(
     <ManagerNavigation
       {...taskNavigationProps}
-      navigation={{ status: 'ready', items, refresh: vi.fn() }}
+      navigation={{ status: 'ready', items, refresh: vi.fn(), refreshFromEvent: vi.fn() }}
     />,
   );
   expect(
@@ -84,6 +81,7 @@ it('opens Sandbox management through Tasks filters and returns to the selected f
           status: 'ready',
           items: navigationFixture('active', 'working'),
           refresh: vi.fn(),
+          refreshFromEvent: vi.fn(),
         }}
       />
     );
@@ -110,6 +108,48 @@ it('opens Sandbox management through Tasks filters and returns to the selected f
   expect(screen.getByRole('button', { name: 'Agent status filter' })).toHaveTextContent('Working');
 });
 
+it('announces zero, one and multiple filtered Tasks while returning focus to the filter', async () => {
+  const user = userEvent.setup();
+  const items = navigationFixture().map((item) => ({
+    ...item,
+    workspaces: item.workspaces.map((workspace) => {
+      const agent = workspace.agents[0]!;
+      return {
+        ...workspace,
+        agents: [
+          { ...agent, status: 'failed' as const },
+          { ...agent, id: 'agt_working_first', taskStatus: 'working' as const },
+          { ...agent, id: 'agt_working_second', taskStatus: 'working' as const },
+        ],
+      };
+    }),
+  }));
+  render(
+    <ManagerNavigation
+      {...taskNavigationProps}
+      navigation={{ status: 'ready', items, refresh: vi.fn(), refreshFromEvent: vi.fn() }}
+    />,
+  );
+  const announcement = screen.getByRole('status');
+  expect(announcement).toBeEmptyDOMElement();
+  await expandNavigationFilters(user);
+  const picker = screen.getByRole('button', { name: 'Agent status filter' });
+  for (const [option, message] of [
+    ['Status unavailable', 'Status unavailable: 0 matching agents.'],
+    ['Failed', 'Failed: 1 matching agent.'],
+    ['Working', 'Working: 2 matching agents.'],
+    ['Status unavailable', 'Status unavailable: 0 matching agents.'],
+  ]) {
+    await chooseOption(user, 'Agent status filter', option!);
+    expect(announcement).toHaveTextContent(message!);
+    await waitFor(() => expect(picker).toHaveFocus());
+  }
+  expect(screen.getByText('No agents match these filters.')).toBeVisible();
+  screen.getByRole('button', { name: 'Show all' }).focus();
+  await user.keyboard('{Enter}');
+  expect(announcement).toBeEmptyDOMElement();
+});
+
 it('uses human task titles and keeps an owner title ahead of runtime and configured titles', () => {
   const items = navigationFixture().map((item) => ({
     ...item,
@@ -131,7 +171,7 @@ it('uses human task titles and keeps an owner title ahead of runtime and configu
   render(
     <ManagerNavigation
       {...taskNavigationProps}
-      navigation={{ status: 'ready', items, refresh: vi.fn() }}
+      navigation={{ status: 'ready', items, refresh: vi.fn(), refreshFromEvent: vi.fn() }}
     />,
   );
   expect(screen.getAllByRole('treeitem', { name: /^Untitled task/ })).toHaveLength(2);
@@ -158,6 +198,8 @@ it('restores shared task scope, focus and scroll after browsing a different envi
             },
           ],
         });
+      if (new URL(String(input)).pathname === '/api/v1/organizations')
+        return Response.json({ items: [] });
       return Response.json({ code: 'not_found' }, { status: 404 });
     },
   });
@@ -173,15 +215,12 @@ it('restores shared task scope, focus and scroll after browsing a different envi
           route={route}
           onNavigate={onNavigate}
           client={client}
-          choices={{
-            options: [
-              { value: '', label: 'Personal' },
-              { value: 'shared', label: 'Shared' },
-            ],
-            selected: undefined,
-            unavailable: false,
+          navigation={{
+            status: 'ready',
+            items: navigationFixture(),
+            refresh: vi.fn(),
+            refreshFromEvent: vi.fn(),
           }}
-          navigation={{ status: 'ready', items: navigationFixture(), refresh: vi.fn() }}
         />
       </div>
     );
@@ -193,7 +232,7 @@ it('restores shared task scope, focus and scroll after browsing a different envi
   scrollport.scrollTop = 240;
   await user.click(screen.getByRole('button', { name: 'Environments' }));
   await expandNavigationFilters(user);
-  await chooseOption(user, 'Navigation scope', 'Personal');
+  expect(screen.getByRole('button', { name: 'Navigation scope' })).toHaveTextContent('Personal');
   await user.click(screen.getByRole('link', { name: /Atlas/ }));
   scrollport.scrollTop = 0;
   await user.click(screen.getByRole('button', { name: 'Tasks' }));
@@ -237,7 +276,7 @@ it('filters by completed task outcome without confusing ready or failed turns', 
   render(
     <ManagerNavigation
       {...taskNavigationProps}
-      navigation={{ status: 'ready', items, refresh: vi.fn() }}
+      navigation={{ status: 'ready', items, refresh: vi.fn(), refreshFromEvent: vi.fn() }}
     />,
   );
   await expandNavigationFilters(user);
@@ -273,7 +312,7 @@ it('preserves a failed turn under a paused parent while holding successful tasks
   render(
     <ManagerNavigation
       {...taskNavigationProps}
-      navigation={{ status: 'ready', items, refresh: vi.fn() }}
+      navigation={{ status: 'ready', items, refresh: vi.fn(), refreshFromEvent: vi.fn() }}
     />,
   );
   expect(
@@ -283,11 +322,3 @@ it('preserves a failed turn under a paused parent while holding successful tasks
     within(screen.getByRole('treeitem', { name: /^Failed task/ })).getByText('Failed'),
   ).toBeVisible();
 });
-
-function render(view: ReactElement) {
-  const wrap = (content: ReactElement) => (
-    <NavigationSettingsContext value={document.body}>{content}</NavigationSettingsContext>
-  );
-  const result = renderView(wrap(view));
-  return { ...result, rerender: (content: ReactElement) => result.rerender(wrap(content)) };
-}

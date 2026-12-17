@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { ApiError, ProtocolError, ValidationError } from '../errors.js';
 import {
   TriggerAuthoring,
+  triggerContent,
   type TriggerContent,
   type TriggerContentInput,
 } from '../trigger-authoring/index.js';
@@ -44,6 +45,21 @@ const document = {
 const revision = { revision: 1, content, digest: 'digest-1', published_at: '2026-09-06T00:00:00Z' };
 
 describe('Trigger authoring', () => {
+  it('rejects non-string quick message text in either position', () => {
+    const messages = [
+      { name: 'First', description: '', text: 'First message' },
+      { name: 'Second', description: '', text: 'Second message' },
+    ];
+    for (const index of [0, 1]) {
+      const quick_messages = messages.map((message, position) =>
+        position === index ? { ...message, text: 7 } : message,
+      );
+      expect(() => triggerContent({ ...content, quick_messages })).toThrow(
+        'quick_messages: text: expected a string',
+      );
+    }
+  });
+
   it('binds every owner route and translates the Trigger-specific page cursor', async () => {
     const test = transport();
     const api = new TriggerAuthoring(test.client.config);
@@ -166,35 +182,82 @@ describe('Trigger authoring', () => {
     );
   });
 
-  it('creates and saves an inline Agent without sending legacy profile references', async () => {
+  it.each([false, true])(
+    'creates and saves an inline Agent with shared desktop %s',
+    async (machine) => {
+      const test = transport();
+      const api = new TriggerAuthoring(test.client.config);
+      const inline: TriggerContentInput = {
+        ...content,
+        target: {
+          inline: {
+            ...(machine ? { machine_included: true } : {}),
+            agent: {
+              reasoning_effort: 'medium',
+              permission_mode: 'guarded',
+              skills: [],
+              system_prompt: 'Inspect the project.',
+              services: [],
+            },
+            workspace: { repository: { url: 'https://github.com/example/repo', ref: 'main' } },
+          },
+        },
+      };
+      test.answer({ ...document, draft: inline }, 201);
+      const created = await api.create({ content: inline }, command);
+      expect(created.draft.target.inline).toEqual(inline.target.inline);
+      expect(created.draft.target.agent_profile).toEqual({ id: '', revision: 1 });
+      expect(JSON.parse(String(test.calls.at(-1)?.init.body))).toEqual({ content: inline });
+      test.answer({ ...document, draft: inline });
+      await api.save(document.id, { content: inline, draft_version: 1 }, command);
+      expect(JSON.parse(String(test.calls.at(-1)?.init.body))).toEqual({
+        content: inline,
+        draft_version: 1,
+      });
+      test.answer(
+        {
+          ...revision,
+          trigger_id: document.id,
+          public_id: 'pub_example',
+          availability: 'published',
+          content: inline,
+        },
+        201,
+      );
+      const published = await api.publish(document.id, { draft_version: 1 }, command);
+      expect(published.content.target.inline).toEqual(inline.target.inline);
+      const target = {
+        ...inline.target,
+        inline: { ...inline.target.inline!, machine_included: false },
+      };
+      expect(triggerContent({ ...inline, target }).target.inline).not.toHaveProperty(
+        'machine_included',
+      );
+    },
+  );
+
+  it('rejects invalid desktop flags and pinned images with a shared desktop', async () => {
     const test = transport();
     const api = new TriggerAuthoring(test.client.config);
-    const inline: TriggerContentInput = {
-      ...content,
-      target: {
-        inline: {
-          agent: {
-            reasoning_effort: 'medium',
-            permission_mode: 'guarded',
-            skills: [],
-            system_prompt: 'Inspect the project.',
-            services: [],
-          },
-          workspace: { repository: { url: 'https://github.com/example/repo', ref: 'main' } },
-        },
-      },
+    const agent = {
+      reasoning_effort: 'medium' as const,
+      permission_mode: 'guarded' as const,
+      skills: [],
+      system_prompt: '',
+      services: [],
     };
-    test.answer({ ...document, draft: inline }, 201);
-    const created = await api.create({ content: inline }, command);
-    expect(created.draft.target.inline).toEqual(inline.target.inline);
-    expect(created.draft.target.agent_profile).toEqual({ id: '', revision: 1 });
-    expect(JSON.parse(String(test.calls.at(-1)?.init.body))).toEqual({ content: inline });
-    test.answer({ ...document, draft: inline });
-    await api.save(document.id, { content: inline, draft_version: 1 }, command);
-    expect(JSON.parse(String(test.calls.at(-1)?.init.body))).toEqual({
-      content: inline,
-      draft_version: 1,
-    });
+    const image = { id: 'image_example', reference: 'example@sha256:' + 'a'.repeat(64) };
+    const invalid = { ...content, target: { inline: { agent, image, machine_included: true } } };
+    expect(() => api.create({ content: invalid }, command)).toThrow(ValidationError);
+    expect(test.fetch).not.toHaveBeenCalled();
+    test.answer({ ...document, draft: invalid });
+    await expect(api.read(document.id)).rejects.toBeInstanceOf(ProtocolError);
+    expect(() =>
+      triggerContent({
+        ...content,
+        target: { inline: { agent, machine_included: 'true' } },
+      }),
+    ).toThrow(ProtocolError);
   });
 
   it('rejects incomplete legacy targets and named profiles with zero revision', async () => {

@@ -2,8 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::sandbox::{
     AgentAvailableCommand, AgentConfigOption, AgentLogEntry, AgentLogKind, AgentOperationDelivery,
-    AgentOperationKind, AgentPlanStep, AgentStatus, AgentWorkStep, FirstMessageDelivery,
-    TypedFailure,
+    AgentOperationKind, AgentPlanStep, AgentStatus, FirstMessageDelivery, TypedFailure,
 };
 use crate::AgentId;
 
@@ -43,13 +42,6 @@ pub enum AgentEventKind {
         skill_id: String,
         status: crate::sandbox::AgentSkillInstallStatus,
     },
-    WorkCompleted {
-        step: AgentWorkStep,
-    },
-    WorkFailed {
-        step: AgentWorkStep,
-        failure: TypedFailure,
-    },
     TurnStarted {
         turn_sequence: u64,
     },
@@ -88,6 +80,10 @@ pub enum AgentEventKind {
         call_id: String,
         output: super::super::RecordedToolOutput,
     },
+    ToolExitCodeReported {
+        call_id: String,
+        exit_code: i32,
+    },
     ApprovalRequested {
         approval_id: String,
         action: Option<String>,
@@ -96,6 +92,22 @@ pub enum AgentEventKind {
     ApprovalResolved {
         approval_id: String,
         decision: String,
+    },
+    ExternalApprovalRequested {
+        approval_id: String,
+        provider: String,
+        turn_sequence: u64,
+        revision: u64,
+        waiting_since: String,
+        deadline_at: String,
+        approve_url: Option<String>,
+    },
+    ExternalApprovalResolved {
+        approval_id: String,
+        provider: String,
+        turn_sequence: u64,
+        revision: u64,
+        resolution: crate::sandbox::ExternalApprovalResolution,
     },
     DeliveryChanged {
         operation_sequence: u64,
@@ -153,8 +165,10 @@ pub enum AgentEventKind {
     Deleted,
 }
 
-impl From<AgentLogEntry> for AgentEvent {
-    fn from(entry: AgentLogEntry) -> Self {
+impl TryFrom<AgentLogEntry> for AgentEvent {
+    type Error = ();
+
+    fn try_from(entry: AgentLogEntry) -> Result<Self, Self::Error> {
         let kind = match entry.kind {
             AgentLogKind::Created {
                 workspace_id,
@@ -168,9 +182,12 @@ impl From<AgentLogEntry> for AgentEvent {
             AgentLogKind::SkillInstallationChanged { skill_id, status } => {
                 AgentEventKind::SkillInstallationChanged { skill_id, status }
             }
-            AgentLogKind::WorkStepCompleted { step } => AgentEventKind::WorkCompleted { step },
-            AgentLogKind::WorkStepFailed { step, failure } => {
-                AgentEventKind::WorkFailed { step, failure }
+            // The replay window advances over each private retained entry.
+            AgentLogKind::Historical { .. }
+            | AgentLogKind::InitialPreparationFailed { .. }
+            | AgentLogKind::LifecycleCapacityExhausted { .. }
+            | AgentLogKind::ControlOperationFailed { .. } => {
+                return Err(());
             }
             AgentLogKind::TurnStarted { turn_sequence, .. } => {
                 AgentEventKind::TurnStarted { turn_sequence }
@@ -190,6 +207,7 @@ impl From<AgentLogEntry> for AgentEvent {
                 role: AgentMessageRole::Assistant,
                 content,
             },
+            AgentLogKind::AgentMessageDelta { .. } => return Err(()),
             AgentLogKind::TurnCompleted { turn_sequence } => {
                 AgentEventKind::TurnCompleted { turn_sequence }
             }
@@ -228,6 +246,9 @@ impl From<AgentLogEntry> for AgentEvent {
             AgentLogKind::ToolOutputReported { call_id, output } => {
                 AgentEventKind::ToolOutputReported { call_id, output }
             }
+            AgentLogKind::ToolExitCodeReported { call_id, exit_code } => {
+                AgentEventKind::ToolExitCodeReported { call_id, exit_code }
+            }
             AgentLogKind::ApprovalRequested {
                 approval_id,
                 action,
@@ -244,6 +265,35 @@ impl From<AgentLogEntry> for AgentEvent {
             } => AgentEventKind::ApprovalResolved {
                 approval_id,
                 decision,
+            },
+            AgentLogKind::ExternalApprovalRequested {
+                approval_id,
+                provider,
+                turn_sequence,
+                revision,
+                waiting_since,
+                deadline_at,
+            } => AgentEventKind::ExternalApprovalRequested {
+                approval_id,
+                provider,
+                turn_sequence,
+                revision,
+                waiting_since,
+                deadline_at,
+                approve_url: None,
+            },
+            AgentLogKind::ExternalApprovalResolved {
+                approval_id,
+                provider,
+                turn_sequence,
+                revision,
+                resolution,
+            } => AgentEventKind::ExternalApprovalResolved {
+                approval_id,
+                provider,
+                turn_sequence,
+                revision,
+                resolution,
             },
             AgentLogKind::OperationDeliveryChanged {
                 operation_sequence,
@@ -303,13 +353,52 @@ impl From<AgentLogEntry> for AgentEvent {
             AgentLogKind::Stopped { reason } => AgentEventKind::Stopped { reason },
             AgentLogKind::Deleted => AgentEventKind::Deleted,
         };
-        Self {
+        Ok(Self {
             schema_version: AGENT_IO_SCHEMA_VERSION,
             agent_id: entry.agent_id,
             cursor: entry.seq,
             appended_at: entry.appended_at,
             kind,
-        }
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn private_work_history_leaves_the_next_public_event_at_its_original_cursor() {
+        let entry = |seq, kind| AgentLogEntry {
+            agent_id: AgentId("agt_history".into()),
+            seq,
+            appended_at: "2026-09-05T00:00:00Z".into(),
+            kind,
+        };
+        let completed = AgentLogKind::Historical {
+            payload: json!({"type": "work_step_completed", "step": "add_worktree"}),
+            preparation_failure: None,
+        };
+        let failed = AgentLogKind::Historical {
+            payload: json!({
+                "type": "work_step_failed",
+                "step": "add_worktree",
+                "failure": {"class": "example", "detail": "private diagnostic"}
+            }),
+            preparation_failure: Some((
+                crate::sandbox::event::AgentPreparationStage::AddWorktree,
+                TypedFailure {
+                    class: "example".into(),
+                    detail: "private diagnostic".into(),
+                },
+            )),
+        };
+        assert!(AgentEvent::try_from(entry(7, completed)).is_err());
+        assert!(AgentEvent::try_from(entry(8, failed)).is_err());
+        let next = AgentEvent::try_from(entry(9, AgentLogKind::Deleted)).unwrap();
+        assert_eq!(next.cursor, 9);
+        assert_eq!(next.kind, AgentEventKind::Deleted);
     }
 }
 

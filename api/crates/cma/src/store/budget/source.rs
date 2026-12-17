@@ -50,6 +50,24 @@ impl MongoSandboxStore {
         }
     }
 
+    /// Seed the scheduling hint from durable settings at store open so initial
+    /// unbudgeted bursts do not serialize on the process-local platform mutex.
+    pub(in crate::store) async fn seed_platform_enabled_hint(&self) {
+        match self
+            .budget_settings
+            .find_one(doc! { "_id": "platform" })
+            .await
+        {
+            Ok(Some(document)) => {
+                if let Ok(policy) = snapshot(&document, None) {
+                    self.note_platform_enabled(policy.platform.is_some());
+                }
+            }
+            Ok(None) => self.note_platform_enabled(false),
+            Err(_) => {}
+        }
+    }
+
     /// `SpendStop` on the current period row, read without a session or the
     /// settings fence and served from the cache within its TTL.
     async fn platform_stopped(
@@ -238,8 +256,11 @@ impl MongoSandboxStore {
             .await
             .map_err(|_| BudgetError::Unavailable)?
         else {
+            self.note_platform_enabled(false);
             return Ok(None);
         };
-        snapshot(&document, Some(&agent.owner)).map(Some)
+        let policy = snapshot(&document, Some(&agent.owner))?;
+        self.note_platform_enabled(policy.platform.is_some());
+        Ok(Some(policy))
     }
 }

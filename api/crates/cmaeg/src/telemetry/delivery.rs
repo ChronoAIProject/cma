@@ -50,6 +50,7 @@ fn record(
         DeliveryStep::Heartbeat => "heartbeat",
         DeliveryStep::Answer => "answer",
         DeliveryStep::ToolReply => "tool_reply",
+        DeliveryStep::SideMessage => "side_message",
         DeliveryStep::Failure => "failure",
         DeliveryStep::DefaultReply => "default_reply",
     };

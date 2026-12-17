@@ -1,131 +1,29 @@
 //! Retire only the original allocation of a never-started repository task.
 
 use layer2_core::sandbox::{
-    store::RepositoryPreparationRuntime, Agent, AgentOrigin, AgentStatus, AgentWorkStep,
-    FirstMessageDelivery, FirstMessagePurpose, Sandbox, SandboxOrigin, SandboxStatus, Workspace,
-    WorkspaceOrigin, WorkspaceSource, WorkspaceWorkStep, WorktreeStatus,
+    lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase},
+    store::RepositoryPreparationRuntime,
+    Agent, AgentOrigin, AgentStatus, FirstMessageDelivery, FirstMessagePurpose, Sandbox,
+    SandboxOrigin, SandboxStatus, Workspace, WorkspaceOrigin, WorkspaceSource, WorktreeStatus,
 };
 use mongodb::{
     bson::{Bson, DateTime, Document},
     ClientSession, Collection,
 };
 
+use super::super::sandbox_mongo::record_bson;
 use super::*;
 use crate::store::agent_lifecycle_operations::{LifecycleBehavior, LifecycleRecord, COLLECTION};
+use crate::store::native_retirement_action::REVIEWED_RECEIPT_FIELD;
+use layer2_core::sandbox::reviewed_retirement::ReviewedRetirementReceipt;
 
-pub(super) async fn settle(
-    store: &MongoSandboxStore,
-    session: &mut ClientSession,
-    before: &Workspace,
-    failed: &Workspace,
-    runtime: &RepositoryPreparationRuntime,
-    at: &str,
-) -> Result<(), ApplyError> {
-    let Some(failure) = failed
-        .failed
-        .as_ref()
-        .filter(|reason| reason.class.starts_with("repository_"))
-    else {
-        return Ok(());
-    };
-    if before.status != WorkspaceStatus::Preparing
-        || before.work.step != WorkspaceWorkStep::Prepare
-        || before.ready_at.is_some()
-        || before.origin != (WorkspaceOrigin::SandboxProfile { index: 0 })
-        || !matches!(before.source, WorkspaceSource::RepositorySnapshot { .. })
-        || failed.status != WorkspaceStatus::Failed
-    {
-        return Ok(());
-    }
-
-    let Some(parent) = find(
-        &store.sandboxes,
-        doc! {"_id": before.sandbox_id.as_str()},
-        session,
-    )
-    .await?
-    else {
-        return Ok(());
-    };
-    let sandbox = read_sandbox(&parent).map_err(ApplyError::Domain)?;
-    let SandboxOrigin::Lifecycle { operation_id } = &sandbox.origin else {
-        return Ok(());
-    };
-    if !same_allocation(&sandbox, before, runtime) {
-        tracing::debug!("Repository failure cleanup skipped: allocation authority changed");
-        return Ok(());
-    }
-
-    let database = store.client.database(&store.sandboxes.namespace().db);
-    let operations = database.collection::<LifecycleRecord>(COLLECTION);
-    let Some(operation) = operations
-        .find_one(doc! {
-            "_id": operation_id,
-            "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-            "owner": sandbox.owner.as_str(),
-            "$or": [{"sandbox_id": sandbox.id.as_str()}, {"sandbox_id": Bson::Null}],
-            "status": {"$in": ["queued", "running", "waiting_for_connection"]},
-        })
-        .session(&mut *session)
-        .await
-        .map_err(ApplyError::Driver)?
-    else {
-        return Ok(());
-    };
-    if !original_repository_task(&operation, before)
-        || !original_allocation(store, &sandbox, &operation, session).await?
-        || has_other_authority(store, before, session).await?
-    {
-        tracing::debug!(
-            "Repository failure cleanup skipped: original operation lacks exclusive custody"
-        );
-        return Ok(());
-    }
-    let Some(agent_id) = fence_starting_hierarchy(store, before, &operation, session).await? else {
-        tracing::debug!(
-            "Repository failure cleanup skipped: Agent or worktree may have other work"
-        );
-        return Ok(());
-    };
-
-    let mut retiring = sandbox.clone();
-    retiring
-        .begin_retirement(at.to_owned())
-        .map_err(|_| ApplyError::Domain(SandboxStoreError::Conflict))?;
-    let change = SandboxEventKind::StatusChanged {
-        from: sandbox.status,
-        to: SandboxStatus::Retiring,
-    };
-    sandbox_save::apply(
-        store,
-        session,
-        None,
-        sandbox.revision,
-        &retiring,
-        at,
-        &change,
-    )
-    .await?;
-
-    // The operation and the teardown obligation commit together. A restart
-    // cannot lose the original error or resume provisioning this operation.
-    let changed = operations.update_one(doc! {
-        "_id": operation_id,
-        "owner": sandbox.owner.as_str(),
-        "sandbox_id": operation.sandbox_id.as_deref(),
-        "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-        "status": &operation.status,
-    }, doc! { "$set": {
-        "status": "failed", "phase": "failed", "error": format!("{}: {}", failure.class, failure.detail),
-        "sandbox_id": sandbox.id.as_str(), "agent_id": agent_id,
-        "connection": Bson::Null, "lease_token": Bson::Null, "lease_expires_at": Bson::Null,
-        "updated_at": DateTime::now(),
-    }}).session(session).await.map_err(ApplyError::Driver)?;
-    if changed.matched_count != 1 {
-        return Err(ApplyError::Domain(SandboxStoreError::Conflict));
-    }
-    Ok(())
-}
+mod initial_agent;
+pub(in crate::store) use initial_agent::exclusive_failed_bootstrap;
+mod retire;
+pub(in crate::store) use retire::{
+    finish_repository_retirement, prepare_repository_retirement, settle,
+    PreparedRepositoryRetirement,
+};
 
 async fn original_allocation(
     store: &MongoSandboxStore,
@@ -156,9 +54,15 @@ fn same_allocation(
         && sandbox.id == workspace.sandbox_id
         && matches!(
             sandbox.status,
-            SandboxStatus::Installing | SandboxStatus::Active
+            SandboxStatus::Provisioning | SandboxStatus::Active
         )
-        && sandbox.lifecycle.operation.is_none()
+        && sandbox.in_flight_operation().is_none_or(|lease| {
+            lease.phase == OpExecPhase::Executing
+                && matches!(
+                    lease.op_kind,
+                    MajorOpKind::ClaimPreparedSandbox | MajorOpKind::ProvisionSandbox
+                )
+        })
         && sandbox.lifecycle.runtime_provision.is_none()
         && sandbox.runtime.as_ref() == Some(&runtime.binding)
         && runtime.generation > 0
@@ -171,16 +75,58 @@ fn same_allocation(
 
 fn original_repository_task(operation: &LifecycleRecord, workspace: &Workspace) -> bool {
     let request = &operation.input.request;
-    if operation.input.behavior != LifecycleBehavior::PromptRepository
+    if !operation.input.behavior.uses_repository_profile()
         || request.sandbox_id.is_some()
         || request.workspace_id.is_some()
-        || request.initial_message.is_none()
+        || request.repository.is_none()
     {
         return false;
     }
-    matches!((&request.repository, &workspace.source),
-        (Some(repository), WorkspaceSource::RepositorySnapshot { url, reference, .. })
-            if &repository.url == url && operation.repository_commit.as_ref().or(repository.reference.as_ref()) == reference.as_ref())
+    match (&operation.input.behavior, &workspace.source) {
+        (
+            LifecycleBehavior::RepositoryChoice | LifecycleBehavior::PublicRepository,
+            WorkspaceSource::PublicRepositorySnapshot { url, commit, .. },
+        ) => {
+            operation.repository_access_pin.is_none()
+                && operation.repository_commit.is_none()
+                && operation
+                    .public_repository
+                    .as_ref()
+                    .is_some_and(|pin| &pin.url == url && &pin.commit == commit)
+        }
+        (
+            LifecycleBehavior::RepositoryChoice,
+            WorkspaceSource::RepositorySnapshot { url, reference, .. },
+        ) => {
+            request.initial_message.is_some()
+                && operation.public_repository.is_none()
+                && operation.repository_access_pin.as_ref().is_some_and(|pin| {
+                    pin.owner == operation.owner
+                        && request
+                            .repository
+                            .as_ref()
+                            .is_some_and(|repository| repository.url == pin.repository)
+                        && *url == format!("https://github.com/{}", pin.connection.repository)
+                        && reference.as_ref() == Some(&pin.commit)
+                        && operation.repository_commit.as_ref() == Some(&pin.commit)
+                })
+        }
+        (
+            LifecycleBehavior::PromptRepository | LifecycleBehavior::ManagedRepository,
+            WorkspaceSource::RepositorySnapshot { url, reference, .. },
+        ) => {
+            request.initial_message.is_some()
+                && request.repository.as_ref().is_some_and(|repository| {
+                    &repository.url == url
+                        && operation
+                            .repository_commit
+                            .as_ref()
+                            .or(repository.reference.as_ref())
+                            == reference.as_ref()
+                })
+        }
+        _ => false,
+    }
 }
 
 async fn has_other_authority(
@@ -223,20 +169,22 @@ async fn fence_starting_hierarchy(
     session: &mut ClientSession,
 ) -> Result<Option<Option<String>>, ApplyError> {
     let sandbox = workspace.sandbox_id.as_str();
-    let agent = find(&store.agents, doc! {"sandbox_id":sandbox}, session).await?;
-    let Some(agent) = agent
-        .as_ref()
-        .map(read_agent)
-        .transpose()
-        .map_err(ApplyError::Domain)?
-    else {
+    let Some(agent_row) = find(&store.agents, doc! {"sandbox_id":sandbox}, session).await? else {
         let free = operation.agent_id.is_none()
             && find(&store.worktrees, doc! {"sandbox_id":sandbox}, session)
                 .await?
                 .is_none();
         return Ok(free.then_some(None));
     };
-    if !never_dispatched(&agent, workspace, operation)
+    let agent = read_agent(&agent_row).map_err(ApplyError::Domain)?;
+    let Some(stored_lease @ Bson::Document(_)) = agent_row.get("op_lease") else {
+        return Ok(None);
+    };
+    let lease: ActiveOpLease = mongodb::bson::deserialize_from_bson(stored_lease.clone())
+        .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;
+    if lease.op_kind != MajorOpKind::StartAgent
+        || lease.phase != OpExecPhase::Executing
+        || !never_dispatched(&agent, workspace, operation)
         || find(
             &store.agents,
             doc! {"sandbox_id":sandbox, "_id":{"$ne":agent.id.as_str()}},
@@ -278,21 +226,32 @@ async fn fence_starting_hierarchy(
         return Ok(None);
     }
     // Current control or Agent work must conflict with this teardown decision.
-    for (collection, id, revision) in [
-        (&store.agents, agent.id.as_str(), agent.revision),
-        (&store.worktrees, worktree.id.as_str(), worktree.revision),
+    for (collection, id, revision, custody) in [
+        (
+            &store.agents,
+            agent.id.as_str(),
+            agent.revision,
+            doc! { "op_lease": stored_lease.clone() },
+        ),
+        (
+            &store.worktrees,
+            worktree.id.as_str(),
+            worktree.revision,
+            Document::new(),
+        ),
     ] {
         let revision = signed(revision, "repository cleanup child revision")
             .map_err(SandboxStoreError::Corrupt)
             .map_err(ApplyError::Domain)?;
+        let mut filter = doc! {
+            "_id": id,
+            "revision": revision,
+            "document_schema_version": DOCUMENT_SCHEMA_VERSION,
+            "channel_reuse_cleanup_execution": { "$exists": false },
+        };
+        filter.extend(custody);
         let changed = collection
-            .update_one(
-                doc! {"_id":id,"revision":revision,
-                    "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-                    "channel_reuse_cleanup_execution": { "$exists": false },
-                },
-                doc! {"$inc":{"repository_cleanup_fence":1_i64}},
-            )
+            .update_one(filter, doc! {"$inc":{"repository_cleanup_fence":1_i64}})
             .session(&mut *session)
             .await
             .map_err(ApplyError::Driver)?;
@@ -316,7 +275,6 @@ fn never_dispatched(agent: &Agent, workspace: &Workspace, operation: &LifecycleR
             .as_deref()
             .is_none_or(|id| id == agent.id.as_str())
         && agent.status == AgentStatus::Starting
-        && agent.work.step == AgentWorkStep::WaitForWorkspace
         && agent.requested_stop_reason.is_none()
         && agent.has_no_runtime_effects()
         && agent
@@ -325,9 +283,18 @@ fn never_dispatched(agent: &Agent, workspace: &Workspace, operation: &LifecycleR
             .as_ref()
             .is_some_and(|first| {
                 first.state == FirstMessageDelivery::Queued
-                    && first.purpose == Some(FirstMessagePurpose::Task)
-                    && Some(first.text.as_str())
-                        == operation.input.request.initial_message.as_deref()
+                    && match operation.input.request.initial_message.as_deref() {
+                        Some(message) => {
+                            first.purpose == Some(FirstMessagePurpose::Task)
+                                && first.text == message
+                        }
+                        None => {
+                            operation.public_repository.is_some()
+                                && first.purpose == Some(FirstMessagePurpose::Setup)
+                                && operation.input.setup_message.as_deref()
+                                    == Some(first.text.as_str())
+                        }
+                    }
                     && first.attempt == 0
                     && first.dispatch_generation == 0
                     && first.dispatch_fenced_at.is_none()
@@ -344,4 +311,101 @@ async fn find(
         .session(session)
         .await
         .map_err(ApplyError::Driver)
+}
+
+impl MongoSandboxStore {
+    pub(crate) async fn confirm_retirement_seal(
+        &self,
+        outcome: RetirementOutcome,
+        reviewed: Option<&ReviewedRetirementReceipt>,
+    ) -> Result<Option<RetirementOutcome>, SandboxStoreError> {
+        self.confirm_retirement_seal_snapshot(outcome, reviewed)
+            .await
+            .map(|row| row.map(|(outcome, _)| outcome))
+    }
+
+    pub(crate) async fn confirm_retirement_seal_with_sandbox(
+        &self,
+        outcome: RetirementOutcome,
+    ) -> Result<Option<(RetirementOutcome, Sandbox)>, SandboxStoreError> {
+        self.confirm_retirement_seal_snapshot(outcome, None).await
+    }
+
+    async fn confirm_retirement_seal_snapshot(
+        &self,
+        outcome: RetirementOutcome,
+        reviewed: Option<&ReviewedRetirementReceipt>,
+    ) -> Result<Option<(RetirementOutcome, Sandbox)>, SandboxStoreError> {
+        let mut filter = match &outcome {
+            RetirementOutcome::Retired { purge_after, .. } => {
+                doc! { "status": "retired", "purge_after": purge_after }
+            }
+            _ => doc! { "status": { "$in": ["retiring", "retired"] } },
+        };
+        let receipt = outcome.receipt();
+        filter.extend(doc! {
+            "_id": receipt.sandbox_id.as_str(), "owner": receipt.owner.as_str(),
+            "owner_slot_released": true,
+            "retirement_seal.receipt": record_bson(receipt).map_err(SandboxStoreError::Corrupt)?,
+        });
+        if let Some(reviewed) = reviewed {
+            filter.insert(
+                REVIEWED_RECEIPT_FIELD,
+                record_bson(reviewed).map_err(SandboxStoreError::Corrupt)?,
+            );
+        }
+        let Some(row) = self
+            .read_retirement_receipt("retirement seal commit", filter)
+            .await?
+        else {
+            return Ok(None);
+        };
+        if let Some(expected) = reviewed {
+            if Self::decode_reviewed_retirement_receipt(&row)?.as_ref() != Some(expected) {
+                return Ok(None);
+            }
+        }
+        qualify_retirement_snapshot_with_sandbox(&row, outcome).map(Some)
+    }
+}
+
+/// Workspace reconciliation calls this on the parent in its own snapshot.
+pub(super) fn qualify_retirement_snapshot(
+    row: &Document,
+    outcome: RetirementOutcome,
+) -> Result<RetirementOutcome, SandboxStoreError> {
+    qualify_retirement_snapshot_with_sandbox(row, outcome).map(|(outcome, _)| outcome)
+}
+
+fn qualify_retirement_snapshot_with_sandbox(
+    row: &Document,
+    outcome: RetirementOutcome,
+) -> Result<(RetirementOutcome, Sandbox), SandboxStoreError> {
+    let invalid =
+        || SandboxStoreError::Corrupt("retirement readback disagrees with its receipt".into());
+    let (sandbox, _, seal) = super::atomic_retire::Seal::read_snapshot(row)?;
+    if &seal.receipt != outcome.receipt() {
+        return Err(invalid());
+    }
+    match (sandbox.status, &outcome) {
+        (SandboxStatus::Retired, _) => {
+            let purge_after = row.get_str("purge_after").map_err(|_| invalid())?;
+            if matches!(&outcome, RetirementOutcome::Retired { purge_after: expected, .. } if expected != purge_after)
+            {
+                return Err(invalid());
+            }
+            Ok((
+                RetirementOutcome::Retired {
+                    receipt: seal.receipt,
+                    purge_after: purge_after.into(),
+                },
+                sandbox,
+            ))
+        }
+        (
+            SandboxStatus::Retiring,
+            RetirementOutcome::Sealed(_) | RetirementOutcome::Replayed(_),
+        ) => Ok((outcome, sandbox)),
+        _ => Err(invalid()),
+    }
 }

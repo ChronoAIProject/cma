@@ -1,8 +1,11 @@
+import { AsyncStatus } from '../../ui/AsyncStatus';
+import { focusTarget } from '../../ui/focus';
 import { memo, useEffect, useRef } from 'react';
 import type { ToolCall } from '../model';
 import { toolTimingLabel } from '../toolTiming';
 import { toolOutcome, toolOutcomeWord } from '../toolStatus';
 import { useTerminalSelection, type AgentComputerObservation } from './observation';
+import styles from './OperationOutput.module.css';
 
 export const OperationOutput = memo(function OperationOutput({
   toolCalls,
@@ -53,7 +56,7 @@ export const OperationOutput = memo(function OperationOutput({
             align();
           });
     observer?.observe(scrollport);
-    block.focus({ preventScroll: true });
+    focusTarget(block, { preventScroll: true });
     applied.current = selected;
     for (const previous of root.current.querySelectorAll('[data-highlighted]'))
       previous.removeAttribute('data-highlighted');
@@ -70,7 +73,8 @@ export const OperationOutput = memo(function OperationOutput({
       block.removeAttribute('data-highlighted');
     };
   }, [active, selected, selectedPresent]);
-  if (!toolCalls) return active ? <p role="status">Loading recorded operations…</p> : null;
+  if (!toolCalls)
+    return active ? <AsyncStatus kind="loading" message="Loading recorded operations…" /> : null;
   const operations = toolCalls.filter((tool) => tool.kind === 'execute');
   if (!operations.length) return <p>No tool operations were recorded for this Agent.</p>;
   return (
@@ -82,6 +86,7 @@ export const OperationOutput = memo(function OperationOutput({
       <p>Recorded tool activity; this is not an interactive terminal.</p>
       {operations.map((tool) => {
         const duration = toolTimingLabel(tool);
+        const outcome = toolOutcome(tool, activeRunId);
         return (
           <article
             key={tool.id}
@@ -92,11 +97,14 @@ export const OperationOutput = memo(function OperationOutput({
           >
             <header>
               <code aria-label="Operation name">{tool.title}</code>
-              <span>{toolOutcomeWord(toolOutcome(tool, activeRunId), tool.status)}</span>
+              <span className={outcome === 'unreported' ? undefined : styles.outcome}>
+                {toolOutcomeWord(outcome, tool.status)}
+              </span>
               {duration === undefined ? null : (
                 <span title="Recorded tool interval">{duration}</span>
               )}
             </header>
+            {tool.exitCode === undefined ? null : <p>Exit code {tool.exitCode}</p>}
             {tool.detail ? (
               <details>
                 <summary>Recorded details</summary>

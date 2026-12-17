@@ -1,9 +1,15 @@
 import { createServer, type ServerResponse } from 'node:http';
 import { test, expect } from '@playwright/test';
 import { LocalStartup } from './agent-startup-fixtures';
+import {
+  activityAnchors,
+  checkActivityLayout,
+  expectStableActivity,
+  observeActivityShifts,
+} from './turn-activity-layout';
 
 for (const theme of ['light', 'dark']) {
-  test(`LOCAL ${theme} Thinking stays visible, restores its clock and separates finished tools`, async ({
+  test(`LOCAL ${theme} Thinking stays above the composer, restores its clock and separates finished tools`, async ({
     page,
     baseURL,
   }, info) => {
@@ -145,19 +151,32 @@ for (const theme of ['light', 'dark']) {
         }),
       );
       await page.goto('/agents/agt_contract');
-      const toggle = page.getByRole('button', { name: /^Thinking/ });
-      const elapsed = async () =>
-        Number((await page.locator('.thinking__elapsed').innerText()).match(/\d+/)?.[0]);
+      const toggle = page.getByRole('button', { name: 'View activity', exact: true });
+      const elapsed = async () => {
+        const text = await page.locator('.thinking__elapsed').innerText();
+        expect(text).toMatch(/^\d+[dhms](?: \d+[hms])?$/);
+        const seconds = { d: 86400, h: 3600, m: 60, s: 1 };
+        return [...text.matchAll(/(\d+)([dhms])/g)].reduce(
+          (total, match) => total + Number(match[1]) * seconds[match[2] as keyof typeof seconds],
+          0,
+        );
+      };
       await expect(toggle).toBeVisible();
       expect(boundary.errors).toEqual([]);
       expect(boundary.unexpected).toEqual([]);
       await expect.poll(() => stream !== undefined && !stream.destroyed).toBe(true);
       expect(await elapsed()).toBeGreaterThanOrEqual(120);
-      await toggle.click();
+      await toggle.focus();
+      await page.keyboard.press('Enter');
+      await expect(toggle).toBeFocused();
+      await expect(toggle).toHaveAttribute('aria-expanded', 'true');
       await expect(page.locator('.thinking__activity')).toHaveCount(2);
-      await expect(page.locator('.agent-event--tool')).toHaveCount(0);
+      const command = page.getByRole('article', { name: 'Tool call: Run tests', exact: true });
+      await expect(page.locator('.agent-event--tool')).toHaveCount(1);
+      await expect(command.getByRole('img', { name: 'In progress' })).toBeVisible();
       emit('REASONING_MESSAGE_CONTENT', { messageId: 'reason', delta: 'Inspecting dependencies' });
       await expect(page.locator('.thinking__reasoning')).toHaveText('Inspecting dependencies');
+      const beforeGrowth = await activityAnchors(page);
       const text = 'Live progress remains readable.\n\n'.repeat(70);
       const messageSeq = append({ type: 'agent_message', content: text });
       emit('TEXT_MESSAGE_START', { messageId: 'update', role: 'assistant' });
@@ -166,62 +185,33 @@ for (const theme of ['light', 'dark']) {
       await expect(page.locator('.message--assistant')).toContainText(
         'Live progress remains readable.',
       );
-      const scroller = page.locator('.agent-surface__conversation');
-      const fits = () =>
-        page.evaluate(() => {
-          const dock = document.querySelector('.thinking')!.getBoundingClientRect();
-          const history = document
-            .querySelector('.agent-surface__conversation')!
-            .getBoundingClientRect();
-          const composer = document.querySelector('.agent-composer')!.getBoundingClientRect();
-          return (
-            dock.top >= history.bottom - 1 &&
-            dock.bottom <= composer.top + 1 &&
-            dock.top >= 0 &&
-            dock.bottom < innerHeight &&
-            dock.left >= 0 &&
-            dock.right <= innerWidth &&
-            document.documentElement.scrollWidth <= innerWidth + 1
-          );
-        });
+      await expectStableActivity(page, beforeGrowth);
       await page.evaluate(
         (dark) => document.body.toggleAttribute('data-ds-dark-theme', dark),
         theme === 'dark',
       );
-      for (const width of [1440, 390, 320]) {
-        await page.setViewportSize({ width, height: 900 });
-        await expect.poll(fits).toBe(true);
-        await scroller.evaluate((element) => {
-          element.scrollTop = 0;
-          element.dispatchEvent(new Event('scroll'));
-        });
-        await expect.poll(fits).toBe(true);
-        await page.screenshot({
-          path: info.outputPath(`thinking-${theme}-${width}.png`),
-          animations: 'disabled',
-        });
-      }
-      await page.emulateMedia({ reducedMotion: 'reduce' });
-      await expect(toggle).toBeVisible();
-      await expect.poll(fits).toBe(true);
-      await page.setViewportSize({ width: 1440, height: 900 });
+      await checkActivityLayout(page, info, `thinking-${theme}`);
+      const toolAnchors = await activityAnchors(page);
+      const checkShifts = await observeActivityShifts(page);
       emit(
         'TOOL_CALL_END',
         { toolCallId: 'fast', 'cma:status': 'completed' },
         append({ type: 'tool_call_updated', call_id: 'fast', status: 'completed' }),
       );
       await expect(page.locator('.thinking__activity')).toHaveCount(1);
-      await expect(page.locator('.agent-event--tool strong')).toHaveText(['Read package']);
+      await expectStableActivity(page, toolAnchors);
+      await page.locator('.tool-calls__toggle[aria-expanded="false"]').click();
+      await expect(page.locator('.tool-call__literal')).toHaveText(['Read package', 'Run tests']);
+      await expect(command.getByRole('img', { name: 'In progress' })).toBeVisible();
       emit(
         'TOOL_CALL_END',
         { toolCallId: 'slow', 'cma:status': 'failed' },
         append({ type: 'tool_call_updated', call_id: 'slow', status: 'failed' }),
       );
       await expect(page.locator('.thinking__activity')).toHaveCount(0);
-      await expect(page.locator('.agent-event--tool strong')).toHaveText([
-        'Read package',
-        'Run tests',
-      ]);
+      await expectStableActivity(page, toolAnchors);
+      await checkShifts();
+      await expect(page.locator('.tool-call__literal')).toHaveText(['Read package', 'Run tests']);
       const beforeNavigation = await elapsed();
       await page.locator('.sidebar').getByRole('link', { name: 'CMA home', exact: true }).click();
       await expect(toggle).toHaveCount(0);
@@ -229,17 +219,13 @@ for (const theme of ['light', 'dark']) {
       await page.goBack();
       await expect(toggle).toBeVisible();
       expect(await elapsed()).toBeGreaterThanOrEqual(beforeNavigation);
-      await expect(page.locator('.agent-event--tool strong')).toHaveText([
-        'Read package',
-        'Run tests',
-      ]);
+      await page.locator('.tool-calls__toggle[aria-expanded="false"]').click();
+      await expect(page.locator('.tool-call__literal')).toHaveText(['Read package', 'Run tests']);
       await page.reload();
       await expect(toggle).toBeVisible();
       expect(await elapsed()).toBeGreaterThanOrEqual(beforeNavigation);
-      await expect(page.locator('.agent-event--tool strong')).toHaveText([
-        'Read package',
-        'Run tests',
-      ]);
+      await page.locator('.tool-calls__toggle[aria-expanded="false"]').click();
+      await expect(page.locator('.tool-call__literal')).toHaveText(['Read package', 'Run tests']);
       await expect.poll(() => stream !== undefined && !stream.destroyed).toBe(true);
       completed = true;
       emit(

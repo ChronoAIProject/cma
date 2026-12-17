@@ -165,7 +165,9 @@ it('retains the same command key after an uncertain response and never automatic
     />,
   );
   await actor.click(screen.getByRole('button', { name: 'Check request' }));
-  expect(await screen.findByText('Connection lost')).toBeInTheDocument();
+  expect(
+    await screen.findByText('The request could not be confirmed. Check its current status.'),
+  ).toBeInTheDocument();
   await actor.click(screen.getByRole('button', { name: 'Check request' }));
   expect(deleteSandbox.mock.calls.map((call) => call[1].idempotencyKey)).toEqual([
     initial.key,
@@ -174,10 +176,14 @@ it('retains the same command key after an uncertain response and never automatic
 });
 
 it.each([401, 403, 404])('does not declare success on a %s read failure', async (status) => {
+  vi.useFakeTimers();
+  const saved = { ...initial, accepted: true };
+  localStorage.setItem(deletionStorageKey('owner'), JSON.stringify(saved));
+  const readSandbox = vi.fn().mockRejectedValue(new ApiError(status, 'Unavailable', 'unavailable'));
+  const deleteSandbox = vi.fn();
   const client = agentClient({
-    readSandbox: async () => {
-      throw new ApiError(status, 'Unavailable', 'unavailable');
-    },
+    readSandbox,
+    deleteSandbox,
   });
   render(
     <DeletionDialog
@@ -189,8 +195,26 @@ it.each([401, 403, 404])('does not declare success on a %s read failure', async 
       onClose={vi.fn()}
     />,
   );
-  expect(await screen.findByRole('alert')).toHaveTextContent('could not be verified');
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  expect(screen.getByRole('alert')).toHaveTextContent('could not be verified');
+  expect(screen.getByRole('dialog')).toHaveAccessibleName('Sandbox deletion status');
+  expect(screen.getByText('Needs verification')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Copy support reference' })).toBeEnabled();
+  expect(screen.queryByText(/Cleanup continues|Reconnecting|Deleting Sandbox/)).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Check request' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Done' })).not.toBeInTheDocument();
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
+  fireEvent(document, new Event('visibilitychange'));
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  expect(readSandbox).toHaveBeenCalledOnce();
+  expect(restoreDeletion('owner')).toEqual(saved);
+  readSandbox.mockResolvedValue(sandboxFixture('retired'));
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh status' }));
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  expect(readSandbox).toHaveBeenCalledTimes(2);
+  expect(screen.getByRole('dialog')).toHaveAccessibleName('Sandbox deleted');
+  expect(restoreDeletion('owner')).toBeUndefined();
+  expect(deleteSandbox).not.toHaveBeenCalled();
 });
 
 it('viewing another completed cleanup does not erase the retained request for a different resource', async () => {
@@ -255,6 +279,57 @@ it('allows Workspace deletion with live Agents and shows the durable cascade ste
   expect(restoreDeletion('another-owner')).toBeUndefined();
 });
 
+it('allows confirming Workspace deletion while its Sandbox is paused and blocks real lifecycle conflicts', async () => {
+  const actor = userEvent.setup();
+  const removeWorkspace = vi.fn(async () => undefined);
+  const view = render(
+    <DeletionDialog
+      viewerId="owner"
+      client={agentClient({
+        readSandbox: async () => sandboxFixture('paused'),
+        removeWorkspace,
+      })}
+      initial={{
+        action: { kind: 'remove_workspace', workspaceId: 'wsp_1' },
+        key: 'workspace-paused-delete',
+        accepted: false,
+      }}
+      restored={false}
+      onChanged={vi.fn()}
+      onClose={vi.fn()}
+    />,
+  );
+  await actor.click(await screen.findByRole('checkbox'));
+  const confirm = screen.getByRole('button', { name: 'Delete Workspace' });
+  expect(confirm).toBeEnabled();
+  await actor.click(confirm);
+  expect(removeWorkspace).toHaveBeenCalledExactlyOnceWith('wsp_1', {
+    idempotencyKey: 'workspace-paused-delete',
+  });
+  view.unmount();
+  for (const [sandbox, reason] of [
+    [sandboxFixture('rotating'), 'Wait for the Sandbox runtime update to finish.'],
+    [
+      {
+        ...sandboxFixture('active'),
+        lifecycle: {
+          ...sandboxFixture('active').lifecycle!,
+          pause: { allowed: false, reason: 'checkpoint_in_progress' as const },
+        },
+      },
+      'Wait for the Sandbox to finish saving.',
+    ],
+  ] as const) {
+    const observation = await observeDeletion(
+      agentClient({ readSandbox: async () => sandbox }),
+      { kind: 'remove_workspace', workspaceId: 'wsp_1' },
+      new AbortController().signal,
+      false,
+    );
+    expect(observation.blocked).toBe(reason);
+  }
+});
+
 it('reports child cleanup stages from refreshed Workspace records', async () => {
   for (const [agentStatus, workspaceStatus, statuses] of [
     ['ready', 'removing', ['In progress', 'Waiting', 'Waiting', 'Waiting']],
@@ -292,9 +367,9 @@ it.each(['authorized', 'checkpoint', 'no-retire'] as const)(
             lifecycle: {
               ...sandbox.lifecycle!,
               operation: {
-                purpose: 'revive',
-                phase: 'conversation_reopen',
-                startedAt: '2026-11-16T00:00:00Z',
+                opId: 'revive-original',
+                opKind: 'revive_sandbox',
+                phase: 'executing',
               },
               result: {
                 state: 'in_progress',
@@ -304,10 +379,10 @@ it.each(['authorized', 'checkpoint', 'no-retire'] as const)(
                 continuing: true,
                 actions: condition === 'no-retire' ? ['observe'] : ['observe', 'retire'],
               },
-              checkpoint:
+              pause:
                 condition === 'checkpoint'
-                  ? { phase: 'capture', startedAt: '2026-11-16T00:00:00Z', epoch: 1 }
-                  : undefined,
+                  ? { allowed: false, reason: 'checkpoint_in_progress' }
+                  : sandbox.lifecycle!.pause,
             },
           }),
           deleteSandbox,

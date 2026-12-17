@@ -6,10 +6,13 @@ use layer2_core::{
     sandbox::{
         store::SandboxLimitClass, FixedSandboxCredentialPrerequisite, SandboxPolicy, SandboxService,
     },
-    Authorization, Caller, Capability, PlatformSettings, PlatformSettingsStore,
+    Authorization, Caller, Capability, PlatformSettings,
 };
 
+use super::owner_replicas::routed_store;
 use super::*;
+#[path = "owner_quota_mongo_tests.rs"]
+mod owner_quota_mongo_tests;
 use crate::auth::registration::RegistrationCapacity;
 use crate::store::{
     registration_capacity::MongoRegistrationCapacityStore, MongoPlatformSettingsStore,
@@ -42,13 +45,11 @@ async fn concurrent_public_owners_share_two_homes_and_exact_origin_replays() {
     let peer = Client::with_uri_str(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
         .await
         .unwrap();
-    let primary = MongoSandboxStore::open(&client, &name)
+    let primary = routed_store(&client, &name)
         .await
-        .unwrap()
         .with_public_owner_sandbox_limit(NonZeroU16::new(2));
-    let secondary = MongoSandboxStore::open(&peer, &name)
+    let secondary = routed_store(&peer, &name)
         .await
-        .unwrap()
         .with_public_owner_sandbox_limit(NonZeroU16::new(2));
     register(&client, &name, "public").await;
     let barrier = Arc::new(tokio::sync::Barrier::new(6));
@@ -73,7 +74,9 @@ async fn concurrent_public_owners_share_two_homes_and_exact_origin_replays() {
     for (request, result) in results {
         match result {
             Ok(SandboxAdmissionResult::Created(sandbox)) => accepted.push((request, sandbox)),
-            Err(SandboxStoreError::LimitReached { limit: 2, live: 2 }) => {}
+            Err(SandboxStoreError::LimitReached {
+                limit: 2, live: 2, ..
+            }) => {}
             other => panic!("unexpected public admission: {other:?}"),
         }
     }
@@ -109,9 +112,8 @@ async fn concurrent_public_owners_share_two_homes_and_exact_origin_replays() {
         (2, 2, 0)
     );
 
-    let restarted = MongoSandboxStore::open(&peer, &name)
+    let restarted = routed_store(&peer, &name)
         .await
-        .unwrap()
         .with_public_owner_sandbox_limit(NonZeroU16::new(2));
     for (request, sandbox) in accepted {
         assert_eq!(
@@ -132,7 +134,11 @@ async fn concurrent_public_owners_share_two_homes_and_exact_origin_replays() {
             secondary
                 .admit_sandbox(create("public", index + 6, origin))
                 .await,
-            Err(SandboxStoreError::LimitReached { limit: 2, live: 2 })
+            Err(SandboxStoreError::LimitReached {
+                limit: 2,
+                live: 2,
+                ..
+            })
         ));
     }
     assert_eq!(primary.sandboxes.count_documents(doc! {}).await.unwrap(), 2);
@@ -151,7 +157,7 @@ async fn concurrent_public_owners_share_two_homes_and_exact_origin_replays() {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI disposable replica set"]
 async fn public_owner_override_preserves_unrelated_quotas_and_respects_live_settings() {
     let (client, name) = database("public_owner_override").await;
-    let off = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let off = routed_store(&client, &name).await;
     let on = off
         .clone()
         .with_public_owner_sandbox_limit(NonZeroU16::new(3));
@@ -165,7 +171,11 @@ async fn public_owner_override_preserves_unrelated_quotas_and_respects_live_sett
     let extra = create("public", 3, SandboxOrigin::Manual);
     assert!(matches!(
         on.admit_sandbox(extra.clone()).await,
-        Err(SandboxStoreError::LimitReached { limit: 3, live: 3 })
+        Err(SandboxStoreError::LimitReached {
+            limit: 3,
+            live: 3,
+            ..
+        })
     ));
     off.admit_sandbox(extra).await.unwrap();
     assert_eq!(
@@ -209,7 +219,11 @@ async fn public_owner_override_preserves_unrelated_quotas_and_respects_live_sett
     on.admit_sandbox(visitor(0)).await.unwrap();
     assert!(matches!(
         on.admit_sandbox(visitor(1)).await,
-        Err(SandboxStoreError::LimitReached { limit: 1, live: 1 })
+        Err(SandboxStoreError::LimitReached {
+            limit: 1,
+            live: 1,
+            ..
+        })
     ));
 
     let operator = MongoPlatformSettingsStore::open(&client, &name)
@@ -221,7 +235,11 @@ async fn public_owner_override_preserves_unrelated_quotas_and_respects_live_sett
     assert!(matches!(
         on.admit_sandbox(create("public", 4, SandboxOrigin::Manual))
             .await,
-        Err(SandboxStoreError::LimitReached { limit: 1, live: 4 })
+        Err(SandboxStoreError::LimitReached {
+            limit: 1,
+            live: 4,
+            ..
+        })
     ));
     client.database(&name).drop().await.unwrap();
 }

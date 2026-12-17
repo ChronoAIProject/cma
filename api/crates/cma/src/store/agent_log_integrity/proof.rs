@@ -1,5 +1,8 @@
 //! Bounded trusted-prefix checks and fail-closed invalidation.
 use super::*;
+use crate::store::agent_log_segments::capture::preview_budget::PreviewBudget;
+use crate::store::task_audit::{measure_evidence_read, EvidenceRead};
+use crate::store::transaction_terminal::GuardedTerminal as _;
 
 pub(super) async fn validate_summary(
     store: &MongoSandboxStore,
@@ -39,6 +42,29 @@ pub(super) async fn read_only_summary(
     session: &mut mongodb::ClientSession,
     snapshot: bool,
 ) -> Result<Option<LogSummary>, TransactionLogError> {
+    read_only_summary_budgeted(store, agent, row, session, snapshot, None).await
+}
+
+pub(super) async fn read_only_summary_budgeted(
+    store: &MongoSandboxStore,
+    agent: &Agent,
+    row: &Document,
+    session: &mut mongodb::ClientSession,
+    snapshot: bool,
+    budget: Option<&mut PreviewBudget>,
+) -> Result<Option<LogSummary>, TransactionLogError> {
+    let proof = read_only_summary_and_tail(store, agent, row, session, snapshot, budget).await?;
+    Ok(proof.map(|(summary, _)| summary))
+}
+
+async fn read_only_summary_and_tail(
+    store: &MongoSandboxStore,
+    agent: &Agent,
+    row: &Document,
+    session: &mut mongodb::ClientSession,
+    snapshot: bool,
+    mut budget: Option<&mut PreviewBudget>,
+) -> Result<Option<(LogSummary, Option<AgentLogEntry>)>, TransactionLogError> {
     if row.contains_key(QUARANTINE_FIELD) {
         return Err(TransactionLogError::Domain(SandboxStoreError::Corrupt(
             "Agent log integrity is quarantined".into(),
@@ -47,12 +73,13 @@ pub(super) async fn read_only_summary(
     let parsed = parse_integrity(row)?;
     let Some(integrity) = parsed else {
         if agent.conversation.last_seq == 0
-            && point_read(
+            && summary_point(
                 store,
                 doc! { "agent_id": agent.id.as_str() },
                 true,
                 session,
                 snapshot,
+                budget.as_deref_mut(),
             )
             .await?
             .is_some()
@@ -87,13 +114,16 @@ pub(super) async fn read_only_summary(
             SandboxStoreError::Corrupt("Agent log integrity metadata is corrupt".into()).into(),
         );
     }
-    if integrity.head_seq > 0 {
-        let raw = point_read(
+    let tail = if integrity.head_seq > 0 {
+        let raw = summary_point(
             store,
-            doc! { "_id": log_id(&agent.id, integrity.head_seq) },
+            // Match the same owner of the log row as the sequence scan before
+            // returning a trusted tail's payload to the integrity validator.
+            doc! { "_id": log_id(&agent.id, integrity.head_seq), "agent_id": agent.id.as_str() },
             false,
             session,
             snapshot,
+            budget.as_deref_mut(),
         )
         .await?;
         let Some(raw) = raw else {
@@ -114,7 +144,10 @@ pub(super) async fn read_only_summary(
                 SandboxStoreError::Corrupt("Agent log integrity tail proof failed".into()).into(),
             );
         }
-    }
+        Some(entry)
+    } else {
+        None
+    };
     if stale {
         return Ok(None);
     }
@@ -122,7 +155,7 @@ pub(super) async fn read_only_summary(
     if integrity.head_seq > 0 {
         extra_filter.insert("seq", doc! { "$gt": integrity.head_seq as i64 });
     }
-    let extra = point_read(store, extra_filter, true, session, snapshot).await?;
+    let extra = summary_point(store, extra_filter, true, session, snapshot, budget).await?;
     if extra.is_some() {
         return Err(SandboxStoreError::Corrupt(
             "Agent log has rows beyond its trusted head".into(),
@@ -132,12 +165,13 @@ pub(super) async fn read_only_summary(
     if !integrity.semantic.valid {
         return Ok(None);
     }
-    Ok(Some(LogSummary {
+    let summary = LogSummary {
         entry_count: integrity.entry_count,
         encoded_bytes: integrity.encoded_bytes,
         head_hash: integrity.head_hash,
         semantic: Some(integrity.semantic),
-    }))
+    };
+    Ok(Some((summary, tail)))
 }
 
 /// Persist invalidation outside the failed transaction. Fence the immutable
@@ -185,12 +219,14 @@ pub(in crate::store) async fn quarantine_row(
     Ok(())
 }
 
-pub(in crate::store) async fn trusted_summary_at_head(
+/// Read the summary and authenticated tail from the caller's MongoDB session.
+/// An authenticated empty history has a summary and no tail.
+pub(in crate::store) async fn trusted_summary_and_tail_at_head(
     store: &MongoSandboxStore,
     agent: &Agent,
     row: &Document,
     session: &mut mongodb::ClientSession,
-) -> Result<Option<LogSummary>, TransactionLogError> {
+) -> Result<Option<(LogSummary, Option<AgentLogEntry>)>, TransactionLogError> {
     // Settlement charges the current tail, so refuse a stale anchor before
     // the integrity check can read its earlier log row.
     if !parse_integrity(row)?.is_some_and(|integrity| {
@@ -199,7 +235,9 @@ pub(in crate::store) async fn trusted_summary_at_head(
     }) {
         return Ok(None);
     }
-    read_only_summary(store, agent, row, session, false).await
+    // A pinned snapshot time requires snapshot read concern on both point reads.
+    let snapshot = session.snapshot_time().is_some();
+    read_only_summary_and_tail(store, agent, row, session, snapshot, None).await
 }
 
 pub(in crate::store) async fn trusted_summary(
@@ -211,12 +249,16 @@ pub(in crate::store) async fn trusted_summary(
     snapshot: bool,
 ) -> Result<Option<LogSummary>, TransactionLogError> {
     let result = validate_summary(store, agent, row, caller, session, snapshot).await;
-    if matches!(
-        &result,
-        Err(TransactionLogError::Domain(SandboxStoreError::Corrupt(_)))
-    ) {
-        let _ = session.abort_transaction().await;
-        quarantine_row(store, row).await?;
+    // Reconciliation retains a command-specific disposition in this same
+    // transaction. It reports proof failures without quarantining the Agent.
+    if caller != ScanCaller::CommandReconciliation
+        && matches!(
+            &result,
+            Err(TransactionLogError::Domain(SandboxStoreError::Corrupt(_)))
+        )
+    {
+        let _ = session.abort_guarded().await;
+        super::quarantine_row(store, row).await?;
     }
     if store.bounded_log_enabled(&agent.id) {
         use super::fleet::telemetry::{record, Event};
@@ -254,8 +296,7 @@ pub(super) async fn point_read(
     } else {
         find
     };
-    let raw = find
-        .session(session)
+    let raw = measure_evidence_read(EvidenceRead::LegacyIntegrityPoint, find.session(session))
         .await
         .map_err(TransactionLogError::Driver)?;
     if let Some(raw) = &raw {
@@ -263,4 +304,19 @@ pub(super) async fn point_read(
     }
     observation.complete();
     Ok(raw)
+}
+
+async fn summary_point(
+    store: &MongoSandboxStore,
+    filter: Document,
+    id_only: bool,
+    session: &mut mongodb::ClientSession,
+    snapshot: bool,
+    budget: Option<&mut PreviewBudget>,
+) -> Result<Option<RawDocumentBuf>, TransactionLogError> {
+    if let Some(budget) = budget {
+        budget.raw(&store.agent_log, filter, None, session).await
+    } else {
+        point_read(store, filter, id_only, session, snapshot).await
+    }
 }

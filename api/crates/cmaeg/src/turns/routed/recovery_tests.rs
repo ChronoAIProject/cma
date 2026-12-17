@@ -1,6 +1,9 @@
 use super::{test_support::*, *};
 use std::sync::atomic::Ordering;
 
+#[path = "provider_receipt_loss_tests.rs"]
+mod provider_receipt_loss;
+
 #[tokio::test]
 async fn first_replay_includes_event_zero_until_its_delivery_is_acknowledged() {
     let setup = Setup::new(supported()).await;
@@ -60,7 +63,9 @@ async fn interrupted_start_stays_unknown_without_proven_exact_body_idempotency()
 
 #[tokio::test]
 async fn accepted_restart_replays_original_response_and_cursor_without_posting_again() {
-    let setup = Setup::new(supported()).await;
+    let setup = Setup::new(supported())
+        .await
+        .with_turn_timeout(std::time::Duration::from_secs(3600));
     let DispatchOutcome::Replay {
         mut lease,
         body,
@@ -103,6 +108,7 @@ async fn accepted_restart_replays_original_response_and_cursor_without_posting_a
         body: replayed,
         response_id: restored,
         durable_cursor,
+        ..
     } = restarted
         .dispatch(&setup.plan.identity, &setup.target().id, "restarted")
         .await
@@ -169,8 +175,9 @@ async fn known_nonacceptance_retries_same_frozen_request_and_rejection_is_termin
     *setup.port.next.lock().unwrap() = Some(StartResult::NotAccepted);
     assert!(matches!(
         setup.dispatch().await.unwrap(),
-        DispatchOutcome::Retry
+        DispatchOutcome::Retry(_)
     ));
+    setup.server.memory.clock.fetch_add(5, Ordering::SeqCst);
     *setup.port.next.lock().unwrap() = Some(StartResult::Rejected {
         code: "forbidden".into(),
     });
@@ -200,3 +207,6 @@ async fn a_target_not_in_the_committed_plan_is_never_started() {
     ));
     assert!(setup.port.starts.lock().unwrap().is_empty());
 }
+
+#[path = "provider_outcome_tests.rs"]
+mod provider_outcome;

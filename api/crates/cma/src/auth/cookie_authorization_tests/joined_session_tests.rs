@@ -4,7 +4,7 @@ async fn joined_fixture() -> (Fixture, HeaderMap) {
     let mut fixture = Fixture::new().await;
     Arc::get_mut(&mut fixture.auth)
         .unwrap()
-        .browser_session_join_enabled = true;
+        .enable_fixture_browser_session_join();
     fixture.seed().await;
     fixture.auth.metadata().await.unwrap();
     let cookie = fixture
@@ -63,34 +63,6 @@ async fn joined_session_rechecks_logout_after_provider_verification() {
 }
 
 #[tokio::test]
-async fn joined_session_rechecks_token_generation_after_provider_verification() {
-    let (fixture, headers) = joined_fixture().await;
-    let gate = Arc::new(Gate::default());
-    fixture.control.introspection.write().await.gate = Some(gate.clone());
-    let auth = fixture.auth.clone();
-    let pending = tokio::spawn(async move { auth.resolve_request(&headers).await });
-    tokio::time::timeout(Duration::from_secs(2), gate.reached.notified())
-        .await
-        .unwrap();
-    let mut replacement = fixture
-        .store
-        .subject(&SubjectId::new("owner"))
-        .await
-        .unwrap()
-        .unwrap();
-    replacement.revision += 1;
-    replacement.token_generation += 1;
-    replacement.tokens.as_mut().unwrap().access_token =
-        SecretValue::new("rotated-fixture-access".into());
-    fixture.store.put_subject(replacement).await.unwrap();
-    gate.release.notify_one();
-    assert!(matches!(
-        pending.await.unwrap(),
-        Err(StoreError::Unavailable(_))
-    ));
-}
-
-#[tokio::test]
 async fn verification_counts_led_and_shared_without_sensitive_fields() {
     use tracing::instrument::WithSubscriber;
     #[derive(Clone)]
@@ -112,10 +84,20 @@ async fn verification_counts_led_and_shared_without_sensitive_fields() {
         .with_max_level(tracing::Level::DEBUG)
         .with_writer(move || writer.clone())
         .finish();
+    // Keep both dispatches registered so first use by an unobserved caller
+    // cannot cache this DEBUG callsite as disabled for the capturing caller.
+    let unobserved = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
     async {
         let fixture = Fixture::new().await;
         let state = fixture.seed().await;
         fixture.auth.metadata().await.unwrap();
+        assert!(
+            request_for_browser_cookie(&fixture.auth, &state.subject, state.clone())
+                .with_subscriber(unobserved.clone())
+                .await
+                .unwrap()
+                .is_some()
+        );
         let gate = Arc::new(Gate::default());
         fixture.control.introspection.write().await.gate = Some(gate.clone());
         let (a, b, ()) = tokio::join!(

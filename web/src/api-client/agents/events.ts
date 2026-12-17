@@ -11,6 +11,7 @@ import {
   nullable,
   object,
   optional,
+  signedInt32,
   tagged,
   text,
   variant,
@@ -18,25 +19,6 @@ import {
 } from '../schema.js';
 import { firstMessageDelivery, agentRuntimeMetadata } from './types.js';
 
-export const agentWorkStep = enumeration(
-  'wait_for_workspace',
-  'add_worktree',
-  'materialize_home',
-  'open_conversation',
-  'publish_ready',
-  'publish_connection',
-  'dispatch_first_message',
-  'install_skill',
-  'fence_interaction',
-  'close_process',
-  'publish_stopped',
-  'ensure_process_closed',
-  'remove_home',
-  'remove_worktree',
-  'publish_deleted',
-  'none',
-);
-export type AgentWorkStep = Output<typeof agentWorkStep>;
 export const agentOperationKind = enumeration(
   'send_message',
   'steer',
@@ -66,8 +48,6 @@ export const agentEventKind = tagged({
     previous_generation: integer,
     runtime_generation: integer,
   }),
-  work_step_completed: variant('work_step_completed', { step: agentWorkStep }),
-  work_step_failed: variant('work_step_failed', { step: agentWorkStep, failure }),
   skill_installation_changed: variant('skill_installation_changed', {
     skill_id: text,
     status: enumeration('pending', 'installed', 'failed'),
@@ -98,6 +78,10 @@ export const agentEventKind = tagged({
     call_id: text,
     output: object({ text, truncated: boolean }),
   }),
+  tool_exit_code_reported: variant('tool_exit_code_reported', {
+    call_id: text,
+    exit_code: signedInt32,
+  }),
   approval_requested: variant('approval_requested', {
     approval_id: text,
     action: optional(text),
@@ -118,11 +102,13 @@ export const agentEventKind = tagged({
   runtime_metadata_changed: variant('runtime_metadata_changed', { metadata: agentRuntimeMetadata }),
   usage_updated: variant('usage_updated', {
     input_tokens: integer,
+    cached_input_tokens: optional(nullable(integer)),
     output_tokens: integer,
     context_used: integer,
     context_window: nullable(integer),
     turn_sequence: nullable(integer),
     turn_input_tokens: integer,
+    turn_cached_input_tokens: optional(nullable(integer)),
     turn_output_tokens: integer,
   }),
   mode_changed: variant('mode_changed', { mode: text }),
@@ -157,11 +143,13 @@ export const agentEvent = object({
 });
 export type AgentEvent = Output<typeof agentEvent>;
 
-export function readAgentEvents(
-  config: ResolvedConfig,
-  id: string,
-  options: EventOptions & { readonly toolOutput?: boolean },
-) {
+export type AgentEventOptions = EventOptions & {
+  readonly toolOutput?: boolean;
+  readonly toolExitCodes?: boolean;
+  readonly cache?: 'no-store';
+};
+
+export function readAgentEvents(config: ResolvedConfig, id: string, options: AgentEventOptions) {
   return read(
     config,
     query(`/api/v1/agents/${segment(id)}/events`, {
@@ -170,6 +158,6 @@ export function readAgentEvents(
       tool_output: options.toolOutput ? 'true' : undefined,
     }),
     object({ items: array(agentEvent), next: optional(integer) }),
-    options,
+    { ...options, headers: options.toolExitCodes ? { Prefer: 'cma-tool-exit-codes' } : undefined },
   );
 }

@@ -1,7 +1,8 @@
 use super::*;
 use crate::codex::{CodexAdapter, CodexSandboxSpec};
+use crate::hosted::{HostedMutation, HostedMutationReceipt};
 
-fn assignment() -> Assignment {
+fn assignment() -> Arc<Assignment> {
     let request = crate::hosted::HostedDeployment::default()
         .render(&SandboxSpec {
             sandbox_id: "headroom-fixture".into(),
@@ -9,20 +10,23 @@ fn assignment() -> Assignment {
             ..Default::default()
         })
         .unwrap();
-    Assignment::for_request(
-        &PodBinding {
-            sandbox_name: "member".into(),
-            sandbox_uid: "member-uid".into(),
-            pod_name: "runtime".into(),
-            pod_uid: "runtime-uid".into(),
-            pod_ip: "127.0.0.1".parse().unwrap(),
-            runtime_container_id: Some("container-fixture".into()),
-            runtime_restart_count: Some(0),
-        },
-        &request,
+    Arc::new(
+        Assignment::for_request(
+            &PodBinding {
+                sandbox_name: "member".into(),
+                sandbox_uid: "member-uid".into(),
+                pod_name: "runtime".into(),
+                pod_uid: "runtime-uid".into(),
+                pod_ip: "127.0.0.1".parse().unwrap(),
+                runtime_container_id: Some("container-fixture".into()),
+                runtime_restart_count: Some(0),
+                runtime_generation: None,
+            },
+            &request,
+        )
+        .unwrap()
+        .unwrap(),
     )
-    .unwrap()
-    .unwrap()
 }
 
 #[tokio::test]
@@ -89,14 +93,11 @@ impl HostedBackend for Unknown {
     async fn exchange(&self, _: &RuntimeHandle, _: RequestFrame) -> Result<ResponseFrame> {
         unreachable!()
     }
-    async fn open_agent(
+    async fn exchange_mutation(
         &self,
         _: &RuntimeHandle,
-        _: FencedRequest<AgentLaunch>,
-        _: Option<String>,
-        _: HostedAgentOpenSettings,
-        _: mpsc::Sender<ConversationUpdate>,
-    ) -> Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
+        _: &HostedMutation,
+    ) -> Result<HostedMutationReceipt> {
         unreachable!()
     }
     async fn teardown(&self, _: &RuntimeHandle) -> Result<()> {

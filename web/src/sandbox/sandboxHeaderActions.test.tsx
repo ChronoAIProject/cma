@@ -2,7 +2,11 @@ import { expect, it } from 'vitest';
 import type { SandboxSummary } from '../api/types';
 import type { TreePermissions } from '../shell/Tree';
 import type { MenuEntry, MenuItem } from '../ui/Menu';
-import { parkedRuntimeUpdateFixture, sandboxFixture } from '../test/hierarchy';
+import {
+  parkedRuntimeUpdateFixture,
+  sandboxFixture,
+  updatingRuntimeFixture,
+} from '../test/hierarchy';
 import { sandboxCreateReason, sandboxHeaderMenu } from './sandboxHeaderActions';
 
 const permissions: TreePermissions = {
@@ -16,6 +20,66 @@ const permissions: TreePermissions = {
   exportHistory: true,
 };
 const settled = { busy: false, stale: false, needsConnections: false };
+
+function pauseResult(actions: readonly ('observe' | 'retire')[], saving = false): SandboxSummary {
+  return {
+    ...pausing,
+    status: 'pausing',
+    lifecycle: {
+      ...pausing.lifecycle!,
+      pause: saving
+        ? { allowed: false, reason: 'checkpoint_in_progress' }
+        : pausing.lifecycle!.pause,
+      result: {
+        state: 'recoverable_pending',
+        code: 'lifecycle_wait_exceeded',
+        operationId: 'pause-fixture',
+        startedAt: '2026-10-21T00:00:00Z',
+        continuing: true,
+        actions,
+      },
+    },
+  };
+}
+
+it.each([false, true])(
+  'honors advertised retirement during a pause with checkpoint=%s',
+  (saving) => {
+    const sandbox = pauseResult(['observe', 'retire'], saving);
+    const context = { ...settled, lifecycleBusy: true };
+    expect(
+      row(sandboxHeaderMenu(sandbox, permissions, context, false), 'delete_sandbox'),
+    ).toMatchObject({ disabled: false });
+  },
+);
+
+it('explains why Delete is unavailable when a pause only advertises observation', () => {
+  expect(
+    row(sandboxHeaderMenu(pauseResult(['observe']), permissions, settled, false), 'delete_sandbox'),
+  ).toMatchObject({ disabled: true, reason: /View progress/ });
+});
+
+it('does not use retirement eligibility from a previous pause', () => {
+  const sandbox = pauseResult(['observe', 'retire']);
+  const lifecycle = sandbox.lifecycle!;
+  expect(
+    row(
+      sandboxHeaderMenu(
+        {
+          ...sandbox,
+          lifecycle: {
+            ...lifecycle,
+            operation: { ...lifecycle.operation!, opId: 'successor-pause' },
+          },
+        },
+        permissions,
+        settled,
+        false,
+      ),
+      'delete_sandbox',
+    ),
+  ).toMatchObject({ disabled: true });
+});
 
 it('allows deleting a parked runtime update despite retained lifecycle work', () => {
   const menu = sandboxHeaderMenu(
@@ -45,18 +109,17 @@ it.each(['checkpoint', 'updating', 'queued', 'other-operation', 'missing-update'
   'does not treat %s as a deletable parked update',
   (condition) => {
     const parked = parkedRuntimeUpdateFixture();
+    const next = condition === 'other-operation' ? pausing : updatingRuntimeFixture();
     const sandbox: SandboxSummary = {
       ...parked,
+      status: next.status,
       lifecycle: {
-        ...parked.lifecycle!,
-        checkpoint:
+        ...next.lifecycle!,
+        result: parked.lifecycle!.result,
+        pause:
           condition === 'checkpoint'
-            ? { phase: 'capture', epoch: 1, startedAt: '2026-11-19T00:00:00Z' }
-            : undefined,
-        operation: {
-          ...parked.lifecycle!.operation!,
-          purpose: condition === 'other-operation' ? 'pause' : 'image_rotation',
-        },
+            ? { allowed: false, reason: 'checkpoint_in_progress' }
+            : next.lifecycle!.pause,
       },
       runtimeUpdate:
         condition === 'missing-update'
@@ -86,11 +149,11 @@ it('requires deletion permission even for a parked update', () => {
   ).toBeUndefined();
 });
 const pausing: SandboxSummary = {
-  ...sandboxFixture(),
+  ...sandboxFixture('pausing'),
   lifecycle: {
     pause: { allowed: false, reason: 'work_in_progress' },
     revive: { allowed: false, reason: 'not_paused' },
-    operation: { purpose: 'pause', phase: 'capture', startedAt: '2026-10-21T00:00:00Z' },
+    operation: { opId: 'pause-fixture', opKind: 'pause_sandbox', phase: 'executing' },
   },
 };
 
@@ -106,7 +169,7 @@ it('orders routine rows first and Delete Sandbox last behind a separator', () =>
     'new_agent',
     'new_workspace',
     'sharing',
-    'technical_details',
+    'machine',
     'separator',
     'delete_sandbox',
   ]);
@@ -125,7 +188,7 @@ it('lists Sharing only with current sharing authority and omits rows without per
         false,
       ),
     ),
-  ).toEqual(['technical_details']);
+  ).toEqual(['machine']);
 });
 
 it('keeps unavailable rows in place with the reason they are unavailable', () => {
@@ -135,7 +198,7 @@ it('keeps unavailable rows in place with the reason they are unavailable', () =>
       disabled: true,
       reason: 'Wait for the current Sandbox operation to finish.',
     });
-  expect(row(menu, 'technical_details')?.disabled).toBeUndefined();
+  expect(row(menu, 'machine')?.disabled).toBeUndefined();
   expect(
     row(
       sandboxHeaderMenu(sandboxFixture('retiring'), permissions, settled, false),

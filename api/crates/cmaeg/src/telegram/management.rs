@@ -1,35 +1,10 @@
 use super::*;
+use cmaeg_telegram::{classify_webhook_response, parse_bot_identity, validate_webhook};
 
 impl TelegramClient {
     pub async fn get_me(&self, token: &Secret) -> Result<BotIdentity, Error> {
         let value = self.call(token, "getMe", &json!({})).await?;
-        if value["is_bot"] != true {
-            return Err(Error::Unconfirmed);
-        }
-        let id = positive(&value["id"])?;
-        let first_name = value["first_name"]
-            .as_str()
-            .filter(|name| !name.is_empty() && name.len() <= 256)
-            .ok_or(Error::Unconfirmed)?
-            .to_owned();
-        let username = value
-            .get("username")
-            .map(|name| {
-                name.as_str()
-                    .filter(|name| {
-                        (5..=32).contains(&name.len())
-                            && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-                    })
-                    .map(str::to_owned)
-                    .ok_or(Error::Unconfirmed)
-            })
-            .transpose()?;
-        Ok(BotIdentity {
-            id,
-            username,
-            first_name,
-            can_manage_bots: value["can_manage_bots"] == true,
-        })
+        parse_bot_identity(&value)
     }
     pub async fn managed_bot_token(
         &self,
@@ -109,41 +84,11 @@ impl TelegramClient {
         url: &str,
         secret: &Secret,
     ) -> Result<(), WebhookError> {
-        let parsed = Url::parse(url).map_err(|_| WebhookError::NotSent)?;
-        if parsed.scheme() != "https"
-            || parsed.host_str().is_none()
-            || !parsed.username().is_empty()
-            || parsed.password().is_some()
-            || parsed.fragment().is_some()
-        {
-            return Err(WebhookError::NotSent);
-        }
-        if secret.as_str().is_empty()
-            || secret.as_str().len() > 256
-            || !secret
-                .as_str()
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
-        {
-            return Err(WebhookError::NotSent);
-        }
+        validate_webhook(url, secret.as_str())?;
         self.webhook_call(token, "setWebhook", &json!({"url":url,"secret_token":secret.as_str(),"allowed_updates":["message","edited_message","channel_post","edited_channel_post","callback_query","message_reaction","message_reaction_count"],"drop_pending_updates":false})).await
     }
 }
 
-/// Only this transport boundary distinguishes a refusal from an unknown effect.
-#[derive(Debug, PartialEq, Eq)]
-pub enum WebhookError {
-    NotSent,
-    Refused,
-    RateLimited(u64),
-    Unknown,
-}
-impl WebhookError {
-    pub(crate) fn settled(&self) -> bool {
-        !matches!(self, Self::Unknown)
-    }
-}
 impl TelegramClient {
     async fn webhook_call(
         &self,
@@ -158,28 +103,6 @@ impl TelegramClient {
                     Error::Rejected => WebhookError::NotSent,
                     _ => WebhookError::Unknown,
                 })?;
-        if status.is_success() && value["ok"] == true && value["result"] == true {
-            return Ok(());
-        }
-        // An HTTP status alone may come from a proxy. Require Telegram's exact
-        // terminal error envelope and a matching status (or its HTTP-200 form).
-        if value["ok"] == false {
-            if let Some(code) = value["error_code"]
-                .as_u64()
-                .filter(|code| (400..500).contains(code))
-            {
-                if u64::from(status.as_u16()) == code || status.as_u16() == 200 {
-                    if code == 429 {
-                        return value["parameters"]["retry_after"]
-                            .as_u64()
-                            .map(|seconds| WebhookError::RateLimited(seconds.clamp(1, 3600)))
-                            .ok_or(WebhookError::Unknown)
-                            .and_then(Err);
-                    }
-                    return Err(WebhookError::Refused);
-                }
-            }
-        }
-        Err(WebhookError::Unknown)
+        classify_webhook_response(status.as_u16(), &value)
     }
 }

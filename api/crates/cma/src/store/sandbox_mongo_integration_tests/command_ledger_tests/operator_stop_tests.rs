@@ -184,26 +184,41 @@ async fn policy_snapshot(client: &Client, name: &str) -> (Vec<Document>, Vec<Doc
     (settings, audit)
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn stop_races_admissions_but_every_admission_started_after_acknowledgement_is_refused() {
+    use crate::store::settings_barrier::test_support::{Pause, Point};
+    use std::sync::Arc;
+
     let (client, name) = database("operator_race").await;
     let first = MongoSandboxStore::open(&client, &name).await.unwrap();
-    let second = MongoSandboxStore::open(&client, &name).await.unwrap();
-    let ((), results) = tokio::join!(stop(&client, &name), async {
-        let mut results = Vec::new();
-        for n in 0..8 {
-            results.push(
-                second
-                    .admit_sandbox(admission(&format!("sbx_race_{n}"), 16))
-                    .await,
-            );
-        }
-        results
-    });
-    assert!(results
-        .iter()
-        .all(|result| result.is_ok() || matches!(result, Err(SandboxStoreError::AdmissionPaused))));
+    let SandboxAdmissionResult::Created(accepted) = first
+        .admit_sandbox(admission("sbx_before_stop", 16))
+        .await
+        .unwrap()
+    else {
+        panic!("expected a new Sandbox before the stop");
+    };
+
+    let pause = Arc::new(Pause::default());
+    let observed = pause.client().await;
+    let second = MongoSandboxStore::open(&observed, &name).await.unwrap();
+    // Hold an open snapshot before it can take the shared settings write.
+    // A stream of writers can exhaust the operator's bounded retry budget
+    // without exercising admission from a snapshot that predates the stop.
+    let release = pause.arm(Point::Snapshot);
+    let racing =
+        tokio::spawn(async move { second.admit_sandbox(admission("sbx_during_stop", 16)).await });
+    pause.wait().await;
+    stop(&client, &name).await;
+    drop(release);
+
+    assert_eq!(
+        racing.await.unwrap().unwrap_err(),
+        SandboxStoreError::AdmissionPaused
+    );
+    assert!(pause.attempts() >= 2, "the stale snapshot must be retried");
+    assert_eq!(pause.commits(), 0);
     for n in 0..8 {
         assert_eq!(
             first
@@ -213,6 +228,15 @@ async fn stop_races_admissions_but_every_admission_started_after_acknowledgement
             SandboxStoreError::AdmissionPaused
         );
     }
+    assert_eq!(
+        first.get_sandbox(&accepted.id).await.unwrap(),
+        Some(accepted)
+    );
+    assert_eq!(first.sandboxes.count_documents(doc! {}).await.unwrap(), 1);
+    assert_eq!(
+        first.sandbox_events.count_documents(doc! {}).await.unwrap(),
+        1
+    );
     client.database(&name).drop().await.unwrap();
 }
 

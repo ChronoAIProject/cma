@@ -37,6 +37,20 @@ impl HierarchyReadService {
             store: self.store.clone(),
             access: self.access.clone(),
             detail_timings: enabled,
+            detail_projection: self.detail_projection,
+        })
+    }
+
+    pub fn with_detail_policy(
+        self: &Arc<Self>,
+        policy: &cma_runtime_policy::OperationPolicy,
+    ) -> Arc<Self> {
+        use cma_runtime_policy::RuntimeSwitchKey;
+        Arc::new(Self {
+            store: self.store.clone(),
+            access: self.access.clone(),
+            detail_timings: policy.enabled(RuntimeSwitchKey::SandboxDetailTimings) == Some(true),
+            detail_projection: policy.enabled(RuntimeSwitchKey::SandboxAgentProjection),
         })
     }
 
@@ -72,7 +86,7 @@ impl SandboxDetailTimer {
 
     fn emit(&mut self, outcome: &'static str) {
         if let Some(start) = self.start.take() {
-            tracing::info!(
+            tracing::debug!(
                 target: "sandbox_read_phase",
                 parent: None,
                 phase = self.phase.label(),

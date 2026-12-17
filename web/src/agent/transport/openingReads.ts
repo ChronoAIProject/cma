@@ -2,6 +2,7 @@ import { raceWithAbortSignal } from '@cma/client';
 import type { CmaWebClient } from '../../api/client';
 import type { AgentLoadLineage } from '../loadAgent';
 import type { AgentOpeningPreparation } from './preparation';
+import type { AgentV2Session } from './client';
 import { readAgentProjections, type AgentProjectionReads } from './projections';
 import { prepareOpeningReplay } from './openingReplay';
 
@@ -9,11 +10,13 @@ export interface AuthorizedOpeningReads {
   readonly owner: string;
   readonly assertCurrent: () => void;
   readonly reads: AgentProjectionReads;
+  readonly previewChecked?: (session: AgentV2Session) => boolean;
   readonly replay?: ReturnType<typeof prepareOpeningReplay>;
 }
 
 interface Opening {
   readonly agent: string;
+  readonly canAdoptNavigation?: () => boolean;
   readonly lineage?: AgentLoadLineage;
   readonly request: AbortController;
   readonly result: Promise<AuthorizedOpeningReads>;
@@ -46,6 +49,11 @@ function cancelOpening(client: CmaWebClient, value: Opening): void {
   value.request.abort();
 }
 
+export function discardOpeningReads(client: CmaWebClient, agentId: string): void {
+  const opening = openings.get(client);
+  if (opening?.agent === agentId) cancelOpening(client, opening);
+}
+
 /** Counts only: no account, Agent, credential or transcript data is exposed. */
 export const openingReadDiagnostics = () => ({ ...counts });
 
@@ -74,13 +82,23 @@ export function prepareOpeningReads(
     request.signal.throwIfAborted();
     admission.assertCurrent();
     counts.started += 1;
+    const reads = readAgentProjections(client, agent, request.signal, lineage);
+    let previewChecked: AuthorizedOpeningReads['previewChecked'];
+    // Only completed data can register for the future post-eligibility proof.
+    void Promise.all([reads.hierarchy, reads.transcript]).then(
+      () => {
+        previewChecked = admission.registerPreview?.();
+      },
+      () => undefined,
+    );
     return {
       owner: admission.owner,
       assertCurrent: () => {
         request.signal.throwIfAborted();
         admission.assertCurrent();
       },
-      reads: readAgentProjections(client, agent, request.signal, lineage),
+      reads,
+      previewChecked: (session: AgentV2Session) => previewChecked?.(session) === true,
       replay:
         admission.selectedEvents === undefined
           ? undefined
@@ -97,6 +115,7 @@ export function prepareOpeningReads(
   const lease = {};
   const value: Opening = {
     agent,
+    canAdoptNavigation: preparation.canAdoptNavigation,
     lineage,
     request,
     result,
@@ -124,7 +143,10 @@ export function takeOpeningReads(
   openings.delete(client);
   clearTimeout(value.expiry);
   value.leases.clear();
+  // A retained route may open its own transport. Its load must not depend on
+  // speculative reads that pointer cleanup can still abort.
   if (
+    value.canAdoptNavigation?.() === false ||
     value.agent !== agent ||
     value.lineage?.agentId !== lineage?.agentId ||
     value.lineage?.workspaceId !== lineage?.workspaceId ||

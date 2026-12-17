@@ -1,6 +1,11 @@
 use super::*;
 
 mod shape;
+mod startup;
+
+fn decode(row: Document) -> Result<StoredRecovery, SandboxStoreError> {
+    super::decode(row, &test_support::agent())
+}
 
 #[test]
 fn capacity_recovery_carrier_roundtrips_only_the_versioned_bounded_binding() {

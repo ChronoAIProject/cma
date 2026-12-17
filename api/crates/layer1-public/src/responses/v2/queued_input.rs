@@ -39,13 +39,16 @@ pub(super) struct ListQuery {
 type ListQueryResult = Result<Query<ListQuery>, axum::extract::rejection::QueryRejection>;
 
 #[utoipa::path(get, path = "/api/v2/agents/{agent_id}/queued-inputs", tag = "response controls v2",
-    params(("agent_id" = String, Path), ("after" = Option<u64>, Query, description = "Exclusive admission order cursor"), ("limit" = Option<usize>, Query, description = "Page size from 1 through 4; default 4")),
+    params(("agent_id" = String, Path), ("after" = Option<u64>, Query, description = "Exclusive admission order cursor"), ("limit" = Option<usize>, Query, description = "Page size from 1 through 4; default 4"),
+        ("Prefer" = Option<String>, Header, description = "Use cma-send-now to request per-item send_now_eligible.")),
     responses((status = 200, body = V2QueuedInputPage), (status = 401, body = serde_json::Value),
         (status = 403, body = serde_json::Value), (status = 404, body = serde_json::Value), (status = 503, body = serde_json::Value)))]
 pub(super) async fn list(
     State(state): State<ResponsesV2State>,
     auth: Auth,
+    opening: super::routes::Opening,
     Path(agent_id): Path<String>,
+    headers: HeaderMap,
     query: ListQueryResult,
 ) -> Response {
     let Ok(auth) = auth else {
@@ -70,6 +73,7 @@ pub(super) async fn list(
                 .as_ref()
                 .map(|credential| credential.value()),
             &AgentId(agent_id.clone()),
+            opening.as_deref(),
         )
         .await
     {
@@ -77,18 +81,21 @@ pub(super) async fn list(
             let mut remaining = data
                 .into_iter()
                 .filter(|item| item.response.receipt.agent_order > query.after.unwrap_or(0));
-            let data: Vec<shapes::V2QueuedInputItem> =
-                remaining.by_ref().take(limit).map(Into::into).collect();
+            let send_now = super::send_now::requested(&headers);
+            let data: Vec<_> = remaining
+                .by_ref()
+                .take(limit)
+                .map(|item| shapes::V2QueuedInputItem::observed(item, send_now))
+                .collect();
             let next_after = remaining
                 .next()
                 .and_then(|_| data.last().map(|item| item.response.receipt.agent_order));
-            Json(V2QueuedInputPage {
+            super::send_now::observation(V2QueuedInputPage {
                 object: "cma.agent.queued_inputs",
                 agent_id,
                 data,
                 next_after,
             })
-            .into_response()
         }
         Err(value) => error::admission(value),
     }

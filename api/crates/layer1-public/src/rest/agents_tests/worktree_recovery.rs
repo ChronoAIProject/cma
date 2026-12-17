@@ -39,11 +39,10 @@ pub(in crate::rest) async fn recovery_fixture() -> Fixture {
         "wt-1",
         worktree.base_commit.clone(),
     );
-    agent.work.cleanup_debt = vec![layer2_core::sandbox::AgentCleanupDebt {
-        step: AgentWorkStep::AddWorktree,
-        operation_id: request.operation_id,
-        request_sha256: request.request_sha256,
-    }];
+    agent.work.cleanup_debt = vec![layer2_core::sandbox::AgentCleanupDebt::worktree(
+        request.operation_id,
+        request.request_sha256,
+    )];
     f.store.create_worktree(worktree).await.unwrap();
     f.store.create_agent(agent.clone()).await.unwrap();
     f.store

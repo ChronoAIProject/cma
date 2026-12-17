@@ -66,8 +66,7 @@ pub(super) async fn prepare_capacity(store: &MongoSandboxStore, mut agent: Agent
     worktree.revision += 1;
     replace_worktree_fixture(store, &worktree).await;
     agent.status = AgentStatus::Failed;
-    agent.work.step = AgentWorkStep::None;
-    agent.work.lease = None;
+    agent.work.settle(agent.work.ready_at.clone());
     agent.failure = Some(TypedFailure {
         class: "agent_log_capacity_exceeded".into(),
         detail: "fixture".into(),
@@ -78,8 +77,7 @@ pub(super) async fn prepare_capacity(store: &MongoSandboxStore, mut agent: Agent
         .append_agent_log(
             &agent.id,
             NOW.into(),
-            AgentLogKind::WorkStepFailed {
-                step: AgentWorkStep::PublishConnection,
+            AgentLogKind::LifecycleCapacityExhausted {
                 failure: agent.failure.clone().unwrap(),
             },
         )
@@ -107,6 +105,11 @@ pub(super) async fn prepare_capacity(store: &MongoSandboxStore, mut agent: Agent
         layer2_core::sandbox::agent_capacity_recovery::CapacityRecoveryDisposition::EvidenceRequired,
         "fixture must reach evidence admission"
     );
+    enable_recovery(store, &agent).await;
+    agent
+}
+
+pub(super) async fn enable_recovery(store: &MongoSandboxStore, agent: &Agent) {
     let db = store.client.database(&store.agents.namespace().db);
     schema::migrate(&db).await.unwrap();
     crate::store::migrations::agent_log_source_keys::prepare_for_test(&db).await;
@@ -128,12 +131,14 @@ pub(super) async fn prepare_capacity(store: &MongoSandboxStore, mut agent: Agent
             .unwrap();
     }
     session.commit_transaction().await.unwrap();
-    agent
 }
 
 // Adoption must prove the original Created row. The generic worker fixture
 // deliberately starts at ConversationOpened and cannot qualify this contract.
-pub(super) async fn ready_with_created(store: &MongoSandboxStore, suffix: &str) -> Agent {
+pub(in crate::store::sandbox_mongo_integration_tests) async fn ready_with_created(
+    store: &MongoSandboxStore,
+    suffix: &str,
+) -> Agent {
     let (_, worktree, claimed) = claimed_agent_work_fixture(store, suffix).await;
     store
         .append_agent_log(
@@ -164,15 +169,7 @@ pub(super) async fn ready_claimed(
     replace_agent_fixture(store, &claimed).await;
     let fence = claimed.work.lease.as_ref().unwrap().fence;
     let mut ready = claimed.clone();
-    ready
-        .work
-        .advance(
-            "worker",
-            fence,
-            AgentWorkStep::PublishConnection,
-            NOW.into(),
-        )
-        .unwrap();
+    ready.work.settle(NOW.into());
     ready
         .transition(AgentStatus::Ready, NOW.into(), None)
         .unwrap();
@@ -210,4 +207,16 @@ pub(super) async fn ready_claimed(
         .await
         .unwrap();
     ready
+}
+
+// Parent pacing consumes the retained connection-failure evidence at readback.
+pub(super) fn retained_connection_failure(class: &str, detail: &str) -> AgentLogKind {
+    AgentLogKind::Historical {
+        payload: serde_json::json!({
+            "type": "work_step_failed",
+            "step": "publish_connection",
+            "failure": {"class": class, "detail": detail},
+        }),
+        preparation_failure: None,
+    }
 }

@@ -56,9 +56,7 @@ describe('solving the three columns', () => {
   it('shrinks the details column before anything else', () => {
     /*
      * The squeeze band is narrow and worth stating: everything fits at
-     * 344 + 360 + 640 = 1344, and the details column cannot go under
-     * 344 + 300 + 640 = 1284. So shrinking happens between those two, and
-     * below 1284 there is nothing left to shrink.
+     * At the midpoint, only the details pane gives up width.
      */
     const viewport = SIDEBAR_DEFAULT + CENTER_MIN + (DETAILS_DEFAULT + DETAILS_MIN) / 2;
     const at = computeColumns(viewport, SIDEBAR_DEFAULT, DETAILS_DEFAULT);

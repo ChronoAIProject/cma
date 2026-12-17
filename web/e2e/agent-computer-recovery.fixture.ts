@@ -141,7 +141,7 @@ export class ComputerRecovery {
   async foreground(page: Page) {
     await page.evaluate(() => {
       window.dispatchEvent(new Event('focus'));
-      document.dispatchEvent(new Event('visibilitychange'));
+      document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
     });
   }
 
@@ -152,7 +152,7 @@ export class ComputerRecovery {
         configurable: true,
         get: () => (value ? 'hidden' : 'visible'),
       });
-      document.dispatchEvent(new Event('visibilitychange'));
+      document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
     }, hidden);
   }
 
@@ -293,8 +293,11 @@ export class ComputerRecovery {
   }
 
   async open(page: Page) {
-    await page.getByRole('button', { name: 'Show Agent computer', exact: true }).click();
-    await expect(this.computer(page)).toBeVisible();
+    const computer = this.computer(page);
+    const opener = page.getByRole('button', { name: 'Show Agent files', exact: true });
+    await expect(computer.or(opener).first()).toBeVisible();
+    if (!(await computer.isVisible())) await opener.click();
+    await expect(computer).toBeVisible();
   }
 
   async recovered(page: Page) {
@@ -307,10 +310,7 @@ export class ComputerRecovery {
     await expect(computer.getByRole('button', { name: 'New file', exact: true })).toBeEnabled();
     await computer.getByRole('tab', { name: 'Operations', exact: true }).click();
     await expect(computer.getByText(operationText, { exact: true })).toBeVisible();
-    await computer.getByRole('tab', { name: 'Screen', exact: true }).click();
-    await expect(
-      computer.getByText('Live screen is not supported by this environment.', { exact: true }),
-    ).toBeVisible();
+    await expect(computer.getByRole('tab', { name: 'Screen', exact: true })).toHaveCount(0);
     await expect(computer.locator('iframe, video, canvas')).toHaveCount(0);
   }
 

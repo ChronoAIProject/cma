@@ -79,9 +79,12 @@ impl AgentLogProjectionState {
                 *generation = *runtime_generation;
                 self.max_retired_generation = self.max_retired_generation.max(*runtime_generation);
             }
-            AgentLogKind::WorkStepCompleted {
-                step: super::super::AgentWorkStep::OpenConversation,
-            } => {
+            kind if super::retained_work_event(
+                kind,
+                "work_step_completed",
+                "open_conversation",
+            ) =>
+            {
                 if self.open_completion.is_some() {
                     self.duplicate_open_completion = true;
                 } else {
@@ -93,9 +96,17 @@ impl AgentLogProjectionState {
                 origin_key,
                 model,
             } => {
+                if self.latest_conversation.is_none() {
+                    tracing::warn!(
+                        agent_id = %agent.id,
+                        sequence = entry.seq,
+                        check = "missing_conversation_open",
+                        "Agent log rejected TurnStarted"
+                    );
+                    return Err("Agent turn has no preceding ConversationOpened".into());
+                }
                 if *turn_sequence != entry.seq
                     || self.active.is_some()
-                    || self.latest_conversation.is_none()
                     || model.as_ref().is_some_and(|model| {
                         model.len() > 256
                             || model.trim() != model
@@ -253,12 +264,28 @@ impl AgentLogProjectionState {
                 turn.end_sequence = Some(entry.seq);
                 turn.source_completed = matches!(entry.kind, AgentLogKind::TurnCompleted { .. });
                 turn.outcome = match &entry.kind {
-                    AgentLogKind::TurnCompleted { .. } if turn.lost_frames == 0 => AgentTurnOutcome::Completed { at: entry.appended_at.clone() },
-                    AgentLogKind::TurnFailed { failure, .. } => AgentTurnOutcome::Failed { at: entry.appended_at.clone(), failure: failure.clone() },
-                    AgentLogKind::TurnInterrupted { .. } => AgentTurnOutcome::Interrupted { at: entry.appended_at.clone() },
-                    _ => AgentTurnOutcome::Failed { at: entry.appended_at.clone(), failure: super::super::TypedFailure {
-                        class: "conversation_output_gap".into(), detail: format!("{} runtime output frames were lost. Recorded messages are preserved, but this output is incomplete.", turn.lost_frames),
-                    } },
+                    AgentLogKind::TurnCompleted { .. } if turn.lost_frames == 0 => {
+                        AgentTurnOutcome::Completed {
+                            at: entry.appended_at.clone(),
+                        }
+                    }
+                    AgentLogKind::TurnFailed { failure, .. } => AgentTurnOutcome::Failed {
+                        at: entry.appended_at.clone(),
+                        failure: failure.clone(),
+                    },
+                    AgentLogKind::TurnInterrupted { .. } => AgentTurnOutcome::Interrupted {
+                        at: entry.appended_at.clone(),
+                    },
+                    _ => AgentTurnOutcome::Failed {
+                        at: entry.appended_at.clone(),
+                        failure: super::super::TypedFailure {
+                            class: "conversation_output_gap".into(),
+                            detail: format!(
+                                "{} runtime output frames were lost. Recorded messages are preserved, but this output is incomplete.",
+                                turn.lost_frames
+                            ),
+                        },
+                    },
                 };
                 self.latest_completed = Some(turn.clone());
                 changes.push(Change::Turn(Box::new(turn)));

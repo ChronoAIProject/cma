@@ -69,20 +69,20 @@ test('LOCAL J6 selects the admitted Workspace among duplicate names and overlapp
 }) => {
   await page.setContent(`
     <!doctype html><title>Local Workspace selection</title>
-    <table class="sandbox-table"><tbody>
-      <tr>
-        <th>Shared profile</th><td><code>/workspaces/lifecycle-existing</code></td>
-        <td><button aria-label="New agent in Shared profile" data-workspace="wks_existing">New agent here</button></td>
-      </tr>
-      <tr>
-        <th>Shared profile</th><td><code>/workspaces/lifecycle</code></td>
-        <td><button aria-label="New agent in Shared profile" data-workspace="wks_lifecycle">New agent here</button></td>
-      </tr>
-      <tr>
-        <th>Shared profile</th><td><code>/workspaces/lifecycle/nested</code></td>
-        <td><button aria-label="New agent in Shared profile" data-workspace="wks_nested">New agent here</button></td>
-      </tr>
-    </tbody></table>
+    <section aria-label="Workspace list"><div>
+      <div>
+        <a href="/workspaces/wks_existing"><code>/workspaces/lifecycle-existing</code></a>
+        <button aria-label="New agent in Shared profile" data-workspace="wks_existing">New agent here</button>
+      </div>
+      <div>
+        <a href="/workspaces/wks_lifecycle"><code>/workspaces/lifecycle</code></a>
+        <button aria-label="New agent in Shared profile" data-workspace="wks_lifecycle">New agent here</button>
+      </div>
+      <div>
+        <a href="/workspaces/wks_nested"><code>/workspaces/lifecycle/nested</code></a>
+        <button aria-label="New agent in Shared profile" data-workspace="wks_nested">New agent here</button>
+      </div>
+    </div></section>
     <output aria-label="Selected Workspace"></output>
   `);
   await page.evaluate(() => {
@@ -101,13 +101,16 @@ test('LOCAL J6 selects the admitted Workspace among duplicate names and overlapp
   await button.click();
   await expect(page.getByLabel('Selected Workspace')).toHaveText(workspace.id);
   await page.evaluate(() => {
-    document
-      .querySelector('tbody')!
-      .append(document.querySelector('button[data-workspace="wks_existing"]')!.closest('tr')!);
+    const entry = document.querySelector('button[data-workspace="wks_existing"]')!.closest('div')!;
+    entry.parentElement!.append(entry);
     document.querySelector('output')!.textContent = '';
   });
   await button.click();
   await expect(page.getByLabel('Selected Workspace')).toHaveText(workspace.id);
+  await expect(workspaceAgentButton(page, { ...workspace, id: 'wks_existing' })).toHaveCount(0);
+  await expect(
+    workspaceAgentButton(page, { ...workspace, path: '/workspaces/lifecycle/nested' }),
+  ).toHaveCount(0);
   await expect(
     workspaceAgentButton(page, { id: 'wks_missing', path: '/workspaces/missing' }),
   ).toHaveCount(0);

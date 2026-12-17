@@ -7,19 +7,27 @@ use layer2_core::sandbox::{Agent, AgentLogEntry};
 use mongodb::bson::{doc, Binary, Bson, Document, RawDocumentBuf};
 use sha2::{Digest, Sha256};
 
-use super::agent_log::{log_document, log_id, read_entry};
+#[cfg(test)]
+use super::agent_log::log_document;
+use super::agent_log::{log_id, read_entry};
+use super::agent_log_codec::turn_log_document;
 use super::sandbox_mongo::{signed, unsigned, MongoSandboxStore};
 
 pub(super) use layer2_core::sandbox::store::NORMAL_AGENT_LOG_ENTRIES;
 pub(super) const NORMAL_AGENT_LOG_BYTES: usize = 64 * 1024 * 1024;
 const STOP_RESERVE_ENTRIES: u64 = 64;
-const STOP_RESERVE_BYTES: usize = 512 * 1024;
+// A forced terminal publication may also finalize one published assistant message.
+pub(super) const STOP_RESERVE_BYTES: usize =
+    512 * 1024 + layer2_core::sandbox::MAX_DURABLE_AGENT_MESSAGE_BYTES;
 const DELETE_RESERVE_ENTRIES: u64 = 64;
-const DELETE_RESERVE_BYTES: usize = 512 * 1024;
+pub(super) const DELETE_RESERVE_BYTES: usize = 512 * 1024;
 const STOP_AGENT_LOG_ENTRIES: u64 = NORMAL_AGENT_LOG_ENTRIES + STOP_RESERVE_ENTRIES;
-const STOP_AGENT_LOG_BYTES: usize = NORMAL_AGENT_LOG_BYTES + STOP_RESERVE_BYTES;
+pub(super) const STOP_AGENT_LOG_BYTES: usize = NORMAL_AGENT_LOG_BYTES + STOP_RESERVE_BYTES;
 const PHYSICAL_AGENT_LOG_ENTRIES: u64 = STOP_AGENT_LOG_ENTRIES + DELETE_RESERVE_ENTRIES;
-const PHYSICAL_AGENT_LOG_BYTES: usize = STOP_AGENT_LOG_BYTES + DELETE_RESERVE_BYTES;
+// The entire bounded range plus an unexpected row fits in a single count
+// window. MongoDB still splits large responses at its wire byte limit.
+pub(super) const COMMAND_SCAN_BATCH_SIZE: u32 = (PHYSICAL_AGENT_LOG_ENTRIES + 1) as u32;
+pub(super) const PHYSICAL_AGENT_LOG_BYTES: usize = STOP_AGENT_LOG_BYTES + DELETE_RESERVE_BYTES;
 const MAX_AGENT_LOG_DOCUMENT_BYTES: usize = 16 * 1024 * 1024;
 pub(super) const INTEGRITY_FIELD: &str = "agent_log_integrity_v1";
 pub(super) const QUARANTINE_FIELD: &str = "agent_log_integrity_quarantine_v1";
@@ -75,6 +83,7 @@ impl LogSummary {
 }
 
 pub(crate) mod fleet;
+pub(super) mod inactivity;
 mod metadata;
 mod preparation;
 mod proof;
@@ -93,15 +102,27 @@ mod tests;
 pub(super) use layer2_core::sandbox::AgentLogCheckpoint as SemanticCheckpoint;
 pub(super) use metadata::parse_integrity;
 use metadata::{hash_raw, history_identity, LogIntegrity};
-pub(super) use proof::{trusted_summary, trusted_summary_at_head};
+pub(super) use proof::{quarantine_row, trusted_summary, trusted_summary_and_tail_at_head};
 pub(super) use scan::{
-    scan_collection, scan_complete_log_with_policy, IntegrityFailurePolicy, ScanOptions,
+    publication_summary, scan_collection, scan_complete_log_with_policy, IntegrityFailurePolicy,
+    ScanOptions,
 };
 pub(super) use scan::{
     scan_complete_log_with_session, scan_complete_log_with_snapshot_policy,
     scan_complete_log_with_snapshot_session,
 };
 pub(super) use semantic::audit_checkpoint;
+
+pub(super) async fn trusted_summary_at_head(
+    store: &MongoSandboxStore,
+    agent: &Agent,
+    row: &Document,
+    session: &mut mongodb::ClientSession,
+) -> Result<Option<LogSummary>, TransactionLogError> {
+    Ok(trusted_summary_and_tail_at_head(store, agent, row, session)
+        .await?
+        .map(|(summary, _)| summary))
+}
 
 pub(super) fn empty_summary() -> LogSummary {
     LogSummary::default()
@@ -162,6 +183,7 @@ pub(super) fn prepare_append(
 ) -> Result<PreparedAppend, SandboxStoreError> {
     ensure_append_batch_size(appended.len())?;
     let mut documents = Vec::with_capacity(appended.len());
+    let mut active_turn = agent.conversation.active_turn;
     for (offset, entry) in appended.iter().enumerate() {
         let expected = summary
             .entry_count
@@ -171,7 +193,7 @@ pub(super) fn prepare_append(
         if entry.agent_id != agent.id || entry.seq != expected {
             return Err(SandboxStoreError::SequenceConflict);
         }
-        let raw = RawDocumentBuf::try_from(&log_document(entry)?)
+        let raw = RawDocumentBuf::try_from(&turn_log_document(entry, &mut active_turn)?)
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
         documents.push(raw);
     }

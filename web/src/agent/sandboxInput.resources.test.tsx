@@ -34,9 +34,9 @@ it.each(['active', 'paused'] as const)(
         lifecycle: {
           ...sandbox.lifecycle!,
           operation: {
-            purpose: 'revive',
-            phase: 'runtime_ready',
-            startedAt: '2026-11-01T00:00:00Z',
+            opId: 'revive-operation',
+            opKind: 'revive_sandbox',
+            phase: 'executing',
           },
         },
       }),
@@ -64,7 +64,7 @@ it('withdraws expired pause evidence during outage and requires a fresh Active o
   await act(() => vi.advanceTimersByTimeAsync(0));
   expect(view.result.current.resourceAvailability.state).toBe('paused');
   outage = true;
-  await act(() => vi.advanceTimersByTimeAsync(15_001));
+  await act(() => vi.advanceTimersByTimeAsync(60_001));
   expect(view.result.current.resourceAvailability.state).toBe('unavailable');
   sandbox = sandboxFixture('active');
   outage = false;

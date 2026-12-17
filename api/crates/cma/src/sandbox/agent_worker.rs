@@ -4,58 +4,67 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime};
 
-use layer2_core::sandbox::store::{AgentCreateAdmission, AgentLifecycleStore, SandboxStoreError};
-use layer2_core::sandbox::{Agent, AgentOperationService, AgentUpdateRecorder, AgentWorkStep};
-use layer2_core::{rfc3339_at, AgentId};
+#[cfg(test)]
+use layer2_core::rfc3339_at;
+use layer2_core::sandbox::store::AgentCreateAdmission;
+use layer2_core::sandbox::store::{AgentLifecycleStore, SandboxStoreError};
+use layer2_core::sandbox::{Agent, AgentOperationService, AgentUpdateRecorder};
+use layer2_core::{AgentId, SandboxId};
 use layer3_adapter::SandboxAdapter;
 use tokio::sync::Semaphore;
 
 use super::agent_skills::AgentSkillResolver;
-use super::live_agents::{DurableAgentConnectionLossHandler, LiveAgentRegistry};
+use super::live_agents::{
+    DurableAgentConnectionLossHandler, LiveAgentRegistry, OnDemandAttachments,
+};
 
+mod acquisition_backoff;
 mod attempt;
+pub(super) use attempt::ScheduleOutcome;
+mod attempt_timing;
 mod capacity;
 #[cfg(test)]
 pub(crate) use capacity::reconnect::RecoveryReconnect;
 pub(crate) use capacity::reconnect::{CapacityRecoveryReconnect, ReconnectAction};
 mod cleanup;
-mod cleanup_publication;
 mod cleanup_retry;
 #[cfg(test)]
 pub(super) use cleanup_retry::same_cleanup_claim;
 mod completion_lookup;
 mod connection;
-mod connection_output;
 mod connection_recovery_progress;
 mod connection_retry;
-#[cfg(test)]
-pub(super) use connection_recovery_progress::same_recovery_claim;
+pub(super) use connection_recovery_progress::same_recovery_observation;
 mod create_completion;
-mod first_message;
-mod first_message_publication;
-mod ledger_retry;
+mod inspection_park;
 mod ledger_telemetry;
 mod live_skills;
+mod open_concurrency;
 mod ownership_pacing;
+#[cfg(test)]
 mod prepared_open_ready;
-mod prepared_replay;
+#[cfg(test)]
+pub(in crate::sandbox) mod prepared_replay;
 mod reconcile;
+mod restart;
+mod restart_teardown;
+pub(crate) use reconcile::ConnectionSweep;
+#[cfg(test)]
 mod startup;
 mod startup_hold_work;
 mod startup_holds;
-mod startup_open;
 mod startup_publication;
 mod startup_support;
 mod startup_timing;
-mod startup_wait;
-mod support;
+pub(in crate::sandbox) mod support;
+use support::effects::ScopedAgentOperations;
+use support::lifecycle_failure::{AgentStartupPersistence, AgentStartupWrites};
 #[cfg(test)]
 pub(super) use support::WorkerFailure;
 
 const DEFAULT_LEASE: Duration = Duration::from_secs(18 * 60);
 const DEFAULT_RETRY: Duration = Duration::from_secs(30);
 const DEFAULT_OPEN_TIMEOUT: Duration = Duration::from_secs(120);
-const DEFAULT_SIGN_IN_TIMEOUT: Duration = Duration::from_secs(17 * 60);
 const CREATE_COMPLETION_ADMISSION_SLOTS: usize = 32;
 const CREATE_COMPLETION_ADMISSION_TIMEOUT: Duration = Duration::from_millis(250);
 
@@ -76,16 +85,19 @@ pub(crate) struct AgentWorkerDependencies {
 
 #[derive(Clone)]
 pub(crate) struct AgentWorkerConfig {
+    pub(super) runtime_capacity: layer3_adapter::agent_sandbox::RuntimeCapacityConfig,
+    pub(super) concurrency: Option<crate::concurrency::Limits>,
     pub ownership_retry_hints: Option<Arc<dyn super::ownership_retry_hint::OwnershipRetryHints>>,
-    pub retirement_reporter:
-        Option<Arc<dyn crate::store::native_retirement_action::RetirementRecords>>,
     pub ownership: Option<Arc<layer2_core::agent_ownership::OwnershipCoordinator>>,
     skip_ineligible_reconciliation: bool,
+    defer_foreign_reconciliation: bool,
     pub parent_not_ready_pacing_enabled: bool,
+    pub inspection_refusal: Option<crate::config::InspectionRefusalControl>,
     startup_sibling_hold_enabled: bool,
     pub retry_single_marker_enabled: bool,
     pub work_retry_policy_enabled: bool,
     pub cleanup_continuation_enabled: bool,
+    pub owner_stop_settlement_enabled: bool,
     pub access_transport_migration: Option<crate::config::AgentAccessMigration>,
     pub managed_documents_enabled: bool,
     pub holder: String,
@@ -93,22 +105,27 @@ pub(crate) struct AgentWorkerConfig {
     pub lease_duration: Duration,
     pub retry_delay: Duration,
     pub open_timeout: Duration,
-    pub sign_in_timeout: Duration,
     parent_readiness: Option<Arc<tokio::sync::Notify>>,
+    command_wake: Option<tokio::sync::broadcast::Sender<AgentId>>,
+    pub(super) lazy_idle_attachments: Option<Arc<OnDemandAttachments>>,
 }
 
 impl AgentWorkerConfig {
     pub fn new(holder: impl Into<String>, deployment_id: impl Into<String>) -> Self {
         Self {
-            retirement_reporter: None,
+            runtime_capacity: Default::default(),
+            concurrency: None,
             ownership: None,
             skip_ineligible_reconciliation: false,
+            defer_foreign_reconciliation: false,
             ownership_retry_hints: None,
             parent_not_ready_pacing_enabled: false,
+            inspection_refusal: None,
             startup_sibling_hold_enabled: false,
             retry_single_marker_enabled: false,
             work_retry_policy_enabled: false,
             cleanup_continuation_enabled: false,
+            owner_stop_settlement_enabled: false,
             managed_documents_enabled: false,
             access_transport_migration: None,
             holder: holder.into(),
@@ -116,8 +133,9 @@ impl AgentWorkerConfig {
             lease_duration: DEFAULT_LEASE,
             retry_delay: DEFAULT_RETRY,
             open_timeout: DEFAULT_OPEN_TIMEOUT,
-            sign_in_timeout: DEFAULT_SIGN_IN_TIMEOUT,
             parent_readiness: None,
+            command_wake: None,
+            lazy_idle_attachments: None,
         }
     }
 
@@ -155,6 +173,11 @@ impl AgentWorkerConfig {
         self
     }
 
+    pub(crate) fn with_defer_foreign_reconciliation(mut self, enabled: bool) -> Self {
+        self.defer_foreign_reconciliation = enabled;
+        self
+    }
+
     pub(crate) fn with_startup_sibling_hold(mut self, enabled: bool) -> Self {
         self.startup_sibling_hold_enabled = enabled;
         self
@@ -179,42 +202,118 @@ impl AgentWorkerConfig {
         self.parent_readiness = Some(readiness);
         self
     }
+
+    pub(crate) fn with_command_wake(
+        mut self,
+        wake: tokio::sync::broadcast::Sender<AgentId>,
+    ) -> Self {
+        self.command_wake = Some(wake);
+        self
+    }
+
+    pub(crate) fn with_lazy_idle_attachments(
+        mut self,
+        on_demand: Arc<OnDemandAttachments>,
+    ) -> Self {
+        self.lazy_idle_attachments = Some(on_demand);
+        self
+    }
 }
 
 pub(crate) struct AgentWorker {
     dependencies: AgentWorkerDependencies,
     config: AgentWorkerConfig,
+    scoped_operations: OnceLock<RegisteredAgentOperations>,
+    startup_discovery: tokio::sync::Mutex<attempt::StartupDiscovery>,
+    acquisition_backoff: acquisition_backoff::Backoff,
     startup_holds: Option<startup_holds::StartupHolds>,
     maintenance: reconcile::MaintenanceChecks,
+    foreign_reconcile_wake: Mutex<Option<tokio::time::Instant>>,
     capacity_restart: Arc<OnceLock<Arc<dyn CapacityRecoveryReconnect>>>,
     startup_timings: Mutex<HashMap<AgentId, startup_timing::StartupPhaseDurations>>,
+    /// Exact consumed parks whose verified attachment is live here but whose retirement
+    /// was not yet confirmed. Only this witness lets a sweep finish without the receiver.
+    retained_retirements: Mutex<HashMap<AgentId, Arc<inspection_park::RetainedAttempt>>>,
+    open_concurrency: open_concurrency::OpenConcurrencyGate,
     completion_admission_slots: Arc<Semaphore>,
     #[cfg(test)]
     completion_admission_lookup: Mutex<Option<CompletionAdmissionLookup>>,
+}
+
+struct RegisteredAgentOperations {
+    effects: ScopedAgentOperations,
+    startup_writes: Box<dyn AgentStartupPersistence>,
+    codex_config: layer3_adapter::codex::CodexConfig,
 }
 
 impl AgentWorker {
     pub fn new(dependencies: AgentWorkerDependencies, config: AgentWorkerConfig) -> Arc<Self> {
         let capacity_restart = Arc::new(OnceLock::new());
         dependencies.registry.install_connection_loss_handler(
-            DurableAgentConnectionLossHandler::with_capacity_recovery(
+            DurableAgentConnectionLossHandler::with_capacity_and_on_demand(
                 dependencies.store.clone(),
                 capacity_restart.clone(),
+                config.lazy_idle_attachments.clone(),
+                config.command_wake.clone(),
             ),
         );
         Arc::new(Self {
             dependencies,
+            open_concurrency: open_concurrency::OpenConcurrencyGate::new(config.runtime_capacity)
+                .with_settings(config.concurrency.clone()),
             startup_holds: config
                 .startup_sibling_hold_enabled
                 .then(startup_holds::StartupHolds::default),
             config,
+            scoped_operations: OnceLock::new(),
+            startup_discovery: tokio::sync::Mutex::default(),
+            acquisition_backoff: acquisition_backoff::Backoff::default(),
             maintenance: reconcile::MaintenanceChecks::default(),
+            foreign_reconcile_wake: Mutex::new(None),
             capacity_restart,
             startup_timings: Mutex::new(HashMap::new()),
+            retained_retirements: Mutex::new(HashMap::new()),
             completion_admission_slots: Arc::new(Semaphore::new(CREATE_COMPLETION_ADMISSION_SLOTS)),
             #[cfg(test)]
             completion_admission_lookup: Mutex::new(None),
         })
+    }
+
+    #[allow(
+        dead_code,
+        reason = "C3b and C3f register the durable Agent operations"
+    )]
+    pub(crate) fn install_scoped_operations(
+        &self,
+        effects: ScopedAgentOperations,
+        startup_writes: AgentStartupWrites,
+        codex_config: layer3_adapter::codex::CodexConfig,
+    ) -> Result<(), SandboxStoreError> {
+        self.install_agent_persistence(effects, Box::new(startup_writes), codex_config)
+    }
+
+    pub(in crate::sandbox) fn install_agent_persistence(
+        &self,
+        effects: ScopedAgentOperations,
+        startup_writes: Box<dyn AgentStartupPersistence>,
+        codex_config: layer3_adapter::codex::CodexConfig,
+    ) -> Result<(), SandboxStoreError> {
+        self.scoped_operations
+            .set(RegisteredAgentOperations {
+                effects,
+                startup_writes,
+                codex_config,
+            })
+            .map_err(|_| {
+                SandboxStoreError::InvalidTransaction("Agent operation handlers already installed")
+            })
+    }
+
+    async fn acquire_open_permits(
+        &self,
+        sandbox_id: &SandboxId,
+    ) -> open_concurrency::OpenConcurrencyPermits {
+        self.open_concurrency.acquire(sandbox_id).await
     }
 
     fn retain_startup_timing(
@@ -254,6 +353,7 @@ impl AgentWorker {
         timings.remove(agent)
     }
 
+    #[cfg(test)]
     pub(crate) async fn due_work(
         &self,
         now: SystemTime,
@@ -267,71 +367,98 @@ impl AgentWorker {
             .await
     }
 
-    async fn execute(&self, agent: Agent, now: SystemTime) -> Result<(), SandboxStoreError> {
-        let started = tokio::time::Instant::now();
-        let claimed = agent.clone();
-        let result = if matches!(
-            agent.work.step,
-            AgentWorkStep::RemoveHome
-                | AgentWorkStep::RemoveWorktree
-                | AgentWorkStep::EnsureProcessClosed
-        ) {
-            let preflight = self.prepare_retired_cleanup(&agent).await;
-            let at = now + started.elapsed();
-            match preflight {
-                Ok(Some(parents)) => self.complete_retired_cleanup(&agent, parents, at).await,
-                Ok(None) => self.execute_step(agent, at).await,
-                Err(error) => return self.finish_cleanup_preflight(&agent, error, at).await,
-            }
-        } else {
-            self.execute_step(agent, now).await
-        };
-        let result = self
-            .finish_capacity_attempt(&claimed, result, now + started.elapsed())
-            .await;
-        self.finish_cleanup_attempt(&claimed, result, now + started.elapsed())
-            .await
+    pub(super) fn defer_idle_ready(
+        &self,
+        candidate: &layer2_core::sandbox::store::AgentConnectionRecoveryCandidate,
+    ) -> bool {
+        self.config
+            .lazy_idle_attachments
+            .as_ref()
+            .is_some_and(|on_demand| {
+                !candidate.active_work && !on_demand.is_requested(&candidate.agent_id)
+            })
+    }
+
+    pub(super) fn clear_on_demand_attachment(&self, agent_id: &AgentId) {
+        if let Some(on_demand) = &self.config.lazy_idle_attachments {
+            on_demand.clear(agent_id);
+        }
+    }
+
+    pub(super) fn wake_command_scheduler(&self, agent_id: &AgentId) {
+        if let Some(wake) = &self.config.command_wake {
+            let _ = wake.send(agent_id.clone());
+        }
+    }
+
+    pub(super) fn set_foreign_reconcile_wake(&self, earliest: Option<tokio::time::Instant>) {
+        const MARGIN: Duration = Duration::from_millis(50);
+        let wake = earliest.and_then(|deadline| {
+            let floor = tokio::time::Instant::now() + MARGIN;
+            deadline.checked_add(MARGIN).map(|at| at.max(floor))
+        });
+        *self.foreign_reconcile_wake.lock().unwrap() = wake;
+    }
+
+    pub(in crate::sandbox) fn take_foreign_reconcile_wake(&self) -> Option<tokio::time::Instant> {
+        self.foreign_reconcile_wake.lock().unwrap().take()
     }
 
     #[cfg(test)]
     pub(in crate::sandbox) async fn execute_claimed_for_test(
         &self,
-        agent: Agent,
+        observed: Agent,
         now: SystemTime,
     ) -> Result<(), SandboxStoreError> {
-        self.execute(agent, now).await
-    }
-
-    /// Keep the per-step futures behind individual heap boundaries. The
-    /// combined match future otherwise contains every startup and cleanup
-    /// state machine and overflows the default test/runtime thread stack before
-    /// the selected step is even polled.
-    fn execute_step(
-        &self,
-        agent: Agent,
-        now: SystemTime,
-    ) -> Pin<Box<dyn Future<Output = Result<(), SandboxStoreError>> + Send + '_>> {
-        match agent.work.step {
-            AgentWorkStep::InstallSkill => Box::pin(self.install_skill(agent, now)),
-            AgentWorkStep::WaitForWorkspace => Box::pin(self.wait_for_workspace(agent, now)),
-            AgentWorkStep::AddWorktree => Box::pin(self.add_worktree(agent, now)),
-            AgentWorkStep::MaterializeHome => Box::pin(self.materialize_home(agent, now)),
-            AgentWorkStep::OpenConversation => Box::pin(self.open_conversation(agent, now)),
-            AgentWorkStep::PublishReady => Box::pin(self.publish_ready(agent, now)),
-            AgentWorkStep::PublishConnection => Box::pin(self.publish_connection(agent, now)),
-            AgentWorkStep::DispatchFirstMessage => {
-                Box::pin(self.dispatch_first_message(agent, now))
-            }
-            AgentWorkStep::FenceInteraction => Box::pin(self.fence_interaction(agent, now)),
-            AgentWorkStep::CloseProcess => Box::pin(self.close_process(agent, now)),
-            AgentWorkStep::PublishStopped => Box::pin(self.publish_stopped(agent, now)),
-            AgentWorkStep::EnsureProcessClosed => Box::pin(self.ensure_process_closed(agent, now)),
-            AgentWorkStep::RemoveHome => Box::pin(self.remove_home(agent, now)),
-            AgentWorkStep::RemoveWorktree => Box::pin(self.remove_worktree(agent, now)),
-            AgentWorkStep::PublishDeleted => Box::pin(self.publish_deleted(agent, now)),
-            AgentWorkStep::None => Box::pin(async { Err(SandboxStoreError::Conflict) }),
+        let current = self.dependencies.store.get_agent(&observed.id).await?;
+        if current.as_ref() != Some(&observed) {
+            return Err(SandboxStoreError::Conflict);
+        }
+        match self.run_one(&observed.id, now).await? {
+            true => Ok(()),
+            false => Err(SandboxStoreError::Conflict),
         }
     }
+
+    #[cfg(test)]
+    pub(in crate::sandbox) async fn execute_numbered_startup_for_test(
+        &self,
+        claim: layer2_core::sandbox::store::AgentStartupClaim,
+        authority: &Arc<layer2_core::agent_ownership::Authority>,
+    ) -> Result<super::worker::fenced_timeout::Outcome, super::worker::fenced_timeout::ExecError>
+    {
+        let claim = support::effects::AgentOperationClaim::from_startup(claim)?;
+        let operations = self
+            .scoped_operations
+            .get()
+            .ok_or_else(attempt::scoped_store_unavailable)?;
+        let is_current = || authority.is_current();
+        numbered_startup_for_test(self, &claim, operations, authority, &is_current)
+            .await
+            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
+    }
+}
+
+#[cfg(test)]
+type NumberedStartupRun = Result<
+    Result<super::worker::fenced_timeout::Outcome, super::worker::fenced_timeout::ExecError>,
+    layer2_core::agent_ownership::OwnershipError,
+>;
+
+/// Build the numbered startup and its authority scope in this synchronous
+/// frame and pin both on the heap, so the awaiting fixture frame keeps only a
+/// pointer. Boxing inside the async caller would still reserve their
+/// construction temporaries on its stack.
+#[cfg(test)]
+fn numbered_startup_for_test<'a>(
+    worker: &'a AgentWorker,
+    claim: &'a support::effects::AgentOperationClaim,
+    operations: &'a RegisteredAgentOperations,
+    authority: &'a Arc<layer2_core::agent_ownership::Authority>,
+    is_current: &'a (dyn Fn() -> bool + Sync),
+) -> futures_util::future::LocalBoxFuture<'a, NumberedStartupRun> {
+    let effect = Box::pin(claim.execute(worker, operations, is_current));
+    Box::pin(authority.run(effect))
 }
 
 #[cfg(test)]
@@ -348,5 +475,20 @@ mod tests {
         assert!(Arc::clone(&slots).try_acquire_owned().is_err());
         drop(permits.pop());
         assert!(Arc::clone(&slots).try_acquire_owned().is_ok());
+    }
+
+    #[tokio::test]
+    async fn on_demand_attachments_request_wakes_and_clears_idle_agents() {
+        let wake = Arc::new(tokio::sync::Notify::new());
+        let on_demand = OnDemandAttachments::new(Arc::clone(&wake));
+        let idle = AgentId("agt_idle_revived".into());
+        assert!(!on_demand.is_requested(&idle));
+        on_demand.request(&idle);
+        assert!(on_demand.is_requested(&idle));
+        tokio::time::timeout(Duration::from_millis(50), wake.notified())
+            .await
+            .expect("on-demand attachment request wakes reconciliation");
+        on_demand.clear(&idle);
+        assert!(!on_demand.is_requested(&idle));
     }
 }

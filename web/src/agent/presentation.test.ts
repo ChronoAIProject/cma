@@ -14,7 +14,7 @@ describe('the shared Agent display title', () => {
     ['current setup', setup],
     ['retained setup after wording changes', 'An earlier setup prompt with different wording.'],
     ['repository setup', 'Prepare the optional repository https://github.com/example/repository'],
-  ])('omits only a confirmed %s preview', (_label, description) => {
+  ])('keeps a configured name during a %s preview', (_label, description) => {
     const metadata: AgentRuntimeMetadata = {
       description,
       descriptionSource: 'prompt_preview',
@@ -24,6 +24,7 @@ describe('the shared Agent display title', () => {
       configuredName,
     );
     expect(metadata.description).toBe(description);
+    expect(agentDisplayTitle({ runtimeMetadata: metadata })).toBe('Untitled task');
   });
 
   it('keeps an explicit native title even when it exactly equals setup text', () => {
@@ -39,32 +40,43 @@ describe('the shared Agent display title', () => {
     ).toBe(setup);
   });
 
-  it.each([
+  const previews: AgentRuntimeMetadata[] = [
     { description: setup },
     { description: setup, descriptionIsSetupPreview: true },
-    { description: setup, descriptionSource: 'prompt_preview' as const },
+    { description: setup, descriptionSource: 'prompt_preview' },
     {
       description: setup,
-      descriptionSource: 'prompt_preview' as const,
+      descriptionSource: 'prompt_preview',
       descriptionIsSetupPreview: false,
     },
-  ])('preserves an unknown legacy or unconfirmed description: %j', (runtimeMetadata) => {
-    expect(agentDisplayTitle({ runtimeMetadata })).toBe(
-      runtimeMetadata.descriptionSource === 'prompt_preview'
-        ? 'Prepare this empty workspace and wait for the ow'
-        : setup,
-    );
+  ];
+  it.each(previews)('keeps unproven descriptions out of the title: %j', (runtimeMetadata) => {
+    expect(agentDisplayTitle({ runtimeMetadata })).toBe('Untitled task');
   });
 
-  it('does not treat task wording that resembles setup as a setup message', () => {
-    const task = `${setup} Then investigate the bug reported by the owner.`;
-    expect(
-      agentDisplayTitle({
-        title: undefined,
-        runtimeMetadata: { description: task, descriptionSource: 'prompt_preview' },
-      }),
-    ).toBe('Prepare this empty workspace and wait for the ow');
-  });
+  it.each(['Untitled agent', 'Untitled task', 'agt_fixture', 'Agent agt_fixture', ' '])(
+    'uses the provider title when the configured title is a placeholder: %s',
+    (title) => {
+      expect(
+        agentDisplayTitle({
+          id: 'agt_fixture',
+          title,
+          runtimeMetadata: {
+            description: '  A generated title\nSecond line',
+            descriptionSource: 'provider_title',
+          },
+        }),
+      ).toBe('A generated title');
+    },
+  );
+
+  it.each(['Untitled agent', 'agt_fixture', 'Agent agt_fixture'])(
+    'uses the shared fallback for placeholder title %s',
+    (title) => {
+      expect(agentDisplayTitle({ id: 'agt_fixture', title })).toBe('Untitled task');
+      expect(agentDisplayTitle({ id: 'agt_fixture', ownerTitle: title })).toBe(title);
+    },
+  );
 
   it('falls back to the configured name and then the existing unnamed label', () => {
     expect(agentDisplayTitle({ title: '  Research agent  ' })).toBe(configuredName);
@@ -162,9 +174,7 @@ describe('metadata replay and presentation', () => {
     const after = foldAgentEvent(before, event(2, { description: 'Native legacy title' }));
     expect(after.runtimeMetadata?.descriptionSource).toBeUndefined();
     expect(after.runtimeMetadata?.descriptionIsSetupPreview).toBeUndefined();
-    expect(agentDisplayTitle({ runtimeMetadata: after.runtimeMetadata })).toBe(
-      'Native legacy title',
-    );
+    expect(agentDisplayTitle({ runtimeMetadata: after.runtimeMetadata })).toBe('Untitled task');
   });
 
   it('keeps saved explicit metadata when a resumed conversation replays an older preview', () => {

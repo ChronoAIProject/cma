@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { fireEvent } from '@testing-library/react';
+import * as pageFocus from '../data/pageFocus';
 import { connectionClient, type ConnectionReport } from './client';
 import {
+  clearConnectionPreparations,
   createPreparedConnectionHandoff,
   prepareAgentConnections,
   readAgentConnections,
@@ -42,7 +44,7 @@ it.each(['blur', 'visibilitychange'] as const)(
     const context = {};
     const preparation = prepareAgentConnections(context, 'agt_1', 'alice');
     await Promise.resolve();
-    fireEvent(event === 'blur' ? window : document, new Event(event));
+    fireEvent(event === 'blur' ? window : document, new Event(event, { bubbles: true }));
     preparation.handoff();
     expect(
       await readAgentConnections(context, 'agt_1', 'alice', new AbortController().signal),
@@ -54,12 +56,20 @@ it.each(['blur', 'visibilitychange'] as const)(
 it('stops watching an abandoned transferred result after its freshness window', async () => {
   vi.useFakeTimers();
   const removeWindow = vi.spyOn(window, 'removeEventListener');
-  const removeDocument = vi.spyOn(document, 'removeEventListener');
+  const subscribe = pageFocus.subscribeToPageFocus;
+  const release = vi.fn();
+  vi.spyOn(pageFocus, 'subscribeToPageFocus').mockImplementation((listener) => {
+    const unsubscribe = subscribe(listener);
+    return () => {
+      unsubscribe();
+      release();
+    };
+  });
   const context = {};
   prepareAgentConnections(context, 'agt_1', 'alice').handoff();
   await vi.advanceTimersByTimeAsync(1001);
   expect(removeWindow).toHaveBeenCalledWith('blur', expect.any(Function));
-  expect(removeDocument).toHaveBeenCalledWith('visibilitychange', expect.any(Function));
+  expect(release).toHaveBeenCalledOnce();
   expect(
     await readAgentConnections(context, 'agt_1', 'alice', new AbortController().signal),
   ).toMatchObject({ report: ready, prepared: false });
@@ -126,4 +136,22 @@ it('supersedes preparation without allowing old cleanup to cancel the new target
     await readAgentConnections(context, 'next', 'alice', new AbortController().signal),
   ).toMatchObject({ prepared: false });
   expect(connectionClient.check).toHaveBeenCalledTimes(3);
+});
+
+it('retires connection preparations at the tab recovery boundary', async () => {
+  const context = {};
+  const previous = prepareAgentConnections(context, 'agt_1', 'alice');
+  const signal = vi.mocked(connectionClient.check).mock.calls[0]![2];
+  previous.handoff();
+  const take = createPreparedConnectionHandoff({
+    report: ready,
+    observedAt: performance.now(),
+    prepared: true,
+  });
+  clearConnectionPreparations();
+  expect(signal?.aborted).toBe(true);
+  expect(take()).toBeUndefined();
+  expect(
+    await readAgentConnections(context, 'agt_1', 'alice', new AbortController().signal),
+  ).toMatchObject({ prepared: false });
 });

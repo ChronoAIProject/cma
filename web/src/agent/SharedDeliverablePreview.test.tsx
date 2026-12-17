@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { expect, it } from 'vitest';
 import { createClient, type AnswerDeliverable } from '@cma/client';
 import { SharedAgent } from '../resources/SharedAgent';
@@ -109,24 +109,28 @@ it('lets a history-only reader preview an independently authorized document but 
               updated_at: '2026-11-03T00:00:00Z',
             }}
             onAccessChanged={() => {}}
-            detailsOpen={false}
-            onDetailsOpenChange={() => {}}
           />
         }
       />
     </CmaClientProvider>,
   );
-  fireEvent.click(await screen.findByRole('button', { name: 'Preview shared.md' }));
-  let preview = within(screen.getByRole('complementary', { name: 'Deliverable preview' }));
+  const shared = await screen.findByRole('button', { name: 'Preview shared.md' });
+  fireEvent.click(shared);
+  const aside = screen.getByRole('complementary', { name: 'Deliverable preview' });
+  const preview = within(aside);
   expect(await preview.findByText('abc')).toBeVisible();
   expect(preview.queryByRole('button', { name: 'Save' })).toBeNull();
   expect(screen.queryByRole('textbox', { name: 'Message' })).toBeNull();
   revoked = true;
   fireEvent.focus(window);
-  expect(await preview.findByText('Access unavailable')).toBeVisible();
-  expect(preview.queryByText('abc')).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: 'Preview private.txt' }));
-  preview = within(screen.getByRole('complementary', { name: 'Deliverable preview' }));
-  expect(await preview.findByText('Access unavailable')).toBeVisible();
-  expect(preview.getByRole('button', { name: 'Download private.txt' })).toBeDisabled();
+  await waitFor(() => {
+    expect(aside).not.toBeInTheDocument();
+    expect(shared).toHaveFocus();
+  });
+  const privateOpener = screen.getByRole('button', { name: 'Preview private.txt' });
+  fireEvent.click(privateOpener);
+  await waitFor(() => {
+    expect(screen.queryByRole('complementary', { name: 'Deliverable preview' })).toBeNull();
+    expect(privateOpener).toHaveFocus();
+  });
 });

@@ -1,9 +1,13 @@
 //! Shared semantic validation of V1 payloads, independent of their storage.
-use serde::{de::DeserializeOwned, Serialize};
+#[cfg(test)]
+use serde::de::DeserializeOwned;
+use serde::Serialize;
 
 use super::{validation, Operation, Record, Status, JOURNAL_VERSION};
 use crate::config::RuntimeConfig;
-use crate::failure::{Result, RuntimeError};
+use crate::failure::Result;
+#[cfg(test)]
+use crate::failure::RuntimeError;
 
 impl Record {
     pub(crate) fn inventory_name(&self, config: &RuntimeConfig) -> std::path::PathBuf {
@@ -64,6 +68,7 @@ impl Record {
     pub(crate) fn exact(&self, operation: &Operation) -> Result<()> {
         super::ensure_exact(self, operation)
     }
+    #[cfg(test)]
     pub(crate) fn receipt<T: DeserializeOwned>(&self) -> Result<T> {
         serde_json::from_value(
             self.receipt
@@ -72,6 +77,7 @@ impl Record {
         )
         .map_err(|_| super::corrupt("runtime mutation receipt is invalid"))
     }
+    #[cfg(test)]
     pub(crate) fn error(&self) -> Result<RuntimeError> {
         super::stored_error(self)
     }
@@ -86,6 +92,7 @@ impl Record {
         Ok(self)
     }
 
+    #[cfg(test)]
     pub(crate) fn failed(mut self, error: &RuntimeError, indeterminate: bool) -> Result<Self> {
         self.status = if indeterminate {
             Status::Indeterminate

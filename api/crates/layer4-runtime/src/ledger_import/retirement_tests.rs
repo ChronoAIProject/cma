@@ -173,7 +173,7 @@ fn retirement_preview_requires_home_absence_for_skills_and_all_process_generatio
         if !incomplete {
             let record = Record::started(&fixture.config, &home)
                 .unwrap()
-                .completed(&layer3_adapter::wire::AgentHomeRemoveReceipt {
+                .completed(&crate::mutation_journal::HistoricalAgentRemoval {
                     operation_id: home.operation_id.clone(),
                     request_sha256: home.request_sha256.clone(),
                     agent_id: AgentSlot::new("agent"),
@@ -232,7 +232,7 @@ fn retirement_preview_requires_home_absence_for_skills_and_all_process_generatio
             semantic::authority(&config, 2, &close);
             let record = Record::started(&config, &close)
                 .unwrap()
-                .completed(&layer3_adapter::wire::AgentCloseReceipt {
+                .completed(&crate::mutation_journal::HistoricalAgentRemoval {
                     operation_id: close.operation_id.clone(),
                     request_sha256: close.request_sha256.clone(),
                     agent_id: AgentSlot::new("agent"),

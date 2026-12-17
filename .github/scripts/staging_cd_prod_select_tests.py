@@ -1,5 +1,6 @@
 """Production selection: release commit proof, version choice and staging evidence."""
 
+import hashlib
 import io
 import json
 import tempfile
@@ -10,6 +11,7 @@ from unittest.mock import Mock, patch
 
 import prod_cd_select as select
 from staging_cd_common import Refusal
+from staging_cd_deploy_result import POINTER_SCHEMA
 from staging_cd_policy import selected, switches
 from staging_cd_targets import RUNTIME_TARGETS, TARGETS
 from staging_cd_versions import DEPLOYABLES
@@ -145,6 +147,65 @@ class EvidenceTests(unittest.TestCase):
                     run_view(7, event="pull_request"), dict(run_view(7), id=8)):
             self.assertFalse(select.trusted_run(Mock(return_value=bad), 7))
 
+    def test_runtime_requires_the_exact_staging_pointer_row(self):
+        image = "ghcr.io/chronoaiproject/cma-runtime@sha256:" + "8" * 64
+        request = self.staging_runs([run_view(14)], {14: [artifact(7, 14)]})
+        row = {"state": select.VERIFIED, "image": image, "source_sha": RELEASED}
+        proof = {"schema": POINTER_SCHEMA, "environment": "staging", "revision": 2,
+                 "build": MERGE, "build_digest": "sha256:" + "9" * 64,
+                 "previous": {"digest": "sha256:" + "7" * 64, "revision": 1}}
+        artifacts = (row, dict(row, pointer=dict(proof, environment="production")),
+                     dict(row, source_sha=PREVIOUS, pointer=proof), dict(row, pointer=proof))
+        for index, artifact_row in enumerate(artifacts):
+            with self.subTest(case=index):
+                download = Mock(return_value=evidence({"runtime": artifact_row}))
+                result = select.staging_verified({"runtime": image}, request, download, pointer_source=RELEASED)
+                self.assertEqual(result, {"runtime"} if index == 3 else set())
+
+    def test_initial_runtime_qualification_requires_two_promotions_on_one_build(self):
+        proof = {"schema": POINTER_SCHEMA, "environment": "staging", "revision": 2,
+                 "build": MERGE, "build_digest": "sha256:" + "9" * 64,
+                 "previous": {"digest": "sha256:" + "7" * 64, "revision": 1}}
+        agent_digest, machine_digest = "sha256:" + "8" * 64, "sha256:" + "6" * 64
+        agent = {"state": select.VERIFIED, "pointer": proof, "source_sha": RELEASED,
+                 "image": "ghcr.io/chronoaiproject/cma-runtime@" + agent_digest}
+        machine = {"state": select.VERIFIED, "pointer": dict(proof, revision=3), "source_sha": RELEASED,
+                   "image": "ghcr.io/chronoaiproject/cma-runtime-omarchy@" + machine_digest}
+        request = Mock(side_effect=[run_view(14), {"artifacts": [artifact(7, 14)]}])
+        archive = evidence({"runtime": agent, "runtime-omarchy": machine})
+        reference = "14:7:" + hashlib.sha256(archive).hexdigest()
+        def final(component):
+            image = agent["image"] if component == "runtime" else machine["image"]
+            repository, digest = image.split("@")
+            name = repository.rsplit("/", 1)[-1] + "/v0.10.1"
+            return [{"name": name, "target": RELEASED, "receipt": {
+                "source": RELEASED, "tag": name, "repository": repository, "digest": digest,
+            }}]
+        authority = {"tags": final, "history": History([RELEASED])}
+        select.initial_pointer_qualification(reference, request, Mock(return_value=archive), **authority)
+        same_agent = dict(agent, pointer=dict(proof, revision=1, previous={"digest": agent_digest, "revision": 1}))
+        same_machine = dict(machine, pointer=dict(proof, revision=1, previous={"digest": machine_digest, "revision": 1}))
+        cases = (
+            {"runtime": agent},
+            {"runtime": agent, "runtime-omarchy": dict(machine, pointer=dict(proof, build=PREVIOUS))},
+            {"runtime": same_agent, "runtime-omarchy": same_machine},
+            {"runtime": agent, "runtime-omarchy": dict(machine, image=agent["image"])},
+            {"runtime": agent, "runtime-omarchy": dict(machine, source_sha="unqualified")},
+        )
+        for rows in cases:
+            request = Mock(side_effect=[run_view(14), {"artifacts": [artifact(7, 14)]}])
+            incomplete = evidence(rows)
+            with self.assertRaises(Refusal):
+                select.initial_pointer_qualification(
+                    "14:7:" + hashlib.sha256(incomplete).hexdigest(), request, Mock(return_value=incomplete), **authority)
+        request = Mock(side_effect=[run_view(14), {"artifacts": [artifact(7, 14)]}])
+        with self.assertRaisesRegex(Refusal, "no matching final publication"):
+            select.initial_pointer_qualification(reference, request, Mock(return_value=archive),
+                                                 tags=lambda _: [], history=authority["history"])
+        request = Mock(side_effect=[run_view(14), {"artifacts": [artifact(7, 14)]}])
+        with self.assertRaisesRegex(Refusal, "qualification changed"):
+            select.initial_pointer_qualification(reference, request, Mock(return_value=evidence(cases[0])), **authority)
+
     def staging_runs(self, runs, artifacts, workflow="staging-cd.yml"):
         """A request stub: workflow run listings, then each run's own artifacts."""
         def request(path):
@@ -213,6 +274,44 @@ class EvidenceTests(unittest.TestCase):
                          "runtime-omarchy")
         self.assertEqual(select.evidence_lane("staging-deployment-30-1-am", 30), "am")
 
+    def two_workflow_runs(self, staging, redeploy, artifacts):
+        """A request stub listing staging-cd and redeploy-staging runs separately."""
+        listings = {"staging-cd.yml": staging, "redeploy-staging.yml": redeploy}
+        order = []
+
+        def request(path):
+            if path.startswith("actions/workflows/"):
+                name = path.split("/")[2]
+                page = int(path.rsplit("page=", 1)[1])
+                return {"workflow_runs": listings[name][(page - 1) * 100:page * 100]}
+            if path.startswith("actions/runs/") and "/artifacts" in path:
+                order.append(int(path.split("/")[2]))
+                return {"artifacts": artifacts.get(int(path.split("/")[2]), [])}
+            raise AssertionError(path)
+        return request, order
+
+    def test_redeploy_evidence_is_not_starved_behind_staging_runs(self):
+        # Run 45290771313's AM was recovered by redeploy-staging 45297741449. Its
+        # evidence sat behind every staging CD run until the listing bound refused.
+        # Staging CD runs carry even ids; the one redeploy run is odd, between them.
+        staging = [run_view(10_000 - 2 * i) for i in range(select.MAX_RUN_LISTINGS + 50)]
+        redeploy = [run_view(9_991, path=".github/workflows/redeploy-staging.yml", event="workflow_dispatch")]
+        artifacts = {9_991: [artifact(1, 9_991, name="staging-deployment-9991-1-am")]}
+        request, order = self.two_workflow_runs(staging, redeploy, artifacts)
+        download = Mock(return_value=evidence({"am": {"state": "controller-verified", "image": WEB}}))
+        self.assertEqual(select.staging_verified({"am": WEB}, request, download), {"am"})
+        # Newest first across both workflows: five newer staging runs, then the redeploy.
+        self.assertEqual(order, [10_000 - 2 * i for i in range(5)] + [9_991])
+
+    def test_a_redeploy_run_listed_under_the_other_workflow_is_not_trusted(self):
+        staging = [run_view(20)]
+        redeploy = [run_view(21)]  # claims the staging-cd path from the redeploy listing
+        artifacts = {21: [artifact(1, 21, name="staging-deployment-21-1-am")]}
+        request, order = self.two_workflow_runs(staging, redeploy, artifacts)
+        download = Mock(return_value=evidence({"am": {"state": "controller-verified", "image": WEB}}))
+        self.assertEqual(select.staging_verified({"am": WEB}, request, download), set())
+        self.assertEqual(order, [20])
+
     def test_evidence_search_is_bounded(self):
         runs = [run_view(5000 - i) for i in range(select.MAX_RUN_LISTINGS + 1)]
         with self.assertRaises(Refusal):
@@ -264,6 +363,68 @@ class PlanTests(unittest.TestCase):
             with self.assertRaises(Refusal):
                 select.plan(dict(env, CD_TARGET="staging"), Mock(), Mock(), off, root=Path(directory),
                             download=Mock(), deployables={}, runner=runner)
+
+    def test_production_pointer_selects_only_staging_verified_agent_runtime_within_release(self):
+        from staging_cd_receipts_tests import fixture_runtime_receipt, fixture_tag
+
+        candidate = fixture_runtime_receipt(source=RELEASED)
+        newer = fixture_runtime_receipt(source=MERGE, version="0.10.2", previous="0.10.1")
+        api = Mock(tags=lambda component: [fixture_tag(candidate), fixture_tag(newer)],
+                   history=Mock(return_value=History([MERGE, RELEASED])))
+        registry = Mock()
+        registry.exists.return_value = True
+        registry.manifest.return_value = (candidate["digest"], {})
+        with tempfile.TemporaryDirectory() as directory:
+            env = self.environment(Path(directory))
+            env["CD_RUNTIME_POINTER_PUBLICATION_ENABLED"] = "true"
+            policy = {"am": False, "eg": False, "web": False}
+            args = (env, api, registry, policy)
+            kwargs = dict(root=Path(directory), download=Mock(), deployables=DEPLOYABLES,
+                          runner=git_runner([MERGE, PREVIOUS, RELEASED]))
+            with patch.object(select, "initial_pointer_qualification"), \
+                    patch.object(select, "staging_verified", return_value={"runtime"}) as evidence:
+                value, source = select.plan(*args, **kwargs)
+                self.assertEqual(source, RELEASED)
+                self.assertEqual(value["receipts"], {"runtime": candidate})
+                self.assertEqual(evidence.call_args.args[0], {
+                    "runtime": candidate["repository"] + "@" + candidate["digest"],
+                })
+                self.assertEqual(evidence.call_args.kwargs, {"pointer_source": RELEASED})
+            with patch.object(select, "initial_pointer_qualification"), \
+                    patch.object(select, "staging_verified", return_value=set()), \
+                    self.assertRaisesRegex(Refusal, "never verified"):
+                select.plan(*args, **kwargs)
+
+    def test_production_reproduces_the_exact_approved_promotion_evidence(self):
+        from staging_cd_receipts_tests import fixture_runtime_receipt, fixture_tag
+
+        candidate = fixture_runtime_receipt(source=RELEASED)
+        api = Mock(tags=lambda _component: [fixture_tag(candidate)],
+                   history=Mock(return_value=History([RELEASED])))
+        registry = Mock()
+        registry.exists.return_value = True
+        registry.manifest.return_value = (candidate["digest"], {})
+        image = candidate["repository"] + "@" + candidate["digest"]
+        active = {"state": select.VERIFIED, "image": image, "source_sha": RELEASED,
+                  "pointer": {"schema": POINTER_SCHEMA, "environment": "staging", "revision": 2,
+                              "build": MERGE, "build_digest": "sha256:" + "9" * 64,
+                              "previous": {"digest": candidate["digest"], "revision": 2}}}
+        with tempfile.TemporaryDirectory() as directory:
+            env = self.environment(Path(directory))
+            env.update(CD_RELEASE_SET="fixture", CD_RUNTIME_POINTER_PUBLICATION_ENABLED="true",
+                       CD_RUNTIME_POINTER_STAGING_QUALIFICATION="initial", CD_APPROVED_POINTER_EVIDENCE="initial/agent")
+            policy = {"am": False, "eg": False, "web": False}
+            args = (env, api, registry, policy)
+            kwargs = dict(root=Path(directory), download=Mock(), deployables=DEPLOYABLES,
+                          runner=git_runner([MERGE, PREVIOUS, RELEASED]))
+            with patch.object(select, "initial_pointer_qualification"), \
+                    patch.object(select, "pointer_artifact", return_value=({}, {"runtime": active})) as proof:
+                selected, _ = select.plan(*args, **kwargs)
+                self.assertEqual(selected["receipts"], {"runtime": candidate})
+                self.assertEqual(proof.call_args.args[0], "agent")
+                proof.return_value = ({}, {"runtime": dict(active, source_sha=PREVIOUS)})
+                with self.assertRaisesRegex(Refusal, "differs from the release"):
+                    select.plan(*args, **kwargs)
 
     def test_a_dispatch_retry_requires_maintainer_actors(self):
         with tempfile.TemporaryDirectory() as directory:

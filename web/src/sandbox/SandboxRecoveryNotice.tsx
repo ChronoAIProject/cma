@@ -1,12 +1,15 @@
+import recoveryStyles from './SandboxRecoveryNotice.module.css';
 import type { SandboxDetail } from '../api/types';
 import { StateDot } from '../ui/StateDot';
 import { Button } from '../ui/Button';
 import { IconCloseOutline16 } from '../ui/icons';
 import { Presence } from '../ui/Presence';
 import { lifecycleStageCopy, sandboxProgressCopy } from '../vocabulary/sandboxProgress';
-import { sandboxHasParkedRuntimeUpdate } from './parkedRuntimeUpdate';
+import {
+  sandboxCurrentOperationResult,
+  sandboxHasParkedRuntimeUpdate,
+} from './parkedRuntimeUpdate';
 import { useRecoveryCompletion } from './useRecoveryCompletion';
-import './SandboxRecoveryNotice.css';
 
 function interruptionReason(sandbox: SandboxDetail): string | undefined {
   const interruption = sandbox.lifecycle?.interruption;
@@ -35,27 +38,30 @@ export function sandboxRecoveryFailed(sandbox: SandboxDetail): boolean {
 export function SandboxRecoveryNotice({
   sandbox,
   stale = false,
+  actionsDisabled = false,
   onDetails,
 }: {
   readonly sandbox: SandboxDetail;
   readonly stale?: boolean;
+  readonly actionsDisabled?: boolean;
   readonly onDetails?: () => void;
 }) {
   const completion = useRecoveryCompletion(sandbox, stale);
   const operation = sandbox.lifecycle?.operation;
   const interruption = sandbox.lifecycle?.interruption;
-  const recovering = sandbox.status === 'reviving' || operation?.purpose === 'revive';
+  const recovering = sandbox.status === 'reviving' || operation?.opKind === 'revive_sandbox';
   const parked = sandboxHasParkedRuntimeUpdate(sandbox);
   const failed = sandboxRecoveryFailed(sandbox);
   const cause = interruptionReason(sandbox);
   const stage = operation === undefined ? undefined : lifecycleStageCopy[operation.phase];
+  const result = sandboxCurrentOperationResult(sandbox.lifecycle);
   const activeCause =
     interruption !== undefined &&
-    operation !== undefined &&
-    Date.parse(interruption.detectedAt) === Date.parse(operation.startedAt);
-  const prolonged = sandbox.lifecycle?.result?.state === 'recoverable_pending';
+    result?.startedAt !== undefined &&
+    Date.parse(interruption.detectedAt) === Date.parse(result.startedAt);
+  const prolonged = result?.state === 'recoverable_pending' && result.continuing;
   const title = parked
-    ? 'Runtime update needs attention'
+    ? sandboxProgressCopy.parkedStage
     : failed
       ? 'Sandbox recovery needs attention'
       : completion.completed
@@ -69,20 +75,20 @@ export function SandboxRecoveryNotice({
       <Presence>
         {visible ? (
           <section
-            className="sandbox-recovery"
+            className={recoveryStyles['sandbox-recovery']}
             aria-label="Sandbox recovery"
             data-state={
               parked || failed ? 'failed' : completion.completed ? 'complete' : 'recovering'
             }
           >
-            <div className="sandbox-recovery__icon" aria-hidden="true">
+            <div className={recoveryStyles['sandbox-recovery__icon']} aria-hidden="true">
               <StateDot
                 size={10}
                 state={parked || failed ? 'error' : completion.completed ? 'done' : 'ongoing'}
               />
             </div>
-            <div className="sandbox-recovery__content">
-              <p className="sandbox-recovery__title" role="status">
+            <div className={recoveryStyles['sandbox-recovery__content']}>
+              <p className={recoveryStyles['sandbox-recovery__title']} role="status">
                 {title}
               </p>
               {((recovering && activeCause) || failed) && cause !== undefined ? (
@@ -94,17 +100,21 @@ export function SandboxRecoveryNotice({
               {parked ? (
                 <>
                   <p>{sandboxProgressCopy.parked}</p>
-                  <p>Last confirmed stage: {stage?.label ?? sandboxProgressCopy.unknown}</p>
+                  <p>Last confirmed stage: {sandboxProgressCopy.parkedStage}</p>
                 </>
               ) : failed ? (
                 <p role="alert">
-                  {sandbox.failure?.remediation ??
-                    'Recovery could not finish. Your conversation history remains available; review Sandbox details for the recorded failure.'}
+                  Recovery could not finish. Your conversation history remains available. Review the
+                  Sandbox details to recover or retire the original Sandbox.
                 </p>
               ) : completion.completed ? (
                 <p>Your sandbox is ready to continue.</p>
               ) : (
-                <p key={stage?.label} className="sandbox-recovery__stage" aria-live="polite">
+                <p
+                  key={stage?.label}
+                  className={recoveryStyles['sandbox-recovery__stage']}
+                  aria-live="polite"
+                >
                   {stage?.label ?? 'Waiting for the next recorded recovery stage'}
                 </p>
               )}
@@ -116,17 +126,21 @@ export function SandboxRecoveryNotice({
               {stale ? (
                 <p>Reconnecting to status updates. The last confirmed stage is shown.</p>
               ) : null}
-              {onDetails === undefined || completion.completed ? null : (
-                <Button size="sm" onClick={onDetails}>
+            </div>
+            {onDetails === undefined || completion.completed ? null : (
+              <div className={recoveryStyles['sandbox-recovery__actions']}>
+                <Button variant="outline" size="sm" disabled={actionsDisabled} onClick={onDetails}>
                   Sandbox details
                 </Button>
-              )}
-            </div>
+              </div>
+            )}
             {completion.completed ? (
               <Button
+                variant="ghost"
                 size="sm"
                 icon={<IconCloseOutline16 />}
                 aria-label="Dismiss recovery status"
+                disabled={actionsDisabled}
                 onClick={completion.dismiss}
               />
             ) : null}
@@ -146,10 +160,10 @@ export function SandboxRecoveryNotice({
 export function SandboxInterruptionHistory({ sandbox }: { readonly sandbox: SandboxDetail }) {
   const interruption = sandbox.lifecycle?.interruption;
   const recovering =
-    sandbox.status === 'reviving' || sandbox.lifecycle?.operation?.purpose === 'revive';
+    sandbox.status === 'reviving' || sandbox.lifecycle?.operation?.opKind === 'revive_sandbox';
   if (interruption === undefined || recovering || sandboxRecoveryFailed(sandbox)) return null;
   return (
-    <details className="sandbox-recovery-history">
+    <details className={recoveryStyles['sandbox-recovery-history']}>
       <summary>Last sandbox interruption</summary>
       <p>{interruptionReason(sandbox)}</p>
       <p>

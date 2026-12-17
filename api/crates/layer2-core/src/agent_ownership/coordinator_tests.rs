@@ -74,12 +74,13 @@ async fn just_renewed_loss_waits_for_expiry_then_allows_one_successor() {
         .cloned()
         .collect();
     let started = tokio::time::Instant::now();
-    for tick in 1..=5 {
+    let ticks = DEFAULT_LEASE_MS.div_ceil(HEARTBEAT_INTERVAL_MS);
+    for tick in 1..=ticks {
         tokio::time::advance(Duration::from_millis(HEARTBEAT_INTERVAL_MS)).await;
         for survivor in &survivors {
             survivor.maintain().await.unwrap();
         }
-        if tick < 5 {
+        if tick < ticks {
             for survivor in &survivors {
                 assert!(survivor.acquire(&id).await.unwrap().is_none());
             }
@@ -231,4 +232,39 @@ async fn failed_receiving_runtime_revocation_does_not_release_durable_owner() {
         store.owner(&id).await.unwrap().unwrap().token,
         authority.token
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn reconciliation_owner_page_rechecks_expiry_and_local_slots() {
+    let store = Arc::new(MemoryOwnershipStore::default());
+    let foreign = start(store.clone(), "foreign").await;
+    let first = AgentId("first".into());
+    let handoff = AgentId("handoff".into());
+    let expiring = AgentId("expiring".into());
+    foreign.acquire(&first).await.unwrap().unwrap();
+    let old = foreign.acquire(&handoff).await.unwrap().unwrap();
+    foreign.acquire(&expiring).await.unwrap().unwrap();
+    let settling = std::time::Duration::from_millis(50);
+    let lease = std::time::Duration::from_millis(DEFAULT_LEASE_MS);
+    tokio::time::advance(lease - settling).await;
+    let coordinator = start(store, "manager").await;
+    let mut owners = coordinator
+        .observe_foreign_reconciliation_owners([&first, &handoff, &expiring])
+        .await;
+    let first_deadline = coordinator
+        .foreign_reconciliation_defer_until(&mut owners, &first)
+        .expect("live foreign lease returns its wake deadline");
+    assert!(first_deadline > tokio::time::Instant::now());
+    assert!(!coordinator.defer_reconciliation_for_foreign_owner(&mut owners, &first));
+
+    foreign.begin_drain().await;
+    foreign.handoff(&old, async { Ok(()) }).await.unwrap();
+    let local = coordinator.acquire(&handoff).await.unwrap().unwrap();
+    assert!(local.token.epoch > old.token.epoch);
+    assert!(!coordinator.defer_reconciliation_for_foreign_owner(&mut owners, &handoff));
+
+    tokio::time::advance(settling).await;
+    assert!(!coordinator.defer_reconciliation_for_foreign_owner(&mut owners, &expiring));
+    let replacement = coordinator.acquire(&expiring).await.unwrap().unwrap();
+    assert_eq!(replacement.token.epoch, 2);
 }

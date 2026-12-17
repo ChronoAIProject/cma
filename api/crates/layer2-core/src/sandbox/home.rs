@@ -101,6 +101,41 @@ impl SandboxHome {
             receipt: receipt.clone(),
         })
     }
+
+    /// The current claim for a Home that has not entered cleanup. A detached
+    /// Home records its claim in the receipt instead of a reservation record.
+    pub fn retained_native_claim(&self) -> Option<&layer3_adapter::agent_sandbox::NativePoolClaim> {
+        if self.released
+            || self
+                .native_pool
+                .as_ref()
+                .is_some_and(|pool| pool.cleaned || pool.cleanup.is_some())
+        {
+            return None;
+        }
+        self.native_claim()
+    }
+
+    pub(in crate::sandbox) fn native_claim(
+        &self,
+    ) -> Option<&layer3_adapter::agent_sandbox::NativePoolClaim> {
+        if let Some(pool) = &self.native_pool {
+            return pool
+                .claim
+                .as_ref()
+                .filter(|claim| claim.request == pool.request);
+        }
+        let receipt = self.receipt.as_ref()?;
+        receipt.validate_for(&self.request).ok()?;
+        let origin = receipt.native_authority.as_deref()?;
+        let claim = &origin.claim;
+        claim.request.validate().ok()?;
+        (!claim.name.is_empty()
+            && !claim.uid.is_empty()
+            && !claim.resource_version.is_empty()
+            && !origin.sandbox_uid.is_empty())
+        .then_some(claim)
+    }
 }
 
 fn invalid() -> SandboxModelError {

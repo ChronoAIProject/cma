@@ -1,13 +1,17 @@
-import { useCallback, useMemo, useState } from 'react';
+import { focusTarget } from '../../ui/focus';
+import { AsyncStatus } from '../../ui/AsyncStatus';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { ProtocolError, type UsageMetricReport } from '@cma/client';
 import { Button } from '../../ui/Button';
 import { IconChevronDownOutline14 } from '../../ui/icons/IconChevronDownOutline14';
 import { Input } from '../../ui/Input';
 import { Picker } from '../../ui/Picker';
-import { useUsageRead, useUsageReport } from './useReport';
+import { useUsageReport } from '../../data/usageReport';
+import { useUsageResourceOptions } from '../../data/usageMembers';
 import { MetricsNotice } from './MetricsNotice';
 import type { MetricsClient, Selection } from './model';
 import { resourceLabelKey, useSelectedResourceLabel } from './selectedResourceLabel';
+import styles from './MetricFilters.module.css';
 
 /** Discovery is bounded and server-searched; no current table page defines the available choices. */
 export function ReportSelector({
@@ -32,8 +36,10 @@ export function ReportSelector({
   readonly unavailable?: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const [search, setSearch] = useState('');
   const [appliedSearch, setAppliedSearch] = useState('');
+  const applySearch = () => setAppliedSearch(search.trim());
   const discovery = useMemo(
     () => ({
       ...selection,
@@ -51,6 +57,7 @@ export function ReportSelector({
   const all = kind === 'owner' ? 'Everyone' : admin ? 'All Sandboxes' : 'All my Sandboxes';
   const reportId = selectedReport?.report_id;
   const principal = selectedReport?.scope.principal;
+  const sandboxCount = Number(selectedReport?.summary?.sandbox_count);
   const resolve = useCallback(
     async (signal: AbortSignal) => {
       if (!reportId) throw new Error('No authorized report');
@@ -73,7 +80,7 @@ export function ReportSelector({
       selectedReport?.scope.admin === false &&
       selectedReport.status === 'ready' &&
       selectedReport.query.filters.sandbox_id === value &&
-      Number(selectedReport.summary?.sandbox_count) > 0,
+      sandboxCount > 0,
     scope: api,
   });
   const selectedName = !value
@@ -82,11 +89,31 @@ export function ReportSelector({
       ? value
       : unavailable || selected.error
         ? 'Selected Sandbox unavailable'
-        : (selected.name ?? 'Loading Sandbox…');
+        : (selected.name ??
+          (sandboxCount === 0 && selectedReport?.query.filters.sandbox_id === value
+            ? value
+            : 'Loading Sandbox…'));
   return (
-    <div className="usage-metric-selector">
-      <span className="usage-filter-label">{label}</span>
+    <div
+      className="usage-metric-selector"
+      onKeyDown={(event) => {
+        if (!open || event.key !== 'Escape' || event.defaultPrevented) return;
+        event.preventDefault();
+        event.stopPropagation();
+        setOpen(false);
+        focusTarget(triggerRef.current, { preventScroll: true });
+      }}
+    >
+      <div className={styles.header}>
+        <span className="usage-filter-label">{label}</span>
+        {kind === 'sandbox' && value && (
+          <Button variant="outline" size="sm" onClick={() => onChange('')}>
+            Clear Sandbox
+          </Button>
+        )}
+      </div>
       <Button
+        ref={triggerRef}
         variant="outline"
         placement="usage-discovery-control"
         aria-label={`${label}: ${selectedName}`}
@@ -99,11 +126,6 @@ export function ReportSelector({
         </span>
         <IconChevronDownOutline14 />
       </Button>
-      {kind === 'sandbox' && value && (
-        <Button size="sm" onClick={() => onChange('')}>
-          Clear Sandbox
-        </Button>
-      )}
       {kind === 'sandbox' && !unavailable && (
         <MetricsNotice
           failure={selected.error}
@@ -112,28 +134,40 @@ export function ReportSelector({
         />
       )}
       {open && (
-        <div>
+        <div className="usage-selector-panel">
           <Input
             aria-label={`Search ${label.toLowerCase()} choices`}
             value={search}
             onChange={(event) => setSearch(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
+              event.preventDefault();
+              applySearch();
+            }}
             maxLength={200}
             placeholder={kind === 'owner' ? 'Owner subject prefix' : 'Sandbox name or ID'}
           />
-          <Button size="sm" onClick={() => setAppliedSearch(search.trim())}>
-            Search {label.toLowerCase()} choices
-          </Button>
-          <Button
-            size="sm"
-            onClick={() => {
-              onChange('');
-              setOpen(false);
-            }}
-          >
-            {all}
-          </Button>
+          <div className="usage-metric-actions">
+            <Button variant="outline" size="sm" onClick={applySearch}>
+              Search {label.toLowerCase()} choices
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                onChange('');
+                setOpen(false);
+              }}
+            >
+              {all}
+            </Button>
+          </div>
           <MetricsNotice failure={report.error} onRetry={report.refresh} />
-          {report.busy && <p role="status">Loading {label.toLowerCase()} choices…</p>}
+          {report.busy && (
+            <AsyncStatus as="p" live="polite">
+              Loading {label.toLowerCase()} choices…
+            </AsyncStatus>
+          )}
           {!report.busy && report.report && (
             <ChoicePage
               key={report.report.report_id + appliedSearch}
@@ -179,49 +213,23 @@ function ChoicePage({
 }) {
   const [cursors, setCursors] = useState<readonly (string | undefined)[]>([undefined]);
   const cursor = cursors[cursors.length - 1];
-  const load = useCallback(
-    async (signal: AbortSignal) => {
-      if (kind === 'owner') {
-        const page = await api.owners(reportId, { search, cursor, limit: 50, signal });
-        return {
-          next: page.next,
-          options: page.items.map((owner) => ({
-            value: owner.subject,
-            label: owner.display_name ? `${owner.display_name} (${owner.subject})` : owner.subject,
-            name: owner.display_name || owner.subject,
-          })),
-        };
-      }
-      const page = await api.sandboxes(reportId, {
-        cursor,
-        limit: 50,
-        sort: 'name',
-        order: 'asc',
-        signal,
-      });
-      return {
-        next: page.next,
-        options: page.items.map((sandbox) => ({
-          value: sandbox.sandbox_id,
-          label: `${sandbox.name.trim() || 'Unnamed Sandbox'} (${sandbox.sandbox_id})`,
-          name: sandbox.name.trim() || 'Unnamed Sandbox',
-        })),
-      };
-    },
-    [api, reportId, kind, search, cursor],
-  );
-  const page = useUsageRead(load, active, api);
+  const page = useUsageResourceOptions(api, reportId, kind, search, cursor, active);
   return (
     <>
       <MetricsNotice failure={page.error} onRetry={page.retry} />
-      {page.loading && <p role="status">Loading choices…</p>}
+      {page.loading && (
+        <AsyncStatus as="p" live="polite">
+          Loading choices…
+        </AsyncStatus>
+      )}
       {page.data && (
         <>
           <Picker
             label={`Choose ${kind}`}
             value={value}
+            unknownValueLabel="Select a choice"
+            disabled={page.data.options.length === 0}
             options={[
-              { value: '', label: 'Select a choice' },
               ...page.data.options,
               ...(value && !page.data.options.some((option) => option.value === value)
                 ? [{ value, label: selectedName }]
@@ -229,27 +237,35 @@ function ChoicePage({
             ]}
             onChange={(id) => {
               const option = page.data?.options.find((item) => item.value === id);
-              onChange(id, option?.name);
+              if (option) onChange(option.value, option.name);
             }}
           />
-          {page.data.options.length === 0 && <p>No matching {kind} choices.</p>}
-          <Button
-            size="sm"
-            disabled={cursors.length === 1}
-            onClick={() => setCursors((previous) => previous.slice(0, -1))}
-          >
-            Previous choices
-          </Button>
-          <Button
-            size="sm"
-            disabled={!page.data.next}
-            onClick={() => {
-              const next = page.data?.next;
-              if (next && !cursors.includes(next)) setCursors((previous) => [...previous, next]);
-            }}
-          >
-            Next choices
-          </Button>
+          {page.data.options.length === 0 && (
+            <AsyncStatus as="p" live="polite">
+              No matching {kind} choices.
+            </AsyncStatus>
+          )}
+          <div className="usage-metric-actions">
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={cursors.length === 1}
+              onClick={() => setCursors((previous) => previous.slice(0, -1))}
+            >
+              Previous choices
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={!page.data.next}
+              onClick={() => {
+                const next = page.data?.next;
+                if (next && !cursors.includes(next)) setCursors((previous) => [...previous, next]);
+              }}
+            >
+              Next choices
+            </Button>
+          </div>
         </>
       )}
     </>

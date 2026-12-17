@@ -4,7 +4,6 @@
 use crate::ValidationError;
 use serde::{Deserialize, Serialize};
 use std::fmt;
-use utoipa::ToSchema;
 
 /// The identifier of the implicit consumer every channel has: the provider
 /// binding, profile and agent key stored at the top level of its definition.
@@ -21,9 +20,10 @@ const MAX_RULE_ID_BYTES: usize = 32;
 ///
 /// The grammar admits no `\x1f`, the separator of the gateway's identity
 /// derivations, so an identifier can be joined into one unambiguously.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(try_from = "String", into = "String")]
-#[schema(value_type = String, pattern = "^(default|csm_[0-9a-f]{12})$")]
+#[cfg_attr(feature = "openapi", schema(value_type = String, pattern = "^(default|csm_[0-9a-f]{12})$"))]
 pub struct ConsumerId(String);
 
 impl ConsumerId {
@@ -86,9 +86,10 @@ impl fmt::Display for ConsumerId {
 /// property of the type; the reserved words are refused by the channel
 /// readers, which know whether a name belongs to the default consumer and
 /// can point at the offending field.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(try_from = "String", into = "String")]
-#[schema(value_type = String, pattern = "^[a-z][a-z0-9_-]{1,31}$")]
+#[cfg_attr(feature = "openapi", schema(value_type = String, pattern = "^[a-z][a-z0-9_-]{1,31}$"))]
 pub struct ConsumerName(String);
 
 impl ConsumerName {
@@ -146,9 +147,10 @@ impl fmt::Display for ConsumerName {
 }
 
 /// A routing rule's identifier, `^[a-z0-9_-]{1,32}$`, unique per channel.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(try_from = "String", into = "String")]
-#[schema(value_type = String, pattern = "^[a-z0-9_-]{1,32}$")]
+#[cfg_attr(feature = "openapi", schema(value_type = String, pattern = "^[a-z0-9_-]{1,32}$"))]
 pub struct RuleId(String);
 
 impl RuleId {

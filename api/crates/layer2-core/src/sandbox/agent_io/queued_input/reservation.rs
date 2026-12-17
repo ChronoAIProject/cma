@@ -54,7 +54,7 @@ impl QueuedInputReservation {
             target: self.cancellation.target.clone(),
             text: self.text.clone(),
             command_revision: response.revision,
-            agent_created_at: self.cancellation.agent_created_at.clone(),
+            agent_created_at: self.cancellation.observed_agent.created_at.clone(),
             request_fingerprint: self.fingerprint()?,
         };
         self.replay(record, Some(binding), response)
@@ -98,7 +98,7 @@ impl QueuedInputReservation {
         if binding.request_fingerprint != self.fingerprint()? {
             return Err(CommandLedgerError::IdempotencyConflict);
         }
-        if binding.agent_created_at != self.cancellation.agent_created_at {
+        if binding.agent_created_at != self.cancellation.observed_agent.created_at {
             return Err(CommandLedgerError::NotFound);
         }
         Ok(AdmittedQueuedInput {

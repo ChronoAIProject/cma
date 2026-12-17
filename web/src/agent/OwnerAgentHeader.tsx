@@ -1,35 +1,86 @@
 import { useState, type ComponentProps } from 'react';
 import type { AgentDetail } from '../api/types';
 import { useCmaClient } from '../api/context';
-import { AgentShareLinksDialog } from '../resources/AgentShareLinks';
+import { AgentShareLinksDialog } from '../resources/AgentShareLinksDialog';
 import { Modal } from '../ui/Modal';
 import { SkillsSettings } from './SkillsSettings';
 import { AgentHeader } from './AgentHeader';
 import { AgentPreferencesDialog } from './AgentPreferencesDialog';
+import { usePromptAvailability } from '../data/agentAuxiliary/promptAvailability';
+import { hasRetainedPromptIntent } from '../state/retainedPrompt';
+import { statusLabel } from '../vocabulary/status';
 
-/** Owner-only tools reuse the same public authorization as their Details controls. */
+/** Owner-only tools reuse the same public authorization for the conversation. */
 export function OwnerAgentHeader({
   detail,
   readOnly,
-  busy,
+  rechecking = false,
+  busy = false,
+  requestPending = false,
+  historyIncomplete = false,
   actionsBusy = false,
   onTitleUpdated,
   ...header
-}: Omit<ComponentProps<typeof AgentHeader>, 'sandbox' | 'onShare'> & {
+}: Omit<ComponentProps<typeof AgentHeader>, 'readOnly' | 'onShare' | 'ownerLayout'> & {
   readonly detail: AgentDetail;
   readonly readOnly: boolean;
-  readonly busy: boolean;
+  readonly busy?: boolean;
+  readonly requestPending?: boolean;
+  readonly historyIncomplete?: boolean;
   readonly actionsBusy?: boolean;
   readonly onTitleUpdated?: (title: string) => void;
 }) {
   const client = useCmaClient();
-  const configBusy = busy || actionsBusy;
+  const source = detail.workspace.source;
+  const repository =
+    (!readOnly || rechecking) &&
+    (!header.accessUncertain || rechecking) &&
+    source &&
+    source.type !== 'empty' &&
+    URL.canParse(source.url)
+      ? new URL(source.url).pathname.replace(/^\/|\.git$/g, '')
+      : undefined;
+  const configReason = agentConfigurationReason({
+    status: header.status,
+    sandboxStatus: header.parentSandbox?.status,
+    requestPending,
+    historyIncomplete,
+    busy: busy || actionsBusy,
+  });
+  const configBusy = configReason !== undefined;
+  const [menuOpen, setMenuOpen] = useState(false);
+  const canInspectPrompt = () =>
+    !readOnly &&
+    !!header.viewerId &&
+    !!client.readAgentPreferences &&
+    hasRetainedPromptIntent(header.viewerId, detail.id);
+  const canReviewPrompt = menuOpen && canInspectPrompt();
+  const promptReason = usePromptAvailability(
+    client,
+    detail.id,
+    header.viewerId,
+    menuOpen &&
+      !readOnly &&
+      !configBusy &&
+      !!client.readAgentPreferences &&
+      !!client.updateAgentPreferences,
+  );
   const [dialog, setDialog] = useState<'share' | 'skills' | 'rename' | 'prompt'>();
   return (
     <>
       <AgentHeader
         {...header}
-        onShare={readOnly || !client.resourceViews ? undefined : () => setDialog('share')}
+        ownerLayout={detail.firstMessage?.purpose === 'task' ? 'task' : 'agent'}
+        parentSandbox={readOnly && !rechecking ? undefined : header.parentSandbox}
+        rechecking={rechecking}
+        accessUncertain={header.accessUncertain && !rechecking}
+        repository={repository}
+        branch={repository ? detail.worktree.branch : undefined}
+        readOnly={readOnly && !header.accessUncertain}
+        onActionsOpenChange={setMenuOpen}
+        onShare={
+          (readOnly && !rechecking) || !client.resourceViews ? undefined : () => setDialog('share')
+        }
         menu={[
           {
             id: 'rename-agent',
@@ -53,15 +104,15 @@ export function OwnerAgentHeader({
             disabled:
               readOnly ||
               !client.readAgentPreferences ||
-              !client.updateAgentPreferences ||
-              configBusy,
+              (!canReviewPrompt &&
+                (!client.updateAgentPreferences || configBusy || promptReason !== undefined)),
             reason: readOnly
               ? 'Only the task owner can update its system prompt.'
-              : !client.readAgentPreferences || !client.updateAgentPreferences
-                ? 'Task preferences are unsupported by this client.'
-                : configBusy
-                  ? 'Wait until the Agent and its pending actions are idle.'
-                  : undefined,
+              : canReviewPrompt
+                ? 'Review the pending system prompt change. New changes remain blocked until it is resolved.'
+                : !client.readAgentPreferences || !client.updateAgentPreferences
+                  ? 'Task preferences are unsupported by this client.'
+                  : (configReason ?? promptReason),
           },
           {
             id: 'update-skills',
@@ -72,20 +123,20 @@ export function OwnerAgentHeader({
               ? 'Only the task owner can update its skills.'
               : !client.readAgentSkills || !client.installAgentSkill
                 ? 'Agent skills are unsupported by this client.'
-                : configBusy
-                  ? 'Wait until the Agent and its pending actions are idle.'
-                  : undefined,
+                : configReason,
           },
           ...(header.menu ?? []),
         ]}
         onMenuSelect={(id) => {
           if (id === 'rename-agent') setDialog('rename');
-          else if (id === 'update-prompt') setDialog('prompt');
-          else if (id === 'update-skills') setDialog('skills');
+          else if (id === 'update-prompt') {
+            if (!readOnly && (canInspectPrompt() || (!configBusy && promptReason === undefined)))
+              setDialog('prompt');
+          } else if (id === 'update-skills') setDialog('skills');
           else header.onMenuSelect?.(id);
         }}
       />
-      {readOnly ? null : (
+      {readOnly || rechecking ? null : (
         <>
           {dialog === 'rename' || dialog === 'prompt' ? (
             <AgentPreferencesDialog
@@ -95,15 +146,6 @@ export function OwnerAgentHeader({
               currentTitle={header.title}
               active={dialog === 'prompt' && configBusy}
               onTitleUpdated={onTitleUpdated}
-              onClose={() => setDialog(undefined)}
-            />
-          ) : null}
-          {client.resourceViews ? (
-            <AgentShareLinksDialog
-              client={client.resourceViews}
-              ownerId={header.viewerId}
-              agentId={detail.id}
-              open={dialog === 'share'}
               onClose={() => setDialog(undefined)}
             />
           ) : null}
@@ -126,6 +168,41 @@ export function OwnerAgentHeader({
           </Modal>
         </>
       )}
+      {client.resourceViews && (!readOnly || header.accessUncertain) ? (
+        <AgentShareLinksDialog
+          client={client.resourceViews}
+          ownerId={header.viewerId}
+          agentId={detail.id}
+          open={dialog === 'share'}
+          paused={readOnly || rechecking}
+          onClose={() => setDialog(undefined)}
+        />
+      ) : null}
     </>
   );
+}
+
+function agentConfigurationReason({
+  status,
+  sandboxStatus,
+  requestPending,
+  historyIncomplete,
+  busy,
+}: {
+  status: AgentDetail['status'];
+  sandboxStatus: AgentDetail['sandbox']['status'] | undefined;
+  requestPending: boolean;
+  historyIncomplete: boolean;
+  busy: boolean;
+}): string | undefined {
+  if (status === 'paused' && sandboxStatus === 'paused')
+    return 'The Sandbox is paused. Resume it before updating Agent settings.';
+  if (status === 'working') return 'Wait for the active turn to finish.';
+  if (status === 'waiting_approval')
+    return 'Resolve the pending approval before updating settings.';
+  if (status !== 'ready')
+    return `Agent status is ${statusLabel(status)}. Updates require a Ready Agent.`;
+  if (requestPending) return 'Wait for the current request to be confirmed.';
+  if (historyIncomplete) return 'Wait for conversation history to sync before updating settings.';
+  if (busy) return 'Wait until the Agent and its pending actions are idle.';
 }

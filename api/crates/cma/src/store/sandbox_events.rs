@@ -1,7 +1,14 @@
 //! Gap-free Mongo event stream for sandbox lifecycle changes.
 
+mod append;
 mod retry;
 
+pub(super) use append::{
+    append_access_grant_in_transaction, append_after_sandbox_update, append_in_transaction,
+    append_with_receipt,
+};
+
+use crate::store::transaction_terminal::GuardedTerminal as _;
 use layer2_core::ids::SandboxId;
 use layer2_core::sandbox::store::{SandboxEventStore, SandboxStoreError, MAX_PAGE_SIZE};
 use layer2_core::sandbox::{SandboxEvent, SandboxEventKind};
@@ -10,14 +17,13 @@ use mongodb::options::{IndexOptions, ReadConcern};
 use mongodb::{ClientSession, Collection, IndexModel};
 
 use super::sandbox_mongo::{
-    commit_transaction, i64_field_matches, is_duplicate_key, is_transient, read_record,
-    record_bson, signed, start_transaction, string_field_matches, unsigned,
-    wait_for_reconciliation, CommitOutcome, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION,
-    TRANSACTION_ATTEMPTS,
+    commit_transaction, i64_field_matches, is_transient, read_record, record_bson, signed,
+    start_transaction, string_field_matches, unsigned, wait_for_reconciliation, CommitOutcome,
+    MongoSandboxStore, DOCUMENT_SCHEMA_VERSION, TRANSACTION_ATTEMPTS,
 };
 
 pub(super) fn sandbox_event_indexes() -> Vec<IndexModel> {
-    vec![IndexModel::builder()
+    let sequence = IndexModel::builder()
         .keys(doc! { "sandbox_id": 1, "seq": 1 })
         .options(
             IndexOptions::builder()
@@ -25,14 +31,16 @@ pub(super) fn sandbox_event_indexes() -> Vec<IndexModel> {
                 .unique(true)
                 .build(),
         )
-        .build()]
+        .build();
+    std::iter::once(sequence)
+        .chain(super::retained_reopen::receipt_indexes())
+        .collect()
 }
 
 pub(super) async fn ensure_indexes(
     collection: &Collection<Document>,
 ) -> Result<(), layer2_core::StoreError> {
-    collection
-        .create_indexes(sandbox_event_indexes())
+    crate::store::schema::startup_indexes(collection, sandbox_event_indexes())
         .await
         .map(|_| ())
         .map_err(|error| {
@@ -109,82 +117,6 @@ pub(super) async fn validate_in_transaction(
     }
     read.complete();
     Ok(())
-}
-
-pub(super) async fn append_in_transaction(
-    store: &MongoSandboxStore,
-    session: &mut ClientSession,
-    sandbox_id: &SandboxId,
-    appended_at: String,
-    kind: SandboxEventKind,
-) -> Result<SandboxEvent, TransactionEventError> {
-    let aggregate = store
-        .sandboxes
-        .find_one(crate::store::work_schema::query(doc! {
-            "_id": sandbox_id.as_str(),
-            "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-        }))
-        .projection(doc! { "document_schema_version": 1, "last_seq": 1 })
-        .session(&mut *session)
-        .await
-        .map_err(TransactionEventError::Driver)?
-        .ok_or(TransactionEventError::Domain(SandboxStoreError::NotFound))?;
-    crate::store::work_schema::require(&aggregate)
-        .map_err(SandboxStoreError::Corrupt)
-        .map_err(TransactionEventError::Domain)?;
-    let previous = aggregate
-        .get_i64("last_seq")
-        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
-        .and_then(|seq| unsigned(seq, "sandbox event sequence").map_err(SandboxStoreError::Corrupt))
-        .map_err(TransactionEventError::Domain)?;
-    let seq = previous
-        .checked_add(1)
-        .ok_or(TransactionEventError::Domain(
-            SandboxStoreError::SequenceConflict,
-        ))?;
-    let advanced = store
-        .sandboxes
-        .update_one(
-            crate::store::work_schema::query(doc! {
-                "_id": sandbox_id.as_str(),
-                "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-                "last_seq": signed(previous, "sandbox event sequence")
-                    .map_err(SandboxStoreError::Corrupt)
-                    .map_err(TransactionEventError::Domain)?,
-            }),
-            doc! { "$set": { "last_seq": signed(seq, "sandbox event sequence")
-            .map_err(SandboxStoreError::Corrupt)
-            .map_err(TransactionEventError::Domain)? } },
-        )
-        .session(&mut *session)
-        .await
-        .map_err(TransactionEventError::Driver)?;
-    if advanced.matched_count != 1 {
-        return Err(TransactionEventError::Domain(
-            SandboxStoreError::SequenceConflict,
-        ));
-    }
-    let event = SandboxEvent {
-        sandbox_id: sandbox_id.clone(),
-        seq,
-        appended_at,
-        kind,
-    };
-    let document = event_document(&event).map_err(TransactionEventError::Domain)?;
-    store
-        .sandbox_events
-        .insert_one(document)
-        .session(&mut *session)
-        .await
-        .map_err(|error| {
-            if is_duplicate_key(&error) {
-                TransactionEventError::Domain(SandboxStoreError::SequenceConflict)
-            } else {
-                TransactionEventError::Driver(error)
-            }
-        })?;
-    super::sandbox_usage::lifecycle_event(store, session, &event, None).await?;
-    Ok(event)
 }
 
 pub(super) async fn reconcile_event(
@@ -317,16 +249,16 @@ impl SandboxEventStore for MongoSandboxStore {
             {
                 Ok(event) => event,
                 Err(TransactionEventError::Domain(error)) => {
-                    let _ = session.abort_transaction().await;
+                    let _ = session.abort_guarded().await;
                     return Err(error);
                 }
                 Err(TransactionEventError::Driver(error)) if is_transient(&error) => {
-                    let _ = session.abort_transaction().await;
+                    let _ = session.abort_guarded().await;
                     last_transient = Some(error.to_string());
                     continue;
                 }
                 Err(TransactionEventError::Driver(error)) => {
-                    let _ = session.abort_transaction().await;
+                    let _ = session.abort_guarded().await;
                     return Err(SandboxStoreError::Unavailable(error.to_string()));
                 }
             };

@@ -17,7 +17,7 @@ pub(super) fn initialize(
     {
         return Ok(());
     }
-    if !state.native_discord_writes_enabled || !state.multi_consumer_writes_enabled {
+    if !state.native_discord_writes_enabled {
         return Err(ManagementError::Invalid(ValidationError::new("/sources", "native Discord self-service creation requires native source and routing authoring support")));
     }
     let consumer = definition

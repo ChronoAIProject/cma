@@ -10,8 +10,32 @@ pub const DEFAULT_SANDBOX_PROFILE_ID: &str = "sbp_default_v2";
 pub const DEFAULT_WORKSPACE_PROFILE_ID: &str = "wkp_default_v2";
 pub const DEFAULT_AGENT_PROFILE_ID: &str = "agp_default_v2";
 pub const DEFAULT_PROFILE_REVISION: u32 = 1;
+pub const DEFAULT_FILE_PREVIEW_CONCURRENCY: u16 = 8;
+pub const DEFAULT_ORDINARY_RELAY_REQUESTS: u16 = 256;
+pub const MAX_ORDINARY_RELAY_REQUESTS: u16 = 4096;
+/// One third of the largest native session pool after its protected reserve.
+pub const MAX_AGENT_OPEN_CONCURRENCY: u16 = (128 - 4) / 3;
+
+/// Keep the other two thirds available for ongoing runtime interactions.
+pub fn agent_open_limit(ordinary_sessions: usize, ordinary_requests: usize) -> u16 {
+    (ordinary_sessions.min(ordinary_requests) / 3).clamp(1, usize::from(MAX_AGENT_OPEN_CONCURRENCY))
+        as u16
+}
+
+/// Per-process overrides. An absent limit inherits the deployment's startup value.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConcurrencySettings {
+    pub ordinary_relay_requests: Option<u16>,
+    pub file_preview_concurrency: Option<u16>,
+    // Persist separately so older, strict readers can still decode this group.
+    #[serde(skip)]
+    pub agent_open_concurrency: Option<u16>,
+}
+
 pub const MIN_PAUSE_AFTER_SECONDS: u64 = 60;
 pub const MAX_PAUSE_AFTER_SECONDS: u64 = 86_400;
+pub const MAX_SANDBOX_LIMIT: u32 = u16::MAX as u32;
 pub const DEFAULT_CHECKPOINT_INTERVAL_SECONDS: u64 = 30 * 60;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -148,6 +172,9 @@ impl UsageReportingSettings {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PlatformSettings {
+    // Stored alongside the strict predecessor aggregate in the same revisioned document.
+    #[serde(skip)]
+    pub concurrency: ConcurrencySettings,
     #[serde(
         default,
         skip_serializing_if = "crate::budget::BudgetSettings::is_empty_disabled"
@@ -168,6 +195,29 @@ pub struct PlatformSettings {
 
 impl PlatformSettings {
     pub fn validate(&self) -> Result<(), CoreError> {
+        for (field, limit, maximum) in [
+            (
+                "ordinary_relay_requests",
+                self.concurrency.ordinary_relay_requests,
+                MAX_ORDINARY_RELAY_REQUESTS,
+            ),
+            (
+                "file_preview_concurrency",
+                self.concurrency.file_preview_concurrency,
+                DEFAULT_FILE_PREVIEW_CONCURRENCY,
+            ),
+            (
+                "agent_open_concurrency",
+                self.concurrency.agent_open_concurrency,
+                MAX_AGENT_OPEN_CONCURRENCY,
+            ),
+        ] {
+            if limit.is_some_and(|limit| !(1..=maximum).contains(&limit)) {
+                return Err(CoreError::InvalidRequest(format!(
+                    "concurrency.{field} must be between 1 and {maximum}"
+                )));
+            }
+        }
         self.model_budget
             .validate()
             .map_err(|_| CoreError::InvalidRequest("model_budget policy is invalid".into()))?;
@@ -188,6 +238,22 @@ impl PlatformSettings {
                 return Err(CoreError::InvalidRequest(
                     "inactivity.grace_started_at must be RFC3339".into(),
                 ));
+            }
+        }
+        for (field, limit) in [
+            (
+                "limits.max_sandboxes_per_user",
+                self.limits.max_sandboxes_per_user,
+            ),
+            (
+                "limits.visitor_max_sandboxes",
+                self.limits.visitor_max_sandboxes,
+            ),
+        ] {
+            if limit > MAX_SANDBOX_LIMIT {
+                return Err(CoreError::InvalidRequest(format!(
+                    "{field} must be between 0 and {MAX_SANDBOX_LIMIT}"
+                )));
             }
         }
         for (field, revision) in [
@@ -293,6 +359,48 @@ mod tests {
             settings.inactivity.pause_after_seconds = seconds;
             let error = settings.validate().unwrap_err().to_string();
             assert!(error.contains("inactivity.pause_after_seconds"));
+        }
+    }
+
+    #[test]
+    fn sandbox_limits_accept_only_u16_policy_bounds() {
+        use crate::sandbox::store::SandboxLimitClass;
+
+        for limit in [0, 1, 10, MAX_SANDBOX_LIMIT] {
+            let mut settings = PlatformSettings::default();
+            settings.limits.max_sandboxes_per_user = limit;
+            settings.limits.visitor_max_sandboxes = limit;
+            assert!(settings.validate().is_ok(), "refused {limit}");
+            let expected = u16::try_from(limit).unwrap();
+            assert_eq!(
+                SandboxLimitClass::Owner.current_limit(&settings).unwrap(),
+                expected
+            );
+            assert_eq!(
+                SandboxLimitClass::Visitor.current_limit(&settings).unwrap(),
+                expected
+            );
+            let roundtrip: PlatformSettings =
+                serde_json::from_value(serde_json::to_value(&settings).unwrap()).unwrap();
+            assert_eq!(roundtrip, settings);
+        }
+        for limit in [MAX_SANDBOX_LIMIT + 1, u32::MAX] {
+            let mut owner = PlatformSettings::default();
+            owner.limits.max_sandboxes_per_user = limit;
+            let error = owner.validate().unwrap_err().to_string();
+            assert!(error.contains("limits.max_sandboxes_per_user"), "{error}");
+            assert!(error.contains("65535"), "{error}");
+
+            let mut visitor = PlatformSettings::default();
+            visitor.limits.visitor_max_sandboxes = limit;
+            let error = visitor.validate().unwrap_err().to_string();
+            assert!(error.contains("limits.visitor_max_sandboxes"), "{error}");
+            assert!(error.contains("65535"), "{error}");
+        }
+        for launches in [0, MAX_SANDBOX_LIMIT, MAX_SANDBOX_LIMIT + 1, u32::MAX] {
+            let mut settings = PlatformSettings::default();
+            settings.limits.visitor_max_launches_per_day = launches;
+            assert!(settings.validate().is_ok(), "refused launches={launches}");
         }
     }
 

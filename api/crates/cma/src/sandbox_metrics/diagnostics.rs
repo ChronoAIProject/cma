@@ -5,6 +5,9 @@ use layer3_adapter::agent_sandbox::MetricCandidate;
 use std::collections::BTreeSet;
 impl MetricsWorkers {
     pub(super) async fn diagnostics(&self, holder: &str) -> Result<()> {
+        if !self.diagnostics_enabled() {
+            return Err(MetricsError::Unavailable);
+        }
         let Some(native) = &self.native else {
             return Ok(());
         };
@@ -132,8 +135,8 @@ fn binding(c: &MetricCandidate, kind: BindingKind, cluster: &str, at: u64) -> Bi
         runtime_container_id: c.pod.runtime_container_id.clone(),
         restart_count: c.pod.runtime_restart_count,
         runtime_generation: None,
-        pvc_name: c.pvc_name.clone(),
-        pvc_uid: c.pvc_uid.clone(),
+        volume_name: c.pvc_name.clone(),
+        volume_uid: c.pvc_uid.clone(),
         kind,
         cpu_limit_cores: c.cpu_limit,
         memory_limit_bytes: c.memory_limit,

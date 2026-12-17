@@ -1,6 +1,7 @@
 import { act, render, screen, waitFor } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { createClient } from '@cma/client';
+import { renderWithQueryClient } from '../test/query';
 import { ChannelUsage } from './ChannelUsage';
 
 it('shows active or historical use without rendering private binding identifiers and clears revoked facts', async () => {
@@ -35,14 +36,24 @@ it('shows active or historical use without rendering private binding identifiers
                 : [],
           }),
   });
-  render(<ChannelUsage client={client} id="agt_1" />);
+  const { queryClient } = renderWithQueryClient(<ChannelUsage client={client} id="agt_1" />);
+  const invalidateSummary = () => {
+    const summary = queryClient
+      .getQueryCache()
+      .getAll()
+      .find(({ queryKey }) => queryKey.includes('channel-usage') && queryKey.includes('agt_1'));
+    expect(summary).toBeDefined();
+    act(() => {
+      void queryClient.invalidateQueries({ queryKey: summary!.queryKey, exact: true });
+    });
+  };
   await screen.findByText('Linked to a channel');
   expect(screen.queryByText(/private-/)).not.toBeInTheDocument();
   state = 'historical';
-  act(() => window.dispatchEvent(new Event('focus')));
+  invalidateSummary();
   await screen.findByText('Previously linked to a channel');
   state = 'revoked';
-  act(() => window.dispatchEvent(new Event('focus')));
+  invalidateSummary();
   await screen.findByText('Channel activity unavailable.');
   expect(screen.queryByText('Previously linked to a channel')).not.toBeInTheDocument();
 });

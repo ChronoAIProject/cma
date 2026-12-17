@@ -9,30 +9,28 @@ import type { ConnectionReport } from '../connections/client';
 
 export function messageSubmission({
   controller,
+  beforeSend,
   optimistic,
   connection,
   connections,
   agentId,
   viewerId,
   readOnly,
-  running,
   steeringMode,
-  detailsOpen,
   v2,
 }: {
   readonly controller: AgentController;
+  readonly beforeSend?: (() => Promise<boolean>) | null;
   readonly optimistic: ReturnType<typeof useOptimisticMessages>;
   readonly connection: ReturnType<typeof useAgentConnectionReadiness>;
   readonly connections: ReturnType<typeof useConnectionGate>;
   readonly agentId: string;
   readonly viewerId?: string;
   readonly readOnly: boolean;
-  readonly running: boolean;
-  readonly steeringMode: SteeringMode;
-  readonly detailsOpen: boolean;
+  readonly steeringMode: SteeringMode | 'send';
   readonly v2?: AgentV2Session;
 }) {
-  return (
+  return async (
     content: string,
     onAccepted: (receipt?: MessageAcceptance) => void,
     answerContext?: AnswerContext,
@@ -43,9 +41,16 @@ export function messageSubmission({
     if (readOnly || verified === undefined) return;
     const message = optimistic.begin(
       content,
-      running ? (steeringMode === 'queue' ? 'queue' : 'interrupt') : undefined,
+      steeringMode === 'send' ? undefined : steeringMode,
       controller.queuedInputs?.items.map((item) => item.commandId),
     );
+    // Show the local draft immediately. Only a confirmed selection may reach
+    // the input journal or the network.
+    if (beforeSend && !(await beforeSend())) {
+      message.discard();
+      onRefused?.();
+      return;
+    }
     return new Promise<void>((resolve) => {
       const settled = () => {
         message.settled();
@@ -58,9 +63,7 @@ export function messageSubmission({
       };
       const send = () => {
         const submit =
-          running && steeringMode === 'interrupt'
-            ? controller.interruptWithMessage
-            : controller.send;
+          steeringMode === 'interrupt' ? controller.interruptWithMessage : controller.send;
         if (submit === undefined) {
           cancelled();
           return;
@@ -76,7 +79,7 @@ export function messageSubmission({
           answerContext,
         ];
         const request =
-          running && steeringMode === 'interrupt'
+          steeringMode === 'interrupt'
             ? controller.interruptWithMessage!(
                 args[0],
                 args[1],
@@ -99,7 +102,9 @@ export function messageSubmission({
           { type: 'agent', id: agentId },
           viewerId ?? verified.owner,
           send,
-          v2 !== undefined && !detailsOpen ? connection.takePrepared : undefined,
+          v2 !== undefined && controller.resourceAvailability.state === 'live'
+            ? connection.takePrepared
+            : undefined,
           cancelled,
         );
       }

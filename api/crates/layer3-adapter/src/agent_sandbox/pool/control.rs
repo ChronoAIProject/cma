@@ -1,5 +1,5 @@
 use super::{
-    AgentSandboxPools, NativePoolBinding, NativePoolClaim, NativePoolClaimRequest,
+    cleanup, AgentSandboxPools, NativePoolBinding, NativePoolClaim, NativePoolClaimRequest,
     NativePoolCleanup, NativePoolSpec, NativePoolStatus, Result,
 };
 use crate::HomeVolumeAttachment;
@@ -7,34 +7,19 @@ use crate::HomeVolumeAttachment;
 /// Native pool effects exposed to durable control-plane workers and operators.
 #[async_trait::async_trait]
 pub trait NativePoolControl: Send + Sync {
-    /// Freeze new admission before the caller rechecks its durable allocations.
-    async fn begin_retirement(&self, _binding: &NativePoolBinding) -> Result<()> {
-        Err(crate::AdapterError::Unsupported(
-            "native pool retirement is unavailable".into(),
-        ))
-    }
-    /// Drain spare capacity after the marker and a fresh complete durable scan.
-    /// Retained homes may still block final definition retirement.
-    async fn drain_pool(
+    /// Prove that a prepared Create's original Claim, its assigned member and
+    /// every owned Pod are gone. Home storage stays with the caller's outbox.
+    async fn finalize_prepared_claim(
         &self,
-        _binding: &NativePoolBinding,
-        _retained_homes: &[HomeVolumeAttachment],
-    ) -> Result<()> {
+        _rollback: &crate::create_allocation::CreateAllocationRollback,
+        _member: &super::NativePoolMember,
+        _journal: &dyn crate::create_allocation::PreparedClaimRollbackJournal,
+    ) -> Result<Option<crate::create_allocation::CreateAllocationFinality>> {
         Err(crate::AdapterError::Unsupported(
-            "native pool drain is unavailable".into(),
+            "prepared Claim rollback is unavailable".into(),
         ))
     }
-    /// Called only after the durable admission barrier and guarded drain.
-    /// False means controller drain or definition deletion is pending.
-    async fn retire_pool(
-        &self,
-        _binding: &NativePoolBinding,
-        _retained_homes: &[HomeVolumeAttachment],
-    ) -> Result<bool> {
-        Err(crate::AdapterError::Unsupported(
-            "native pool retirement is unavailable".into(),
-        ))
-    }
+
     async fn inventory_claims(&self) -> Result<Vec<NativePoolClaim>> {
         Err(crate::AdapterError::Unsupported(
             "native claim inventory is unavailable".into(),
@@ -61,43 +46,64 @@ pub trait NativePoolControl: Send + Sync {
     ) -> Result<NativePoolStatus>;
     async fn inventory(&self) -> Result<Vec<NativePoolStatus>>;
     async fn resize(&self, binding: &NativePoolBinding, replicas: u32) -> Result<NativePoolStatus>;
-    /// Apply the original durable target generation, retaining it across retries.
-    /// A provider without receiver fencing cannot serve replica-mode resizing.
-    async fn resize_fenced(
+    async fn claim(&self, request: &NativePoolClaimRequest) -> Result<NativePoolClaim>;
+    /// Claim using the allocation key derived by the control plane.
+    async fn claim_named(
         &self,
-        _binding: &NativePoolBinding,
-        _target: &super::NativePoolTarget,
-    ) -> Result<NativePoolStatus> {
+        _request: &NativePoolClaimRequest,
+        _allocation_key: &str,
+    ) -> Result<NativePoolClaim> {
         Err(crate::AdapterError::Unsupported(
-            "native pool target fencing is unavailable".into(),
+            "named native pool claims are unavailable".into(),
         ))
     }
-    async fn claim(&self, request: &NativePoolClaimRequest) -> Result<NativePoolClaim>;
     async fn observe_claim(&self, original: &NativePoolClaim) -> Result<NativePoolClaim>;
     async fn adopt_home(&self, original: &NativePoolClaim) -> Result<HomeVolumeAttachment>;
     async fn plan_cleanup(&self, original: &NativePoolCleanup) -> Result<NativePoolCleanup>;
     async fn cleanup(&self, original: &NativePoolCleanup) -> Result<()>;
+    /// Permanent release under the allocation fence, with a durably recorded plan.
+    async fn cleanup_permanent_home(&self, original: &NativePoolCleanup) -> Result<()> {
+        self.cleanup(original).await
+    }
+    /// Whether Warm Pool v2 zero-LIST mode disables legacy fleet LIST endpoints.
+    fn zero_list_enabled(&self) -> bool {
+        false
+    }
+    /// Every Claim, member Sandbox, Pod and PVC still attributed to these CMA
+    /// Sandboxes, from complete listings of each kind.
+    async fn sandbox_census(
+        &self,
+        _sandbox_ids: &std::collections::BTreeSet<String>,
+    ) -> Result<Vec<String>> {
+        Err(crate::AdapterError::Unsupported(
+            "native Sandbox census is unavailable".into(),
+        ))
+    }
 }
 
 #[async_trait::async_trait]
 impl NativePoolControl for AgentSandboxPools {
-    async fn begin_retirement(&self, binding: &NativePoolBinding) -> Result<()> {
-        self.begin_retirement(binding).await
+    fn zero_list_enabled(&self) -> bool {
+        self.zero_list_enabled()
     }
-    async fn drain_pool(
+
+    async fn sandbox_census(
         &self,
-        binding: &NativePoolBinding,
-        retained_homes: &[HomeVolumeAttachment],
-    ) -> Result<()> {
-        self.drain_pool(binding, retained_homes).await
+        sandbox_ids: &std::collections::BTreeSet<String>,
+    ) -> Result<Vec<String>> {
+        self.sandbox_census(sandbox_ids).await
     }
-    async fn retire_pool(
+
+    async fn finalize_prepared_claim(
         &self,
-        binding: &NativePoolBinding,
-        retained_homes: &[HomeVolumeAttachment],
-    ) -> Result<bool> {
-        self.retire_pool(binding, retained_homes).await
+        rollback: &crate::create_allocation::CreateAllocationRollback,
+        member: &super::NativePoolMember,
+        journal: &dyn crate::create_allocation::PreparedClaimRollbackJournal,
+    ) -> Result<Option<crate::create_allocation::CreateAllocationFinality>> {
+        self.finalize_prepared_claim(rollback, member, journal)
+            .await
     }
+
     async fn inventory_claims(&self) -> Result<Vec<NativePoolClaim>> {
         self.inventory_claims().await
     }
@@ -126,15 +132,16 @@ impl NativePoolControl for AgentSandboxPools {
     async fn resize(&self, binding: &NativePoolBinding, replicas: u32) -> Result<NativePoolStatus> {
         self.resize(binding, replicas).await
     }
-    async fn resize_fenced(
-        &self,
-        binding: &NativePoolBinding,
-        target: &super::NativePoolTarget,
-    ) -> Result<NativePoolStatus> {
-        self.resize_fenced(binding, target).await
-    }
+
     async fn claim(&self, request: &NativePoolClaimRequest) -> Result<NativePoolClaim> {
         self.claim(request).await
+    }
+    async fn claim_named(
+        &self,
+        request: &NativePoolClaimRequest,
+        allocation_key: &str,
+    ) -> Result<NativePoolClaim> {
+        self.claim_named(request, allocation_key).await
     }
     async fn observe_claim(&self, original: &NativePoolClaim) -> Result<NativePoolClaim> {
         self.observe_claim(original).await
@@ -147,5 +154,9 @@ impl NativePoolControl for AgentSandboxPools {
     }
     async fn cleanup(&self, original: &NativePoolCleanup) -> Result<()> {
         self.cleanup(original).await
+    }
+    async fn cleanup_permanent_home(&self, original: &NativePoolCleanup) -> Result<()> {
+        self.cleanup_home(original, cleanup::CleanupCause::PermanentRelease)
+            .await
     }
 }

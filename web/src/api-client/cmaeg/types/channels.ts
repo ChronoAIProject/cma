@@ -115,7 +115,7 @@ export const CustomAttachmentsSchema = object({
 });
 export type CustomAttachments = Output<typeof CustomAttachmentsSchema>;
 
-const TelegramSourceSchema = object({
+const telegramSourceFields = {
   topic_lifecycle: optional(boolean),
   topic_creation: optional(boolean),
   message_events: optional(boolean),
@@ -124,6 +124,14 @@ const TelegramSourceSchema = object({
   bot_id: text,
   bot_username: optional(nullable(text)),
   type: enumeration('telegram'),
+};
+const TelegramSourceSchema = object({
+  ...telegramSourceFields,
+  member_join_chat_ids: optional(array(text)),
+});
+const TelegramSourceRequestSchema = object({
+  ...telegramSourceFields,
+  member_join_chat_ids: optional(nullable(array(text))),
 });
 
 export const SourceRequestSchema = tagged(
@@ -155,7 +163,7 @@ export const SourceRequestSchema = tagged(
       conversation_history: optional(boolean),
       type: enumeration('discord'),
     }),
-    telegram: TelegramSourceSchema,
+    telegram: TelegramSourceRequestSchema,
     nyxid_relay: object({
       admission: AdmissionPolicySchema,
       bot_id: optional(nullable(text)),
@@ -168,6 +176,7 @@ export const SourceRequestSchema = tagged(
       verify_raw_event: optional(boolean),
       lark_resources: optional(nullable(LarkResourceBindingSchema)),
       lark_message_effects: optional(nullable(LarkMessageEffectsBindingSchema)),
+      member_join_chat_ids: optional(nullable(array(text))),
       type: enumeration('nyxid_relay'),
     }),
     custom: object({
@@ -386,6 +395,7 @@ export const SourceSchema = tagged(
       verify_raw_event: optional(boolean),
       lark_resources: optional(nullable(LarkResourceBindingSchema)),
       lark_message_effects: optional(nullable(LarkMessageEffectsBindingSchema)),
+      member_join_chat_ids: optional(array(text)),
       type: enumeration('nyxid_relay'),
     }),
     custom: object({
@@ -459,7 +469,7 @@ export const ChannelPageSchema = object({
 });
 export type ChannelPage = Output<typeof ChannelPageSchema>;
 
-export const ChannelUpdateRequestSchema = object({
+const channelUpdateFields = {
   durable_custom_execution: optional(nullable(boolean)),
   connection_ref: optional(nullable(text)),
   connection_admission: optional(nullable(AdmissionPolicySchema)),
@@ -472,5 +482,17 @@ export const ChannelUpdateRequestSchema = object({
   reply: ReplyPolicySchema,
   schema_version: integer,
   sources: array(SourceRequestSchema),
-});
+} as const;
+export const ChannelUpdateRequestSchema = object(channelUpdateFields);
+
+export function validateChannelUpdateProjection(
+  value: Record<string, unknown>,
+  changed: readonly string[],
+) {
+  for (const key of changed) {
+    if (Object.hasOwn(channelUpdateFields, key)) {
+      channelUpdateFields[key as keyof typeof channelUpdateFields](value[key]);
+    }
+  }
+}
 export type ChannelUpdateRequest = Output<typeof ChannelUpdateRequestSchema>;

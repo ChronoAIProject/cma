@@ -3,6 +3,7 @@ use crate::sandbox::store::{AgentMessageCheckpoint, Page, PageRequest, SandboxSt
 use crate::sandbox::{Agent, AgentUpdateOutcome, MAX_DURABLE_AGENT_MESSAGE_BYTES};
 use crate::{AgentId, SubjectId};
 use std::sync::atomic::{AtomicBool, Ordering};
+use tokio::sync::broadcast::error::TryRecvError;
 
 #[path = "agent_message_anchor_tests.rs"]
 mod anchor_tests;
@@ -31,7 +32,7 @@ async fn replacement_recorder_recovers_private_prefix_before_suffix_and_terminal
             &working.id,
             1,
             &mut assembly,
-            message_chunk("reply", "prefix "),
+            &message_chunk("reply", "prefix "),
             NOW.into(),
         )
         .await
@@ -57,7 +58,7 @@ async fn replacement_recorder_recovers_private_prefix_before_suffix_and_terminal
             &working.id,
             1,
             &mut fresh,
-            message_chunk("reply", "suffix"),
+            &message_chunk("reply", "suffix"),
             NOW.into(),
         )
         .await
@@ -71,7 +72,7 @@ async fn replacement_recorder_recovers_private_prefix_before_suffix_and_terminal
             &working.id,
             1,
             &mut AgentMessageAssembly::default(),
-            turn_ended(),
+            &turn_ended(),
             NOW.into(),
         )
         .await
@@ -100,7 +101,7 @@ async fn semantic_boundary_commits_old_message_and_recovers_only_new_prefix() {
             &working.id,
             1,
             &mut assembly,
-            message_chunk("first", "first answer"),
+            &message_chunk("first", "first answer"),
             NOW.into(),
         )
         .await
@@ -110,7 +111,7 @@ async fn semantic_boundary_commits_old_message_and_recovers_only_new_prefix() {
             &working.id,
             1,
             &mut assembly,
-            message_chunk("second", "second "),
+            &message_chunk("second", "second "),
             NOW.into(),
         )
         .await
@@ -123,13 +124,13 @@ async fn semantic_boundary_commits_old_message_and_recovers_only_new_prefix() {
             &working.id,
             1,
             &mut fresh,
-            message_chunk("second", "answer"),
+            &message_chunk("second", "answer"),
             NOW.into(),
         )
         .await
         .unwrap();
     replacement
-        .record_update(&working.id, 1, &mut fresh, turn_ended(), NOW.into())
+        .record_update(&working.id, 1, &mut fresh, &turn_ended(), NOW.into())
         .await
         .unwrap();
     assert_eq!(
@@ -147,7 +148,7 @@ async fn foreign_native_generation_or_turn_cannot_restore_message_content() {
                 &working.id,
                 1,
                 &mut AgentMessageAssembly::default(),
-                message_chunk("reply", "foreign prefix "),
+                &message_chunk("reply", "foreign prefix "),
                 NOW.into(),
             )
             .await
@@ -173,7 +174,7 @@ async fn foreign_native_generation_or_turn_cannot_restore_message_content() {
                 &working.id,
                 1,
                 &mut fresh,
-                message_chunk("reply", "current"),
+                &message_chunk("reply", "current"),
                 NOW.into(),
             )
             .await;
@@ -194,7 +195,7 @@ async fn foreign_native_generation_or_turn_cannot_restore_message_content() {
         }
         recorded.unwrap();
         replacement
-            .record_update(&working.id, 1, &mut fresh, turn_ended(), NOW.into())
+            .record_update(&working.id, 1, &mut fresh, &turn_ended(), NOW.into())
             .await
             .unwrap();
         assert_eq!(
@@ -213,7 +214,7 @@ async fn stale_log_anchor_or_oversized_checkpoint_fails_without_public_mutation(
                 &working.id,
                 1,
                 &mut AgentMessageAssembly::default(),
-                message_chunk("reply", "prefix"),
+                &message_chunk("reply", "prefix"),
                 NOW.into(),
             )
             .await
@@ -234,7 +235,7 @@ async fn stale_log_anchor_or_oversized_checkpoint_fails_without_public_mutation(
         let mut fresh = AgentMessageAssembly::default();
         assert!(matches!(
             recorder
-                .record_update(&working.id, 1, &mut fresh, turn_ended(), NOW.into())
+                .record_update(&working.id, 1, &mut fresh, &turn_ended(), NOW.into())
                 .await,
             Err(AgentConversationError::Corrupt(_))
         ));
@@ -252,7 +253,7 @@ async fn unrelated_semantic_write_advances_private_anchor_without_public_message
             &working.id,
             1,
             &mut AgentMessageAssembly::default(),
-            message_chunk("reply", "prefix "),
+            &message_chunk("reply", "prefix "),
             NOW.into(),
         )
         .await
@@ -289,13 +290,13 @@ async fn unrelated_semantic_write_advances_private_anchor_without_public_message
             &working.id,
             1,
             &mut fresh,
-            message_chunk("reply", "suffix"),
+            &message_chunk("reply", "suffix"),
             NOW.into(),
         )
         .await
         .unwrap();
     replacement
-        .record_update(&working.id, 1, &mut fresh, turn_ended(), NOW.into())
+        .record_update(&working.id, 1, &mut fresh, &turn_ended(), NOW.into())
         .await
         .unwrap();
     assert_eq!(
@@ -307,8 +308,13 @@ async fn unrelated_semantic_write_advances_private_anchor_without_public_message
 struct LostCommitReply {
     store: super::super::InMemorySandboxStore,
     fail_next: AtomicBool,
+    publication_error: std::sync::Mutex<Option<SandboxStoreError>>,
     advance_on_read: AtomicBool,
     publish_on_commit: AtomicBool,
+}
+
+thread_local! {
+    static COMMIT_ATTEMPTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[async_trait::async_trait]
@@ -361,6 +367,7 @@ async fn uncertain_checkpoint_and_terminal_retries_recover_exact_original_outcom
     let flaky = Arc::new(LostCommitReply {
         store: store.clone(),
         fail_next: AtomicBool::new(true),
+        publication_error: Default::default(),
         advance_on_read: AtomicBool::new(false),
         publish_on_commit: AtomicBool::new(false),
     });
@@ -370,7 +377,7 @@ async fn uncertain_checkpoint_and_terminal_retries_recover_exact_original_outcom
     let chunk = message_chunk("reply", "exact answer");
     assert!(matches!(
         recorder
-            .record_update(&working.id, 1, &mut assembly, chunk.clone(), NOW.into())
+            .record_update(&working.id, 1, &mut assembly, &chunk, NOW.into())
             .await,
         Err(AgentConversationError::Unavailable(_))
     ));
@@ -389,16 +396,17 @@ async fn uncertain_checkpoint_and_terminal_retries_recover_exact_original_outcom
                 &working.id,
                 1,
                 &mut assembly,
-                message_chunk("reply", "different"),
+                &message_chunk("reply", "different"),
                 NOW.into()
             )
             .await,
         Err(AgentConversationError::InvalidState(_))
     ));
     recorder
-        .record_update(&working.id, 1, &mut assembly, chunk, NOW.into())
+        .record_update(&working.id, 1, &mut assembly, &chunk, NOW.into())
         .await
         .unwrap();
+    assert_eq!(live.try_recv(), Err(TryRecvError::Empty));
     assert_eq!(assembly.content, "exact answer");
     assert_eq!(
         store
@@ -411,7 +419,7 @@ async fn uncertain_checkpoint_and_terminal_retries_recover_exact_original_outcom
     flaky.fail_next.store(true, Ordering::SeqCst);
     assert!(matches!(
         recorder
-            .record_update(&working.id, 1, &mut assembly, turn_ended(), NOW.into())
+            .record_update(&working.id, 1, &mut assembly, &turn_ended(), NOW.into())
             .await,
         Err(AgentConversationError::Unavailable(_))
     ));
@@ -421,7 +429,7 @@ async fn uncertain_checkpoint_and_terminal_retries_recover_exact_original_outcom
         .unwrap()
         .unwrap();
     let outcome = recorder
-        .record_update(&working.id, 1, &mut assembly, turn_ended(), NOW.into())
+        .record_update(&working.id, 1, &mut assembly, &turn_ended(), NOW.into())
         .await
         .unwrap();
     assert_eq!(outcome, terminal_checkpoint.outcome);
@@ -441,7 +449,7 @@ async fn semantic_write_after_message_snapshot_retries_without_losing_prefix() {
             &working.id,
             1,
             &mut AgentMessageAssembly::default(),
-            message_chunk("reply", "prefix "),
+            &message_chunk("reply", "prefix "),
             NOW.into(),
         )
         .await
@@ -449,23 +457,33 @@ async fn semantic_write_after_message_snapshot_retries_without_losing_prefix() {
     let interleaved = Arc::new(LostCommitReply {
         store: store.clone(),
         fail_next: AtomicBool::new(false),
+        publication_error: Default::default(),
         advance_on_read: AtomicBool::new(true),
         publish_on_commit: AtomicBool::new(false),
     });
     let replacement = DurableAgentUpdateRecorder::new(interleaved);
+    let mut live = replacement.subscribe_live(&working.id).unwrap();
     let mut fresh = AgentMessageAssembly::default();
-    replacement
-        .record_update(
+    {
+        let suffix = message_chunk("reply", "suffix");
+        let mut recording = std::pin::pin!(replacement.record_update(
             &working.id,
             1,
             &mut fresh,
-            message_chunk("reply", "suffix"),
+            &suffix,
             NOW.into(),
-        )
-        .await
-        .unwrap();
+        ));
+        for attempt in 1..=2 {
+            assert!(futures_util::poll!(&mut recording).is_pending());
+            assert_eq!(COMMIT_ATTEMPTS.get(), attempt);
+            assert_eq!(live.try_recv(), Err(TryRecvError::Empty));
+        }
+        recording.await.unwrap();
+    }
+    assert_eq!(live.try_recv().unwrap().delta, "suffix");
+    assert_eq!(live.try_recv(), Err(TryRecvError::Empty));
     replacement
-        .record_update(&working.id, 1, &mut fresh, turn_ended(), NOW.into())
+        .record_update(&working.id, 1, &mut fresh, &turn_ended(), NOW.into())
         .await
         .unwrap();
     let logs = store.agent_log(&working.id, 0, 200).await.unwrap();

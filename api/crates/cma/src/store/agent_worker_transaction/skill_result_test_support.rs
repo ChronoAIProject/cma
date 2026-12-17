@@ -1,6 +1,7 @@
 use super::*;
 use crate::store::agent_log_segments::{schema, writer_control, writer_gate};
 use futures_util::TryStreamExt;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::{
     AgentSkillResultGuard, AgentStore, SandboxStore, WorkspaceStore, WorktreeStore,
 };
@@ -85,14 +86,33 @@ pub(crate) async fn change_parent(store: &MongoSandboxStore, agent: &Agent, whic
             let mut parent = store.get_sandbox(&agent.sandbox_id).await.unwrap().unwrap();
             let revision = parent.revision;
             if which == "sandbox" {
-                parent
-                    .begin_pause(layer2_core::now_rfc3339(), None)
+                let at = layer2_core::now_rfc3339();
+                let lease = ActiveOpLease::successor(
+                    parent.operation_lease(),
+                    "skill-result-pause".into(),
+                    MajorOpKind::PauseSandbox,
+                    "skill-result-fixture".into(),
+                    mongodb::bson::DateTime::now().timestamp_millis(),
+                )
+                .unwrap();
+                parent.begin_pause(at, None, lease.clone()).unwrap();
+                let mut fields =
+                    crate::store::sandboxes::sandbox_replacement_fields(&parent).unwrap();
+                fields.insert(
+                    "op_lease",
+                    mongodb::bson::serialize_to_document(&lease).unwrap(),
+                );
+                let update = store
+                    .sandboxes
+                    .update_one(doc! {"_id": parent.id.as_str(), "revision": i64::try_from(revision).unwrap()}, doc! {"$set": fields})
+                    .await
                     .unwrap();
+                assert_eq!(update.matched_count, 1);
             } else {
                 parent.runtime.as_mut().unwrap().runtime_id = "replacement-runtime".into();
                 parent.revision += 1;
+                store.save_sandbox(revision, parent).await.unwrap();
             }
-            store.save_sandbox(revision, parent).await.unwrap();
         }
         "workspace" => {
             let mut parent = store

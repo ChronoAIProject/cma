@@ -8,6 +8,7 @@ use super::{
         MongoSandboxStore, TRANSACTION_ATTEMPTS,
     },
 };
+use crate::store::transaction_terminal::GuardedTerminal as _;
 use futures_util::TryStreamExt;
 use layer2_core::{
     sandbox::store::{
@@ -62,6 +63,31 @@ impl AgentProvenanceBackfillStore for MongoSandboxStore {
         Ok(Page { items: ids, next })
     }
 
+    async fn filter_missing_provenance(
+        &self,
+        ids: Vec<AgentId>,
+    ) -> Result<Vec<AgentId>, SandboxStoreError> {
+        if ids.is_empty() {
+            return Ok(ids);
+        }
+        let raw_ids: Vec<&str> = ids.iter().map(AgentId::as_str).collect();
+        let rows: Vec<_> = self
+            .agent_creation_provenance
+            .find(doc! { "_id": { "$in": raw_ids } })
+            .await
+            .map_err(|_| unavailable())?
+            .try_collect()
+            .await
+            .map_err(|_| unavailable())?;
+        let mut present = std::collections::HashSet::with_capacity(rows.len());
+        for row in &rows {
+            if let Ok(record) = super::agent_provenance::read(row) {
+                present.insert(record.agent_id);
+            }
+        }
+        Ok(ids.into_iter().filter(|id| !present.contains(id)).collect())
+    }
+
     async fn backfill_agent_provenance(
         &self,
         id: &AgentId,
@@ -86,16 +112,16 @@ impl AgentProvenanceBackfillStore for MongoSandboxStore {
                         if !error.contains_label(UNKNOWN_TRANSACTION_COMMIT_RESULT)
                             && (is_transient(&error) || is_duplicate_key(&error)) =>
                     {
-                        let _ = session.abort_transaction().await;
+                        let _ = session.abort_guarded().await;
                         continue;
                     }
                     Err(error) => {
-                        let _ = session.abort_transaction().await;
+                        let _ = session.abort_guarded().await;
                         return Err(map_error(error));
                     }
                 };
             if outcome == ProvenanceBackfillOutcome::Retained {
-                let _ = session.abort_transaction().await;
+                let _ = session.abort_guarded().await;
                 return Ok(outcome);
             }
             match commit_transaction(&mut session).await {

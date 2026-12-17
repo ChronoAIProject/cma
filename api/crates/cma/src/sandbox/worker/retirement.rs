@@ -1,388 +1,69 @@
-use std::time::SystemTime;
+//! Whole-Sandbox retirement runs on the durable outbox after a local seal.
 
-use layer2_core::rfc3339_at;
-use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::sandbox::{Sandbox, SandboxEventKind, SandboxStatus, SandboxWorkStep};
-use layer3_adapter::RuntimeHandle;
+use std::{sync::Arc, time::Duration};
 
-use super::super::native_retirement_finalizer::{NativeRetirementFinalizer, RetirementOutcome};
-use super::support::{
-    adapter_failure, credential_failure, dependency_failure, operation_id, system_time,
-    WorkerFailure,
+use crate::sandbox::native_retire::{RetireTarget, RetirementOutcome, RetirementPublication};
+use crate::store::MongoSandboxStore;
+use layer2_core::sandbox::reviewed_retirement::{
+    ReviewedRetirementMember, ReviewedRetirementOutcome, ReviewedRetirementReceipt,
+    ReviewedRetirementStore,
 };
-use super::{retirement_credentials::custody_provider_ids, SandboxWorker};
+use layer2_core::sandbox::store::SandboxStoreError;
+use layer2_core::SandboxId;
 
-impl SandboxWorker {
-    pub(super) async fn stop_agents(
-        &self,
-        mut sandbox: Sandbox,
-        now: SystemTime,
-    ) -> Result<(), SandboxStoreError> {
-        let finalizer = self
-            .config
-            .retirement_finalizer
-            .as_ref()
-            .filter(|_| NativeRetirementFinalizer::applies(&sandbox));
-        if let Some(finalizer) = finalizer {
-            if finalizer.holds_custody(&sandbox).await? {
-                return self
-                    .finalize_native_retirement(finalizer, sandbox, now)
-                    .await;
-            }
-        }
-        if let Some(failure) = self
-            .remove_stopped_native_runtime(&mut sandbox, now)
-            .await?
-        {
-            return self.retry_failure(sandbox, failure, now).await;
-        }
-        match self.request_agent_stop(&sandbox).await {
-            Ok(()) => {
-                self.advance(
-                    sandbox,
-                    SandboxWorkStep::RevokeRetirementCredentials,
-                    now,
-                    SandboxEventKind::WorkStepCompleted {
-                        step: SandboxWorkStep::StopAgents,
-                    },
-                )
-                .await
-            }
-            Err(super::SandboxDependencyError::AgentsStopping)
-                if finalizer.is_some_and(|finalizer| finalizer.admission_enabled()) =>
-            {
-                self.finalize_native_retirement(
-                    finalizer.expect("selected finalizer"),
-                    sandbox,
-                    now,
-                )
-                .await
-            }
-            Err(error) => {
-                self.retry_failure(sandbox, dependency_failure(error), now)
-                    .await
-            }
-        }
+struct ReviewedRetirement<W> {
+    store: Arc<MongoSandboxStore>,
+    wake: W,
+}
+
+impl MongoSandboxStore {
+    /// The operator service accepts a store port. Capture its Outbox wake here
+    /// so the same commit checks apply to ordinary reviewed admission.
+    pub(crate) fn reviewed_retirement_with_wake(
+        self: &Arc<Self>,
+        wake: impl Fn(&SandboxId, &RetirementOutcome) + Send + Sync + 'static,
+    ) -> Arc<dyn ReviewedRetirementStore> {
+        Arc::new(ReviewedRetirement {
+            store: Arc::clone(self),
+            wake,
+        })
     }
+}
 
-    async fn finalize_native_retirement(
+#[async_trait::async_trait]
+impl<W> ReviewedRetirementStore for ReviewedRetirement<W>
+where
+    W: Fn(&SandboxId, &RetirementOutcome) + Send + Sync,
+{
+    async fn admit_reviewed_retirement(
         &self,
-        finalizer: &NativeRetirementFinalizer,
-        mut sandbox: Sandbox,
-        now: SystemTime,
-    ) -> Result<(), SandboxStoreError> {
-        let mut result = finalizer.finalize(&sandbox, &self.config.holder).await;
-        if matches!(result, Ok(RetirementOutcome::GracefulWithCustody)) {
-            if let Err(error) = self.request_agent_stop(&sandbox).await {
-                return self
-                    .retry_failure(sandbox, dependency_failure(error), now)
-                    .await;
-            }
-            let mut cleaned = sandbox.clone();
-            if let Some(failure) = self.prepare_retirement_cleanup(&mut cleaned, now).await? {
-                return self.retry_failure(sandbox, failure, now).await;
-            }
-            sandbox = cleaned;
-            result = finalizer
-                .finish_graceful_stop(&sandbox, &self.config.holder)
-                .await;
-        }
-        let reason = match result {
-            Ok(RetirementOutcome::Settled | RetirementOutcome::Superseded) => return Ok(()),
-            Ok(RetirementOutcome::GracefulPending | RetirementOutcome::GracefulWithCustody) => {
-                "sandbox agents are still stopping"
-            }
-            Ok(RetirementOutcome::ProviderPending(reason)) => reason,
-            Err(SandboxStoreError::Conflict) => "native retirement authority changed",
-            Err(error) => return Err(error),
-        };
-        self.retry_failure(sandbox, WorkerFailure::waiting(reason), now)
+        member: &ReviewedRetirementMember,
+        now: &str,
+    ) -> Result<ReviewedRetirementOutcome, SandboxStoreError> {
+        self.store
+            .admit_reviewed_retirement_with_wake(member, now, &self.wake)
             .await
     }
 
-    async fn request_agent_stop(
+    async fn reviewed_retirement_receipt(
         &self,
-        sandbox: &Sandbox,
-    ) -> Result<(), super::SandboxDependencyError> {
-        let runtime = sandbox
-            .runtime
-            .as_ref()
-            .map(|binding| RuntimeHandle(binding.runtime_id.clone()));
-        self.dependencies
-            .agents
-            .stop_live_agents(sandbox, runtime.as_ref(), &operation_id(sandbox))
+        id: &SandboxId,
+        batch: &str,
+        member: &str,
+    ) -> Result<Option<ReviewedRetirementReceipt>, SandboxStoreError> {
+        self.store
+            .reviewed_retirement_receipt(id, batch, member)
             .await
     }
+}
 
-    pub(super) async fn revoke_for_retirement(
-        &self,
-        mut sandbox: Sandbox,
-        now: SystemTime,
-    ) -> Result<(), SandboxStoreError> {
-        if let Err(failure) = self.settle_retirement_credentials(&mut sandbox, now).await {
-            return self.retry_failure(sandbox, failure, now).await;
-        }
-        self.advance(
-            sandbox,
-            SandboxWorkStep::TeardownRuntime,
-            now,
-            SandboxEventKind::WorkStepCompleted {
-                step: SandboxWorkStep::RevokeRetirementCredentials,
-            },
-        )
-        .await
-    }
-
-    pub(super) async fn mark_retired(
-        &self,
-        mut sandbox: Sandbox,
-        now: SystemTime,
-    ) -> Result<(), SandboxStoreError> {
-        if sandbox.runtime.is_some() || sandbox.lifecycle.suspended_runtime.is_some() {
-            return Err(SandboxStoreError::Corrupt(
-                "home release still has a bound runtime".into(),
-            ));
-        }
-        if let Some(failure) = self.cleanup_native_home(&mut sandbox, now).await? {
-            return self.retry_failure(sandbox, failure, now).await;
-        }
-        if sandbox.lifecycle.background_checkpoint.is_some() {
-            return self
-                .retry_failure(
-                    sandbox,
-                    WorkerFailure::waiting("finishing background snapshot cleanup"),
-                    now,
-                )
-                .await;
-        }
-        if let Some(failure) = self.prepare_retirement_cleanup(&mut sandbox, now).await? {
-            return self.retry_failure(sandbox, failure, now).await;
-        }
-        if let Some(home) = &mut sandbox.lifecycle.home {
-            if let Err(error) =
-                crate::sandbox::home::release_home(self.dependencies.adapter.as_ref(), home).await
-            {
-                return self
-                    .retry_failure(sandbox, adapter_failure(error), now)
-                    .await;
-            }
-        }
-        let policy = match self.config.policy.current_sandbox_policy().await {
-            Ok(policy) => policy,
-            Err(_) => {
-                return self
-                    .retry_failure(
-                        sandbox,
-                        WorkerFailure::retryable("sandbox policy is unavailable"),
-                        now,
-                    )
-                    .await
-            }
-        };
-        // Agent-sandbox owns the runtime state on the durable home PVC. CMA
-        // does not purge checkpoint archives during retirement.
-        let purge_at = now + policy.retention_grace;
-        sandbox.purge_after = Some(rfc3339_at(purge_at));
-        let next = if sandbox.credential.revoke_debt.is_empty() {
-            SandboxWorkStep::WaitForPurge
-        } else {
-            SandboxWorkStep::RetryRetiredRevocations
-        };
-        let ready = if next == SandboxWorkStep::WaitForPurge {
-            purge_at
-        } else {
-            now
-        };
-        self.advance_status_at(sandbox, SandboxStatus::Retired, next, now, ready)
-            .await
-    }
-
-    pub(super) async fn retry_retired_revoke(
-        &self,
-        mut sandbox: Sandbox,
-        now: SystemTime,
-    ) -> Result<(), SandboxStoreError> {
-        let Some(debt) = sandbox.credential.revoke_debt.first().cloned() else {
-            let ready = sandbox
-                .purge_after
-                .as_deref()
-                .and_then(system_time)
-                .unwrap_or(now);
-            return self
-                .advance_at(
-                    sandbox,
-                    SandboxWorkStep::WaitForPurge,
-                    now,
-                    ready,
-                    SandboxEventKind::WorkStepCompleted {
-                        step: SandboxWorkStep::RetryRetiredRevocations,
-                    },
-                )
-                .await;
-        };
-        match self
-            .dependencies
-            .credentials
-            .revoke(&sandbox, &debt.provider_key_id)
-            .await
-        {
-            Ok(()) => {
-                if let Err(error) = self
-                    .dependencies
-                    .credentials
-                    .forget_provider(&sandbox.id, &debt.provider_key_id)
-                    .await
-                {
-                    return self
-                        .retry_failure(sandbox, credential_failure(error), now)
-                        .await;
-                }
-                sandbox.credential.revoke_debt.remove(0);
-                let (next, ready) = if sandbox.credential.revoke_debt.is_empty() {
-                    (
-                        SandboxWorkStep::WaitForPurge,
-                        sandbox
-                            .purge_after
-                            .as_deref()
-                            .and_then(system_time)
-                            .unwrap_or(now),
-                    )
-                } else {
-                    (SandboxWorkStep::RetryRetiredRevocations, now)
-                };
-                self.advance_at(
-                    sandbox,
-                    next,
-                    now,
-                    ready,
-                    SandboxEventKind::WorkStepCompleted {
-                        step: SandboxWorkStep::RetryRetiredRevocations,
-                    },
-                )
-                .await
-            }
-            Err(error) => {
-                self.retry_failure(sandbox, credential_failure(error), now)
-                    .await
-            }
-        }
-    }
-
-    pub(super) async fn ready_to_purge(
-        &self,
-        mut sandbox: Sandbox,
-        now: SystemTime,
-    ) -> Result<(), SandboxStoreError> {
-        if let Err(error) = self
-            .dependencies
-            .credentials
-            .settle_revocations(&sandbox)
-            .await
-        {
-            return self
-                .retry_failure(sandbox, credential_failure(error), now)
-                .await;
-        }
-        let custodied = match self.dependencies.credentials.custodied(&sandbox.id).await {
-            Ok(values) => values,
-            Err(error) => {
-                return self
-                    .retry_failure(sandbox, credential_failure(error), now)
-                    .await
-            }
-        };
-        let ids = match custody_provider_ids(&sandbox, &custodied) {
-            Ok(ids) => ids,
-            Err(failure) => return self.retry_failure(sandbox, failure, now).await,
-        };
-        if !ids.is_empty() || !sandbox.credential.revoke_debt.is_empty() {
-            for id in ids {
-                sandbox.credential.queue_revoke(id, rfc3339_at(now));
-            }
-            return self.defer_purge_for_revocation(sandbox, now).await;
-        }
-        self.advance(
-            sandbox,
-            SandboxWorkStep::Purge,
-            now,
-            SandboxEventKind::WorkStepCompleted {
-                step: SandboxWorkStep::WaitForPurge,
-            },
-        )
-        .await
-    }
-
-    pub(super) async fn purge(
-        &self,
-        mut sandbox: Sandbox,
-        now: SystemTime,
-    ) -> Result<(), SandboxStoreError> {
-        if !sandbox.credential.revoke_debt.is_empty() {
-            return self.defer_purge_for_revocation(sandbox, now).await;
-        }
-        if let Err(error) = self
-            .dependencies
-            .credentials
-            .settle_revocations(&sandbox)
-            .await
-        {
-            return self
-                .retry_failure(sandbox, credential_failure(error), now)
-                .await;
-        }
-        let custodied = match self.dependencies.credentials.custodied(&sandbox.id).await {
-            Ok(values) => values,
-            Err(error) => {
-                return self
-                    .retry_failure(sandbox, credential_failure(error), now)
-                    .await
-            }
-        };
-        let ids = match custody_provider_ids(&sandbox, &custodied) {
-            Ok(ids) => ids,
-            Err(failure) => return self.retry_failure(sandbox, failure, now).await,
-        };
-        if !ids.is_empty() {
-            for id in ids {
-                sandbox.credential.queue_revoke(id, rfc3339_at(now));
-            }
-            return self.defer_purge_for_revocation(sandbox, now).await;
-        }
-        self.dependencies
-            .store
-            .purge_sandbox(&sandbox.id, sandbox.revision, &rfc3339_at(now))
-            .await
-    }
-
-    async fn defer_purge_for_revocation(
-        &self,
-        sandbox: Sandbox,
-        now: SystemTime,
-    ) -> Result<(), SandboxStoreError> {
-        let step = sandbox.work.step;
-        self.advance(
-            sandbox,
-            SandboxWorkStep::RetryRetiredRevocations,
-            now,
-            SandboxEventKind::WorkStepFailed {
-                step,
-                failure: WorkerFailure::retryable("credential cleanup remained before purge")
-                    .typed(),
-            },
-        )
-        .await
-    }
-
-    pub(super) async fn fail_corrupt_claim(
-        &self,
-        sandbox: Sandbox,
-        now: SystemTime,
-    ) -> Result<(), SandboxStoreError> {
-        self.handle_failure(
-            sandbox,
-            WorkerFailure::terminal_security("sandbox lifecycle state is inconsistent"),
-            now,
-        )
-        .await
-    }
+/// Discovery supplies the current MongoDB Retire lease. The publication
+/// transaction rechecks its fence, original seal and settlement evidence.
+pub(crate) async fn resume_retirement(
+    store: &MongoSandboxStore,
+    target: &RetireTarget<'_>,
+    now_ms: i64,
+    retention: Duration,
+) -> Result<RetirementPublication, SandboxStoreError> {
+    store.publish_retirement(target, now_ms, retention).await
 }

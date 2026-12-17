@@ -22,8 +22,9 @@ use crate::{
     delivery::{
         durable::DeliveryCoordinator,
         gate::{SendGate, NO_CHAT_ROUTE},
-        intents::DeliveryOutcome,
+        intents::{DeliveryOutcome, ReplySource},
         local_stream::LocalStreamOutcome,
+        wire_keys::WireIdentity,
     },
     ingress::routing_store::{AdmittedPlan, StoredTarget},
     providers::{ProviderClient, RecoveryIdentity},
@@ -51,6 +52,7 @@ impl MediaDelivery {
         lease: &mut MediaLease,
     ) -> Result<(), ExecutionError> {
         self.store.0.require_reply_open(plan, target).await?;
+        self.store.0.require_turn_running(plan, target).await?;
         let kinds: Vec<_> = lease
             .state()
             .supplements
@@ -132,7 +134,11 @@ impl MediaDelivery {
                     String::new()
                 };
                 let custom = is_custom_origin(&body).then(|| {
-                    CustomCheckpoint::new(&super::model::delivery_event(plan, target), &body, true)
+                    CustomCheckpoint::new(
+                        &super::model::delivery_event(plan, target),
+                        &body.delivery.policy.sinks,
+                        true,
+                    )
                 });
                 recovered = false;
                 self.store
@@ -186,29 +192,32 @@ impl MediaDelivery {
                         whatsapp_template: None,
                         thread_reply: false,
                     };
+                    let wire = Some(WireIdentity::new(state.id.clone(), Some(plan.admitted_at)));
                     let send = async {
-                        match (body.delivery.destination, destination) {
+                        let dest = match (body.delivery.destination, destination) {
                             (ReplyChoice::Default, Some(destination)) => {
-                                self.coordinator
-                                    .reply_default(
-                                        current,
-                                        event.clone(),
-                                        message,
-                                        gate,
-                                        destination,
-                                        state.id.clone(),
-                                    )
-                                    .await
+                                Some((destination, state.id.clone()))
                             }
-                            (ReplyChoice::Origin, _) => {
-                                self.coordinator
-                                    .reply(current, event.clone(), message, gate)
-                                    .await
+                            (ReplyChoice::Origin, _) => None,
+                            _ => {
+                                return crate::delivery::durable::receipt_for(
+                                    DeliveryOutcome::Rejected {
+                                        reason: "media_destination_missing".into(),
+                                    },
+                                );
                             }
-                            _ => crate::delivery::durable::receipt_for(DeliveryOutcome::Rejected {
-                                reason: "media_destination_missing".into(),
-                            }),
-                        }
+                        };
+                        self.coordinator
+                            .reply_for_response(
+                                current,
+                                event.clone(),
+                                message,
+                                gate,
+                                dest,
+                                (ReplySource::Stream, None),
+                                wire,
+                            )
+                            .await
                     };
                     let receipt = scope
                         .run(
@@ -294,7 +303,11 @@ impl MediaDelivery {
             .ok_or(ExecutionError::Unsupported)?;
         let event = super::model::delivery_event(plan, target);
         let mut evidence = state.custom.clone().ok_or(ExecutionError::Corrupt)?;
-        if !evidence.valid_for(&CustomCheckpoint::new(&event, body, true)) {
+        if !evidence.valid_for(&CustomCheckpoint::new(
+            &event,
+            &body.delivery.policy.sinks,
+            true,
+        )) {
             return Err(ExecutionError::Corrupt);
         }
         if recovered {
@@ -385,6 +398,7 @@ impl MediaDelivery {
                             data.clone(),
                             &destination,
                             gate.as_ref(),
+                            (state.id.as_str(), plan.admitted_at, index as u32),
                         ),
                     ),
                 )

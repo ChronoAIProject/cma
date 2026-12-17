@@ -4,10 +4,7 @@ use crate::store::bindings::mongo_tests::{binding, NOW};
 use crate::store::{AuthEncryptionKey, MongoSandboxCredentialStore};
 use base64::Engine;
 use layer2_core::sandbox::store::{SandboxStore, WorkAuthorityProtocol, WorkspaceStore};
-use layer2_core::sandbox::{
-    RuntimeBinding, Sandbox, SandboxStatus, SandboxWorkStep, Workspace, WorkspaceStatus,
-    WorkspaceWorkStep,
-};
+use layer2_core::sandbox::{RuntimeBinding, Sandbox, SandboxStatus, Workspace, WorkspaceStatus};
 use mongodb::event::{command::CommandEvent, EventHandler};
 use mongodb::options::ClientOptions;
 use ring::rand::{SecureRandom, SystemRandom};
@@ -145,7 +142,7 @@ impl Fixture {
             .unwrap();
         let mut sandbox = admission_tests::sandbox(&binding);
         sandbox.status = SandboxStatus::Active;
-        sandbox.work.schedule(SandboxWorkStep::None, NOW.into());
+        sandbox.work = layer2_core::sandbox::SandboxWorkState::settled(NOW.into());
         sandbox.runtime = Some(RuntimeBinding {
             boot_id: None,
             runtime_id: "retained-runtime".into(),
@@ -161,7 +158,7 @@ impl Fixture {
         workspace.status = WorkspaceStatus::Ready;
         workspace.resolved_commit = Some("a".repeat(40));
         workspace.ready_at = Some(NOW.into());
-        workspace.work.schedule(WorkspaceWorkStep::None, NOW.into());
+        workspace.work.reset_schedule(NOW.into());
         if schema >= 3 {
             sandbox.work.authority_protocol = Some(WorkAuthorityProtocol::RenewedV1);
             workspace.work.authority_protocol = Some(WorkAuthorityProtocol::RenewedV1);

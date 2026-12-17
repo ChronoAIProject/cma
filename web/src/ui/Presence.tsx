@@ -11,10 +11,10 @@ import {
 import './Presence.css';
 
 const motionQuery = '(prefers-reduced-motion: reduce)';
-const ExitingContext = createContext(false);
+export const PresenceExitingContext = createContext(false);
 
 /** A conditionally mounted dialog must also release its portalled contents. */
-export const usePresenceExiting = () => useContext(ExitingContext);
+export const usePresenceExiting = () => useContext(PresenceExitingContext);
 const reducedMotion = () => window.matchMedia(motionQuery).matches;
 const subscribeMotion = (notify: () => void) => {
   const query = window.matchMedia(motionQuery);
@@ -52,13 +52,13 @@ export function Presence({ children }: { readonly children: NoticeElement | null
   const element = current ?? last;
   if (!present || element === null) return null;
   return (
-    <ExitingContext value={exiting}>
+    <PresenceExitingContext value={exiting}>
       {cloneElement(element, {
         ...presenceAttributes(exiting),
         'aria-hidden': exiting ? true : element.props['aria-hidden'],
         inert: exiting || element.props.inert,
       })}
-    </ExitingContext>
+    </PresenceExitingContext>
   );
 }
 

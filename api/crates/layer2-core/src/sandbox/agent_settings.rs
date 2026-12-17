@@ -134,7 +134,7 @@ impl AgentOperationService {
             .validate()
             .map_err(|error| AgentOperationError::InvalidRequest(error.to_string()))?;
         for _ in 0..MAX_OPERATION_COMMIT_RETRIES {
-            let current = self.owned_agent(caller, id).await?;
+            let (current, parent_snapshot) = self.owned_agent(caller, id).await?;
             let mut settings = settings.clone();
             if settings.system_prompt.is_none() {
                 settings.system_prompt = current.settings().system_prompt;
@@ -145,7 +145,7 @@ impl AgentOperationService {
             {
                 return Err(AgentOperationError::PreferencesRevisionMismatch);
             }
-            if current.work.step != super::AgentWorkStep::None
+            if !current.work.is_settled()
                 || current.status != AgentStatus::Ready
                 || current.conversation.active_turn.is_some()
                 || current
@@ -167,7 +167,7 @@ impl AgentOperationService {
             if current.settings() == settings {
                 return Ok(current);
             }
-            let (parent, queues) = self.parent_admission(&current).await?;
+            let (parent, queues) = self.parent_admission(&current, parent_snapshot).await?;
             if queues {
                 return Err(AgentOperationError::StatusConflict {
                     status: current.status,
@@ -175,7 +175,15 @@ impl AgentOperationService {
             }
             let target = runtime_target(&current)?;
             let required = vec![RuntimeCapability::Conversation];
-            self.require_runtime(&target, &required).await?;
+            let connection = self
+                .runtimes
+                .resolve_for_settings(&target)
+                .await
+                .map_err(|error| AgentOperationError::RuntimeUnavailable(error.to_string()))?;
+            connection
+                .capabilities
+                .require(required.iter().copied())
+                .map_err(|capability| AgentOperationError::CapabilityUnsupported { capability })?;
             if settings.system_prompt != current.settings().system_prompt
                 && !self.system_prompt_supported(&current).await
             {
@@ -199,7 +207,7 @@ impl AgentOperationService {
                         AgentOperationError::Corrupt("preferences revision overflow".into())
                     })?;
             }
-            next.conversation.operation = Some(new_operation(
+            let operation = new_operation(
                 sequence,
                 &target,
                 sequence,
@@ -208,28 +216,36 @@ impl AgentOperationService {
                     previous: previous.clone(),
                 },
                 &at,
-            )?);
+            )?;
+            next.conversation.operation = Some(operation.clone());
             let logs = vec![operation_log(&next, sequence)?];
+            let mut recovery =
+                super::agent_runtime::ReconnectOnDrop::new(self.runtimes.clone(), target.clone());
+            recovery.settings_writer = Some(connection.input);
+            recovery.awaiting_admission = Some(Box::new(super::agent_runtime::SettingsAdmission {
+                store: self.store.clone(),
+                operation,
+            }));
             match self
                 .commit_admission(&current, next, logs, at, parent)
                 .await
             {
                 Ok(_) => {
-                    let mut recovery = SettingsRecoveryOnDrop {
-                        runtimes: self.runtimes.clone(),
-                        target: target.clone(),
-                        armed: true,
-                    };
+                    recovery.awaiting_admission = None;
                     let result = self
-                        .dispatch_prepared(PreparedAgentOperation {
-                            target,
-                            operation_sequence: sequence,
-                            turn_sequence: sequence,
-                            required,
-                            input: settings.runtime_input(),
-                            rollback: PreWriteRollback::Settings(previous),
-                            queued_message_sequence: None,
-                        })
+                        .dispatch_with_recovery(
+                            PreparedAgentOperation {
+                                target,
+                                operation_sequence: sequence,
+                                turn_sequence: sequence,
+                                required,
+                                input: settings.runtime_input(),
+                                rollback: PreWriteRollback::Settings(previous),
+                                queued_message_sequence: None,
+                            },
+                            None,
+                            Some(&mut recovery),
+                        )
                         .await;
                     recovery.armed = matches!(
                         result,
@@ -238,28 +254,16 @@ impl AgentOperationService {
                     );
                     return result.map(|receipt| receipt.agent);
                 }
-                Err(AgentOperationError::Conflict) => continue,
-                Err(error) => return Err(error),
+                Err(AgentOperationError::Conflict) => {
+                    recovery.armed = false;
+                    continue;
+                }
+                Err(error) => {
+                    recovery.armed = matches!(error, AgentOperationError::Unavailable(_));
+                    return Err(error);
+                }
             }
         }
         Err(AgentOperationError::ConfigurationAdmissionConflict)
-    }
-}
-
-struct SettingsRecoveryOnDrop {
-    runtimes: std::sync::Arc<dyn super::AgentRuntimeRegistry>,
-    target: super::AgentRuntimeTarget,
-    armed: bool,
-}
-
-impl Drop for SettingsRecoveryOnDrop {
-    fn drop(&mut self) {
-        if self.armed {
-            let runtimes = self.runtimes.clone();
-            let target = self.target.clone();
-            tokio::spawn(async move {
-                let _ = runtimes.request_reconnect(&target).await;
-            });
-        }
     }
 }

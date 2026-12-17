@@ -1,9 +1,9 @@
 import type { AgentEvent, AgentLiveEvent, AgentStatus, AgentUsage } from '../api/types';
 import { orderEntries } from './chronology';
 export { conversationFromTranscript } from './transcript';
-import { durableUsage } from './usage';
+import { durableUsage, liveUsage } from './usage';
 import { clearLiveGapRun, durableAssistantMessage, liveMessage } from './liveMessage';
-import { liveTool, updateTool } from './toolCalls';
+import { liveTool, reportToolExitCode, updateTool } from './toolCalls';
 import { setPlan } from './plans';
 import { descriptionSource, durableRuntimeMetadata, mergeRuntimeMetadata } from './runtimeMetadata';
 import { sessionCommands } from './slashCommands';
@@ -38,7 +38,7 @@ function foldDurableEvent(state: ConversationState, event: AgentEvent): Conversa
       return {
         ...(kind.type === 'turn_started'
           ? startTurn(next, String(number(kind.turn_sequence) ?? event.seq), event.appendedAt)
-          : next),
+          : { ...next, conversationOpenedSequence: event.seq }),
         recovery: next.recovery.filter(
           (notice) => !notice.id.startsWith('sign-in:') && notice.id !== 'live-sign-in',
         ),
@@ -91,32 +91,44 @@ function foldDurableEvent(state: ConversationState, event: AgentEvent): Conversa
         true,
       );
     }
+    case 'tool_exit_code_reported':
+      return reportToolExitCode(next, kind.call_id, kind.exit_code);
     case 'tool_output_reported':
     case 'tool_call_updated': {
       const id = text(kind.call_id);
       const current = next.toolCalls.find((tool) => tool.id === id);
       if (id === undefined || current === undefined) return next;
       const output = object(kind.output);
-      return updateTool(next, {
-        ...current,
-        title: text(kind.title) ?? current.title,
-        status: text(kind.status) ?? current.status,
-        finishedAt: ['completed', 'failed', 'cancelled', 'error'].includes(text(kind.status) ?? '')
-          ? (current.finishedAt ?? event.appendedAt)
-          : current.finishedAt,
-        output:
-          typeof output?.text === 'string' && typeof output.truncated === 'boolean'
-            ? { text: output.text, truncated: output.truncated }
-            : current.output,
-      });
+      return updateTool(
+        next,
+        {
+          ...current,
+          title: text(kind.title) ?? current.title,
+          status: text(kind.status) ?? current.status,
+          finishedAt: ['completed', 'failed', 'cancelled', 'error'].includes(
+            text(kind.status) ?? '',
+          )
+            ? (current.finishedAt ?? event.appendedAt)
+            : current.finishedAt,
+          output:
+            typeof output?.text === 'string' && typeof output.truncated === 'boolean'
+              ? { text: output.text, truncated: output.truncated }
+              : current.output,
+        },
+        false,
+        event.appendedAt,
+      );
     }
     case 'approval_requested': {
       const id = text(kind.approval_id);
       if (id === undefined) return next;
+      if (next.approvals.some((approval) => approval.id === id && approval.source === 'external'))
+        throw new Error('Native approval conflicts with an external approval identity.');
       return {
         ...next,
         approvals: upsert(next.approvals, {
           id,
+          runId: next.activeRunId,
           reason: text(kind.action) ?? 'confirmation',
           message: text(kind.detail),
         }),
@@ -124,7 +136,9 @@ function foldDurableEvent(state: ConversationState, event: AgentEvent): Conversa
     }
     case 'approval_resolved': {
       const id = text(kind.approval_id);
-      const current = next.approvals.find((approval) => approval.id === id);
+      const current = next.approvals.find(
+        (approval) => approval.id === id && approval.source !== 'external',
+      );
       if (id === undefined || current === undefined) return next;
       return {
         ...next,
@@ -135,7 +149,7 @@ function foldDurableEvent(state: ConversationState, event: AgentEvent): Conversa
       };
     }
     case 'plan_set':
-      return setPlan(next, next.activeRunId, kind.entries);
+      return setPlan(next, next.activeRunId, kind.entries, event.appendedAt);
     case 'usage':
       return durableUsage(next, {
         ...kind,
@@ -241,12 +255,13 @@ function foldDurableEvent(state: ConversationState, event: AgentEvent): Conversa
   }
 }
 
-function approvalFrom(value: unknown): ApprovalRequest | undefined {
+function approvalFrom(value: unknown, runId?: string): ApprovalRequest | undefined {
   const item = object(value);
   const id = text(item?.id);
   if (item === undefined || id === undefined) return undefined;
   return {
     id,
+    runId,
     reason: text(item.reason) ?? 'confirmation',
     message: text(item.message),
   };
@@ -268,16 +283,24 @@ function patchState(
       ...state,
       availableCommands: operation === 'remove' ? undefined : sessionCommands(item.value),
     };
-  if (path === '/plan') return setPlan(state, runId, operation === 'remove' ? [] : item.value);
+  if (path === '/plan')
+    return setPlan(state, runId, operation === 'remove' ? [] : item.value, timestamp);
   if (path.startsWith('/pendingApprovals/')) {
     const id = path.slice('/pendingApprovals/'.length).replaceAll('~1', '/').replaceAll('~0', '~');
     if (operation === 'remove') {
-      const current = state.approvals.find((approval) => approval.id === id);
+      const current = state.approvals.find(
+        (approval) => approval.id === id && approval.source !== 'external',
+      );
       return current === undefined
         ? state
         : { ...state, approvals: upsert(state.approvals, { ...current, decision: 'resolved' }) };
     }
-    const approval = approvalFrom(item.value);
+    const approval = approvalFrom(item.value, runId);
+    if (
+      approval &&
+      state.approvals.some((current) => current.id === approval.id && current.source === 'external')
+    )
+      throw new Error('Native approval conflicts with an external approval identity.');
     return approval === undefined
       ? state
       : { ...state, approvals: upsert(state.approvals, approval) };
@@ -301,21 +324,7 @@ function patchState(
           }),
         };
   }
-  if (path === '/usage') {
-    const usage = object(item.value);
-    const turn = object(usage?.currentTurn);
-    return usage === undefined
-      ? state
-      : durableUsage(state, {
-          input_tokens: usage.inputTokens,
-          output_tokens: usage.outputTokens,
-          context_used: usage.contextUsed,
-          context_window: usage.contextWindow,
-          turn_sequence: turn?.turnSequence,
-          turn_input_tokens: turn?.inputTokens,
-          turn_output_tokens: turn?.outputTokens,
-        });
-  }
+  if (path === '/usage') return liveUsage(state, item.value);
   if (path.startsWith('/usage/')) {
     const field = path.slice('/usage/'.length);
     const usage = state.usage ?? {
@@ -334,7 +343,11 @@ function patchState(
       contextWindow: 'contextWindow',
     };
     const key = fields[field];
-    return key === undefined ? state : { ...state, usage: { ...usage, [key]: value } };
+    if (key === undefined) return state;
+    // A legacy partial input patch carries no matching cache observation.
+    const cache =
+      key === 'inputTokens' && value !== usage.inputTokens ? undefined : usage.cachedInputTokens;
+    return { ...state, usage: { ...usage, [key]: value, cachedInputTokens: cache } };
   }
   if (path === '/status' && text(item.value) !== undefined) {
     if (
@@ -407,6 +420,10 @@ function foldLive(
     const value = object(event.value);
     return liveTool(next, { ...event, toolCallId: value?.toolCallId, 'cma:output': value?.output });
   }
+  if (event.type === 'CUSTOM' && event.name === 'cma.tool_exit_code_reported') {
+    const value = object(event.value);
+    return reportToolExitCode(next, value?.toolCallId, value?.exit_code);
+  }
   if (event.type.startsWith('TOOL_CALL_')) return liveTool(next, event);
   if (event.type.includes('REASONING') || event.type.startsWith('THINKING_')) {
     return liveReasoning(next, event);
@@ -417,9 +434,15 @@ function foldLive(
     const outcome = object(event.outcome);
     const interrupts = Array.isArray(outcome?.interrupts) ? outcome.interrupts : [];
     const approvals = interrupts
-      .map(approvalFrom)
+      .map((value) => approvalFrom(value, event.runId))
       .filter((approval): approval is ApprovalRequest => approval !== undefined)
-      .reduce((items, approval) => upsert(items, approval), next.approvals);
+      .reduce(
+        (items, approval) =>
+          items.some((item) => item.id === approval.id && item.source === 'external')
+            ? items
+            : upsert(items, approval),
+        next.approvals,
+      );
     return {
       ...(interrupts.length === 0 ? finishTurn(next, event.runId, event.timestamp) : next),
       turnOutcomes:

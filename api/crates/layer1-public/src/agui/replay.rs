@@ -5,14 +5,15 @@ use std::{collections::VecDeque, time::Duration};
 
 use axum::{
     extract::{Query, State},
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     response::{sse::KeepAlive, IntoResponse, Response, Sse},
 };
 use futures_util::stream;
 use layer2_core::{
     sandbox::{
-        AgentEventStreamAuthorization, AgentLiveDelivery, AgentLiveFragmentKind,
-        AgentLiveSubscription, AgentLogEntry, AgentLogKind, PendingAgentApprovals,
+        agent_observation::durable_read_scope, AgentEventStreamAuthorization, AgentLiveDelivery,
+        AgentLiveFragmentKind, AgentLiveSubscription, AgentLogEntry, AgentLogKind,
+        PendingAgentApprovals,
     },
     AgentId, Caller,
 };
@@ -57,57 +58,138 @@ pub(super) struct ReplayQuery {
     thread_id: String,
     #[serde(default, alias = "after")]
     starting_after: Option<u64>,
+    turn_id: Option<u64>,
+    last_seq_no: Option<u64>,
     follow: Option<bool>,
+}
+
+impl ReplayQuery {
+    fn position(&self) -> Option<(u64, Option<u64>)> {
+        let Some(turn) = self.turn_id else {
+            return self
+                .last_seq_no
+                .is_none()
+                .then_some((self.starting_after.unwrap_or(0), None));
+        };
+        let start = turn.checked_sub(1)?;
+        let after = match (self.starting_after, self.last_seq_no) {
+            (Some(global), Some(local)) if start.checked_add(local) == Some(global) => global,
+            (Some(_), Some(_)) => return None,
+            (Some(global), None) if global >= start => global,
+            (Some(_), None) => return None,
+            (None, local) => start.checked_add(local.unwrap_or(0))?,
+        };
+        Some((after, Some(turn)))
+    }
+    /// Resolve replay cursor, giving a valid `Last-Event-ID` header precedence
+    /// over any original query cursor (`starting_after` / `last_seq_no`) so
+    /// browser `EventSource` reconnects resume from the last delivered event.
+    fn resolve_with_headers(self, headers: &HeaderMap) -> Option<(Self, (u64, Option<u64>))> {
+        let mut values = headers.get_all("last-event-id").iter();
+        let header = match values.next() {
+            None => None,
+            Some(value) => {
+                if values.next().is_some() {
+                    return None;
+                }
+                let raw = value.to_str().ok()?;
+                Some(super::launch_companion::parse_decimal(raw)?)
+            }
+        };
+        let (query_after, turn) = self.position()?;
+        let after = match (header, turn) {
+            (Some(h), Some(turn)) => {
+                let start = turn.checked_sub(1)?;
+                if h < start {
+                    return None;
+                }
+                h
+            }
+            (Some(h), None) => h,
+            (None, _) => query_after,
+        };
+        Some((self, (after, turn)))
+    }
 }
 
 #[utoipa::path(get, path = "/api/v1/agui/events", tag = "ag-ui",
     params(("thread_id" = String, Query), ("starting_after" = Option<u64>, Query),
-    ("after" = Option<u64>, Query), ("follow" = Option<bool>, Query)),
+        ("after" = Option<u64>, Query), ("turn_id" = Option<u64>, Query),
+        ("last_seq_no" = Option<u64>, Query), ("follow" = Option<bool>, Query),
+        ("Last-Event-ID" = Option<String>, Header)),
     responses((status = 200, body = String, content_type = "text/event-stream"),
     (status = 400, body = crate::rest::ProblemDocument), (status = 404, body = crate::rest::ProblemDocument)))]
 pub(super) async fn replay(
     State(state): State<AgentConversationState>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     resource: Option<AuthenticatedResourceCaller>,
+    opening: Option<axum::Extension<layer2_core::account_deletion::OpeningAccountStanding>>,
+    preauthorized: Option<axum::Extension<AgentEventStreamAuthorization>>,
+    headers: HeaderMap,
     query: Result<Query<ReplayQuery>, axum::extract::rejection::QueryRejection>,
 ) -> Response {
-    let Query(query) = match query {
-        Ok(query) => query,
-        Err(_) => {
-            return failure(
-                StatusCode::BAD_REQUEST,
-                "invalid_replay_query",
-                "The replay query is invalid.",
-            )
-        }
+    let Some((query, (after, turn))) = query
+        .ok()
+        .and_then(|Query(query)| query.resolve_with_headers(&headers))
+    else {
+        return failure(
+            StatusCode::BAD_REQUEST,
+            "invalid_replay_query",
+            "The replay query is invalid.",
+        );
     };
     let id = AgentId(query.thread_id);
-    let watching = match state.watch(&id).await {
-        Ok(watching) => watching,
-        Err(response) => return response,
+    let follow = query.follow.unwrap_or(true);
+    let auth = authorized::OpeningAuth {
+        standing: opening.map(|axum::Extension(v)| v),
+        authorized: preauthorized.map(|axum::Extension(v)| v),
     };
-    if let Some(resource) = resource {
-        return authorized::open(
-            state,
-            resource,
-            id,
-            query.starting_after.unwrap_or(0),
-            query.follow.unwrap_or(true),
-            None,
-            watching,
-        )
-        .await;
+    // Bound the future passed through the request's durable read scope.
+    let replay = Box::pin(async move {
+        let watching = if follow {
+            match state.watch(&id).await {
+                Ok(watching) => watching,
+                Err(response) => return response,
+            }
+        } else {
+            None
+        };
+        if let Some(turn) = turn {
+            let run = ReplayRun {
+                sequence: turn,
+                resume: true,
+            };
+            return match resource {
+                Some(r) => {
+                    authorized::open_bounded(state, r, auth, id, after, follow, Some(run), watching)
+                        .await
+                }
+                None => {
+                    begin(
+                        state,
+                        (caller, None),
+                        auth.standing.as_ref(),
+                        id,
+                        after,
+                        follow,
+                        Some(run),
+                        watching,
+                    )
+                    .await
+                }
+            };
+        }
+        if let Some(r) = resource {
+            return authorized::open_with_auth(state, r, auth, id, after, follow, None, watching)
+                .await;
+        }
+        open(state, caller, id, after, follow, None, watching).await
+    });
+    if follow {
+        replay.await
+    } else {
+        durable_read_scope(replay).await
     }
-    open(
-        state,
-        caller,
-        id,
-        query.starting_after.unwrap_or(0),
-        query.follow.unwrap_or(true),
-        None,
-        watching,
-    )
-    .await
 }
 
 pub(super) async fn open_run(
@@ -133,16 +215,44 @@ pub(super) async fn open(
     if !state.bounded_replay {
         return legacy::open(state, caller, id, after, follow, run, watching).await;
     }
-    begin(state, (caller, None), id, after, follow, run, watching).await
+    let run = run.map(ReplayRun::submitted);
+    begin(
+        state,
+        (caller, None),
+        None,
+        id,
+        after,
+        follow,
+        run,
+        watching,
+    )
+    .await
 }
 
+#[derive(Clone, Copy)]
+struct ReplayRun {
+    sequence: u64,
+    resume: bool,
+}
+
+impl ReplayRun {
+    fn submitted(sequence: u64) -> Self {
+        Self {
+            sequence,
+            resume: false,
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn begin(
     state: AgentConversationState,
     authority: (Caller, Option<AgentEventStreamAuthorization>),
+    opening: Option<&layer2_core::account_deletion::OpeningAccountStanding>,
     id: AgentId,
     after: u64,
     follow: bool,
-    run: Option<u64>,
+    run: Option<ReplayRun>,
     watching: Option<AgentLiveSubscription>,
 ) -> Response {
     let (caller, mut authorization) = authority;
@@ -164,7 +274,7 @@ async fn begin(
     } else {
         None
     };
-    let heads = state.watch_head(&id);
+    let heads = if follow { state.watch_head(&id) } else { None };
     let mut open = Following {
         state,
         caller,
@@ -174,7 +284,7 @@ async fn begin(
         pending: VecDeque::new(),
         replay_queue: Default::default(),
         follow,
-        run,
+        run: run.map(|run| run.sequence),
         ended: false,
         watching,
         committed_message_seq: 0,
@@ -191,8 +301,18 @@ async fn begin(
         observed_at: tokio::time::Instant::now(),
         observed_header: None,
     };
-    if let Err(error) = open.initialize().await {
+    if let Err(error) = open
+        .initialize(run.is_some_and(|run| run.resume), opening)
+        .await
+    {
         let error = match error {
+            following::OpenError::UnknownRun if run.is_some_and(|run| run.resume) => {
+                return failure(
+                    StatusCode::NOT_FOUND,
+                    "turn_not_found",
+                    "The replay turn was not found.",
+                );
+            }
             following::OpenError::UnknownRun => {
                 return crate::rest::instance_problem::InstanceProblem::Unavailable.into_response();
             }
@@ -213,6 +333,15 @@ async fn begin(
             }
         }
         return read_failure(error, "thread_not_found");
+    }
+    if let Some(run) = run.filter(|run| run.resume) {
+        tracing::debug!(
+            turn_id = run.sequence,
+            request_after = after,
+            request_seq_no = after.saturating_sub(run.sequence - 1),
+            head = open.header.as_ref().map(|header| header.head),
+            "Opened turn replay"
+        );
     }
     response(open)
 }
@@ -272,73 +401,6 @@ impl Following {
                 break;
             }
         }
-    }
-
-    #[cfg(test)]
-    fn interrupt_pending(&mut self, agent: &Agent, history: &[AgentLogEntry]) {
-        if self.ended
-            || self.run.is_none()
-            || self.run != agent.conversation.active_turn
-            || agent.status != AgentStatus::WaitingApproval
-        {
-            return;
-        }
-        self.interrupt_current(agent.conversation.active_turn, history);
-    }
-
-    fn interrupt_current(&mut self, active_turn: Option<u64>, history: &[AgentLogEntry]) {
-        if self.ended || self.run.is_none() || self.run != active_turn {
-            return;
-        }
-        let mut approvals = PendingAgentApprovals::default();
-        for entry in history {
-            approvals.observe(entry);
-        }
-        let mut interrupts = Vec::new();
-        for entry in approvals.into_entries() {
-            for mut event in project(&entry, self.turn) {
-                // These are current pending state, not a replay of older cursor positions.
-                event.seq = None;
-                if event.kind == "RUN_FINISHED" {
-                    if let Some(values) = event.body["outcome"]["interrupts"].as_array() {
-                        interrupts.extend(values.iter().cloned());
-                    }
-                } else {
-                    self.pending.push_back(event);
-                }
-            }
-        }
-        if !interrupts.is_empty() {
-            // Complete this committed-state projection at the current head, never an old request.
-            if let Some(event) = self
-                .pending
-                .iter_mut()
-                .rev()
-                .find(|event| event.seq == Some(self.after))
-            {
-                event.seq = None;
-            }
-            self.pending.push_back(AguiEvent {
-                kind: "RUN_FINISHED",
-                thread_id: self.id.to_string(),
-                run_id: self.turn.to_string(),
-                body: serde_json::json!({"outcome": {"type": "interrupt", "interrupts": interrupts}}),
-                timestamp: None,
-                seq: Some(self.after),
-                live: false,
-            });
-            self.ended = true;
-        }
-    }
-
-    #[cfg(test)]
-    fn queue_live(&mut self, agent: &Agent) {
-        self.queue_fragments(
-            &agent.id,
-            agent.conversation.runtime_generation,
-            agent.conversation.active_turn,
-            agent.conversation.last_seq,
-        );
     }
 
     fn queue_fragments(

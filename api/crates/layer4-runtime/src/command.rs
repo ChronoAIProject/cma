@@ -1,7 +1,10 @@
 use std::collections::BTreeMap;
+use std::future::Future;
+use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
+use futures_util::FutureExt as _;
 use layer3_adapter::CommandReceipt;
 use sha2::{Digest, Sha256};
 #[cfg(unix)]
@@ -9,6 +12,8 @@ use std::os::unix::process::{CommandExt as _, ExitStatusExt as _};
 use tokio::io::AsyncReadExt as _;
 
 use crate::failure::{Result, RuntimeError};
+#[cfg(test)]
+pub(crate) use crate::install::{join_workspace_setup, run_workspace_setup};
 use crate::writer_fence::ManagedSpawnPermit;
 
 pub(crate) const MAX_COMMANDS: usize = 64;
@@ -64,11 +69,28 @@ struct StreamDigest {
     sha256: String,
 }
 
+pub(crate) fn command_join_error() -> RuntimeError {
+    RuntimeError::unavailable(
+        "command_writer_unconfirmed",
+        "the runtime could not confirm command process finality",
+    )
+}
+
 pub(crate) async fn run_shell_commands(
     commands: &[String],
     cwd: &std::path::Path,
     env: &BTreeMap<String, String>,
     limits: CommandLimits,
+) -> Result<Vec<CommandReceipt>> {
+    run_shell_commands_until(commands, cwd, env, limits, std::future::pending()).await
+}
+
+pub(crate) async fn run_shell_commands_until(
+    commands: &[String],
+    cwd: &Path,
+    env: &BTreeMap<String, String>,
+    limits: CommandLimits,
+    mut cancelled: impl Future<Output = ()> + Unpin + Send,
 ) -> Result<Vec<CommandReceipt>> {
     validate_commands(commands)?;
     let started = tokio::time::Instant::now();
@@ -76,6 +98,9 @@ pub(crate) async fn run_shell_commands(
     let mut receipts = Vec::with_capacity(commands.len());
 
     for (index, command) in commands.iter().enumerate() {
+        if (&mut cancelled).now_or_never().is_some() {
+            return Err(command_cancelled(index));
+        }
         let now = tokio::time::Instant::now();
         if now >= total_deadline {
             return Err(RuntimeError::rejected(
@@ -87,7 +112,18 @@ pub(crate) async fn run_shell_commands(
             ));
         }
         let deadline = std::cmp::min(now + limits.timeout, total_deadline);
-        receipts.push(run_one(index, command, cwd, env, limits.output_limit, deadline).await?);
+        receipts.push(
+            run_one(
+                index,
+                command,
+                cwd,
+                env,
+                limits.output_limit,
+                deadline,
+                &mut cancelled,
+            )
+            .await?,
+        );
     }
     Ok(receipts)
 }
@@ -117,6 +153,7 @@ async fn run_one(
     env: &BTreeMap<String, String>,
     output_limit: usize,
     deadline: tokio::time::Instant,
+    cancelled: &mut (impl Future<Output = ()> + Unpin + Send),
 ) -> Result<CommandReceipt> {
     let mut command = tokio::process::Command::new("/bin/bash");
     command
@@ -155,41 +192,50 @@ async fn run_one(
     })?;
     let (overflow_tx, mut overflow_rx) = tokio::sync::mpsc::channel(2);
     let overflow_guard = overflow_tx.clone();
-    let stdout_task = tokio::spawn(digest_stream(
+    let mut stdout_task = tokio::spawn(digest_stream(
         stdout,
         output_limit,
         "stdout",
         overflow_tx.clone(),
     ));
-    let stderr_task = tokio::spawn(digest_stream(stderr, output_limit, "stderr", overflow_tx));
+    let mut stderr_task = tokio::spawn(digest_stream(stderr, output_limit, "stderr", overflow_tx));
 
     let mut timed_out = false;
+    let mut interrupted = false;
     let mut overflowed = None;
     let status = tokio::select! {
-        status = child.wait() => status.map_err(|error| RuntimeError::unavailable(
-            "command_wait_failed", format!("wait for command {index}: {error}")))?,
+        biased;
+        () = cancelled => {
+            interrupted = true;
+            stop_command(&mut child, session).await?
+        }
+        status = child.wait() => status,
         _ = tokio::time::sleep_until(deadline) => {
             timed_out = true;
-            terminate_session(session, libc::SIGTERM);
-            let _ = child.kill().await;
-            child.wait().await.map_err(|error| RuntimeError::unavailable(
-                "command_wait_failed", format!("reap timed-out command {index}: {error}")))?
+            stop_command(&mut child, session).await?
         }
         stream = overflow_rx.recv() => {
             overflowed = stream;
-            terminate_session(session, libc::SIGTERM);
-            let _ = child.kill().await;
-            child.wait().await.map_err(|error| RuntimeError::unavailable(
-                "command_wait_failed", format!("reap oversized command {index}: {error}")))?
+            stop_command(&mut child, session).await?
         }
     };
     drop(overflow_guard);
+    let remaining = if interrupted || timed_out || overflowed.is_some() {
+        false
+    } else {
+        terminate_session(session, libc::SIGKILL)?
+    };
+    confirm_command_joined(session, interrupted).await?;
     drop(managed);
+    let status = status.map_err(|error| {
+        RuntimeError::unavailable(
+            "command_wait_failed",
+            format!("wait for command {index}: {error}"),
+        )
+    })?;
 
     let streams = tokio::time::timeout(Duration::from_secs(OUTPUT_DRAIN_SECONDS), async {
-        let stdout = stdout_task.await;
-        let stderr = stderr_task.await;
-        (stdout, stderr)
+        tokio::join!(&mut stdout_task, &mut stderr_task)
     })
     .await;
     let (stdout, stderr) = match streams {
@@ -201,14 +247,15 @@ async fn run_one(
             ))
         }
         Err(_) => {
-            terminate_session(session, libc::SIGKILL);
-            return Err(RuntimeError::rejected(
-                "command_left_processes",
-                format!("command {index} left a process holding its output streams"),
-            ));
+            stdout_task.abort();
+            stderr_task.abort();
+            return Err(command_join_error());
         }
     };
 
+    if interrupted {
+        return Err(command_cancelled(index));
+    }
     if timed_out {
         return Err(RuntimeError::rejected(
             "command_timeout",
@@ -226,6 +273,12 @@ async fn run_one(
             format!("command {index} exceeded its {stream} output limit"),
         ));
     }
+    if remaining {
+        return Err(RuntimeError::rejected(
+            "command_left_processes",
+            format!("command {index} exited with live descendants"),
+        ));
+    }
     let exit_code = exit_code(status);
     if exit_code != 0 {
         return Err(RuntimeError::rejected(
@@ -239,6 +292,13 @@ async fn run_one(
         stdout_sha256: stdout.sha256,
         stderr_sha256: stderr.sha256,
     })
+}
+
+fn command_cancelled(index: usize) -> RuntimeError {
+    RuntimeError::rejected(
+        "command_cancelled",
+        format!("command {index} was cancelled and joined"),
+    )
 }
 
 async fn digest_stream<R: tokio::io::AsyncRead + Unpin>(
@@ -283,16 +343,78 @@ fn exit_code(status: std::process::ExitStatus) -> i32 {
 }
 
 #[cfg(unix)]
-fn terminate_session(session: Option<i32>, signal: i32) {
-    if let Some(session) = session {
-        unsafe {
-            libc::kill(-session, signal);
-        }
+fn terminate_session(session: Option<i32>, signal: i32) -> Result<bool> {
+    let session = session.ok_or_else(command_join_error)?;
+    if unsafe { libc::kill(-session, signal) } == 0 {
+        return Ok(true);
     }
+    let error = std::io::Error::last_os_error();
+    if error.raw_os_error() == Some(libc::ESRCH) {
+        return Ok(false);
+    }
+    tracing::warn!(session, %error, "could not terminate command process group");
+    Err(command_join_error())
 }
 
 #[cfg(not(unix))]
-fn terminate_session(_session: Option<i32>, _signal: i32) {}
+fn terminate_session(_session: Option<i32>, _signal: i32) -> Result<bool> {
+    Err(command_join_error())
+}
+
+async fn confirm_command_joined(session: Option<i32>, wait_for_reap: bool) -> Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        let session = session.ok_or_else(command_join_error)?;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        loop {
+            let live = tokio::task::spawn_blocking(move || {
+                Ok::<_, RuntimeError>(
+                    crate::writer_process::process_table()
+                        .map_err(|error| {
+                            tracing::warn!(%error, "could not verify command process group");
+                            command_join_error()
+                        })?
+                        .values()
+                        .any(|process| {
+                            process.session == session
+                                && (wait_for_reap || !matches!(process.state, 'Z' | 'X'))
+                        }),
+                )
+            })
+            .await
+            .map_err(|_| command_join_error())??;
+            if !live {
+                return Ok(());
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return Err(command_join_error());
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (session, wait_for_reap);
+        Ok(())
+    }
+}
+
+async fn stop_command(
+    child: &mut tokio::process::Child,
+    session: Option<i32>,
+) -> Result<std::io::Result<std::process::ExitStatus>> {
+    if let Err(error) = terminate_session(session, libc::SIGKILL) {
+        // An exiting macOS group may refuse the signal until its leader has
+        // been reaped. Recheck the group only after the child wait succeeds.
+        let Ok(Ok(status)) = tokio::time::timeout(Duration::from_millis(250), child.wait()).await
+        else {
+            return Err(error);
+        };
+        terminate_session(session, libc::SIGKILL)?;
+        return Ok(Ok(status));
+    }
+    Ok(child.wait().await)
+}
 
 pub(crate) fn hex(bytes: &[u8]) -> String {
     const DIGITS: &[u8; 16] = b"0123456789abcdef";

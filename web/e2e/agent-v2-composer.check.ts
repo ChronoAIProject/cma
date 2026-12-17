@@ -1,124 +1,31 @@
 import { test, expect } from '@playwright/test';
 import { LocalAgentV2 } from './agent-v2.fixture';
+import './agent-v2-composer-queue.cases';
+import './agent-v2-composer-stop.cases';
 
-for (const theme of ['light', 'dark']) {
-  test(`LOCAL ${theme}: queue ordinary input during an active response without steering it`, async ({
-    page,
-    baseURL,
-  }, info) => {
-    const fixture = new LocalAgentV2();
-    fixture.queued.enabled = true;
-    fixture.append(
-      { type: 'turn_started', turn_sequence: 1 },
-      {
-        response_id: 'resp_active',
-        command_id: 'cmd_active',
-        turn_sequence: 1,
-      },
-    );
-    try {
-      await fixture.route(page, baseURL!);
-      await page.goto('/agents/agt_contract');
-      const field = page.getByRole('textbox', { name: 'Message', exact: true });
-      const queue = page.getByRole('button', { name: 'Queue message', exact: true });
-      const stop = page.getByRole('button', { name: 'Stop response', exact: true });
-      await expect(queue).toHaveCount(0);
-      await expect(stop).toBeEnabled();
-      await field.fill('Continue with this after the active response');
-      await page.evaluate(
-        (dark) => document.body.toggleAttribute('data-ds-dark-theme', dark),
-        theme === 'dark',
-      );
-      for (const width of [1440, 390, 320]) {
-        await page.setViewportSize({ width, height: 900 });
-        await field.fill('');
-        await expect(stop).toBeEnabled();
-        // Finish the frame's resize measurement and column transition before
-        // comparing the controls at this viewport width.
-        await page.locator('.frame').evaluate(async (frame) => {
-          await document.fonts.ready;
-          await new Promise<void>((resolve) => {
-            requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
-          });
-          await Promise.all(frame.getAnimations().map((animation) => animation.finished));
-        });
-        const stopBox = await stop.boundingBox();
-        await field.fill('Continue with this after the active response');
-        await expect(queue).toBeEnabled();
-        expect(await queue.boundingBox()).toEqual(stopBox);
-        await expect(stop).toHaveCount(0);
-        await expect
-          .poll(() =>
-            queue.evaluate((element) => {
-              const box = element.getBoundingClientRect();
-              return (
-                box.left >= 0 &&
-                box.right <= innerWidth &&
-                box.top >= 0 &&
-                box.bottom <= innerHeight
-              );
-            }),
-          )
-          .toBe(true);
-        await page.screenshot({
-          path: info.outputPath(`queued-composer-${theme}-${width}.png`),
-          animations: 'disabled',
-        });
-      }
-      await expect(queue).toBeEnabled();
-      await field.press('Enter');
-      await expect(field).toHaveValue('');
-      await expect(
-        page.getByRole('button', { name: 'Remove queued message 1', exact: true }),
-      ).toBeEnabled();
-      expect(fixture.writes).toHaveLength(1);
-      expect(fixture.writes[0]!.path).toBe('/api/v2/agents/agt_contract/responses');
-      expect(fixture.writes[0]!.body).toEqual({
-        input: 'Continue with this after the active response',
-        stream: true,
-      });
-      await expect(page.getByRole('status').filter({ hasText: /^Thinking$/ })).toBeVisible();
-      await expect(stop).toBeEnabled();
-      fixture.append({
-        type: 'tool_started',
-        call_id: 'ongoing',
-        title: 'Continue original work',
-        kind: 'execute',
-        status: 'running',
-      });
-      await page.getByRole('button', { name: 'View activity', exact: true }).click();
-      await expect(page.locator('.thinking__activity')).toContainText('Continue original work');
-      await field.fill('Keep this next draft');
-      await page.getByRole('button', { name: 'Remove queued message 1', exact: true }).click();
-      await expect(
-        page.getByRole('button', { name: 'Remove queued message 1', exact: true }),
-      ).toHaveCount(0);
-      await expect(field).toHaveValue('Keep this next draft');
-      await expect(queue).toBeEnabled();
-      await expect(stop).toHaveCount(0);
-      expect(fixture.writes.filter((write) => write.path.endsWith('/controls'))).toEqual([]);
-      expect(fixture.boundary.writes).toEqual([]);
-      expect(fixture.boundary.unexpected).toEqual([]);
-      expect(fixture.boundary.errors).toEqual([]);
-      expect(fixture.errors).toEqual([]);
-    } finally {
-      await fixture.close(page);
-    }
-  });
-}
-
-for (const theme of ['light', 'dark']) {
-  test(`LOCAL ${theme}: draft grows upward inside the box without moving its controls or covering history`, async ({
+for (const { theme, textSize } of [
+  { theme: 'light', textSize: 'medium' },
+  { theme: 'dark', textSize: 'medium' },
+  { theme: 'light', textSize: 'large' },
+  { theme: 'dark', textSize: 'large' },
+]) {
+  const larger = textSize === 'large';
+  test(`LOCAL ${theme}${larger ? ' Larger text' : ''}: long draft grows and scrolls without moving its controls or covering history`, async ({
     page,
     baseURL,
   }, info) => {
     const fixture = new LocalAgentV2();
     try {
       await page.emulateMedia({ reducedMotion: 'reduce' });
+      await page.addInitScript(
+        (size) => localStorage.setItem('cma:system-text-size', size),
+        textSize,
+      );
       await fixture.route(page, baseURL!);
       await page.goto('/agents/agt_contract');
       const field = page.getByRole('textbox', { name: 'Message', exact: true });
       const send = page.getByRole('button', { name: 'Send message', exact: true });
+      await expect(page.locator('html')).toHaveAttribute('data-system-text-size', textSize);
       await expect(field).toBeEnabled();
       await expect(page.getByRole('button', { name: 'Attach files' })).toBeEnabled();
       await page.evaluate(() => document.fonts.ready.then(() => undefined));
@@ -130,7 +37,7 @@ for (const theme of ['light', 'dark']) {
         await page.setViewportSize({ width, height: 900 });
         await field.fill('');
         // The frame measures its columns in ResizeObserver; finish that layout
-        // before comparing expansion against the compact seat at this width.
+        // before comparing bounds for the empty and populated draft.
         await page.evaluate(
           () =>
             new Promise<void>((resolve) => {
@@ -139,39 +46,50 @@ for (const theme of ['light', 'dark']) {
         );
         const initial = await field.boundingBox();
         const control = await send.boundingBox();
-        const seat = await page.locator('.agent-composer__form').boundingBox();
-        expect(initial?.height).toBe(40);
-        expect(control?.height).toBe(width > 480 ? 32 : 44);
+        const box = page.locator('.agent-composer__box');
+        const toolbar = page.locator('.agent-composer__controls');
+        const actions = await toolbar.boundingBox();
+        const inset = await box.evaluate((element) =>
+          parseFloat(getComputedStyle(element).paddingTop),
+        );
+        expect(inset).toBe(12);
+        expect(initial).not.toBeNull();
+        const initialHeight = initial!.height + inset;
+        if (larger && width <= 390) expect(initialHeight).toBeGreaterThan(72);
+        else expect(initialHeight).toBe(72);
+        expect(control?.height).toBe(width > 480 ? 34 : 44);
         const padding = await field.evaluate((element) => {
           const style = getComputedStyle(element);
           return [style.paddingTop, style.paddingBottom];
         });
-        expect(padding[0]).toBe(padding[1]);
+        expect(padding).toEqual(['0px', '12px']);
         const text = Array.from(
           { length: 25 },
           (_, index) => `Line ${index + 1}: keep my draft.`,
         ).join('\n');
         await field.fill(text);
-        const expanded = await field.boundingBox();
-        expect(expanded!.height).toBeGreaterThan(initial!.height);
-        expect(expanded!.height).toBeLessThanOrEqual(336);
-        expect(expanded!.y).toBeLessThan(initial!.y);
-        expect(expanded!.y + expanded!.height).toBe(initial!.y + initial!.height);
+        await expect.poll(async () => (await field.boundingBox())?.height).toBe(228);
+        const grown = await field.boundingBox();
+        const seat = await box.boundingBox();
+        expect(grown!.height + inset).toBe(240);
+        expect(grown!.height + inset).toBeGreaterThan(initialHeight);
+        expect(await toolbar.boundingBox()).toEqual(actions);
         expect(await send.boundingBox()).toEqual(control);
-        // The box grows upward from a stable bottom edge and pushes the
-        // conversation up rather than covering it.
-        const grown = await page.locator('.agent-composer__form').boundingBox();
-        expect(grown!.y + grown!.height).toBe(seat!.y + seat!.height);
-        expect(grown!.y).toBeLessThan(seat!.y);
+        expect(
+          await field.evaluate((element: HTMLTextAreaElement) => {
+            element.scrollTop = element.scrollHeight;
+            return element.scrollTop;
+          }),
+        ).toBeGreaterThan(0);
         const conversation = await page.locator('.agent-surface__conversation').boundingBox();
-        expect(conversation!.y + conversation!.height).toBeLessThanOrEqual(grown!.y);
+        expect(conversation!.y + conversation!.height).toBeLessThanOrEqual(seat!.y);
         await field.evaluate((element: HTMLTextAreaElement) => {
           element.setSelectionRange(8, 12);
           element.blur();
         });
         await page.mouse.move(0, 0);
         // A multi-line draft keeps its height when the box loses focus.
-        expect((await field.boundingBox())?.height).toBe(expanded!.height);
+        expect(await field.boundingBox()).toEqual(grown);
         expect(
           await field.evaluate((element: HTMLTextAreaElement) => [
             element.selectionStart,
@@ -179,6 +97,7 @@ for (const theme of ['light', 'dark']) {
           ]),
         ).toEqual([8, 12]);
         await expect(field).toHaveValue(text);
+        expect(await toolbar.boundingBox()).toEqual(actions);
         expect(await send.boundingBox()).toEqual(control);
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
           true,
@@ -330,101 +249,6 @@ test('LOCAL browser clipboard screenshot and dropped file preview, persist, and 
     expect(fixture.errors).toEqual([]);
   } finally {
     releaseImage?.();
-    await fixture.close(page);
-  }
-});
-
-for (const action of ['button', 'Escape'] as const) {
-  test(`LOCAL response Stop: ${action} submits one fenced cancellation and retains its outcome`, async ({
-    page,
-    baseURL,
-  }) => {
-    const fixture = new LocalAgentV2();
-    fixture.append(
-      { type: 'turn_started', turn_sequence: 1 },
-      {
-        response_id: 'resp_1',
-        command_id: 'cmd_1',
-        turn_sequence: 1,
-      },
-    );
-    let release!: () => void;
-    const pending = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    let attempts = 0;
-    try {
-      await fixture.route(page, baseURL!);
-      await page.route('**/responses/resp_1/controls', async (route) => {
-        if (route.request().method() === 'POST') {
-          attempts += 1;
-          await pending;
-        }
-        await route.fallback();
-      });
-      await page.goto('/agents/agt_contract');
-      const field = page.getByRole('textbox', { name: 'Message', exact: true });
-      const stop = page.getByRole('button', { name: 'Stop response', exact: true });
-      await expect(stop).toBeEnabled();
-      await field.focus();
-      await expect(page.getByText('Esc to stop', { exact: true })).toBeVisible();
-      if (action === 'Escape') await field.press('Escape');
-      else await stop.click();
-      await expect.poll(() => attempts).toBe(1);
-      await expect(page.getByRole('button', { name: 'Stopping response' })).toBeDisabled();
-      await field.press('Escape');
-      await field.press('Escape');
-      expect(attempts).toBe(1);
-      await expect(page.getByText('Esc to stop', { exact: true })).toHaveCount(0);
-      release();
-      await expect.poll(() => fixture.writes.length).toBe(1);
-      expect(fixture.writes[0]).toMatchObject({
-        path: '/api/v2/agents/agt_contract/responses/resp_1/controls',
-        body: { turn_sequence: 1, expected_agent_revision: 10, command: { type: 'cancel' } },
-      });
-      expect(fixture.writes[0]!.key).toBeTruthy();
-      fixture.append({ type: 'turn_cancelled', turn_sequence: 1 });
-      await expect(page.getByRole('button', { name: /Stop.*response/ })).toHaveCount(0);
-      await page.reload();
-      await expect(field).toBeVisible();
-      await field.press('Escape');
-      expect(fixture.writes).toHaveLength(1);
-      expect(fixture.boundary.unexpected).toEqual([]);
-      expect(fixture.boundary.writes).toEqual([]);
-      expect(fixture.errors).toEqual([]);
-    } finally {
-      release();
-      await fixture.close(page);
-    }
-  });
-}
-
-test('LOCAL unbound response never advertises Stop; focus outside the composer cannot cancel it', async ({
-  page,
-  baseURL,
-}) => {
-  const fixture = new LocalAgentV2();
-  fixture.append({ type: 'turn_started', turn_sequence: 1 });
-  try {
-    await fixture.route(page, baseURL!);
-    await page.goto('/agents/agt_contract');
-    const field = page.getByRole('textbox', { name: 'Message', exact: true });
-    await expect(page.getByRole('button', { name: 'Stop response', exact: true })).toBeDisabled();
-    await expect(
-      page.getByText('Stop is unavailable for this response.', { exact: true }),
-    ).toBeVisible();
-    await field.press('Escape');
-    await expect(page.getByText('Esc to stop', { exact: true })).toHaveCount(0);
-    await page.getByRole('button', { name: 'Show Agent details', exact: true }).focus();
-    await page.keyboard.press('Escape');
-    expect(fixture.writes).toEqual([]);
-    await page.reload();
-    await expect(page.getByRole('button', { name: 'Stop response', exact: true })).toBeDisabled();
-    await expect(page.getByText('Esc to stop', { exact: true })).toHaveCount(0);
-    expect(fixture.writes).toEqual([]);
-    expect(fixture.boundary.unexpected).toEqual([]);
-    expect(fixture.errors).toEqual([]);
-  } finally {
     await fixture.close(page);
   }
 });

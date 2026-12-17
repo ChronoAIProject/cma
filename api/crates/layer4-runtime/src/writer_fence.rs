@@ -1,3 +1,4 @@
+#[cfg(any(test, target_os = "linux"))]
 use std::collections::BTreeSet;
 
 #[cfg(target_os = "linux")]
@@ -24,7 +25,37 @@ pub(crate) struct SupervisorBoundary {
 }
 
 impl SupervisorBoundary {
+    /// The supervisor that installed this boundary is PID 1, so it began its
+    /// PID namespace, and a runtime process prepares exactly one boot. Every
+    /// process of an earlier boot died with that boot's namespace or is
+    /// invisible here, so no prior writer can exist. A scan cannot find one
+    /// and would only refuse this boot's own Agents, desktop and software.
+    pub(crate) fn began_pid_namespace(self) -> bool {
+        #[cfg(target_os = "linux")]
+        {
+            self.root == Some(1)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            false
+        }
+    }
+
+    /// The boundary a PID 1 supervisor installs, for tests that cannot run
+    /// as PID 1. Unlike `install`, it sets up no subreaper or reaper thread.
+    #[cfg(all(test, target_os = "linux"))]
+    pub(crate) fn pid_namespace_root() -> Self {
+        Self { root: Some(1) }
+    }
+
     pub(crate) fn require_no_writers(self) -> Result<(), String> {
+        self.require_no_writers_with_desktop(None)
+    }
+
+    pub(crate) fn require_no_writers_with_desktop(
+        self,
+        desktop: Option<&crate::desktop_process::DesktopSession>,
+    ) -> Result<(), String> {
         #[cfg(target_os = "linux")]
         if let Some(root) = self.root {
             let supervisor = CHILD_SUPERVISOR.get().ok_or("writer boundary is absent")?;
@@ -32,8 +63,16 @@ impl SupervisorBoundary {
                 .spawn_gate
                 .write()
                 .map_err(|_| "writer spawn gate is poisoned")?;
-            return crate::writer_process::require_no_other_processes(root);
+            let desktop_identity = || desktop.and_then(|desktop| desktop.live_process_identity());
+            let leader = desktop_identity();
+            crate::writer_process::require_no_other_processes(root, leader)?;
+            if leader.is_some() && leader != desktop_identity() {
+                return Err("desktop leader changed during writer absence verification".into());
+            }
+            return Ok(());
         }
+        #[cfg(not(target_os = "linux"))]
+        let _ = desktop;
         if cfg!(test) {
             Ok(())
         } else {
@@ -150,12 +189,14 @@ impl Drop for ManagedChild {
     }
 }
 
+#[cfg(test)]
 pub(crate) struct WriterFence {
     stopped: Vec<i32>,
     writer_count: u32,
     resumed: bool,
 }
 
+#[cfg(test)]
 impl WriterFence {
     pub(crate) fn quiesce(
         writer_roots: impl IntoIterator<Item = i32>,
@@ -179,10 +220,10 @@ impl WriterFence {
         }
         #[cfg(target_os = "linux")]
         {
-            let (stopped, writer_count) = crate::writer_process::quiesce(&roots, supervisor.root)?;
+            let quiesced = crate::writer_process::quiesce(&roots, supervisor.root)?;
             Ok(Self {
-                stopped,
-                writer_count,
+                stopped: quiesced.0,
+                writer_count: quiesced.1,
                 resumed: false,
             })
         }
@@ -201,6 +242,7 @@ impl WriterFence {
     }
 }
 
+#[cfg(test)]
 impl Drop for WriterFence {
     fn drop(&mut self) {
         if !self.resumed {

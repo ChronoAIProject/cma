@@ -1,0 +1,80 @@
+[
+  {
+    "issue": 5428,
+    "source": "src/services/useChannelProfileRevision.ts",
+    "primitive": "data",
+    "browserSpec": "migration/s2b-08.check.ts",
+    "scenario": "LOCAL future partition scope and keyboard recovery",
+    "cases": "viewport-in-color",
+    "status": "migrated"
+  },
+  {
+    "issue": 5428,
+    "source": "src/services/PartitionComparison.tsx",
+    "primitive": "data",
+    "browserSpec": "migration/s2b-08.check.ts",
+    "scenario": "LOCAL future partition scope and keyboard recovery",
+    "cases": "viewport-in-color",
+    "status": "migrated"
+  },
+  {
+    "issue": 5428,
+    "source": "src/services/ChannelPartitionRecovery.tsx",
+    "primitive": "data",
+    "browserSpec": "migration/s2b-08.check.ts",
+    "scenario": "LOCAL partition recovery",
+    "cases": [
+      {
+        "project": "chromium",
+        "suffix": " 390px light"
+      },
+      {
+        "project": "chromium",
+        "suffix": " 390px dark"
+      },
+      {
+        "project": "chromium",
+        "suffix": " 1600px light"
+      },
+      {
+        "project": "chromium",
+        "suffix": " 1600px dark"
+      },
+      {
+        "project": "chromium",
+        "suffix": " after a lost response retries the original request"
+      }
+    ],
+    "status": "migrated"
+  },
+  {
+    "issue": 5428,
+    "source": "src/services/ChannelPartitionRecovery.tsx",
+    "primitive": "state",
+    "browserSpec": "migration/s2b-08.check.ts",
+    "scenario": "LOCAL partition recovery",
+    "cases": [
+      {
+        "project": "chromium",
+        "suffix": " 390px light"
+      },
+      {
+        "project": "chromium",
+        "suffix": " 390px dark"
+      },
+      {
+        "project": "chromium",
+        "suffix": " 1600px light"
+      },
+      {
+        "project": "chromium",
+        "suffix": " 1600px dark"
+      },
+      {
+        "project": "chromium",
+        "suffix": " after a lost response retries the original request"
+      }
+    ],
+    "status": "migrated"
+  }
+]

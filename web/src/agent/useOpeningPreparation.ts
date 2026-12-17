@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useTransientRead } from '../data/transientRead';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import type { CmaWebClient } from '../api/client';
 import type { AgentOpeningPreparation } from './transport/preparation';
 import type { AgentLoadLineage } from './loadAgent';
@@ -13,11 +14,28 @@ export function useOpeningPreparation(
   authorized: boolean,
   refused: boolean,
   lineage?: AgentLoadLineage,
+  epoch = 0,
 ) {
   const transport = client.agentTransport;
   const active = useRef<AgentOpeningPreparation | undefined>(undefined);
-  useEffect(() => {
-    if (!transport || !agentId || refused) return;
+  // Access revalidation can return a new object for the same resource hierarchy.
+  const { agentId: lineageAgentId, workspaceId, sandboxId } = lineage ?? {};
+  const scope = useMemo(
+    () => ({
+      client,
+      owner,
+      agentId,
+      epoch,
+      lineage:
+        lineageAgentId !== undefined && workspaceId !== undefined && sandboxId !== undefined
+          ? { agentId: lineageAgentId, workspaceId, sandboxId }
+          : undefined,
+    }),
+    [client, owner, agentId, epoch, lineageAgentId, workspaceId, sandboxId],
+  );
+  const handedOff = useRef<typeof scope>(undefined);
+  useLayoutEffect(() => {
+    if (!transport || !agentId || refused || handedOff.current === scope) return;
     // A remounted route must not bypass the controller's retained server floor.
     // Its existing retry owner starts the normal load once that deadline expires.
     if (readCooldown(client, owner, agentId) > Date.now()) return;
@@ -27,19 +45,20 @@ export function useOpeningPreparation(
       preparation.release();
       if (active.current === preparation) active.current = undefined;
     };
-  }, [client, transport, agentId, owner, refused]);
+  }, [client, transport, agentId, owner, refused, scope]);
   // Register before the controller's load effect so only a classified personal
   // view consumes this selection. authorizeLoad still makes a fresh request.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!authorized || refused || !agentId || !active.current) return;
     active.current.handoff();
-    const reads = prepareOpeningReads(client, agentId, active.current, lineage);
+    handedOff.current = scope;
+    const reads = prepareOpeningReads(client, agentId, active.current, scope.lineage);
     return () => reads.release();
-  }, [client, transport, agentId, owner, authorized, refused, lineage]);
+  }, [client, transport, agentId, owner, authorized, refused, scope]);
 }
 
 interface NavigationPreparation {
-  readonly abort: AbortController;
+  readonly cancel: () => void;
   preparation?: AgentOpeningPreparation;
   reads?: { readonly release: () => void };
   released: boolean;
@@ -56,34 +75,34 @@ export function useNavigationOpeningPreparation(
   owner: string,
   enabled = true,
 ) {
+  const read = useTransientRead();
   const active = useRef(new Map<string, NavigationPreparation>());
   const releaseTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const release = useCallback((agentId: string, entry: NavigationPreparation) => {
     if (entry.released) return;
     entry.released = true;
-    entry.abort.abort();
+    entry.cancel();
     entry.reads?.release();
     entry.preparation?.release();
     if (active.current.get(agentId) === entry) active.current.delete(agentId);
   }, []);
   const prepare = useCallback(
     (agentId: string) => {
-      if (!enabled) return () => undefined;
       const transport = client.agentTransport;
       const resources = client.resourceViews;
-      if (transport === undefined || resources === undefined) return () => undefined;
-      const previous = active.current.get(agentId);
-      if (previous !== undefined) return () => release(agentId, previous);
-      const entry: NavigationPreparation = {
-        abort: new AbortController(),
-        released: false,
-      };
+      if (!enabled || !transport || !resources || active.current.has(agentId)) return;
+      const request = read(owner, (signal) => resources.agents.readAccessible(agentId, { signal }));
+      const entry: NavigationPreparation = { cancel: request.cancel, released: false };
       active.current.set(agentId, entry);
-      void resources.agents
-        .readAccessible(agentId, { signal: entry.abort.signal })
+      void request.result
         .then((detail) => {
-          entry.abort.signal.throwIfAborted();
-          if (detail.id !== agentId || detail.access === 'shared') return;
+          if (entry.released) return;
+          if (
+            detail.id !== agentId ||
+            detail.access === 'shared' ||
+            detail.sandbox.status === 'retired'
+          )
+            return;
           // Navigation is speculative. The route later takes an opening lease;
           // its dedicated navigation lease lets pointer cancellation leave the
           // route-owned selection alive when activation already began.
@@ -95,30 +114,20 @@ export function useNavigationOpeningPreparation(
           });
         })
         .catch((error: unknown) => {
-          if (!entry.abort.signal.aborted)
+          if (!entry.released)
             console.debug('[agent.navigation] opening preparation unavailable', {
               reason: error instanceof Error ? error.name : 'unknown',
             });
         });
-      return () => release(agentId, entry);
     },
-    [client, enabled, owner, release],
+    [client, enabled, owner, read],
   );
-  useEffect(() => {
-    const entries = active.current;
-    if (!enabled) {
-      for (const [agentId, entry] of entries) release(agentId, entry);
-    }
-    return () => {
-      for (const [agentId, entry] of entries) release(agentId, entry);
-    };
-  }, [enabled, release]);
   const onIntent = useCallback(
     (agentId: string, activeIntent: boolean) => {
+      clearTimeout(releaseTimers.current.get(agentId));
       if (activeIntent) {
-        const timer = releaseTimers.current.get(agentId);
-        if (timer !== undefined) clearTimeout(timer);
-        if (!active.current.has(agentId)) prepare(agentId);
+        releaseTimers.current.delete(agentId);
+        prepare(agentId);
         return;
       }
       const timer = setTimeout(() => {
@@ -126,18 +135,18 @@ export function useNavigationOpeningPreparation(
         const entry = active.current.get(agentId);
         if (entry !== undefined) release(agentId, entry);
       }, 250);
-      const previous = releaseTimers.current.get(agentId);
-      if (previous !== undefined) clearTimeout(previous);
       releaseTimers.current.set(agentId, timer);
     },
     [prepare, release],
   );
-  useEffect(
-    () => () => {
-      for (const timer of releaseTimers.current.values()) clearTimeout(timer);
-      releaseTimers.current.clear();
-    },
-    [],
-  );
+  useEffect(() => {
+    const entries = active.current;
+    const timers = releaseTimers.current;
+    return () => {
+      for (const timer of timers.values()) clearTimeout(timer);
+      timers.clear();
+      for (const [agentId, entry] of entries) release(agentId, entry);
+    };
+  }, [enabled, read, release]);
   return onIntent;
 }

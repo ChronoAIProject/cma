@@ -1,14 +1,14 @@
 //! Shared artifact claims and exact supplement rendering. These values are
 //! comparisons against durable Gateway obligations, never authority by themselves.
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
 
 use crate::ValidationError;
 
 pub const MAX_CONTINUATION_TEXT_BYTES: usize = 64 * 1024;
 pub const MAX_CONTINUATION_FILE_BYTES: u64 = 20 * 1024 * 1024;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum MediaContinuationKind {
     Original,
@@ -28,7 +28,8 @@ impl MediaContinuationKind {
 /// The descriptor always names the original uploaded file. For a derived kind,
 /// content_sha256 hashes exact UTF-8 derived text; source_sha256 hashes the bytes
 /// consumed by derivation. For Original both hashes name the original bytes.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct MediaArtifactClaim {
     pub attachment_index: u8,

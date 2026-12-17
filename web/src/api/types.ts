@@ -1,27 +1,14 @@
-export type SandboxStatus =
-  | 'provisioning'
-  | 'installing'
-  | 'active'
-  | 'pausing'
-  | 'paused'
-  | 'reviving'
-  | 'credential_rotating'
-  | 'rotating'
-  | 'failed'
-  | 'retiring'
-  | 'retired';
+import type {
+  AgentStatus,
+  SandboxLifecycle as WireSandboxLifecycle,
+  SandboxLifecycleEligibility,
+  SandboxStatus,
+  WorkspaceStatus,
+} from '@cma/client';
 
-export type WorkspaceStatus = 'preparing' | 'ready' | 'failed' | 'removing' | 'removed';
+export type { AgentStatus, SandboxLifecycleEligibility, SandboxStatus, WorkspaceStatus };
 export type WorktreeStatus = 'creating' | 'ready' | 'failed' | 'removing' | 'removed';
-export type AgentStatus =
-  | 'starting'
-  | 'ready'
-  | 'working'
-  | 'waiting_approval'
-  | 'paused'
-  | 'stopped'
-  | 'deleted'
-  | 'failed';
+type SandboxOperation = Extract<NonNullable<WireSandboxLifecycle['operation']>, { op_id: unknown }>;
 
 export interface ProfileReference {
   readonly id: string;
@@ -51,11 +38,6 @@ export interface ResourcePage<T, Cursor = string> {
   readonly next?: Cursor;
 }
 
-export interface SandboxLifecycleEligibility {
-  readonly allowed: boolean;
-  readonly reason?: 'not_active' | 'not_paused' | 'checkpoint_in_progress' | 'work_in_progress';
-}
-
 export interface SandboxLifecycle {
   readonly result?: {
     readonly state: 'in_progress' | 'recoverable_pending' | 'failed';
@@ -66,6 +48,7 @@ export interface SandboxLifecycle {
     readonly continuing: boolean;
     readonly actions: readonly ('observe' | 'retire')[];
     readonly retryAfterSeconds?: number;
+    readonly ownerSlotReleased?: boolean;
   };
   readonly pause: SandboxLifecycleEligibility;
   readonly revive: SandboxLifecycleEligibility;
@@ -74,28 +57,10 @@ export interface SandboxLifecycle {
     readonly detectedAt: string;
     readonly memoryLimitMib: number;
   };
-  readonly checkpoint?: {
-    readonly phase: 'capture' | 'resume_writers';
-    readonly startedAt: string;
-    readonly epoch: number;
-  };
-  readonly backgroundSave?: {
-    readonly phase:
-      | 'capturing'
-      | 'preparing_export'
-      | 'exporting'
-      | 'uploading'
-      | 'finishing'
-      | 'saved'
-      | 'cancelled';
-    readonly startedAt: string;
-    readonly capturedAt?: string;
-    readonly epoch: number;
-  };
   readonly operation?: {
-    readonly purpose: 'pause' | 'revive' | 'image_rotation';
-    readonly phase: string;
-    readonly startedAt: string;
+    readonly opId: SandboxOperation['op_id'];
+    readonly opKind: SandboxOperation['op_kind'];
+    readonly phase: SandboxOperation['phase'];
   };
 }
 
@@ -120,6 +85,9 @@ export interface SandboxSummary {
 }
 
 export interface SandboxRuntimeUpdate {
+  readonly currentVersionConfirmed?: boolean;
+  readonly imageOrigin?:
+    'managed_agent' | 'managed_desktop' | 'managed_machine' | 'user_selected' | 'unknown';
   readonly currentVersion: string | null;
   readonly latestVersion: string;
   readonly updateAvailable: boolean;
@@ -127,11 +95,11 @@ export interface SandboxRuntimeUpdate {
   readonly canUpdate: boolean;
   readonly blockedReason?: string;
   readonly targetVersion?: string;
+  readonly retryTargetVersion?: string;
   readonly requestedAt?: string;
   readonly startedAt?: string;
   readonly completedAt?: string;
   readonly failure?: { readonly code: string; readonly message: string };
-  readonly schedule: { readonly timezone: 'Asia/Singapore'; readonly localTime: '02:00' };
   readonly preservesHome: boolean;
 }
 
@@ -285,6 +253,7 @@ export interface AgentDetail {
   readonly firstMessage?: FirstMessageState;
   readonly failure?: Failure;
   readonly stopReason?: string;
+  readonly restartAvailable?: boolean;
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly readyAt?: string;
@@ -294,6 +263,7 @@ export interface AgentDetail {
 
 export interface AgentTranscriptMessage {
   readonly sequence: number;
+  readonly commandId?: string;
   readonly role: 'user' | 'assistant';
   readonly content: string;
   readonly appendedAt: string;
@@ -326,11 +296,13 @@ export interface AgentUsage {
   readonly currentTurn?: {
     readonly turnSequence: number;
     readonly inputTokens: number;
+    readonly cachedInputTokens?: number;
     readonly outputTokens: number;
   };
   readonly agentId: string;
   readonly throughSeq: number;
   readonly inputTokens: number;
+  readonly cachedInputTokens?: number;
   readonly outputTokens: number;
   readonly contextUsed: number;
   readonly contextWindow?: number;

@@ -11,14 +11,19 @@
 mod candidate;
 mod codec;
 mod compatibility;
+#[cfg(test)]
+mod compatibility_contract_tests;
+mod ingress_timing;
 mod preparation_source;
 mod queue;
 mod recovery;
 mod root;
 mod store;
+#[cfg(test)]
+mod timing_tests;
 mod types;
 
-pub use candidate::Candidate;
+pub use candidate::{AdmissionTime, Candidate};
 pub use queue::AdmissionQueue;
 pub use recovery::{RecoveryIssue, RecoveryPage};
 pub use store::PlanStore;

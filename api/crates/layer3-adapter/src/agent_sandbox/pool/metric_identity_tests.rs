@@ -1,7 +1,7 @@
 use super::*;
 use crate::agent_sandbox::pool::runtime_tests::{client, request};
 use crate::{HomeVolumeAttachment, RuntimeHandle};
-const POD: &str = "/api/v1/namespaces/cma-test/pods/cma-claim-cold";
+const POD: &str = "/api/v1/namespaces/cma-test/pods/warm-member";
 async fn setup() -> (Fixture, HomeVolumeAttachment, RuntimeHandle) {
     let fixture = Fixture::new().await;
     let claim = assigned_spec(&fixture, &spec()).await;
@@ -16,7 +16,7 @@ async fn setup() -> (Fixture, HomeVolumeAttachment, RuntimeHandle) {
         pod_spec["volumes"] =
             json!([{"name":"home","persistentVolumeClaim":{"claimName":"home-warm-member"}}]);
         state.rows.insert(POD.into(), json!({"apiVersion":"v1","kind":"Pod",
-            "metadata":{"name":"cma-claim-cold","namespace":"cma-test","uid":"pod-uid",
+            "metadata":{"name":"warm-member","namespace":"cma-test","uid":"pod-uid",
                 "labels":{"cma/control-plane":"cma-test","agents.x-k8s.io/sandbox-name-hash":crate::agent_sandbox::pods::name_hash("warm-member")},
                 "ownerReferences":[{"apiVersion":"agents.x-k8s.io/v1beta1","kind":"Sandbox","name":"warm-member","uid":"member-uid","controller":true}]},
             "spec":pod_spec,
@@ -44,7 +44,7 @@ async fn metrics_identity_accepts_cold_names_and_counts_multi_mount_home_once() 
         .unwrap();
     assert_eq!(identity.pvc_uid, "pvc-uid");
     let runtime = identity.runtime.unwrap();
-    assert_eq!(runtime.pod.pod_name, "cma-claim-cold");
+    assert_eq!(runtime.pod.pod_name, "warm-member");
     assert_eq!(
         runtime.pod.runtime_container_id.as_deref(),
         Some("containerd://first")
@@ -159,7 +159,7 @@ async fn metrics_candidates_prove_native_pool_or_claim_without_inventing_owner()
         .unwrap();
     assert_eq!(page.items.len(), 1);
     assert!(!page.items[0].unassigned_pool);
-    assert_eq!(page.items[0].pod.pod_name, "cma-claim-cold");
+    assert_eq!(page.items[0].pod.pod_name, "warm-member");
     assert_eq!(page.items[0].pvc_uid, "pvc-uid");
     let pool_path;
     {
@@ -221,4 +221,26 @@ async fn metrics_candidates_reject_pvc_controller_reuse_and_unknown_container() 
         assert_eq!(page.unproven, 1);
         readonly(&fixture);
     }
+}
+
+#[tokio::test]
+async fn wpv2_zero_list_mode_disables_pod_list_candidates_while_keeping_named_get_identity() {
+    let (fixture, home, handle) = setup().await;
+    fixture.reject_forbidden_lists();
+    let zero_list = client(&fixture, false).with_zero_list_mode(true);
+    assert!(matches!(
+        zero_list.metric_candidates(None).await,
+        Err(crate::AdapterError::Unavailable(_))
+    ));
+    assert!(
+        fixture.state.lock().unwrap().calls.is_empty(),
+        "zero-LIST metric_candidates must issue 0 Pod LIST calls"
+    );
+    let identity = zero_list
+        .metric_identity(&home, Some((&handle, 1)))
+        .await
+        .unwrap();
+    assert_eq!(identity.pvc_uid, "pvc-uid");
+    assert_eq!(identity.runtime.unwrap().pod.pod_name, "warm-member");
+    readonly(&fixture);
 }

@@ -55,6 +55,10 @@ pub(super) async fn write(
         version
     };
     state.writes.fetch_add(1, Ordering::SeqCst);
+    let observe = state.after_write.lock().unwrap().take();
+    if let Some(observe) = observe {
+        observe();
+    }
     if let Some(f) = fault {
         if f.lose_read {
             state.unavailable_reads.store(1, Ordering::SeqCst);
@@ -65,6 +69,12 @@ pub(super) async fn write(
     }
 }
 pub(super) async fn read(State(state): State<Arc<Memory>>, Path(id): Path<String>) -> Response {
+    *state
+        .flow_reads
+        .lock()
+        .unwrap()
+        .entry(id.clone())
+        .or_default() += 1;
     if state
         .unavailable_reads
         .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |v| v.checked_sub(1))

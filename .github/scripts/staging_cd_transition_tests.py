@@ -14,7 +14,7 @@ from staging_cd_allocate import allocate_queue
 from staging_cd_applied import configured_group
 from staging_cd_allocation_fixture import AllocationServer
 from staging_cd_common import Refusal
-from staging_cd_compatibility import ContractPolicy, GROUP, RECIPE, VERSION_FILE
+from staging_cd_compatibility import ContractPolicy, GROUP
 from staging_cd_component_admission import automatic_admission
 from staging_cd_contract_tests import fixture_source
 from staging_cd_deploy_result_tests import fixture_result
@@ -43,15 +43,11 @@ class TransitionTests(unittest.TestCase):
                                   text=True, timeout=10).stdout.strip()
         self.git = git
         git("init", "--quiet")
-        fixture_source(self.root)
-        current = {key: (self.root / key).read_text() for key in (RECIPE, VERSION_FILE)}
-        for path, content in current.items():
-            (self.root / path).write_text(content.replace('"3"', '"2"'))
+        fixture_source(self.root, runtime_contract="3")
         git("add", ".")
         git("commit", "-qm", "Old contract")
         base = git("rev-parse", "HEAD")
-        for path, content in current.items():
-            (self.root / path).write_text(content)
+        fixture_source(self.root)
         git("commit", "-qam", "Transition")
         self.first = git("rev-parse", "HEAD")
         git("commit", "--allow-empty", "-qm", "AM successor")
@@ -82,7 +78,7 @@ class TransitionTests(unittest.TestCase):
 
     def allocate(self, head, changes, *, proofs=None):
         return allocate_queue({"head": head, "event_source": head, "changes": changes,
-                               "contract_transition": self.anchor}, self.api, self.store, 999, 1, proofs=proofs)
+                               "contract_transition": self.anchor}, self.api, self.store, 999, 1, read_proofs=lambda: proofs or {})
 
     def successor(self):
         matrix = self.allocate(self.head, self.rows)

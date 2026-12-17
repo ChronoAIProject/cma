@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../../ui/AsyncStatus';
 import { useState } from 'react';
 import { Button } from '../../ui/Button';
 import { absoluteFilePath } from './filePath';
@@ -45,7 +46,7 @@ export function SelectedFilePath({ path }: { readonly path: string }) {
           Copy path
         </Button>
       )}
-      {status ? <p role="status">{status}</p> : null}
+      {status ? <AsyncStatus kind="complete" message={status} /> : null}
     </div>
   );
 }

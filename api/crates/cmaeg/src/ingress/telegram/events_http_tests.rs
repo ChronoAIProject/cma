@@ -1,7 +1,7 @@
 use super::*;
 use crate::ingress::routing_store::EventIdentity;
 
-struct Server {
+pub(super) struct Server {
     url: String,
     task: tokio::task::JoinHandle<()>,
 }
@@ -11,7 +11,7 @@ impl Drop for Server {
     }
 }
 impl Server {
-    async fn new(f: &Fixture) -> Self {
+    pub(super) async fn new(f: &Fixture) -> Self {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!(
             "http://{}/v1/telegram/{}",
@@ -24,7 +24,7 @@ impl Server {
         });
         Self { url, task }
     }
-    async fn send(&self, raw: &Value, secret: &str) -> (u16, Value) {
+    pub(super) async fn send(&self, raw: &Value, secret: &str) -> (u16, Value) {
         let response = reqwest::Client::new()
             .post(&self.url)
             .header("x-telegram-bot-api-secret-token", secret)
@@ -106,13 +106,19 @@ async fn telegram_message_events_opt_in_is_required_and_missing_durable_runtime_
     f.publish_channel();
     let server = Server::new(&f).await;
     assert_eq!(server.send(&f.raw, "fixture-webhook").await.0, 202);
-    assert_eq!(f.legacy.0.load(Ordering::SeqCst), 1);
-    assert!(f.server.memory.rows.lock().unwrap().is_empty());
+    assert_eq!(f.legacy.0.load(Ordering::SeqCst), 0);
+    let plan = f.plan("telegram:77:101").await.unwrap();
+    assert_eq!(
+        serde_json::to_value(&plan).unwrap()["kind"],
+        "ordinary_route_payload_v1"
+    );
+    let writes = f.server.memory.writes.load(Ordering::SeqCst);
     assert_eq!(
         server.send(&f.edit(), "fixture-webhook").await.1["reason"],
         "message_context_unavailable"
     );
-    assert!(f.server.memory.rows.lock().unwrap().is_empty());
+    assert_eq!(f.plan("telegram:77:101").await.unwrap(), plan);
+    assert_eq!(f.server.memory.writes.load(Ordering::SeqCst), writes);
     drop(server);
     let mut f = Fixture::new(false).await;
     f.state.routed = None;

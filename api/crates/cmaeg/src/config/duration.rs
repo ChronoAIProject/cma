@@ -1,12 +1,17 @@
 //! Positive duration parsing shared by environment configuration.
 use super::ConfigError;
-use std::env;
+use crate::effective_config::{self as capture};
+use cma_effective_config::Setting;
+use std::time::Duration;
 
 pub(super) fn positive_duration(
-    name: &'static str,
+    setting: &'static Setting<Duration>,
     default_ms: u64,
 ) -> Result<std::time::Duration, ConfigError> {
-    let value = env::var(name).unwrap_or_else(|_| default_ms.to_string());
+    let name = setting.descriptor().name();
+    let input = capture::unicode(setting);
+    let source = capture::origin(&input);
+    let value = input.unwrap_or_else(|_| default_ms.to_string());
     let milliseconds = value
         .parse::<u64>()
         .ok()
@@ -20,5 +25,9 @@ pub(super) fn positive_duration(
             name,
             value: value.clone(),
         })?;
-    Ok(std::time::Duration::from_millis(milliseconds))
+    Ok(capture::resolved(
+        setting,
+        Duration::from_millis(milliseconds),
+        source,
+    ))
 }

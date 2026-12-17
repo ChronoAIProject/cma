@@ -46,6 +46,23 @@ pub trait PersonalCommandAdmissionAuthority: Send + Sync {
     }
 }
 
+/// Read-only custody verification future overlapped with the direct personal
+/// reservation snapshot read. Returning `Ok(true)` confirms immutable custody
+/// already exists and remains current; `Ok(false)` or `Err(_)` falls back.
+pub type DirectAuthorityConfirmation =
+    futures_util::future::BoxFuture<'static, Result<bool, CommandAuthorizationError>>;
+
+/// Pure in-memory liveness check re-run immediately before transaction commit.
+pub type DirectAuthorityCurrentCheck = Box<dyn Fn() -> bool + Send + Sync>;
+
+/// Deterministic personal-owner execution authority eligible for single-tx
+/// reservation with folded account-standing verification.
+pub struct DirectPersonalAuthority {
+    pub authorization: AgentAuthorizationRevision,
+    pub confirm: DirectAuthorityConfirmation,
+    pub is_current: DirectAuthorityCurrentCheck,
+}
+
 /// Select durable execution custody for a currently authorized resource. The
 /// actor remains the authenticated principal; resource access by itself cannot
 /// supply somebody else's credential or establish deferred execution custody.
@@ -57,14 +74,54 @@ pub trait AgentCommandAdmissionAuthority: Send + Sync {
         credential: &str,
         owner: &super::AgentOwner,
     ) -> Result<AgentAuthorizationRevision, CommandAuthorizationError>;
+
+    /// Verify independent bearer authority without retaining a credential.
+    async fn input_receipt_authority(
+        &self,
+        _context: &crate::resource_access::CallerContext,
+        _credential: &str,
+        _owner: &super::AgentOwner,
+    ) -> Result<AgentAuthorizationRevision, CommandAuthorizationError> {
+        Err(CommandAuthorizationError::Unavailable)
+    }
+
+    /// Resolve the original key namespace under live credentials without
+    /// creating or refreshing durable command custody.
+    async fn control_receipt_authority(
+        &self,
+        _context: &crate::resource_access::CallerContext,
+        _credential: &str,
+        _owner: &super::AgentOwner,
+    ) -> Result<AgentAuthorizationRevision, CommandAuthorizationError> {
+        Err(CommandAuthorizationError::Unavailable)
+    }
+
+    /// Preview deterministic personal-owner execution authority without
+    /// reading account standing or mutating durable custody. Returning `None`
+    /// selects the standard two-phase authorization and reservation path.
+    fn prepare_direct_personal_authority(
+        &self,
+        _context: &crate::resource_access::CallerContext,
+        _credential: &str,
+    ) -> Option<DirectPersonalAuthority> {
+        None
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum CommandAuthorizationError {
+    #[error("refresh the sign-in before submitting a command")]
+    RenewalRequired,
     #[error("the authority that admitted this command is no longer available")]
     Revoked,
     #[error("current command authority could not be verified")]
     Unavailable,
+}
+
+/// Only one of these actions can be taken in a single worker attempt.
+pub enum QueuedCommandAuthorization {
+    Execute(CommandExecutionAuthorization),
+    Revive(std::sync::Arc<super::CommandRevivalAuthorization>),
 }
 
 /// Revalidate the actual retained credential/grant before a deferred effect.
@@ -91,6 +148,16 @@ pub trait AgentCommandAuthorizer: Send + Sync {
         Ok(access
             .authorize_personal_command_execution(&caller, envelope)
             .await?)
+    }
+
+    async fn authorize_queued_command(
+        &self,
+        access: &ResourceAccessService,
+        command: &AdmittedAgentCommand,
+    ) -> Result<QueuedCommandAuthorization, ResourceCommandAuthorizationError> {
+        self.authorize_resource_command(access, &command.receipt.envelope)
+            .await
+            .map(QueuedCommandAuthorization::Execute)
     }
 
     async fn authorize_command_revival(

@@ -8,14 +8,30 @@ use super::{
 use crate::{
     channels::resolver::ResolvedChannel,
     delivery::intents::IntentReceipt,
-    interactions::whatsapp_flow::{self, Phase},
+    interactions::{
+        whatsapp_flow::{self, Phase},
+        Card,
+    },
 };
 use cmaeg_core::{message::OutboundMessage, seal::EventRefPayload};
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 use tokio::time::Instant;
 
+pub(crate) struct PreparedAttempt {
+    card: Card,
+    version: u64,
+    current: Arc<ResolvedChannel>,
+    flow_id: String,
+    key: String,
+}
+impl PreparedAttempt {
+    pub(crate) fn card_id(&self) -> &str {
+        &self.card.id
+    }
+}
+
 impl Forms {
-    pub(crate) async fn commit(
+    pub(crate) async fn preflight(
         &self,
         channel: &ResolvedChannel,
         event: &EventRefPayload,
@@ -23,16 +39,11 @@ impl Forms {
         selector: &str,
         key: &str,
         deadline: Instant,
-    ) -> Result<IntentReceipt, Error> {
+    ) -> Result<Result<Box<PreparedAttempt>, IntentReceipt>, Error> {
+        let cards = &self.provisioner.cards;
         let id = whatsapp_flow::slot(channel, event);
-        let (mut card, mut version) = self
-            .provisioner
-            .cards
-            .load_whatsapp_flow(&id)
-            .await
-            .map_err(card_error)?;
-        self.provisioner
-            .cards
+        let (mut card, version) = cards.load_whatsapp_flow(&id).await.map_err(card_error)?;
+        cards
             .whatsapp_flow_current(&card, channel)
             .await
             .map_err(card_error)?;
@@ -49,24 +60,21 @@ impl Forms {
                 if old != &key {
                     return Err(Error::Conflict);
                 }
-                return receipt(&card);
+                return Ok(Err(receipt(&card)?));
             }
             Phase::ConfirmedUnbound { key: old, .. } => {
                 if old != &key {
                     return Err(Error::Conflict);
                 }
-                self.provisioner
-                    .cards
+                cards
                     .bind_whatsapp_flow(&mut card, version)
                     .await
                     .map_err(card_error)?;
-                return receipt(&card);
+                return Ok(Err(receipt(&card)?));
             }
         }
-        if !self.issuance_enabled
-            || event.expires_at <= time::OffsetDateTime::now_utc().unix_timestamp()
-            || a.service_until <= time::OffsetDateTime::now_utc().unix_timestamp()
-        {
+        let now = time::OffsetDateTime::now_utc().unix_timestamp();
+        if !self.issuance_enabled || event.expires_at <= now || a.service_until <= now {
             return Err(Error::Revoked);
         }
         let (asset, _) = self
@@ -78,6 +86,7 @@ impl Forms {
         let AssetPhase::Ready { id: flow_id } = &asset.phase else {
             return Err(Error::Pending);
         };
+        let flow_id = flow_id.clone();
         if !asset.current(channel) || asset.digest != a.asset_digest {
             return Err(Error::Revoked);
         }
@@ -95,26 +104,56 @@ impl Forms {
         let proof = self
             .provisioner
             .manager
-            .inspect(&asset.source, credentials, flow_id, &asset.name)
+            .inspect(&asset.source, credentials, &flow_id, &asset.name)
             .await
             .map_err(|_| Error::Unavailable)?;
-        if !proof.published || proof.id != *flow_id || proof.digest != asset.digest {
+        if !proof.published || proof.id != flow_id || proof.digest != asset.digest {
             return Err(Error::Revoked);
         }
-        let current = self
-            .provisioner
-            .cards
+        let current = cards
             .refresh_whatsapp_flow(&card)
             .await
             .map_err(card_error)?;
         let now = time::OffsetDateTime::now_utc().unix_timestamp();
-        if event.expires_at <= now || a.service_until <= now {
+        if event.expires_at <= now
+            || a.service_until <= now
+            || current.definition.secrets.whatsapp.is_none()
+        {
             return Err(Error::Revoked);
         }
         // Never persist a message attempt after slow preflight consumed the request budget.
         if deadline.saturating_duration_since(Instant::now()) < Duration::from_millis(500) {
             return Err(Error::Unavailable);
         }
+        Ok(Ok(Box::new(PreparedAttempt {
+            card,
+            version,
+            current,
+            flow_id,
+            key,
+        })))
+    }
+
+    pub(crate) async fn send_prepared(
+        &self,
+        PreparedAttempt {
+            mut card,
+            mut version,
+            current,
+            flow_id,
+            key,
+        }: PreparedAttempt,
+        event: &EventRefPayload,
+        deadline: Instant,
+        gate: Option<&dyn crate::delivery::gate::SendGate>,
+        routed: bool,
+    ) -> Result<Option<IntentReceipt>, Error> {
+        if let Some(gate) = gate {
+            if gate.attempt().await.is_err() || !gate.commit() {
+                return Ok(None);
+            }
+        }
+        let cards = &self.provisioner.cards;
         let credentials = current
             .definition
             .secrets
@@ -125,9 +164,7 @@ impl Forms {
             key: key.clone(),
             attempt: uuid::Uuid::new_v4().to_string(),
         };
-        version = self
-            .provisioner
-            .cards
+        version = cards
             .save_whatsapp_flow(&card, version)
             .await
             .map_err(card_error)?;
@@ -136,11 +173,16 @@ impl Forms {
             || event.expires_at <= now
             || card.native_whatsapp_flow.as_ref().unwrap().service_until <= now
         {
-            return receipt(&card);
+            return receipt(&card).map(Some);
+        }
+        if let Some(gate) = gate {
+            if gate.attempt().await.is_err() || !gate.commit() {
+                return Ok(None);
+            }
         }
         let outcome = self
             .sender
-            .send_flow(credentials, event, &card, flow_id)
+            .send_flow(credentials, event, &card, &flow_id)
             .await;
         match outcome {
             Ok(message_id) => {
@@ -172,18 +214,16 @@ impl Forms {
                     confirmed_at,
                     retained_until: confirmed_at + crate::whatsapp::receipts::RETENTION,
                 };
+                card.whatsapp_flow_reply_pending = routed;
                 card.native_whatsapp_flow.as_mut().unwrap().phase = Phase::ConfirmedUnbound {
                     key,
                     receipt: native,
                 };
-                version = self
-                    .provisioner
-                    .cards
+                version = cards
                     .save_whatsapp_flow(&card, version)
                     .await
                     .map_err(card_error)?;
-                self.provisioner
-                    .cards
+                cards
                     .bind_whatsapp_flow(&mut card, version)
                     .await
                     .map_err(card_error)?;
@@ -193,18 +233,39 @@ impl Forms {
                 | crate::whatsapp::Error::Invalid
                 | crate::whatsapp::Error::CustodyUnproved,
             ) => {
+                card.whatsapp_flow_reply_pending = routed;
                 card.native_whatsapp_flow.as_mut().unwrap().phase = Phase::Declined {
                     key,
                     reason: "whatsapp_form_send_declined".into(),
                 };
-                self.provisioner
-                    .cards
+                cards
                     .save_whatsapp_flow(&card, version)
                     .await
                     .map_err(card_error)?;
             }
             Err(_) => {}
         }
-        receipt(&card)
+        receipt(&card).map(Some)
+    }
+
+    pub(crate) async fn commit(
+        &self,
+        channel: &ResolvedChannel,
+        event: &EventRefPayload,
+        message: &OutboundMessage,
+        selector: &str,
+        key: &str,
+        deadline: Instant,
+    ) -> Result<IntentReceipt, Error> {
+        match self
+            .preflight(channel, event, message, selector, key, deadline)
+            .await?
+        {
+            Err(receipt) => Ok(receipt),
+            Ok(attempt) => self
+                .send_prepared(*attempt, event, deadline, None, false)
+                .await?
+                .ok_or(Error::Unavailable),
+        }
     }
 }

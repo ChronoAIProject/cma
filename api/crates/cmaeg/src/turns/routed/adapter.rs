@@ -5,8 +5,8 @@ use crate::{
     channels::resolver::ResolvedChannel,
     ingress::routing_store::{AdmittedPlan, EventIdentity, PlanStore, StoredTarget},
     providers::{
-        FrozenSubmission, ProviderClient, ProviderError, RecoveryIdentity, RecoverySnapshot,
-        RecoveryStream,
+        FrozenSubmission, FrozenSubmissionTelemetry, ProviderClient, ProviderError,
+        RecoveryIdentity, RecoverySnapshot, RecoveryStream,
     },
 };
 use cmaeg_core::channel::{ProviderBinding, Secret};
@@ -34,6 +34,20 @@ pub trait FrozenTurnBuilder: Send + Sync {
         } else {
             self.prepare(plan, target, current)
         }
+    }
+    fn prepare_outcome_at_generation<'a>(
+        &'a self,
+        plan: &'a AdmittedPlan,
+        target: &'a StoredTarget,
+        current: &'a ResolvedChannel,
+        generation: Option<u64>,
+    ) -> BoxFuture<'a, Result<PrepareOutcome<Box<FrozenTurn>>, ExecutionError>> {
+        Box::pin(async move {
+            self.prepare_at_generation(plan, target, current, generation)
+                .await
+                .map(Box::new)
+                .map(PrepareOutcome::Ready)
+        })
     }
 }
 
@@ -131,20 +145,49 @@ impl HttpExecutionPort {
         {
             return Err(ExecutionError::Invalid.into());
         }
+        let body = self.journal.body(lease).await?;
+        self.reattach_frozen(&plan, target, &body, lease, native_agent_id)
+            .await
+    }
+
+    pub(super) async fn reattach_captured(
+        &self,
+        context: &super::replay_context::ReplayContext,
+        lease: &Lease,
+        native_agent_id: Option<&str>,
+    ) -> Result<ReattachedResponse, ReattachError> {
+        context.validate(lease)?;
+        self.reattach_frozen(
+            context.plan(),
+            context.target(),
+            context.body(),
+            lease,
+            native_agent_id,
+        )
+        .await
+    }
+
+    async fn reattach_frozen(
+        &self,
+        plan: &AdmittedPlan,
+        target: &StoredTarget,
+        body: &FrozenTurn,
+        lease: &Lease,
+        native_agent_id: Option<&str>,
+    ) -> Result<ReattachedResponse, ReattachError> {
         let Phase::Accepted {
             response_id,
             durable_cursor,
-        } = &state.phase
+        } = &lease.state.phase
         else {
             return Err(ExecutionError::Invalid.into());
         };
-        let body = self.journal.body(lease).await?;
         let mut expected = RecoveryIdentity {
             response_id: response_id.clone(),
             native_agent_id: native_agent_id.map(str::to_owned),
             metadata: body.metadata.clone(),
         };
-        let current = current_target(self.authority.as_ref(), &plan, target).await?;
+        let current = current_target(self.authority.as_ref(), plan, target).await?;
         self.journal.guard(lease).await?;
         let current_credential = credential(&current, target)?;
         let snapshot = self
@@ -159,7 +202,7 @@ impl HttpExecutionPort {
         expected.native_agent_id = Some(snapshot.native_agent_id.clone());
         // Rotate/revoke between snapshot and replay is respected, rather than
         // retaining the snapshot request's credential for the next HTTP call.
-        let current = current_target(self.authority.as_ref(), &plan, target).await?;
+        let current = current_target(self.authority.as_ref(), plan, target).await?;
         self.journal.guard(lease).await?;
         let stream = self
             .providers
@@ -192,16 +235,16 @@ impl ExecutionPort for HttpExecutionPort {
         plan: &'a AdmittedPlan,
         target: &'a StoredTarget,
         body: &'a FrozenTurn,
-    ) -> BoxFuture<'a, Result<(), ExecutionError>> {
-        Box::pin(async move {
+    ) -> ContinuationPreparation<'a> {
+        if !body.metadata.contains_key(super::media_schedule::KEY) {
+            return ContinuationPreparation::NoWork;
+        }
+        ContinuationPreparation::Work(Box::pin(async move {
             match &self.media_work {
                 Some(index) => index.prepare(plan, target, body).await,
-                None if body.metadata.contains_key(super::media_schedule::KEY) => {
-                    Err(ExecutionError::Unsupported)
-                }
-                None => Ok(()),
+                None => Err(ExecutionError::Unsupported),
             }
-        })
+        }))
     }
     fn support(&self, binding: &ProviderBinding) -> RecoverySupport {
         RecoverySupport {
@@ -230,7 +273,33 @@ impl ExecutionPort for HttpExecutionPort {
             self.providers
                 .inspect_binding_preparation(plan, target, credential(current, target)?)
                 .await
-                .map_err(super::builder::provider_error)
+                .map_err(|error| {
+                    crate::telemetry::provider_failure::start_failed(
+                        target.launch.provider.slug.as_str(),
+                        crate::telemetry::provider_failure::ProviderCall::Conversation,
+                        &error,
+                    );
+                    super::builder::provider_error(error)
+                })
+        })
+    }
+    fn inspect_binding_outcome<'a>(
+        &'a self,
+        plan: &'a AdmittedPlan,
+        target: &'a StoredTarget,
+        current: &'a ResolvedChannel,
+    ) -> BoxFuture<'a, Result<PrepareOutcome<BindingPreparation>, ExecutionError>> {
+        Box::pin(async move {
+            match self
+                .providers
+                .inspect_binding_preparation(plan, target, credential(current, target)?)
+                .await
+            {
+                Ok(value) => Ok(PrepareOutcome::Ready(value)),
+                Err(error) => {
+                    super::builder::preparation_failure(target.launch.provider.slug.as_str(), error)
+                }
+            }
         })
     }
     fn reserve_binding<'a>(
@@ -248,7 +317,38 @@ impl ExecutionPort for HttpExecutionPort {
                     credential(current, target)?,
                 )
                 .await
-                .map_err(super::builder::provider_error)
+                .map_err(|error| {
+                    crate::telemetry::provider_failure::start_failed(
+                        target.launch.provider.slug.as_str(),
+                        crate::telemetry::provider_failure::ProviderCall::Conversation,
+                        &error,
+                    );
+                    super::builder::provider_error(error)
+                })
+        })
+    }
+    fn reserve_binding_outcome<'a>(
+        &'a self,
+        target: &'a StoredTarget,
+        current: &'a ResolvedChannel,
+        intent: &'a PreparationIntent,
+    ) -> BoxFuture<'a, Result<PrepareOutcome<PreparationReceipt>, ExecutionError>> {
+        Box::pin(async move {
+            match self
+                .providers
+                .reserve_binding_preparation(
+                    &target.launch.provider.slug,
+                    &target.launch.provider.binding_id,
+                    intent,
+                    credential(current, target)?,
+                )
+                .await
+            {
+                Ok(value) => Ok(PrepareOutcome::Ready(value)),
+                Err(error) => {
+                    super::builder::preparation_failure(target.launch.provider.slug.as_str(), error)
+                }
+            }
         })
     }
     fn prepare_at_generation<'a>(
@@ -261,11 +361,31 @@ impl ExecutionPort for HttpExecutionPort {
         self.builder
             .prepare_at_generation(plan, target, current, generation)
     }
+    fn prepare_outcome_at_generation<'a>(
+        &'a self,
+        plan: &'a AdmittedPlan,
+        target: &'a StoredTarget,
+        current: &'a ResolvedChannel,
+        generation: Option<u64>,
+    ) -> BoxFuture<'a, Result<PrepareOutcome<Box<FrozenTurn>>, ExecutionError>> {
+        self.builder
+            .prepare_outcome_at_generation(plan, target, current, generation)
+    }
     fn start<'a>(
         &'a self,
         body: &'a FrozenTurn,
         binding: &'a ProviderBinding,
         credential: &'a Secret,
+    ) -> BoxFuture<'a, StartResult> {
+        self.start_observed(body, binding, credential, None, None)
+    }
+    fn start_observed<'a>(
+        &'a self,
+        body: &'a FrozenTurn,
+        binding: &'a ProviderBinding,
+        credential: &'a Secret,
+        timing: Option<crate::telemetry::timing::IngressTiming>,
+        on_submit: Option<Box<dyn FnOnce() + Send + 'a>>,
     ) -> BoxFuture<'a, StartResult> {
         Box::pin(async move {
             match self
@@ -276,14 +396,18 @@ impl ExecutionPort for HttpExecutionPort {
                     &body.idempotency_key,
                     &body.metadata,
                     credential,
-                    self.providers.nyxid_trace_contract(binding),
+                    FrozenSubmissionTelemetry {
+                        nyxid_trace: self.providers.nyxid_trace_contract(binding),
+                        timing,
+                        on_submit,
+                    },
                 )
                 .await
             {
                 FrozenSubmission::Accepted(response_id) => StartResult::Accepted { response_id },
                 FrozenSubmission::NotAccepted => StartResult::NotAccepted,
-                FrozenSubmission::NotAcceptedWithCode(code) => {
-                    StartResult::NotAcceptedWithCode { code }
+                FrozenSubmission::NotAcceptedWithCode { code, retry_after } => {
+                    StartResult::NotAcceptedWithCode { code, retry_after }
                 }
                 FrozenSubmission::Rejected(code) => StartResult::Rejected { code },
                 FrozenSubmission::Unknown => StartResult::Unknown,

@@ -1,8 +1,5 @@
 import type { AgentStatus, SandboxDetail } from '../api/types';
 
-export const SETUP_ENVIRONMENT_NOTICE =
-  'This Agent is still being prepared. To cancel setup, review and delete its Sandbox environment. This removes the environment and all Agents inside it.';
-
 export function setupEnvironmentRoute(
   status: AgentStatus,
   sandboxId: string,
@@ -19,7 +16,7 @@ export function setupEnvironmentRoute(
     observation?.stale !== false ||
     sandbox.id !== sandboxId ||
     sandbox.owner !== viewerId ||
-    !['provisioning', 'installing'].includes(sandbox.status)
+    sandbox.status !== 'provisioning'
   )
     return undefined;
   return { kind: 'sandbox', sandboxId: sandbox.id } as const;

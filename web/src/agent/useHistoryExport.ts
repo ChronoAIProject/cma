@@ -1,54 +1,78 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CmaWebClient } from '../api/client';
+import { useTransientRead } from '../data/transientRead';
 import { downloadAgentHistory } from './historyExport';
+import { readRetainedHistory, type RetainedHistory } from './readRetainedHistory';
 
-export function useHistoryExport(client: CmaWebClient, viewerId: string, enabled: boolean) {
-  const active = useRef<AbortController | undefined>(undefined);
-  const scope = useMemo(() => ({ client, viewerId, enabled }), [client, viewerId, enabled]);
+export const historyExportFailed = 'Couldn’t export the conversation. Try again.';
+export const historyExportTimedOut = 'History export timed out. Please retry.';
+
+export function useHistoryExport(
+  client: CmaWebClient,
+  viewerId: string,
+  enabled: boolean,
+  authority?: object,
+) {
+  const active = useRef<{ cancel: () => void } | undefined>(undefined);
+  const read = useTransientRead();
+  const scope = useMemo(
+    () => ({ client, viewerId, enabled, authority, read }),
+    [client, viewerId, enabled, authority, read],
+  );
+  const current = useRef<typeof scope | undefined>(undefined);
   const [result, setResult] = useState<{
     scope: typeof scope;
     pending: boolean;
     error?: string;
     notice?: string;
+    completionId?: string;
   }>({ scope, pending: false });
   useLayoutEffect(() => {
+    current.current = scope;
     return () => {
-      active.current?.abort();
+      current.current = undefined;
+      active.current?.cancel();
       active.current = undefined;
     };
   }, [scope]);
 
-  const run = async (agentId: string, retained: boolean) => {
-    if (!enabled || active.current) return;
-    const operation = new AbortController();
+  const run = async (
+    agentId: string,
+    retained: boolean,
+    format: 'history' | 'transcript' = 'history',
+  ) => {
+    if (!enabled || current.current !== scope || active.current) return;
+    const operation = read<Blob | RetainedHistory>(viewerId, (signal) =>
+      retained
+        ? readRetainedHistory(client, agentId, signal, format)
+        : client.exportAgentHistory(agentId, { signal }),
+    );
     active.current = operation;
-    const timeout = window.setTimeout(() => operation.abort(), 120_000);
+    let timedOut = false;
+    const timeout = window.setTimeout(() => {
+      timedOut = true;
+      operation.cancel();
+    }, 120_000);
     setResult({ scope, pending: true });
     try {
-      const source = retained
-        ? await client.readAgentTranscript(agentId, {
-            signal: operation.signal,
-            cache: 'no-store',
-            maxPages: 256,
-            maxBytes: 16 * 1024 * 1024,
-          })
-        : await client.exportAgentHistory(agentId, { signal: operation.signal });
-      if (operation.signal.aborted) return;
-      if (!(source instanceof Blob) && source.agentId !== agentId)
-        throw new Error('The retained conversation did not match this Agent. Please retry.');
+      const source = await operation.result;
+      if (timedOut || current.current !== scope) return;
       downloadAgentHistory(agentId, source);
       if (!(source instanceof Blob))
         setResult({
           scope,
           pending: true,
-          notice: `Retained conversation exported through sequence ${source.throughSeq}. The file includes recorded messages and turn outcomes, with coverage details. Raw runtime and tool records are not included.`,
+          completionId: crypto.randomUUID(),
+          notice: source.toolEvents
+            ? 'Exported recorded messages, tool activity and turn outcomes.'
+            : 'Exported recorded messages and turn outcomes.',
         });
-    } catch (failure) {
-      if (!operation.signal.aborted)
+    } catch {
+      if (!timedOut && current.current === scope)
         setResult({
           scope,
           pending: true,
-          error: failure instanceof Error ? failure.message : 'History export did not complete.',
+          error: historyExportFailed,
         });
     } finally {
       window.clearTimeout(timeout);
@@ -57,7 +81,7 @@ export function useHistoryExport(client: CmaWebClient, viewerId: string, enabled
         setResult((previous) => ({
           ...previous,
           pending: false,
-          ...(operation.signal.aborted ? { error: 'History export timed out. Please retry.' } : {}),
+          ...(timedOut ? { error: historyExportTimedOut } : {}),
         }));
       }
     }
@@ -67,5 +91,6 @@ export function useHistoryExport(client: CmaWebClient, viewerId: string, enabled
     pending: result.scope === scope && result.pending,
     error: result.scope === scope ? result.error : undefined,
     notice: result.scope === scope ? result.notice : undefined,
+    completionId: result.scope === scope ? result.completionId : undefined,
   };
 }

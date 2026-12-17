@@ -1,96 +1,95 @@
 import { test, expect, type Page } from '@playwright/test';
 import { LocalStartup } from './agent-startup-fixtures';
-
+import { registerStartingTaskTitleCases } from './task-home-starting-title.cases';
+import {
+  compactModelGap,
+  expectRepositoryTooltip,
+  expectTaskToolbarFits,
+  expectTaskToolbarFocusClearance,
+} from './helpers/task-toolbar';
 async function settle(page: Page, width: number) {
-  await expect
-    .poll(() =>
-      page.locator('.frame__center').evaluate((node) => node.getBoundingClientRect().right),
-    )
-    .toBe(width);
+  const right = () =>
+    page.locator('.frame__center').evaluate((node) => node.getBoundingClientRect().right);
+  await expect.poll(right).toBe(width);
   await page.evaluate(() => document.fonts.ready);
 }
 
-async function expectMobileToolbarFits(page: Page) {
-  const footer = page.locator('.task-home__footer');
-  await footer.scrollIntoViewIfNeeded();
-  const controls = footer.getByRole('button');
-  expect(await controls.count()).toBeGreaterThanOrEqual(3);
-  for (const control of await controls.all()) {
-    await expect(control).toBeVisible();
-    await control.scrollIntoViewIfNeeded();
-    await expect(control).toBeInViewport({ ratio: 1 });
-    await control.click({ trial: true });
-  }
-  const geometry = await footer.evaluate((node) => {
-    const rect = (element: Element) => {
-      const { left, right, top, bottom, width, height } = element.getBoundingClientRect();
-      return { left, right, top, bottom, width, height };
-    };
-    return {
-      footer: rect(node),
-      composer: rect(node.closest('.task-home__composer')!),
-      buttons: [...node.querySelectorAll('button')].map((button) => ({
-        name: button.getAttribute('aria-label') ?? button.textContent ?? 'Toolbar control',
-        container: rect(button.closest('.task-home__repo, .task-home__toolbar') ?? node),
-        ...rect(button),
-      })),
-    };
-  });
-  for (const [index, button] of geometry.buttons.entries()) {
-    expect(button.width, button.name).toBeGreaterThanOrEqual(44);
-    expect(button.height, button.name).toBeGreaterThanOrEqual(44);
-    for (const container of [button.container, geometry.footer, geometry.composer]) {
-      expect(button.left, button.name).toBeGreaterThanOrEqual(container.left);
-      expect(button.right, button.name).toBeLessThanOrEqual(container.right);
-      expect(button.top, button.name).toBeGreaterThanOrEqual(container.top);
-      expect(button.bottom, button.name).toBeLessThanOrEqual(container.bottom);
-    }
-    for (const other of geometry.buttons.slice(index + 1)) {
-      expect(
-        button.right <= other.left ||
-          other.right <= button.left ||
-          button.bottom <= other.top ||
-          other.bottom <= button.top,
-        `${button.name} must not overlap ${other.name}`,
-      ).toBe(true);
-    }
-  }
-  expect(
-    await page
-      .locator('.task-home__toolbar')
-      .evaluate((node) => node.scrollWidth <= node.clientWidth),
-  ).toBe(true);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  return geometry;
+async function setAppearance(page: Page, width: number, height: number, theme: 'light' | 'dark') {
+  await page.setViewportSize({ width, height });
+  await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+  await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
 }
 
-for (const theme of ['light', 'dark']) {
+async function admitTasks(page: Page, desktop: boolean) {
+  await page.route('**/api/v2/ui/task-experience', (route) =>
+    route.fulfill({
+      json: {
+        object: 'cma.ui.task_experience',
+        schema_version: 1,
+        account_id: 'local-owner',
+        capabilities: {
+          task_home_admission: true,
+          desktop_enable: desktop,
+          suggested_followup_admission: false,
+          browser_takeover: false,
+          replay_presentation: false,
+        },
+      },
+    }),
+  );
+}
+
+test('LOCAL the New Task composer keeps its 16px top inset at 390px', async ({ page, baseURL }) => {
+  await setAppearance(page, 390, 844, 'light');
+  await new LocalStartup().route(page, baseURL!);
+  await admitTasks(page, false);
+  await page.goto('/');
+
+  const composer = page
+    .locator('.task-home__composer')
+    .filter({ has: page.getByLabel('Your task') });
+  await expect(composer).toHaveCSS('padding-top', '16px');
+});
+
+test('LOCAL repository tooltip stays closed while the task menu has focus', async ({
+  page,
+  baseURL,
+}) => {
+  await setAppearance(page, 1440, 900, 'light');
+  await new LocalStartup().route(page, baseURL!);
+  await admitTasks(page, false);
+  await page.goto('/');
+
+  await page.getByRole('button', { name: 'Add git repo' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Add git repo' });
+  await dialog.getByLabel('GitHub repository').fill('owner/example');
+  await dialog.getByLabel('Repository ref').fill('feature/example');
+  await dialog.getByLabel('Repository ref').press('Enter');
+  await expect(dialog).toBeHidden();
+  const repository = page.getByRole('button', { name: 'owner/example', exact: true });
+  const tooltip = page.getByRole('tooltip').filter({ hasText: 'feature/example' });
+  await repository.hover();
+  await expect(tooltip).toBeVisible();
+
+  await page.getByRole('button', { name: /^Cloud computer/ }).press('Enter');
+  await expect(page.getByRole('menuitemradio', { name: 'Cloud computer' })).toBeFocused();
+  await expect(tooltip).toBeHidden();
+
+  await page.mouse.move(0, 0);
+  await repository.hover();
+  await expect(tooltip).toBeHidden();
+});
+
+for (const theme of ['light', 'dark'] as const) {
   for (const width of [1440, 390]) {
     test(`LOCAL task home states ${theme} ${width}`, async ({ page, baseURL }, info) => {
-      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
-      await page.emulateMedia({ reducedMotion: 'reduce' });
-      await page.addInitScript(
-        (appearance) => localStorage.setItem('cma:appearance', appearance),
-        theme,
-      );
+      await setAppearance(page, width, width === 390 ? 844 : 900, theme);
       const boundary = new LocalStartup();
       await boundary.route(page, baseURL!);
-      await page.route('**/api/v2/ui/task-experience', (route) =>
-        route.fulfill({
-          json: {
-            object: 'cma.ui.task_experience',
-            schema_version: 1,
-            account_id: 'local-owner',
-            capabilities: {
-              task_home_admission: true,
-              desktop_enable: true,
-              suggested_followup_admission: false,
-              browser_takeover: false,
-              replay_presentation: false,
-            },
-          },
-        }),
-      );
+      await admitTasks(page, true);
+      const task = page.getByRole('textbox', { name: 'Your task' });
+      const startTask = page.getByRole('button', { name: 'Start task' });
+      const addRepo = page.getByRole('button', { name: 'Add git repo' });
       let outcome: 'running' | 'failed' | 'uncertain' = 'running';
       let writes = 0;
       await page.route('**/api/agent-manager/v1/agents', (route) => {
@@ -113,36 +112,104 @@ for (const theme of ['light', 'dark']) {
         }),
       );
       const capture = async (state: string) => {
-        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
-          true,
+        const fitsViewport = await page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth,
         );
+        expect(fitsViewport).toBe(true);
         await page.screenshot({
           path: info.outputPath(`${theme}-${width}-${state}.png`),
           animations: 'disabled',
         });
       };
-      const showFeedback = async () => {
-        const surface = page.locator('.console__surface');
-        await surface.evaluate((node) => {
-          node.scrollTop = node.scrollHeight;
-        });
-        await expect
-          .poll(() =>
-            surface.evaluate((node) =>
-              Math.abs(node.scrollHeight - node.clientHeight - node.scrollTop),
-            ),
-          )
-          .toBeLessThanOrEqual(1);
-      };
+      const showFeedback = () =>
+        page
+          .locator('.console__surface')
+          .evaluate((node) => {
+            node.scrollTop = node.scrollHeight;
+            return Math.abs(node.scrollHeight - node.clientHeight - node.scrollTop);
+          })
+          .then((remaining) => expect(remaining).toBeLessThanOrEqual(1));
       const reset = async () => {
         await page.evaluate(() => sessionStorage.clear());
         await page.goto('/');
         await settle(page, width);
-        await expect(page.getByRole('button', { name: 'Add git repo' })).toBeEnabled();
+        await expect(addRepo).toBeEnabled();
       };
+      await page.addInitScript(() => {
+        let cls = 0;
+        new PerformanceObserver((entries) => {
+          for (const entry of entries.getEntries()) {
+            const shift = entry as PerformanceEntry & { value: number; hadRecentInput: boolean };
+            if (!shift.hadRecentInput) cls += shift.value;
+          }
+          document.documentElement.dataset.homeCls = String(cls);
+        }).observe({ type: 'layout-shift', buffered: true });
+      });
+      const paths = ['/openapi.json', '/api/v1/workspaces/wks_route'];
+      if (width === 390) paths.reverse();
+      const releases = await Promise.all(
+        paths.map(async (path) => {
+          let resolve!: () => void;
+          const promise = new Promise<void>((release) => {
+            resolve = release;
+          });
+          await page.route('**' + path, (route) => promise.then(() => route.fallback()));
+          return resolve;
+        }),
+      );
       await page.goto('/');
+      await expect(page.getByText('Loading Home', { exact: true })).toBeVisible();
+      await expect(task).toHaveCount(0);
+      const settled = page.waitForResponse((response) => response.url().endsWith(paths[0]!));
+      releases[0]!();
+      await settled;
+      await expect(task).toHaveCount(0);
+      releases[1]!();
+      await expect(task).toBeVisible();
+      await expect(page.getByRole('link', { name: 'Help starting a task' })).toHaveCount(0);
+      const anchors = () =>
+        Promise.all([
+          page.locator('.task-home__composer').boundingBox(),
+          page.locator('.task-home__footer').boundingBox(),
+        ]);
+      const beforeHome = await anchors();
       await settle(page, width);
-      await expect(page.getByRole('button', { name: 'Add git repo' })).toBeEnabled();
+      expect(await anchors()).toEqual(beforeHome);
+      expect(beforeHome[1]?.height).toBe(width === 1440 ? 40 : 44);
+      const cls = await page.evaluate(() => Number(document.documentElement.dataset.homeCls ?? 0));
+      expect(cls).toBeLessThanOrEqual(0.01);
+      await info.attach('home-cls', {
+        body: JSON.stringify({ head: process.env.GITHUB_SHA, cls }),
+      });
+      await expect(addRepo).toBeEnabled();
+      if (width === 390) {
+        const masthead = page.locator('.frame__topbar');
+        await expect(masthead).toContainText('New agent');
+        await expect(masthead.locator('img')).toHaveCSS('width', '24px');
+        const themeButton = masthead.getByRole('button', { name: /^Switch to .* theme$/ });
+        for (const scheme of [theme === 'light' ? 'dark' : 'light', theme]) {
+          await themeButton.press('Enter');
+          await expect(page.locator('html')).toHaveCSS('color-scheme', scheme);
+          await expect(themeButton).toBeFocused();
+        }
+        const composer = page.locator('.task-home__composer');
+        const cloud = await composer.getByRole('button', { name: /^Cloud computer/ }).boundingBox();
+        const repo = await composer.getByRole('button', { name: 'Add git repo' }).boundingBox();
+        const model = await composer
+          .getByText('Default model', { exact: true })
+          .filter({ visible: true })
+          .boundingBox();
+        const start = await composer.getByRole('button', { name: 'Start task' }).boundingBox();
+        expect(repo!.y).toBe(cloud!.y);
+        expect(start!.y).toBe(cloud!.y);
+        expect(start!.width).toBe(44);
+        expect(start!.height).toBe(44);
+        expect(start!.y - (model!.y + model!.height)).toBe(compactModelGap);
+        await expect(composer.getByRole('textbox', { name: 'Your task' })).toHaveAttribute(
+          'aria-keyshortcuts',
+          /^(Meta|Control)\+Enter$/,
+        );
+      }
       await capture('empty');
       await page.getByRole('button', { name: /^Cloud computer/ }).click();
       await expect(
@@ -150,14 +217,8 @@ for (const theme of ['light', 'dark']) {
       ).toHaveAccessibleDescription('Its own Linux machine in the cloud');
       await capture('menu');
       await page.keyboard.press('Escape');
-      const toolbar = page.locator('.task-home__toolbar');
-      const before = await toolbar.boundingBox();
-      if (width > 600) {
-        expect((await toolbar.getByRole('button').nth(0).boundingBox())!.y).toBe(
-          (await toolbar.getByRole('button').nth(1).boundingBox())!.y,
-        );
-      }
-      await page.getByRole('button', { name: 'Add git repo' }).click();
+      const toolbar = page.locator('.task-home__footer');
+      await addRepo.click();
       const repository = page.getByRole('dialog', { name: 'Add git repo' });
       const repo = repository.getByLabel('GitHub repository');
       await repo.fill('not-a-repository');
@@ -172,27 +233,26 @@ for (const theme of ['light', 'dark']) {
       await repository.getByRole('button', { name: 'Add repo', exact: true }).click();
       await expect(repository).toHaveCount(0);
       if (width > 600) {
-        expect((await toolbar.boundingBox())!.height).toBe(before!.height);
-        expect((await toolbar.boundingBox())!.y).toBe(before!.y);
-        expect((await toolbar.getByRole('button').nth(0).boundingBox())!.y).toBe(
-          (await toolbar.getByRole('button').nth(1).boundingBox())!.y,
+        expect((await toolbar.boundingBox())!.height).toBe(beforeHome[1]!.height);
+        expect((await toolbar.boundingBox())!.y).toBe(beforeHome[1]!.y);
+        const [cloud, repo] = await Promise.all(
+          [0, 1].map((index) => toolbar.getByRole('button').nth(index).boundingBox()),
         );
+        expect(cloud!.y + cloud!.height / 2).toBe(repo!.y + repo!.height / 2);
       }
       await capture('repository');
-      await page.getByLabel('Your task').fill('Research the project and summarize the findings.');
-      await page.getByRole('button', { name: 'Start task' }).click();
-      await expect(page.getByRole('region', { name: 'Submitted task' })).toBeVisible();
-      await expect(page.getByText('Preparing a cloud computer for your Agent…')).toBeVisible();
-      const details = page.locator('.task-creation__details');
+      await task.fill('Research the project and summarize the findings.');
+      await startTask.click();
+      await expect(page.getByRole('region', { name: 'Original request' })).toBeVisible();
+      await expect(
+        page.getByRole('heading', { name: 'Getting its cloud computer ready' }),
+      ).toBeVisible();
+      const details = page.locator('.preparation__details');
       const summary = details.locator('summary');
-      const progress = page.getByRole('region', {
-        name: 'Agent provisioning progress',
-        includeHidden: true,
-      });
+      const progress = details.getByRole('region', { name: 'Agent provisioning progress' });
       await expect(summary).toHaveText('Setup details');
       await expect(details).toHaveJSProperty('open', false);
-      await expect(progress).toHaveCount(1);
-      await expect(progress).toBeHidden();
+      await expect(progress).toHaveCount(0);
       await showFeedback();
       await capture('submitted-preparing');
       await summary.focus();
@@ -204,21 +264,24 @@ for (const theme of ['light', 'dark']) {
       await summary.press('Enter');
       await expect(details).toHaveJSProperty('open', false);
       await expect(progress).toBeHidden();
+      await expect(summary).toBeFocused();
       expect(writes).toBe(1);
+      const taskAlert = page.getByRole('main').getByRole('alert');
       outcome = 'uncertain';
       await reset();
-      await page.getByLabel('Your task').fill('Keep this exact task if the connection is lost.');
-      await page.getByRole('button', { name: 'Start task' }).click();
+      await task.fill('Keep this exact task if the connection is lost.');
+      await startTask.click();
       await expect(page.getByRole('button', { name: 'Recover original task' })).toBeEnabled();
       await showFeedback();
-      await expect(page.getByRole('alert')).toHaveText(
+      const preparation = page.getByRole('region', { name: 'Task preparation' });
+      await expect(preparation.getByRole('alert')).toHaveText(
         "We couldn't confirm your task was received. Use Recover original task to resend the same request.",
       );
       await capture('uncertain');
       outcome = 'failed';
       await reset();
-      await page.getByLabel('Your task').fill('Prepare a project summary.');
-      await page.getByRole('button', { name: 'Start task' }).click();
+      await task.fill('Prepare a project summary.');
+      await startTask.click();
       await expect(page.getByRole('button', { name: 'Start another task' })).toBeEnabled();
       await showFeedback();
       await expect(
@@ -226,26 +289,28 @@ for (const theme of ['light', 'dark']) {
       ).toHaveCount(0);
       await capture('failed');
       await reset();
-      // Form-level validation still guards direct submission of a blank task.
       await page.getByLabel('Your task').fill('   ');
       await page
         .getByLabel('Your task')
         .evaluate((node: HTMLTextAreaElement) => node.form!.requestSubmit());
-      await expect(page.getByRole('alert')).toHaveText('Describe a task before starting.');
+      await expect(taskAlert).toHaveText('Describe a task before starting.');
       await showFeedback();
       await capture('validation');
       await page.evaluate(() => sessionStorage.clear());
       await page.goto('/sandboxes/sbx_route');
       await page
-        .locator('.sandbox-page')
+        .getByRole('main')
         .getByRole('button', { name: 'More actions', exact: true })
         .click();
       await page.getByRole('menuitem', { name: 'New agent', exact: true }).click();
       const contextual = page.getByRole('dialog', { name: 'New task', exact: true });
-      await expect(contextual.getByText('Creating in Sandbox sbx_route')).toBeVisible();
       await expect(
-        contextual.getByRole('region', { name: 'New task in Sandbox sbx_route' }),
+        contextual.getByText(`Creating in Sandbox ${boundary.sandbox.name}`, { exact: true }),
       ).toBeVisible();
+      await expect(
+        contextual.getByRole('region', { name: `New task in Sandbox ${boundary.sandbox.name}` }),
+      ).toBeVisible();
+      await expect(contextual).not.toContainText(boundary.sandbox.id);
       await expect(
         contextual.getByRole('heading', { name: 'What should your Agent work on?' }),
       ).toHaveCount(0);
@@ -274,32 +339,15 @@ for (const theme of ['light', 'dark']) {
 }
 
 for (const theme of ['light', 'dark'] as const) {
-  for (const width of [320, 360, 390]) {
+  for (const width of [320, 360, 390, 1440]) {
     test(`LOCAL task toolbar fits ${width}px with and without a repository${theme === 'dark' ? ' dark' : ''}`, async ({
       page,
       baseURL,
     }, info) => {
-      await page.setViewportSize({ width, height: 844 });
-      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
-      await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
+      await setAppearance(page, width, 844, theme);
       const boundary = new LocalStartup();
       await boundary.route(page, baseURL!);
-      await page.route('**/api/v2/ui/task-experience', (route) =>
-        route.fulfill({
-          json: {
-            object: 'cma.ui.task_experience',
-            schema_version: 1,
-            account_id: 'local-owner',
-            capabilities: {
-              task_home_admission: true,
-              desktop_enable: false,
-              suggested_followup_admission: false,
-              browser_takeover: false,
-              replay_presentation: false,
-            },
-          },
-        }),
-      );
+      await admitTasks(page, false);
       await page.goto('/');
       await settle(page, width);
       const cloud = page.getByRole('button', { name: /^Cloud computer/ });
@@ -310,8 +358,10 @@ for (const theme of ['light', 'dark'] as const) {
       await task.fill(draft);
       await expect(add).toBeEnabled();
       await expect(page.locator('.task-home__divider')).toBeVisible();
-      const fits = async (state: string) => {
-        const geometry = await expectMobileToolbarFits(page);
+      const repoName = 'owner/repository-with-a-long-name';
+      const repoRef = 'feature/a-long-branch-name';
+      const fits = async (state: string, minimum = 3) => {
+        const geometry = await expectTaskToolbarFits(page, minimum);
         await info.attach(`${state}-geometry`, {
           body: JSON.stringify(geometry, null, 2),
           contentType: 'application/json',
@@ -319,53 +369,81 @@ for (const theme of ['light', 'dark'] as const) {
         await page.screenshot({ path: info.outputPath(`${theme}-${width}-${state}.png`) });
         await expect(task).toHaveValue(draft);
         await expect(start).toBeEnabled();
+        return [geometry.composer, geometry.model].map(({ x, y, width, height }) => ({
+          x,
+          y: y + geometry.scrollTop,
+          width,
+          height,
+        }));
       };
-      await fits('without-repository');
+      const before = await fits('without-repository');
       await task.focus();
       await page.keyboard.press('Tab');
       await expect(cloud).toBeFocused();
-      await expect(cloud).not.toHaveCSS('box-shadow', 'none');
+      await expectTaskToolbarFocusClearance(cloud);
       await page.keyboard.press('Shift+Tab');
       await expect(task).toBeFocused();
       await page.keyboard.press('Tab');
+      await start.hover();
+      const shortcut = page.getByRole('tooltip').filter({ hasText: 'Start task' });
+      await expect(shortcut).toBeVisible();
       await cloud.press('Enter');
-      await expect(page.getByRole('menu', { name: 'Run this task on' })).toBeVisible();
+      const menu = page.getByRole('menu', { name: 'Run this task on' });
+      await expect(menu.getByRole('menuitemradio', { name: 'Cloud computer' })).toBeFocused();
+      await expect(shortcut).toBeHidden();
       await page.keyboard.press('Escape');
       await expect(cloud).toBeFocused();
       await page.keyboard.press('Tab');
       await expect(add).toBeFocused();
-      await expect(add).not.toHaveCSS('box-shadow', 'none');
+      await expectTaskToolbarFocusClearance(add);
       await page.keyboard.press('Tab');
       await expect(start).toBeFocused();
       await expect(start).toBeInViewport({ ratio: 1 });
-      await expect(start).not.toHaveCSS('box-shadow', 'none');
+      await expectTaskToolbarFocusClearance(start);
       await page.keyboard.press('Shift+Tab');
       await expect(add).toBeFocused();
       await add.press('Enter');
       const dialog = page.getByRole('dialog', { name: 'Add git repo' });
-      await dialog.getByLabel('GitHub repository').fill('owner/repository-with-a-long-name');
-      await dialog.getByLabel('Repository ref').fill('feature/a-long-branch-name');
+      await dialog.getByLabel('GitHub repository').fill(repoName);
+      await dialog.getByLabel('Repository ref').fill(repoRef);
       await dialog.getByLabel('Repository ref').press('Enter');
       await expect(dialog).toHaveCount(0);
       await expect(page.locator('.task-home__divider')).toBeHidden();
-      await expect(
-        page.getByRole('button', { name: 'owner/repository-with-a-long-name' }),
-      ).toBeFocused();
-      await fits('with-repository');
+      const edit = page.getByRole('button', { name: repoName, exact: true });
+      await expectTaskToolbarFocusClearance(edit);
+      expect(await fits('with-repository', 4)).toEqual(before);
+      await expectRepositoryTooltip(page, repoName, repoRef);
+      await edit.press('Enter');
+      await expect(dialog.getByLabel('GitHub repository')).toHaveValue(
+        `https://github.com/${repoName}`,
+      );
+      await expect(dialog.getByLabel('Repository ref')).toHaveValue(repoRef);
+      await page.keyboard.press('Escape');
+      await expect(edit).toBeFocused();
       await page.keyboard.press('Tab');
       const remove = page.getByRole('button', { name: 'Remove repository' });
       await expect(remove).toBeFocused();
-      await expect(remove).not.toHaveCSS('box-shadow', 'none');
+      await expectTaskToolbarFocusClearance(remove);
+      expect(await fits('attached-remove-focus', 4)).toEqual(before);
       await page.keyboard.press('Tab');
-      await expect(start).toBeFocused();
+      await expectTaskToolbarFocusClearance(start);
       await page.keyboard.press('Shift+Tab');
       await expect(remove).toBeFocused();
       await remove.press('Enter');
       await expect(add).toBeFocused();
       await expect(page.locator('.task-home__divider')).toBeVisible();
-      await fits('removed-repository');
+      expect(await fits('removed-repository')).toEqual(before);
+      await page.route('**/openapi.json', (route) => route.fulfill({ json: {} }));
+      await page.reload();
+      await settle(page, width);
+      await expect(add).toHaveCount(0);
+      await expect(page.getByRole('button', { name: 'Templates', exact: true })).toHaveCount(0);
+      await expect(cloud).toHaveText('Cloud computer');
+      expect((await expectTaskToolbarFits(page, 2)).footer.height).toBe(width === 1440 ? 40 : 44);
       expect(boundary.writes).toEqual([]);
       expect(boundary.errors).toEqual([]);
     });
   }
 }
+
+registerStartingTaskTitleCases(setAppearance);

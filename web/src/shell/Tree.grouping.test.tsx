@@ -1,9 +1,9 @@
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { NavigationSandbox } from './navigation';
 import type { SandboxStatus } from '../api/types';
 import { expect, it, vi } from 'vitest';
-import { sandboxFixture, workspaceFixture } from '../test/hierarchy';
+import { expandTreeFixtures, sandboxFixture, workspaceFixture } from '../test/hierarchy';
 import { Tree, type TreeProps } from './Tree';
 
 const props: TreeProps = {
@@ -24,14 +24,43 @@ const props: TreeProps = {
   onAction: vi.fn(),
 };
 
-it('keeps failed Sandboxes out of Live and counts them only in Needs attention', () => {
+it('keeps failed Sandboxes out of Active and counts them only in Needs attention', () => {
   const sandbox = sandboxFixture('failed');
   render(<Tree {...props} items={[{ sandbox, workspaces: [] }]} />);
-  expect(screen.getByRole('tree', { name: 'Live sandboxes' })).not.toHaveTextContent('Atlas');
+  expect(screen.queryByRole('region', { name: 'Active sandboxes' })).not.toBeInTheDocument();
   const group = screen.getByRole('region', { name: 'Needs attention sandboxes' });
   expect(within(group).getByRole('link', { name: /Atlas/ })).toBeVisible();
   expect(group.querySelector('.resource-tree__count')).toHaveTextContent('1');
   expect(screen.getAllByRole('treeitem')).toHaveLength(1);
+});
+
+it('lists failed repository Workspaces under their own Needs attention Sandboxes', () => {
+  const items = ['atlas', 'boreal'].map((name) => {
+    const id = `sbx_${name}`;
+    const workspace = {
+      ...workspaceFixture(),
+      id: `wsp_${name}`,
+      sandboxId: id,
+      status: 'failed' as const,
+      path: `/workspaces/${name}`,
+      agents: [],
+    };
+    return {
+      sandbox: { ...sandboxFixture('failed'), id, name, workspaces: [workspace] },
+      workspaces: [workspace],
+    };
+  });
+  expandTreeFixtures(
+    props.viewerId,
+    items.map(({ sandbox }) => `sandbox:${sandbox.id}`),
+  );
+  render(<Tree {...props} items={items} />);
+  const group = within(screen.getByRole('region', { name: 'Needs attention sandboxes' }));
+  for (const name of ['atlas', 'boreal']) {
+    const link = group.getByRole('link', { name: new RegExp(`/workspaces/${name}`) });
+    expect(link).toHaveAttribute('href', `/workspaces/wsp_${name}`);
+    expect(link).toHaveTextContent('Needs attention');
+  }
 });
 
 it('places each visible Sandbox once, excludes deletion progress and preserves exact status filters', async () => {
@@ -41,16 +70,18 @@ it('places each visible Sandbox once, excludes deletion progress and preserves e
     'paused',
     'failed',
     'provisioning',
-    'installing',
     'pausing',
     'reviving',
-    'credential_rotating',
     'rotating',
     'retiring',
     'retired',
   ] as const;
   const items: NavigationSandbox[] = statuses.map((status) => ({
-    sandbox: { ...sandboxFixture(status), id: status, name: `${status} fixture` },
+    sandbox: {
+      ...sandboxFixture(status),
+      id: status === 'retiring' ? 'sbx_cleanup_1' : status,
+      name: `${status} fixture`,
+    },
     workspaces: [],
   }));
   items.push({
@@ -67,12 +98,9 @@ it('places each visible Sandbox once, excludes deletion progress and preserves e
     deletingSandboxIds: new Set(['deletion-requested', 'retired']),
   };
   const view = render(<Tree {...treeProps} />);
+  await actor.click(screen.getByRole('button', { name: 'Expand Paused sandboxes' }));
   for (const [label, names] of [
-    ['Live', ['active']],
-    [
-      'Changing',
-      ['provisioning', 'installing', 'pausing', 'reviving', 'credential_rotating', 'rotating'],
-    ],
+    ['Active', ['active', 'provisioning', 'pausing', 'reviving', 'rotating']],
     ['Paused', ['paused']],
     ['Needs attention', ['failed']],
   ] as const) {
@@ -81,8 +109,8 @@ it('places each visible Sandbox once, excludes deletion progress and preserves e
     expect(within(region).getAllByRole('treeitem')).toHaveLength(names.length);
     for (const name of names) expect(within(region).getByText(`${name} fixture`)).toBeVisible();
   }
-  expect(screen.getAllByRole('treeitem')).toHaveLength(9);
-  await actor.click(screen.getByText('Deletion progress (2)'));
+  expect(screen.getAllByRole('treeitem')).toHaveLength(7);
+  await actor.click(screen.getByText('1 deleting · 1 to check'));
   expect(screen.getByRole('button', { name: 'View status for retiring fixture' })).toBeVisible();
   expect(
     screen.getByRole('button', { name: 'View status for Deletion requested fixture' }),
@@ -102,7 +130,7 @@ it('places each visible Sandbox once, excludes deletion progress and preserves e
   expect(screen.getByText('No Sandboxes match Needs attention.')).toBeVisible();
   expect(screen.queryByRole('treeitem')).not.toBeInTheDocument();
   view.rerender(<Tree {...treeProps} />);
-  expect(screen.getAllByRole('treeitem')).toHaveLength(9);
+  expect(screen.getAllByRole('treeitem')).toHaveLength(7);
   expect(props.onAction).not.toHaveBeenCalled();
 });
 
@@ -117,13 +145,14 @@ it('moves lifecycle transitions between groups without losing the selected route
       items={[{ sandbox: sandboxFixture(status), workspaces: [] }]}
     />
   );
+  expandTreeFixtures(props.viewerId, ['group:paused']);
   const view = render(renderStatus('active'));
   screen.getByRole('treeitem').focus();
   for (const [status, group] of [
-    ['pausing', 'Changing'],
+    ['pausing', 'Active'],
     ['paused', 'Paused'],
-    ['reviving', 'Changing'],
-    ['active', 'Live'],
+    ['reviving', 'Active'],
+    ['active', 'Active'],
     ['failed', 'Needs attention'],
   ] as const) {
     view.rerender(renderStatus(status));
@@ -132,24 +161,24 @@ it('moves lifecycle transitions between groups without losing the selected route
     );
     expect(screen.getAllByRole('treeitem')).toHaveLength(1);
     expect(row).toHaveAttribute('aria-selected', 'true');
-    expect(row).toHaveFocus();
+    await waitFor(() => expect(row).toHaveFocus());
     await actor.keyboard('{Enter}');
     expect(onNavigate).toHaveBeenLastCalledWith({ kind: 'sandbox', sandboxId: 'sbx_1' });
   }
   view.rerender(renderStatus('retiring'));
   expect(screen.queryByRole('treeitem')).not.toBeInTheDocument();
-  await actor.click(screen.getByText('Deletion progress (1)'));
+  await actor.click(screen.getByText('Cleaning up 1 sandbox'));
   expect(screen.getByRole('button', { name: 'View status for Atlas' })).toBeVisible();
 });
 
-it('uses the current rotation for the label and filter while keeping Live and deletion disjoint', () => {
+it('uses the current rotation for the label and filter while preserving exact status filters and deletion', () => {
   const active = sandboxFixture();
   const rotation = {
     ...active.lifecycle!,
     operation: {
-      purpose: 'image_rotation' as const,
-      phase: 'publish_active',
-      startedAt: active.updatedAt,
+      opId: 'update-operation',
+      opKind: 'update_sandbox_image' as const,
+      phase: 'executing' as const,
     },
   };
   const historical = {
@@ -164,7 +193,7 @@ it('uses the current rotation for the label and filter while keeping Live and de
     row('Running', 'active', historical),
     row('Updating before publish', 'active', rotation),
     row('Updating after publish starts', 'rotating'),
-    row('Refreshing access', 'credential_rotating'),
+    row('Settled pause', 'paused'),
     row('Failed', 'failed', rotation),
     row('Deleting', 'retiring', rotation),
     row('Locally deleting', 'active', rotation),
@@ -172,10 +201,10 @@ it('uses the current rotation for the label and filter while keeping Live and de
   ];
   const input = { ...props, items, deletingSandboxIds: new Set(['Locally deleting']) };
   const view = render(<Tree {...input} />);
-  const liveInAll = within(screen.getByRole('tree', { name: 'Live sandboxes' })).getAllByRole(
+  const liveInAll = within(screen.getByRole('tree', { name: 'Active sandboxes' })).getAllByRole(
     'treeitem',
   );
-  expect(liveInAll).toHaveLength(1);
+  expect(liveInAll).toHaveLength(3);
   expect(liveInAll[0]).toHaveTextContent('Running');
   view.rerender(<Tree {...input} statusFilter="active" />);
   expect(screen.getAllByRole('treeitem')).toHaveLength(1);
@@ -185,12 +214,12 @@ it('uses the current rotation for the label and filter while keeping Live and de
   expect(updating.querySelector('.resource-tree__count')).toHaveTextContent('2');
   expect(within(updating).getAllByRole('treeitem')).toHaveLength(2);
   for (const item of within(updating).getAllByRole('treeitem')) {
-    expect(item).toHaveTextContent('Updating runtime');
+    expect(item).toHaveTextContent('Updating environment');
   }
-  expect(screen.getByText('Deletion progress (2)')).toBeVisible();
-  view.rerender(<Tree {...input} statusFilter="credential_rotating" />);
-  expect(screen.getByRole('treeitem')).toHaveTextContent('Refreshing access');
-  expect(screen.getByRole('treeitem')).toHaveTextContent('Updating access');
+  expect(screen.getByText('1 deleting · 1 to check')).toBeVisible();
+  view.rerender(<Tree {...input} statusFilter="paused" />);
+  expect(screen.getByRole('treeitem')).toHaveTextContent('Settled pause');
+  expect(screen.getByRole('treeitem')).toHaveTextContent('Paused');
 });
 
 it('remembers each new group collapse independently across filters and remounts', async () => {
@@ -243,15 +272,18 @@ it('keeps a retained Agent focused and preserves Sandbox expansion through regro
       />
     );
   };
+  expandTreeFixtures(props.viewerId, ['group:paused', 'sandbox:sbx_1']);
   const view = render(renderStatus('active'));
   screen
     .getByRole('link', { name: /Agent one/ })
     .closest<HTMLElement>('[role="treeitem"]')!
     .focus();
   view.rerender(renderStatus('paused'));
-  expect(
-    screen.getByRole('link', { name: /Agent one/ }).closest('[role="treeitem"]'),
-  ).toHaveFocus();
+  await waitFor(() =>
+    expect(
+      screen.getByRole('link', { name: /Agent one/ }).closest('[role="treeitem"]'),
+    ).toHaveFocus(),
+  );
   expect(screen.getByRole('link', { name: /Agent one/ })).toHaveAttribute('aria-current', 'page');
   await actor.click(screen.getByRole('button', { name: 'Collapse Atlas' }));
   view.rerender(renderStatus('reviving'));
@@ -259,4 +291,37 @@ it('keeps a retained Agent focused and preserves Sandbox expansion through regro
   expect(screen.getByRole('button', { name: 'Expand Atlas' })).toBeVisible();
   await actor.click(screen.getByRole('button', { name: 'Expand Atlas' }));
   expect(screen.getByRole('link', { name: /Agent one/ })).toBeVisible();
+});
+
+it('collapses new environments and puts only confirmed empty inventory under Idle', async () => {
+  const inactiveTask = sandboxFixture('active');
+  const empty = { ...inactiveTask, id: 'empty', name: 'Empty fixture', workspaces: [] };
+  const held = {
+    ...empty,
+    id: 'held',
+    name: 'Capture-held fixture',
+    lifecycle: {
+      ...empty.lifecycle!,
+      pause: { allowed: false, reason: 'checkpoint_in_progress' as const },
+    },
+  };
+  const items = [
+    { sandbox: inactiveTask, workspaces: [workspaceFixture()] },
+    { sandbox: empty, workspaces: [] },
+    { sandbox: held, workspaces: [] },
+  ];
+  render(<Tree {...props} items={items} />);
+  expect(screen.getByRole('button', { name: 'Expand Atlas' })).toHaveAttribute(
+    'aria-expanded',
+    'false',
+  );
+  expect(screen.queryByText('Agent one')).not.toBeInTheDocument();
+  expect(screen.getByText('Capture-held fixture')).toBeVisible();
+  expect(screen.queryByText('Empty fixture')).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button', { name: 'Expand Idle · No tasks sandboxes' }));
+  expect(
+    within(screen.getByRole('tree', { name: 'Idle · No tasks sandboxes' })).getByText(
+      'Empty fixture',
+    ),
+  ).toBeVisible();
 });

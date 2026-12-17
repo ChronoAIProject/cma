@@ -231,6 +231,7 @@ async fn real_pending_preparation_delivers_late_transcript_to_same_agent_and_cus
         worker: "real-preparation-continuation".into(),
     };
     let work = WorkItem {
+        admitted: None,
         identity: setup.plan.identity.clone(),
         target_id: setup.target().id.clone(),
     };

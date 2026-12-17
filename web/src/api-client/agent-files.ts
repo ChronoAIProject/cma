@@ -1,7 +1,13 @@
 import type { ResolvedConfig } from './config.js';
 import { agentEnvironment } from './agent-environment.js';
-import { ProtocolError, ValidationError } from './errors.js';
-import { requestBytes, type OperationOptions } from './http.js';
+import { ApiError, ProtocolError, ValidationError } from './errors.js';
+import {
+  readBytes,
+  requestBytes,
+  requestDecoded,
+  type OperationOptions,
+  type RequestOptions,
+} from './http.js';
 import { input, query, read, segment } from './resources.js';
 import {
   array,
@@ -17,6 +23,9 @@ import {
 
 const MAX_BYTES = 32 * 1024 * 1024;
 const MAX_ENCODED_BYTES = Math.ceil(MAX_BYTES / 3) * 4;
+// The server permits 1,024 UTF-8 path bytes. Each may take six JSON bytes
+// when escaped, with room left for the digest, size, and object fields.
+const FILE_CONTENT_ENVELOPE_BYTES = 6 * 1024 + 512;
 export const agentFileEntry = object({
   path: text,
   name: text,
@@ -38,6 +47,7 @@ export const agentFileWrite = object({
   expected_sha256: optional(text),
   directory: optional(boolean),
 });
+export const agentFileRename = object({ path: text, new_path: text });
 export const agentFileMutation = object({
   path: text,
   size_bytes: nullable(integer),
@@ -48,15 +58,28 @@ export type AgentFileEntry = Output<typeof agentFileEntry>;
 export type AgentFileList = Output<typeof agentFileList>;
 export type AgentFileContent = Output<typeof agentFileContent>;
 export type AgentFileWrite = Output<typeof agentFileWrite>;
+export type AgentFileRename = Output<typeof agentFileRename>;
 export type AgentFileMutation = Output<typeof agentFileMutation>;
+
+interface AgentFileOptions extends OperationOptions {
+  readonly browserRequest?: boolean;
+}
+
+function fileOptions(options: AgentFileOptions): RequestOptions {
+  return options.browserRequest
+    ? { ...options, cache: 'no-store', credentials: 'same-origin' }
+    : options;
+}
 
 /** Persistent /home files. Paths are relative; every request rechecks current access. */
 export class AgentFiles {
   constructor(private readonly config: ResolvedConfig) {}
-  async environment(agentId: string, options: OperationOptions = {}) {
+  async environment(agentId: string, options: OperationOptions = {}, recovery = false) {
     const value = await read(
       this.config,
-      `/api/v1/agents/${segment(agentId)}/environment`,
+      query(`/api/v1/agents/${segment(agentId)}/environment`, {
+        computer_recovery: recovery ? 'true' : undefined,
+      }),
       agentEnvironment,
       options,
     );
@@ -64,14 +87,22 @@ export class AgentFiles {
     return value;
   }
   /** List one directory lazily. An empty path names /home; dotfiles are included. */
-  list(agentId: string, path = '', options: OperationOptions = {}) {
-    return read(this.config, query(this.path(agentId, '/tree'), { path }), agentFileList, options);
+  list(agentId: string, path = '', options: AgentFileOptions = {}) {
+    return read(
+      this.config,
+      query(this.path(agentId, '/tree'), { path }),
+      agentFileList,
+      fileOptions(options),
+    );
   }
   /** Read bounded base64 content; omitted maxBytes uses the server's preview bound. */
   async read(
     agentId: string,
     path: string,
-    options: OperationOptions & { maxBytes?: number } = {},
+    options: AgentFileOptions & {
+      readonly maxBytes?: number;
+      readonly decodeFailure?: RequestOptions['decodeFailure'];
+    } = {},
   ) {
     if (
       options.maxBytes !== undefined &&
@@ -83,8 +114,8 @@ export class AgentFiles {
     const bytes = await requestBytes(
       this.config,
       query(this.path(agentId, '/content'), { path, max_bytes: options.maxBytes }),
-      { ...options, expectedStatus: 200 },
-      MAX_ENCODED_BYTES + 4096,
+      { ...fileOptions(options), decodeFailure: options.decodeFailure, expectedStatus: 200 },
+      Math.ceil((options.maxBytes ?? MAX_BYTES) / 3) * 4 + FILE_CONTENT_ENVELOPE_BYTES,
     );
     let value: unknown;
     try {
@@ -95,32 +126,68 @@ export class AgentFiles {
     return agentFileContent(value);
   }
   /** Download at most 32 MiB as bytes without interpreting or executing file content. */
-  download(agentId: string, path: string, options: OperationOptions = {}) {
-    return requestBytes(
+  download(
+    agentId: string,
+    path: string,
+    options: AgentFileOptions & { readonly requireOctetStream?: boolean } = {},
+  ) {
+    const pathWithQuery = query(this.path(agentId, '/download'), { path });
+    if (!options.requireOctetStream)
+      return requestBytes(
+        this.config,
+        pathWithQuery,
+        { ...options, expectedStatus: 200 },
+        MAX_BYTES,
+      );
+    return requestDecoded(
       this.config,
-      query(this.path(agentId, '/download'), { path }),
-      { ...options, expectedStatus: 200 },
-      MAX_BYTES,
+      pathWithQuery,
+      {
+        ...fileOptions(options),
+        redirect: 'error',
+        headers: { Accept: 'application/octet-stream' },
+      },
+      async (response, signal) => {
+        const mime = response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase();
+        if (response.status !== 200 || mime !== 'application/octet-stream') {
+          // Discard an unexpected response without waiting for the remote body.
+          void response.body?.cancel().catch(() => undefined);
+          throw new ApiError(response.status, 'Invalid file download.', 'invalid_file_download');
+        }
+        return readBytes(response, signal, MAX_BYTES);
+      },
     );
   }
   /** Create-only without expected_sha256; otherwise compare-and-swap the last read version. */
-  write(agentId: string, body: AgentFileWrite, options: OperationOptions = {}) {
+  write(agentId: string, body: AgentFileWrite, options: AgentFileOptions = {}) {
     input(agentFileWrite, body);
     if (body.content_base64.length > MAX_ENCODED_BYTES)
       throw new ValidationError('file content exceeds 32 MiB');
     return read(this.config, this.path(agentId), agentFileMutation, {
-      ...options,
+      ...fileOptions(options),
       method: 'POST',
       body,
     });
   }
+  /** Rename a file within its directory. The server refuses an existing destination. */
+  async rename(agentId: string, body: AgentFileRename, options: AgentFileOptions = {}) {
+    input(agentFileRename, body);
+    const receipt = await read(this.config, this.path(agentId, '/rename'), agentFileRename, {
+      ...fileOptions(options),
+      method: 'POST',
+      body,
+    });
+    if (receipt.path !== body.path || receipt.new_path !== body.new_path)
+      throw new ProtocolError('Agent Manager did not confirm this file rename.');
+    return receipt;
+  }
   /** Remove exactly one path. Recursive directory removal must be explicit. */
-  remove(agentId: string, path: string, recursive = false, options: OperationOptions = {}) {
+  remove(agentId: string, path: string, recursive = false, options: AgentFileOptions = {}) {
     return read(
       this.config,
       query(this.path(agentId), { path, recursive: recursive ? 'true' : undefined }),
       agentFileMutation,
-      { ...options, method: 'DELETE' },
+      { ...fileOptions(options), method: 'DELETE' },
     );
   }
   private path(agentId: string, suffix = '') {

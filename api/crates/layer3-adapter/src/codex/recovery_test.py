@@ -529,10 +529,51 @@ class Proc(unittest.TestCase):
 
     def test_only_exact_supervisor_relay_source_and_argv_are_allowed(self):
         source = (SOURCE.parent / "runtime_control_relay.py").read_bytes()
+        self.assertEqual(m.sha(source), m.RELAY_SOURCE)
+        self.assertIn("50b1c236010050ec957ecec7ce6b52cc79edb58e2eaafefd3da7b9043b213032", m.RELAY_SOURCES)
+        self.assertIn("e595835b6314ff0770fdf97817d6920295ea384a5ac3bfdd0476b90c81b79a4f", m.RELAY_SOURCES)
         argv = [b"/usr/bin/python3", b"-I", b"-u", b"-c", source]
         self.assertTrue(m.relay_command(b"\0".join(argv) + b"\0"))
         for changed in (argv + [b"extra"], [b"python3", *argv[1:]], [*argv[:-1], source + b"\n"], [*argv[:-1], b"print('unrelated')"]):
             self.assertFalse(m.relay_command(b"\0".join(changed) + b"\0"))
+
+    def test_recognized_relay_requires_runtime_python_and_no_agent_scope_or_children(self):
+        source = (SOURCE.parent / "runtime_control_relay.py").read_bytes()
+        argv = [b"/usr/bin/python3", b"-I", b"-u", b"-c", source]
+        pid = os.getpid() + 1
+        relay = process(pid, 0)
+        processes = {pid: relay}
+        interpreter = os.path.realpath("/usr/bin/python3")
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            proc = root / str(pid)
+            proc.mkdir()
+            (proc / "cmdline").write_bytes(b"\0".join(argv) + b"\0")
+            (proc / "environ").touch()
+            executable = proc / "exe"
+            executable.symlink_to(interpreter)
+            with patch.dict(m.__dict__, PROC=str(root), DEADLINE=float("inf")), \
+                    patch.object(m, "proc_identity", return_value=relay) as identity:
+                self.assertEqual(m.services(processes), [relay])
+                identity.assert_called_once_with(pid)
+                identity.reset_mock()
+
+                executable.unlink()
+                executable.symlink_to(root / "translated-interpreter")
+                with self.assertRaisesRegex(m.Refused, "^relay_executable_mismatch$"):
+                    m.services(processes)
+                executable.unlink()
+                executable.symlink_to(interpreter)
+
+                (proc / "environ").write_bytes(b"CODEX_HOME=/fixture/agent\0")
+                with self.assertRaisesRegex(m.Refused, "^relay_agent_scope$"):
+                    m.services(processes)
+                (proc / "environ").write_bytes(b"")
+
+                with self.assertRaisesRegex(m.Refused, "^relay_child_process$"):
+                    m.services({**processes, pid + 1: process(pid + 1, pid)})
+                identity.assert_not_called()
 
     def test_source_stdio_refuses_missing_extra_shared_or_named_endpoints(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -588,6 +629,88 @@ class Proc(unittest.TestCase):
                 with patch.dict(m.__dict__, unix_peer=lambda inode: 456):
                     self.assertEqual(m.stdin_owner(40, 20, [20, 40])["writer"], "socket:[456]")
 
+    def test_direct_rust_bridge_two_process_topology_and_live_validation(self):
+        # Retained homes can still run any of these published musl binaries.
+        releases = {
+            "127045dbecc9": (
+                "59277d4b6c029c342b8c8596e080ed5529650fdab278beae3e929a5fc29a81f2",
+                "5454fb58c9437c30395d0eea87a5b524be99386c7dbdedff88f85769afc7807e",
+            ),
+            "71dd0da24a45": (
+                "2e9fa83e46bd4b1fb7c60987e1e8cc9378739d46848eabcd6d6e2044ddd1769f",
+                "9fd08665fe8318bb176c3a7ca12a4713ffb4df523b9c136f96fa10337d6bf082",
+            ),
+            "b297793476ee": (
+                "e05a8deb55ea4618c74c6673739490be3699f42eb243192975027496d8c8571c",
+                "687c42cbaca48861097d0ce58da0d707fa2577f0f744c62c2cb6c65564c9c32e",
+            ),
+        }
+        for release, (amd64, arm64) in releases.items():
+            for arch, digest in (("amd64", amd64), ("arm64", arm64)):
+                with self.subTest(release=release, arch=arch):
+                    self._assert_direct_rust_bridge(digest)
+
+    def _assert_direct_rust_bridge(self, native_hash):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            proc = root / "proc"
+            home = root / ".cma/agents" / AGENT["agentId"] / "home"
+            cwd = root / "ws/.worktrees/agent"
+            cwd.mkdir(parents=True)
+            bridge_bin = root / "codex-acp"
+            bridge_bin.write_bytes(b"ELF-rust-codex-acp")
+            bridge_hash = m.sha(b"ELF-rust-codex-acp")
+            supervisor = {"pid": 1, "start": 10, "ppid": 0, "sid": 1, "commandSha256": m.sha(b"sup"), "exeSha256": m.sha(b"sup")}
+            bridge_proc = {"pid": 20, "start": 200, "ppid": 1, "sid": 20, "commandSha256": m.sha(b"/usr/local/bin/codex-acp\0"), "exeSha256": bridge_hash}
+            native_proc = {"pid": 30, "start": 300, "ppid": 20, "sid": 20, "commandSha256": m.sha(b"/usr/local/bin/codex-native\0app-server\0"), "exeSha256": native_hash}
+            processes = {1: supervisor, 20: bridge_proc, 30: native_proc}
+            env_bytes = f"CODEX_HOME={home}\0".encode()
+            for pid, exe, cmdline in (
+                (20, str(bridge_bin), b"/usr/local/bin/codex-acp\0"),
+                (30, "/usr/local/bin/codex-native", b"/usr/local/bin/codex-native\0app-server\0"),
+            ):
+                pdir = proc / str(pid)
+                (pdir / "fd").mkdir(parents=True)
+                (pdir / "fdinfo").mkdir()
+                (pdir / "exe").symlink_to(exe)
+                (pdir / "cwd").symlink_to(cwd)
+                (pdir / "cmdline").write_bytes(cmdline)
+                (pdir / "environ").write_bytes(env_bytes)
+            (proc / "20/fd/7").symlink_to("pipe:[777]")
+            (proc / "20/fdinfo/7").write_text("flags:\t01\n")
+            (proc / "30/fd/0").symlink_to("pipe:[777]")
+            (proc / "30/fdinfo/0").write_text("flags:\t00\n")
+            (proc / "stat").write_text(f"btime {int(time.time()) - 100}\n")
+            (proc / "uptime").write_text("100.0 100.0\n")
+
+            def fake_identity(pid):
+                return dict(processes[pid])
+
+            with patch.dict(m.__dict__, PROC=str(proc), HOME=str(root), DIRECT_BRIDGE_PATH=str(bridge_bin),
+                            DEADLINE=float("inf"), proc_identity=fake_identity, inventory=lambda: processes):
+                topo = m.topology(AGENT, processes, supervisor)
+                self.assertEqual(topo["bridgePid"], 20)
+                self.assertEqual(topo["nativePid"], 30)
+                self.assertIsNone(topo["launcherPid"])
+                self.assertIsNone(topo["launcherPath"])
+                self.assertEqual(topo["bridgePath"], str(bridge_bin))
+                self.assertEqual(topo["bridgeSha256"], bridge_hash)
+                self.assertEqual(topo["stdin"]["writer"], "pipe:[777]")
+
+                plan = {"supervisor": supervisor, "topology": [topo], "services": []}
+                m.validate_live(plan, False)
+
+                # Changing the Rust bridge binary on disk is refused before signaling.
+                bridge_bin.write_bytes(b"ELF-tampered")
+                with self.assertRaisesRegex(m.Refused, "^binary_changed$"):
+                    m.validate_live(plan, False)
+
+                # Unsupported native digest is refused on direct topology.
+                bridge_bin.write_bytes(b"ELF-rust-codex-acp")
+                native_proc["exeSha256"] = m.sha(b"unknown-native")
+                with self.assertRaisesRegex(m.Refused, "^native_unsupported$"):
+                    m.topology(AGENT, processes, supervisor)
+
     @unittest.skipUnless(os.uname().sysname == "Linux", "Linux UNIX_DIAG and pidfd evidence")
     def test_real_linux_socket_peer_and_pidfd_available(self):
         import socket
@@ -605,4 +728,7 @@ class Proc(unittest.TestCase):
 
 
 if __name__ == "__main__":
+    # Both the runtime recipe and the backend suite use this entry point.
+    from recovery_custodian_test import SlotCustodian
+
     unittest.main()

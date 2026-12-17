@@ -10,6 +10,8 @@ pub(super) fn operations() -> Vec<(&'static Entry, bool)> {
     entries.sort_by_key(|entry| rank(entry.collection));
     entries
         .into_iter()
+        // The migration ledger holds operational receipts and has no erasure operation.
+        .filter(|entry| entry.collection != cma_service_migrations::atomic_lifecycle::LEDGER)
         .flat_map(|entry| [true, false].map(move |indexed| (entry, indexed)))
         .filter(|(entry, indexed)| {
             entry
@@ -49,6 +51,11 @@ fn rank(name: &str) -> u8 {
         "sandbox_billing_state" => 12,
         "sandbox_usage" => 13,
         "sandboxes" => 14,
+        // Keep the erasure fence until all source and its Agent are gone.
+        "agent_log_active_proofs_v1" => 15,
+        // Keep the settlement evidence until its parent can no longer publish work.
+        cma_service_migrations::atomic_lifecycle::OUTBOX_DEBTS => 16,
+        "sandbox_admissions" => 17,
         _ => 1,
     }
 }
@@ -61,6 +68,7 @@ fn executable(rule: Erasure) -> bool {
             | Erasure::OwnerKey(_)
             | Erasure::Reference(_)
             | Erasure::ProvenAbsent(_)
+            | Erasure::ProvenAbsentJson(_)
     )
 }
 pub(super) fn bind(cursor: &mut Cursor, operations: &[(&Entry, bool)]) {
@@ -74,16 +82,26 @@ pub(super) fn bind(cursor: &mut Cursor, operations: &[(&Entry, bool)]) {
 pub(super) fn prepare(
     cursor: &mut Cursor,
     subjects: BTreeSet<String>,
-    options: Options,
+    options: Options<'_>,
     operations: &[(&Entry, bool)],
 ) {
     let digest = layer2_core::document_artifacts::digest(
         format!(
-            "account-record-effects-c2-qualified:{operations:?}:{:?}:{:?}:{}:{:?}",
+            "account-record-effects-c2-qualified:{operations:?}:{:?}:{:?}:{}:{:?}{}{}",
             options.allocation_rollups_enabled,
             options.agent_shared_observation,
             options.transaction_drain_minimum_secs,
-            options.drain_qualification
+            options.drain_qualification,
+            if options.retain_legal_consents {
+                ":retain-legal-consents"
+            } else {
+                ""
+            },
+            if options.sandbox_claims {
+                format!(":sandbox-claims:{:?}", options.sandbox_claim_operations)
+            } else {
+                String::new()
+            },
         )
         .as_bytes(),
     );
@@ -275,7 +293,7 @@ pub(super) fn handoff(contexts: &[Context], targets: &[Target<'_>], batch: &mut 
         }
     }
 }
-#[cfg(test)]
+/// Merge a batch's discovered identities into the durable inventory.
 pub(super) fn acknowledge(inventory: &mut ErasureInventory, batch: &Batch, subject: &str) {
     if let Some(delta) = batch.discovered.get(subject) {
         macro_rules! merge { ($($field:ident),+) => { $(for id in &delta.$field { if !inventory.$field.contains(id) {inventory.$field.push(id.clone());}})+ }; }

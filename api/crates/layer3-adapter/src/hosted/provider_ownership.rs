@@ -1,57 +1,108 @@
 //! Receiving leases are renewed only after an unpredictable receiver challenge.
 use super::native_transport::NativeHttpObservation;
 use super::*;
-use crate::agent_sandbox::ReceiverIncarnation;
 use crate::owner_protocol::{
     current_authority, OwnerAcknowledgement, OwnerChallenge, OwnerConfirmation,
     OwnershipExchangeFailure, OwnershipFailure, OwnershipFailureReason as Reason,
-    OwnershipPhase as Phase, ReceiverCleanup, ReceiverConfirmationCustody, TransportAuthority,
+    OwnershipPhase as Phase, ReceiverCleanup, ReceiverSettlementFailure, TransportAuthority,
     TransportOwner, OWNER_PROTOCOL_VERSION, RECEIVER_LEASE_MS,
 };
 use serde::{de::DeserializeOwned, Serialize};
 
-// Two bounded negotiations plus the intervening sleep fit within the receiver
-// lifetime, including a slow initial confirmation. Never extend a challenge.
+#[path = "provider_ownership/cache.rs"]
+mod cache;
+#[path = "provider_ownership/sandbox.rs"]
+mod sandbox;
+use cache::attempt_deadline;
+pub(super) use cache::{AcquiredLease, ParkedReceiverLease};
+
+const INITIAL_NEGOTIATION_DEADLINE: Duration = Duration::from_secs(6);
 const NEGOTIATION_DEADLINE: Duration = Duration::from_secs(3);
 const RENEW_INTERVAL: Duration = Duration::from_secs(3);
 const RESPONSE_LIMIT: usize = 4_096;
 
 pub(super) struct ReceiverLease {
+    id: u64,
+    cache_key: (String, String),
     renewal: tokio::task::JoinHandle<()>,
+    _renewal_guard: Option<cache::OwnershipRenewalGuard>,
     authority: Arc<dyn TransportAuthority>,
     owner: TransportOwner,
     endpoint: RuntimeEndpoint,
     state: std::sync::Weak<Mutex<TransportState>>,
+    just_confirmed: std::sync::atomic::AtomicBool,
 }
 
-/// An Open cannot borrow a lease whose exact authority, link or endpoint changed.
+/// A control exchange cannot borrow a lease for a different receiver.
 fn rejected() -> AdapterError {
     AdapterError::Rejected("runtime ownership negotiation failed or is unsupported".into())
 }
 
 impl ReceiverLease {
-    pub(super) async fn check_open(
+    /// Admit a control exchange on the exact endpoint acknowledged by the receiver.
+    pub(super) async fn check_control(
         &self,
         transport: &ProviderHostedControlTransport,
         endpoint: &RuntimeEndpoint,
-        agent: &AgentSlot,
+        agent: Option<&AgentSlot>,
     ) -> crate::Result<()> {
         let authority = current_authority().ok_or_else(rejected)?;
-        // This is a borrowed capability for one Open, not an authority cache.
-        // Even an equal token from another authority must negotiate for itself.
-        if !Arc::ptr_eq(&authority, &self.authority)
-            || authority.owner() != self.owner
-            || self.owner.agent_id != agent.as_str()
-            || self.renewal.is_finished()
-            || !self.state.ptr_eq(&Arc::downgrade(&transport.state))
-            || self.endpoint.control()? != endpoint.control()?
-            || self.endpoint.control_token() != endpoint.control_token()
-            || self.endpoint.native_identity() != endpoint.native_identity()
-            || self.endpoint.native_binding() != endpoint.native_binding()
-        {
+        let agent = agent.map_or(self.owner.agent_id.as_str(), AgentSlot::as_str);
+        self.check_bound_control(transport, endpoint, &authority, agent)
+            .await
+    }
+
+    async fn check_bound_control(
+        &self,
+        transport: &ProviderHostedControlTransport,
+        endpoint: &RuntimeEndpoint,
+        authority: &Arc<dyn TransportAuthority>,
+        agent: &str,
+    ) -> crate::Result<()> {
+        if !self.matches(transport, endpoint, authority, agent)? {
             return Err(rejected());
         }
-        authority.check().await
+        if let Err(failure) = transport.check_selected_receiver(endpoint).await {
+            let failure = failure.exchange_failure(Phase::Confirm);
+            authority
+                .record_failure_and_revoke(failure.observation)
+                .await;
+            return Err(failure.error);
+        }
+        if self
+            .just_confirmed
+            .swap(false, std::sync::atomic::Ordering::AcqRel)
+        {
+            if !authority.is_current() || authority.owner() != self.owner {
+                return Err(rejected());
+            }
+        } else {
+            check_owner(authority, &self.owner, Phase::Confirm).await?;
+        }
+        if !self.matches(transport, endpoint, authority, agent)? {
+            return Err(rejected());
+        }
+        Ok(())
+    }
+
+    pub(super) fn matches(
+        &self,
+        transport: &ProviderHostedControlTransport,
+        endpoint: &RuntimeEndpoint,
+        authority: &Arc<dyn TransportAuthority>,
+        agent: &str,
+    ) -> crate::Result<bool> {
+        // A matching token from a different authority cannot borrow this lease.
+        Ok(Arc::ptr_eq(authority, &self.authority)
+            && authority.owner() == self.owner
+            && self.owner.agent_id == agent
+            && !self.renewal.is_finished()
+            && self.state.ptr_eq(&Arc::downgrade(&transport.state))
+            && self.endpoint.control()? == endpoint.control()?
+            && self.endpoint.control_token() == endpoint.control_token()
+            && self.endpoint.retirement_receiver() == endpoint.retirement_receiver()
+            && self.endpoint.native_identity() == endpoint.native_identity()
+            && self.endpoint.native_binding() == endpoint.native_binding())
     }
 }
 
@@ -62,43 +113,70 @@ impl Drop for ReceiverLease {
 }
 
 impl ProviderHostedControlTransport {
+    #[cfg(test)]
     pub(super) async fn receiver_lease(
         &self,
         endpoint: &RuntimeEndpoint,
     ) -> crate::Result<Option<ReceiverLease>> {
+        self.receiver_lease_with_budget(endpoint, None).await
+    }
+
+    async fn receiver_lease_with_budget(
+        &self,
+        endpoint: &RuntimeEndpoint,
+        deadline: Option<tokio::time::Instant>,
+    ) -> crate::Result<Option<ReceiverLease>> {
         let Some(authority) = current_authority() else {
             return Ok(None);
         };
+        let owner = authority.owner();
+        owner.validate()?;
+        let native_stop = endpoint
+            .native_binding()
+            .map(|(_, pod)| {
+                let sandbox_id = endpoint
+                    .native_identity()
+                    .and_then(|id| id.sandbox_id.as_deref())
+                    .filter(|id| !id.is_empty());
+                match (sandbox_id, pod.runtime_generation) {
+                    (Some(id), Some(generation)) if generation > 0 => {
+                        Ok((id.to_owned(), generation))
+                    }
+                    _ => Err(AdapterError::Rejected(
+                        "native Agent receiver identity is incomplete".into(),
+                    )),
+                }
+            })
+            .transpose()?;
         let mut template = self.clone();
         template.state = Arc::new(Mutex::new(TransportState::default()));
-        let identity = format!("{}:{:?}", endpoint.control()?, endpoint.native_binding());
-        let legacy_incarnation = match tokio::time::timeout(
-            NEGOTIATION_DEADLINE,
-            self.legacy_receiver_incarnation(endpoint),
-        )
-        .await
-        {
-            Ok(Ok(incarnation)) => incarnation,
-            _ => {
-                tracing::debug!("Native receiver image evidence could not be captured");
-                None
-            }
-        };
+        let identity = cache::receiver_identity(endpoint)?;
+        let first_deadline = attempt_deadline(deadline)?;
         authority.register_receiver(Arc::new(ReceiverFence {
             identity: identity.clone(),
+            native_stop,
             template,
             state: Arc::downgrade(&self.state),
             endpoint: endpoint.clone(),
-            owner: authority.owner(),
+            owner: owner.clone(),
             authority: Arc::downgrade(&authority),
-            legacy_incarnation,
         }))?;
-        self.renew_receiver(endpoint, &authority, &identity).await?;
+        self.negotiate_and_revoke_on_failure(
+            endpoint,
+            &authority,
+            &owner,
+            &identity,
+            first_deadline,
+            deadline,
+        )
+        .await?;
         authority.receiver_confirmed(&identity);
+        let lease_id = cache::next_lease_id();
+        let cache_key = (owner.agent_id.clone(), identity.clone());
+        let renewal_key = cache_key.clone();
         let lease_authority = authority.clone();
         let lease_endpoint = endpoint.clone();
-        let owner = authority.owner();
-        // A live link owns this task; the task must not own the link's state.
+        let lease_owner = owner.clone();
         let state = Arc::downgrade(&self.state);
         let mut transport = self.clone();
         transport.state = Arc::new(Mutex::new(TransportState::default()));
@@ -106,14 +184,29 @@ impl ProviderHostedControlTransport {
         let renewal = tokio::spawn(async move {
             loop {
                 tokio::select! { biased;
-                    _ = authority.revoked() => return,
+                    _ = authority.revoked() => {
+                        cache::evict_parked_lease(&state, &renewal_key, lease_id).await;
+                        return;
+                    }
                     _ = tokio::time::sleep(RENEW_INTERVAL) => (),
                 }
-                let Some(state) = state.upgrade() else { return };
+                let Some(live_state) = state.upgrade() else {
+                    return;
+                };
+                if cache::evict_if_idle(&live_state, &renewal_key, lease_id).await {
+                    return;
+                }
                 let mut current = transport.clone();
-                current.state = state;
+                current.state = live_state;
                 if current
-                    .renew_receiver(&endpoint, &authority, &identity)
+                    .negotiate_and_revoke_on_failure(
+                        &endpoint,
+                        &authority,
+                        &owner,
+                        &identity,
+                        tokio::time::Instant::now() + NEGOTIATION_DEADLINE,
+                        None,
+                    )
                     .await
                     .is_err()
                 {
@@ -121,129 +214,101 @@ impl ProviderHostedControlTransport {
                 }
             }
         });
+        let renewal_guard = match lease_endpoint.native_binding() {
+            Some((handle, _)) => Some(
+                self.state
+                    .lock()
+                    .await
+                    .track_ownership_renewal(handle.clone()),
+            ),
+            None => None,
+        };
         Ok(Some(ReceiverLease {
+            id: lease_id,
+            cache_key,
             renewal,
+            _renewal_guard: renewal_guard,
             authority: lease_authority,
-            owner,
+            owner: lease_owner,
             endpoint: lease_endpoint,
             state: Arc::downgrade(&self.state),
+            just_confirmed: std::sync::atomic::AtomicBool::new(true),
         }))
     }
 
-    async fn renew_receiver(
+    async fn negotiate_and_revoke_on_failure(
         &self,
         endpoint: &RuntimeEndpoint,
         authority: &Arc<dyn TransportAuthority>,
+        owner: &TransportOwner,
         identity: &str,
+        first_deadline: tokio::time::Instant,
+        deadline: Option<tokio::time::Instant>,
     ) -> crate::Result<()> {
-        let phase = std::sync::Mutex::new(Phase::Challenge);
         let evidence = authority.retry_evidence();
         let _negotiation = evidence.as_ref().map(|evidence| evidence.negotiation());
+        let mut failed = match self
+            .negotiate_attempt(endpoint, authority, owner, identity, first_deadline, false)
+            .await
+        {
+            Ok(()) => return Ok(()),
+            Err(failed) => failed,
+        };
+        let retry_deadline = deadline
+            .filter(|_| {
+                failed.retryable
+                    && authority.is_current()
+                    && authority.owner() == *owner
+                    && crate::file_receiver_retry::take()
+            })
+            .and_then(|deadline| attempt_deadline(Some(deadline)).ok());
+        if let Some(retry_deadline) = retry_deadline {
+            let reason = failed.failure.observation.reason.as_str();
+            let result = self
+                .negotiate_attempt(endpoint, authority, owner, identity, retry_deadline, true)
+                .await;
+            metrics::counter!(
+                "cma_agent_file_receiver_retries_total",
+                "reason" => reason,
+                "outcome" => if result.is_ok() { "recovered" } else { "failed" },
+            )
+            .increment(1);
+            match result {
+                Ok(()) => return Ok(()),
+                Err(retry) => failed = retry,
+            }
+        }
+        let failure = failed.failure;
+        let observation = failure.observation;
+        tracing::debug!(
+            phase = observation.phase.as_str(),
+            reason = observation.reason.as_str(),
+            http_status = observation.http_status,
+            owner_epoch = owner.epoch,
+            "receiver authority negotiation failed"
+        );
         let receiver = endpoint.native_binding().and_then(|(handle, binding)| {
             crate::owner_protocol::OwnershipReceiver::from_native(handle, binding)
         });
-        let challenge_valid = std::sync::atomic::AtomicBool::new(false);
-        let status = Arc::new(NativeHttpObservation::default());
-        let interrupted = |reason| {
-            let mut failure = OwnershipFailure::new(*phase.lock().unwrap(), reason);
-            failure.http_status = status.status();
-            OwnershipExchangeFailure::from(failure)
-        };
-        let operation = async {
-            authority
-                .check_for_phase(Phase::Challenge)
-                .await
-                .map_err(|error| {
-                    OwnershipFailure::new(Phase::Challenge, Reason::AuthorityLost).with_error(error)
-                })?;
-            let owner = authority.owner();
-            let (challenge, challenge_status): (OwnerChallenge, _) = self
-                .owner_exchange(endpoint, &owner, Phase::Challenge, &owner, &status)
-                .await?;
-            authority.receiver_observed(identity);
-            challenge_valid.store(
-                uuid::Uuid::parse_str(&challenge.nonce).is_ok(),
-                std::sync::atomic::Ordering::Release,
+        if let Some(receiver) = receiver.clone() {
+            crate::owner_protocol::record_inspection_refusal(
+                owner.clone(),
+                receiver,
+                failure.observation,
             );
-            let reason = if challenge.protocol != OWNER_PROTOCOL_VERSION {
-                Some(Reason::ProtocolMismatch)
-            } else if challenge.valid_for_ms != RECEIVER_LEASE_MS {
-                Some(Reason::LeaseMismatch)
-            } else if uuid::Uuid::parse_str(&challenge.nonce).is_err() {
-                Some(Reason::MalformedReply)
-            } else {
-                None
-            };
-            if let Some(reason) = reason {
-                return Err(OwnershipFailure {
-                    phase: Phase::Challenge,
-                    reason,
-                    http_status: Some(challenge_status),
-                    protocol: Some(challenge.protocol),
-                    lease_ms: Some(challenge.valid_for_ms),
-                }
-                .into());
-            }
-            // Causal ordering is essential. Never confirm with a cached renewal.
-            *phase.lock().unwrap() = Phase::Renew;
-            status.clear();
-            authority.renew_for_challenge().await.map_err(|error| {
-                OwnershipFailure::new(Phase::Renew, Reason::AuthorityLost).with_error(error)
-            })?;
-            let request = OwnerConfirmation {
-                owner: owner.clone(),
-                nonce: challenge.nonce,
-            };
-            *phase.lock().unwrap() = Phase::Confirm;
-            authority
-                .begin_receiver_confirmation(identity)
-                .map_err(|error| {
-                    OwnershipFailure::new(Phase::Confirm, Reason::AuthorityLost).with_error(error)
-                })?;
-            if let Some(evidence) = &evidence {
-                evidence.confirmation(receiver.as_ref(), false);
-            }
-            let (confirmed, status): (OwnerAcknowledgement, _) = self
-                .owner_exchange(endpoint, &owner, Phase::Confirm, &request, &status)
-                .await?;
-            validate_acknowledgement(&confirmed, &owner, Phase::Confirm, status)?;
-            if let Some(evidence) = &evidence {
-                evidence.confirmation(receiver.as_ref(), true);
-            }
-            authority
-                .check_for_phase(Phase::Confirm)
-                .await
-                .map_err(|error| {
-                    OwnershipFailure::new(Phase::Confirm, Reason::AuthorityLost).with_error(error)
-                })
-        };
-        let result = tokio::select! { biased;
-            _ = authority.revoked() => Err(interrupted(Reason::AuthorityLost)),
-            result = tokio::time::timeout(NEGOTIATION_DEADLINE, operation) => result.unwrap_or_else(|_| Err(interrupted(Reason::Deadline))),
-        };
-        if let Err(failure) = result {
-            if failure.observation.phase == Phase::Challenge
-                && failure
-                    .observation
-                    .http_status
-                    .is_some_and(|status| (200..300).contains(&status))
-            {
-                authority.receiver_observed(identity);
-            }
-            if let Some(evidence) = &evidence {
-                evidence.record(
-                    authority.owner(),
-                    receiver,
-                    failure.observation,
-                    challenge_valid.load(std::sync::atomic::Ordering::Acquire),
-                );
-            }
-            authority
-                .record_failure_and_revoke(failure.observation)
-                .await;
-            return Err(failure.error);
         }
-        Ok(())
+        if let Some(evidence) = evidence.as_ref() {
+            evidence.record(
+                owner.clone(),
+                receiver,
+                failure.observation,
+                failed.challenge_valid,
+            );
+        }
+        authority
+            .record_failure_and_revoke(failure.observation)
+            .await;
+        Err(failure.error)
     }
 
     async fn owner_exchange<T: Serialize + Sync, R: DeserializeOwned>(
@@ -276,14 +341,32 @@ impl ProviderHostedControlTransport {
                 ))
                 .await
                 .map_err(|error| {
+                    let pre_send = !observed_status.request_started();
                     let reason = if observed_status.oversized() {
                         Reason::MalformedReply
+                    } else if pre_send && matches!(error, AdapterError::RuntimeCapacity(_)) {
+                        Reason::LocalCapacityRefused
                     } else {
                         Reason::TransportUnavailable
                     };
                     let mut failure = OwnershipFailure::new(phase, reason);
                     failure.http_status = observed_status.status();
-                    failure.with_error(error)
+                    let origin = if observed_status.oversized() {
+                        ReceiverSettlementFailure::Invalid
+                    } else {
+                        observed_status
+                            .settlement_origin()
+                            .unwrap_or(ReceiverSettlementFailure::Unclassified)
+                    };
+                    tracing::warn!(
+                        target: "receiver_ownership",
+                        phase = phase.as_str(),
+                        reason = reason.as_str(),
+                        delivery_stage = if pre_send { "before_send" } else { "after_send" },
+                        http_status = failure.http_status,
+                        "receiver ownership transport exchange failed"
+                    );
+                    failure.with_error(error).with_settlement_origin(origin)
                 })?;
             let status = reply.status.as_u16();
             observed_status.record_status(status);
@@ -296,11 +379,13 @@ impl ProviderHostedControlTransport {
                     OwnershipFailure::new(phase, Reason::TransportUnavailable)
                         .with_status(status)
                         .with_error(error)
+                        .with_settlement_origin(ReceiverSettlementFailure::AuthorityLost)
                 })?,
                 status,
             )
         } else {
             let (name, token) = self.auth_header(endpoint);
+            observed_status.record_request_started();
             let mut reply = self
                 .http
                 .post(url)
@@ -308,7 +393,18 @@ impl ProviderHostedControlTransport {
                 .json(request)
                 .send()
                 .await
-                .map_err(|_| OwnershipFailure::new(phase, Reason::TransportUnavailable))?;
+                .map_err(|error| {
+                    if error.is_timeout() || crate::receiver_failure::connection_error(&error) {
+                        observed_status.record_connection_failure();
+                    }
+                    OwnershipExchangeFailure::from(OwnershipFailure::new(
+                        phase,
+                        Reason::TransportUnavailable,
+                    ))
+                    .with_settlement_origin(
+                        crate::owner_protocol::settlement::reqwest_failure(&error),
+                    )
+                })?;
             let status = reply.status().as_u16();
             observed_status.record_status(status);
             if !reply.status().is_success() {
@@ -316,8 +412,11 @@ impl ProviderHostedControlTransport {
                 return Err(OwnershipFailure::http(phase, status).into());
             }
             let mut bytes = Vec::new();
-            while let Some(chunk) = reply.chunk().await.map_err(|_| {
-                OwnershipFailure::new(phase, Reason::TransportUnavailable).with_status(status)
+            while let Some(chunk) = reply.chunk().await.map_err(|error| {
+                OwnershipExchangeFailure::from(
+                    OwnershipFailure::new(phase, Reason::TransportUnavailable).with_status(status),
+                )
+                .with_settlement_origin(crate::owner_protocol::settlement::reqwest_failure(&error))
             })? {
                 if chunk.len() > RESPONSE_LIMIT.saturating_sub(bytes.len()) {
                     return Err(OwnershipFailure::new(phase, Reason::MalformedReply)
@@ -355,6 +454,21 @@ impl ProviderHostedControlTransport {
     }
 }
 
+async fn check_owner(
+    authority: &Arc<dyn TransportAuthority>,
+    owner: &TransportOwner,
+    phase: Phase,
+) -> crate::Result<()> {
+    if !authority.is_current() || authority.owner() != *owner {
+        return Err(rejected());
+    }
+    authority.check_for_phase(phase).await?;
+    if !authority.is_current() || authority.owner() != *owner {
+        return Err(rejected());
+    }
+    Ok(())
+}
+
 fn validate_acknowledgement(
     reply: &OwnerAcknowledgement,
     owner: &TransportOwner,
@@ -379,102 +493,23 @@ fn validate_acknowledgement(
 
 struct ReceiverFence {
     identity: String,
+    native_stop: Option<(String, u64)>,
     template: ProviderHostedControlTransport,
     state: std::sync::Weak<Mutex<TransportState>>,
     endpoint: RuntimeEndpoint,
     owner: TransportOwner,
     authority: std::sync::Weak<dyn TransportAuthority>,
-    legacy_incarnation: Option<ReceiverIncarnation>,
 }
 
-#[async_trait::async_trait]
-impl crate::owner_protocol::ReceiverRevocation for ReceiverFence {
-    fn identity(&self) -> String {
-        self.identity.clone()
-    }
-
-    async fn revoke(&self) -> crate::Result<()> {
-        self.settle(ReceiverConfirmationCustody::PossiblyDelivered)
-            .await?;
-        Ok(())
-    }
-
-    async fn settle(&self, custody: ReceiverConfirmationCustody) -> crate::Result<ReceiverCleanup> {
-        let status = Arc::new(NativeHttpObservation::default());
-        let operation = async {
-            let mut transport = self.template.clone();
-            // A dropped link must not discard custody of a receiver that may
-            // still hold this lease. A native revoke uses independent state
-            // bound to the captured incarnation; its open fences refuse a
-            // replaced Pod or container before anything is sent.
-            transport.state = match self.state.upgrade() {
-                Some(state) => state,
-                None => super::native_pool::revoke_state(&self.endpoint)
-                    .map(|state| Arc::new(Mutex::new(state)))
-                    .ok_or_else(|| {
-                        OwnershipFailure::new(Phase::Revoke, Reason::TransportUnavailable)
-                    })?,
-            };
-            let result: Result<(OwnerAcknowledgement, _), _> = transport
-                .owner_exchange(
-                    &self.endpoint,
-                    &self.owner,
-                    Phase::Revoke,
-                    &self.owner,
-                    &status,
-                )
-                .await;
-            match result {
-                Ok((reply, status)) => {
-                    validate_acknowledgement(&reply, &self.owner, Phase::Revoke, status)?;
-                    Ok(ReceiverCleanup::Acknowledged)
-                }
-                Err(failure) => {
-                    if custody == ReceiverConfirmationCustody::NeverSent
-                        && failure.observation.reason == Reason::MissingRoute
-                        && failure.observation.http_status == Some(404)
-                        && self.legacy_incarnation.is_some()
-                        && matches!(
-                            transport.legacy_receiver_incarnation(&self.endpoint).await,
-                            Ok(current) if current == self.legacy_incarnation
-                        )
-                    {
-                        use sha2::{Digest, Sha256};
-                        tracing::info!(
-                            stage = "revoke",
-                            http_status = 404_u16,
-                            outcome = "no_receiver_known_incompatible",
-                            receiver_sha256 = %format!("{:x}", Sha256::digest(self.identity.as_bytes())),
-                            "Native receiver cleanup obligation settled"
-                        );
-                        return Ok(ReceiverCleanup::NoReceiver);
-                    }
-                    Err(failure)
-                }
-            }
-        };
-        let result = tokio::time::timeout(NEGOTIATION_DEADLINE, operation)
-            .await
-            .unwrap_or_else(|_| {
-                let mut failure = OwnershipFailure::new(Phase::Revoke, Reason::Deadline);
-                failure.http_status = status.status();
-                Err(failure.into())
-            });
-        match result {
-            Ok(outcome) => Ok(outcome),
-            Err(failure) => {
-                if let Some(authority) = self.authority.upgrade() {
-                    authority.record_failure(failure.observation).await;
-                }
-                Err(failure.error)
-            }
-        }
-    }
-}
-
+#[path = "provider_ownership_attempt.rs"]
+mod attempt;
+#[path = "provider_ownership_retirement.rs"]
+mod retirement;
+#[path = "provider_ownership_settlement.rs"]
+mod settlement;
+#[cfg(test)]
+#[path = "provider_ownership_settlement_tests.rs"]
+mod settlement_tests;
 #[cfg(test)]
 #[path = "provider_ownership_revocation_tests.rs"]
 mod tests;
-
-#[path = "provider_ownership_retirement.rs"]
-mod retirement;

@@ -2,6 +2,8 @@ use super::*;
 
 #[path = "targeted_control_approval_tests.rs"]
 mod approvals;
+#[path = "capacity_control_qualification.rs"]
+mod capacity_control_qualification;
 #[path = "targeted_control_failure_tests.rs"]
 mod failures;
 #[path = "targeted_control_fixtures.rs"]
@@ -13,10 +15,62 @@ use fixtures::*;
 mod contention;
 #[path = "targeted_control_inspection_tests.rs"]
 mod inspection;
+#[path = "interrupt_batch_tests.rs"]
+mod interrupt_batch;
 #[path = "interrupting_message_tests.rs"]
 mod interrupting_message;
+#[path = "targeted_output_contention_tests.rs"]
+mod output_contention;
 #[path = "targeted_control_public_tests.rs"]
 mod public;
+#[path = "targeted_control_receipt_tests.rs"]
+mod receipt;
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn targeted_control_reads_current_resources_together_on_admission_and_replay() {
+    let (client, name) = database("control_resources").await;
+    let (_, _, request, source) = composed(&name, &client).await;
+    let reads = Arc::new(Mutex::new(Vec::new()));
+    let captured = reads.clone();
+    let mut options = ClientOptions::parse(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
+        .await
+        .unwrap();
+    options.command_event_handler = Some(EventHandler::callback(move |event| {
+        if let CommandEvent::Started(event) = event {
+            let collection = match event.command_name.as_str() {
+                "find" | "aggregate" => event.command.get_str(&event.command_name),
+                "getMore" => event.command.get_str("collection"),
+                _ => return,
+            };
+            if let Ok(collection) = collection {
+                captured.lock().unwrap().push(collection.to_owned());
+            }
+        }
+    }));
+    let observed = Client::with_options(options).unwrap();
+    let store = MongoSandboxStore::open(&observed, &name).await.unwrap();
+    let mut first = None;
+    for _ in 0..2 {
+        reads.lock().unwrap().clear();
+        let receipt = store
+            .reserve_targeted_control(request.clone())
+            .await
+            .unwrap();
+        assert_eq!(
+            receipt.binding.response_command_id,
+            source.receipt.envelope.command_id
+        );
+        let operations = reads.lock().unwrap().clone();
+        assert_eq!(operations.first().map(String::as_str), Some("agents"));
+        assert!(
+            !operations.iter().any(|col| col == "agent_commands"),
+            "{operations:?}"
+        );
+        assert_eq!(first.get_or_insert_with(|| receipt.clone()), &receipt);
+    }
+    client.database(&name).drop().await.unwrap();
+}
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]

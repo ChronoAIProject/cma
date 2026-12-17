@@ -4,10 +4,14 @@ use std::path::{Path, PathBuf};
 use flate2::{write::GzEncoder, Compression};
 use sha2::{Digest, Sha256};
 
-use crate::checkpoint_manifest::{EntryKind, Manifest, ManifestEntry};
+#[cfg(test)]
+use crate::checkpoint_manifest::Manifest;
+use crate::checkpoint_manifest::{EntryKind, ManifestEntry};
 use crate::command::hex;
 use crate::failure::{Result, RuntimeError};
 
+// Offline fixtures inspect both historical archives and current exports.
+#[cfg(test)]
 mod reader;
 
 const MAGIC: &[u8; 16] = b"CMAHOMEARCHIVE1\n";
@@ -24,6 +28,7 @@ pub(crate) struct SealedArchive {
     pub path: PathBuf,
 }
 
+#[cfg(test)]
 #[derive(Debug)]
 pub(crate) struct InspectedArchive {
     pub manifest: Manifest,
@@ -48,12 +53,12 @@ pub(crate) fn seal(root: &Path, store: &Path, exclusions: &[String]) -> Result<S
         ));
     }
     let temporary = store.join(format!(".capture-{}-{}.tmp", std::process::id(), stamp()));
-    let mut cleanup = Cleanup::new(temporary.clone());
     let file = std::fs::OpenOptions::new()
         .create_new(true)
         .write(true)
         .open(&temporary)
         .map_err(archive_io("create checkpoint archive"))?;
+    let mut cleanup = Cleanup::new(temporary.clone());
     let output = ArchiveWriter {
         file: BufWriter::with_capacity(ARCHIVE_BUFFER_BYTES, file),
         size: 0,
@@ -85,7 +90,7 @@ pub(crate) fn seal(root: &Path, store: &Path, exclusions: &[String]) -> Result<S
         .map_err(archive_io("sync checkpoint archive"))?;
     // Hash the exact compressed bytes accepted by the writer, including the
     // gzip trailer. Flush and sync must succeed before publishing that identity.
-    // Export and restore independently verify the retained object's bytes.
+    // Offline export replay verifies the published bytes against this digest.
     let archive_bytes = archive.size;
     let sha256 = hex(&archive.digest.finalize());
     drop(archive.file);
@@ -124,6 +129,7 @@ pub(crate) fn seal(root: &Path, store: &Path, exclusions: &[String]) -> Result<S
     })
 }
 
+#[cfg(test)]
 pub(crate) fn inspect(path: &Path, expected_sha256: &str, home: &Path) -> Result<InspectedArchive> {
     let (inspected, mut archive) = open_validated_manifest(path, expected_sha256, home)?;
     if archive.is_compressed() {
@@ -132,6 +138,7 @@ pub(crate) fn inspect(path: &Path, expected_sha256: &str, home: &Path) -> Result
     Ok(inspected)
 }
 
+#[cfg(test)]
 fn open_validated_manifest(
     path: &Path,
     expected_sha256: &str,
@@ -208,17 +215,18 @@ fn open_validated_manifest(
     ))
 }
 
+#[cfg(test)]
 pub(crate) fn extract(
     archive_path: &Path,
     expected_sha256: &str,
     home: &Path,
     destination: &Path,
 ) -> Result<()> {
-    // Validate identity and every path before staging. Verify file digests and the
-    // compression trailer while extracting, before the caller may replace home.
-    // Continuing this reader avoids decompressing the entire payload twice.
+    // Validate exported bytes while extracting into a unique fixture directory.
+    // Continuing this reader avoids decompressing the payload twice.
     let (inspected, mut archive) = open_validated_manifest(archive_path, expected_sha256, home)?;
     std::fs::create_dir(destination).map_err(archive_io("create restore staging directory"))?;
+    let mut cleanup = Cleanup::new(destination.to_path_buf());
     let mut directories = Vec::new();
     for entry in &inspected.manifest.entries {
         let path = destination.join(&entry.path);
@@ -249,6 +257,7 @@ pub(crate) fn extract(
     for (path, mode) in directories {
         set_mode(&path, mode)?;
     }
+    cleanup.disarm();
     Ok(())
 }
 
@@ -295,6 +304,7 @@ fn copy_source(root: &Path, entry: &ManifestEntry, output: &mut impl std::io::Wr
     Ok(())
 }
 
+#[cfg(test)]
 fn extract_file(
     archive: &mut impl std::io::Read,
     entry: &ManifestEntry,
@@ -374,28 +384,29 @@ fn regular_file(path: &Path) -> bool {
         .is_ok_and(|metadata| metadata.is_file() && !metadata.file_type().is_symlink())
 }
 
-#[cfg(unix)]
+#[cfg(all(test, unix))]
 fn set_mode(path: &Path, mode: u32) -> Result<()> {
     use std::os::unix::fs::PermissionsExt as _;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
         .map_err(archive_io("set restored mode"))
 }
 
-#[cfg(not(unix))]
+#[cfg(all(test, not(unix)))]
 fn set_mode(_path: &Path, _mode: u32) -> Result<()> {
     Ok(())
 }
 
-#[cfg(unix)]
+#[cfg(all(test, unix))]
 fn create_symlink(target: &Path, destination: &Path) -> std::io::Result<()> {
     std::os::unix::fs::symlink(target, destination)
 }
 
-#[cfg(not(unix))]
+#[cfg(all(test, not(unix)))]
 fn create_symlink(_target: &Path, _destination: &Path) -> std::io::Result<()> {
     Err(std::io::Error::other("checkpoint symlinks require Unix"))
 }
 
+#[cfg(test)]
 fn invalid(detail: &'static str) -> RuntimeError {
     RuntimeError::rejected("checkpoint_invalid", detail)
 }
@@ -438,3 +449,7 @@ impl Drop for Cleanup {
 #[cfg(test)]
 #[path = "checkpoint_archive_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "checkpoint_tests.rs"]
+mod offline_regression_tests;

@@ -20,7 +20,7 @@ const CONCURRENCY: usize = 4;
 const POLL_INTERVAL: Duration = Duration::from_secs(5);
 const QUERY_TIMEOUT: Duration = Duration::from_secs(5);
 const WORK_TIMEOUT: Duration = Duration::from_secs(35);
-const DRAIN_TIMEOUT: Duration = Duration::from_secs(25);
+const DRAIN_TIMEOUT: Duration = Duration::from_secs(3);
 
 #[async_trait::async_trait]
 trait TitleScheduleWork: Send + Sync {

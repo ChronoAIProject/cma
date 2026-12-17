@@ -134,6 +134,7 @@ mod tests {
             "/api/v1/admin/settings",
             "/api/v1/cmaeg/bindings",
             "/api/v1/agent-delegations/operations",
+            "/api/v2/agents/agt_one/responses/resp_one/send-now",
             "/auth/logout",
             "/api/v1/sandboxes/%2e%2e/admin",
             "/api/v1/sandboxes/../admin",

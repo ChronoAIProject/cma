@@ -8,8 +8,12 @@ pub mod auth;
 mod conversation;
 #[path = "rest/desktop_telemetry.rs"]
 pub mod desktop_telemetry;
+mod durable_recovery;
 pub mod mcp;
+mod model_budget_problem;
+mod model_funding_problem;
 pub mod pty;
+pub mod request_custody;
 mod resource_auth;
 pub mod responses;
 pub mod rest;
@@ -70,3 +74,6 @@ pub trait InterfaceProfile {
 
 #[cfg(test)]
 mod observation_test_support;
+
+#[cfg(test)]
+mod model_funding_problem_tests;

@@ -3,6 +3,9 @@ use super::*;
 
 pub(in crate::sandbox::agent_worker) fn adapter_failure(error: AdapterError) -> WorkerFailure {
     match error {
+        stale @ AdapterError::StaleFence { .. } => {
+            WorkerFailure::terminal("stale_fence", stale.to_string())
+        }
         AdapterError::AccessRevoked => WorkerFailure::terminal(
             "agent_access_revoked",
             "current runtime authority was revoked",
@@ -16,6 +19,9 @@ pub(in crate::sandbox::agent_worker) fn adapter_failure(error: AdapterError) -> 
                 failure.retry_kind = WorkRetryFailure::ExternalAction;
             }
             failure
+        }
+        error @ AdapterError::NativePoolDefinitionAbsent { .. } => {
+            WorkerFailure::retryable("agent_runtime_unavailable", error.to_string())
         }
         AdapterError::NativeClaimNotReady(reason) => {
             WorkerFailure::retryable("agent_runtime_not_ready", reason.to_string())
@@ -36,11 +42,28 @@ pub(in crate::sandbox::agent_worker) fn adapter_failure(error: AdapterError) -> 
             // or discard its receipt merely because a process is full.
             WorkerFailure::retryable("agent_runtime_unavailable", capacity.to_string())
         }
+        AdapterError::TransactionCleanupCapacityExhausted => WorkerFailure::retryable(
+            "agent_runtime_unavailable",
+            "transaction cleanup capacity is exhausted",
+        ),
         AdapterError::AtCapacity(detail) => WorkerFailure::terminal("agent_resource_quota", detail),
         AdapterError::Rejected(detail) | AdapterError::OperationIdentityConflict(detail) => {
             WorkerFailure::terminal("agent_runtime_rejected", detail)
         }
-        error @ AdapterError::DesktopFailed => {
+        AdapterError::InitializeWorkspaceDiscarded(_) => WorkerFailure::terminal(
+            "agent_runtime_rejected",
+            "runtime returned a Workspace initialization refusal",
+        ),
+        error @ (AdapterError::DesktopStarting
+        | AdapterError::DesktopFailed
+        | AdapterError::AdmittedSandboxSpecDrift
+        | AdapterError::NativePoolBindingUidMismatch
+        | AdapterError::NativePoolTargetWatermarkDrift
+        | AdapterError::NativePoolTargetSuperseded
+        | AdapterError::NativePoolDrainUnrecordedClaim
+        | AdapterError::NativePoolDrainAttachedMember
+        | AdapterError::NativePoolConfigurationDrift
+        | AdapterError::RuntimeTargetStartupExited(_)) => {
             WorkerFailure::terminal("agent_runtime_rejected", error.to_string())
         }
         AdapterError::Unsupported(detail) => {
@@ -57,7 +80,9 @@ pub(in crate::sandbox::agent_worker) fn cleanup_failure(
 ) -> WorkerFailure {
     if matches!(
         error,
-        layer3_adapter::AdapterError::RuntimeLedgerHold(_) | AdapterError::RuntimeStartupHold(_)
+        AdapterError::StaleFence { .. }
+            | AdapterError::RuntimeLedgerHold(_)
+            | AdapterError::RuntimeStartupHold(_)
     ) {
         adapter_failure(error)
     } else {
@@ -91,6 +116,9 @@ pub(super) fn parent_store_failure(error: SandboxStoreError) -> WorkerFailure {
     match error {
         SandboxStoreError::Unavailable(detail) => {
             WorkerFailure::retryable("agent_store_unavailable", detail)
+        }
+        SandboxStoreError::TransactionCleanupCapacityExhausted => {
+            WorkerFailure::retryable("agent_store_unavailable", error.to_string())
         }
         error => WorkerFailure::terminal("agent_parent_corrupt", error.to_string()),
     }

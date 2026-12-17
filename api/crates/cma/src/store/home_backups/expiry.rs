@@ -1,6 +1,7 @@
 //! Destructive effects are admitted durably and settled only with exact evidence.
 use super::*;
 use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
+use crate::store::transaction_terminal::GuardedTerminal as _;
 use mongodb::ClientSession;
 
 fn canonical(value: &str) -> Result<(), HomeBackupError> {
@@ -56,7 +57,12 @@ fn claim_next(
         now,
         HomeBackupLease {
             holder: holder.into(),
-            token: uuid::Uuid::new_v4().to_string(),
+            token: super::capture::lease_token(
+                &previous.id,
+                holder,
+                previous.next_fence,
+                "claim-backup-expiry",
+            ),
             fence: previous.next_fence,
             expires_at: until.into(),
         },
@@ -250,7 +256,7 @@ impl HomeBackupDeletionStore for MongoHomeBackupStore {
                 Ok(next)
             }
             Err(error) => {
-                let _ = session.abort_transaction().await;
+                let _ = session.abort_guarded().await;
                 Err(error)
             }
         }
@@ -265,8 +271,11 @@ impl HomeBackupDeletionStore for MongoHomeBackupStore {
         let next = claimed.complete_deletion(observation, now)?;
         let lease = claimed.lease.as_ref().ok_or(HomeBackupError::Conflict)?;
         let mut filter = doc! {
-            "state":"expiring","restore_pins":0,
-            "lease.token":&lease.token,"lease.fence":codec::signed(lease.fence).map_err(malformed)?,
+            "state": "expiring",
+            "restore_pins": 0,
+            "lease.holder": &lease.holder,
+            "lease.token": &lease.token,
+            "lease.fence": codec::signed(lease.fence).map_err(malformed)?,
             "$expr":{"$and":[
                 {"$gt":[date("$lease.expires_at"),"$$NOW"]},
                 {"$gt":[date("$lease.expires_at"),date(now)]},
@@ -287,7 +296,7 @@ impl HomeBackupDeletionStore for MongoHomeBackupStore {
                 Ok(next)
             }
             result => {
-                let _ = session.abort_transaction().await;
+                let _ = session.abort_guarded().await;
                 Err(result
                     .err()
                     .map(failed)

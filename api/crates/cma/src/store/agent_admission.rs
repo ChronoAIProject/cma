@@ -3,6 +3,7 @@
 use layer2_core::sandbox::store::{
     AgentAdmission, AgentAdmissionResult, AgentAdmissionStore, SandboxStoreError,
 };
+use layer2_core::sandbox::Agent;
 use mongodb::bson::doc;
 
 use super::agent_admission_records::{
@@ -88,3 +89,116 @@ pub(in crate::store) fn classify_log_insert(error: mongodb::error::Error) -> App
 #[cfg(test)]
 #[path = "agent_admission_mongo_integration_tests.rs"]
 pub(in crate::store) mod mongo_integration_tests;
+
+pub(super) fn binding_id(admission: &AgentAdmission) -> Result<String, SandboxStoreError> {
+    layer2_core::profiles::content_digest(&(
+        admission.owner.as_str(),
+        admission.creation_key.as_str(),
+    ))
+    .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
+}
+
+pub(super) fn exact_artifact_matches<T: PartialEq>(
+    actual: Option<&T>,
+    expected: &T,
+) -> Result<bool, SandboxStoreError> {
+    match actual {
+        Some(actual) if actual == expected => Ok(true),
+        Some(_) => Err(SandboxStoreError::SequenceConflict),
+        None => Ok(false),
+    }
+}
+
+pub(in crate::store) const ADMISSION_INPUT: &str = "admission_first_input";
+
+pub(in crate::store) fn input_evidence(
+    admission: &AgentAdmission,
+) -> Result<mongodb::bson::Bson, SandboxStoreError> {
+    use crate::store::sandbox_mongo::record_bson;
+    use mongodb::bson::Bson;
+    let prompt = admission.first_message.as_ref().map(|first| {
+        let command_digest = layer2_core::sandbox::agent_io::AgentCommand::message(first.text.clone()).fingerprint()
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        Ok::<_, SandboxStoreError>(doc! {
+            "purpose": record_bson(&first.purpose).map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?,
+            "desktop": first.desktop,
+            "origin_key": &first.origin_key,
+            "payload_sha256": &first.payload_sha256,
+            "command_sha256": command_digest,
+        })
+    }).transpose()?;
+    Ok(prompt.map_or(Bson::Null, Bson::Document))
+}
+
+pub(super) fn require_replay_input(
+    admission: &AgentAdmission,
+    agent: &Agent,
+    input_source: &mongodb::bson::Document,
+) -> Result<(), SandboxStoreError> {
+    if let Some(admitted) = input_source.get(ADMISSION_INPUT) {
+        if admitted != &input_evidence(admission)? {
+            return Err(SandboxStoreError::AgentCreationConflict);
+        }
+    } else if let Some(expected) = &admission.first_message {
+        if agent
+            .conversation
+            .first_message
+            .as_ref()
+            .is_none_or(|stored| {
+                expected.purpose != stored.purpose
+                    || expected.payload_sha256 != stored.payload_sha256
+            })
+        {
+            return Err(SandboxStoreError::AgentCreationConflict);
+        }
+    }
+    Ok(())
+}
+
+pub(in crate::store) fn command_ids_at(
+    operation: &str,
+    fence: u64,
+    agent: &Agent,
+) -> (
+    layer2_core::ids::AgentCommandId,
+    layer2_core::ids::AgentResponseId,
+) {
+    use layer2_core::ids::{AgentCommandId, AgentResponseId};
+    let keys = layer2_core::DeterministicKeyTree::new(agent.id.as_str(), operation, fence);
+    (
+        AgentCommandId(format!(
+            "cmd_{}",
+            keys.supervisor_operation_key("first_command")
+        )),
+        AgentResponseId(format!(
+            "resp_{}",
+            keys.supervisor_operation_key("first_response")
+        )),
+    )
+}
+
+pub(super) async fn find_at_snapshot(
+    collection: &mongodb::Collection<mongodb::bson::Document>,
+    filter: mongodb::bson::Document,
+    session: &mut mongodb::ClientSession,
+) -> Result<Option<mongodb::bson::Document>, SandboxStoreError> {
+    collection
+        .find_one(filter)
+        .read_concern(mongodb::options::ReadConcern::snapshot())
+        .session(session)
+        .await
+        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))
+}
+
+pub(in crate::store) fn startup_evidence<'a>(
+    collection: &'a mongodb::Collection<mongodb::bson::Document>,
+    filter: mongodb::bson::Document,
+    session: &mongodb::ClientSession,
+) -> mongodb::action::FindOne<'a, mongodb::bson::Document> {
+    let find = collection.find_one(filter);
+    if session.snapshot_time().is_some() {
+        find.read_concern(mongodb::options::ReadConcern::snapshot())
+    } else {
+        find
+    }
+}

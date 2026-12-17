@@ -24,7 +24,7 @@ pub struct AdapterCapabilities {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RuntimeContract {
-    V3,
+    V4,
 }
 
 impl RuntimeContract {
@@ -32,7 +32,7 @@ impl RuntimeContract {
     pub fn admit(image: &str, labels: &BTreeMap<String, String>) -> Result<Self, AdapterError> {
         let found = labels.get(RUNTIME_CONTRACT_LABEL);
         if found.map(String::as_str) == Some(RUNTIME_CONTRACT_VERSION) {
-            Ok(Self::V3)
+            Ok(Self::V4)
         } else {
             Err(RuntimeContractMismatch {
                 image: image.to_string(),
@@ -46,9 +46,9 @@ impl RuntimeContract {
     /// Capabilities are a property of the versioned contract, not an image name.
     pub const fn capabilities(self) -> AdapterCapabilities {
         match self {
-            Self::V3 => AdapterCapabilities {
+            Self::V4 => AdapterCapabilities {
                 conversation: true,
-                snapshot: true,
+                snapshot: false,
                 per_agent_home: true,
                 steer: true,
                 interrupt: true,
@@ -56,5 +56,28 @@ impl RuntimeContract {
                 resources: true,
             },
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn runtime_admission_requires_contract_four() {
+        assert_eq!(RUNTIME_CONTRACT_VERSION, "4");
+        for label in ["3", "04", "5", ""] {
+            let labels = BTreeMap::from([(RUNTIME_CONTRACT_LABEL.into(), label.into())]);
+            let error = RuntimeContract::admit("runtime-fixture", &labels).unwrap_err();
+            assert!(matches!(
+                error,
+                AdapterError::RuntimeContractMismatch(mismatch)
+                    if mismatch.expected == "4" && mismatch.found.as_deref() == Some(label)
+            ));
+        }
+        let labels = BTreeMap::from([(RUNTIME_CONTRACT_LABEL.into(), "4".into())]);
+        let contract = RuntimeContract::admit("runtime-fixture", &labels).unwrap();
+        assert_eq!(contract, RuntimeContract::V4);
+        assert!(!contract.capabilities().snapshot);
     }
 }

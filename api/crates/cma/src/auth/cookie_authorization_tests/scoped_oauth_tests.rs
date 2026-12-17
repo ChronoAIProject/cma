@@ -1,11 +1,14 @@
 use super::*;
 
-const RESOURCE: &str = "https://issuer.example/api/v1/proxy/s/cma";
+pub(super) const RESOURCE: &str = "https://issuer.example/api/v1/proxy/s/cma";
 
-async fn scoped_fixture(owner: &str, resource: Option<&str>) -> (ResourceFixture, String) {
+pub(super) async fn scoped_fixture(
+    owner: &str,
+    resource: Option<&str>,
+) -> (ResourceFixture, String) {
     let mut fixture = ResourceFixture::with_owner(owner).await;
     fixture.identity.auth = AuthState::with_store(
-        fixture.identity.auth.mode.clone(),
+        fixture.identity.auth.fixture_mode().clone(),
         None,
         fixture.identity.store.clone(),
     )
@@ -45,7 +48,10 @@ impl layer2_core::account_deletion::AccountStanding for ScopedAccountStanding {
     }
 }
 
-async fn scoped_session(fixture: &ResourceFixture, credential: &str) -> (StatusCode, Value) {
+pub(super) async fn bearer_session(
+    fixture: &ResourceFixture,
+    credential: &str,
+) -> (StatusCode, Value) {
     use tower::ServiceExt as _;
     let auth = fixture.identity.auth.clone();
     let app = crate::auth::router(auth.clone()).layer(axum::middleware::from_fn_with_state(
@@ -78,9 +84,9 @@ async fn restricted_oauth_session_commands_follow_current_account_standing() {
         state: std::sync::atomic::AtomicUsize::new(0),
     });
     let auth = Arc::get_mut(&mut fixture.identity.auth).unwrap();
-    auth.standing = standing.clone();
-    auth.account_deletion_enabled = true;
-    let (status, active) = scoped_session(&fixture, &credential).await;
+    auth.set_fixture_standing(standing.clone());
+    auth.enable_fixture_account_deletion();
+    let (status, active) = bearer_session(&fixture, &credential).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(active["api_commands"], true);
     assert_eq!(active["display_name"], "Live Owner");
@@ -90,7 +96,7 @@ async fn restricted_oauth_session_commands_follow_current_account_standing() {
     );
 
     standing.state.store(1, Ordering::SeqCst);
-    let (status, erasing) = scoped_session(&fixture, &credential).await;
+    let (status, erasing) = bearer_session(&fixture, &credential).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(erasing["authenticated"], true);
     assert_eq!(erasing["subject"], "owner");
@@ -101,14 +107,14 @@ async fn restricted_oauth_session_commands_follow_current_account_standing() {
     }
 
     standing.state.store(2, Ordering::SeqCst);
-    let (status, unavailable) = scoped_session(&fixture, &credential).await;
+    let (status, unavailable) = bearer_session(&fixture, &credential).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     for field in ["api_commands", "display_name", "email", "avatar_url"] {
         assert!(unavailable.get(field).is_none(), "{field}");
     }
 
     standing.state.store(0, Ordering::SeqCst);
-    let (status, restored) = scoped_session(&fixture, &credential).await;
+    let (status, restored) = bearer_session(&fixture, &credential).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(restored["api_commands"], true);
 }
@@ -122,7 +128,9 @@ async fn restricted_oauth_commands_recheck_actor_and_owner_account_standing() {
                 subject: SubjectId::new(subject),
                 state: std::sync::atomic::AtomicUsize::new(0),
             });
-            Arc::get_mut(&mut fixture.identity.auth).unwrap().standing = standing.clone();
+            Arc::get_mut(&mut fixture.identity.auth)
+                .unwrap()
+                .set_fixture_standing(standing.clone());
             let context = external_context(&fixture, &credential).await;
             let command = admitted(&fixture, &credential, "active-account").await;
             fixture

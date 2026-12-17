@@ -1,17 +1,19 @@
-import { NavigationSettingsContext } from './sidebarContext';
-import type { ReactElement } from 'react';
-import { act, fireEvent, render as renderView, screen } from '@testing-library/react';
+import { createRef } from 'react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
-import { ManagerNavigation } from './ManagerNavigation';
+import { ManagerNavigation, type EnvironmentNavigationHandle } from './ManagerNavigation';
+import { PersonalSandboxHandoff } from './personalSandboxHandoff';
 import type { TreePermissions, TreeProps } from './Tree';
 import type { AgentStatus } from '../api/types';
-import { navigationFixture } from '../test/hierarchy';
+import { navigationFixture, sandboxFixture, workspaceFixture } from '../test/hierarchy';
 import { chooseOption, expandNavigationFilters } from '../test/select';
-import { AGENT_DETAIL } from '../test/agent';
-import { createClient } from '@cma/client';
+import { AGENT_DETAIL, agentClient } from '../test/agent';
+import { ApiError, createClient } from '@cma/client';
 import { CmaClientProvider } from '../api/context';
 import { unavailableClient } from '../api/client';
+import { deferred } from '../data/testing/deferred.test-support';
+import { useNavigation } from './navigation';
 
 const permissions: TreePermissions = {
   createWorkspace: false,
@@ -23,9 +25,9 @@ const permissions: TreePermissions = {
   deleteAgent: false,
   exportHistory: false,
 };
+const refreshActions = { refresh: vi.fn(), refreshFromEvent: vi.fn() };
 const props = {
   scope: '',
-  choices: { options: [{ value: '', label: 'Personal' }], selected: undefined, unavailable: false },
   route: { kind: 'agent_manager' } as const,
   viewerId: 'navigation-viewer',
   permissions,
@@ -42,7 +44,7 @@ it('starts with all personal Agents, retains each status filter and the Sandbox 
   render(
     <ManagerNavigation
       {...props}
-      navigation={{ status: 'ready', items: navigationFixture(), refresh: vi.fn() }}
+      navigation={{ status: 'ready', items: navigationFixture(), ...refreshActions }}
     />,
   );
   const user = userEvent.setup();
@@ -74,7 +76,11 @@ it('starts with all personal Agents, retains each status filter and the Sandbox 
   // Each view has its own status, so the Sandbox view is back at its defaults.
   expect(document.querySelector('.navigation-filters__summary')).toBeNull();
   expect(filter.querySelector('.navigation-filters__dot')).toBeNull();
-  expect(screen.getByRole('tree', { name: 'Live sandboxes' })).toHaveTextContent('chrono-bot');
+  expect(screen.getByRole('tree', { name: 'Active sandboxes' })).not.toHaveTextContent(
+    'chrono-bot',
+  );
+  await user.click(screen.getByRole('button', { name: 'Expand Atlas' }));
+  expect(screen.getByRole('tree', { name: 'Active sandboxes' })).toHaveTextContent('chrono-bot');
   await user.click(screen.getByRole('button', { name: 'Collapse Atlas' }));
   await user.click(screen.getByRole('button', { name: 'Tasks' }));
   expect(screen.getByRole('button', { name: 'Agent status filter' })).toHaveTextContent('Working');
@@ -83,47 +89,37 @@ it('starts with all personal Agents, retains each status filter and the Sandbox 
   expect(screen.queryByRole('link', { name: /Agent one/ })).not.toBeInTheDocument();
 });
 
-it('shows visible task states alongside characters and respects parent lifecycle barriers', async () => {
-  const refresh = vi.fn();
+it('shows visible task states alongside static posters and respects parent lifecycle barriers', async () => {
   const draw = (sandbox: 'active' | 'paused', agent: AgentStatus) => (
     <ManagerNavigation
       {...props}
-      navigation={{ status: 'ready', items: navigationFixture(sandbox, agent), refresh }}
+      navigation={{ status: 'ready', items: navigationFixture(sandbox, agent), ...refreshActions }}
     />
   );
   const view = render(draw('active', 'ready'));
   const cases = [
-    ['active', 'ready', 'idle', 'still', 'brand', 'Ready', 'Status unavailable', 'neutral'],
-    ['active', 'starting', 'preparing', 'live', 'brand', 'Starting', 'Preparing', 'ongoing'],
-    ['active', 'working', 'thinking', 'live', 'brand', 'Working', 'Working', 'ongoing'],
-    [
-      'active',
-      'waiting_approval',
-      'approval',
-      'live',
-      'warning',
-      'Needs approval',
-      'Waiting for approval',
-      'warning',
-    ],
-    ['active', 'failed', 'failed', 'still', 'error', 'Needs attention', 'Failed', 'error'],
-    ['active', 'stopped', 'paused', 'still', 'brand', 'Stopped', 'Stopped', undefined],
-    ['paused', 'working', 'paused', 'still', 'brand', 'Paused', 'Paused', undefined],
+    ['active', 'ready', 'rest', 'Status unavailable'],
+    ['active', 'starting', 'preparing', 'Preparing'],
+    ['active', 'working', 'working', 'Working'],
+    ['active', 'waiting_approval', 'question', 'Waiting for approval'],
+    ['active', 'failed', 'failed', 'Failed'],
+    ['active', 'stopped', 'rest', 'Stopped'],
+    ['paused', 'working', 'rest', 'Paused'],
   ] as const;
-  for (const [sandbox, agent, pose, motion, tone, , taskWord] of cases) {
+  for (const [sandbox, agent, action, taskWord] of cases) {
     view.rerender(draw(sandbox, agent));
     const name = new RegExp(`^Agent one,\\s*${taskWord}`);
     const row = screen.getByRole('treeitem', { name });
-    expect(row).toHaveTextContent(taskWord);
     expect(screen.getByRole('link', { name })).toBe(row.querySelector('a'));
-    const character = row.querySelector('.character-avatar');
-    expect(character).toHaveAttribute('data-pose', pose);
-    expect(character).toHaveAttribute('data-motion', motion);
-    expect(character).toHaveAttribute('data-tone', tone);
-    expect(character).toHaveAttribute('aria-hidden', 'true');
+    expect(within(row).getByText(taskWord)).toBeVisible();
+    expect(row.querySelector('img')?.getAttribute('src')).toContain(`/${action}/poster-`);
+    expect(row.querySelector('.agent-mascot__sprite')).toBeNull();
+    expect(row.querySelector('.agent-mascot__artwork')).toHaveAttribute('aria-hidden', 'true');
     expect(row.getAttribute('aria-label')).not.toMatch(/\d{4}-\d\d-\d\dT/);
     expect(row.querySelector('.task-running__dot') !== null).toBe(taskWord === 'Working');
-    if (taskWord !== 'Working') expect(row.querySelector('time')).toHaveAttribute('dateTime');
+    if (taskWord === 'Preparing')
+      expect(row.querySelector('.task-ready')).toHaveTextContent('Preparing');
+    else if (taskWord !== 'Working') expect(row.querySelector('time')).toHaveAttribute('dateTime');
   }
   const user = userEvent.setup();
   await expandNavigationFilters(user);
@@ -134,66 +130,84 @@ it('shows visible task states alongside characters and respects parent lifecycle
   view.rerender(
     <ManagerNavigation
       {...props}
-      navigation={{ status: 'ready', items: navigationFixture(), refresh }}
+      navigation={{ status: 'ready', items: navigationFixture(), ...refreshActions }}
     />,
   );
   await user.click(screen.getByRole('button', { name: 'Environments' }));
-  const live = screen.getByRole('tree', { name: 'Live sandboxes' });
+  const live = screen.getByRole('tree', { name: 'Active sandboxes' });
   expect(live.querySelector('.tree-row__state .statedot')).toHaveAttribute('data-state', 'neutral');
   expect(live.querySelectorAll('.statedot[data-state="done"]')).toHaveLength(0);
 });
 
-it('keeps the summary status while refreshing, then shows the refreshed completion', () => {
-  const refresh = vi.fn();
-  const base = navigationFixture()[0]!;
-  const known = {
-    ...base,
-    workspaces: base.workspaces.map((workspace) => ({
-      ...workspace,
-      agents: workspace.agents.map((agent) => ({ ...agent, taskStatus: 'working' as const })),
-    })),
-  };
-  const view = render(
-    <ManagerNavigation
-      {...props}
-      currentAgent={AGENT_DETAIL}
-      navigation={{ status: 'ready', items: [known], refresh }}
-    />,
-  );
-  expect(screen.getByRole('treeitem', { name: /Agent one.*Working/ })).toBeInTheDocument();
-  view.rerender(
-    <ManagerNavigation
-      {...props}
-      currentAgent={{ ...AGENT_DETAIL, updatedAt: '2026-11-06T00:00:00Z' }}
-      navigation={{ status: 'ready', items: [known], refresh }}
-    />,
-  );
-  expect(screen.getByRole('treeitem', { name: /Agent one.*Working/ })).toBeInTheDocument();
-  expect(refresh).toHaveBeenCalled();
-  view.rerender(
-    <ManagerNavigation
-      {...props}
-      currentAgent={{ ...AGENT_DETAIL, updatedAt: '2026-11-06T00:00:00Z' }}
-      navigation={{
-        status: 'ready',
-        items: [
-          {
-            ...known,
-            workspaces: known.workspaces.map((workspace) => ({
-              ...workspace,
-              agents: workspace.agents.map((agent) => ({
-                ...agent,
-                taskStatus: 'completed' as const,
-              })),
-            })),
-          },
-        ],
-        refresh,
-      }}
-    />,
-  );
-  expect(screen.getByRole('treeitem', { name: /Agent one.*Turn ended/ })).toBeInTheDocument();
-});
+it.each([undefined, 401, 403, 404])(
+  'updates the live Agent summary while preserving a sibling refusal (%s)',
+  async (status) => {
+    const healthy = sandboxFixture();
+    const sibling = {
+      ...healthy,
+      id: 'sbx_sibling',
+      workspaces: [],
+      workspaceCount: 0,
+      worktreeCount: 0,
+      agentCount: 0,
+    };
+    const current = workspaceFixture();
+    const working = { ...current.agents[0]!, taskStatus: 'working' as const };
+    const updatedAt = '2026-11-06T00:00:00Z';
+    const completion = deferred<typeof current>();
+    const readWorkspace = vi
+      .fn()
+      .mockResolvedValueOnce({ ...current, agents: [working] })
+      .mockImplementation(() => completion.promise);
+    let refusal = status;
+    const readSandbox = vi.fn(async (id: string) => {
+      if (id === healthy.id) return healthy;
+      if (refusal !== undefined) throw new ApiError(refusal, 'Synthetic refusal');
+      return sibling;
+    });
+    const listSandboxes = vi.fn(async () => ({ items: [healthy, sibling] }));
+    const client = agentClient({ listSandboxes, readSandbox, readWorkspace });
+
+    function Reader({ changed = false }: { changed?: boolean }) {
+      const navigation = useNavigation(client, 0, true, undefined, healthy.id);
+      return (
+        <ManagerNavigation
+          {...props}
+          route={{ kind: 'agent', agentId: AGENT_DETAIL.id }}
+          navigation={navigation}
+          currentAgent={changed ? { ...AGENT_DETAIL, updatedAt } : AGENT_DETAIL}
+        />
+      );
+    }
+
+    const siblingReads = () => readSandbox.mock.calls.filter(([id]) => id === sibling.id).length;
+    const view = render(<Reader />);
+    const workingLabel = status === undefined ? /Agent one.*Working/ : /Agent one/;
+    await screen.findByRole('treeitem', { name: workingLabel });
+    expect(siblingReads()).toBe(1);
+    expect(listSandboxes).toHaveBeenCalledOnce();
+
+    view.rerender(<Reader changed />);
+    await waitFor(() => expect(readWorkspace).toHaveBeenCalledTimes(2));
+    expect(screen.getByRole('treeitem', { name: workingLabel })).toBeVisible();
+    await act(async () =>
+      completion.resolve({
+        ...current,
+        agents: [{ ...working, updatedAt, taskStatus: 'completed' }],
+      }),
+    );
+    expect(listSandboxes).toHaveBeenCalledTimes(2);
+    expect.soft(siblingReads()).toBe(status === undefined ? 2 : 1);
+
+    if (status !== undefined) {
+      refusal = undefined;
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull());
+      expect(siblingReads()).toBe(2);
+    }
+    expect(screen.getByRole('treeitem', { name: /Agent one.*Turn ended/ })).toBeVisible();
+  },
+);
 
 it('lists Agents without Sandbox or Workspace groups, most recently active first', () => {
   const [item] = navigationFixture();
@@ -232,7 +246,7 @@ it('lists Agents without Sandbox or Workspace groups, most recently active first
       navigation={{
         status: 'ready',
         items: [{ ...item, workspaces: [quiet, { ...workspace, agents: [older, newer] }] }],
-        refresh: vi.fn(),
+        ...refreshActions,
       }}
     />,
   );
@@ -255,32 +269,24 @@ it('clears status and scope together and names the scope in the summary', async 
       {...props}
       client={{} as never}
       scope="shared"
-      choices={{
-        options: [
-          { value: '', label: 'Personal' },
-          { value: 'shared', label: 'Shared' },
-        ],
-        selected: undefined,
-        unavailable: false,
-      }}
       onScope={onScope}
-      navigation={{ status: 'ready', items: navigationFixture(), refresh: vi.fn() }}
+      navigation={{ status: 'ready', items: navigationFixture(), ...refreshActions }}
     />,
   );
   const user = userEvent.setup();
-  const summary = () => document.querySelector('.navigation-filters__summary');
   const filter = screen.getByRole('button', { name: 'Filter' });
-  // Only the non-default part is named; the default status is not restated.
-  expect(summary()).toHaveTextContent(/^Shared$/);
+  expect(
+    within(screen.getByRole('group', { name: 'Task scope' })).getByText('Shared'),
+  ).toBeVisible();
   expect(filter).toHaveAccessibleDescription('Shared');
   expect(filter.querySelector('.navigation-filters__dot')).not.toBeNull();
   await user.click(filter);
   expect(screen.getByRole('group', { name: 'Navigation filters' })).toBeVisible();
   await chooseOption(user, 'Agent status filter', 'Working');
-  expect(summary()).toHaveTextContent(/^Shared · Working$/);
+  expect(filter).toHaveAccessibleDescription('Shared · Working');
   await user.click(screen.getByRole('button', { name: 'Clear filters' }));
   expect(onScope).toHaveBeenCalledWith('');
-  expect(summary()).toHaveTextContent(/^Shared$/);
+  expect(filter).toHaveAccessibleDescription('Shared');
 });
 
 it('keeps task rows and their action menus operable by keyboard', async () => {
@@ -296,7 +302,7 @@ it('keeps task rows and their action menus operable by keyboard', async () => {
       navigation={{
         status: 'ready',
         items: navigationFixture('active', 'working'),
-        refresh: vi.fn(),
+        ...refreshActions,
       }}
     />,
   );
@@ -306,11 +312,9 @@ it('keeps task rows and their action menus operable by keyboard', async () => {
   row.focus();
   await user.keyboard('{Enter}');
   expect(onNavigate).toHaveBeenCalledWith({ kind: 'agent', agentId: 'agt_1' });
-  // The hidden-at-rest menu key is still the next Tab stop after its row.
-  await user.tab();
   const options = screen.getByRole('button', { name: 'Options for Agent one' });
-  expect(options).toHaveFocus();
-  await user.keyboard('{Enter}');
+  expect(options).toHaveAttribute('tabindex', '-1');
+  await user.keyboard('{Shift>}{F10}{/Shift}');
   await user.click(await screen.findByRole('menuitem', { name: 'Stop' }));
   expect(onAction).toHaveBeenCalledWith({ kind: 'stop_agent', agentId: 'agt_1' });
 });
@@ -320,7 +324,7 @@ it('uses one accessible view control and closes task filters on entry to Environ
     <ManagerNavigation
       {...props}
       route={{ kind: 'agent', agentId: 'agt_1' }}
-      navigation={{ status: 'ready', items: navigationFixture(), refresh: vi.fn() }}
+      navigation={{ status: 'ready', items: navigationFixture(), ...refreshActions }}
     />,
   );
   const user = userEvent.setup();
@@ -343,7 +347,10 @@ it('uses one accessible view control and closes task filters on entry to Environ
   await user.click(screen.getByRole('button', { name: 'Clear filters' }));
   expect(panel).toBeVisible();
   expect(picker).toHaveTextContent('All statuses');
-  filter.focus();
+  expect(document.activeElement).not.toBe(document.body);
+  expect(picker).toHaveFocus();
+  await user.tab({ shift: true });
+  expect(filter).toHaveFocus();
   await user.tab({ shift: true });
   const environments = screen.getByRole('button', { name: 'Environments', pressed: false });
   const tasks = screen.getByRole('button', { name: 'Tasks', pressed: true });
@@ -369,58 +376,74 @@ it('uses one accessible view control and closes task filters on entry to Environ
   expect(screen.getByRole('button', { name: 'Environments' })).toBeVisible();
 });
 
-it('opens environments from the bottom Settings shortcut and restores the focused task', async () => {
+it('opens the sole Environments destination from Home and restores the focused task', async () => {
+  const navigationRef = createRef<EnvironmentNavigationHandle>();
   render(
     <ManagerNavigation
       {...props}
+      ref={navigationRef}
       route={{ kind: 'agent', agentId: 'agt_1' }}
-      navigation={{ status: 'ready', items: navigationFixture(), refresh: vi.fn() }}
+      navigation={{ status: 'ready', items: navigationFixture(), ...refreshActions }}
     />,
   );
   const user = userEvent.setup();
   const task = screen.getByRole('treeitem', { name: /Agent one/ });
   task.focus();
-  await user.click(screen.getByRole('button', { name: 'Settings' }));
-  await user.click(screen.getByRole('menuitem', { name: 'Manage environments' }));
+  act(() => navigationRef.current!.openEnvironments({ scope: 'personal' }));
+  expect(screen.getAllByRole('button', { name: 'Environments' })).toHaveLength(1);
   expect(screen.getByRole('button', { name: 'Environments', pressed: true })).toHaveFocus();
   expect(screen.queryByRole('menu', { name: 'Navigation settings' })).not.toBeInTheDocument();
   await user.tab({ shift: true });
   await user.keyboard('{Enter}');
   expect(screen.getByRole('treeitem', { name: /Agent one/ })).toHaveFocus();
-  expect(screen.getByRole('button', { name: 'Settings' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Settings' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Manage environments' })).not.toBeInTheDocument();
 });
 
-function render(view: ReactElement) {
-  const wrap = (content: ReactElement) => (
-    <NavigationSettingsContext value={document.body}>{content}</NavigationSettingsContext>
-  );
-  const result = renderView(wrap(view));
-  return { ...result, rerender: (content: ReactElement) => result.rerender(wrap(content)) };
-}
+it('consumes the personal Sandbox handoff only while the destination is mounted', async () => {
+  const takeHandoff = vi.fn().mockReturnValueOnce(true).mockReturnValue(false);
+  const mount = () =>
+    render(
+      <PersonalSandboxHandoff value={takeHandoff}>
+        <ManagerNavigation
+          {...props}
+          authEpoch={2}
+          navigation={{ status: 'ready', items: navigationFixture(), ...refreshActions }}
+        />
+      </PersonalSandboxHandoff>,
+    );
+  mount().unmount();
+  await act(async () => {});
+  expect(takeHandoff).not.toHaveBeenCalled();
 
-it('keeps the Sandbox character colour and uses a documented task fallback only when absent', () => {
-  const items = navigationFixture().map((item) => ({
+  mount();
+  await act(async () => {});
+  expect(takeHandoff).toHaveBeenCalledWith(props.viewerId, 2);
+  expect(screen.getByRole('button', { name: 'Environments', pressed: true })).toHaveFocus();
+});
+
+it('shows failed task artwork without a colour dot, with or without a Sandbox colour', () => {
+  const items = navigationFixture('active', 'failed').map((item) => ({
     ...item,
     sandbox: { ...item.sandbox, color: '#62d079' },
   }));
   const draw = (records: TreeProps['items']) => (
     <ManagerNavigation
       {...props}
-      navigation={{ status: 'ready', items: records, refresh: vi.fn() }}
+      navigation={{ status: 'ready', items: records, ...refreshActions }}
     />
   );
   const view = render(draw(items));
-  const character = () =>
-    screen.getByRole('treeitem', { name: /^Agent one,/ }).querySelector('.character-avatar')!;
-  expect(character()).toHaveStyle({ color: '#62d079' });
-  expect(character().getAttribute('style')).not.toContain('hue-rotate');
+  const row = () => screen.getByRole('treeitem', { name: /^Agent one, Failed/ });
+  expect(row().querySelector('img')?.getAttribute('src')).toContain('/failed/poster-');
+  expect(row().querySelector('.tree-row__signal-color')).toBeNull();
   view.rerender(
     draw(items.map((item) => ({ ...item, sandbox: { ...item.sandbox, color: undefined } }))),
   );
-  expect(character().getAttribute('style')).toContain('var(--dsw-alias-workspace-');
+  expect(row().querySelector('.tree-row__signal-color')).toBeNull();
 });
 
-it('keeps only the visible personal tree polling after visiting environments', async () => {
+it('refreshes facts on visible view changes and leaves settled trees idle', async () => {
   vi.useFakeTimers();
   const provenance = vi.fn(async (id: string) => ({
     agent_id: id,
@@ -438,14 +461,20 @@ it('keeps only the visible personal tree polling after visiting environments', a
       },
     }),
   );
-  const resources = createClient({ baseUrl: 'https://fixture.invalid', fetch: channel });
+  const resources = createClient({
+    baseUrl: 'https://fixture.invalid',
+    fetch: async (input) =>
+      new URL(String(input)).pathname.endsWith('/channel-usage')
+        ? channel()
+        : Response.json({ items: [] }),
+  });
   const client = { ...unavailableClient, readAgentProvenance: provenance };
   const view = render(
     <CmaClientProvider client={client}>
       <ManagerNavigation
         {...props}
         client={resources}
-        navigation={{ status: 'ready', items: navigationFixture(), refresh: vi.fn() }}
+        navigation={{ status: 'ready', items: navigationFixture(), ...refreshActions }}
       />
     </CmaClientProvider>,
   );
@@ -453,15 +482,18 @@ it('keeps only the visible personal tree polling after visiting environments', a
     await act(async () => {});
     expect(channel).toHaveBeenCalledOnce();
     expect(provenance).toHaveBeenCalledOnce();
-    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Manage environments' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Environments' }));
     await act(async () => {});
     expect(channel).toHaveBeenCalledTimes(2);
     fireEvent.click(screen.getByRole('button', { name: 'Tasks' }));
     await act(async () => {});
     expect(channel).toHaveBeenCalledTimes(3);
     await act(() => vi.advanceTimersByTimeAsync(120000));
-    expect(channel).toHaveBeenCalledTimes(7);
+    expect(channel).toHaveBeenCalledTimes(3);
+    expect(provenance).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole('button', { name: 'Environments' }));
+    await act(async () => {});
+    expect(channel).toHaveBeenCalledTimes(4);
     expect(provenance).toHaveBeenCalledOnce();
   } finally {
     view.unmount();

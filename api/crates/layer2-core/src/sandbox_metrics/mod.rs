@@ -2,18 +2,23 @@
 pub mod aggregate;
 pub mod allocation;
 pub mod cursor;
+pub mod initial;
+pub mod measured_evidence;
 pub mod model;
 pub mod options;
 pub mod owner_allocation;
 pub mod query;
+pub mod receipt;
 pub mod series;
 pub mod service;
 pub mod view;
 
+pub use initial::*;
 pub use model::*;
 pub use options::*;
 pub use owner_allocation::*;
 pub use query::*;
+pub use receipt::*;
 pub use service::*;
 pub use view::*;
 
@@ -22,13 +27,15 @@ pub const IDENTITY_RETENTION_SECONDS: u64 = 90 * 86_400;
 pub const FRESHNESS_SECONDS: u64 = 90;
 pub const FINALIZATION_DELAY_SECONDS: u64 = 120;
 pub const REPORT_TTL_SECONDS: u64 = 600;
-pub const SOURCE: &str = "victoriametrics:kubelet-resource-and-volume:v1";
+pub const SOURCE: &str = layer3_adapter::sandbox_metrics::REPORT_SOURCE;
 pub const ALGORITHM_VERSION: u32 = 1;
 
 #[derive(Debug, thiserror::Error)]
 pub enum MetricsError {
     #[error("retained usage views are not enabled")]
     ViewDisabled,
+    #[error("usage receipts are not enabled")]
+    ReceiptsDisabled,
     #[error("{0}")]
     Invalid(String),
     #[error("usage authority required")]
@@ -58,3 +65,6 @@ mod series_tests;
 
 #[cfg(test)]
 mod view_tests;
+
+#[cfg(test)]
+mod initial_tests;

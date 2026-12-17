@@ -118,7 +118,6 @@ impl Fixture {
         ));
         let mut relay = RelayClient::new("https://nyx.example", Duration::from_secs(2))
             .unwrap()
-            .with_telegram_media_controls(true)
             .with_consumer_interactions(true)
             .with_interactions(store.clone());
         relay.telegram = platform.api.clone();
@@ -168,6 +167,7 @@ impl Fixture {
             channel: &self.channel,
             first_send_done: false,
             gate: &Ungated,
+            wire: None,
         };
         self.sender.reply(&ctx, &self.event, message).await.0
     }

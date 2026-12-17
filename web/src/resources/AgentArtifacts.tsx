@@ -1,42 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ApiError, type AgentArtifactMetadata, type EffectiveAccess } from '@cma/client';
+import { ApiError, type AgentArtifactMetadata } from '@cma/client';
 import type { ResourceViewsClient } from './client';
-import { useAuthorizedRead } from './useAuthorizedRead';
+import { authorizedArtifacts, useAgentArtifacts } from '../data/resourceDetails';
+import { useTransientRead } from '../data/transientRead';
 import { Button } from '../ui/Button';
+import { IconRefreshOutline16 } from '../ui/icons';
+import { AsyncStatus } from '../ui/AsyncStatus';
 import './AgentArtifacts.css';
 
-function deadline(access: EffectiveAccess, started: number) {
-  const value = Math.min(
-    started + 55_000,
-    access.revalidate_at == null ? Infinity : Date.parse(access.revalidate_at),
-  );
-  if (
-    !access.capabilities.includes('view_artifacts') ||
-    !Number.isFinite(value) ||
-    value <= Date.now()
-  )
-    throw new Error('Current access does not allow these artifacts.');
-  return value;
-}
-export async function authorizedArtifacts<Value>(
-  client: ResourceViewsClient,
-  id: string,
-  signal: AbortSignal,
-  read: () => Promise<Value>,
-) {
-  const started = Date.now();
-  const initial = await client.resourceAccess.effective('agent', id, { signal });
-  const expires = deadline(initial, started);
-  signal.throwIfAborted();
-  const value = await read();
-  signal.throwIfAborted();
-  const current = await client.resourceAccess.effective('agent', id, { signal });
-  signal.throwIfAborted();
-  const finalDeadline = Math.min(expires, deadline(current, started));
-  if (current.policy_revision !== initial.policy_revision || finalDeadline <= Date.now())
-    throw new Error('Artifact access changed. Refresh to check current access.');
-  return { value, revalidateAt: new Date(finalDeadline).toISOString() };
-}
+export { authorizedArtifacts } from '../data/resourceDetails';
 
 function saveArtifact(bytes: Uint8Array, artifact: AgentArtifactMetadata) {
   const url = URL.createObjectURL(
@@ -64,46 +36,22 @@ export function AgentArtifacts({
 }) {
   const [cursors, setCursors] = useState<readonly (string | undefined)[]>([undefined]);
   const cursor = cursors.at(-1);
-  const read = useMemo(
-    () =>
-      !enabled
-        ? undefined
-        : async (signal: AbortSignal) => {
-            try {
-              return await authorizedArtifacts(client, id, signal, () =>
-                client.agents.listArtifacts(id, { cursor, limit: 20, signal }),
-              );
-            } catch (error) {
-              if (
-                !signal.aborted &&
-                error instanceof ApiError &&
-                [401, 403, 404, 409].includes(error.status)
-              )
-                onAccessChanged?.();
-              throw error;
-            }
-          },
-    [client, id, cursor, onAccessChanged, enabled],
-  );
-  const current = useAuthorizedRead(read);
-  const pending = useRef<AbortController | undefined>(undefined);
+  const read = useMemo(() => ({ client, id, cursor, enabled }), [client, id, cursor, enabled]);
+  const current = useAgentArtifacts(client, id, cursor, enabled, onAccessChanged);
+  const startRead = useTransientRead();
+  const pending = useRef<{ cancel: () => void } | undefined>(undefined);
   const [download, setDownload] = useState<{ read: typeof read; id: string; message?: string }>();
-  useEffect(() => () => pending.current?.abort(), [read]);
+  useEffect(() => () => pending.current?.cancel(), [read, startRead]);
   useEffect(() => {
-    if (current.state.status !== 'ready') pending.current?.abort();
+    if (current.state.status !== 'ready') pending.current?.cancel();
   }, [current.state.status]);
   const run = async (artifact: AgentArtifactMetadata) => {
     if (!enabled) return;
-    pending.current?.abort();
-    const request = new AbortController();
-    pending.current = request;
-    setDownload({ read, id: artifact.id });
-    const timer = setTimeout(() => request.abort(), 15_000);
-    try {
-      const result = await authorizedArtifacts(client, id, request.signal, async () => {
-        const bytes = await client.agents.downloadArtifact(id, artifact.id, {
-          signal: request.signal,
-        });
+    pending.current?.cancel();
+    let interrupted = false;
+    const operation = startRead(undefined, (signal) =>
+      authorizedArtifacts(client, id, signal, async () => {
+        const bytes = await client.agents.downloadArtifact(id, artifact.id, { signal });
         const hash = await crypto.subtle.digest('SHA-256', new Uint8Array(bytes));
         const digest = [...new Uint8Array(hash)]
           .map((byte) => byte.toString(16).padStart(2, '0'))
@@ -111,12 +59,24 @@ export function AgentArtifacts({
         if (bytes.length !== artifact.size_bytes || digest !== artifact.sha256)
           throw new Error('Artifact content did not match its published metadata.');
         return bytes;
-      });
-      request.signal.throwIfAborted();
+      }),
+    );
+    const request = {
+      cancel() {
+        interrupted = true;
+        operation.cancel();
+      },
+    };
+    pending.current = request;
+    setDownload({ read, id: artifact.id });
+    const timer = setTimeout(request.cancel, 15_000);
+    try {
+      const result = await operation.result;
+      if (interrupted || pending.current !== request) return;
       saveArtifact(result.value, artifact);
       setDownload(undefined);
     } catch (error) {
-      if (!request.signal.aborted) {
+      if (!interrupted) {
         setDownload({
           read,
           id: artifact.id,
@@ -140,19 +100,30 @@ export function AgentArtifacts({
   const active = download?.read === read ? download : undefined;
   return (
     <section className="agent-artifacts" aria-label="Approved Agent artifacts">
-      <p>Files explicitly published for this Agent’s readers.</p>
-      <Button size="sm" disabled={!enabled} onClick={current.reload}>
-        Refresh artifacts
-      </Button>
+      <div className="agent-artifacts__header">
+        <p>Files explicitly published for this Agent’s readers.</p>
+        <Button
+          variant="outline"
+          size="sm"
+          icon={<IconRefreshOutline16 />}
+          aria-label="Refresh artifacts"
+          disabled={!enabled}
+          onClick={current.reload}
+        >
+          Refresh
+        </Button>
+      </div>
       {active?.message === undefined ? null : <p role="alert">{active.message}</p>}
       {current.state.status === 'loading' ? (
-        <p role="status">Loading approved artifacts</p>
+        <AsyncStatus kind="loading" message="Loading approved artifacts" />
       ) : current.state.status === 'error' ? (
-        <p role="alert">{current.state.message}</p>
+        <AsyncStatus as="p" live="assertive">
+          {current.state.message}
+        </AsyncStatus>
       ) : (
         <>
           {current.state.value.items.length === 0 ? (
-            <p>No published artifacts on this page.</p>
+            <AsyncStatus kind="empty" message="No published artifacts on this page." />
           ) : (
             <ul>
               {current.state.value.items.map((artifact) => (
@@ -160,11 +131,13 @@ export function AgentArtifacts({
                   <span>{artifact.name}</span>
                   <span>{artifact.size_bytes.toLocaleString()} bytes</span>
                   <Button
+                    variant="outline"
                     size="sm"
+                    aria-label={`Download ${artifact.name}`}
                     disabled={active !== undefined && active.message === undefined}
                     onClick={() => void run(artifact)}
                   >
-                    Download {artifact.name}
+                    Download
                   </Button>
                 </li>
               ))}
@@ -172,14 +145,18 @@ export function AgentArtifacts({
           )}
           <div className="agent-artifacts__pages">
             <Button
+              variant="outline"
               size="sm"
+              aria-label="Previous artifacts"
               disabled={cursors.length === 1}
               onClick={() => setCursors((values) => values.slice(0, -1))}
             >
-              Previous artifacts
+              Previous
             </Button>
             <Button
+              variant="outline"
               size="sm"
+              aria-label="Next artifacts"
               disabled={current.state.value.next === undefined}
               onClick={() => {
                 if (current.state.status === 'ready') {
@@ -188,7 +165,7 @@ export function AgentArtifacts({
                 }
               }}
             >
-              Next artifacts
+              Next
             </Button>
           </div>
         </>

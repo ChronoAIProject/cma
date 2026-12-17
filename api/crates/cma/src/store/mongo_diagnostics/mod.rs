@@ -31,9 +31,15 @@ pub(super) struct Command {
     transaction: bool,
     transaction_known: bool,
     outcome_known: bool,
+    failure: DriverFailure,
     sampled: bool,
     check: Option<Arc<crate::readiness_diagnostics::Progress>>,
     operation: u64,
+}
+#[derive(Clone, Copy, Default)]
+struct DriverFailure {
+    kind: Option<&'static str>,
+    code: Option<i32>,
 }
 struct Hold {
     hash: Arc<str>,
@@ -137,9 +143,10 @@ impl Diagnostics {
         id: u64,
         duration: Duration,
         docs: Option<u64>,
-        failed: bool,
+        failure: Option<DriverFailure>,
         outcome_known: bool,
     ) {
+        let failed = failure.is_some();
         let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let Some(mut command) = state.commands.remove(&(key, id)) else {
             return;
@@ -173,6 +180,7 @@ impl Diagnostics {
             if !command.sampled {
                 command.emit("started", Duration::ZERO, None, 0, true);
             }
+            command.failure = failure.unwrap_or_default();
             command.emit(
                 if failed {
                     "failed"
@@ -324,6 +332,7 @@ fn context_command(context: DiagnosticContext) -> Command {
         transaction: false,
         transaction_known: false,
         outcome_known: false,
+        failure: DriverFailure::default(),
         sampled: false,
         check: crate::readiness_diagnostics::Progress::current(),
         operation: 0,
@@ -369,6 +378,7 @@ fn metadata(name: &str, collection: &str, session: bool, sampled: bool) -> Comma
         transaction: false,
         transaction_known: false,
         outcome_known: false,
+        failure: DriverFailure::default(),
         sampled,
         check: crate::readiness_diagnostics::Progress::current(),
         operation: 0,
@@ -408,6 +418,7 @@ impl Command {
             event, outcome_known = self.outcome_known, queue_delay_us, pool = self.pool, hold_hash = %self.hold_hash, route = self.context.route.as_ref(), request_hash = %self.context.request_hash,
             worker = self.context.worker, phase = self.context.phase,
             command = self.command, collection = self.collection,
+            driver_kind = self.failure.kind, driver_code = self.failure.code,
             duration_us = micros(duration), docs_returned = docs.unwrap_or(0), docs_returned_known = docs.is_some(), session = self.session,
             transaction = self.transaction, transaction_known = self.transaction_known, command_duration_scope = "driver_command_span", connection_hold_elapsed_us = hold_us,
             sample_every = SAMPLE_EVERY, slow = duration >= SLOW, deferred,

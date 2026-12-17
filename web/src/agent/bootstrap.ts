@@ -1,4 +1,5 @@
 import type { AgentDetail, SandboxDetail } from '../api/types';
+import { sandboxCheckpointCaptureHeld } from '../sandbox/lifecycle';
 
 /** The server proves admission; the browser also checks its exact observed lineage and owner. */
 export function bootstrapInputAllowed(
@@ -8,6 +9,7 @@ export function bootstrapInputAllowed(
   operationId: string,
 ): boolean {
   const bootstrap = agent.bootstrap;
+  const operation = parent.lifecycle?.operation;
   return (
     owner !== undefined &&
     parent.owner === owner &&
@@ -21,11 +23,10 @@ export function bootstrapInputAllowed(
     agent.worktree.agentId === agent.id &&
     agent.worktree.workspaceId === agent.workspace.id &&
     agent.worktree.sandboxId === parent.id &&
-    (parent.status === 'provisioning' || parent.status === 'installing') &&
-    parent.lifecycle !== undefined &&
-    parent.lifecycle.operation === undefined &&
-    parent.lifecycle.checkpoint === undefined &&
-    parent.lifecycle.pause.reason !== 'checkpoint_in_progress'
+    parent.status === 'provisioning' &&
+    operation !== undefined &&
+    operation.phase === 'executing' &&
+    (operation.opKind === 'claim_prepared_sandbox' || operation.opKind === 'provision_sandbox')
   );
 }
 
@@ -45,8 +46,8 @@ export function revivalInputAllowed(
     ['paused', 'starting', 'ready'].includes(agent.status) &&
     agent.stopReason === undefined &&
     parent.status === 'reviving' &&
-    parent.lifecycle?.operation?.purpose === 'revive' &&
-    parent.lifecycle.checkpoint === undefined &&
-    parent.lifecycle.pause.reason !== 'checkpoint_in_progress'
+    !sandboxCheckpointCaptureHeld(parent) &&
+    parent.lifecycle?.operation?.opKind === 'revive_sandbox' &&
+    parent.lifecycle.operation.phase === 'executing'
   );
 }

@@ -1,9 +1,12 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import {
   connectionClient,
+  isConnectionReport,
   type ConnectionReport,
   type ConnectionTarget,
 } from '../connections/client';
+import { useResourceAuthority, useResourceQuery } from '../data/resourceQuery';
+import { subscribeToPageFocus } from '../data/pageFocus';
 
 /** Complete optional external sign-in before the owner's final scope approval. */
 export function useScopeConnections(
@@ -21,47 +24,75 @@ export function useScopeConnections(
     }),
     [agentId, signature],
   );
-  const scope = useMemo(() => ({ target, owner, enabled }), [target, owner, enabled]);
-  const [result, setResult] = useState<{
-    scope: object;
-    report?: ConnectionReport;
-    error?: string;
-  }>();
-  const [reload, setReload] = useState(0);
+  return useServiceConnections(target, owner, enabled);
+}
+
+export function useServiceConnections<Target extends ConnectionTarget | undefined>(
+  target: Target,
+  owner: string | undefined,
+  enabled: boolean,
+) {
+  const authority = useResourceAuthority();
+  const authorized =
+    enabled &&
+    authority.enabled &&
+    !!owner &&
+    (authority.subject === undefined || authority.subject === owner);
+  const scope = useMemo(
+    () => ({ target, owner, authorized, epoch: authority.epoch, session: authority.session }),
+    [target, owner, authorized, authority.epoch, authority.session],
+  );
+  const currentScope = useRef<typeof scope>(undefined);
+  useLayoutEffect(() => {
+    currentScope.current = scope;
+    return () => {
+      currentScope.current = undefined;
+    };
+  }, [scope]);
+  const { state, reload, withdrawAndReload } = useResourceQuery(connectionClient, {
+    key: ['service-connections', owner ?? null, JSON.stringify(target) ?? null],
+    resourceClass: 'operation',
+    retryWhen: (error) => error.isRetryable && error.retryAfterMs !== undefined,
+    read:
+      authorized && target
+        ? async (signal) => {
+            const report = await connectionClient.check(target, undefined, signal);
+            signal.throwIfAborted();
+            if (!isConnectionReport(report))
+              throw new Error('Service connections could not be verified.');
+            if (report.owner !== owner)
+              throw new Error('Your CMA account changed. Open the Agent again.');
+            return { value: report };
+          }
+        : undefined,
+  });
+  const report = authorized && state.status === 'ready' ? state.value : undefined;
+  const needsConnection = report?.ready === false;
   useEffect(() => {
-    if (!enabled || !owner) return;
-    const controller = new AbortController();
-    void connectionClient
-      .check(target, undefined, controller.signal)
-      .then((report) => {
-        if (controller.signal.aborted) return;
-        if (report.owner !== owner)
-          throw new Error('Your CMA account changed. Open the Agent again.');
-        setResult({ scope, report });
-      })
-      .catch((cause: unknown) => {
-        if (!controller.signal.aborted)
-          setResult({
-            scope,
-            error:
-              cause instanceof Error ? cause.message : 'Service connections could not be verified.',
-          });
+    if (needsConnection)
+      return subscribeToPageFocus((focused) => {
+        if (focused) reload();
       });
-    return () => controller.abort();
-  }, [enabled, owner, target, scope, reload]);
-  const current = result?.scope === scope ? result : undefined;
+  }, [needsConnection, reload]);
   return {
     target,
-    ready: enabled && current?.report?.ready === true,
-    checking: enabled && !!owner && current === undefined,
-    needsConnection: current?.report?.ready === false,
-    error: current?.error,
-    retry: () => {
-      setResult(undefined);
-      setReload((value) => value + 1);
-    },
+    ready: report?.ready === true,
+    checking: enabled && !!owner && report === undefined && state.status === 'loading',
+    needsConnection,
+    missingServices: report?.services.filter((service) => service.state !== 'satisfied'),
+    error: state.status === 'error' ? state.message : undefined,
+    retry: reload,
     connected: (report: ConnectionReport) => {
-      if (report.owner === owner && report.ready) setResult({ scope, report });
+      if (
+        currentScope.current === scope &&
+        authorized &&
+        !scope.session?.aborted &&
+        isConnectionReport(report) &&
+        report.owner === owner &&
+        report.ready
+      ) {
+        withdrawAndReload();
+      }
     },
   };
 }

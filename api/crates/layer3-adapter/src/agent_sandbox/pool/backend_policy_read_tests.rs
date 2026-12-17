@@ -5,17 +5,13 @@ use crate::agent_sandbox::pool::{
 };
 use std::{collections::BTreeMap, time::Duration};
 
-const PODS: &str = "/api/v1/namespaces/cma-test/pods";
+const PODS: &str = "/api/v1/namespaces/cma-test/pods/warm-member";
 
 fn reads_for(
     fixture: &InspectionFixture,
-    mut overrides: BTreeMap<String, (u16, serde_json::Value)>,
+    overrides: BTreeMap<String, (u16, serde_json::Value)>,
     gates: BTreeMap<String, Arc<Gate>>,
 ) -> (Reads, AgentSandboxBackend) {
-    let pod = fixture.bound.fixture.state.lock().unwrap().rows[POD].clone();
-    overrides.entry(PODS.into()).or_insert_with(|| {
-        (200, json!({"apiVersion":"v1","kind":"PodList","metadata":{"resourceVersion":"1"},"items":[pod]}))
-    });
     let reads = Reads::new(&fixture.bound.fixture, overrides, gates);
     let client = AgentSandboxClient::new(
         reads.client.clone(),

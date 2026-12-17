@@ -133,7 +133,7 @@ async fn composed_replay_page_and_live_burst_have_bounded_mongo_commands() {
         // Producer writes/reads are outside the observation budget. Both the
         // stream opening and every read made while releasing it are counted.
         for _ in 0..100 {
-            updates.record_update(&f.agent.id, 1, &mut AgentMessageAssembly::default(), AgentRuntimeUpdate::Said(
+            updates.record_update(&f.agent.id, 1, &mut AgentMessageAssembly::default(), &AgentRuntimeUpdate::Said(
                 serde_json::from_value(serde_json::json!({"sessionUpdate":"agent_message_chunk","messageId":"burst","content":{"type":"text","text":"burst fragment"}})).unwrap()
             ), NOW.into()).await.unwrap();
         }

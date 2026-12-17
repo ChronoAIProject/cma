@@ -1,7 +1,7 @@
 //! Durable ports for the control plane that does not admit execution work.
 use super::*;
 use crate::config::BackendFreeConfig;
-use mongodb::Database;
+use mongodb::{bson::doc, Database};
 
 #[path = "account_inventory.rs"]
 mod inventory;
@@ -22,7 +22,7 @@ impl MongoAccountStores {
     pub(crate) async fn connect(config: &BackendFreeConfig) -> Result<Arc<Self>, StoreError> {
         let database_config = &config.database;
         let name = &database_config.mongodb_database;
-        let options = connection_options(&database_config.mongodb_uri).await?;
+        let options = connection_options(&database_config.mongodb_uri, name).await?;
         let client = Client::with_options(options)
             .map_err(|error| StoreError::Unavailable(format!("connect to MongoDB: {error}")))?;
         let database = client.database(name);
@@ -36,16 +36,20 @@ impl MongoAccountStores {
             config.visitor_two_sandbox_defaults,
         );
         let mut schema = crate::store::schema::StartupObserver::new(config.startup_schema);
+        crate::store::schema::verify_existing_collections(
+            &database,
+            &[crate::store::settings::SETTINGS],
+        )
+        .await?;
+        crate::store::migrations::startup_schema::verify_accounts(&database)
+            .await
+            .map_err(|error| StoreError::Unavailable(error.into()))?;
         Ok(Arc::new(Self {
-            auth: Arc::new(
-                MongoAuthStore::open(
-                    &client,
-                    name,
-                    &database_config.deployment_id,
-                    &config.encryption_key,
-                )
-                .await?,
-            ),
+            auth: Arc::new(MongoAuthStore::handles(
+                &database,
+                &database_config.deployment_id,
+                &config.encryption_key,
+            )?),
             activity: Arc::new(
                 MongoActivityStore::open_with_schema(
                     &client,
@@ -55,15 +59,14 @@ impl MongoAccountStores {
                 )
                 .await?,
             ),
-            users: Arc::new(MongoUserDirectoryStore::open(&client, name).await?),
-            settings: Arc::new(
-                MongoPlatformSettingsStore::open_with_defaults(&client, name, initial_settings)
-                    .await?,
-            ),
+            users: Arc::new(MongoUserDirectoryStore::handles(&database)),
+            settings: Arc::new(MongoPlatformSettingsStore::handles(
+                &database,
+                initial_settings,
+            )),
             registration: Arc::new(
-                crate::store::MongoRegistrationCapacityStore::open_with_defaults(
-                    &client,
-                    name,
+                crate::store::MongoRegistrationCapacityStore::open_existing(
+                    &database,
                     config.admission_ceilings_writes,
                     initial_settings,
                 )
@@ -78,9 +81,9 @@ impl MongoAccountStores {
                     &database,
                 ),
             ),
-            request_limits: Arc::new(
-                crate::store::request_limits::MongoRequestLimits::open(&database).await?,
-            ),
+            request_limits: Arc::new(crate::store::request_limits::MongoRequestLimits::handles(
+                &database,
+            )),
             database,
         }))
     }

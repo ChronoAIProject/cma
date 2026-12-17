@@ -21,6 +21,7 @@ fn fixtures(subject: &str, suffix: &str) -> Vec<(&'static str, Document)> {
         "sandbox_controls",
         "sandbox_events",
         "sandbox_sessions",
+        "pool_claim_leases",
         "workspaces",
         "worktrees",
     ] {
@@ -160,6 +161,10 @@ fn fixtures(subject: &str, suffix: &str) -> Vec<(&'static str, Document)> {
             doc! {"_id":{"subject":subject,"operation":"fixture","key":&id}},
         ),
         (
+            "sandbox_creation_proofs",
+            doc! {"_id": &id,"owner":subject},
+        ),
+        (
             "provider_tool_opens",
             doc! {"_id":&id,"record":{"scope":{"agent_id":&agent}}},
         ),
@@ -186,6 +191,10 @@ fn fixtures(subject: &str, suffix: &str) -> Vec<(&'static str, Document)> {
     for collection in ["sandbox_admissions", "sandbox_colors", "users"] {
         rows.push((collection, doc! {"_id":subject}));
     }
+    rows.push((
+        "sandbox_admissions",
+        doc! {"_id": {"retirement_wake_owner": subject}},
+    ));
     let hash = format!("{:x}", Sha256::digest(format!("subject:{subject}")));
     for bucket in ["default", "create", "input"] {
         rows.push((
@@ -312,3 +321,180 @@ async fn allocation_buckets_follow_owner_without_losing_recovery_authority() {
 
 #[path = "catalog_residue_tests.rs"]
 mod residue;
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn usage_projection_erasure_discovers_mixed_report_after_source_rows_are_gone() {
+    use crate::store::migrations::usage_projections::{self, COLLECTION};
+
+    let db = database().await;
+    for (collection, index) in usage_projections::inspect(&db).await.unwrap() {
+        db.run_command(doc! {"createIndexes":collection,"indexes":[index]})
+            .await
+            .unwrap();
+    }
+    for report in ["mixed-report", "other-report"] {
+        put(
+            &db,
+            "sandbox_usage_reports",
+            doc! {"_id":report,"principal":"unrelated-admin"},
+        )
+        .await;
+        put(
+            &db,
+            COLLECTION,
+            doc! {"_id":format!("p:{report}"),"report_id":report,"generation":1_i64,
+            "kind":"chart_total","metric":0_i64,"series":"","chunk":0_i64},
+        )
+        .await;
+        put(&db, COLLECTION, doc! {"_id":format!("z:{report}:b"),"report_id":report,"generation":1_i64,
+            "kind":"contributor","contributor":"acct:b","metric":0_i64,"series":"acct:b","chunk":0_i64}).await;
+    }
+    put(
+        &db,
+        COLLECTION,
+        doc! {"_id":"z:mixed-report:a","report_id":"mixed-report","generation":1_i64,
+        "kind":"contributor","contributor":"acct:a","metric":0_i64,"series":"acct:a","chunk":0_i64},
+    )
+    .await;
+    assert_eq!(count(&db, "sandbox_usage_report_rows").await, 0);
+    let deleted = drain(&db, "acct:a", &mut ErasureInventory::default()).await;
+    assert_eq!(deleted.get(COLLECTION), Some(&3));
+    assert_eq!(deleted.get("sandbox_usage_reports"), Some(&1));
+    assert_eq!(count(&db, COLLECTION).await, 2);
+    assert_eq!(count(&db, "sandbox_usage_reports").await, 1);
+    db.drop().await.unwrap();
+}
+
+pub(super) fn orphan_debt(owner: &str, sandbox: &str, status: &str) -> Document {
+    use crate::store::outbox_debts::{DebtResource, Origin};
+    use layer2_core::{CompensationDebtKind, SandboxId};
+
+    let sandbox_id = SandboxId(sandbox.to_owned());
+    let origin = Origin {
+        resource: DebtResource::Sandbox(sandbox_id.clone()),
+        sandbox_id,
+        owner_id: SubjectId::new(owner),
+        op_id: "fixture-retirement".into(),
+        op_fence: 1,
+        write_fence: 1,
+    };
+    let kind = CompensationDebtKind::ChannelUnbind;
+    let key = origin.debt_key(kind);
+    let mut row = doc! {
+        "_id": &key, "debt_key": &key, "kind": kind.as_str(), "status": status,
+        "sandbox_id": sandbox, "owner_id": owner, "resource_kind": "sandbox", "resource_id": sandbox,
+        "op_id": &origin.op_id, "op_fence": 1_i64, "shard_id": i32::from(origin.shard_id()),
+        "payload": {"targets": [{"channel_id": "fixture-channel", "connection_ref": "fixture-connection",
+           "binding_id": "fixture-binding", "version": 1_i64}]},
+        "attempts": 0_i64, "created_at_ms": 0_i64, "next_attempt_at_ms": 0_i64,
+    };
+    if status == "settled" {
+        row.insert(
+            "settlement",
+            doc! {"at_ms": 1_i64, "evidence_id": "fixture-unbind-receipt"},
+        );
+    }
+    row
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn d5_outbox_erasure_retains_unsettled_or_orphaned_owner_debt() {
+    use cma_service_migrations::atomic_lifecycle::OUTBOX_DEBTS;
+
+    let db = database().await;
+    let collection = db.collection::<Document>(OUTBOX_DEBTS);
+    let subject = SubjectId::new("acct:orphan");
+    let inventory = ErasureInventory::default();
+    let target = Target {
+        subject: &subject,
+        inventory: &inventory,
+    };
+    put(&db, "sandbox_colors", doc! {"_id": subject.as_str()}).await;
+    for status in ["guard_pending", "pending", "dead_letter", "settled"] {
+        let mut debt = orphan_debt(subject.as_str(), "sbx_missing", status);
+        debt.remove("settlement");
+        collection
+            .replace_one(doc! {"_id": &debt["_id"]}, &debt)
+            .upsert(true)
+            .await
+            .unwrap();
+        let found = super::erase_records(
+            &db,
+            std::slice::from_ref(&target),
+            &mut Cursor::default(),
+            NOW,
+        )
+        .await
+        .unwrap();
+        assert!(found.waiting && found.has_more, "{status}: {found:?}");
+        assert!(found.deleted.is_empty());
+        assert_eq!(
+            collection
+                .find_one(doc! {"_id": &debt["_id"]})
+                .await
+                .unwrap(),
+            Some(debt)
+        );
+        assert_eq!(count(&db, "sandbox_colors").await, 1);
+    }
+    db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CMA_AUTHENTICATED_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn d5_outbox_erasure_removes_only_settled_exact_owner_rows() {
+    use cma_service_migrations::{
+        atomic_lifecycle::{LEDGER, MIGRATION_ID, OUTBOX_DEBTS},
+        Runner,
+    };
+    use futures_util::TryStreamExt;
+
+    let db = migrate_outbox_fixture().await;
+    let owner = "acct:target";
+    let other = orphan_debt("acct:other", "sbx_other_missing", "pending");
+    let target = orphan_debt(owner, "sbx_target_missing", "settled");
+    let migration = doc! {"_id": "fixture-migration", "state": "completed", "version": 1_i32};
+    put(&db, OUTBOX_DEBTS, other.clone()).await;
+    put(&db, OUTBOX_DEBTS, target).await;
+    put(&db, LEDGER, migration).await;
+    let ledger = db.collection::<Document>(LEDGER);
+    let receipts = doc! {"_id": {"$in": [
+        format!("completed:{MIGRATION_ID}"),
+        format!("completed:{}", Runner::OUTBOX_OWNER_INDEX_MIGRATION_ID),
+        "fixture-migration".to_owned(),
+    ]}};
+    let read_receipts = || async {
+        ledger
+            .find(receipts.clone())
+            .sort(doc! {"_id": 1})
+            .await
+            .unwrap()
+            .try_collect::<Vec<_>>()
+            .await
+            .unwrap()
+    };
+    let original_receipts = read_receipts().await;
+    assert_eq!(original_receipts.len(), 3);
+    assert_eq!(
+        drain(&db, owner, &mut ErasureInventory::default())
+            .await
+            .get(OUTBOX_DEBTS),
+        Some(&1)
+    );
+    assert_eq!(count(&db, OUTBOX_DEBTS).await, 1);
+    assert_eq!(
+        db.collection::<Document>(OUTBOX_DEBTS)
+            .find_one(doc! {"_id": &other["_id"]})
+            .await
+            .unwrap(),
+        Some(other)
+    );
+    assert_eq!(read_receipts().await, original_receipts);
+    assert!(drain(&db, owner, &mut ErasureInventory::default())
+        .await
+        .is_empty());
+    assert_eq!(read_receipts().await, original_receipts);
+    db.drop().await.unwrap();
+}

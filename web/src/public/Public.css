@@ -12,6 +12,7 @@
   margin-bottom: 32px;
 }
 .public-brand img {
+  image-rendering: pixelated;
   display: block;
   width: 100%;
   height: auto;
@@ -24,8 +25,7 @@
 .public-heading,
 .public-section,
 .public-signup,
-.public-details,
-.public-progress {
+.public-details {
   margin-bottom: 24px;
 }
 .public-frame h1 {
@@ -44,8 +44,7 @@
   margin: 8px 0;
 }
 .public-heading > p:first-child,
-.public-signup,
-.public-observed {
+.public-signup {
   color: var(--dsw-alias-label-secondary);
 }
 .public-section ol {
@@ -138,49 +137,12 @@
   width: fit-content;
   min-height: 44px;
 }
-.public-timeline {
-  list-style: none;
-  margin: 24px 0;
-  padding: 0;
-}
-.public-step {
-  padding: 16px 0;
-  border-bottom: 1px solid var(--dsw-alias-border-l2);
-}
-/* A fixed dot slot keeps every step's name on one edge whatever its state. */
-.public-step__line {
-  display: grid;
-  grid-template-columns: 16px minmax(0, 1fr) auto;
-  gap: 12px;
-  align-items: center;
-}
-.public-step__icon {
-  display: grid;
-  place-items: center;
-  width: 16px;
-  height: 16px;
-}
-.public-step__line h2 {
-  margin: 0;
-  font: var(--dsw-font-markdown-base-strong);
-}
-.public-step__state {
-  font: var(--dsw-font-s-14);
-  color: var(--dsw-alias-label-secondary);
-}
-.public-step__state[data-tone='warning'] {
-  color: var(--dsw-alias-state-warn-label);
-}
-.public-step__state[data-tone='error'] {
-  color: var(--dsw-alias-state-error-primary);
-}
-/* Two classes, to outrank the frame's paragraph margin. */
-.public-step .public-step__detail {
-  margin: 4px 0 0 28px;
-  color: var(--dsw-alias-label-secondary);
+.public-signup .button {
+  margin-top: 8px;
 }
 .public-alert {
   display: grid;
+  justify-items: start;
   gap: 8px;
   margin: 16px 0;
 }

@@ -42,7 +42,10 @@ function fixture(refusal?: { code: string; detail: string }) {
   };
   vi.stubGlobal('fetch', transport);
   const client = {
-    ...createRestWebClient(createClient({ fetch: transport })),
+    ...createRestWebClient(createClient({ fetch: transport }), {
+      storage: sessionStorage,
+      currentUser: async () => 'owner',
+    }),
     readSandboxCapacity: async () => AVAILABLE_CAPACITY,
     taskExperience: taskExperience('owner'),
   };
@@ -79,11 +82,17 @@ it.each([false, true])(
     );
     refreshed.unmount();
     render(<TaskHome {...props} />);
-    expect(computerOption('Shared desktop')).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.queryByRole('button', { name: /^Cloud computer/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText('Setup details'));
+    expect(await screen.findByRole('definition')).toHaveTextContent(
+      machine ? 'Shared desktop' : 'Cloud computer',
+    );
     expect(
       screen.queryByRole('menuitemcheckbox', { name: 'Agent browser' }),
     ).not.toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText('Your task'), { target: { value: 'Next task draft' } });
+    fireEvent.change(screen.getByLabelText('Follow-up message'), {
+      target: { value: 'Next task draft' },
+    });
     fireEvent.click(screen.getByRole('button', { name: 'Recover original task' }));
     await waitFor(() => expect(writes).toHaveLength(2));
     expect(writes[1]).toEqual(writes[0]);
@@ -182,7 +191,7 @@ it('retains shared desktop on a typed refusal without silently selecting another
   await screen.findByText(refusal.detail);
   expect(writes).toHaveLength(2);
   expect(writes[1]?.body).toEqual(writes[0]?.body);
-  expect(writes[1]?.key).not.toEqual(writes[0]?.key);
+  expect(writes[1]?.key).toEqual(writes[0]?.key);
   expect(writes[0]?.body).toEqual({
     name: 'New task',
     initial_message: 'Keep the shared desktop',

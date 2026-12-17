@@ -1,5 +1,10 @@
+#[path = "fake_provider/responses.rs"]
+mod responses;
+use responses::{recovery_events, recovery_snapshot, responses};
 #[path = "fake_provider/context.rs"]
 mod context;
+#[path = "fake_provider/routed.rs"]
+mod routed;
 use context::event_context;
 #[path = "fake_provider/reset.rs"]
 mod reset;
@@ -25,7 +30,7 @@ use futures_util::{stream, StreamExt};
 use serde_json::{json, Value};
 use tokio::{
     net::TcpListener,
-    sync::{oneshot, Semaphore},
+    sync::{oneshot, Notify, Semaphore},
     time::sleep,
 };
 
@@ -36,7 +41,10 @@ pub struct FakeProviderConfig {
     pub inspection_agent: Option<(String, String)>,
     pub response_delay: Duration,
     pub terminal_delay: Duration,
+    pub terminal_gate: Option<Arc<Semaphore>>,
     pub header_delay: Duration,
+    pub response_gate: Option<Arc<Semaphore>>,
+    pub snapshot_gate: Option<Arc<Semaphore>>,
     /// A header delay for turns whose input carries an attachment block only,
     /// so a test can hold media turns while text turns answer at once.
     pub attachment_delay: Duration,
@@ -53,7 +61,11 @@ pub struct FakeProviderConfig {
     pub conversation_delete_status: Option<(u16, String)>,
     pub malformed_frame: bool,
     pub disconnect_after: Option<usize>,
+    pub recovery_status: Option<&'static str>,
+    pub recovery_replay_status: Option<&'static str>,
+    pub recovery_wrong_metadata: bool,
     pub reject_binding: bool,
+    pub binding_pause: Option<Arc<BindingPause>>,
     /// Exact binding PUT refusals by zero-based attempt; other attempts succeed.
     pub binding_failures: std::collections::BTreeMap<usize, (u16, Value)>,
     pub text: String,
@@ -70,6 +82,12 @@ pub struct FakeProviderConfig {
     pub context_steps: Vec<(Duration, Option<u16>, Option<String>)>,
 }
 
+#[derive(Debug)]
+pub struct BindingPause {
+    pub accepted: Notify,
+    pub release: Semaphore,
+}
+
 impl Default for FakeProviderConfig {
     fn default() -> Self {
         Self {
@@ -78,7 +96,10 @@ impl Default for FakeProviderConfig {
             inspection_agent: None,
             response_delay: Duration::ZERO,
             terminal_delay: Duration::ZERO,
+            terminal_gate: None,
             header_delay: Duration::ZERO,
+            response_gate: None,
+            snapshot_gate: None,
             attachment_delay: Duration::ZERO,
             attachment_gate: None,
             missing_turn_once: false,
@@ -91,7 +112,11 @@ impl Default for FakeProviderConfig {
             conversation_delete_status: None,
             malformed_frame: false,
             disconnect_after: None,
+            recovery_status: None,
+            recovery_replay_status: None,
+            recovery_wrong_metadata: false,
             reject_binding: false,
+            binding_pause: None,
             binding_failures: std::collections::BTreeMap::new(),
             text: "hello".into(),
             unknown_event: false,
@@ -120,6 +145,8 @@ pub struct ReceivedRequest {
 
 struct StateData {
     config: FakeProviderConfig,
+    routed: bool,
+    routed_responses: Mutex<routed::Responses>,
     /// Every request in arrival order, event-context reads included.
     requests: Mutex<Vec<ReceivedRequest>>,
     admitted: Mutex<Vec<ReceivedRequest>>,
@@ -132,21 +159,15 @@ struct StateData {
     resets: Mutex<reset::Ledger>,
 }
 
-pub struct FakeProvider {
-    base_url: String,
-    state: Arc<StateData>,
-    shutdown: Option<oneshot::Sender<()>>,
-}
-
-impl FakeProvider {
-    pub async fn start(config: FakeProviderConfig) -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
+impl StateData {
+    fn new(config: FakeProviderConfig, routed: bool) -> Self {
         let busy_once = config.busy_once;
         let missing_once = config.conversation_missing_once;
         let missing_turn_once = config.missing_turn_once;
-        let state = Arc::new(StateData {
+        Self {
             config,
+            routed,
+            routed_responses: Mutex::default(),
             requests: Mutex::new(Vec::new()),
             admitted: Mutex::new(Vec::new()),
             busy_once: AtomicBool::new(busy_once),
@@ -156,7 +177,31 @@ impl FakeProvider {
             binding_attempt: AtomicUsize::new(0),
             context_attempt: AtomicUsize::new(0),
             resets: Mutex::new(Default::default()),
-        });
+        }
+    }
+}
+
+pub struct FakeProvider {
+    base_url: String,
+    state: Arc<StateData>,
+    shutdown: Option<oneshot::Sender<()>>,
+}
+
+impl FakeProvider {
+    #[allow(dead_code)]
+    pub async fn start(config: FakeProviderConfig) -> Self {
+        Self::build(config, false).await
+    }
+
+    #[allow(dead_code)]
+    pub async fn start_routed(config: FakeProviderConfig) -> Self {
+        Self::build(config, true).await
+    }
+
+    async fn build(config: FakeProviderConfig, routed: bool) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let state = Arc::new(StateData::new(config, routed));
         let router = Router::new()
             .route("/.well-known/agent-card.json", get(agent_card))
             .route(
@@ -170,6 +215,8 @@ impl FakeProvider {
             .route("/api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}/events/{event_id}", get(event_context))
             .route("/api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}/resets", post(reset::reset))
             .route("/api/v2/responses", post(responses))
+            .route("/api/v2/responses/{response_id}", get(recovery_snapshot))
+            .route("/api/v2/responses/{response_id}/events", get(recovery_events))
             .with_state(state.clone());
         let (shutdown, signal) = oneshot::channel();
         tokio::spawn(async move {
@@ -213,6 +260,34 @@ impl FakeProvider {
         self.state.admitted.lock().unwrap().clone()
     }
 
+    #[allow(dead_code)]
+    pub async fn wait_for_posts(&self, count: usize) {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while self
+                .requests()
+                .iter()
+                .filter(|r| r.method == "POST")
+                .count()
+                < count
+            {
+                sleep(Duration::from_millis(2)).await;
+            }
+        })
+        .await
+        .expect("provider received expected Responses POSTs");
+    }
+
+    #[allow(dead_code)]
+    pub async fn wait_for_reads(&self, count: usize) {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while self.log().iter().filter(|r| r.method == "GET").count() < count {
+                sleep(Duration::from_millis(2)).await;
+            }
+        })
+        .await
+        .expect("provider received expected recovery GETs");
+    }
+
     pub async fn close(mut self) {
         if let Some(shutdown) = self.shutdown.take() {
             let _ = shutdown.send(());
@@ -253,6 +328,10 @@ async fn bind(
             Json(json!({"code":"profile_refused"})),
         )
             .into_response();
+    }
+    if let Some(pause) = &state.config.binding_pause {
+        pause.accepted.notify_one();
+        pause.release.acquire().await.unwrap().forget();
     }
     Json(json!({"binding_id":binding_id,"level":"l3","honoured":["profile"],"refused":[{"field":"context.mcp_servers","reason":"not supported"}]}))
         .into_response()
@@ -308,6 +387,9 @@ async fn ensure_conversation(
         )
             .into_response();
     }
+    if state.routed {
+        state.missing_turn_once.store(false, Ordering::SeqCst);
+    }
     StatusCode::CREATED.into_response()
 }
 
@@ -332,117 +414,6 @@ async fn delete_conversation(
             .into_response();
     }
     StatusCode::NO_CONTENT.into_response()
-}
-
-async fn responses(
-    State(state): State<Arc<StateData>>,
-    headers: HeaderMap,
-    body: Bytes,
-) -> Response {
-    let attachments = String::from_utf8_lossy(&body).contains("[Attachments:");
-    let candidate = received("POST", "/api/v2/responses".into(), &headers, &body);
-    record(&state, "POST", "/api/v2/responses".into(), headers, body);
-    if attachments {
-        if let Some(gate) = &state.config.attachment_gate {
-            gate.acquire().await.unwrap().forget();
-        }
-    }
-    if !state.config.header_delay.is_zero() {
-        sleep(state.config.header_delay).await;
-    }
-    if attachments && !state.config.attachment_delay.is_zero() {
-        sleep(state.config.attachment_delay).await;
-    }
-    if state.missing_turn_once.swap(false, Ordering::SeqCst) {
-        return (
-            StatusCode::NOT_FOUND,
-            Json(json!({"code":"conversation_missing"})),
-        )
-            .into_response();
-    }
-    if let Some((status, code)) = &state.config.response_refusal {
-        return (
-            StatusCode::from_u16(*status).unwrap(),
-            Json(json!({"error":{"code":code,"message":"private provider diagnostic"}})),
-        )
-            .into_response();
-    }
-    if state.config.busy_always || state.busy_once.swap(false, Ordering::SeqCst) {
-        let mut response =
-            (StatusCode::CONFLICT, Json(json!({"code":"session_busy"}))).into_response();
-        if let Some(seconds) = state.config.busy_retry_after {
-            response
-                .headers_mut()
-                .insert("retry-after", seconds.to_string().parse().unwrap());
-        }
-        return response;
-    }
-    if let Some(barrier) = &state.config.admission_barrier {
-        barrier.wait().await;
-    }
-    {
-        let mut admitted = state.admitted.lock().unwrap();
-        if state.config.exact_admission {
-            if let Some(original) = admitted.iter().find(|original| {
-                original.authorization == candidate.authorization
-                    && original.idempotency_key == candidate.idempotency_key
-            }) {
-                let status = if original.body == candidate.body {
-                    "exact_duplicate"
-                } else {
-                    "agent_command_key_conflict"
-                };
-                return (StatusCode::CONFLICT, Json(json!({"code":status}))).into_response();
-            }
-        }
-        admitted.push(candidate);
-    }
-    let mut frames = vec![
-        "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_fake\"}}\n\n".to_owned(),
-        "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"item_id\":\"msg_1\",\"delta\":\"hello\"}\n\n".to_owned(),
-    ];
-    if state.config.in_progress_first {
-        frames[0] = frames[0].replace("response.created", "response.in_progress");
-    }
-    frames[1] = format!(
-        "data: {}\n\n",
-        json!({"type":"response.output_text.delta", "item_id":"msg_1", "delta": state.config.text})
-    );
-    if state.config.unknown_event {
-        frames.insert(1, "data: {\"type\":\"response.future\"}\n\n".into());
-    }
-    if state.config.malformed_frame {
-        frames.push("data: {malformed}\n\n".to_owned());
-    } else {
-        frames.push("event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_fake\"}}\n\n".to_owned());
-    }
-    if let Some(custom) = &state.config.frames {
-        frames = custom
-            .iter()
-            .map(|frame| format!("data: {frame}\n\n"))
-            .collect();
-    }
-    if let Some(count) = state.config.disconnect_after {
-        frames.truncate(count);
-    }
-    let delay = state.config.response_delay;
-    let terminal_delay = state.config.terminal_delay;
-    let last = frames.len().saturating_sub(1);
-    let stream =
-        stream::iter(frames.into_iter().enumerate()).then(move |(index, frame)| async move {
-            if index == 0 && !delay.is_zero() {
-                sleep(delay).await;
-            }
-            if index == last && !terminal_delay.is_zero() {
-                sleep(terminal_delay).await;
-            }
-            Ok::<Bytes, Infallible>(Bytes::from(frame))
-        });
-    Response::builder()
-        .status(StatusCode::OK)
-        .header("content-type", "text/event-stream")
-        .body(Body::from_stream(stream))
-        .unwrap()
 }
 
 async fn inspect_conversation(

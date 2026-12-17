@@ -1,4 +1,5 @@
 use super::{schema::COLLECTION, *};
+pub(super) use crate::records::schema_console::bounded;
 use mongodb::{
     bson::{doc, spec::BinarySubtype, Binary, Document},
     options::{
@@ -12,6 +13,7 @@ use mongodb::{
 pub struct MongoSessionBackend {
     pub(super) db: Database,
     pub(super) rows: Collection<Document>,
+    pub(super) quota_writer: std::sync::Arc<tokio::sync::Mutex<()>>,
 }
 
 pub(super) fn majority() -> WriteConcern {
@@ -32,7 +34,11 @@ impl MongoSessionBackend {
                 .selection_criteria(SelectionCriteria::ReadPreference(ReadPreference::Primary))
                 .build(),
         );
-        Self { db, rows }
+        Self {
+            db,
+            rows,
+            quota_writer: Default::default(),
+        }
     }
 
     pub(super) async fn observe(
@@ -261,17 +267,4 @@ pub(super) fn stored(row: Document) -> Result<Stored, StoreError> {
         access_expires_ms: date("access_expires_at")?,
         evicted: Vec::new(),
     })
-}
-
-pub(super) async fn bounded<T>(
-    operation: &'static str,
-    future: impl std::future::Future<Output = Result<T, StoreError>>,
-) -> Result<T, StoreError> {
-    let result = tokio::time::timeout(TIMEOUT, future)
-        .await
-        .unwrap_or(Err(StoreError::Unavailable));
-    if result.is_err() {
-        tracing::warn!(operation, "console session storage operation failed");
-    }
-    result
 }

@@ -147,6 +147,14 @@ impl RoutedHomeVolumes {
 
 #[async_trait::async_trait]
 impl HomeVolumeStore for RoutedHomeVolumes {
+    async fn confirm_allocation_absent(&self, home: &HomeVolumeAttachment) -> Result<()> {
+        home.validate_for(&home.request.sandbox_id)?;
+        self.route(&home.request)?
+            .store
+            .confirm_allocation_absent(home)
+            .await
+    }
+
     fn accepts_scope(&self, scope: &HomeVolumeScope) -> bool {
         // Recognize retained authorities as well as each store's current scope.
         // Allocation still requires an explicit provider through reserve_for.
@@ -200,6 +208,17 @@ impl HomeVolumeStore for RoutedHomeVolumes {
             receipt.validate_for(request)?;
         }
         self.route(request)?.store.remove(request, receipt).await
+    }
+
+    async fn plan_dispatch<'a>(
+        &'a self,
+        request: &'a HomeVolumeRequest,
+        operation: &'a str,
+    ) -> Result<crate::HomePreparation<'a>> {
+        self.route(request)?
+            .store
+            .plan_dispatch(request, operation)
+            .await
     }
 
     async fn prepare_receipted(

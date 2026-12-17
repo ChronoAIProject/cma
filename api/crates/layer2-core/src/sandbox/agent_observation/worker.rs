@@ -1,9 +1,17 @@
 use super::*;
 
-pub(super) async fn run(
-    service: Weak<AgentObservationService>,
-    mut receive: mpsc::Receiver<Fence>,
-) {
+const RELEASE_BATCH_WINDOW: Duration = Duration::from_millis(6);
+
+pub(super) async fn run(service: Weak<AgentObservationService>, receive: mpsc::Receiver<Fence>) {
+    // Neither background refreshes nor a burst of release checks may block
+    // the other. Keep one bounded batch in flight on each path.
+    tokio::select! {
+        _ = refreshes(service.clone()) => (),
+        _ = releases(service, receive) => (),
+    }
+}
+
+async fn refreshes(service: Weak<AgentObservationService>) {
     let mut tick =
         tokio::time::interval_at(Instant::now() + OBSERVATION_INTERVAL, OBSERVATION_INTERVAL);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -23,19 +31,28 @@ pub(super) async fn run(
                 let Some(service) = service.upgrade() else { return };
                 periodic(&service, true).await;
             }
-            first = receive.recv() => {
-                let Some(first) = first else { return };
-                // Coalesce independently pending release fences. No completed
-                // decision or snapshot is reused by a later release request.
-                tokio::task::yield_now().await;
-                let mut cohort = vec![first];
-                while cohort.len() < MAX_OBSERVATION_COHORT {
-                    match receive.try_recv() { Ok(request) => cohort.push(request), Err(_) => break }
+        }
+    }
+}
+
+async fn releases(service: Weak<AgentObservationService>, mut receive: mpsc::Receiver<Fence>) {
+    let mut cohort = Vec::new();
+    while receive.recv_many(&mut cohort, MAX_OBSERVATION_COHORT).await > 0 {
+        let Some(service) = service.upgrade() else {
+            return;
+        };
+        // Dispatch a lone subscriber or a full batch immediately.
+        let multiple_readers = service.registry.lock().unwrap().subscribers > 1;
+        if multiple_readers && cohort.len() < MAX_OBSERVATION_COHORT {
+            let deadline = Instant::now() + RELEASE_BATCH_WINDOW;
+            while cohort.len() < MAX_OBSERVATION_COHORT {
+                match tokio::time::timeout_at(deadline, receive.recv()).await {
+                    Ok(Some(request)) => cohort.push(request),
+                    _ => break,
                 }
-                let Some(service) = service.upgrade() else { return };
-                release(&service, cohort).await;
             }
         }
+        release(&service, std::mem::take(&mut cohort)).await;
     }
 }
 
@@ -45,17 +62,21 @@ async fn release(service: &AgentObservationService, cohort: Vec<Fence>) {
         .map(|request| request.authorization.id.to_string())
         .collect();
     let ids: Vec<_> = ids.into_iter().map(AgentId).collect();
-    let tokens: Vec<_> = {
+    let authorities: Vec<_> = {
         let registry = service.registry.lock().unwrap();
         ids.iter()
             .filter_map(|id| {
                 registry
                     .lanes
                     .get(id.as_str())
-                    .map(|lane| lane.authority.token.clone())
+                    .map(|lane| lane.authority.clone())
             })
             .collect()
     };
+    let tokens: Vec<_> = authorities
+        .iter()
+        .map(|authority| authority.token.clone())
+        .collect();
     let ids: Vec<_> = tokens.iter().map(|token| token.agent_id.clone()).collect();
     let checked = futures_util::future::join_all(
         cohort
@@ -71,33 +92,46 @@ async fn release(service: &AgentObservationService, cohort: Vec<Fence>) {
             .map(|(id, fact)| (id.to_string(), fact))
             .collect::<BTreeMap<_, _>>(),
         _ => {
+            for authority in &authorities {
+                fail(service, authority);
+            }
             for request in cohort {
                 let _ = request.reply.send(Err(unavailable()));
             }
             return;
         }
     };
+    for authority in &authorities {
+        if matches!(
+            facts.get(authority.token.agent_id.as_str()),
+            Some(Err(AgentReadError::Unavailable(_)))
+        ) {
+            fail(service, authority);
+        }
+    }
     for (request, membership) in cohort.into_iter().zip(checked) {
         if request.reply.is_closed() {
             continue;
         }
         let result = async {
             membership?;
-            let admitted = service
-                .registry
-                .lock()
-                .unwrap()
-                .lanes
-                .get(request.authorization.id.as_str())
-                .is_some_and(|lane| {
-                    lane.authority.current()
-                        && request
-                            .authorization
-                            .observing
-                            .and_then(|id| lane.subscribers.get(&id))
-                            .is_some_and(|subscriber| !subscriber.terminal)
-                });
-            if !admitted {
+            let admitted = || {
+                service
+                    .registry
+                    .lock()
+                    .unwrap()
+                    .lanes
+                    .get(request.authorization.id.as_str())
+                    .is_some_and(|lane| {
+                        lane.authority.current()
+                            && request
+                                .authorization
+                                .observing
+                                .and_then(|id| lane.subscribers.get(&id))
+                                .is_some_and(|subscriber| !subscriber.terminal)
+                    })
+            };
+            if !admitted() {
                 return Err(unavailable());
             }
             let snapshot = facts
@@ -109,17 +143,7 @@ async fn release(service: &AgentObservationService, cohort: Vec<Fence>) {
                 .reads
                 .validate_observation_snapshot(&request.authorization, snapshot)
                 .await?;
-            if !service.store.ready() {
-                return Err(unavailable());
-            }
-            let current = service
-                .registry
-                .lock()
-                .unwrap()
-                .lanes
-                .get(request.authorization.id.as_str())
-                .is_some_and(|lane| lane.authority.current());
-            if !current {
+            if !service.store.ready() || !admitted() {
                 return Err(unavailable());
             }
             Ok(snapshot.clone())
@@ -139,6 +163,14 @@ async fn release(service: &AgentObservationService, cohort: Vec<Fence>) {
                         .and_then(|id| lane.subscribers.get_mut(&id))
                 })
             {
+                // A release recheck must not turn a prior denial into loss of
+                // shared custody merely because this subscriber has ended.
+                if subscriber.terminal {
+                    if let Some(Err(first)) = subscriber.notice.borrow().as_ref() {
+                        let _ = request.reply.send(Err(first.clone()));
+                        continue;
+                    }
+                }
                 subscriber.terminal = true;
                 subscriber.notice.send_replace(Some(Err(error.clone())));
             }
@@ -245,6 +277,10 @@ async fn periodic(service: &AgentObservationService, hint: bool) {
             let Some(snapshot) = row.snapshot else {
                 continue;
             };
+            if matches!(snapshot, Err(AgentReadError::Unavailable(_))) {
+                fail(service, authority);
+                continue;
+            }
             let subscribers: Vec<_> = service
                 .registry
                 .lock()
@@ -255,17 +291,11 @@ async fn periodic(service: &AgentObservationService, hint: bool) {
                     lane.subscribers
                         .iter()
                         .filter(|(_, subscriber)| !subscriber.terminal)
-                        .map(|(id, subscriber)| {
-                            (
-                                *id,
-                                subscriber.authorization.clone(),
-                                subscriber.notice.clone(),
-                            )
-                        })
+                        .map(|(id, subscriber)| (*id, subscriber.authorization.clone()))
                         .collect()
                 })
                 .unwrap_or_default();
-            for (id, authorization, notice) in subscribers {
+            for (id, authorization) in subscribers {
                 // A new subscriber may arrive while cohort IO is in flight.
                 // Its opening/release has independent fresh authority; only
                 // subscribers captured for this cohort receive its result.
@@ -295,19 +325,18 @@ async fn periodic(service: &AgentObservationService, hint: bool) {
                     })
                 }
                 .await;
-                if result.is_err() {
-                    if let Some(subscriber) = service
-                        .registry
-                        .lock()
-                        .unwrap()
-                        .lanes
-                        .get_mut(authority.token.agent_id.as_str())
-                        .and_then(|lane| lane.subscribers.get_mut(&id))
-                    {
-                        subscriber.terminal = true;
-                    }
+                if let Some(subscriber) = service
+                    .registry
+                    .lock()
+                    .unwrap()
+                    .lanes
+                    .get_mut(authority.token.agent_id.as_str())
+                    .and_then(|lane| lane.subscribers.get_mut(&id))
+                    .filter(|subscriber| !subscriber.terminal)
+                {
+                    subscriber.terminal = result.is_err();
+                    subscriber.notice.send_replace(Some(result));
                 }
-                notice.send_replace(Some(result));
             }
         }
     }
@@ -320,10 +349,15 @@ fn fail(service: &AgentObservationService, authority: &AgentObservationAuthority
         .lock()
         .unwrap()
         .lanes
-        .get(authority.token.agent_id.as_str())
+        .get_mut(authority.token.agent_id.as_str())
     {
-        for subscriber in lane.subscribers.values() {
-            subscriber.notice.send_replace(Some(Err(unavailable())));
+        if lane.authority.token == authority.token {
+            for subscriber in lane.subscribers.values_mut() {
+                if !subscriber.terminal {
+                    subscriber.terminal = true;
+                    subscriber.notice.send_replace(Some(Err(unavailable())));
+                }
+            }
         }
     }
 }

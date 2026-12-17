@@ -1,0 +1,2 @@
+# Preserve the reviewed patch bytes and unified-diff blank context lines.
+*.patch whitespace=-blank-at-eol,-blank-at-eof

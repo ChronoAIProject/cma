@@ -51,7 +51,7 @@ async fn finish_turn(store: &Arc<MongoSandboxStore>, agent: &Agent) {
             &agent.id,
             working.conversation.runtime_generation.unwrap(),
             &mut AgentMessageAssembly::default(),
-            ConversationUpdate::TurnEnded(PromptResponse::new(TurnStopReason::EndTurn)),
+            &ConversationUpdate::TurnEnded(PromptResponse::new(TurnStopReason::EndTurn)),
             layer2_core::now_rfc3339(),
         )
         .await
@@ -73,7 +73,27 @@ async fn start_turn(
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn turn_reservation_mirrors_into_the_period_row_in_the_same_transaction() {
-    let (client, name) = database("platform_turn_mirror").await;
+    let name = format!("cma_platform_turn_mirror_{}", uuid::Uuid::new_v4().simple());
+    let commands = Arc::new(Mutex::new(Vec::new()));
+    let observed = commands.clone();
+    let mut options = ClientOptions::parse(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
+        .await
+        .unwrap();
+    options.command_event_handler = Some(EventHandler::callback(move |event| {
+        if let CommandEvent::Started(event) = event {
+            let command = event.command;
+            if command.get_bool("autocommit").ok() == Some(false)
+                && command.get_str(&event.command_name).ok() == Some("platform_settings")
+            {
+                observed.lock().unwrap().push((
+                    command.get_document("lsid").unwrap().clone(),
+                    command.get_i64("txnNumber").unwrap(),
+                    event.command_name,
+                ));
+            }
+        }
+    }));
+    let client = Client::with_options(options).unwrap();
     let (store, agent, parent, execution, _, _) = composed(&client, &name).await;
     let policy = configure_metered(&store, &agent.owner).await;
     let admitted = record(
@@ -84,7 +104,22 @@ async fn turn_reservation_mirrors_into_the_period_row_in_the_same_transaction() 
     );
     let row = period_row(&store, &open_platform()).await.unwrap();
     assert_eq!((row.reserved, row.spent), (policy.turn_limit, 0));
+    commands.lock().unwrap().clear();
     start_turn(&store, execution, &admitted).await;
+    {
+        let commands = commands.lock().unwrap();
+        let mut writes = commands.iter().filter(|(_, _, name)| name == "update");
+        let (session, txn, _) = writes.next().expect("turn start fences settings");
+        assert!(writes.next().is_none());
+        let reads = commands
+            .iter()
+            .filter(|(id, n, name)| id == session && n == txn && name == "find")
+            .count();
+        assert_eq!(
+            reads, 1,
+            "turn start must reuse its fenced settings snapshot"
+        );
+    }
     let row = period_row(&store, &open_platform()).await.unwrap();
     assert_eq!((row.reserved, row.spent), (policy.turn_limit, 0));
     finish_turn(&store, &agent).await;
@@ -112,6 +147,7 @@ async fn an_aborted_reservation_transaction_leaves_the_period_row_untouched() {
         seconds(NOW),
         layer2_core::admission::AdmissionCause::Fresh,
         false,
+        None,
         &mut session,
     )
     .await

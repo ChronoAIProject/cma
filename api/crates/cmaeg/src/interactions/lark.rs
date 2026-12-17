@@ -5,12 +5,9 @@ use crate::channels::resolver::ResolvedChannel;
 use cmaeg_core::{
     activity::ConversationKind,
     channel::Platform,
-    message::{
-        Block, BlockRendering, BlockRenderingOutcome, OptionStyle, OutboundMessage,
-        RenderingOutcome, RenderingReport,
-    },
+    message::{Block, OutboundMessage, RenderingReport},
 };
-use serde_json::{json, Value};
+use serde_json::Value;
 
 pub(crate) fn supported(platform: Platform) -> bool {
     matches!(platform, Platform::Lark | Platform::Feishu)
@@ -61,168 +58,24 @@ pub(crate) fn project(
     }
 }
 
-/// The card is bounded before any durable write or platform send.
 pub(crate) fn render(
     message: &OutboundMessage,
     id: &str,
     revision: u64,
 ) -> Result<(Value, RenderingReport), Error> {
-    render_with_forms(message, id, revision, false)
+    cmaeg_lark::native_lark::controls::render(message, id, revision).map_err(|_| Error::Denied)
 }
+
 pub(crate) fn render_form(
     message: &OutboundMessage,
     id: &str,
     revision: u64,
 ) -> Result<(Value, RenderingReport), Error> {
-    render_with_forms(message, id, revision, true)
-}
-fn render_with_forms(
-    message: &OutboundMessage,
-    id: &str,
-    revision: u64,
-    native_forms: bool,
-) -> Result<(Value, RenderingReport), Error> {
-    if message.whatsapp_template.is_some()
-        || !message.native_attachments.is_empty()
-        || message.thread_reply
-        || revision == 0
-    {
-        return Err(Error::Denied);
-    }
-    let mut elements = Vec::new();
-    let mut report = RenderingReport {
-        outcome: RenderingOutcome::Rendered,
-        blocks: vec![],
-    };
-    let mut action = 0;
-    let mut text_chars = 0;
-    if let Some(text) = &message.text {
-        add_text(&mut elements, text, &mut text_chars);
-    }
-    for (index, block) in message.blocks.iter().enumerate() {
-        let mut degraded = None;
-        match block {
-            Block::Text { text } => add_text(&mut elements, text, &mut text_chars),
-            Block::Card {
-                title,
-                body,
-                fields,
-                image,
-            } => {
-                add_text(&mut elements, title, &mut text_chars);
-                if let Some(body) = body {
-                    add_text(&mut elements, body, &mut text_chars);
-                }
-                for field in fields {
-                    add_text(
-                        &mut elements,
-                        &format!("{}: {}", field.label, field.value),
-                        &mut text_chars,
-                    );
-                }
-                if let Some(url) = image {
-                    text_chars += "Open image".chars().count();
-                    elements.push(link(url, "Open image"));
-                    degraded = Some("image_link");
-                }
-            }
-            Block::Buttons { options, .. } | Block::Choice { options, .. } => {
-                if let Block::Choice { prompt, .. } = block {
-                    add_text(&mut elements, prompt, &mut text_chars);
-                }
-                for option in options {
-                    let label = format!(
-                        "{}{}",
-                        if option.selected { "✓ " } else { "" },
-                        option.label
-                    );
-                    text_chars += label.chars().count();
-                    let style = match option.style {
-                        OptionStyle::Default => "default",
-                        OptionStyle::Primary => "primary",
-                        OptionStyle::Danger => "danger",
-                    };
-                    elements.push(json!({"tag":"button","type":style,
-                    "text":{"tag":"plain_text","content":label},
-                    "behaviors":[{"type":"callback","value":{
-                        "cma_action":format!("cl1:{}:{revision}:{action}", id.replace('-', ""))
-                    }}]}));
-                    action += 1;
-                }
-            }
-            Block::Link { url, label } => {
-                let label = label.as_deref().unwrap_or("Open link");
-                text_chars += label.chars().count();
-                elements.push(link(url, label));
-            }
-            Block::Form { fields, .. } => {
-                if native_forms {
-                    let (form, count) = super::lark_form::render(message, id, revision)?;
-                    elements.push(form);
-                    text_chars += count;
-                    action += 1;
-                } else {
-                    for field in fields {
-                        add_text(
-                            &mut elements,
-                            &format!(
-                                "{}:{}",
-                                field.label,
-                                if field.required { " (required)" } else { "" }
-                            ),
-                            &mut text_chars,
-                        );
-                    }
-                    degraded = Some("plain_text_form");
-                }
-            }
-            Block::Attachment {
-                reference, caption, ..
-            } => {
-                if let Some(caption) = caption {
-                    add_text(&mut elements, caption, &mut text_chars);
-                }
-                add_text(&mut elements, reference, &mut text_chars);
-                degraded = Some("link_text");
-            }
-        }
-        let outcome = if let Some(how) = degraded {
-            report.outcome = RenderingOutcome::Degraded;
-            BlockRenderingOutcome::Degraded { how: how.into() }
-        } else {
-            BlockRenderingOutcome::Exact
-        };
-        report.blocks.push(BlockRendering {
-            index: index as u16,
-            outcome,
-        });
-    }
-    if elements.is_empty() {
-        add_text(&mut elements, "Choose an option", &mut text_chars);
-    }
-    if elements.len() > 100 || action > 100 || text_chars > 4000 {
-        return Err(Error::Denied);
-    }
-    let card = json!({"schema":"2.0","config":{"update_multi":true},"body":{"elements":elements}});
-    if serde_json::to_vec(&card).map_err(|_| Error::Denied)?.len() > 28 * 1024 {
-        return Err(Error::Denied);
-    }
-    Ok((card, report))
-}
-
-fn add_text(elements: &mut Vec<Value>, text: &str, count: &mut usize) {
-    if !text.is_empty() {
-        *count += text.chars().count();
-        elements.push(json!({"tag":"div","text":{"tag":"plain_text","content":text}}));
-    }
-}
-fn link(url: &str, label: &str) -> Value {
-    json!({"tag":"button","text":{"tag":"plain_text","content":label},
-        "behaviors":[{"type":"open_url","default_url":url}]})
+    cmaeg_lark::native_lark::controls::render_form(message, id, revision).map_err(|_| Error::Denied)
 }
 
 pub(super) fn markup(card: &Card) -> Result<Value, Error> {
-    render_with_forms(
+    cmaeg_lark::native_lark::controls::render_with_forms(
         &card.message,
         &card.id,
         card.revision,
@@ -231,6 +84,7 @@ pub(super) fn markup(card: &Card) -> Result<Value, Error> {
             .is_some_and(|identity| identity.form.is_some()),
     )
     .map(|(markup, _)| markup)
+    .map_err(|_| Error::Denied)
 }
 
 impl InteractionStore {
@@ -271,7 +125,3 @@ impl InteractionStore {
         Ok(lark.conversation)
     }
 }
-
-#[cfg(test)]
-#[path = "lark_tests.rs"]
-mod tests;

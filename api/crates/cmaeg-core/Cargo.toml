@@ -2,7 +2,12 @@
 name = "cmaeg-core"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 publish = false
+
+[features]
+default = []
+openapi = ["dep:utoipa"]
 
 [dependencies]
 base64 = { workspace = true }
@@ -11,6 +16,6 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 time = { workspace = true }
-utoipa = { workspace = true }
+utoipa = { workspace = true, optional = true }
 uuid = { workspace = true }
 url = { workspace = true }

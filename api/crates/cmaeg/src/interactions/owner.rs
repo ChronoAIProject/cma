@@ -3,44 +3,14 @@
 use super::{Card, Error};
 use crate::channels::resolver::ResolvedChannel;
 use cmaeg_core::{
-    activity::{Activity, ActivityRouting, SourceKind},
-    channel::ProviderBinding,
-    ids::{ConsumerId, ConversationId},
+    activity::{Activity, SourceKind},
     routing::{Resolution, RouteInput},
     seal::{EventRefPayload, ReplyAddress},
 };
-use serde::{Deserialize, Serialize};
 
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CallbackOwner {
-    pub consumer: ConsumerId,
-    pub provider: ProviderBinding,
-    pub conversation_id: ConversationId,
-    pub partition_key: String,
-    pub routing: ActivityRouting,
-    pub source: SourceKind,
-}
-
-/// Dispatch identity also represents a form issued to the default consumer.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct DispatchOwner {
-    pub consumer: Option<ConsumerId>,
-    pub conversation_id: ConversationId,
-    pub partition_key: String,
-    pub routing: Option<ActivityRouting>,
-}
-impl From<CallbackOwner> for DispatchOwner {
-    fn from(owner: CallbackOwner) -> Self {
-        Self {
-            consumer: Some(owner.consumer),
-            conversation_id: owner.conversation_id,
-            partition_key: owner.partition_key,
-            routing: Some(owner.routing),
-        }
-    }
-}
+pub use cmaeg_execution::delivery::interactions::owner::CallbackOwner;
+pub(crate) use cmaeg_execution::delivery::interactions::owner::DispatchOwner;
+use cmaeg_execution::delivery::interactions::owner::{valid as valid_owner, OwnerCard};
 
 pub(crate) fn eligible(
     channel: &ResolvedChannel,
@@ -97,20 +67,10 @@ pub(super) fn prepare(
 }
 
 pub(super) fn valid(card: &Card) -> bool {
-    let Some(owner) = &card.callback_owner else {
-        return true;
-    };
-    card.consumer.as_ref() == Some(&owner.consumer)
-        && !owner.consumer.is_default()
-        && owner.routing.resolution == cmaeg_core::activity::RouteResolution::Interaction
-        && owner.routing.targets.len() == 1
-        && owner.routing.targets[0].id == owner.consumer
-        && owner.routing.source_id == owner.source.source_id()
-        && owner.routing.causation.is_none()
-        && owner.routing.rule_id.is_none()
-        && owner.routing.addressing_bytes == 0
-        && !owner.partition_key.is_empty()
-        && owner.partition_key.len() <= 4096
+    valid_owner(OwnerCard {
+        consumer: card.consumer.as_ref(),
+        callback_owner: card.callback_owner.as_ref(),
+    })
 }
 
 /// Before consuming, verify today's owner still denotes the same binding.

@@ -3,6 +3,7 @@ import type { ConversationState } from './model';
 import type { OptimisticMessage } from './optimisticMessages';
 import type { QueuedInputsControl } from './transport/queuedInputsStatus';
 import { queuePresentation } from './queuePresentation';
+import { createStreamTimeline } from './streamTimeline';
 
 const conversation: ConversationState = {
   messages: [],
@@ -85,12 +86,175 @@ it('preserves recovered queue entries and bridges their own start before the dur
   });
 });
 
+it('suppresses the delivered identity while keeping a distinct queue row with the same text', () => {
+  const delivered = row('delivered');
+  const waiting = { ...row('waiting'), input: delivered.input };
+  const state: ConversationState = {
+    ...conversation,
+    messages: [
+      {
+        id: 'event:2',
+        role: 'user',
+        content: delivered.input,
+        status: 'complete',
+        commandId: delivered.commandId,
+        responseId: delivered.responseId,
+      },
+    ],
+  };
+  expect(queuePresentation(state, [], { ...queue([]), items: [delivered, waiting] }).items).toEqual(
+    [waiting],
+  );
+});
+
+it('places only the exact started input above its reply when queued inputs have identical text', () => {
+  const { project } = createStreamTimeline();
+  const same = 'Review the notes';
+  const control = {
+    ...queue(['a', 'b']),
+    items: ['a', 'b'].map((id) => ({ ...row(id), input: same })),
+  };
+  const state: ConversationState = {
+    ...active('a'),
+    messages: [
+      { id: 'reply', role: 'assistant', runId: '1', content: 'Reply', status: 'complete' },
+    ],
+  };
+  const sender = queuePresentation(
+    state,
+    ['a', 'b'].map((id) => ({
+      ...message(id, true),
+      content: same,
+    })),
+    control,
+  );
+  const otherTab = queuePresentation(state, [], control);
+  for (const visible of [sender, otherTab]) {
+    expect(visible.items.map(({ commandId }) => commandId)).toEqual(['b']);
+    expect(project(state, false, visible.messages).items).toMatchObject([
+      { kind: 'optimistic', item: { receipt: { commandId: 'a' } } },
+      { kind: 'message', item: { id: 'reply' } },
+    ]);
+  }
+});
+
 it('retains admitted input when discovery omits it without outcome evidence', () => {
   const control = queue(['b']);
   expect(
     queuePresentation(conversation, [message('b', true)], { ...control, items: [] }).messages,
   ).toEqual([message('b', true)]);
 });
+
+it('shows the confirmed edit in the matching optimistic message after a stale queue read', () => {
+  const next = message('b', true);
+  const outcomes = [
+    { ...row('b'), input: 'Saved edit', kind: 'waiting' as const, terminal: false },
+  ];
+  const confirmedEdits = new Map([
+    ['b', { commandId: 'b', responseId: 'resp_b', revision: 8, text: 'Saved edit' }],
+  ]);
+  const control = { ...queue(['c']), outcomes, confirmedEdits };
+  const result = queuePresentation(active('b'), [next], control);
+  expect(result).toEqual({
+    items: control.items,
+    outcomes: [],
+    messages: [{ ...next, content: 'Saved edit', queued: false }],
+  });
+
+  const otherResponse = {
+    ...next,
+    receipt: { commandId: 'b', responseId: 'resp_other' },
+  };
+  expect(queuePresentation(active('b'), [otherResponse], control).messages).toEqual([
+    { ...otherResponse, queued: false },
+  ]);
+});
+
+it.each([false, undefined])(
+  'keeps an acknowledged interrupt in the transcript during handoff (queued=%s)',
+  (queued) => {
+    const next = { ...message('b', queued), source: 'interrupt' as const };
+    const other = { ...row('c'), input: next.content };
+    const control = { ...queue(['b', 'c']), items: [row('b'), other] };
+    for (const state of [active('a'), conversation, active('b')]) {
+      const result = queuePresentation(state, [next], control);
+      expect(result.items).toEqual([other]);
+      expect(result.messages).toEqual([
+        expect.objectContaining({ id: 'b', content: next.content }),
+      ]);
+    }
+  },
+);
+
+it('keeps an interrupt visible if queue discovery beats its receipt', () => {
+  const next: OptimisticMessage = {
+    id: 'local',
+    state: 'sending',
+    content: row('b').input,
+    source: 'interrupt',
+    queued: false,
+    queueBeforeSend: ['older'],
+  };
+  const control = queue(['older', 'b']);
+  for (const state of [active('a'), active('b')]) {
+    const result = queuePresentation(state, [next], control);
+    expect(result.items).toEqual([row('older')]);
+    expect(result.messages).toEqual([next]);
+  }
+  const uncertain = { ...next, state: 'unconfirmed' as const };
+  expect(queuePresentation(active('a'), [uncertain], control).items).toEqual(control.items);
+});
+
+it('keeps status refresh available when a queued message disappears and its read fails', () => {
+  const outcomes = [{ ...row('b'), kind: 'unknown' as const, terminal: false }];
+  const result = queuePresentation(active('a'), [message('b', true)], { ...queue([]), outcomes });
+  expect(result.outcomes).toEqual(outcomes);
+  expect(result.messages).toEqual([]);
+});
+
+it.each(['unknown', 'waiting', 'starting', 'running', 'completed'] as const)(
+  'preserves an accepted queue entry when %s cannot replace its original text',
+  (kind) => {
+    const next = message('b', true);
+    const result = queuePresentation(active('a'), [next], {
+      ...queue([]),
+      outcomes: [
+        {
+          ...row('b'),
+          input: kind === 'unknown' ? undefined : next.content,
+          kind,
+          terminal: kind === 'completed',
+        },
+      ],
+    });
+    expect(result.messages).toEqual([next]);
+    expect(result.outcomes).toEqual([]);
+  },
+);
+
+it.each(['unknown', 'waiting', 'starting', 'running', 'completed'] as const)(
+  'keeps an accepted message while its command is %s and the durable frame has not arrived',
+  (kind) => {
+    const next = { ...message('b'), source: 'interrupt' as const };
+    const result = queuePresentation(active('a'), [next], {
+      ...queue([]),
+      outcomes: [{ ...row('b'), kind, terminal: kind === 'completed' }],
+    });
+    expect(result.messages).toEqual([next]);
+    expect(result.outcomes).toEqual([]);
+  },
+);
+
+it.each(['review', 'uncertain', 'failed'] as const)(
+  'shows a %s outcome for an accepted interruption that needs attention',
+  (kind) => {
+    const next = { ...message('b'), source: 'interrupt' as const };
+    const outcomes = [{ ...row('b'), kind, terminal: kind === 'failed' }];
+    const result = queuePresentation(active('a'), [next], { ...queue([]), outcomes });
+    expect(result.messages).toEqual([]);
+    expect(result.outcomes).toEqual(outcomes);
+  },
+);
 
 it('does not hide uncertain queue mutations behind an active input', () => {
   const control = queue(['b']);
@@ -187,4 +351,50 @@ it('bridges retained command text while its active user frame is delayed', () =>
   expect(result.messages).toEqual([
     expect.objectContaining({ content: row('b').input, queued: false }),
   ]);
+});
+
+it('does not sort a thousand history rows during ten live updates with a restored opener', () => {
+  const { project } = createStreamTimeline();
+  const previous = Array.from({ length: 1000 }, (_, index) => ({
+    id: `history:${index}`,
+    role: 'assistant' as const,
+    status: 'complete' as const,
+    content: 'Recorded answer',
+    order: index,
+  }));
+  const reply = {
+    id: 'reply',
+    runId: '1',
+    role: 'assistant' as const,
+    status: 'streaming' as const,
+    content: 'First fragment',
+    order: 1000,
+  };
+  const queueState = queue(['b']);
+  const started = { ...active('b'), messages: [...previous, reply] };
+  const baseline = project(started, false, queuePresentation(started, [], queueState).messages);
+  const sort = vi.spyOn(Array.prototype, 'sort');
+  let projected = baseline;
+  try {
+    for (let index = 0; index < 10; index++) {
+      const state = {
+        ...started,
+        messages: [...previous, { ...reply, content: `Piece ${index}` }],
+      };
+      const control =
+        index === 9
+          ? { ...queueState, items: [{ ...row('b'), input: 'Updated accepted text' }] }
+          : queueState;
+      projected = project(state, false, queuePresentation(state, [], control).messages);
+    }
+    expect(sort).not.toHaveBeenCalled();
+  } finally {
+    sort.mockRestore();
+  }
+  expect(projected.items[0]).toBe(baseline.items[0]);
+  expect(projected.items[1000]).toMatchObject({
+    kind: 'optimistic',
+    item: { content: 'Updated accepted text' },
+  });
+  expect(projected.items[1001]).toMatchObject({ item: { content: 'Piece 9' } });
 });

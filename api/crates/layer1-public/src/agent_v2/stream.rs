@@ -1,25 +1,37 @@
 use super::{
     cursor, error::Error, parse, projection, shapes::DurableEvent, snapshot, AgentV2State,
 };
-use crate::stream_telemetry::{self, Kind, Poll};
 use crate::AuthenticatedResourceCaller;
 use axum::{
     extract::{Path, RawQuery, State},
     http::HeaderMap,
-    response::{
-        sse::{Event, KeepAlive},
-        IntoResponse, Response, Sse,
-    },
+    response::{sse::Event, Response},
 };
 use layer2_core::{
+    agent_ownership::OwnershipToken,
     sandbox::{
         agent_io::{AgentEventKind, AgentMessageRole},
         AgentEventStreamAuthorization, AgentEventStreamHeader, AgentHeadSubscription,
-        AgentLiveDelivery, AgentLiveSubscription,
+        AgentLiveDelivery, AgentLiveInterruption, AgentLiveSubscription,
     },
+    terminal_observation::{self, Correlation, WaitMode},
     AgentId,
 };
-use std::{collections::VecDeque, convert::Infallible, time::Duration};
+use std::collections::VecDeque;
+use uuid::Uuid;
+#[cfg(test)]
+use {crate::stream_telemetry::Kind, std::time::Duration};
+
+use response::response;
+#[path = "stream_diagnostics.rs"]
+mod diagnostics;
+#[cfg(test)]
+#[path = "stream_reattach_tests.rs"]
+mod reattach_tests;
+#[path = "stream_release.rs"]
+mod release;
+#[path = "stream_response.rs"]
+mod response;
 #[cfg(test)]
 #[path = "telemetry_tests.rs"]
 mod telemetry_tests;
@@ -39,24 +51,47 @@ pub(super) async fn read(
     Path(id): Path<String>,
     RawQuery(raw): RawQuery,
     headers: HeaderMap,
+    authorized: Option<axum::Extension<AgentEventStreamAuthorization>>,
 ) -> Response {
-    match open(state, auth, AgentId(id), raw, headers).await {
+    let authorized = authorized.map(|axum::Extension(value)| value);
+    match open_request(state, auth, AgentId(id), raw, headers, authorized).await {
         Ok(open) => response(open),
         Err(error) => error.response(),
     }
 }
 
+#[cfg(test)]
 async fn open(
-    mut state: AgentV2State,
+    state: AgentV2State,
     auth: AuthenticatedResourceCaller,
     id: AgentId,
     raw: Option<String>,
     headers: HeaderMap,
 ) -> Result<Following, Error> {
+    open_request(state, auth, id, raw, headers, None).await
+}
+
+async fn open_request(
+    mut state: AgentV2State,
+    auth: AuthenticatedResourceCaller,
+    id: AgentId,
+    raw: Option<String>,
+    headers: HeaderMap,
+    authorized: Option<AgentEventStreamAuthorization>,
+) -> Result<Following, Error> {
     let (after, follow) = parse::tail(raw, &headers)?;
     let message_bindings = projection::message_bindings(&headers);
-    let mut authorization = snapshot::authorize(&state, &auth, &id).await?;
-    let observation = state.reads.observe_event_stream(&mut authorization)?;
+    let mut authorization = match authorized.filter(|held| held.matches_request(&auth.context, &id))
+    {
+        Some(held) => held,
+        None => snapshot::authorize(&state, &auth, &id).await?,
+    };
+    let external = super::external_approval::Preference::new(
+        projection::preference(&headers, super::external_approval::PREFERENCE),
+        &state.external_review_origin,
+        &authorization,
+    );
+    let mut observation = state.reads.observe_event_stream(&mut authorization)?;
     state.event_wake |= observation.is_some();
     // Subscription precedes the initial head observation, including its IO.
     let watching = if follow {
@@ -76,7 +111,43 @@ async fn open(
         None
     };
     let fallback_due = tokio::time::Instant::now() + state.fallback_poll;
-    let header = state.reads.event_stream_header(&authorization).await?;
+    let initial_owner = watching
+        .as_ref()
+        .and_then(AgentLiveSubscription::attached_owner);
+    let mut durable_recovery = false;
+    // Only the cursor is checked against this head. The first page and
+    // every released frame have their own fresh authorization fence.
+    let deadline = authorization.read_deadline();
+    let header = match state
+        .reads
+        .current_event_stream_header(&authorization)
+        .await
+    {
+        Ok(header) => header,
+        Err(error) => {
+            if !crate::responses::v2::recover_after_custody_loss(
+                &mut authorization,
+                observation.as_ref(),
+                &error,
+            ) {
+                return Err(error.into());
+            }
+            durable_recovery = true;
+            observation = None;
+            crate::durable_recovery::read(
+                true,
+                deadline,
+                state.reads.current_event_stream_header(&authorization),
+            )
+            .await
+            .ok_or(Error::Unavailable)??
+        }
+    };
+    let drained_attachment = initial_owner.and_then(|owner| {
+        let lane = watching.as_ref()?;
+        (lane.is_empty() && lane.attached_owner().as_ref() == Some(&owner))
+            .then(|| (owner, header.clone()))
+    });
     let identity = cursor::incarnation(&header);
     let after = after
         .as_deref()
@@ -87,6 +158,7 @@ async fn open(
         state,
         authorization,
         observation,
+        durable_recovery,
         through: (!follow).then_some(header.head),
         header,
         identity,
@@ -95,10 +167,14 @@ async fn open(
         message_bindings,
         live_timestamps: projection::live_timestamps(&headers),
         tool_output: projection::tool_output(&headers),
+        tool_exit_codes: projection::tool_exit_codes(&headers),
         retained_output: projection::retained_output(&headers),
+        external,
         pending: VecDeque::new(),
         deferred_live: VecDeque::new(),
         watching,
+        interruption: None,
+        drained_attachment,
         heads,
         fallback_due,
         needs_catchup: false,
@@ -108,9 +184,11 @@ async fn open(
         initial_gap: follow,
         discarded_fragments: 0,
         live_batch_needs_validation: false,
+        wait_mode: WaitMode::Absent,
+        release_attempt: None,
         ended: false,
     };
-    open.fill().await?;
+    Box::pin(open.fill()).await?;
     Ok(open)
 }
 
@@ -119,12 +197,14 @@ pub(super) struct Frame {
     pub event: Event,
     pub live: bool,
     pub fragment: Option<AgentLiveDelivery>,
+    pub terminal: Option<(Correlation, Correlation)>,
 }
 pub(super) struct Following {
     pub state: AgentV2State,
     pub(super) authorization: AgentEventStreamAuthorization,
     pub(super) observation:
         Option<layer2_core::sandbox::agent_observation::AgentObservationSubscription>,
+    pub(super) durable_recovery: bool,
     pub header: AgentEventStreamHeader,
     pub identity: String,
     pub after: u64,
@@ -133,20 +213,26 @@ pub(super) struct Following {
     message_bindings: bool,
     pub live_timestamps: bool,
     tool_output: bool,
+    tool_exit_codes: bool,
     retained_output: bool,
+    external: super::external_approval::Preference,
     pub pending: VecDeque<Frame>,
     pub(super) deferred_live: VecDeque<Frame>,
     pub watching: Option<AgentLiveSubscription>,
+    pub(super) interruption: Option<AgentLiveInterruption>,
+    pub(super) drained_attachment: Option<(OwnershipToken, AgentEventStreamHeader)>,
     pub held: Option<AgentLiveDelivery>,
     pub committed_message: u64,
     pub(super) initial_gap: bool,
     pub(super) discarded_fragments: u64,
     pub(super) live_batch_needs_validation: bool,
-    ended: bool,
+    pub(super) ended: bool,
     pub(super) heads: Option<AgentHeadSubscription>,
     pub(super) fallback_due: tokio::time::Instant,
     pub(super) needs_catchup: bool,
     release_failed: bool,
+    pub(super) wait_mode: WaitMode,
+    release_attempt: Option<uuid::Uuid>,
 }
 
 impl Following {
@@ -158,17 +244,29 @@ impl Following {
             self.through,
             200,
             self.message_bindings,
-        )
-        .await?;
+        );
+        let window = if self.durable_recovery {
+            crate::durable_recovery::read(
+                true,
+                self.authorization.read_deadline(),
+                layer2_core::sandbox::agent_observation::durable_read_scope(window),
+            )
+            .await
+            .ok_or(Error::Unavailable)??
+        } else {
+            window.await?
+        };
         if cursor::incarnation(&window.header) != self.identity {
             return Err(Error::Incarnation);
         }
-        let items = projection::items(
+        let mut items = projection::items(
             &window,
             &self.identity,
             self.tool_output,
             self.retained_output,
+            self.tool_exit_codes,
         )?;
+        self.external.project(&mut items)?;
         self.header = window.header;
         for item in items {
             if matches!(
@@ -182,6 +280,19 @@ impl Following {
             }
             let id = item.cursor.clone();
             let sequence = item.sequence;
+            let terminal = terminal_observation::active().and_then(|_| {
+                let turn = match item.kind.as_ref()? {
+                    AgentEventKind::TurnCompleted { turn_sequence }
+                    | AgentEventKind::TurnFailed { turn_sequence, .. }
+                    | AgentEventKind::TurnCancelled { turn_sequence } => *turn_sequence,
+                    _ => return None,
+                };
+                let agent_id = self.header.id.as_str();
+                Some((
+                    Correlation::durable(agent_id, sequence),
+                    Correlation::turn(agent_id, turn),
+                ))
+            });
             let durable = DurableEvent {
                 agent_id: self.header.id.to_string(),
                 incarnation: self.identity.clone(),
@@ -195,6 +306,7 @@ impl Following {
                 event: Event::default().event("cma.agent.event").id(id).data(body),
                 live: false,
                 fragment: None,
+                terminal,
             });
             self.after = sequence;
         }
@@ -207,19 +319,20 @@ impl Following {
     }
 
     pub(super) fn queue_tail(&mut self) {
-        // Complete durable catch-up always precedes live fragments or gaps.
-        if self.pending.is_empty() && self.follow && self.after == self.header.head {
+        // Complete durable catch-up, even one still queued, precedes live data or gaps.
+        if self.follow && self.after == self.header.head {
             if self.initial_gap {
                 self.initial_gap = false;
                 self.queue_gap(None, "reconnected");
             }
             self.revalidate_deferred_live();
-            if self.discarded_fragments > 0 {
+            let recorded_loss = self.discarded_fragments > 0;
+            if recorded_loss {
                 let frames = std::mem::take(&mut self.discarded_fragments);
                 self.queue_gap(Some(frames), "lagged");
             }
             if self.deferred_live.is_empty() {
-                self.queue_live();
+                self.queue_live(recorded_loss);
             } else {
                 self.pending.append(&mut self.deferred_live);
                 self.live_batch_needs_validation =
@@ -228,76 +341,15 @@ impl Following {
         }
     }
 
-    async fn release(&mut self, frame: &Frame) -> bool {
-        if self.state.event_wake
-            && self
-                .authorization
-                .revalidation_deadline()
-                .is_some_and(|deadline| deadline <= tokio::time::Instant::now())
-        {
-            self.release_failed = true;
-            return false;
-        }
-        if frame.fragment.is_some() {
-            if self
-                .state
-                .reads
-                .validate_event_stream_standing(&self.authorization)
-                .await
-                .is_err()
-            {
-                self.release_failed = true;
-                return false;
-            }
-            if !self.live_batch_needs_validation && self.observation.is_none() {
-                return true;
-            }
-            self.live_batch_needs_validation = false;
-            let current = if self.state.event_wake {
-                self.state
-                    .reads
-                    .current_event_stream_header(&self.authorization)
-                    .await
-            } else {
-                self.state
-                    .reads
-                    .event_stream_header(&self.authorization)
-                    .await
-            };
-            let Ok(current) = current else {
-                self.release_failed = true;
-                return false;
-            };
-            if current.runtime_generation != self.header.runtime_generation
-                || current.active_turn != self.header.active_turn
-                || current.head != self.header.head
-            {
-                // Durable events can race a live batch. Preserve the buffered
-                // source fragments, catch up durably, then recheck their validity.
-                let pending = std::mem::take(&mut self.pending);
-                self.header = current;
-                self.needs_catchup = self.state.event_wake;
-                self.deferred_live.push_back(frame.clone());
-                self.deferred_live.extend(pending);
-                return false;
-            }
-            true
-        } else {
-            let allowed = self
-                .state
-                .reads
-                .validate_event_stream(&self.authorization)
-                .await
-                .is_ok();
-            self.release_failed = !allowed;
-            allowed
-        }
-    }
-
     fn revalidate_deferred_live(&mut self) {
         let deferred = std::mem::take(&mut self.deferred_live);
         for frame in deferred {
             if let Some(fragment) = &frame.fragment {
+                if !fragment.is_current() {
+                    self.deferred_live
+                        .push_back(self.gap_frame(Some(1), "lagged"));
+                    continue;
+                }
                 if fragment.agent_id == self.header.id
                     && Some(fragment.turn_sequence) == self.header.active_turn
                     && Some(fragment.runtime_generation) != self.header.runtime_generation
@@ -311,88 +363,4 @@ impl Following {
             self.deferred_live.push_back(frame);
         }
     }
-}
-
-fn response(open: Following) -> Response {
-    let stream = futures_util::stream::unfold(open, |mut open| async move {
-        loop {
-            if let Some(frame) = open.pending.pop_front() {
-                if !open.release(&frame).await {
-                    if !frame.live
-                        || (open.state.event_wake && open.release_failed)
-                        || (!open.state.event_wake
-                            && open
-                                .state
-                                .reads
-                                .validate_event_stream(&open.authorization)
-                                .await
-                                .is_err())
-                    {
-                        return None;
-                    }
-                    continue;
-                }
-                if let Some(fragment) = &frame.fragment {
-                    stream_telemetry::agent_live_delivered(fragment.published_at());
-                }
-                return Some((Ok::<_, Infallible>(frame.event), open));
-            }
-            if open.ended {
-                return None;
-            }
-            let result = if open.state.event_wake
-                && open.follow
-                && open.after == open.header.head
-                && !open.needs_catchup
-            {
-                // Keep the nested replay future off the response poll stack.
-                Box::pin(open.wait_for_change()).await
-            } else {
-                if open.after == open.header.head && !open.needs_catchup {
-                    let wake = tokio::time::Instant::now() + Duration::from_millis(100);
-                    let wake = open
-                        .authorization
-                        .revalidation_deadline()
-                        .map_or(wake, |deadline| deadline.min(wake));
-                    tokio::time::sleep_until(wake).await;
-                }
-                let poll = Poll::new(Kind::AgentEventsV2);
-                let result = open.fill().await;
-                if result.is_ok() {
-                    poll.complete(!open.pending.is_empty());
-                }
-                result
-            };
-            if let Err(error) = result {
-                if open
-                    .state
-                    .reads
-                    .validate_event_stream(&open.authorization)
-                    .await
-                    .is_err()
-                {
-                    return None;
-                }
-                open.pending.clear();
-                open.ended = true;
-                let body = serde_json::json!({"code": error.code(), "message": error.message()});
-                return Some((
-                    Ok(Event::default()
-                        .event("cma.agent.error")
-                        .data(body.to_string())),
-                    open,
-                ));
-            }
-        }
-    });
-    let mut response = Sse::new(stream_telemetry::observe(stream, Kind::AgentEventsV2))
-        .keep_alive(KeepAlive::new().interval(Duration::from_secs(15)))
-        .into_response();
-    response
-        .headers_mut()
-        .insert("cache-control", "private, no-store".parse().unwrap());
-    response
-        .headers_mut()
-        .insert("x-accel-buffering", "no".parse().unwrap());
-    response
 }

@@ -1,14 +1,60 @@
 use super::*;
 use layer2_core::sandbox::{
-    AgentLogKind, AgentLogProjectionState, AgentTranscript, AgentTranscriptMessage,
-    AgentTranscriptPage, AgentTranscriptPageRequest, AgentTranscriptRole, AgentTranscriptWindow,
+    AgentLogKind, AgentLogProjectionState, AgentTranscript, AgentTranscriptFold,
+    AgentTranscriptMessage, AgentTranscriptPage, AgentTranscriptPageRequest, AgentTranscriptRole,
+    AgentTranscriptWindow,
 };
+
+// Preserve the indexed reader for qualified histories. For a legacy history
+// without that optional index or proof, verify a bounded source snapshot.
+pub(in crate::store) async fn export_page(
+    store: &MongoSandboxStore,
+    agent: &Agent,
+    session: &mut ClientSession,
+    request: &AgentTranscriptPageRequest,
+) -> Result<Option<AgentTranscriptPage>, SandboxStoreError> {
+    use crate::store::agent_log_integrity::{
+        read::read_proven_agent, scan_collection, ScanOptions, TransactionLogError,
+    };
+    use crate::store::agent_log_telemetry::ScanCaller;
+
+    if let Some(page) = page(store, agent, session, request, agent.conversation.last_seq).await? {
+        return Ok(Some(page));
+    }
+    let (observed, _) = read_proven_agent(store, &agent.id, session)
+        .await?
+        .ok_or(SandboxStoreError::NotFound)?;
+    if observed != *agent {
+        return Err(SandboxStoreError::SequenceConflict);
+    }
+    let mut fold = AgentTranscriptFold::default();
+    scan_collection(
+        ScanCaller::PublicWindowPrefix,
+        &store.agent_log,
+        &agent.id,
+        agent.conversation.last_seq,
+        session,
+        ScanOptions::new(true, store.scan_cooperation).with_limits(1_024, 8 * 1024 * 1024),
+        |entry| fold.push(agent, entry).map_err(SandboxStoreError::Corrupt),
+    )
+    .await
+    .map_err(|error| match error {
+        TransactionLogError::Domain(error) => error,
+        TransactionLogError::Driver(error) => unavailable(error),
+    })?;
+    fold.finish(agent)
+        .map_err(SandboxStoreError::Corrupt)?
+        .into_page(request)
+        .map(Some)
+        .map_err(|_| SandboxStoreError::InvalidPage)
+}
 
 pub(in crate::store) async fn page(
     store: &MongoSandboxStore,
     agent: &Agent,
     session: &mut ClientSession,
     request: &AgentTranscriptPageRequest,
+    head: u64,
 ) -> Result<Option<AgentTranscriptPage>, SandboxStoreError> {
     if !store.bounded_transcript_reads
         && std::env::var("CHRONO_AGENT_TRANSCRIPT_BOUNDED_READS_ENABLED").as_deref() != Ok("true")
@@ -18,16 +64,13 @@ pub(in crate::store) async fn page(
     request
         .validate()
         .map_err(|_| SandboxStoreError::InvalidPage)?;
-    if request
-        .through
-        .is_some_and(|seq| seq != agent.conversation.last_seq)
-    {
+    if head > agent.conversation.last_seq || request.through.is_some_and(|seq| seq != head) {
         return Err(SandboxStoreError::SequenceConflict);
     }
     if !eligible(store, agent, session).await? {
         return Ok(None);
     }
-    let head = agent.conversation.last_seq;
+
     let start = match request.turn {
         Some(turn) => selected(
             store,
@@ -45,7 +88,7 @@ pub(in crate::store) async fn page(
         .pop()
         .ok_or_else(corrupt)?,
         None => {
-            let Some(start) = next_turn(store, agent, session, 0).await? else {
+            let Some(start) = next_turn(store, agent, session, 0, head).await? else {
                 decision("transcript_empty");
                 return Ok(Some(AgentTranscriptPage {
                     transcript: AgentTranscript {
@@ -64,7 +107,7 @@ pub(in crate::store) async fn page(
     {
         return Err(corrupt());
     }
-    let next_turn = next_turn(store, agent, session, turn).await?;
+    let next_turn = next_turn(store, agent, session, turn, head).await?;
     let end = next_turn.as_ref().map_or(head, |row| row.seq - 1);
     let after = request.after.unwrap_or(turn - 1);
     if after < turn - 1 || after >= end {
@@ -149,7 +192,9 @@ pub(in crate::store) async fn page(
         terminal,
         gaps,
     };
-    let mut value = window.header(agent).map_err(SandboxStoreError::Corrupt)?;
+    let mut value = window
+        .header_at(agent, head)
+        .map_err(SandboxStoreError::Corrupt)?;
     if after != turn - 1 {
         value.messages.clear();
     }
@@ -226,6 +271,7 @@ async fn next_turn(
     agent: &Agent,
     session: &mut ClientSession,
     after: u64,
+    through: u64,
 ) -> Result<Option<AgentLogEntry>, SandboxStoreError> {
     Ok(selected(
         store,
@@ -234,7 +280,7 @@ async fn next_turn(
         Selection {
             types: &["turn_started"],
             after,
-            through: agent.conversation.last_seq,
+            through,
             limit: 1,
             descending: false,
         },

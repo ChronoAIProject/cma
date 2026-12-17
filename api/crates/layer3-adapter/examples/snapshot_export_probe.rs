@@ -70,16 +70,33 @@ impl Probe {
         })
         .await?;
         self.stage("prepare-fixture");
-        let install = serde_json::to_string(&wire::RequestFrame::Install(InstallRequest::new(
-            "export-probe-install",
-            vec![],
-        )))?;
+        let bootstrap = serde_json::to_string(&wire::v4::BootstrapRuntimePayload {
+            rt_op_id: format!("{:x}", Sha256::digest(self.identity.as_bytes())),
+            credential: wire::v4::CredentialPlan {
+                value: RuntimeCredential::new("snapshot-export-fixture"),
+                custody_generation: Some(1),
+                github_route: None,
+            },
+            install: wire::v4::CommandPlan {
+                commands: Vec::new(),
+                timeout_seconds: DEFAULT_COMMAND_TIMEOUT_SECONDS,
+                total_timeout_seconds: DEFAULT_TOTAL_TIMEOUT_SECONDS,
+                output_limit_bytes: DEFAULT_COMMAND_OUTPUT_LIMIT_BYTES,
+            },
+            default_workspace: wire::v4::WorkspacePlan {
+                workspace_id: "export-probe-bootstrap".into(),
+                name: "export-probe-bootstrap".into(),
+                source: WorkspaceSource::Init,
+                clone_depth: 1,
+                repository_connection_id: None,
+            },
+        })?;
         let prepared = output(
             execute(
                 &self.pods,
                 &source,
                 include_str!("snapshot_export_probe_support/setup.js"),
-                &install,
+                &bootstrap,
             )
             .await?,
         )

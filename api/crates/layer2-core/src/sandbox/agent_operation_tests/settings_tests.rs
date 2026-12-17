@@ -1,12 +1,141 @@
 use super::*;
 use crate::profiles::{PermissionLevel, ThinkingEffort};
 
+mod interrupted;
+
 fn desired() -> AgentSettings {
     AgentSettings {
         model: "gpt-6".into(),
         reasoning_effort: ThinkingEffort::High,
         permission_mode: PermissionLevel::Autonomous,
         system_prompt: None,
+    }
+}
+
+#[tokio::test]
+async fn pending_settings_reconnect_requires_the_exact_owner_value_and_runtime_acknowledgement() {
+    use crate::agent_ownership::{
+        test_support::MemoryOwnershipStore, Member, OwnershipCoordinator, PROTOCOL_VERSION,
+    };
+    let leases = Arc::new(MemoryOwnershipStore::default());
+    let manager = OwnershipCoordinator::register(
+        leases,
+        Member {
+            instance_id: "replacement".into(),
+            protocol: PROTOCOL_VERSION,
+            relay_address: "http://replacement:8080".into(),
+            expires_at_ms: 0,
+            draining: false,
+            owned_agents: 0,
+            max_owned_agents: 256,
+        },
+    )
+    .await
+    .unwrap();
+    for cancelled in [false, true] {
+        let store = Arc::new(InMemorySandboxStore::default());
+        let ready = test_agent(AgentStatus::Ready, None);
+        seed_active_parent(&store).await;
+        store.create_agent(ready.clone()).await.unwrap();
+        let (reply, wait) = tokio::sync::oneshot::channel();
+        let receipt = Arc::new(std::sync::Mutex::new(Some(reply)));
+        let original = AgentRuntimeInputSender::spawn(1, move |_| {
+            receipt.lock().unwrap().take().unwrap().send(()).unwrap();
+            async move {
+                if cancelled {
+                    std::future::pending().await
+                } else {
+                    Err(layer3_adapter::AdapterError::Unavailable(
+                        "interrupted".into(),
+                    ))
+                }
+            }
+        });
+        let registry = TestRuntimeRegistry::new(full_capabilities(), original);
+        let service = AgentOperationService::new(store.clone(), registry);
+        let request = {
+            let service = service.clone();
+            let id = ready.id.clone();
+            tokio::spawn(async move { service.update_settings(&owner(), &id, desired()).await })
+        };
+        wait.await.unwrap();
+        if cancelled {
+            request.abort();
+            assert!(request.await.unwrap_err().is_cancelled());
+        } else {
+            assert!(matches!(
+                request.await.unwrap(),
+                Err(AgentOperationError::DeliveryAmbiguous { .. })
+            ));
+        }
+        let read = || async { store.get_agent(&ready.id).await.unwrap().unwrap() };
+        let observed = read().await;
+        assert!(observed.settings_pending());
+        let (replacement, writes) = recording_sender(Ok(()));
+        assert!(service
+            .restore_pending_settings(&observed, &replacement)
+            .await
+            .is_err());
+        let authority = manager.acquire(&ready.id).await.unwrap().unwrap();
+        authority
+            .run(async {
+                let mut stale = observed.clone();
+                stale.conversation.settings.as_mut().unwrap().model = "stale".into();
+                assert!(service
+                    .restore_pending_settings(&stale, &replacement)
+                    .await
+                    .is_err());
+                stale = observed.clone();
+                stale.conversation.operation.as_mut().unwrap().sequence += 1;
+                assert!(service
+                    .restore_pending_settings(&stale, &replacement)
+                    .await
+                    .is_err());
+                assert!(writes.lock().unwrap().is_empty());
+                let (failed, _) = recording_sender(Err(layer3_adapter::AdapterError::Unavailable(
+                    "confirmation lost".into(),
+                )));
+                assert!(service
+                    .restore_pending_settings(&observed, &failed)
+                    .await
+                    .is_err());
+                assert_eq!(read().await, observed);
+                service
+                    .restore_pending_settings(&observed, &replacement)
+                    .await
+                    .unwrap();
+                let settled = read().await;
+                assert!(!settled.settings_pending());
+                assert_eq!(settled.settings(), desired());
+                assert_eq!(
+                    settled.conversation.conversation_id,
+                    observed.conversation.conversation_id
+                );
+                assert_eq!(
+                    settled.conversation.last_seq,
+                    observed.conversation.last_seq + 1
+                );
+                service
+                    .restore_pending_settings(&settled, &replacement)
+                    .await
+                    .unwrap();
+                assert!(service
+                    .restore_pending_settings(&observed, &replacement)
+                    .await
+                    .is_err());
+                assert!(matches!(
+                    writes.lock().unwrap().as_slice(),
+                    [ConversationInput::Configure {
+                        model,
+                        reasoning_effort: layer3_adapter::ReasoningEffort::High,
+                        permission: layer3_adapter::PermissionLevel::Autonomous,
+                        system_prompt: None,
+                    }] if model == "gpt-6"
+                ));
+                assert_eq!(read().await, settled);
+            })
+            .await
+            .unwrap();
     }
 }
 
@@ -133,9 +262,7 @@ async fn settings_authorization_busy_queue_and_recovery_refuse_before_runtime_ef
                 .push(QueuedAgentMessage::new(1, "queued".into(), NOW.into()).unwrap());
         }
         if case == 4 {
-            ready
-                .work
-                .schedule(AgentWorkStep::PublishConnection, NOW.into());
+            ready.status = AgentStatus::Restarting;
         }
         store.create_agent(ready.clone()).await.unwrap();
         let (sender, inputs) = recording_sender(Ok(()));
@@ -197,6 +324,11 @@ async fn uncertain_settings_block_input_until_exact_replayed_settings_are_confir
     ));
     let mut saved = store.get_agent(&ready.id).await.unwrap().unwrap();
     assert!(saved.settings_pending());
+    assert!(
+        store::AgentConnectionRecoveryCandidate::from_agent(&saved)
+            .unwrap()
+            .active_work
+    );
     assert_eq!(saved.settings(), desired());
     assert!(matches!(
         service
@@ -206,9 +338,6 @@ async fn uncertain_settings_block_input_until_exact_replayed_settings_are_confir
     ));
     // A replacement process restores the exact serialized desired settings.
     saved = serde_json::from_slice(&serde_json::to_vec(&saved).unwrap()).unwrap();
-    saved
-        .work
-        .schedule(AgentWorkStep::PublishConnection, NOW.into());
     saved.work.next_fence = 3;
     saved.work.lease = Some(AgentWorkLease {
         holder: WORKER.into(),
@@ -245,6 +374,11 @@ async fn uncertain_settings_block_input_until_exact_replayed_settings_are_confir
         .unwrap();
     let saved = recovered_store.get_agent(&saved.id).await.unwrap().unwrap();
     assert!(!saved.settings_pending());
+    assert!(
+        !store::AgentConnectionRecoveryCandidate::from_agent(&saved)
+            .unwrap()
+            .active_work
+    );
     assert_eq!(saved.settings(), desired());
 }
 

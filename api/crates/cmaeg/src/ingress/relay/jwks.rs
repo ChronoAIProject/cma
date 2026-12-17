@@ -19,7 +19,8 @@ impl JwksCache {
             cache: Cache::new(Config::new(ttl, 4096), KeySet::parse, |failure| {
                 VerificationError(match failure {
                     TransportFailure::Bounds => "jwks_bounds",
-                    TransportFailure::Request
+                    TransportFailure::Transient { .. }
+                    | TransportFailure::Request
                     | TransportFailure::Status
                     | TransportFailure::Body => "jwks_unavailable",
                 })
@@ -43,8 +44,10 @@ impl JwksCache {
             .await
             .map_err(|outcome| match outcome {
                 Outcome::UnknownKey => VerificationError("signing_key_unknown"),
-                Outcome::Throttled | Outcome::FlightLost => VerificationError("jwks_unavailable"),
-                Outcome::Refresh(error) => error,
+                Outcome::Throttled | Outcome::Cooldown { .. } | Outcome::FlightLost => {
+                    VerificationError("jwks_unavailable")
+                }
+                Outcome::Refresh { error, .. } => error,
                 Outcome::Capacity => VerificationError("jwks_capacity"),
             })
     }

@@ -62,7 +62,7 @@ async fn page_head_and_stream_bytes_match_with_bindings_cursors_and_tool_prefere
                 &AgentId("agt_fixture".into()),
                 1,
                 &mut assembly,
-                AgentRuntimeUpdate::Said(serde_json::from_value(update).unwrap()),
+                &AgentRuntimeUpdate::Said(serde_json::from_value(update).unwrap()),
                 layer2_core::now_rfc3339(),
             )
             .await

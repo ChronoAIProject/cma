@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError } from '@cma/client';
 import { CmaClientProvider } from '../api/context';
 import type { SandboxDetail } from '../api/types';
-import { agentClient } from '../test/agent';
+import { AGENT_DETAIL, agentClient } from '../test/agent';
 import { sandboxFixture } from '../test/hierarchy';
 import { AgentSurface } from './AgentSurface';
 import { useAgentController } from './controller';
@@ -12,6 +12,41 @@ import { useAgentController } from './controller';
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
+});
+
+it('keeps the Sandbox status neutral until its own lifecycle read resolves', async () => {
+  vi.useFakeTimers();
+  let resolveSandbox: (sandbox: SandboxDetail) => void = () => {};
+  const readSandbox = vi
+    .fn()
+    .mockImplementationOnce(
+      () => new Promise<SandboxDetail>((resolve) => (resolveSandbox = resolve)),
+    )
+    .mockResolvedValue({ ...sandboxFixture('retired'), revision: 4 });
+  const client = agentClient({
+    readAgent: async () => ({
+      ...AGENT_DETAIL,
+      sandbox: { ...AGENT_DETAIL.sandbox, status: 'retired' },
+    }),
+    readSandbox,
+  });
+  function ObservedAgent() {
+    const controller = useAgentController(client, 'agt_1');
+    return <AgentSurface agentId="agt_1" controller={controller} onNavigate={vi.fn()} />;
+  }
+  render(
+    <CmaClientProvider client={client}>
+      <ObservedAgent />
+    </CmaClientProvider>,
+  );
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  const sandbox = screen.getByRole('link', { name: 'Sandbox' });
+  expect(screen.queryByText('Sandbox · Deleted')).not.toBeInTheDocument();
+  await act(async () => resolveSandbox(sandboxFixture()));
+  expect(screen.getByRole('link', { name: 'Sandbox · Running' })).toBe(sandbox);
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
+  expect(readSandbox).toHaveBeenCalledTimes(2);
+  expect(screen.queryByText('Sandbox · Deleted')).not.toBeInTheDocument();
 });
 
 it('submits exactly once during a slow successful Sandbox refresh without losing the draft', async () => {
@@ -25,8 +60,7 @@ it('submits exactly once during a slow successful Sandbox refresh without losing
       <AgentSurface
         agentId="agt_1"
         controller={controller}
-        detailsOpen={false}
-        onDetailsOpenChange={vi.fn()}
+
         onNavigate={vi.fn()}
       />
     );
@@ -45,8 +79,8 @@ it('submits exactly once during a slow successful Sandbox refresh without losing
   );
   const draft = screen.getByRole('textbox', { name: 'Message' });
   fireEvent.change(draft, { target: { value: 'Send while refreshing' } });
-  // Previously the observation expired here, two seconds before this read completed.
-  await act(() => vi.advanceTimersByTimeAsync(10_500));
+  // Start the settled-idle read and keep it pending while submitting.
+  await act(() => vi.advanceTimersByTimeAsync(65_500));
   expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled();
   expect(draft).toHaveValue('Send while refreshing');
   expect(
@@ -55,6 +89,8 @@ it('submits exactly once during a slow successful Sandbox refresh without losing
   await act(async () => {
     fireEvent.submit(screen.getByRole('form', { name: 'Message Agent' }));
   });
+  expect(runAgent).not.toHaveBeenCalled();
+  await act(() => vi.advanceTimersByTimeAsync(1500));
   expect(runAgent).toHaveBeenCalledOnce();
   await act(() => vi.advanceTimersByTimeAsync(1500));
   expect(runAgent).toHaveBeenCalledOnce();
@@ -100,8 +136,7 @@ it('retains usage and drafts across lifecycle changes without polling machine re
       <AgentSurface
         agentId="agt_1"
         controller={controller}
-        detailsOpen={false}
-        onDetailsOpenChange={vi.fn()}
+
         onNavigate={vi.fn()}
       />
     );
@@ -115,18 +150,20 @@ it('retains usage and drafts across lifecycle changes without polling machine re
   expect(readSandbox).toHaveBeenCalledOnce();
   expect(readAgentResources).not.toHaveBeenCalled();
   await act(async () => acceptInitial(sandbox));
-  await act(() => vi.advanceTimersByTimeAsync(10000));
-  expect(readSandbox).toHaveBeenCalledTimes(3);
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
+  expect(readSandbox).toHaveBeenCalledTimes(2);
   expect(readAgentResources).not.toHaveBeenCalled();
   expect(screen.queryByLabelText('Sandbox resources')).not.toBeInTheDocument();
-  const ring = screen.getByRole('button', { name: /^Agent settings:/ });
-  expect(ring).toHaveAccessibleDescription(/Total tokens.*120 input · 60 output/);
+  expect(screen.getByRole('button', { name: /^Context usage:/ })).toBeVisible();
+  expect(screen.getByRole('button', { name: /^Context usage:/ })).toHaveAccessibleDescription(
+    /Agent total.*120 input · 60 output/,
+  );
   expect(document.querySelector('.context-ring')).toBeNull();
   const draft = screen.getByRole('textbox', { name: 'Message' });
   fireEvent.change(draft, { target: { value: 'Preserve this draft' } });
   expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled();
   sandbox = sandboxFixture('active');
-  await act(() => vi.advanceTimersByTimeAsync(5000));
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
   expect(readAgentResources).not.toHaveBeenCalled();
   expect(screen.queryByLabelText('Sandbox resources')).not.toBeInTheDocument();
   expect(draft).toHaveValue('Preserve this draft');
@@ -149,14 +186,9 @@ it.each(['minimum', 'maximum', 'changing'] as const)(
       return sandbox;
     });
     const client = agentClient({ readSandbox, runAgent });
-    const observeNext = async () => {
+    const observeNext = async (interval: number) => {
       const previous = readSandbox.mock.calls.length;
-      for (
-        let elapsed = 0;
-        elapsed < 5500 && readSandbox.mock.calls.length === previous;
-        elapsed += 100
-      )
-        await act(() => vi.advanceTimersByTimeAsync(100));
+      await act(() => vi.advanceTimersByTimeAsync(interval));
       expect(readSandbox.mock.calls.length).toBeGreaterThan(previous);
     };
     function ObservedAgent() {
@@ -165,8 +197,7 @@ it.each(['minimum', 'maximum', 'changing'] as const)(
         <AgentSurface
           agentId="agt_1"
           controller={controller}
-          detailsOpen={false}
-          onDetailsOpenChange={vi.fn()}
+
           onNavigate={vi.fn()}
         />
       );
@@ -181,11 +212,11 @@ it.each(['minimum', 'maximum', 'changing'] as const)(
     fireEvent.change(draft, { target: { value: 'Keep this unsubmitted draft' } });
     expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled();
 
-    for (const [status, purpose, phase, label] of [
-      ['pausing', 'pause', 'capture_and_publish_checkpoint', 'Pausing'],
-      ['pausing', 'pause', 'teardown_runtime', 'Pausing'],
-      ['reviving', 'revive', 'home_restore', 'Resuming'],
-      ['rotating', 'image_rotation', 'publish_active', 'Updating runtime'],
+    for (const [status, opKind, phase, label] of [
+      ['pausing', 'pause_sandbox', 'executing', 'Pausing'],
+      ['pausing', 'pause_sandbox', 'fencing_rollback', 'Pausing'],
+      ['reviving', 'revive_sandbox', 'executing', 'Resuming'],
+      ['rotating', 'update_sandbox_image', 'executing', 'Updating environment'],
     ] as const) {
       // Exercise unchanged observations up to the maximum backoff before the
       // next phase. Assertions wait for its completed read within the bound.
@@ -194,7 +225,17 @@ it.each(['minimum', 'maximum', 'changing'] as const)(
         ...sandboxFixture(status),
         lifecycle: {
           ...sandboxFixture(status).lifecycle!,
-          operation: { purpose, phase, startedAt: '2026-09-08T00:00:00Z' },
+          operation: { opId: opKind, opKind, phase },
+          result:
+            status === 'reviving'
+              ? {
+                  state: 'in_progress',
+                  operationId: opKind,
+                  startedAt: '2026-09-08T00:00:00Z',
+                  continuing: true,
+                  actions: ['observe'],
+                }
+              : undefined,
           interruption:
             status === 'reviving'
               ? {
@@ -205,7 +246,7 @@ it.each(['minimum', 'maximum', 'changing'] as const)(
               : undefined,
         },
       };
-      await observeNext();
+      await observeNext(status === 'pausing' && phase === 'executing' ? 45_000 : 15_000);
       expect(draft).toBeEnabled();
       expect(draft).toHaveValue('Keep this unsubmitted draft');
       expect(draft).toHaveAccessibleDescription(new RegExp(label));
@@ -220,21 +261,21 @@ it.each(['minimum', 'maximum', 'changing'] as const)(
           'Recovering your sandbox',
         );
         expect(screen.getByText(/ran out of memory. Configured memory: 8 GiB/)).toBeInTheDocument();
-        expect(screen.getByText('Reconnecting your saved home')).toBeInTheDocument();
+        expect(screen.getByText('Operation in progress')).toBeInTheDocument();
       }
     }
 
     unavailable = true;
-    await observeNext();
-    expect(draft).toHaveAccessibleDescription(/Updating runtime/);
+    await observeNext(15_000);
+    expect(draft).toHaveAccessibleDescription(/Reconnecting/);
     expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
-    await observeNext();
+    await observeNext(5000);
     expect(draft).toHaveAccessibleDescription(/Reconnecting/);
     expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
     expect(draft).toHaveValue('Keep this unsubmitted draft');
     unavailable = false;
     sandbox = sandboxFixture('paused');
-    await observeNext();
+    await observeNext(5000);
     expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled();
     expect(draft).toHaveValue('Keep this unsubmitted draft');
     expect(runAgent).not.toHaveBeenCalled();

@@ -1,0 +1,217 @@
+.surface.surface {
+  gap: 0;
+  padding: 0;
+  border-color: var(--dsw-alias-border-l2);
+  font: var(--dsw-font-s-14);
+}
+
+.header,
+.footer {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+}
+
+.header {
+  justify-content: space-between;
+  padding: 16px 16px 12px 24px;
+}
+
+.header h2 {
+  margin: 0;
+  font: var(--dsw-font-base-strong-16);
+}
+
+.body {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  min-height: 0;
+  padding: 0 24px 8px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  scrollbar-gutter: stable;
+}
+
+.body p {
+  margin: 0;
+}
+
+.meta {
+  color: var(--dsw-alias-label-secondary);
+  font: var(--dsw-font-xs-13);
+}
+
+.services {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.services li {
+  padding-block: 8px;
+}
+
+.services li + li {
+  border-block-start: 1px solid var(--dsw-alias-border-l2);
+}
+
+.footer {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  min-height: 32px;
+  padding: 12px 24px 20px;
+}
+
+.notice,
+.warning,
+.outcome {
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 10px;
+  padding: 12px;
+  background: var(--dsw-alias-bg-layer-1);
+}
+
+.warning {
+  border-color: var(--dsw-alias-state-warn-secondary);
+  background: var(--dsw-alias-state-warn-tertiary);
+}
+
+.outcome {
+  margin: 0;
+  padding-block: 12px;
+  border: 0;
+  border-block-start: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 0;
+  color: var(--dsw-alias-label-secondary);
+  background: transparent;
+}
+
+.approval {
+  gap: 20px;
+  padding: 22px 24px 24px;
+  font: var(--dsw-font-s-14);
+}
+
+.approvalBody,
+.approvalScope {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+
+.approvalBody {
+  gap: 20px;
+  min-height: 0;
+  overflow: auto;
+}
+
+.approvalBody h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 24px;
+}
+
+.approvalBody h2:focus-visible {
+  box-shadow: none;
+}
+
+.approvalBody p {
+  margin: 8px 0 0;
+}
+
+.approvalBody .scopeNote {
+  margin: 0;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.failureHeading {
+  color: var(--dsw-alias-state-error-primary);
+}
+
+.announcement {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  overflow: hidden;
+}
+
+.approvedServices {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.connectionLabel {
+  display: block;
+  color: var(--dsw-alias-label-secondary);
+  font: var(--dsw-font-xs-13);
+}
+
+.approvalDisclosure {
+  border-block-start: 1px solid var(--dsw-alias-border-l2);
+}
+
+.approvalDisclosure ul {
+  margin-inline-start: 19px;
+}
+
+.approvalDisclosure .disclosureButton {
+  justify-content: flex-start;
+  gap: 8px;
+  height: 36px;
+  padding: 0;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.chevron {
+  width: 6px;
+  height: 6px;
+  margin-inline: 2px 5px;
+  border-block-start: 1px solid currentColor;
+  border-inline-end: 1px solid currentColor;
+  transform: rotate(45deg);
+}
+
+.disclosureButton[aria-expanded='true'] .chevron {
+  transform: rotate(135deg);
+}
+
+.approvalFooter {
+  display: flex;
+  flex-wrap: wrap;
+  flex: none;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+@media (min-width: 861px) {
+  .approvalFooter > button {
+    min-height: 40px;
+  }
+}
+
+@media (max-width: 480px) {
+  .approvalDisclosure .disclosureButton {
+    height: 44px;
+  }
+}
+
+@media (max-width: 480px), (max-height: 480px) {
+  .body {
+    flex: none;
+    overflow: visible;
+  }
+
+  .header,
+  .body,
+  .footer {
+    padding-inline: 16px;
+  }
+}

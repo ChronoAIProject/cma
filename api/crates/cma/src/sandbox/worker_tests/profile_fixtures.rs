@@ -1,4 +1,5 @@
 use super::*;
+use layer2_core::profiles::store::{SandboxProfileStore, WorkspaceProfileStore};
 
 pub(super) fn bounds() -> ProfileCapacityBounds {
     ProfileCapacityBounds {
@@ -11,6 +12,13 @@ pub(super) fn bounds() -> ProfileCapacityBounds {
 
 pub(super) async fn seed_workspace_profile(
     profiles: &InMemoryProfileStore,
+    index: u16,
+) -> WorkspaceProfileRef {
+    seed_empty_workspace_profile(profiles, index).await
+}
+
+pub(super) async fn seed_empty_workspace_profile(
+    profiles: &dyn WorkspaceProfileStore,
     index: u16,
 ) -> WorkspaceProfileRef {
     let id = WorkspaceProfileId(format!("wkp_worker_{index}"));
@@ -51,7 +59,28 @@ pub(super) async fn seed_sandbox_profile(
     commands: Vec<String>,
     workspace_profiles: Vec<WorkspaceProfileRef>,
 ) -> SandboxProfileRef {
-    let id = SandboxProfileId("sbp_worker".into());
+    seed_sandbox_profile_with_capacity(
+        profiles,
+        SandboxProfileId("sbp_worker".into()),
+        commands,
+        workspace_profiles,
+        layer3_adapter::SandboxCapacity {
+            cpu_millis: 1_000,
+            memory_mib: 2_048,
+        },
+        None,
+    )
+    .await
+}
+
+pub(crate) async fn seed_sandbox_profile_with_capacity(
+    profiles: &dyn SandboxProfileStore,
+    id: SandboxProfileId,
+    commands: Vec<String>,
+    workspace_profiles: Vec<WorkspaceProfileRef>,
+    capacity: layer3_adapter::SandboxCapacity,
+    runtime_image: Option<String>,
+) -> SandboxProfileRef {
     profiles
         .create_sandbox_profile(SandboxProfile {
             internal: false,
@@ -64,10 +93,10 @@ pub(super) async fn seed_sandbox_profile(
             forked_from: None,
             uses_count: 0,
             draft: SandboxProfileContent {
-                runtime_image: None,
-                cpu_millis: 1_000,
-                memory_mib: 2_048,
-                nyxid_services: vec![ServiceId::new("profile-service")],
+                runtime_image,
+                cpu_millis: capacity.cpu_millis,
+                memory_mib: capacity.memory_mib,
+                service_scopes: vec![ServiceId::new("profile-service")],
                 agent_provider: AgentProvider::Codex,
                 model_access: ModelAccess::ChronoaiManaged,
                 max_workspaces: 4,

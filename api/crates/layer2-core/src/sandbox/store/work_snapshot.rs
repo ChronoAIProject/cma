@@ -44,6 +44,11 @@ pub fn workspace_content_matches(
         return false;
     }
     let mut expected = expected.clone();
+    // A claimed Workspace can carry the numbered lease separately from its
+    // persisted aggregate. Callers check numbered authority at the write.
+    if actual.operation_lease().is_none() {
+        expected.hydrate_operation_lease(None);
+    }
     if let (Some(old), Some(now)) = (&mut expected.work.lease, &actual.work.lease) {
         if old.holder == now.holder && old.fence == now.fence && old.expires_at <= now.expires_at {
             old.expires_at.clone_from(&now.expires_at);

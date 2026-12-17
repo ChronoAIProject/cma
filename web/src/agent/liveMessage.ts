@@ -1,5 +1,5 @@
 import type { AgentLiveEvent } from '../api/types';
-import type { ConversationMessage, ConversationState } from './model';
+import type { ConversationMessage, ConversationState, LiveStreamProgress } from './model';
 import { upsert } from './conversationValues';
 
 /** A durable message replaces the pending live block, never appends a second copy. */
@@ -91,7 +91,7 @@ export function liveMessage(state: ConversationState, event: AgentLiveEvent): Co
     );
   }
   if (event.type === 'TEXT_MESSAGE_CONTENT') {
-    if (typeof event.delta !== 'string') return state;
+    if (typeof event.delta !== 'string' || event.delta === '') return state;
     const message =
       current ??
       (event['cma:live'] === true
@@ -103,16 +103,49 @@ export function liveMessage(state: ConversationState, event: AgentLiveEvent): Co
             status: 'streaming' as const,
             at: event.timestamp,
             liveOnly: true,
+            livePrefixUnverified: state.livePrefixUnverifiedRun === event.runId || undefined,
             renderKey: id,
           }
         : undefined);
-    return message === undefined
-      ? state
-      : put(state, {
-          ...message,
-          at: message.at ?? event.timestamp,
-          content: `${message.content}${event.delta}`,
-        });
+    if (message === undefined) return state;
+    const progress = liveStreamProgress(state, event, event.delta, message.liveProgress);
+    return put(progress === undefined ? state : { ...state, lastLiveProgress: progress.received }, {
+      ...message,
+      at: message.at ?? event.timestamp,
+      progressAt: progress?.observedAt ?? message.progressAt,
+      liveProgress: progress ?? message.liveProgress,
+      content: `${message.content}${event.delta}`,
+    });
   }
   return current === undefined ? state : put(state, { ...current, status: 'complete' });
+}
+
+export function liveStreamProgress(
+  state: ConversationState,
+  event: AgentLiveEvent,
+  delta: string,
+  current?: LiveStreamProgress,
+): LiveStreamProgress | undefined {
+  if (delta.trim() === '' || event.runId !== state.activeRunId) return undefined;
+  const after = event['cma:after'];
+  const afterSequence =
+    event['cma:live'] === true &&
+    typeof after === 'number' &&
+    Number.isSafeInteger(after) &&
+    after >= 0 &&
+    after <= state.cursor
+      ? after
+      : undefined;
+  if (
+    current?.afterSequence !== undefined &&
+    (afterSequence === undefined || afterSequence < current.afterSequence)
+  )
+    return undefined;
+
+  return {
+    received: (state.lastLiveProgress ?? 0) + 1,
+    afterSequence,
+    receivedAt: afterSequence === undefined ? undefined : performance.now(),
+    observedAt: event.timestamp,
+  };
 }

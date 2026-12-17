@@ -18,5 +18,5 @@ export default defineConfig({
   timeout: 30_000,
   reporter: 'list',
   outputDir: mkdtempSync(join(tmpdir(), 'cma-auth-return-')),
-  use: { baseURL, serviceWorkers: 'block', trace: 'off', video: 'off' },
+  use: { baseURL, headless: true, serviceWorkers: 'block', trace: 'off', video: 'off' },
 });

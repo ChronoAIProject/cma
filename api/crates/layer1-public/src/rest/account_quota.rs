@@ -1,0 +1,106 @@
+//! Personal quota observations for a verified account.
+use std::sync::Arc;
+
+use axum::{
+    extract::{Extension, State},
+    http::{header, HeaderValue, StatusCode},
+    response::{IntoResponse, Response},
+    routing::get,
+    Json, Router,
+};
+use layer2_core::{account_deletion::OwnerSessionAuthority, Caller};
+use serde::Serialize;
+use utoipa::ToSchema;
+
+use crate::{AuthMethod, AuthenticatedCaller};
+
+#[derive(Serialize, ToSchema)]
+pub struct AccountQuota {
+    /// Owner Sandbox slots, including charged Sandboxes that are retiring.
+    #[schema(required = true)]
+    pub sandboxes: Option<SandboxQuota>,
+    pub daily_model_budget: DailyModelBudget,
+    pub request_rates: RequestRates,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct SandboxQuota {
+    pub limit: u16,
+    pub used: u64,
+    pub available: u64,
+    pub observed_at: String,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum DailyModelBudget {
+    Inactive,
+    Unavailable,
+    Active {
+        /// Configured accounting units for the current window.
+        limit_units: u64,
+        /// Includes outstanding reservations. Null until the owner ledger exists.
+        #[schema(required = true)]
+        available_units: Option<u64>,
+        reset_at: String,
+    },
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct RequestRates {
+    pub default_per_minute: u32,
+    pub create_per_minute: u32,
+    /// Dedicated rate for Agent input. The set of routes depends on the rollout.
+    pub input_per_minute: u32,
+    pub response_input_tier: bool,
+}
+
+#[async_trait::async_trait]
+pub trait AccountQuotaReader: Send + Sync {
+    async fn read(&self, caller: &Caller) -> AccountQuota;
+}
+
+pub fn router(reader: Arc<dyn AccountQuotaReader>) -> Router {
+    Router::new()
+        .route("/api/v1/account/quota", get(read))
+        .with_state(reader)
+        .layer(axum::middleware::map_response(private_no_store))
+}
+
+/// Observe the currently signed-in account's applicable limits and daily window.
+#[utoipa::path(get, path = "/api/v1/account/quota", tag = "account",
+    responses((status = 200, body = AccountQuota), (status = 401), (status = 403)))]
+async fn read(
+    State(reader): State<Arc<dyn AccountQuotaReader>>,
+    AuthenticatedCaller(caller): AuthenticatedCaller,
+    method: Option<Extension<AuthMethod>>,
+    authority: Option<Extension<OwnerSessionAuthority>>,
+) -> Response {
+    if method.is_some()
+        || authority.is_none_or(|Extension(authority)| authority.subject() != &caller.subject)
+    {
+        let status = StatusCode::FORBIDDEN;
+        return super::problem_response(
+            status,
+            super::problem_document(
+                status,
+                "account-quota-requires-owner-session",
+                "Account quota requires a verified personal sign-in.",
+                "account_quota_requires_owner_session",
+            ),
+        );
+    }
+    Json(reader.read(&caller).await).into_response()
+}
+
+async fn private_no_store(mut response: Response) -> Response {
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, no-store"),
+    );
+    response
+}
+
+#[derive(utoipa::OpenApi)]
+#[openapi(paths(read))]
+pub(super) struct AccountQuotaApi;

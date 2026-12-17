@@ -1,5 +1,7 @@
 #[path = "media_delivery_authority_tests.rs"]
 mod authority_tests;
+#[path = "media_timeout_tests.rs"]
+mod timeout_tests;
 use super::{
     adapter_test_server::HttpServer, delivery_tests::accepted, media_delivery::MediaDelivery,
     media_obligations::*, media_response_store::NativeOutcome, media_worker::MediaResponseDelivery,
@@ -325,7 +327,11 @@ async fn media_response_unknown_local_intent_is_retained_and_not_resent_after_re
             MediaContinuationKind::Original,
             "completed",
             "Processed the persisted attachment.",
-            Some(super::CustomCheckpoint::new(&event, &body, true)),
+            Some(super::CustomCheckpoint::new(
+                &event,
+                &body.delivery.policy.sinks,
+                true,
+            )),
         )
         .await
         .unwrap();

@@ -7,6 +7,7 @@ pub(super) fn anonymous_path(path: &str) -> bool {
             | "/api/v1/agui/capabilities"
             | "/api/v1/triggers/public/{public_id}"
             | "/api/v1/triggers/public/{public_id}/badge.svg"
+            | "/api/v1/triggers/public/{public_id}/button/{placement_id}"
             | "/api/v1/triggers/public/{public_id}/open/{placement_id}"
             | "/api/v1/triggers/public/{public_id}/entry-intent"
     )
@@ -73,7 +74,11 @@ pub(super) fn secure_operations(document: &mut utoipa::openapi::OpenApi) {
             operation.operation_id = Some(operation_id(method, path));
             operation.security = Some(if anonymous_path(path) {
                 Vec::new()
-            } else if path == crate::rest::worker_credentials::WORKER_CLASSIFIER_PATH {
+            } else if matches!(
+                path.as_str(),
+                crate::rest::worker_credentials::WORKER_CLASSIFIER_PATH
+                    | crate::rest::admin::runtime_switches::PROJECTION_PATH
+            ) {
                 vec![SecurityRequirement::new(
                     "bearerAuth",
                     std::iter::empty::<String>(),

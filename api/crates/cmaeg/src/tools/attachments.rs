@@ -27,6 +27,7 @@ use cmaeg_core::{
     problem::{Problem, ProblemCode},
     seal::EventRef,
 };
+use cmaeg_tools::attachments as pure;
 use std::{sync::Arc, time::Duration};
 use tokio::time::Instant;
 use tracing::{field::Empty, Instrument};
@@ -74,7 +75,7 @@ pub struct AttachmentRead {
 /// Whether an attachment index and a text page are within the protocol's
 /// bounds. Out-of-bounds values are malformed requests, not missing items.
 pub fn valid_request(index: u8, page: u32) -> bool {
-    index <= MAX_INDEX && (1..=MAX_PAGE).contains(&page)
+    pure::valid_request(index, page, MAX_INDEX, MAX_PAGE)
 }
 
 /// Every derivation failure has exactly one agent-facing reason. The match
@@ -275,21 +276,34 @@ enum Plan {
 }
 
 fn plan(family: Family, view: AttachmentViewKind) -> Plan {
-    use AttachmentViewKind as View;
-    match (family, view) {
-        (_, View::Download) => Plan::Link,
-        (Family::Image, View::Auto | View::Image) => Plan::Derive(Artifact::Image),
-        (Family::Image, View::Text | View::Frames) => Plan::Unsupported(Some(USE_IMAGE_NOTICE)),
-        (Family::Audio, View::Auto | View::Text) => Plan::Derive(Artifact::Transcript),
-        (Family::Video, View::Auto) => Plan::VideoAuto,
-        (Family::Video, View::Text) => Plan::Derive(Artifact::Transcript),
-        (Family::Video, View::Frames) => Plan::Derive(Artifact::Visuals),
-        (Family::Video, View::Image) => Plan::Unsupported(Some(USE_FRAMES_NOTICE)),
-        (Family::Text, View::Auto | View::Text) => Plan::Derive(Artifact::Text),
-        (Family::Other, View::Auto) => Plan::MetadataOnly,
-        (Family::Audio, View::Image | View::Frames)
-        | (Family::Text, View::Image | View::Frames)
-        | (Family::Other, View::Image | View::Text | View::Frames) => Plan::Unsupported(None),
+    let family = match family {
+        Family::Image => pure::Family::Image,
+        Family::Audio => pure::Family::Audio,
+        Family::Video => pure::Family::Video,
+        Family::Text => pure::Family::Text,
+        Family::Other => pure::Family::Other,
+    };
+    let view = match view {
+        AttachmentViewKind::Auto => pure::ViewKind::Auto,
+        AttachmentViewKind::Image => pure::ViewKind::Image,
+        AttachmentViewKind::Text => pure::ViewKind::Text,
+        AttachmentViewKind::Frames => pure::ViewKind::Frames,
+        AttachmentViewKind::Download => pure::ViewKind::Download,
+    };
+    match pure::plan(family, view) {
+        pure::ReadPlan::Link => Plan::Link,
+        pure::ReadPlan::Derive(artifact) => Plan::Derive(match artifact {
+            pure::ArtifactKind::Image => Artifact::Image,
+            pure::ArtifactKind::Text => Artifact::Text,
+            pure::ArtifactKind::Transcript => Artifact::Transcript,
+            pure::ArtifactKind::Visuals => Artifact::Visuals,
+        }),
+        pure::ReadPlan::VideoAuto => Plan::VideoAuto,
+        pure::ReadPlan::Unsupported(hint) => Plan::Unsupported(hint.map(|hint| match hint {
+            pure::ViewHint::Image => USE_IMAGE_NOTICE,
+            pure::ViewHint::Frames => USE_FRAMES_NOTICE,
+        })),
+        pure::ReadPlan::MetadataOnly => Plan::MetadataOnly,
     }
 }
 
@@ -325,10 +339,10 @@ impl Reader<'_> {
         {
             Ok(download) => {
                 built.view.download = Some(download);
-                built.notices.push(DOWNLOAD_NOTICE.into());
+                built.push_notice(DOWNLOAD_NOTICE.into());
             }
             Err(LinkRefusal::NotPermitted) => {
-                built.notices.push(NOT_PERMITTED_NOTICE.into());
+                built.push_notice(NOT_PERMITTED_NOTICE.into());
                 built.unavailable(Reason::DownloadNotPermitted);
             }
             Err(LinkRefusal::RateLimited) => built.unavailable(Reason::RateLimited),
@@ -380,7 +394,7 @@ impl Reader<'_> {
                 Part::Pending(retry) => built.pending(retry),
                 Part::Failed(reason) => {
                     if artifact == Artifact::Visuals && reason == Reason::NotRetrievable {
-                        built.notices.push(NO_FRAMES_NOTICE.into());
+                        built.push_notice(NO_FRAMES_NOTICE.into());
                     }
                     built.unavailable(reason);
                 }
@@ -393,10 +407,12 @@ impl Reader<'_> {
                 built.video(frames, transcript);
             }
             Plan::Unsupported(notice) => {
-                built.notices.extend(notice.map(str::to_owned));
+                if let Some(notice) = notice {
+                    built.push_notice(notice.to_owned());
+                }
                 built.unavailable(Reason::UnsupportedFormat);
             }
-            Plan::MetadataOnly => built.notices.push(BINARY_NOTICE.into()),
+            Plan::MetadataOnly => built.push_notice(BINARY_NOTICE.into()),
         }
         built.finish()
     }
@@ -413,3 +429,7 @@ mod tests {
         assert!(!valid_request(0, 0) && !valid_request(0, MAX_PAGE + 1));
     }
 }
+
+#[cfg(test)]
+#[path = "attachment_policy_tests.rs"]
+mod policy_tests;

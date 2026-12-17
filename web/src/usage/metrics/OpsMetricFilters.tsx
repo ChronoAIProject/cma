@@ -1,6 +1,10 @@
+import { Form } from '../../ui/Form';
+import { useEffect, useId, useRef, useState } from 'react';
+import styles from './OpsMetricFilters.module.css';
+import { AsyncStatus } from '../../ui/AsyncStatus';
 import { useMetricFilterDraft } from './useMetricFilterDraft';
+import { CustomRangeFields, invalidLocalBoundary } from './CustomRangeFields';
 import { Button } from '../../ui/Button';
-import { Input } from '../../ui/Input';
 import { Picker } from '../../ui/Picker';
 import { FilterOptionPicker } from './FilterOptionPicker';
 import {
@@ -11,16 +15,6 @@ import {
   type Range,
   type Selection,
 } from './model';
-
-function localInput(value: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return '';
-  return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
-}
-function utcValue(value: string): string {
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? '' : date.toISOString();
-}
 
 export function OpsMetricFilters({
   api,
@@ -33,26 +27,97 @@ export function OpsMetricFilters({
   readonly active: boolean;
   readonly onApply: (value: Selection) => void;
 }) {
-  const { draft, error, changed, update: updateDraft, setError } = useMetricFilterDraft(selection);
-  const update = (next: Partial<Selection>) => updateDraft({ ...draft, ...next });
+  const {
+    draft,
+    fromInput,
+    toInput,
+    changed,
+    invalidSubmit,
+    rejectSubmit,
+    update: updateDraft,
+    clearError,
+  } = useMetricFilterDraft(selection, true);
+  const validationId = useId();
+  const lastApplied = useRef('');
+  const custom = draft.range === 'custom';
+  const complete =
+    !custom ||
+    (draft.from &&
+      draft.to &&
+      !invalidLocalBoundary(draft.from) &&
+      !invalidLocalBoundary(draft.to));
+  let error = '';
+  if (custom && (complete || (selection.range === 'custom' && (!draft.from || !draft.to)))) {
+    try {
+      metricQuery(draft, true);
+    } catch (failure) {
+      error = failure instanceof Error ? failure.message : 'Invalid range.';
+    }
+  }
+  useEffect(() => {
+    if (!changed) {
+      lastApplied.current = '';
+      return;
+    }
+    if (!active || !complete || error) return;
+    const next = { ...draft, search: '', agent: '' };
+    const key = JSON.stringify(next);
+    if (lastApplied.current === key) return;
+    const commit = () => {
+      lastApplied.current = key;
+      onApply(next);
+    };
+    if (
+      !custom ||
+      draft.owner !== selection.owner ||
+      (draft.from === selection.from && draft.to === selection.to)
+    ) {
+      commit();
+      return;
+    }
+    const timer = setTimeout(commit, 350);
+    return () => clearTimeout(timer);
+  }, [
+    active,
+    changed,
+    complete,
+    custom,
+    draft,
+    error,
+    onApply,
+    selection.from,
+    selection.owner,
+    selection.to,
+  ]);
+  const update = (next: Partial<Selection>) => {
+    // A partially edited date must never leave controls targeting the previous owner.
+    if (next.owner !== undefined && (!complete || error)) {
+      updateDraft({ ...selection, ...next, range: '24h', from: '', to: '' });
+    } else updateDraft((current) => ({ ...current, ...next }));
+  };
+  const [expanded, setExpanded] = useState(false);
+  const filtersId = useId();
+  const extraCount = [draft.status, draft.runtime, draft.sandbox].filter(Boolean).length;
   return (
-    <form
-      className="usage-metric-filters"
+    <Form
+      invalidSubmit={invalidSubmit}
+      className={`usage-metric-filters ${styles.filters}`}
+      data-range={draft.range}
       data-admin="true"
       data-dropdowns="true"
       aria-label="Usage filters"
       onSubmit={(event) => {
         event.preventDefault();
-        try {
-          const next = { ...draft, search: '', agent: '' };
-          metricQuery(next, true);
-          setError('');
-          onApply(next);
-        } catch (failure) {
-          setError(failure instanceof Error ? failure.message : 'Invalid range.');
-        }
+        if (error || !complete) rejectSubmit();
       }}
     >
+      <FilterOptionPicker
+        api={api}
+        kind="owner"
+        value={draft.owner}
+        active={active}
+        onChange={(owner) => update({ owner, sandbox: '', agent: '' })}
+      />
       <label className="usage-filter-field">
         <span>Time range</span>
         <Picker
@@ -70,95 +135,76 @@ export function OpsMetricFilters({
           onChange={(range: Range) => update({ range })}
         />
       </label>
-      <FilterOptionPicker
-        api={api}
-        kind="owner"
-        value={draft.owner}
-        active={active}
-        onChange={(owner) => update({ owner, sandbox: '', agent: '' })}
-      />
-      <label className="usage-filter-field">
-        <span>Status</span>
-        <Picker
-          placement="usage-filter-control"
-          label="Usage Sandbox status"
-          value={draft.status}
-          searchable
-          options={[{ value: '', label: 'Any status' }, ...statusOptions]}
-          onChange={(status) => update({ status })}
-        />
-      </label>
-      <FilterOptionPicker
-        api={api}
-        kind="runtime"
-        value={draft.runtime}
-        active={active}
-        onChange={(runtime) => update({ runtime })}
-      />
-      <FilterOptionPicker
-        key={draft.owner}
-        api={api}
-        kind="sandbox"
-        owner={draft.owner || undefined}
-        value={draft.sandbox}
-        active={active}
-        onChange={(sandbox) => update({ sandbox, agent: '', search: '' })}
-      />
-      {draft.range === 'custom' && (
-        <>
-          <label className="usage-filter-field">
-            <span>From (local time)</span>
-            <Input
-              placement="usage-filter-control"
-              aria-label="Usage range from"
-              type="datetime-local"
-              required
-              value={localInput(draft.from)}
-              onChange={(event) => update({ from: utcValue(event.target.value) })}
-            />
-          </label>
-          <label className="usage-filter-field">
-            <span>To (local time)</span>
-            <Input
-              placement="usage-filter-control"
-              aria-label="Usage range to"
-              type="datetime-local"
-              required
-              value={localInput(draft.to)}
-              onChange={(event) => update({ to: utcValue(event.target.value) })}
-            />
-          </label>
-        </>
-      )}
-      {selection.search && (
-        <p role="status">
-          This saved report has a legacy search. Choose a Sandbox and apply filters to replace it.
-        </p>
-      )}
-      <div className="usage-filter-submit">
+      <div className={styles.toggle}>
         <Button
-          variant="primary"
-          type="submit"
-          placement="usage-filter-apply"
-          aria-label="Apply usage filters"
+          size="sm"
+          aria-expanded={expanded}
+          aria-controls={filtersId}
+          onClick={() => setExpanded(!expanded)}
         >
-          Apply filters
+          {expanded ? 'Fewer filters' : 'More filters'}
+          {extraCount > 0 ? ` (${extraCount})` : ''}
         </Button>
       </div>
+      <div className={styles.additional} id={filtersId} data-open={expanded}>
+        <label className="usage-filter-field">
+          <span>Status</span>
+          <Picker
+            placement="usage-filter-control"
+            label="Usage Sandbox status"
+            value={draft.status}
+            searchable
+            options={[{ value: '', label: 'Any status' }, ...statusOptions]}
+            onChange={(status) => update({ status })}
+          />
+        </label>
+        <FilterOptionPicker
+          api={api}
+          kind="runtime"
+          value={draft.runtime}
+          active={active}
+          onChange={(runtime) => update({ runtime })}
+        />
+        <FilterOptionPicker
+          key={draft.owner}
+          api={api}
+          kind="sandbox"
+          owner={draft.owner || undefined}
+          value={draft.sandbox}
+          active={active}
+          onChange={(sandbox) => update({ sandbox, agent: '', search: '' })}
+        />
+      </div>
+      <CustomRangeFields
+        draft={draft}
+        update={updateDraft}
+        fromInput={fromInput}
+        toInput={toInput}
+        errorId={error ? validationId : undefined}
+      />
+      {selection.search && (
+        <AsyncStatus as="p" live="polite">
+          A saved search is active.
+        </AsyncStatus>
+      )}
       <Button
+        variant="outline"
+        placement="usage-filter-clear"
         onClick={() => {
-          setError('');
-          onApply({ ...defaultSelection, sort: selection.sort, order: selection.order });
+          const next = { ...defaultSelection, sort: selection.sort, order: selection.order };
+          clearError();
+          updateDraft(selection);
+          lastApplied.current = '';
+          onApply(next);
         }}
       >
         Clear filters
       </Button>
-      {changed && (
-        <p className="usage-filter-notice" role="status">
-          Changes apply when you select Apply filters.
-        </p>
+      {error && (
+        <AsyncStatus as="p" live="assertive" className="usage-filter-range-error" id={validationId}>
+          {error}
+        </AsyncStatus>
       )}
-      {error && <p role="alert">{error}</p>}
-    </form>
+    </Form>
   );
 }

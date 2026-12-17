@@ -18,10 +18,19 @@ export interface AnswerDeliveryAccess {
     'answerDeliverables' | 'readAnswerDeliverable' | 'downloadAnswerDeliverable'
   > &
     Partial<Pick<Cma['agents'], 'confirmTaskDelivery'>>;
-  readonly authority?: unknown;
+  readonly authority?: object;
 }
 
-export const AnswerDeliveryContext = createContext<AnswerDeliveryAccess | undefined>(undefined);
+export interface AnswerDeliveryRecheck {
+  readonly kind: 'rechecking';
+  readonly agentId: string;
+  readonly viewerId: string;
+  readonly sourceId: number;
+}
+
+export type AnswerDeliveryScope = AnswerDeliveryAccess | AnswerDeliveryRecheck;
+
+export const AnswerDeliveryContext = createContext<AnswerDeliveryScope | undefined>(undefined);
 
 const DELIVERABLE_PREFIX = '<!--cma-deliverable:v1:';
 const PARAGRAPH_BOUNDARY = /(\n[ \t\r]*\n)/;

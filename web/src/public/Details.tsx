@@ -49,6 +49,12 @@ export function Details({
     <details className="public-details" open={expanded || undefined}>
       <summary>{publicCopy.details}</summary>
       <dl>
+        {preview.technical.machine_included ? (
+          <div>
+            <dt>Computer</dt>
+            <dd>Shared desktop</dd>
+          </div>
+        ) : null}
         <div>
           <dt>{publicCopy.model}</dt>
           <dd>{preview.technical.model ?? publicCopy.defaults}</dd>
@@ -90,8 +96,12 @@ export function Details({
           </details>
         </>
       ) : null}
-      <h3>{publicCopy.firstMessage}</h3>
-      <pre>{preview.first_message}</pre>
+      {preview.first_message.trim() ? (
+        <>
+          <h3>{publicCopy.firstMessage}</h3>
+          <pre>{preview.first_message}</pre>
+        </>
+      ) : null}
     </details>
   );
 }

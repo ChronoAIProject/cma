@@ -39,6 +39,57 @@ fn uri(id: &str) -> String {
     format!("/v1/channels/{id}/activity/history?from={from}&until={until}&limit=1")
 }
 #[tokio::test]
+async fn recent_http_and_stream_advertise_the_actual_history_reader_without_requiring_capture() {
+    for (enabled, indexed, expected) in [
+        (false, false, StatusCode::SERVICE_UNAVAILABLE),
+        (true, false, StatusCode::NOT_IMPLEMENTED),
+        (true, true, StatusCode::OK),
+    ] {
+        let (_server, mut state, request, creator) = fixture_app().await;
+        let history = history::ActivityHistory::new(
+            indexed.then(|| Arc::new(history::test_repository::Memory::default()) as Arc<_>),
+            Arc::new(fixture::keys()),
+            history::Config {
+                enabled,
+                capture: false,
+                ..Default::default()
+            },
+        );
+        state.activity = Arc::new((*state.activity).clone().with_history(Arc::new(history)));
+        let auth = OwnerFixture::start(&creator.subject).await;
+        state.creator_auth = Arc::new(auth.auth.clone());
+        let app = crate::http::management::management_router(state);
+        let id = request.channel.id.as_str();
+        let get = |path: String| {
+            let mut req = Request::builder().uri(path).body(Body::empty()).unwrap();
+            *req.headers_mut() = auth.headers.clone();
+            app.clone().oneshot(req)
+        };
+        let latest = get(format!("/v1/channels/{id}/activity")).await.unwrap();
+        let page: serde_json::Value =
+            serde_json::from_slice(&to_bytes(latest.into_body(), 8192).await.unwrap()).unwrap();
+        let stream = get(format!("/v1/channels/{id}/activity/stream"))
+            .await
+            .unwrap();
+        let mut frames = stream.into_body().into_data_stream();
+        let bytes = tokio::time::timeout(Duration::from_secs(2), frames.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let data = std::str::from_utf8(&bytes)
+            .unwrap()
+            .lines()
+            .find_map(|line| line.strip_prefix("data:"))
+            .unwrap();
+        let event: serde_json::Value = serde_json::from_str(data).unwrap();
+        assert_eq!(page["history_available"], expected.is_success());
+        assert_eq!(event["history_available"], page["history_available"]);
+        assert_eq!(get(uri(id)).await.unwrap().status(), expected);
+    }
+}
+
+#[tokio::test]
 async fn history_http_rechecks_permission_revocation_and_channel_deletion_per_page() {
     for refusal in ["permission", "revoked", "deleted"] {
         let (server, mut state, mut request, creator) = fixture_app().await;

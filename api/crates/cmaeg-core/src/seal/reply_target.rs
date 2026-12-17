@@ -6,7 +6,6 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use std::{fmt, str::FromStr};
-use utoipa::ToSchema;
 
 pub const REPLY_TARGET_TTL: i64 = 24 * 60 * 60;
 
@@ -22,9 +21,10 @@ pub struct ReplyTargetPayload {
     pub event: EventRefPayload,
 }
 
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(transparent)]
-#[schema(value_type = String)]
+#[cfg_attr(feature = "openapi", schema(value_type = String))]
 pub struct ReplyTargetRef(String);
 
 impl fmt::Debug for ReplyTargetRef {

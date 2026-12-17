@@ -58,6 +58,7 @@ pub(super) fn executor_with_timeout(
         executor,
         receiver,
         WorkItem {
+            admitted: None,
             identity: setup.plan.identity.clone(),
             target_id: setup.target().id.clone(),
         },
@@ -388,4 +389,22 @@ async fn persisted_pending_terminal_effect_and_settled_receipt_survive_crashes()
     ));
     assert!(rx.try_recv().is_err());
     assert_eq!(http.seen().iter().filter(|v| v.method == "POST").count(), 1);
+}
+
+#[path = "readiness_acknowledgement_tests.rs"]
+mod readiness_acknowledgement;
+
+#[tokio::test]
+async fn executor_future_stays_within_the_scheduler_allocation_budget() {
+    let setup = Setup::new(supported()).await;
+    let http = HttpServer::start().await;
+    let (runner, _replies, work) = executor(&setup, &http);
+    let future = runner.execute(&work);
+    let bytes = std::mem::size_of_val(future.as_ref().get_ref());
+    eprintln!("routed_executor_future_bytes={bytes}");
+    assert!(bytes <= 4096, "executor future retained {bytes} bytes");
+    assert!(
+        http.seen().is_empty(),
+        "layout measurement must not poll execution"
+    );
 }

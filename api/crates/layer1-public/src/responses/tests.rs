@@ -13,6 +13,75 @@ use crate::rest::agents_tests::{
 };
 
 #[tokio::test]
+async fn disconnected_conversation_create_holds_request_custody_until_creation_finishes() {
+    use layer2_core::{
+        sandbox::{
+            store::{AgentStore, PageRequest},
+            AgentContextDefaults, AgentContextError,
+        },
+        PlatformDefaults, SubjectId,
+    };
+    use std::{sync::Arc, time::Duration};
+    use tokio::sync::{Notify, Semaphore};
+    use tower::ServiceExt;
+
+    struct PausedDefaults {
+        entered: Arc<Notify>,
+        resume: Arc<Notify>,
+        defaults: PlatformDefaults,
+    }
+
+    #[async_trait::async_trait]
+    impl AgentContextDefaults for PausedDefaults {
+        async fn defaults(&self) -> Result<PlatformDefaults, AgentContextError> {
+            self.entered.notify_one();
+            self.resume.notified().await;
+            Ok(self.defaults.clone())
+        }
+    }
+
+    let entered = Arc::new(Notify::new());
+    let resume = Arc::new(Notify::new());
+    let (state, store) =
+        crate::rest::agents_tests::conversation_fixture_with_context_defaults(|defaults| {
+            Arc::new(PausedDefaults {
+                entered: entered.clone(),
+                resume: resume.clone(),
+                defaults,
+            })
+        })
+        .await;
+    let permits = Arc::new(Semaphore::new(1));
+    let permit = Arc::new(permits.clone().acquire_owned().await.unwrap());
+    let handler = tokio::spawn(crate::request_custody::scope(
+        permit,
+        super::router(state).oneshot(request(
+            Method::POST,
+            "/api/v1/conversations",
+            "owner-a",
+            None,
+            Some(json!({})),
+        )),
+    ));
+    tokio::time::timeout(Duration::from_secs(2), entered.notified())
+        .await
+        .expect("conversation creation must reach context resolution");
+    handler.abort();
+    assert!(handler.await.unwrap_err().is_cancelled());
+    assert!(permits.try_acquire().is_err());
+    resume.notify_one();
+    let _permit = tokio::time::timeout(Duration::from_secs(2), permits.acquire())
+        .await
+        .expect("creation must settle before its generation can retire")
+        .unwrap();
+    let agents = store
+        .list_agents(&SubjectId::new("owner-a"), &PageRequest::default())
+        .await
+        .unwrap();
+    assert_eq!(agents.items.len(), 1);
+}
+
+#[tokio::test]
 async fn a_stream_read_failure_does_not_fabricate_a_durable_response_failure() {
     let (state, _) = conversation_fixture().await;
     let agent = seeded_agent("agt_unreadable", AgentStatus::Working, 10, Some(3));

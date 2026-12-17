@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use super::marketplace_support::{
     collections_for_kind, collections_for_locator, decode_profile, driver_error,
     find_public_profile, find_revision, marketplace_summary, publication_metadata,
-    ProfileCollections, StoredRevision,
+    refuse_held_profile, ProfileCollections, StoredRevision,
 };
 use super::sandbox_mongo::{MongoProfileStore, DOCUMENT_SCHEMA_VERSION};
 
@@ -77,6 +77,14 @@ async fn query_collection(
         "last_revision": { "$gt": 0_i64 },
         "latest_published_at": { "$type": "string" },
     };
+    let held = store
+        .held_default_profiles
+        .read()
+        .expect("default Profile holds")
+        .clone();
+    if !held.is_empty() {
+        filter.insert("_id", doc! {"$nin": held});
+    }
     if let Some(text) = query
         .text
         .as_deref()
@@ -172,6 +180,7 @@ async fn resolve_revision(
     id: &str,
     revision: u32,
 ) -> Result<ResolvedProfileRevision, MarketplaceError> {
+    refuse_held_profile(store, id)?;
     let target = collections_for_kind(store, kind);
     let document = target
         .profiles
@@ -239,7 +248,7 @@ pub(super) async fn read_marketplace(
     locator: &MarketplaceLocator,
 ) -> Result<MarketplaceEntry, MarketplaceError> {
     let target = collections_for_locator(store, locator);
-    let (document, profile) = find_public_profile(target, locator.as_str()).await?;
+    let (document, profile) = find_public_profile(store, target, locator.as_str()).await?;
     let publication = publication_metadata(&document)?;
     if publication.revision == 0 {
         return Err(MarketplaceError::NotFound);

@@ -5,16 +5,26 @@ use layer2_core::Caller;
 
 #[tokio::test]
 async fn response_admission_reads_durable_open_before_ready_publication_without_retry() {
+    use crate::sandbox::agent_worker_tests::startup_scheduling_tests::{
+        claim_memory_startup, memory_startup_receipt,
+    };
     use tower::ServiceExt;
-    let harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
+    let harness = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
     let agent = harness.admit("response-before-ready", vec![]).await;
-    for _ in 0..3 {
-        harness.run(&agent.id, harness.now).await;
-    }
+    let claim = claim_memory_startup(&harness, &agent).await;
+    let receipt = memory_startup_receipt(&harness, &claim).await;
     let pending = harness.stored(&agent.id).await;
     assert_eq!(pending.status, AgentStatus::Starting);
-    assert_eq!(pending.work.step, AgentWorkStep::PublishReady);
-    assert!(pending.conversation.conversation_id.is_some());
+    assert_eq!(
+        pending.operation_lease().map(|lease| lease.op_kind),
+        Some(layer2_core::sandbox::lifecycle::MajorOpKind::StartAgent)
+    );
+    assert!(pending.conversation.conversation_id.is_none());
+    let resources = harness.backend.snapshot(&harness.runtime).await.unwrap();
+    assert_eq!(
+        resources.agents[&layer3_adapter::AgentSlot::new(agent.id.as_str())].to_string(),
+        receipt.conversation_id
+    );
     assert!(!harness
         .store
         .agent_log(&agent.id, 0, 100)
@@ -58,7 +68,7 @@ async fn response_admission_reads_durable_open_before_ready_publication_without_
     drop(response);
 }
 
-struct Authority(SubjectId);
+pub(super) struct Authority(pub(super) SubjectId);
 pub(super) fn context(owner: &SubjectId) -> CallerContext {
     CallerContext {
         credential_source: layer2_core::resource_access::CredentialSource::Retained,
@@ -106,6 +116,16 @@ impl OrganizationAuthority for Authority {
 }
 #[async_trait::async_trait]
 impl AgentCommandAdmissionAuthority for Authority {
+    async fn control_receipt_authority(
+        &self,
+        caller: &CallerContext,
+        credential: &str,
+        owner: &AgentOwner,
+    ) -> Result<AgentAuthorizationRevision, CommandAuthorizationError> {
+        self.command_admission_authority(caller, credential, owner)
+            .await
+    }
+
     async fn command_admission_authority(
         &self,
         caller: &CallerContext,
@@ -135,7 +155,11 @@ impl AgentCommandAuthorizer for Authority {
         &self,
         command: &AgentCommandEnvelope,
     ) -> Result<Caller, CommandAuthorizationError> {
-        if command.authorization.authority_id != "official-sdk-fixture"
+        let startup = command.authorization.authority_id
+            == format!("agent-startup:{}", command.correlation_id)
+            && command.source.reference == command.correlation_id
+            && command.actor == human_context(&self.0).actor;
+        if (command.authorization.authority_id != "official-sdk-fixture" && !startup)
             || command.owner
                 != (AgentOwner::Person {
                     subject: self.0.clone(),
@@ -154,7 +178,15 @@ pub(super) fn compose<S: FixtureStore>(
     worker_holder: &str,
 ) -> (Router, Arc<AgentCommandWorker>) {
     let authority = Arc::new(Authority(harness.workspace.owner.clone()));
-    compose_with_authority(harness, services, context, worker_holder, authority, None)
+    compose_with_authority(
+        harness,
+        services,
+        context,
+        worker_holder,
+        authority,
+        None,
+        None,
+    )
 }
 pub(super) fn compose_with_authority<S: FixtureStore, A>(
     harness: &Harness<S>,
@@ -163,6 +195,7 @@ pub(super) fn compose_with_authority<S: FixtureStore, A>(
     worker_holder: &str,
     authority: Arc<A>,
     bindings: Option<Arc<layer2_core::sandbox::binding::BindingAccessService>>,
+    cancel_wake: Option<Arc<tokio::sync::Notify>>,
 ) -> (Router, Arc<AgentCommandWorker>)
 where
     A: OrganizationAuthority + AgentCommandAdmissionAuthority + AgentCommandAuthorizer + 'static,
@@ -174,26 +207,23 @@ where
     let access = Arc::new(access);
     let services = services.with_resource_access(access.clone());
     let commands =
-        AgentCommandService::new(harness.store.clone(), access.clone(), authority.clone());
+        AgentCommandService::new(harness.store.clone(), access.clone(), authority.clone())
+            .with_cancel_wake(cancel_wake);
     let services = services.with_commands(commands.clone());
-    let worker = AgentCommandWorker::new(
-        harness.store.clone(),
-        Arc::new(crate::commands::ResourceCommandExecution {
-            source_guard: None,
-            authority,
-            access,
-            store: harness.store.clone(),
-            operations: services.operations(),
-            context: context.clone(),
-        }),
-        worker_holder.into(),
-    )
-    .unwrap();
+    let worker = resource_command_worker(
+        harness,
+        services.operations(),
+        context.clone(),
+        authority,
+        access,
+        worker_holder,
+    );
     let mut responses = layer1_public::responses::v2::ResponsesV2State::new(
         layer1_public::agent_page::AgentPageOrigin::new("https://cma.example").unwrap(),
         commands,
         services.reads(),
-    );
+    )
+    .with_control_receipt_lookup(true);
     if let Some(bindings) = bindings {
         responses = responses.with_bindings(bindings);
     }
@@ -202,6 +232,45 @@ where
         .merge(services.agent_events_router(Default::default(), harness.updates.clone()))
         .merge(layer1_public::responses::v2::router(responses));
     (router, worker)
+}
+
+pub(super) fn command_worker_for_live_registry<S: FixtureStore>(
+    harness: &Harness<S>,
+    context: Arc<AgentContextService>,
+    holder: &str,
+) -> Arc<AgentCommandWorker> {
+    let authority = Arc::new(Authority(harness.workspace.owner.clone()));
+    resource_command_worker(
+        harness,
+        AgentOperationService::new(harness.store.clone(), harness.registry.clone()),
+        context,
+        authority.clone(),
+        Arc::new(ResourceAccessService::new(harness.store.clone(), authority)),
+        holder,
+    )
+}
+
+fn resource_command_worker<S: FixtureStore>(
+    harness: &Harness<S>,
+    operations: Arc<AgentOperationService>,
+    context: Arc<AgentContextService>,
+    authority: Arc<dyn AgentCommandAuthorizer>,
+    access: Arc<ResourceAccessService>,
+    holder: &str,
+) -> Arc<AgentCommandWorker> {
+    AgentCommandWorker::new(
+        harness.store.clone(),
+        Arc::new(crate::commands::ResourceCommandExecution {
+            source_guard: None,
+            authority,
+            access,
+            store: harness.store.clone(),
+            operations,
+            context,
+        }),
+        holder.into(),
+    )
+    .unwrap()
 }
 
 #[tokio::test]

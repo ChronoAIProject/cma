@@ -1,0 +1,17 @@
+[
+  {
+    "source": "src/agent/files/FileExplorer.tsx",
+    "rules": ["data"]
+  },
+  {
+    "source": "src/agent/files/FileWorkspace.tsx",
+    "rules": ["data"],
+    "exceptions": {
+      "data": "Navigation and explicit file commands cancel with the workspace and selection."
+    }
+  },
+  {
+    "source": "src/agent/files/useFileDownload.ts",
+    "rules": ["data"]
+  }
+]

@@ -24,9 +24,7 @@ fn state(provider: &FakeProvider, cma: &FakeCma, nyxid: &FakeNyxid) -> Managemen
     state.providers = Arc::new(
         ProviderClient::new(registry, Duration::from_secs(1), Duration::from_secs(2), 8).unwrap(),
     );
-    state.native_telegram_message_events_writes_enabled = true;
     state.native_telegram_durable_admission_enabled = true;
-    state.multi_consumer_writes_enabled = true;
     state
 }
 async fn post(base: &str, body: &Value) -> reqwest::Response {
@@ -100,12 +98,10 @@ async fn telegram_message_events_owner_opt_in_requires_gates_and_provider_recove
     let provider = FakeProvider::start(FakeProviderConfig::default()).await;
     let cma = FakeCma::start(false).await;
     let nyxid = FakeNyxid::start().await;
-    for case in 0..4 {
+    for case in 0..2 {
         let mut state = state(&provider, &cma, &nyxid);
         match case {
-            0 => state.native_telegram_message_events_writes_enabled = false,
-            1 => state.native_telegram_durable_admission_enabled = false,
-            2 => state.multi_consumer_writes_enabled = false,
+            0 => state.native_telegram_durable_admission_enabled = false,
             _ => state.providers = management_state(&provider, &cma, &nyxid, key_ring(1)).providers,
         }
         let (base, stop, task) = serve_app(state).await;
@@ -123,9 +119,7 @@ async fn telegram_topic_owner_enrollment_is_automatic_and_independent_of_message
     let cma = FakeCma::start(false).await;
     let nyxid = FakeNyxid::start().await;
     let mut settings = state(&provider, &cma, &nyxid);
-    settings.native_telegram_message_events_writes_enabled = false;
-    settings.native_telegram_topic_lifecycle_enabled = true;
-    settings.native_telegram_topic_creation_enabled = true;
+    settings.native_telegram_topics_ready = true;
     let (base, stop, task) = serve_app(settings).await;
     for consent in ["topic_lifecycle", "topic_creation"] {
         let input = body(false);
@@ -184,22 +178,19 @@ async fn telegram_topic_owner_enrollment_is_automatic_and_independent_of_message
 }
 
 #[tokio::test]
-async fn telegram_topic_owner_opt_in_requires_own_gate_and_durable_recovery() {
+async fn telegram_topic_owner_opt_in_requires_topic_storage_and_durable_recovery() {
     let provider = FakeProvider::start(FakeProviderConfig::default()).await;
     let cma = FakeCma::start(false).await;
     let nyxid = FakeNyxid::start().await;
     for consent in ["topic_lifecycle", "topic_creation"] {
-        for case in 0..4 {
+        for case in 0..3 {
             let mut settings = state(&provider, &cma, &nyxid);
-            settings.native_telegram_topic_lifecycle_enabled = consent == "topic_lifecycle";
-            settings.native_telegram_topic_creation_enabled = consent == "topic_creation";
+            settings.native_telegram_topics_ready = true;
             match case {
                 0 => {
-                    settings.native_telegram_topic_lifecycle_enabled = false;
-                    settings.native_telegram_topic_creation_enabled = false;
+                    settings.native_telegram_topics_ready = false;
                 }
                 1 => settings.native_telegram_durable_admission_enabled = false,
-                2 => settings.multi_consumer_writes_enabled = false,
                 _ => {
                     settings.providers =
                         management_state(&provider, &cma, &nyxid, key_ring(1)).providers

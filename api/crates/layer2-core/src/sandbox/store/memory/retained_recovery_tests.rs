@@ -3,7 +3,7 @@ use crate::sandbox::lifecycle_test_support::{agent, log, NOW};
 use crate::sandbox::runtime_update_test_support::native;
 use crate::sandbox::{
     AgentStatus, RetainedRecoveryDisposition as D, RetainedRecoveryError,
-    RetainedRecoveryInspector, RetainedRecoveryService, RetainedRecoverySnapshot, SandboxWorkStep,
+    RetainedRecoveryInspector, RetainedRecoveryService, RetainedRecoverySnapshot, SandboxWorkState,
     TypedFailure,
 };
 use std::sync::{
@@ -21,7 +21,7 @@ fn fixture() -> (Arc<InMemorySandboxStore>, crate::Caller, SandboxId) {
         class: "restore_failed".into(),
         detail: "private provider detail".into(),
     });
-    sandbox.work.schedule(SandboxWorkStep::None, NOW.into());
+    sandbox.work = SandboxWorkState::settled(NOW.into());
     let id = sandbox.id.clone();
     let caller = crate::Caller {
         subject: sandbox.owner.clone(),
@@ -124,6 +124,37 @@ async fn owner_read_is_default_closed_and_cannot_mutate_records_or_logs() {
     let public = serde_json::to_string(&result).unwrap();
     assert!(!public.contains(id.as_str()));
     assert!(!public.contains("private"));
+}
+
+#[tokio::test]
+async fn outstanding_capture_defers_native_recovery_inspection() {
+    let (store, caller, id) = fixture();
+    let evidence = inspector(&store, false, false);
+    let service = RetainedRecoveryService::new(store.clone(), evidence.clone());
+    let before = {
+        let mut state = store.lock();
+        let sandbox = state.sandboxes.get_mut(&id).unwrap();
+        sandbox.lifecycle.checkpoint_capture = Some(
+            serde_json::from_value(serde_json::json!({
+                "capture_id": "a".repeat(64),
+                "started_at": NOW,
+                "runtime": sandbox.runtime,
+                "checkpoint_epoch": 1,
+                "phase": "resume_writers",
+                "work": { "ready_at": NOW, "next_fence": 1, "attempts": 0 }
+            }))
+            .unwrap(),
+        );
+        sandbox.validate().unwrap();
+        sandbox.clone()
+    };
+
+    let result = service.assess(&caller, &id).await.unwrap();
+
+    assert_eq!(result.disposition, D::AuthorityChanged);
+    assert!(!result.admission_enabled);
+    assert_eq!(evidence.calls.load(Ordering::SeqCst), 0);
+    assert_eq!(store.get_sandbox(&id).await.unwrap(), Some(before));
 }
 
 #[tokio::test]

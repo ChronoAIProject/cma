@@ -2,44 +2,77 @@
 
 use futures_util::TryStreamExt;
 use layer2_core::agent_ownership::{
-    Member, Membership, OwnershipError, OwnershipFailure, OwnershipLease, OwnershipStore,
-    OwnershipToken, DEFAULT_LEASE_MS, PROTOCOL_VERSION,
+    AgentPlacementTarget, HeartbeatError, LifecycleLeaseClaim, LifecycleResource, Member,
+    Membership, OwnershipError, OwnershipFailure, OwnershipLease, OwnershipStore, OwnershipToken,
+    ParentPlacement, ReconciliationOwner, DEFAULT_LEASE_MS, MEMBER_LEASE_MS, PROTOCOL_VERSION,
 };
+use layer2_core::sandbox::agent_io::InterruptBindReject;
 use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::AgentId;
+use layer2_core::{sandbox_shard_id, AgentId, SandboxId};
 use mongodb::bson::{doc, Document};
 use mongodb::{Client, ClientSession, Collection, Database};
 
-use super::durability::majority_collection;
 use super::sandbox_mongo::{
     commit_transaction, is_duplicate_key, is_transient, start_transaction, CommitOutcome,
 };
 
 mod acquisition;
+pub(crate) mod admission;
+mod binding_diagnostics;
 mod effects;
+pub(in crate::store) use effects::{CapturedFenceError, WORK_EPOCH};
 mod failure;
+mod incarnation;
+pub(super) use incarnation::terminated_incarnation_filter;
+mod lifecycle_renewal;
 mod membership;
 mod records;
 mod renewal_batch;
+mod renewal_diagnostics;
+mod startup;
 mod work_discovery;
-use records::{member_from, owner_from, token_filter};
+use records::token_filter;
+pub(super) use records::{member_from, owner_from};
+pub(crate) use startup::active_member;
 
-pub(super) const MEMBERS: &str = "cma_agent_manager_members";
+pub(in crate::store) const MEMBERS: &str = "cma_agent_manager_members";
 pub(super) const OWNERS: &str = "cma_agent_manager_owners";
-
 #[derive(Clone)]
 pub(crate) struct MongoAgentOwnership {
     client: Client,
+    heartbeat_client: Option<Client>,
     database: Database,
     members: Collection<Document>,
     owners: Collection<Document>,
     receiver_diagnostics_enabled: bool,
+    startup_document_containment: bool,
+    admission: Option<std::sync::Arc<admission::MemberAdmission>>,
 }
 
 /// Preserve driver labels until the owning transaction decides whether it can retry.
-pub(in crate::store) enum FenceError {
+pub(crate) enum FenceError {
     Domain(SandboxStoreError),
     Driver(mongodb::error::Error),
+}
+
+pub(in crate::store) enum ObservedFenceError {
+    Read(mongodb::error::Error),
+    Fence(FenceError),
+}
+
+impl From<FenceError> for ObservedFenceError {
+    fn from(error: FenceError) -> Self {
+        Self::Fence(error)
+    }
+}
+
+impl ObservedFenceError {
+    pub(in crate::store) fn into_fence_error(self) -> FenceError {
+        match self {
+            Self::Read(error) => FenceError::Driver(error),
+            Self::Fence(error) => error,
+        }
+    }
 }
 
 impl FenceError {
@@ -53,59 +86,6 @@ impl FenceError {
 }
 
 impl MongoAgentOwnership {
-    pub(crate) async fn open(client: &Client, name: &str) -> Result<Self, OwnershipError> {
-        let receiver_diagnostics_enabled = failure::diagnostics_enabled(std::env::var(
-            "CHRONO_AGENT_MANAGER_OWNERSHIP_DIAGNOSTICS_ENABLED",
-        ))?;
-        let database = client.database(name);
-        super::schema::initialize_collections(&database, &[MEMBERS, OWNERS])
-            .await
-            .map_err(unavailable)?;
-        let store = Self {
-            client: client.clone(),
-            receiver_diagnostics_enabled,
-            members: majority_collection(&database, MEMBERS),
-            owners: majority_collection(&database, OWNERS),
-            database,
-        };
-        store
-            .members
-            .create_index(
-                mongodb::IndexModel::builder()
-                    .keys(doc! {"expires_at": 1})
-                    .options(
-                        mongodb::options::IndexOptions::builder()
-                            .name("agent_manager_members_expiry".to_owned())
-                            .expire_after(std::time::Duration::ZERO)
-                            .build(),
-                    )
-                    .build(),
-            )
-            .await
-            .map_err(unavailable)?;
-        // Never expire owner rows: their epoch is the permanent high watermark.
-        store
-            .owners
-            .create_index(
-                mongodb::IndexModel::builder()
-                    .keys(doc! {"instance_id": 1, "expires_at": 1})
-                    .build(),
-            )
-            .await
-            .map_err(unavailable)?;
-        Ok(store)
-    }
-
-    async fn server_now(&self) -> Result<i64, OwnershipError> {
-        self.database
-            .run_command(doc! {"hello": 1})
-            .await
-            .map_err(unavailable)?
-            .get_datetime("localTime")
-            .map(|time| time.timestamp_millis())
-            .map_err(invalid)
-    }
-
     /// The driver aborts a dropped session only after its transaction's first
     /// command has returned. A caller cancelled while a first-command write is
     /// in flight would leave that write's locks on the server until the session
@@ -138,45 +118,121 @@ impl MongoAgentOwnership {
             .map_err(FenceError::into_store)
     }
 
-    pub(in crate::store) async fn fence_transaction_typed(
+    /// Fence the exact owner in the caller's effect transaction so takeover conflicts with publication.
+    pub(crate) async fn fence_transaction_typed(
         &self,
         token: &OwnershipToken,
         session: &mut ClientSession,
     ) -> Result<(), FenceError> {
-        self.open_with_read(&token.instance_id, session)
+        self.fence_transaction_observed(std::slice::from_ref(token), session)
             .await
-            .map_err(FenceError::Driver)?;
-        let member = self
-            .members
-            .update_one(
-                doc! {
-                    "_id": &token.instance_id, "draining": false,
-                    "protocol": i64::from(PROTOCOL_VERSION),
-                    "$expr": {"$gt": ["$expires_at", "$$NOW"]},
-                },
-                doc! {"$inc": {"effect_revision": 1_i64}},
-            )
-            .session(&mut *session)
-            .await
-            .map_err(FenceError::Driver)?;
-        if member.matched_count != 1 {
-            return Err(FenceError::Domain(SandboxStoreError::Conflict));
+            .map_err(ObservedFenceError::into_fence_error)
+    }
+
+    pub(super) async fn fence_transaction_observed(
+        &self,
+        tokens: &[OwnershipToken],
+        session: &mut ClientSession,
+    ) -> Result<(), ObservedFenceError> {
+        let token = tokens
+            .first()
+            .ok_or(FenceError::Domain(SandboxStoreError::Conflict))?;
+        let write_error = |phase, error: mongodb::error::Error| {
+            if matches!(error.kind.as_ref(),
+                mongodb::error::ErrorKind::Command(command) if command.code == 112)
+                || matches!(error.kind.as_ref(),
+                    mongodb::error::ErrorKind::Write(mongodb::error::WriteFailure::WriteError(write)) if write.code == 112)
+            {
+                tracing::warn!(agent_id = %token.agent_id, owner_epoch = token.epoch, phase,
+                    driver_code = 112, "Agent ownership fence write conflict");
+            }
+            FenceError::Driver(error)
+        };
+        let target = token.instance_id.as_str();
+        let live = doc! {
+            "_id": target, "draining": false, "protocol": i64::from(PROTOCOL_VERSION),
+            "$expr": {"$gt": ["$expires_at", "$$NOW"]},
+        };
+        let current = if self.local_effect(target) {
+            // The first operation is still read-only. Withdrawal writes each
+            // owner in the closing transaction, conflicting with the CAS below.
+            self.members
+                .find_one(live)
+                .projection(doc! {"_id": 1})
+                .session(&mut *session)
+                .await
+                .map_err(ObservedFenceError::Read)?
+                .is_some()
+        } else {
+            // A remote member may still be using the earlier drain protocol.
+            self.open_with_read(target, session)
+                .await
+                .map_err(ObservedFenceError::Read)?;
+            let operation = admission::PUBLISH_CONNECTION_DEADLINE
+                .try_with(|_| "publish_connection")
+                .unwrap_or("agent_effect");
+            if self.uses_member_admission(target)
+                && !super::transaction_terminal::session_is_admitted_for(session.id(), target)
+            {
+                tracing::error!(target: "cma_member_write", agent_id = %token.agent_id,
+                    target_member = %target, owner_epoch = token.epoch, operation,
+                    "Unadmitted manager member fence write");
+            }
+            let trace = super::member_write_diagnostics::MemberWrite::start(
+                operation,
+                target,
+                None,
+                Some(token),
+                Some(session.id()),
+            );
+            trace
+                .observe(
+                    self.members
+                        .update_one(live, doc! {"$inc": {"effect_revision": 1_i64}})
+                        .session(&mut *session),
+                )
+                .await
+                .map_err(|error| write_error("manager_member", error))?
+                .matched_count
+                == 1
+        };
+        if !current {
+            InterruptBindReject::ManagerMember.record();
+            return Err(FenceError::Domain(SandboxStoreError::Conflict).into());
         }
-        let matched = self
-            .owners
-            .update_one(
-                token_filter(token).map_err(|_| FenceError::Domain(SandboxStoreError::Conflict))?,
-                doc! {"$inc": {"effect_revision": 1_i64}},
-            )
-            .session(&mut *session)
-            .await
-            .map_err(FenceError::Driver)?
-            .matched_count;
-        if matched == 1 {
+        let update = doc! {"$inc": {"effect_revision": 1_i64}};
+        let invalid = |_| FenceError::Domain(SandboxStoreError::Conflict);
+        let result = if tokens.len() == 1 {
+            self.owners
+                .update_one(token_filter(token).map_err(invalid)?, update)
+                .session(&mut *session)
+                .await
+        } else {
+            self.owners
+                .update_many(
+                    renewal_batch::owner_filter(tokens).map_err(invalid)?,
+                    update,
+                )
+                .session(&mut *session)
+                .await
+        }
+        .map_err(|error| write_error("agent_owner", error))?;
+        if result.matched_count == tokens.len() as u64 {
             Ok(())
         } else {
-            Err(FenceError::Domain(SandboxStoreError::Conflict))
+            InterruptBindReject::AgentOwner.record();
+            Err(FenceError::Domain(SandboxStoreError::Conflict).into())
         }
+    }
+}
+
+impl ParentPlacement for MongoAgentOwnership {
+    fn preferred_member<'a>(
+        &self,
+        parent: &SandboxId,
+        membership: &'a Membership,
+    ) -> Result<Option<&'a Member>, OwnershipError> {
+        crate::agent_manager::shard_router::preferred_member(parent, membership)
     }
 }
 
@@ -195,25 +251,63 @@ impl OwnershipStore for MongoAgentOwnership {
         instance_id: &str,
         draining: bool,
     ) -> Result<Membership, OwnershipError> {
-        self.heartbeat_member(instance_id, draining).await
+        if !draining {
+            return self
+                .heartbeat_until(
+                    instance_id,
+                    tokio::time::Instant::now()
+                        + std::time::Duration::from_millis(
+                            layer2_core::agent_ownership::STORE_DEADLINE_MS,
+                        ),
+                )
+                .await
+                .map_err(HeartbeatError::into_ownership_error);
+        }
+        self.drain_member(instance_id).await
+    }
+
+    async fn heartbeat_until(
+        &self,
+        instance_id: &str,
+        until: tokio::time::Instant,
+    ) -> Result<Membership, HeartbeatError> {
+        self.heartbeat_sample_until(instance_id, until)
+            .await
+            .map(|(_, membership)| membership)
+    }
+
+    async fn heartbeat_sample_until(
+        &self,
+        instance_id: &str,
+        until: tokio::time::Instant,
+    ) -> Result<(tokio::time::Instant, Membership), HeartbeatError> {
+        self.heartbeat_with_readback(instance_id, until, until)
+            .await
+    }
+
+    async fn heartbeat_with_readback(
+        &self,
+        instance_id: &str,
+        write_until: tokio::time::Instant,
+        read_until: tokio::time::Instant,
+    ) -> Result<(tokio::time::Instant, Membership), HeartbeatError> {
+        let store = self
+            .heartbeat_client
+            .as_ref()
+            .map(|client| self.with_client(client));
+        store
+            .as_ref()
+            .unwrap_or(self)
+            .bounded_heartbeat(instance_id, write_until.min(read_until), read_until)
+            .await
     }
 
     async fn membership(&self) -> Result<Membership, OwnershipError> {
-        let now_ms = self.server_now().await?;
-        let rows: Vec<Document> = self
-            .members
-            .find(doc! {"$expr": {"$gt": ["$expires_at", "$$NOW"]}})
-            .await
-            .map_err(unavailable)?
-            .try_collect()
-            .await
-            .map_err(unavailable)?;
-        let membership = Membership {
-            now_ms,
-            members: rows.iter().map(member_from).collect::<Result<_, _>>()?,
-        };
-        membership.require_compatible()?;
-        Ok(membership)
+        self.current_membership().await
+    }
+
+    async fn member_expiry_confirmed(&self, instance_id: &str) -> Result<bool, OwnershipError> {
+        self.inspect_member_expiry(instance_id).await
     }
 
     async fn owner(&self, id: &AgentId) -> Result<Option<OwnershipLease>, OwnershipError> {
@@ -227,6 +321,13 @@ impl OwnershipStore for MongoAgentOwnership {
             .as_ref()
             .map(owner_from)
             .transpose()
+    }
+
+    async fn reconciliation_owners(
+        &self,
+        ids: &[&AgentId],
+    ) -> Result<Vec<ReconciliationOwner>, OwnershipError> {
+        self.read_reconciliation_owners(ids).await
     }
 
     async fn has_owner_history(&self, id: &AgentId) -> Result<bool, OwnershipError> {
@@ -243,11 +344,93 @@ impl OwnershipStore for MongoAgentOwnership {
         agent_id: &AgentId,
         instance_id: &str,
     ) -> Result<Option<OwnershipLease>, OwnershipError> {
-        self.acquire_owner(agent_id, instance_id).await
+        let target = self
+            .placement_target(agent_id)
+            .await?
+            .ok_or(OwnershipError::Stale)?;
+        self.acquire_target(&target, instance_id).await
+    }
+
+    async fn placement_target(
+        &self,
+        agent_id: &AgentId,
+    ) -> Result<Option<AgentPlacementTarget>, OwnershipError> {
+        let row = self
+            .database
+            .collection::<Document>(super::sandbox_mongo::AGENTS)
+            .find_one(doc! {"_id": agent_id.as_str()})
+            .projection(doc! {"sandbox_id": 1, "record.sandbox_id": 1, "shard_id": 1})
+            .await
+            .map_err(unavailable)?
+            .ok_or(OwnershipError::Stale)?;
+        let parent = row.get_str("sandbox_id").map_err(invalid)?;
+        let record = row.get_document("record").map_err(invalid)?;
+        let shard = row
+            .get_i64("shard_id")
+            .or_else(|_| row.get_i32("shard_id").map(i64::from))
+            .map_err(invalid)?;
+        if parent.is_empty()
+            || record.get_str("sandbox_id").map_err(invalid)? != parent
+            || i64::from(sandbox_shard_id(parent)) != shard
+        {
+            return Err(OwnershipError::Stale);
+        }
+        Ok(Some(AgentPlacementTarget {
+            agent_id: agent_id.clone(),
+            sandbox_id: SandboxId(parent.into()),
+        }))
+    }
+
+    async fn acquire_target(
+        &self,
+        target: &AgentPlacementTarget,
+        instance_id: &str,
+    ) -> Result<Option<OwnershipLease>, OwnershipError> {
+        self.acquire_owner(target, instance_id, self).await
+    }
+
+    fn parent_placement(&self) -> Option<&dyn ParentPlacement> {
+        Some(self)
+    }
+
+    async fn reconcile_acquisition(
+        &self,
+        agent_id: &AgentId,
+        instance_id: &str,
+    ) -> Result<Option<OwnershipToken>, OwnershipError> {
+        self.reconcile_owner_acquisition(agent_id, instance_id)
+            .await
     }
 
     async fn renew(&self, token: &OwnershipToken) -> Result<OwnershipLease, OwnershipError> {
-        self.renew_owner(token).await
+        self.renew_for_custody(token)
+            .await?
+            .ok_or_else(|| unavailable("renewal admission deadline exceeded"))
+    }
+
+    async fn renew_for_custody(
+        &self,
+        token: &OwnershipToken,
+    ) -> Result<Option<OwnershipLease>, OwnershipError> {
+        self.renew_owner_until(token, None).await
+    }
+
+    fn challenge_renewal(
+        self: std::sync::Arc<Self>,
+        token: &OwnershipToken,
+        until: tokio::time::Instant,
+    ) -> Option<layer2_core::agent_ownership::ChallengeRenewal> {
+        let token = token.clone();
+        Some(Box::pin(async move {
+            if let Some(admission) = self
+                .admission
+                .as_ref()
+                .filter(|_| self.local_effect(&token.instance_id))
+            {
+                return admission.challenges.renew(&self, token, until).await;
+            }
+            self.renew_owner_until(&token, Some(until)).await
+        }))
     }
 
     fn supports_batch_renewal(&self) -> bool {
@@ -258,7 +441,34 @@ impl OwnershipStore for MongoAgentOwnership {
         &self,
         tokens: &[OwnershipToken],
     ) -> Result<layer2_core::agent_ownership::RenewalBatch, OwnershipError> {
-        self.renew_owner_batch(tokens).await
+        self.renew_owner_batch(tokens, None).await
+    }
+
+    async fn renew_batch_until(
+        &self,
+        tokens: &[OwnershipToken],
+        until: tokio::time::Instant,
+    ) -> Result<layer2_core::agent_ownership::RenewalBatch, OwnershipError> {
+        self.renew_owner_batch(tokens, Some(until)).await
+    }
+
+    fn supports_batch_observation(&self) -> bool {
+        true
+    }
+
+    async fn observe_renewal_batch(
+        &self,
+        tokens: &[OwnershipToken],
+    ) -> Result<Vec<OwnershipLease>, OwnershipError> {
+        self.observe_batch(tokens).await
+    }
+
+    async fn renew_lifecycle_leases(
+        &self,
+        member: &str,
+        claims: &[LifecycleLeaseClaim],
+    ) -> Result<Vec<LifecycleLeaseClaim>, OwnershipError> {
+        self.renew_observed_lifecycle_leases(member, claims).await
     }
 
     async fn release(&self, token: &OwnershipToken) -> Result<(), OwnershipError> {
@@ -266,21 +476,33 @@ impl OwnershipStore for MongoAgentOwnership {
     }
 
     async fn check(&self, token: &OwnershipToken) -> Result<(), OwnershipError> {
-        self.members
-            .find_one(doc! {
+        let owner_filter = token_filter(token)?;
+        let member_filter = doc! {
+            "_id": &token.instance_id, "draining": false,
+            "protocol": i64::from(PROTOCOL_VERSION),
+            "$expr": {"$gt": ["$expires_at", "$$NOW"]},
+        };
+        let (member, owner) = tokio::try_join!(
+            async { self.members.find_one(member_filter).await },
+            async { self.owners.find_one(owner_filter).await },
+        )
+        .map_err(unavailable)?;
+        member.and(owner).ok_or(OwnershipError::Stale)?;
+        Ok(())
+    }
+
+    async fn live_lease_remaining_ms(&self, token: &OwnershipToken) -> Result<u64, OwnershipError> {
+        let member = membership::live_remaining_ms(
+            &self.members,
+            doc! {
                 "_id": &token.instance_id, "draining": false,
                 "protocol": i64::from(PROTOCOL_VERSION),
                 "$expr": {"$gt": ["$expires_at", "$$NOW"]},
-            })
-            .await
-            .map_err(unavailable)?
-            .ok_or(OwnershipError::Stale)?;
-        self.owners
-            .find_one(token_filter(token)?)
-            .await
-            .map_err(unavailable)?
-            .ok_or(OwnershipError::Stale)?;
-        Ok(())
+            },
+        )
+        .await?;
+        let owner = membership::live_remaining_ms(&self.owners, token_filter(token)?).await?;
+        Ok(member.min(owner))
     }
 
     async fn record_receiver_failure(
@@ -300,6 +522,8 @@ fn invalid(error: impl std::fmt::Display) -> OwnershipError {
     OwnershipError::Invalid(error.to_string())
 }
 
+#[cfg(test)]
+mod mongo_failure_containment_tests;
 #[cfg(test)]
 pub(crate) mod mongo_renewal_faults;
 #[cfg(test)]

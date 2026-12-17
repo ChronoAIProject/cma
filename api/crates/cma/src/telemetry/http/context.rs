@@ -14,6 +14,9 @@ const HEADER: &str = "x-cma-context-attempt";
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Enabled(pub bool);
 
+#[derive(Clone)]
+pub(crate) struct RuntimePolicy(pub Arc<cma_runtime_policy::SnapshotCell>);
+
 pub(super) struct Read {
     pub hash: Arc<str>,
     pub status: Option<u16>,
@@ -23,13 +26,20 @@ pub(super) struct Read {
 
 impl Read {
     pub fn start(request: &mut Request, route: &str) -> Option<Self> {
-        if !request
-            .extensions()
-            .get::<Enabled>()
-            .is_some_and(|flag| flag.0)
-            || request.method() != Method::GET
-            || route != ROUTE
-        {
+        if request.method() != Method::GET || route != ROUTE {
+            return None;
+        }
+        let extensions = request.extensions();
+        let enabled = extensions.get::<RuntimePolicy>().map_or_else(
+            || extensions.get::<Enabled>().is_some_and(|flag| flag.0),
+            |policy| {
+                crate::runtime_policy::enabled(
+                    policy.0.as_ref(),
+                    cma_runtime_policy::RuntimeSwitchKey::ManagerContextDiagnostics,
+                )
+            },
+        );
+        if !enabled {
             return None;
         }
         let mut values = request.headers().get_all(HEADER).iter();

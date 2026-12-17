@@ -69,7 +69,10 @@ async fn direct_cards_use_regional_create_or_exact_thread_reply_and_patch_string
             }
             let (client, io) = client(json!({"code":0,"data":data}));
             assert_eq!(
-                client.send_card(&token, &reply, &card()).await.unwrap(),
+                client
+                    .send_card(&token, &reply, &card(), None)
+                    .await
+                    .unwrap(),
                 "om_sent"
             );
             {

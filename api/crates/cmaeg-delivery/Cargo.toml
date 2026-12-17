@@ -1,0 +1,12 @@
+[package]
+name = "cmaeg-delivery"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+linkify = "0.10"
+pulldown-cmark = { version = "0.13", default-features = false }
+serde_json = { workspace = true }
+url = { workspace = true }

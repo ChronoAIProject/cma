@@ -61,7 +61,7 @@ export function browserHistory(onChange: () => void) {
     onChange();
     queueMicrotask(() => window.dispatchEvent(new Event('cma:navigate')));
   };
-  const navigate = (url: string, state: unknown, replace = false) => {
+  const navigate = (url: string, state: unknown, replace = false, onCommit?: () => void) => {
     if (restoring || replay) return;
     current = entry();
     const target = { url, state };
@@ -76,6 +76,7 @@ export function browserHistory(onChange: () => void) {
       };
       if (!('usageBackground' in fields(state))) delete nextState.usageBackground;
       window.history[replace ? 'replaceState' : 'pushState'](nextState, '', url);
+      onCommit?.();
       publish();
     });
   };

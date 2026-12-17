@@ -51,6 +51,8 @@ impl std::fmt::Debug for RuntimeStartupProbe {
 }
 
 impl RuntimeStartupFailure {
+    pub const START_LIMIT: u32 = 3;
+
     pub fn new(class: RuntimeStartupFailureClass, consecutive: u32) -> Self {
         Self {
             class,
@@ -89,6 +91,13 @@ pub(crate) struct StartupTermination {
     pub failed: bool,
     pub class: RuntimeStartupFailureClass,
     pub finished_at: std::time::SystemTime,
+}
+
+/// Previous termination from the currently proved runtime container's history.
+#[derive(Clone, Debug)]
+pub(crate) struct StartupHistory {
+    pub class: RuntimeStartupFailureClass,
+    pub duration: std::time::Duration,
 }
 
 #[cfg(test)]

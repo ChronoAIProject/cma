@@ -65,7 +65,7 @@ pub(in crate::store::sandbox_reconciliation) async fn apply_scoped(
             legacy.push(agent);
         }
     }
-    let mutation = match apply_sandbox_runtime_loss(&current, &evidence, request)
+    let mut mutation = match apply_sandbox_runtime_loss(&current, &evidence, request)
         .map_err(ApplyError::Domain)?
     {
         SandboxRuntimeLossApplication::Complete(outcome) => {
@@ -75,40 +75,83 @@ pub(in crate::store::sandbox_reconciliation) async fn apply_scoped(
         }
         SandboxRuntimeLossApplication::Persist(mutation) => mutation,
     };
-    let mut published = Vec::new();
-    let mut logs = Vec::new();
+    prepare_revive_children(&mut mutation, &evidence, request)?;
+    let mut published = AgentPublications::default();
     let mut receipts = Vec::new();
-    for (current, source) in segmented {
+    for (agent, source) in segmented {
         let change = mutation
             .agents
             .iter()
-            .find(|change| change.agent.id == current.id);
-        let result =
-            agents::scoped::publish_agent(store, &current, &source, change, request, &mut scope)
-                .await?;
-        published.push(result.agent);
-        logs.extend(result.logs);
+            .find(|change| change.agent.id == agent.id);
+        let result = agents::scoped::publish_agent(
+            store, &current, &agent, &source, change, request, &mut scope,
+        )
+        .await?;
+        if let Some(stop) = result.retired_stop {
+            published.retired_stops.insert(agent.id.clone(), stop);
+        }
+        published.agents.push(result.agent);
+        published.logs.extend(result.logs);
         receipts.extend(result.recorded);
     }
     let session = scope.release();
     // Legacy rows never receive adoption permission from the presence of a v2
     // sibling. Their original validator and append capacity rules still apply.
     let legacy = validate_agents(store, legacy, session).await?;
-    let (legacy, legacy_logs) = measure(
+    let legacy = measure(
         "agent_writes",
-        publish_agents(store, legacy, &mutation.agents, request, session),
+        publish_agents(store, &current, legacy, &mutation.agents, request, session),
     )
     .await?;
-    published.extend(legacy);
-    logs.extend(legacy_logs);
-    published.sort_by(|left, right| left.id.cmp(&right.id));
-    logs.sort_by(|left, right| (&left.agent_id, left.seq).cmp(&(&right.agent_id, right.seq)));
+    published.agents.extend(legacy.agents);
+    published.logs.extend(legacy.logs);
+    published.retired_stops.extend(legacy.retired_stops);
+    published
+        .agents
+        .sort_by(|left, right| left.id.cmp(&right.id));
+    published
+        .logs
+        .sort_by(|left, right| (&left.agent_id, left.seq).cmp(&(&right.agent_id, right.seq)));
     let mut result = persist_sandbox(
-        store, request, retirement, &current, last_seq, *mutation, published, logs, session,
+        store, request, retirement, &current, &row, last_seq, *mutation, published, session,
     )
     .await?;
     if let RecoveryApplication::Persist(receipt) = &mut result {
         receipt.segmented = receipts;
     }
     Ok(result)
+}
+
+pub(in crate::store::sandbox_reconciliation) async fn confirm_loss_member(
+    store: &MongoSandboxStore,
+    scope: &layer2_core::agent_ownership::WorkScope<'_>,
+    id: &layer2_core::SandboxId,
+    session: &mut ClientSession,
+) -> Result<(), ApplyError> {
+    let (_, _, members) = store.reconciliation_collections();
+    let member = members
+        .update_one(
+            crate::store::agent_ownership::active_member(scope),
+            doc! {"$inc": {"effect_revision": 1_i64}},
+        )
+        .session(session)
+        .await
+        .map_err(ApplyError::Driver)?;
+    let placed = store
+        .sandbox_admission_routing()
+        .and_then(|routing| routing.snapshot(tokio::time::Instant::now()))
+        .is_some_and(|view| {
+            view.placement_revision() == scope.placement_revision
+                && view.work_scope().is_some_and(|current| {
+                    current.member_instance_id == scope.member_instance_id
+                        && current
+                            .buckets
+                            .binary_search(&layer2_core::sandbox_shard_id(id.as_str()))
+                            .is_ok()
+                })
+        });
+    if member.matched_count != 1 || !placed {
+        return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+    }
+    Ok(())
 }

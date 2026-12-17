@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createClient } from '@cma/client';
 import { AuthContextProvider } from '../auth/context';
+import { clearSignedOutTab, retainVerifiedTabOwner } from '../auth/tabRecovery';
 import type { AuthProvider } from '../auth/types';
 import { PUBLIC_RECORD, PUBLIC_TRUST, PUBLIC_USER, publicClient } from '../test/public';
 import { ReviewCard } from './ReviewCard';
@@ -13,6 +14,9 @@ type Outcome = 'lost' | 'setup_required' | 'accepted';
 const unexpected: string[] = [];
 
 function fixture(outcomes: Outcome[]) {
+  // Every fixture begins with a previously verified account, including those
+  // that seed a saved receipt before mounting the next document.
+  retainVerifiedTabOwner(PUBLIC_USER.id);
   let subject = PUBLIC_USER.id;
   let contextSubject = PUBLIC_USER.id;
   const sent: { id: string; body: unknown; rawBody: string; key: string | null }[] = [];
@@ -112,6 +116,7 @@ afterEach(() => {
   expect(unexpected.splice(0)).toEqual([]);
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  clearSignedOutTab();
   sessionStorage.clear();
 });
 
@@ -317,6 +322,6 @@ it.each(['{', 'null', '{"owner":""}'])(
     expect(test.sent).toHaveLength(0);
     expect(test.completed).not.toHaveBeenCalled();
     expect(sessionStorage.getItem(storageKey)).toBe(raw);
-    expect(test.client.requests.createOrResume).not.toHaveBeenCalled();
+    expect(test.client.requests.createOrResumeBound).not.toHaveBeenCalled();
   },
 );

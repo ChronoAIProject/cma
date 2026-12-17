@@ -1,9 +1,10 @@
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
+import { renderWithQueryClient as render } from '../test/query';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
-import { ApiError, type UsageMetricQuery } from '@cma/client';
+import { ApiError, type UsageMetricQuery, type UsageMetricRow } from '@cma/client';
 import { UsageDialog } from './UsageDialog';
-import { metricsClient, reportFixture } from './metrics/testFixtures';
+import { asOf, metricRow, metricsClient, reportFixture } from './metrics/testFixtures';
 
 vi.mock('./metrics/MetricChart', () => ({ MetricChart: () => <p>Measured chart</p> }));
 afterEach(() => window.history.replaceState(null, '', '/'));
@@ -46,8 +47,8 @@ it('defers Agent discovery until an owner report authorizes the selected Sandbox
     ),
   );
   await actor.click(screen.getByRole('button', { name: 'Usage Agent' }));
-  await actor.click(screen.getByRole('menuitemradio', { name: 'Research Agent (agt-1)' }));
-  await actor.click(screen.getByRole('button', { name: 'Apply usage filters' }));
+  await actor.click(screen.getByRole('option', { name: 'Research Agent (agt-1)' }));
+  expect(screen.queryByRole('button', { name: 'Apply usage filters' })).toBeNull();
   await waitFor(() =>
     expect(api.create).toHaveBeenLastCalledWith(
       expect.objectContaining({
@@ -97,6 +98,37 @@ function clientFixture() {
   };
 }
 
+it('allows Agent selection when the report lowercases the Sandbox search prefix', async () => {
+  const user = userEvent.setup();
+  const client = clientFixture();
+  render(<UsageDialog client={client} principal={principal} open onClose={vi.fn()} />);
+  await screen.findByRole('button', { name: 'Research Sandbox' });
+  await user.click(screen.getByRole('button', { name: 'Sandbox: All my Sandboxes' }));
+  await user.click(await screen.findByRole('button', { name: 'Choose sandbox' }));
+  await user.click(screen.getByRole('option', { name: 'Research Sandbox (sbx-1)' }));
+  const search = screen.getByRole('searchbox', { name: 'Sandbox name or ID starts with' });
+  client.usageMetrics.create.mockImplementationOnce(async (query: UsageMetricQuery) =>
+    snapshot({ ...query, filters: { ...query.filters, search: 'research' } }, 'prefix-report'),
+  );
+  await user.type(search, 'ReSearch');
+  await waitFor(() =>
+    expect(client.usageMetrics.create).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        filters: expect.objectContaining({ sandbox_id: 'sbx-1', search: 'ReSearch' }),
+      }),
+      expect.anything(),
+    ),
+  );
+
+  expect(search).toHaveValue('ReSearch');
+  const picker = await screen.findByRole('button', { name: 'Agent: All Agents in this Sandbox' });
+  expect(client.agents.list).not.toHaveBeenCalled();
+  await user.click(picker);
+  await waitFor(() =>
+    expect(client.agents.list).toHaveBeenCalledWith(expect.objectContaining({ sandbox: 'sbx-1' })),
+  );
+});
+
 it('preserves both chosen names through Apply, Agent-picker unmount, and dialog close/reopen', async () => {
   const client = clientFixture();
   const props = { client, principal, onClose: vi.fn() };
@@ -104,17 +136,13 @@ it('preserves both chosen names through Apply, Agent-picker unmount, and dialog 
   await screen.findByRole('button', { name: 'Research Sandbox' });
   await userEvent.click(screen.getByRole('button', { name: 'Sandbox: All my Sandboxes' }));
   await userEvent.click(await screen.findByRole('button', { name: 'Choose sandbox' }));
-  await userEvent.click(screen.getByRole('menuitemradio', { name: 'Research Sandbox (sbx-1)' }));
-  expect(window.location.search).toBe('');
+  await userEvent.click(screen.getByRole('option', { name: 'Research Sandbox (sbx-1)' }));
+  expect(window.location.search).toBe('?sandbox=sbx-1');
   expect(screen.getByRole('button', { name: 'Sandbox: Research Sandbox' })).toBeVisible();
-  await userEvent.click(screen.getByRole('button', { name: 'Apply usage filters' }));
   await userEvent.click(
     await screen.findByRole('button', { name: 'Agent: All Agents in this Sandbox' }),
   );
   await userEvent.click(await screen.findByRole('button', { name: 'Usage Agent' }));
-  await userEvent.click(screen.getByRole('menuitemradio', { name: 'Research Agent (agt-1)' }));
-  expect(screen.getByRole('button', { name: 'Agent: Research Agent' })).toBeVisible();
-  expect(new URLSearchParams(window.location.search).get('agent')).toBeNull();
   let finish!: (value: ReturnType<typeof reportFixture>) => void;
   let wanted!: UsageMetricQuery;
   client.usageMetrics.create.mockImplementationOnce((query: UsageMetricQuery) => {
@@ -123,13 +151,15 @@ it('preserves both chosen names through Apply, Agent-picker unmount, and dialog 
       finish = resolve;
     });
   });
-  await userEvent.click(screen.getByRole('button', { name: 'Apply usage filters' }));
+  await userEvent.click(screen.getByRole('option', { name: 'Research Agent (agt-1)' }));
+  expect(new URLSearchParams(window.location.search).get('agent')).toBe('agt-1');
   await waitFor(() => expect(finish).toBeDefined());
   expect(screen.queryByRole('button', { name: 'Agent: Research Agent' })).not.toBeInTheDocument();
+  expect(screen.getByRole('group', { name: 'Agent filter' })).toHaveFocus();
   expect(screen.getByRole('button', { name: 'Sandbox: Research Sandbox' })).toBeVisible();
   expect(wanted.filters).toMatchObject({ sandbox_id: 'sbx-1', agent_id: 'agt-1' });
   await act(async () => finish(snapshot(wanted, 'agent-selected')));
-  await screen.findByRole('button', { name: 'Agent: Research Agent' });
+  expect(await screen.findByRole('button', { name: 'Agent: Research Agent' })).toHaveFocus();
   rerender(<UsageDialog {...props} open={false} />);
   rerender(<UsageDialog {...props} open />);
   expect(screen.getByRole('button', { name: 'Agent: Research Agent' })).toBeVisible();
@@ -140,7 +170,6 @@ it('preserves both chosen names through Apply, Agent-picker unmount, and dialog 
   expect(window.location.search).toBe('?sandbox=sbx-1&agent=agt-1');
   await userEvent.click(screen.getByRole('button', { name: 'Clear Sandbox' }));
   expect(screen.queryByRole('button', { name: /^Agent:/ })).not.toBeInTheDocument();
-  await userEvent.click(screen.getByRole('button', { name: 'Apply usage filters' }));
   expect(window.location.search).toBe('');
 });
 
@@ -274,4 +303,178 @@ it('keeps the popup usable when the selected client has no usage adapter', () =>
   expect(screen.getByRole('dialog', { name: 'Your usage' })).toBeInTheDocument();
   expect(screen.getByRole('status')).toHaveTextContent('Usage reporting is unavailable');
   expect(screen.getByRole('button', { name: 'Close' })).toBeEnabled();
+});
+
+it.each(['refresh', 'next page'])('hides protected usage after a 401 on %s', async (request) => {
+  window.history.replaceState(null, '', '/usage?range=24h');
+  const actor = userEvent.setup();
+  const client = clientFixture();
+  render(<UsageDialog client={client} open onClose={vi.fn()} principal={principal} />);
+  await screen.findByRole('button', { name: 'Research Sandbox' });
+
+  const expired = new ApiError(401, 'Untrusted error text', 'not_authenticated');
+  if (request === 'refresh') {
+    client.usageMetrics.create.mockRejectedValue(expired);
+    await actor.click(screen.getByRole('button', { name: 'Refresh usage' }));
+  } else {
+    client.usageMetrics.sandboxes.mockRejectedValue(expired);
+    await actor.click(screen.getByRole('button', { name: 'Next usage page' }));
+  }
+
+  const signIn = await screen.findByRole('link', { name: 'Sign in again' });
+  expect(signIn).toHaveAttribute('href', '/auth/login?return_to=%2Fusage');
+  expect(screen.getByRole('alert')).toHaveTextContent('Your sign-in has expired');
+  expect(screen.queryByText('Untrusted error text')).not.toBeInTheDocument();
+  expect(screen.queryByRole('table')).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Refresh usage' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Retry usage' })).not.toBeInTheDocument();
+});
+
+it('revalidates rows and detail on close/reopen within the cache window without restoring Updating environment', async () => {
+  const actor = userEvent.setup();
+  const client = clientFixture();
+  let currentRow: UsageMetricRow = {
+    ...metricRow,
+    status: 'rotating',
+    lifecycle: {
+      availability: 'authoritative',
+      status: 'rotating',
+      operation_purpose: 'image_rotation',
+      parked_runtime_update: false,
+    },
+  };
+  let holdRevalidation: (() => void) | undefined;
+  client.usageMetrics.sandboxes.mockImplementation(async (reportId: string) => {
+    if (holdRevalidation) {
+      await new Promise<void>((resolve) => {
+        holdRevalidation = resolve;
+      });
+    }
+    return {
+      report_id: reportId,
+      as_of: asOf,
+      items: [currentRow],
+      next: null,
+      total_count: 1,
+    };
+  });
+  client.usageMetrics.sandbox.mockImplementation(async () => currentRow);
+
+  const props = { client, principal, onClose: vi.fn() };
+  const { rerender } = render(<UsageDialog {...props} open />);
+  const row = (await screen.findByRole('button', { name: 'Research Sandbox' })).closest('tr')!;
+  expect(within(row).getByText('Updating environment')).toBeVisible();
+  await actor.click(screen.getByRole('button', { name: 'Research Sandbox' }));
+  const detail = await screen.findByRole('region', { name: 'Sandbox usage details' });
+  expect(await within(detail).findByText('Updating environment')).toBeVisible();
+
+  rerender(<UsageDialog {...props} open={false} />);
+  currentRow = {
+    ...currentRow,
+    lifecycle: {
+      availability: 'authoritative',
+      status: 'rotating',
+      operation_purpose: 'image_rotation',
+      parked_runtime_update: true,
+    },
+  };
+  holdRevalidation = () => {};
+  rerender(<UsageDialog {...props} open />);
+
+  expect(within(row).getByText('Last known status')).toBeVisible();
+  expect(within(row).queryByText('Updating environment')).not.toBeInTheDocument();
+  await act(async () => {
+    const release = holdRevalidation;
+    holdRevalidation = undefined;
+    release?.();
+  });
+  expect(await within(row).findByText('Update needs attention')).toBeVisible();
+  expect(within(row).queryByText('Updating environment')).not.toBeInTheDocument();
+  expect(await within(detail).findByText('Update needs attention')).toBeVisible();
+
+  rerender(<UsageDialog {...props} open={false} />);
+  currentRow = {
+    ...currentRow,
+    status: 'active',
+    lifecycle: { availability: 'authoritative', status: 'active' },
+  };
+  rerender(<UsageDialog {...props} open />);
+  expect(await within(row).findByText('Running')).toBeVisible();
+  expect(await within(detail).findByText('Running')).toBeVisible();
+  expect(screen.queryByText('Updating environment')).not.toBeInTheDocument();
+});
+
+it('bypasses cached initial rows on dialog close/reopen to fetch live lifecycle status', async () => {
+  const report = reportFixture(false, 'initial-report');
+  const initialRow: UsageMetricRow = {
+    ...metricRow,
+    status: 'rotating',
+    lifecycle: {
+      availability: 'authoritative',
+      status: 'rotating',
+      operation_purpose: 'image_rotation',
+      parked_runtime_update: false,
+    },
+  };
+  const parkedRow: UsageMetricRow = {
+    ...initialRow,
+    lifecycle: {
+      availability: 'authoritative',
+      status: 'rotating',
+      operation_purpose: 'image_rotation',
+      parked_runtime_update: true,
+    },
+  };
+  const usageMetrics = Object.assign(metricsClient(false), {
+    createInitial: vi.fn(),
+    initialReport: vi.fn(),
+    latestInitial: vi.fn().mockResolvedValue({
+      view: {
+        schema_version: 1,
+        window: '24h',
+        requested_range: { from: report.query.from, to: report.query.to },
+        report,
+        generated_at: report.as_of,
+        stale: false,
+        refresh: { state: 'idle', report_id: null, retry_after_seconds: 0 },
+      },
+      initial: {
+        projection: {
+          first_page: { limit: 50, sort: 'last_activity_at', order: 'desc' },
+          total_metrics: [],
+        },
+        rows: {
+          report_id: report.report_id,
+          as_of: asOf,
+          items: [initialRow],
+          next: null,
+          total_count: 1,
+        },
+        charts: [],
+      },
+    }),
+  });
+  usageMetrics.sandboxes.mockResolvedValue({
+    report_id: report.report_id,
+    as_of: asOf,
+    items: [parkedRow],
+    next: null,
+    total_count: 1,
+  });
+  const client = {
+    readMeasuredUsage: vi.fn().mockResolvedValue(false),
+    usageMetrics,
+    usage: { events: vi.fn() },
+    agents: { read: vi.fn(), list: vi.fn() },
+  };
+  const props = { client, principal, onClose: vi.fn() };
+  const { rerender } = render(<UsageDialog {...props} open />);
+  expect(await screen.findByText('Updating environment')).toBeVisible();
+  expect(usageMetrics.sandboxes).not.toHaveBeenCalled();
+
+  rerender(<UsageDialog {...props} open={false} />);
+  rerender(<UsageDialog {...props} open />);
+  expect(await screen.findByText('Update needs attention')).toBeVisible();
+  expect(screen.queryByText('Updating environment')).not.toBeInTheDocument();
+  expect(usageMetrics.sandboxes).toHaveBeenCalledOnce();
 });

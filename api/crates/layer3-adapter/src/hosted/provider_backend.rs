@@ -13,137 +13,20 @@ use super::deployment::{
     CONTROL_PLANE_METADATA, SANDBOX_METADATA,
 };
 use super::{
-    CheckpointArchiveStoreFactory, HostedAgentOpenSettings, HostedBackend,
+    CheckpointArchiveStoreFactory, HostedAgentOpenSettings, HostedBackend, HostedControlTransport,
     ProviderHostedControlTransport,
 };
 use crate::provider::{
     ProviderDeleteTarget, ProviderSandbox, ProviderSandboxRequest, SandboxClient,
 };
-use crate::wire::{AgentOpenReceipt, FencedReceipt, FencedRequest, RequestFrame, ResponseFrame};
+use crate::wire::{RequestFrame, ResponseFrame};
 use crate::{
-    AdapterError, AgentLaunch, ConversationChannel, ConversationUpdate, RuntimeHandle,
-    RuntimeLifecycle, RuntimeObservation,
+    AdapterError, ConversationChannel, ConversationUpdate, RuntimeHandle, RuntimeLifecycle,
+    RuntimeObservation,
 };
 
 const DEFAULT_READY_TIMEOUT: Duration = Duration::from_secs(180);
 const DEFAULT_READY_POLL: Duration = Duration::from_millis(500);
-
-/// Runtime control-link implementation paired with the provider lifecycle.
-#[async_trait::async_trait]
-pub trait HostedControlTransport: Send + Sync {
-    async fn challenge_retirement_receiver(
-        &self,
-        _handle: &RuntimeHandle,
-        _binding: &crate::agent_sandbox::PodBinding,
-        _owner: &crate::owner_protocol::TransportOwner,
-    ) -> crate::Result<bool> {
-        Err(crate::AdapterError::Unsupported(
-            "native retirement challenge is unavailable".into(),
-        ))
-    }
-
-    fn desktop_ownership(&self) -> Option<&dyn crate::desktop_ownership::DesktopOwnedRuntime> {
-        None
-    }
-    async fn open_desktop(
-        &self,
-        _handle: &RuntimeHandle,
-    ) -> crate::Result<crate::DesktopConnectionHandle> {
-        Err(crate::AdapterError::Unsupported(
-            "runtime desktop is unavailable".into(),
-        ))
-    }
-
-    /// Optional native status exchange whose fresh proof is made after checkout.
-    /// None retains the original backend inspection and transport behavior.
-    async fn inspect_native_status(
-        &self,
-        _inspection: &super::NativeStatusInspection<'_>,
-    ) -> crate::Result<Option<crate::RuntimeInspection>> {
-        Ok(None)
-    }
-
-    async fn bind_runtime(&self, _handle: &RuntimeHandle, _sandbox_id: &str) -> crate::Result<()> {
-        Ok(())
-    }
-
-    /// Exact acknowledged native assignment identity for transport reuse.
-    async fn bind_native_runtime(
-        &self,
-        handle: &RuntimeHandle,
-        sandbox_id: &str,
-        _request_sha256: &str,
-    ) -> crate::Result<()> {
-        self.bind_runtime(handle, sandbox_id).await
-    }
-
-    async fn exchange(
-        &self,
-        handle: &RuntimeHandle,
-        request: RequestFrame,
-    ) -> crate::Result<ResponseFrame>;
-
-    /// Admit transport, decode and result storage before constructing work.
-    /// The default refuses without boxing or invoking the legacy exchange.
-    fn exchange_admitted<'a>(
-        &'a self,
-        _handle: &'a RuntimeHandle,
-        _request: OwnedWork<RequestFrame>,
-        _policy: &IngressOwnershipPolicy,
-    ) -> Result<AdmittedOperation<'a, ResponseFrame>, AdmittedError> {
-        Err(AdmittedError::Unsupported(
-            "control transport has no admitted exchange implementation",
-        ))
-    }
-
-    /// Revalidate a published checkpoint's writer hold without requiring export.
-    async fn verify_checkpoint_hold(
-        &self,
-        handle: &RuntimeHandle,
-        request: &crate::CheckpointHoldRequest,
-    ) -> crate::Result<ResponseFrame> {
-        self.exchange(handle, RequestFrame::CheckpointForTeardown(request.clone()))
-            .await
-    }
-
-    async fn export_agent_history(
-        &self,
-        _handle: &RuntimeHandle,
-        _agent: &crate::AgentSlot,
-    ) -> crate::Result<Vec<u8>> {
-        Err(AdapterError::Unsupported(
-            "agent history export is not supported".into(),
-        ))
-    }
-
-    /// Attach an existing native conversation for capacity recovery. This is
-    /// separate from `open_agent` so a runtime cannot launch, replay input or
-    /// infer native state from a durable active-turn field.
-    async fn reattach_existing_capacity_recovery(
-        &self,
-        _request: &crate::agent_capacity_recovery::CapacityRecoveryRequest,
-        _updates: mpsc::Sender<ConversationUpdate>,
-    ) -> Result<
-        (
-            ConversationChannel,
-            crate::agent_capacity_recovery::CapacityRecoveryConfirmation,
-        ),
-        crate::agent_capacity_recovery::CapacityRecoveryError,
-    > {
-        Err(crate::agent_capacity_recovery::CapacityRecoveryError::Unsupported)
-    }
-
-    async fn open_agent(
-        &self,
-        handle: &RuntimeHandle,
-        launch: FencedRequest<AgentLaunch>,
-        resume_conversation: Option<String>,
-        settings: HostedAgentOpenSettings,
-        updates: mpsc::Sender<ConversationUpdate>,
-    ) -> crate::Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)>;
-
-    async fn retire(&self, handle: &RuntimeHandle) -> crate::Result<()>;
-}
 
 /// Production backend: provider lifecycle plus an injected supervisor link.
 pub struct ProviderHostedBackend {
@@ -248,6 +131,34 @@ impl ProviderHostedBackend {
 
 #[async_trait::async_trait]
 impl HostedBackend for ProviderHostedBackend {
+    async fn read_sandbox_owner_watermark(
+        &self,
+        handle: &RuntimeHandle,
+        receiver: &crate::wire::v4::RuntimeIdentity,
+    ) -> crate::Result<crate::owner_protocol::SandboxOwnerWatermark> {
+        self.transport
+            .read_sandbox_owner_watermark(handle, receiver)
+            .await
+    }
+
+    async fn challenge_sandbox_owner(
+        &self,
+        handle: &RuntimeHandle,
+        owner: &crate::owner_protocol::SandboxTransportOwner,
+    ) -> crate::Result<crate::owner_protocol::SandboxOwnerChallenge> {
+        self.transport.challenge_sandbox_owner(handle, owner).await
+    }
+
+    async fn confirm_sandbox_owner(
+        &self,
+        handle: &RuntimeHandle,
+        confirmation: &crate::owner_protocol::SandboxOwnerConfirmation,
+    ) -> crate::Result<crate::owner_protocol::SandboxOwnerAcknowledgement> {
+        self.transport
+            .confirm_sandbox_owner(handle, confirmation)
+            .await
+    }
+
     fn desktop_ownership(
         &self,
         _: &RuntimeHandle,
@@ -351,6 +262,14 @@ impl HostedBackend for ProviderHostedBackend {
         Ok(handle)
     }
 
+    async fn runtime_exists_for_sandbox(&self, sandbox_id: &str) -> crate::Result<bool> {
+        Ok(self
+            .inventory()
+            .await?
+            .iter()
+            .any(|runtime| runtime.sandbox_id == sandbox_id))
+    }
+
     async fn inventory(&self) -> crate::Result<Vec<RuntimeObservation>> {
         self.scoped_inventory().await
     }
@@ -392,6 +311,22 @@ impl HostedBackend for ProviderHostedBackend {
         Ok(())
     }
 
+    async fn read_open_agent_notice(
+        &self,
+        handle: &RuntimeHandle,
+        request: &crate::wire::v4::ReadOpenAgentNoticeRequest,
+    ) -> crate::Result<crate::wire::v4::ReadOpenAgentNoticeResponse> {
+        self.transport.read_open_agent_notice(handle, request).await
+    }
+
+    async fn exchange_mutation(
+        &self,
+        handle: &RuntimeHandle,
+        request: &crate::hosted::HostedMutation,
+    ) -> crate::Result<crate::hosted::HostedMutationReceipt> {
+        self.transport.exchange_mutation(handle, request).await
+    }
+
     async fn exchange(
         &self,
         handle: &RuntimeHandle,
@@ -415,24 +350,27 @@ impl HostedBackend for ProviderHostedBackend {
         self.transport.exchange_admitted(handle, request, policy)
     }
 
-    async fn verify_checkpoint_hold(
+    #[allow(clippy::too_many_arguments)]
+    async fn attach_agent(
         &self,
         handle: &RuntimeHandle,
-        request: &crate::CheckpointHoldRequest,
-    ) -> crate::Result<ResponseFrame> {
-        self.transport.verify_checkpoint_hold(handle, request).await
-    }
-
-    async fn open_agent(
-        &self,
-        handle: &RuntimeHandle,
-        launch: FencedRequest<AgentLaunch>,
-        resume_conversation: Option<String>,
+        slot: &crate::AgentSlot,
+        authority_fence: u64,
+        conversation_id: &str,
+        cwd: &str,
         settings: HostedAgentOpenSettings,
         updates: mpsc::Sender<ConversationUpdate>,
-    ) -> crate::Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
+    ) -> crate::Result<ConversationChannel> {
         self.transport
-            .open_agent(handle, launch, resume_conversation, settings, updates)
+            .attach_agent(
+                handle,
+                slot,
+                authority_fence,
+                conversation_id,
+                cwd,
+                settings,
+                updates,
+            )
             .await
     }
 
@@ -454,6 +392,10 @@ impl HostedBackend for ProviderHostedBackend {
             self.client.delete_captured(target).await?;
         }
         Ok(())
+    }
+
+    async fn release_idle_transport(&self, handle: &RuntimeHandle) {
+        self.transport.release_idle_transport(handle).await;
     }
 }
 

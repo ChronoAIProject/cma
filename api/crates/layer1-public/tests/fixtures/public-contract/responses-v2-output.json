@@ -64,6 +64,7 @@
       "response": {
         "status": 404,
         "headers": {
+          "cache-control": "private, no-store",
           "content-type": "application/json"
         },
         "body": {
@@ -96,7 +97,7 @@
           "error": {
             "type": "invalid_request_error",
             "code": "invalid_output_cursor",
-            "message": "The cursor does not match this source format.",
+            "message": "Use the returned output-page cursor.",
             "param": "after"
           }
         },

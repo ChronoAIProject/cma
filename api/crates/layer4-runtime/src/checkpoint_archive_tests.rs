@@ -220,47 +220,32 @@ fn compressed_manifests_cannot_bypass_path_link_or_offset_validation() {
     assert!(!fixture.root.join("outside").exists());
 }
 
-#[tokio::test]
-async fn corrupt_inner_file_never_replaces_home_and_upload_replays_remain_exact() {
-    let fixture = Fixture::new("restore-integrity");
-    std::fs::write(fixture.home.join("preserved"), b"owner data").unwrap();
-    let mut config = crate::config::RuntimeConfig::for_test(fixture.home.clone());
-    config.checkpoint_root = fixture.store.clone();
-    let store = crate::checkpoint::CheckpointStore::new(&config);
+#[test]
+fn offline_validation_rejects_changed_payload_with_a_valid_outer_digest() {
+    let fixture = Fixture::new("archive-integrity");
+    let sentinel = fixture.home.join("preserved");
+    std::fs::write(&sentinel, b"owner data").unwrap();
     let manifest = single_file(7, hex(&Sha256::digest(b"payload")));
     let bytes = compressed(&legacy_bytes(&manifest, b"changed"));
     let digest = hex(&Sha256::digest(&bytes));
-    let reference = format!("home-{digest}.cma");
-    for _ in 0..2 {
-        let (temporary, expected) = store.upload_path(&reference).unwrap();
-        std::fs::write(&temporary, &bytes).unwrap();
-        store
-            .commit_upload(temporary, reference.clone(), expected)
-            .await
-            .unwrap();
-    }
-    assert!(store
-        .restore(&layer3_adapter::RestoreRequest {
-            object_reference: reference,
-            sha256: digest
-        })
-        .await
-        .is_err());
-    assert_eq!(
-        std::fs::read(fixture.home.join("preserved")).unwrap(),
-        b"owner data"
-    );
+    let path = fixture.store.join(format!("home-{digest}.cma"));
+    std::fs::write(&path, &bytes).unwrap();
+
+    let output = fixture.root.join("unpacked");
+    let error = extract(&path, &digest, &fixture.home, &output).unwrap_err();
+    assert_eq!(error.code, "checkpoint_invalid");
+    assert!(error.detail.contains("does not match its manifest"));
+    assert_eq!(std::fs::read(sentinel).unwrap(), b"owner data");
     assert!(!fixture.home.join("file").exists());
+    assert!(!output.exists());
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
     assert_eq!(std::fs::read_dir(&fixture.store).unwrap().count(), 1);
 }
 
-#[tokio::test]
-async fn restore_rejects_late_corruption_without_replacing_home_or_leaving_staging() {
-    let fixture = Fixture::new("restore-late-corruption");
+#[test]
+fn late_archive_corruption_leaves_the_captured_source_unchanged() {
+    let fixture = Fixture::new("archive-late-corruption");
     std::fs::write(fixture.home.join("preserved"), b"owner data").unwrap();
-    let mut config = crate::config::RuntimeConfig::for_test(fixture.home.clone());
-    config.checkpoint_root = fixture.store.clone();
-    let store = crate::checkpoint::CheckpointStore::new(&config);
     let manifest = single_file(7, hex(&Sha256::digest(b"payload")));
     let valid = compressed(&legacy_bytes(&manifest, b"payload"));
     let mut corrupt_crc = valid.clone();
@@ -270,25 +255,23 @@ async fn restore_rejects_late_corruption_without_replacing_home_or_leaving_stagi
     trailing.extend_from_slice(b"trailing");
     let mut concatenated = valid.clone();
     concatenated.extend_from_slice(&valid);
-    for bytes in [
+    for (case, bytes) in [
         corrupt_crc,
         valid[..valid.len() - 1].to_vec(),
         trailing,
         concatenated,
         compressed(&legacy_bytes(&manifest, b"payloadextra")),
         compressed(&legacy_bytes(&manifest, b"short")),
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let digest = hex(&Sha256::digest(&bytes));
-        let reference = format!("home-{digest}.cma");
-        let path = fixture.store.join(&reference);
+        let path = fixture.store.join(format!("home-{digest}.cma"));
+        let output = fixture.root.join(format!("unpacked-{case}"));
         std::fs::write(&path, &bytes).unwrap();
-        assert!(store
-            .restore(&layer3_adapter::RestoreRequest {
-                object_reference: reference,
-                sha256: digest,
-            })
-            .await
-            .is_err());
+        assert!(extract(&path, &digest, &fixture.home, &output).is_err());
+        assert!(!output.exists());
         assert_eq!(
             std::fs::read(fixture.home.join("preserved")).unwrap(),
             b"owner data"

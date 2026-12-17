@@ -21,14 +21,7 @@ pub(in crate::sandbox::agent_worker) fn validate_runtime_skills(
             selected.id.as_str() == skill.id
                 && Some(selected.version.as_str()) == skill.version.as_deref()
                 && selected.archive_sha256 == skill.archive_sha256
-                && skill.source_url.len() <= 2048
-                && reqwest::Url::parse(&skill.source_url).is_ok_and(|url| {
-                    url.scheme() == "https"
-                        && url.host_str().is_some()
-                        && url.username().is_empty()
-                        && url.password().is_none()
-                        && url.fragment().is_none()
-                })
+                && valid_runtime_skill_locator(&skill.source_url)
         })
     {
         return Err(WorkerFailure::terminal(
@@ -37,4 +30,15 @@ pub(in crate::sandbox::agent_worker) fn validate_runtime_skills(
         ));
     }
     Ok(())
+}
+
+pub(in crate::sandbox::agent_worker) fn valid_runtime_skill_locator(locator: &str) -> bool {
+    locator.len() <= 2048
+        && reqwest::Url::parse(locator).is_ok_and(|url| {
+            url.scheme() == "https"
+                && url.host_str().is_some()
+                && url.username().is_empty()
+                && url.password().is_none()
+                && url.fragment().is_none()
+        })
 }

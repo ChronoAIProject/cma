@@ -4,6 +4,19 @@ use std::io::{BufRead, Read, Write};
 use std::os::unix::fs::{symlink, PermissionsExt};
 use std::process::{Command, Stdio};
 
+#[test]
+fn anchored_registration_is_stable_and_exclusive_for_the_same_directory() {
+    let first = File::open(std::env::temp_dir()).unwrap();
+    let second = File::open(std::env::temp_dir()).unwrap();
+    let anchor = Arc::new(first);
+    let registration = Vfs::new(Arc::clone(&anchor)).unwrap();
+    let name = registration.name().to_owned();
+    let second = Arc::new(second);
+    assert!(Vfs::new(Arc::clone(&second)).is_err());
+    drop(registration);
+    assert_eq!(Vfs::new(second).unwrap().name(), name);
+}
+
 #[tokio::test]
 async fn anchored_import_real_write_failure_holds_and_reopens_prior_commit() {
     const CHILD: &str = "CMA_ANCHORED_WRITE_FAILURE_FIXTURE";

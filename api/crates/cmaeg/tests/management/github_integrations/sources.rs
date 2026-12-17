@@ -686,7 +686,7 @@ async fn channel_source_requires_approved_repository_authority_and_reports_live_
 
 #[tokio::test]
 #[ignore = "requires authenticated disposable service Mongo fixture"]
-async fn disabling_github_preserves_existing_sources_and_allows_their_removal() {
+async fn restarting_preserves_existing_github_sources_and_allows_their_removal() {
     let mut f = Fixture::new(true).await;
     let (app, binding) = pending(&f).await;
     assert_eq!(
@@ -710,9 +710,9 @@ async fn disabling_github_preserves_existing_sources_and_allows_their_removal() 
         .unwrap();
     assert_eq!(created.status(), 201);
     let saved: serde_json::Value = created.json().await.unwrap();
-    let disabled = f.replica_with_flag(Some(false)).await;
+    let restarted = f.replica().await;
     let url = format!(
-        "{disabled}/v1/channels/{}",
+        "{restarted}/v1/channels/{}",
         saved["channel_id"].as_str().unwrap()
     );
     body.as_object_mut().unwrap().remove("credentials");
@@ -733,18 +733,6 @@ async fn disabling_github_preserves_existing_sources_and_allows_their_removal() 
         saved["definition"]["sources"]
     );
     body["expected_version"] = retained["version"].clone();
-    body["sources"][0]["repository_ids"] = json!([1002]);
-    assert_eq!(
-        f.client
-            .put(&url)
-            .bearer_auth("token-alice")
-            .json(&body)
-            .send()
-            .await
-            .unwrap()
-            .status(),
-        400
-    );
     body["sources"] = create_body()["sources"].clone();
     assert_eq!(
         f.client

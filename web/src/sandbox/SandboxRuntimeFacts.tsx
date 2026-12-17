@@ -1,8 +1,10 @@
+import pageStyles from './SandboxPage.module.css';
 import { useRef, useState } from 'react';
 import type { SandboxDetail, SandboxRuntimeUpdate } from '../api/types';
 import { Button } from '../ui/Button';
 import { IconCopyOutline16 } from '../ui/icons';
 import type { StateDotState } from '../ui/StateDot';
+import { environmentVersion } from './environmentDisplay';
 
 export function runtimeLifecycleNotice(
   status: SandboxDetail['status'] | undefined,
@@ -29,11 +31,33 @@ export function runtimeLifecycleNotice(
         'The latest runtime status could not be confirmed. Last reported details are shown below.',
       tone: 'warning',
     };
+  if (update.state === 'up_to_date' && update.currentVersionConfirmed === false)
+    return {
+      title: 'Runtime version unconfirmed',
+      detail: 'The current Desktop runtime could not be confirmed.',
+      tone: 'neutral',
+    };
   if (
     update.state === 'up_to_date' &&
-    (status !== 'active' ||
-      !update.currentVersion ||
-      update.currentVersion !== update.latestVersion)
+    update.currentVersionConfirmed === true &&
+    update.currentVersion !== update.latestVersion
+  )
+    return {
+      title: 'Desktop runtime update unavailable',
+      detail: 'The current version is shown below.',
+      tone: 'neutral',
+    };
+  if (update.state === 'up_to_date' && !update.preservesHome)
+    return {
+      title: 'Managed runtime updates unavailable',
+      detail: 'Managed runtime updates require a supported runtime and retained home.',
+      tone: 'neutral',
+    };
+  const runtimeObserved =
+    status === 'active' || (status === 'paused' && update.currentVersionConfirmed === true);
+  if (
+    update.state === 'up_to_date' &&
+    (!runtimeObserved || !update.currentVersion || update.currentVersion !== update.latestVersion)
   )
     return {
       title: 'Runtime version unconfirmed',
@@ -44,42 +68,38 @@ export function runtimeLifecycleNotice(
 }
 
 export function SandboxRuntimeFacts({
-  sandboxId,
-  runtimeVersion,
   update,
-  target = update?.targetVersion,
-  copyable = false,
+  target = update.targetVersion,
 }: {
-  readonly sandboxId?: string;
-  readonly runtimeVersion?: string;
-  readonly update?: SandboxRuntimeUpdate;
+  readonly update: SandboxRuntimeUpdate;
   readonly target?: string;
-  readonly copyable?: boolean;
 }) {
-  const current = update === undefined ? runtimeVersion : update.currentVersion;
+  const channel =
+    update.imageOrigin === 'managed_desktop'
+      ? 'Managed Agent'
+      : update.imageOrigin === 'managed_machine'
+        ? 'Managed Machine'
+        : undefined;
   const rows = [
-    ...(sandboxId === undefined ? [] : [['Sandbox ID', sandboxId]]),
-    ['Current runtime', current || 'Not reported'],
-    ...(update === undefined ? [] : [['Latest runtime', update.latestVersion]]),
-    ...(target && target !== update?.latestVersion ? [['Requested runtime', target]] : []),
-    ...(update === undefined
-      ? []
-      : [
-          [
-            'Automatic updates',
-            `Daily at ${update.schedule.localTime} SGT (${update.schedule.timezone}), when idle`,
-          ],
-        ]),
+    ['Current runtime', environmentVersion(update.currentVersion)],
+    ...(channel ? [['Runtime channel', channel]] : []),
+    [
+      update.preservesHome ? 'Latest runtime' : 'Latest managed runtime',
+      environmentVersion(update.latestVersion),
+    ],
+    ...(target && target !== update.latestVersion
+      ? [['Requested runtime', environmentVersion(target)]]
+      : []),
   ];
   const text = rows.map(([name, value]) => `${name}: ${value}`).join('\n');
   return (
-    <div className="sandbox-runtime-facts">
+    <div className={pageStyles['sandbox-runtime-facts']}>
       <dl>
         {rows.map(([name, value]) => (
           <div key={name}>
             <dt>{name}</dt>
             <dd>
-              {name === 'Automatic updates' || value === 'Not reported' ? (
+              {name === 'Runtime channel' || value === 'Not reported' ? (
                 value
               ) : (
                 <code>{value}</code>
@@ -88,7 +108,7 @@ export function SandboxRuntimeFacts({
           </div>
         ))}
       </dl>
-      {copyable ? <CopyFacts key={text} text={text} rows={rows.length * 2} /> : null}
+      <CopyFacts key={text} text={text} rows={rows.length * 2} />
     </div>
   );
 }
@@ -102,8 +122,10 @@ function CopyFacts({ text, rows }: { readonly text: string; readonly rows: numbe
   const [feedback, setFeedback] = useState<{ state: 'copied' | 'failed'; attempt: number }>();
   const attempt = useRef(0);
   return (
-    <div className="sandbox-runtime-facts__copy">
+    <div className={pageStyles['sandbox-runtime-facts__copy']}>
       <Button
+        variant="outline"
+        size="responsive"
         icon={<IconCopyOutline16 />}
         onClick={() => {
           const id = ++attempt.current;

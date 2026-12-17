@@ -77,6 +77,9 @@ impl ProfileAuthoringSource for Source {
         credential: Option<&AuthoringCredential>,
     ) -> Result<ProfilePage<AuthoringSkillEntry>, AuthoringSourceError> {
         self.check()?;
+        if self.mode == "skills_authorization" {
+            return Err(AuthoringSourceError::SkillsAuthorizationRequired);
+        }
         assert_eq!(
             credential.map(AuthoringCredential::value),
             (self.mode == "credential_owner" || self.mode == "credential_sandbox_owner")
@@ -172,6 +175,7 @@ pub(super) fn scenario(name: &str) -> Option<Scenario> {
             | "credential_anonymous"
             | "empty"
             | "repository_missing"
+            | "skills_authorization"
             | "reference_missing"
     ));
     let service = ProfileAuthoringService::new(
@@ -183,7 +187,7 @@ pub(super) fn scenario(name: &str) -> Option<Scenario> {
         },
         Arc::new(Source { mode: mode.into() }),
     );
-    let mut router = super::super::profile_authoring_router(service);
+    let mut router = super::super::profile_authoring_router(service, None);
     if mode.starts_with("credential_") {
         router = router.layer(axum::Extension(crate::DelegatedCredential::new(
             "test-request-authority".into(),

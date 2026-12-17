@@ -3,7 +3,12 @@ use crate::sandbox::binding::store::{
     binding_has_work, conversation_has_work, conversation_storage_key, validate_binding_write,
     validate_conversation_write, validate_page_limit,
 };
-use crate::sandbox::binding::{BindingConversation, BindingStore, ProviderBinding};
+use crate::sandbox::binding::{
+    BindingConversation, BindingConversationState, BindingState, BindingStore, BindingWork,
+    ProviderBinding,
+};
+use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use crate::sandbox::AgentStatus;
 
 #[async_trait]
 impl BindingStore for InMemorySandboxStore {
@@ -223,6 +228,97 @@ impl BindingStore for InMemorySandboxStore {
             .map(|(_, c)| c.clone())
             .collect())
     }
+}
+
+/// Stage local route retirement in the same candidate as the Agent tombstone.
+pub(super) fn retire_workspace_delete_bindings(
+    state: &mut State,
+    agent: &Agent,
+    lease: &ActiveOpLease,
+    at: &str,
+) -> Result<(), SandboxStoreError> {
+    let current = state
+        .agents
+        .get(&agent.id)
+        .ok_or(SandboxStoreError::NotFound)?;
+    if lease.op_kind != MajorOpKind::DeleteAgent
+        || lease.phase != OpExecPhase::Executing
+        || lease.op_id.is_empty()
+        || lease.op_fence == 0
+        || current.operation_lease() != Some(lease)
+        || agent.operation_lease() != Some(lease)
+        || current.operation_fence() != lease.op_fence
+        || agent.operation_fence() != lease.op_fence
+        || current.status != AgentStatus::Deleting
+        || agent.status != AgentStatus::Deleting
+        || current.id != agent.id
+        || current.revision != agent.revision
+        || current.owner != agent.owner
+        || current.sandbox_id != agent.sandbox_id
+        || current.workspace_id != agent.workspace_id
+        || current.worktree_id != agent.worktree_id
+        || crate::seconds_from_rfc3339(at).is_none()
+    {
+        return Err(SandboxStoreError::Conflict);
+    }
+
+    let mut conversations = Vec::new();
+    for (key, conversation) in state.binding_conversations.iter().filter(|(_, record)| {
+        record.agent_id == agent.id
+            && record.worktree_id == agent.worktree_id
+            && record.owner == agent.owner
+            && record.sandbox_id == agent.sandbox_id
+            && record.workspace_id == agent.workspace_id
+            && !matches!(
+                record.state,
+                BindingConversationState::Retiring | BindingConversationState::Retired
+            )
+    }) {
+        let binding = state
+            .bindings
+            .get(&conversation.binding_id)
+            .ok_or_else(|| {
+                SandboxStoreError::Corrupt("binding conversation is missing its binding".into())
+            })?;
+        let mut next = conversation.clone();
+        next.state = BindingConversationState::Retiring;
+        next.revision = next
+            .revision
+            .checked_add(1)
+            .ok_or(SandboxStoreError::Conflict)?;
+        next.updated_at = at.max(conversation.updated_at.as_str()).to_owned();
+        validate_conversation_write(
+            binding,
+            binding.revision,
+            Some(conversation),
+            Some(conversation.revision),
+            &next,
+        )?;
+        conversations.push((key.clone(), next));
+    }
+
+    let mut bindings = Vec::new();
+    for (id, binding) in state.bindings.iter().filter(|(_, record)| {
+        record.owner == agent.owner
+            && record.sandbox_id == agent.sandbox_id
+            && record.workspace_id == agent.workspace_id
+            && record.state != BindingState::Retired
+            && record.existing_agent.as_ref().is_some_and(|target| {
+                target.agent_id == agent.id && target.worktree_id == agent.worktree_id
+            })
+    }) {
+        let mut next = binding.clone();
+        next.state = BindingState::Retired;
+        next.work = BindingWork::RetireCurrentConversations;
+        next.advance_revision(at.max(binding.updated_at.as_str()).to_owned())
+            .map_err(SandboxStoreError::Corrupt)?;
+        validate_binding_write(Some(binding), Some(binding.revision), &next)?;
+        bindings.push((id.clone(), next));
+    }
+
+    state.binding_conversations.extend(conversations);
+    state.bindings.extend(bindings);
+    Ok(())
 }
 
 pub(super) fn require_conversation_authority(

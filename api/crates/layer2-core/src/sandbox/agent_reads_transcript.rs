@@ -183,7 +183,7 @@ impl AgentTranscriptFold {
         Ok(())
     }
 
-    pub fn finish(mut self, agent: &Agent) -> Result<AgentTranscript, String> {
+    pub fn finish(self, agent: &Agent) -> Result<AgentTranscript, String> {
         if !self.saw_creation || self.pending_steering.is_some() {
             return Err("agent transcript projection is incomplete".into());
         }
@@ -215,17 +215,25 @@ impl AgentTranscriptFold {
             return Err("agent active turn disagrees with its projection".into());
         }
         self.transcript.validate_queued_messages(agent)?;
+        self.finish_prefix(agent, agent.conversation.last_seq)
+    }
+
+    pub(super) fn finish_prefix(
+        mut self,
+        agent: &Agent,
+        through: u64,
+    ) -> Result<AgentTranscript, String> {
         self.transcript.finish_active()?;
         Ok(AgentTranscript {
             agent_id: agent.id.clone(),
-            through_seq: agent.conversation.last_seq,
+            through_seq: through,
             turns: self.transcript.turns,
         })
     }
 }
 
 /// A bounded source page may split a turn. Merge messages by durable sequence;
-/// scalar turn metadata repeats, and a changed high-water mark refuses continuation.
+/// scalar turn metadata repeats as observed through the original high-water mark.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AgentTranscriptPageRequest {
@@ -252,4 +260,73 @@ impl AgentTranscriptPageRequest {
 pub struct AgentTranscriptPage {
     pub transcript: AgentTranscript,
     pub next: Option<AgentTranscriptPageRequest>,
+}
+
+impl AgentTranscript {
+    /// Page a materialized transcript from one verified source snapshot.
+    pub fn into_page(
+        mut self,
+        request: &AgentTranscriptPageRequest,
+    ) -> Result<AgentTranscriptPage, super::AgentReadError> {
+        request.validate()?;
+        if request
+            .through
+            .is_some_and(|through| through != self.through_seq)
+        {
+            return Err(super::AgentReadError::InvalidPage);
+        }
+        let index = match request.turn {
+            Some(sequence) => self
+                .turns
+                .iter()
+                .position(|turn| turn.turn_sequence == sequence)
+                .ok_or(super::AgentReadError::InvalidPage)?,
+            None if self.turns.is_empty() => {
+                return Ok(AgentTranscriptPage {
+                    transcript: self,
+                    next: None,
+                })
+            }
+            None => 0,
+        };
+        let mut turn = self.turns[index].clone();
+        let after = request.after.unwrap_or(turn.turn_sequence - 1);
+        let end = self
+            .turns
+            .get(index + 1)
+            .map_or(self.through_seq, |turn| turn.turn_sequence - 1);
+        if after < turn.turn_sequence - 1 || after >= end {
+            return Err(super::AgentReadError::InvalidPage);
+        }
+        let through = end.min(after + u64::from(request.limit));
+        turn.messages.retain(|message| {
+            message.sequence <= through
+                && (message.sequence > after
+                    || (after == turn.turn_sequence - 1 && message.sequence < turn.turn_sequence))
+        });
+        turn.agent_messages = turn
+            .messages
+            .iter()
+            .filter(|message| message.role == crate::sandbox::AgentTranscriptRole::Agent)
+            .map(|message| message.content.clone())
+            .collect();
+        let next = if through < end {
+            Some((turn.turn_sequence, through))
+        } else {
+            self.turns
+                .get(index + 1)
+                .map(|next| (next.turn_sequence, next.turn_sequence - 1))
+        }
+        .map(|(turn, after)| AgentTranscriptPageRequest {
+            turn: Some(turn),
+            after: Some(after),
+            through: Some(self.through_seq),
+            limit: request.limit,
+        });
+        self.turns = vec![turn];
+        Ok(AgentTranscriptPage {
+            transcript: self,
+            next,
+        })
+    }
 }

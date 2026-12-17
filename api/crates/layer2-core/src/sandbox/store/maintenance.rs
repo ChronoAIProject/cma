@@ -3,18 +3,27 @@
 use async_trait::async_trait;
 
 use crate::ids::SandboxId;
+use crate::sandbox::inactivity::inactivity_pause_refusal;
+pub use crate::sandbox::inactivity::InactivityPausePreview;
 use crate::sandbox::{
-    image_rotation_required, inactivity_pause_notice, is_inactivity_pause_candidate,
-    is_platform_stop_pause_candidate, Agent, Sandbox, SandboxAgentActivity, SandboxEventKind,
-    SandboxLifecycleOperation, SandboxRotationIdentity, SandboxStatus, PLATFORM_SPEND_PAUSE_NOTICE,
+    inactivity_pause_notice, is_platform_stop_pause_candidate, InactivityPauseRefusal, Sandbox,
+    SandboxAgentActivity, PLATFORM_SPEND_PAUSE_NOTICE,
 };
-use crate::{seconds_from_rfc3339, MAX_PAUSE_AFTER_SECONDS, MIN_PAUSE_AFTER_SECONDS};
+use crate::seconds_from_rfc3339;
 
 use super::{Page, PageRequest, SandboxStoreError};
 
-const MAX_RUNTIME_VERSION_BYTES: usize = 512;
-
+mod application;
 mod desktop_sessions;
+#[cfg(test)]
+use crate::sandbox::SandboxStatus;
+#[cfg(test)]
+use application::apply_inactivity_pause;
+pub use application::{
+    apply_image_rotation, apply_proved_inactivity_pause, apply_retained_runtime_abort,
+    apply_retained_runtime_transition, validate_image_rotation_request,
+    validate_inactivity_pause_request, SandboxMaintenanceApplication,
+};
 pub use desktop_sessions::DesktopSessionRequest;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,6 +62,13 @@ impl InactivityPauseCause {
 impl SandboxInactivityPauseRequest {
     /// A transaction must read this revision and write-fence the same settings row.
     pub fn matches_policy(&self, stored: &crate::StoredPlatformSettings) -> bool {
+        self.policy_refusal(stored).is_none()
+    }
+
+    pub fn policy_refusal(
+        &self,
+        stored: &crate::StoredPlatformSettings,
+    ) -> Option<InactivityPauseRefusal> {
         let policy = &stored.settings.inactivity;
         if self
             .expected_policy_revision
@@ -62,20 +78,21 @@ impl SandboxInactivityPauseRequest {
             || stored.revision == 0
             || self.pause_after_seconds != policy.pause_after_seconds
         {
-            return false;
+            return Some(InactivityPauseRefusal::PolicyChanged);
         }
         let Some(now) = seconds_from_rfc3339(&self.requested_at) else {
-            return false;
+            return Some(InactivityPauseRefusal::InvalidActivityTime);
         };
         let Some(started) = policy
             .grace_started_at
             .as_deref()
             .and_then(seconds_from_rfc3339)
         else {
-            return false;
+            return Some(InactivityPauseRefusal::PolicyChanged);
         };
-        matches!(self.cause, InactivityPauseCause::OperatorInactivity)
-            || now >= started.saturating_add(policy.pause_after_seconds)
+        (self.cause != InactivityPauseCause::OperatorInactivity
+            && now < started.saturating_add(policy.pause_after_seconds))
+        .then_some(InactivityPauseRefusal::PolicyGrace)
     }
 
     fn notice(&self) -> String {
@@ -90,17 +107,26 @@ impl SandboxInactivityPauseRequest {
     fn eligible(&self, current: &Sandbox, live_agents: &[SandboxAgentActivity]) -> bool {
         match self.cause {
             InactivityPauseCause::Inactivity | InactivityPauseCause::OperatorInactivity => {
-                is_inactivity_pause_candidate(
-                    current,
-                    live_agents,
-                    &self.requested_at,
-                    self.pause_after_seconds,
-                )
+                self.evidence_refusal(current, live_agents).is_none()
             }
             InactivityPauseCause::PlatformSpendStop => {
                 is_platform_stop_pause_candidate(current, live_agents, &self.requested_at)
             }
         }
+    }
+
+    #[doc(hidden)]
+    pub fn evidence_refusal(
+        &self,
+        current: &Sandbox,
+        live_agents: &[SandboxAgentActivity],
+    ) -> Option<InactivityPauseRefusal> {
+        inactivity_pause_refusal(
+            current,
+            live_agents,
+            &self.requested_at,
+            self.pause_after_seconds,
+        )
     }
 }
 
@@ -181,135 +207,19 @@ pub trait SandboxSessionStore: Send + Sync {
     ) -> Result<bool, SandboxStoreError>;
 }
 
-/// A fully decided mutation which an adapter can persist transactionally.
-#[doc(hidden)]
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SandboxMaintenanceApplication {
-    Persist {
-        expected_revision: u64,
-        sandbox: Box<Sandbox>,
-        event: SandboxEventKind,
-    },
-    Complete(SandboxMaintenanceOutcome),
-}
-
-/// Apply one inactivity decision to a Sandbox and a complete live-Agent projection.
-#[doc(hidden)]
-pub fn apply_inactivity_pause(
-    current: &Sandbox,
-    live_agents: &[SandboxAgentActivity],
-    request: &SandboxInactivityPauseRequest,
-) -> Result<SandboxMaintenanceApplication, SandboxStoreError> {
-    apply_proved_inactivity_pause(current, live_agents, request, false)
-}
-
-/// Empty live-Agent evidence is safe only after the store proves the complete
-/// child set, pending commands and owner sessions under the same write fences.
-#[doc(hidden)]
-pub fn apply_proved_inactivity_pause(
-    current: &Sandbox,
-    live_agents: &[SandboxAgentActivity],
-    request: &SandboxInactivityPauseRequest,
-    agentless_idle: bool,
-) -> Result<SandboxMaintenanceApplication, SandboxStoreError> {
-    validate_inactivity_pause_request(request)?;
-    validate_current(current, &request.sandbox_id)?;
-
-    let notice = request.notice();
-    if matching_pause(current, &notice) {
-        return Ok(SandboxMaintenanceApplication::Complete(
-            SandboxMaintenanceOutcome::AlreadyScheduled,
-        ));
-    }
-    let proved_empty = live_agents.is_empty()
-        && agentless_idle
-        && is_platform_stop_pause_candidate(current, live_agents, &request.requested_at);
-    if !request.eligible(current, live_agents) && !proved_empty {
-        return Ok(SandboxMaintenanceApplication::Complete(
-            SandboxMaintenanceOutcome::NotEligible,
-        ));
-    }
-
-    schedule(current, SandboxStatus::Pausing, |sandbox| {
-        sandbox.begin_pause(request.requested_at.clone(), Some(notice))
-    })
-}
-
-/// Apply one explicitly requested image update decision to a Sandbox and its complete Agent set.
-#[doc(hidden)]
-pub fn apply_image_rotation(
-    current: &Sandbox,
-    agents: &[Agent],
-    request: &SandboxImageRotationRequest,
-) -> Result<SandboxMaintenanceApplication, SandboxStoreError> {
-    validate_image_rotation_request(request)?;
-    validate_current(current, &request.sandbox_id)?;
-
-    if matching_rotation(current, &request.expected_runtime_version) {
-        return Ok(SandboxMaintenanceApplication::Complete(
-            SandboxMaintenanceOutcome::AlreadyScheduled,
-        ));
-    }
-    if !image_rotation_required(current, &request.expected_runtime_version)
-        || !crate::sandbox::runtime_update_agents_are_idle(agents)
-        || current.runtime_update_request().is_some_and(|update| {
-            update.completed_at.is_none()
-                && (update.target_version != request.expected_runtime_version
-                    || update.failure.is_some())
-        })
-    {
-        return Ok(SandboxMaintenanceApplication::Complete(
-            SandboxMaintenanceOutcome::NotEligible,
-        ));
-    }
-    let Ok(identity) = SandboxRotationIdentity::capture(current, agents) else {
-        return Ok(SandboxMaintenanceApplication::Complete(
-            SandboxMaintenanceOutcome::NotEligible,
-        ));
-    };
-
-    schedule(current, SandboxStatus::Rotating, |sandbox| {
-        sandbox.begin_image_rotation(
-            request.expected_runtime_version.clone(),
-            identity,
-            request.requested_at.clone(),
-        )
-    })
-}
-
-#[doc(hidden)]
-pub fn validate_inactivity_pause_request(
-    request: &SandboxInactivityPauseRequest,
-) -> Result<(), SandboxStoreError> {
-    let threshold = match request.cause {
-        InactivityPauseCause::Inactivity | InactivityPauseCause::OperatorInactivity => {
-            (MIN_PAUSE_AFTER_SECONDS..=MAX_PAUSE_AFTER_SECONDS)
-                .contains(&request.pause_after_seconds)
-        }
-        InactivityPauseCause::PlatformSpendStop => request.pause_after_seconds == 0,
-    };
-    if invalid_common_request(&request.sandbox_id, &request.requested_at) || !threshold {
-        return Err(invalid_request());
-    }
-    Ok(())
-}
-
-#[doc(hidden)]
-pub fn validate_image_rotation_request(
-    request: &SandboxImageRotationRequest,
-) -> Result<(), SandboxStoreError> {
-    if invalid_common_request(&request.sandbox_id, &request.requested_at)
-        || request.expected_runtime_version.trim().is_empty()
-        || request.expected_runtime_version.len() > MAX_RUNTIME_VERSION_BYTES
-    {
-        return Err(invalid_request());
-    }
-    Ok(())
-}
-
 /// Global discovery and evidence-backed atomic maintenance admission.
 #[async_trait]
 pub trait SandboxMaintenanceStore: Send + Sync {
+    /// Operator authority, current activity and lifecycle start share one CAS.
+    async fn admit_custom_runtime_migration(
+        &self,
+        _admission: super::SandboxCustomRuntimeMigrationAdmission,
+    ) -> Result<Sandbox, SandboxStoreError> {
+        Err(SandboxStoreError::Unavailable(
+            "custom runtime migration unavailable".into(),
+        ))
+    }
+
     /// Page active and paused Sandbox IDs globally in stable, exclusive-cursor ID order.
     async fn sandbox_maintenance_candidates(
         &self,
@@ -328,6 +238,19 @@ pub trait SandboxMaintenanceStore: Send + Sync {
         request: SandboxInactivityPauseRequest,
     ) -> Result<SandboxMaintenanceOutcome, SandboxStoreError>;
 
+    /// Return the refusal from the same bounded preview evaluation.
+    async fn preview_inactivity_pause_with_reason(
+        &self,
+        request: SandboxInactivityPauseRequest,
+    ) -> Result<InactivityPausePreview, SandboxStoreError> {
+        let outcome = self.preview_inactivity_pause(request).await?;
+        Ok(InactivityPausePreview {
+            outcome,
+            refusal: (outcome == SandboxMaintenanceOutcome::NotEligible)
+                .then_some(InactivityPauseRefusal::EvidenceUnavailable),
+        })
+    }
+
     /// Change the durable automatic-pause exception through an operator-authorized
     /// path. The caller performs capability checks; the store supplies the
     /// same revision compare-and-swap used by owner controls.
@@ -342,70 +265,6 @@ pub trait SandboxMaintenanceStore: Send + Sync {
         &self,
         request: SandboxImageRotationRequest,
     ) -> Result<SandboxMaintenanceOutcome, SandboxStoreError>;
-}
-
-fn schedule(
-    current: &Sandbox,
-    next_status: SandboxStatus,
-    transition: impl FnOnce(&mut Sandbox) -> Result<(), crate::sandbox::SandboxModelError>,
-) -> Result<SandboxMaintenanceApplication, SandboxStoreError> {
-    let expected_revision = current.revision;
-    let mut sandbox = current.clone();
-    if transition(&mut sandbox).is_err() {
-        return Ok(SandboxMaintenanceApplication::Complete(
-            SandboxMaintenanceOutcome::NotEligible,
-        ));
-    }
-    sandbox.validate().map_err(|error| {
-        SandboxStoreError::Corrupt(format!("scheduled sandbox is invalid: {error}"))
-    })?;
-    Ok(SandboxMaintenanceApplication::Persist {
-        expected_revision,
-        sandbox: Box::new(sandbox),
-        event: SandboxEventKind::StatusChanged {
-            from: current.status,
-            to: next_status,
-        },
-    })
-}
-
-fn validate_current(current: &Sandbox, requested_id: &SandboxId) -> Result<(), SandboxStoreError> {
-    if &current.id != requested_id {
-        return Err(SandboxStoreError::Corrupt(
-            "stored Sandbox key disagrees with its identity".into(),
-        ));
-    }
-    current
-        .validate()
-        .map_err(|error| SandboxStoreError::Corrupt(format!("stored sandbox is invalid: {error}")))
-}
-
-fn matching_pause(sandbox: &Sandbox, notice: &str) -> bool {
-    sandbox.status == SandboxStatus::Pausing
-        && sandbox.lifecycle.paused_notice.as_deref() == Some(notice)
-        && matches!(
-            sandbox.lifecycle.operation,
-            Some(SandboxLifecycleOperation::Pause { .. })
-        )
-}
-
-fn matching_rotation(sandbox: &Sandbox, target: &str) -> bool {
-    sandbox.status == SandboxStatus::Rotating
-        && matches!(
-            &sandbox.lifecycle.operation,
-            Some(SandboxLifecycleOperation::ImageRotation {
-                target_runtime_version,
-                ..
-            }) if target_runtime_version == target
-        )
-}
-
-fn invalid_common_request(id: &SandboxId, requested_at: &str) -> bool {
-    id.as_str().trim().is_empty() || seconds_from_rfc3339(requested_at).is_none()
-}
-
-const fn invalid_request() -> SandboxStoreError {
-    SandboxStoreError::InvalidTransaction("sandbox maintenance request is invalid")
 }
 
 #[cfg(test)]

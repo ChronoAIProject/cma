@@ -44,6 +44,10 @@ const firstRead = await client.responses.retrieve(first.id);
 assert.deepEqual(firstRead.output, first.output);
 assert.equal(firstRead.output_text, "Hello from CMA");
 assert.deepEqual(firstRead.metadata, { proof: "node-v2" });
+await assert.rejects(
+  client.responses.cancel(first.id),
+  (error) => error.status === 422 && error.code === "response_cancel_unsupported" && error.message.includes("GET /api/v2"),
+);
 
 const alias = new OpenAI({ ...options, baseURL: `${baseURL}/agents/${conversation.id}` });
 const retryFrames = [];

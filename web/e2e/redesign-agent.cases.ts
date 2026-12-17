@@ -5,6 +5,7 @@ import { SkillCatalogFixture, skill, problem } from './skill-catalog.fixture';
 import {
   appearance,
   capture,
+  clockedDesktopReads,
   liveHead,
   noClipping,
   openSkillsModal,
@@ -80,8 +81,11 @@ export function registerAgentRedesignCases() {
         await appearance(page, theme);
         await fixture.route(page, baseURL!);
         await page.goto('/agents/agt_contract');
-        const activity = page.getByRole('region', { name: 'Agent activity', exact: true });
-        await expect(activity.getByRole('heading', { name: 'Working on it' })).toBeVisible();
+        await expect(page.getByRole('region', { name: 'Agent activity', exact: true })).toHaveCount(
+          0,
+        );
+        const activity = page.getByRole('region', { name: 'What the agent is working through' });
+        await expect(activity.getByRole('status')).toHaveText('Working');
         await expect(
           page.getByText('I’m reviewing the project files.', { exact: true }),
         ).toBeVisible();
@@ -162,60 +166,51 @@ export function registerComputerSkillsRedesignCases() {
     }, info) => {
       const fixture = new LocalAgentV2();
       fixture.boundary.agent = { ...fixture.boundary.agent, desktop: true };
-      let available = false;
-      let settled = 0;
-      let sandboxReads = 0;
       try {
         await appearance(page, theme);
         await stoppedClock(page);
         await fixture.route(page, baseURL!);
         const stream = await desktopBoundary(page);
         await liveHead(page, fixture);
-        await page.route(`**/api/v1/sandboxes/${fixture.boundary.sandbox.id}`, async (route) => {
-          await route.fulfill({ json: fixture.boundary.sandbox });
-          sandboxReads++;
-        });
-        await page.route('**/api/v1/agents/agt_contract/desktop', async (route) => {
-          if (available)
-            await route.fulfill({
-              json: { websocket_url: '/api/v1/agents/agt_contract/desktop/ws' },
-            });
-          else
-            await route.fulfill({
-              status: 503,
-              json: { code: 'desktop_runtime_unavailable', detail: 'Synthetic unavailable' },
-            });
-          settled++;
-        });
+        // A parent read that times out on the virtual clock suspends the desktop retry.
+        const reads = await clockedDesktopReads(
+          page,
+          '/api/v1/agents/agt_contract/desktop',
+          fixture.boundary.sandbox,
+        );
         await page.goto('/agents/agt_contract');
         await page.getByRole('button', { name: 'Show Agent computer', exact: true }).click();
         const desktop = page.getByRole('region', { name: 'Machine desktop', exact: true });
         await expect(desktop.getByRole('status')).toContainText('Reconnecting');
-        for (const [index, delay] of [1000, 2000, 4000, 8000, 16000, 30000].entries()) {
-          await page.clock.fastForward(delay);
-          await expect.poll(() => settled).toBe(index + 2);
-          await expect(desktop.getByRole('status')).toContainText(
-            index === 5 ? 'Could not reconnect' : 'Reconnecting',
-          );
+        const delays = [1000, 2000, 4000, 8000, 16000, ...Array<number>(8).fill(30_000)];
+        for (const [index, delay] of delays.entries()) {
+          await page.clock.runFor(delay);
+          // Let the request start at this deadline before advancing the frozen clock again.
+          await expect
+            .poll(reads.discoveryReads, { message: `Discovery attempts at retry ${index + 1}` })
+            .toBe(index + 2);
+          await expect(desktop.getByRole('status')).toContainText('Reconnecting');
         }
+        await page.clock.fastForward(28_999);
+        await expect(desktop.getByRole('status')).toContainText('Reconnecting');
+        await page.clock.runFor(1);
         await expect(
           desktop.getByRole('heading', { name: 'Automatic reconnect attempts have stopped' }),
         ).toBeVisible();
         await capture(page, info, '10-computer-view-lost', theme);
-        for (let index = 0; index < 12; index++) {
-          const before = sandboxReads;
-          await page.clock.fastForward(5_000);
-          await expect.poll(() => sandboxReads).toBeGreaterThan(before);
+        const before = await reads.sandboxReads();
+        for (let step = 0; step < 12; step++) {
+          await page.clock.fastForward(5000);
           await expect(
             desktop.getByRole('heading', { name: 'Automatic reconnect attempts have stopped' }),
           ).toBeVisible();
-          expect(settled).toBe(7);
+          expect(await reads.discoveryReads()).toBe(14);
         }
-        expect(settled).toBe(7);
+        await expect.poll(reads.sandboxReads).toBeGreaterThan(before);
         expect(stream.connections).toHaveLength(0);
-        available = true;
+        await reads.makeAvailable();
         await desktop.getByRole('button', { name: 'Reconnect view', exact: true }).click();
-        await expect.poll(() => settled).toBe(8);
+        await expect.poll(reads.discoveryReads).toBe(15);
         await expect
           .poll(async () => {
             await page.clock.runFor(50);
@@ -229,7 +224,7 @@ export function registerComputerSkillsRedesignCases() {
         await page.getByRole('button', { name: 'Close computer', exact: true }).click();
         await expect(desktop).toHaveCount(0);
         await page.clock.fastForward(60_000);
-        expect(settled).toBe(8);
+        expect(await reads.discoveryReads()).toBe(15);
         expect(fixture.writes).toEqual([]);
         expect(fixture.boundary.writes).toEqual([]);
       } finally {
@@ -265,14 +260,14 @@ export function registerComputerSkillsRedesignCases() {
       const version = modal.getByRole('button', { name: 'Version for Review', exact: true });
       await expect(version).toBeEnabled();
       await version.click();
-      await page.getByRole('menuitemradio', { name: '1.1', exact: true }).click();
+      await page.getByRole('option', { name: '1.1', exact: true }).click();
       failure = 503;
       await modal.getByRole('button', { name: 'More Ornn skills' }).click();
       const retry = modal.getByRole('button', { name: 'Retry skill page' });
       await expect(retry).toBeEnabled();
       await expect(modal.getByText('No matching Ornn skills.')).toHaveCount(0);
       await expect(version).toContainText('1.1');
-      await modal.locator('.agent-skills__catalog-failure').scrollIntoViewIfNeeded();
+      await retry.scrollIntoViewIfNeeded();
       await capture(page, info, '20-skills', theme);
       failure = undefined;
       await retry.click();
@@ -283,7 +278,10 @@ export function registerComputerSkillsRedesignCases() {
       failure = 403;
       await search.fill('forbidden');
       await expect(modal.getByText(/do not have permission/)).toBeVisible();
-      await expect(search).toBeDisabled();
+      await expect(search).toHaveJSProperty('readOnly', true);
+      await expect(search).toBeFocused();
+      await page.keyboard.type('-extra');
+      await expect(search).toHaveValue('forbidden');
       await expect(modal.getByRole('button', { name: /Retry/ })).toHaveCount(0);
       expect(fixture.installs).toEqual([]);
       fixture.assertReadBoundary();

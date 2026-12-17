@@ -64,8 +64,7 @@ async fn native_telegram_album_preserves_order_captions_and_topic_with_one_autho
         (vec![File, File], None),
     ] {
         let f = Fixture::new().await;
-        let (mut sender, channel, mut event) = setup(&f);
-        sender.relay = sender.relay.with_native_telegram_albums(true);
+        let (sender, channel, mut event) = setup(&f);
         if let ReplyAddress::Telegram { thread_id, .. } = &mut event.reply {
             *thread_id = thread.map(|id| id.to_string());
         }
@@ -115,8 +114,7 @@ async fn native_telegram_channel_album_accepts_optional_sender_and_fences_confli
         "human",
     ] {
         let f = Fixture::new().await;
-        let (mut sender, channel, mut event) = setup(&f);
-        sender.relay = sender.relay.with_native_telegram_albums(true);
+        let (sender, channel, mut event) = setup(&f);
         if let ReplyAddress::Telegram { thread_id, .. } = &mut event.reply {
             *thread_id = None;
         }
@@ -169,16 +167,11 @@ async fn native_telegram_channel_album_accepts_optional_sender_and_fences_confli
 }
 
 #[tokio::test]
-async fn native_telegram_album_gate_off_and_incompatible_kinds_keep_separate_uploads() {
+async fn native_telegram_album_incompatible_kinds_keep_separate_uploads() {
     use NativeMediaKind::{Audio, File, Image};
-    for (enabled, kinds) in [
-        (false, vec![Image, Image]),
-        (true, vec![Image, File]),
-        (true, vec![Audio, Image]),
-    ] {
+    for kinds in [[Image, File], [Audio, Image]] {
         let f = Fixture::new().await;
-        let (mut sender, channel, event) = setup(&f);
-        sender.relay = sender.relay.with_native_telegram_albums(enabled);
+        let (sender, channel, event) = setup(&f);
         let receipt = send(
             &sender,
             &channel,
@@ -218,8 +211,7 @@ async fn native_telegram_album_all_members_must_match_the_original_destination_a
         "object",
     ] {
         let f = Fixture::new().await;
-        let (mut sender, channel, event) = setup(&f);
-        sender.relay = sender.relay.with_native_telegram_albums(true);
+        let (sender, channel, event) = setup(&f);
         let message = album(&[Image, Image]);
         let mut value = result(&message, Some(7));
         match case {
@@ -265,8 +257,7 @@ async fn native_telegram_album_all_members_must_match_the_original_destination_a
 async fn native_telegram_album_never_retries_or_falls_back_after_refusal_or_uncertainty() {
     for case in ["throttle", "reject", "server", "lost", "invalid"] {
         let f = Fixture::new().await;
-        let (mut sender, channel, event) = setup(&f);
-        sender.relay = sender.relay.with_native_telegram_albums(true);
+        let (sender, channel, event) = setup(&f);
         let mut response = match case {
             "throttle" => Answer::json(
                 reqwest::StatusCode::TOO_MANY_REQUESTS,
@@ -304,8 +295,7 @@ async fn native_telegram_album_never_retries_or_falls_back_after_refusal_or_unce
 async fn native_telegram_album_prepares_every_file_before_text_and_honors_send_gate() {
     for bad_file in [false, true] {
         let f = Fixture::new().await;
-        let (mut sender, channel, event) = setup(&f);
-        sender.relay = sender.relay.with_native_telegram_albums(true);
+        let (sender, channel, event) = setup(&f);
         let mut message = album(&[NativeMediaKind::Image; 2]);
         message.text = Some("Only after complete preparation".into());
         if bad_file {
@@ -329,8 +319,7 @@ async fn native_telegram_album_prepares_every_file_before_text_and_honors_send_g
 #[tokio::test]
 async fn native_telegram_album_text_remains_separate_and_revocation_prevents_album() {
     let f = Fixture::new().await;
-    let (mut sender, channel, event) = setup(&f);
-    sender.relay = sender.relay.with_native_telegram_albums(true);
+    let (sender, channel, event) = setup(&f);
     let mut message = album(&[NativeMediaKind::File; 2]);
     message.text = Some("Text sent first".into());
     let gate = RevokeAfterFirst(std::sync::atomic::AtomicUsize::new(0));

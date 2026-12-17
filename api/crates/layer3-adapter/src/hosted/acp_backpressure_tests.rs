@@ -4,6 +4,9 @@ use crate::RuntimeOutputReceipt;
 #[path = "acp_backpressure_failure_tests.rs"]
 mod failure_tests;
 
+#[path = "acp_retained_rejoin_tests.rs"]
+mod retained_rejoin_tests;
+
 fn stream_id() -> uuid::Uuid {
     uuid::Uuid::from_u128(17)
 }
@@ -84,7 +87,7 @@ async fn opened_pair_with_gate(
         client,
         "agent-1",
         "/workspace".into(),
-        (settings(None, false), None, true),
+        (settings(None, false), None, (true, None)),
         None,
         None,
         updates,
@@ -212,7 +215,7 @@ async fn bounded_policy_refuses_legacy_bridge_before_initialization_or_prompt() 
         client,
         "agent-1",
         "/workspace".into(),
-        (settings(None, false), None, true),
+        (settings(None, false), None, (true, None)),
         None,
         None,
         updates,
@@ -286,7 +289,7 @@ async fn startup_backlog_drains_while_opening_and_preserves_recovered_terminal()
         client,
         "agent-1",
         "/workspace".into(),
-        (settings(None, false), None, true),
+        (settings(None, false), None, (true, None)),
         Some("retained".into()),
         Some(prompt.clone()),
         updates,
@@ -312,6 +315,79 @@ async fn startup_backlog_drains_while_opening_and_preserves_recovered_terminal()
     release.send(()).unwrap();
     server_task.await.unwrap();
     stop(opened.unwrap()).await;
+}
+
+#[tokio::test]
+async fn active_turn_reconnect_returns_before_consumer_attaches_with_over_289_buffered_frames() {
+    let (client, mut server) = socket_pair().await;
+    server
+        .send(Message::Text(
+            serde_json::json!({
+                "t":"ready", "wireVersion":1, "lanes":["ctl","conv"], "agentId":"agent-1",
+                "outputAcknowledgement":{"version":1, "streamId":stream_id()}
+            })
+            .to_string(),
+        ))
+        .await
+        .unwrap();
+    let prompt = crate::PromptIdentity::new("retained", 19, 158);
+    let expected_prompt = prompt.clone();
+    let (release, held) = tokio::sync::oneshot::channel();
+    let server_task = tokio::spawn(async move {
+        let initialize = receive_json(&mut server).await;
+        for cursor in 1..=310 {
+            retained(&mut server, cursor, chunk()).await;
+        }
+        retained(
+            &mut server,
+            311,
+            serde_json::json!({"jsonrpc":"2.0", "id":initialize["id"], "error":{
+                "code":-32603,"message":"Internal error","data":{"details":"Already initialized"}
+            }}),
+        )
+        .await;
+        retained(&mut server, 312, chunk()).await;
+        retained(
+            &mut server,
+            313,
+            serde_json::json!({"jsonrpc":"2.0", "id":expected_prompt.as_str(), "result":{"stopReason":"end_turn"}}),
+        )
+        .await;
+        for cursor in 1..=313 {
+            ack(&mut server, cursor).await;
+        }
+        let _ = held.await;
+    });
+    // Mirror attach_runtime_witness: do NOT poll receiver until open returns.
+    let (updates, mut receiver) = mpsc::channel(256);
+    let opened = tokio::time::timeout(
+        Duration::from_secs(3),
+        Bridge::open_with_relay_policy(
+            client,
+            "agent-1",
+            "/workspace".into(),
+            (settings(None, false), None, (true, None)),
+            Some("retained".into()),
+            Some(prompt.clone()),
+            updates,
+        ),
+    )
+    .await
+    .expect("open must not deadlock waiting for receiver on >289 buffered frames")
+    .unwrap();
+    for expected in 1..=313 {
+        let (receipt, update) = next_update(&mut receiver).await;
+        assert_eq!(receipt.source.cursor, expected);
+        if expected == 313 {
+            assert!(
+                matches!(update.as_deref(), Some(ConversationUpdate::TurnEndedForPrompt { prompt_id, .. }) if prompt_id == &prompt)
+            );
+        }
+        receipt.acknowledge().await.unwrap();
+    }
+    release.send(()).unwrap();
+    server_task.await.unwrap();
+    stop(opened).await;
 }
 
 #[derive(Default)]

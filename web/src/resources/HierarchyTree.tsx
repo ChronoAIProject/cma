@@ -1,27 +1,43 @@
-import { useCallback, useMemo } from 'react';
-import {
-  ApiError,
-  type AccessibleSandboxSummary,
-  type AccessibleWorkspaceSummary,
+import { AsyncStatus } from '../ui/AsyncStatus';
+import { useCallback, useEffect, useId } from 'react';
+import { runtimeUpdate, sandboxLifecycle } from '../api/rest/hierarchy';
+import type {
+  AccessibleSandboxDetail,
+  AccessibleSandboxSummary,
+  AccessibleWorkspaceSummary,
 } from '@cma/client';
 import type { AppRoute } from '../routing/routes';
 import { TreeRow } from '../shell/TreeRow';
 import { stateMeta } from '../shell/treePresentation';
 import { IconAgentPresetOutline16, IconDataOutline16, IconFolderOpenOutline16 } from '../ui/icons';
-import { resourceCount } from '../vocabulary/count';
 import type { ResourceViewsClient } from './client';
-import type { AccessSummary } from './accessSummary';
+import type { AccessSummaryState } from './accessSummary';
 import { ResourceAccessSummary } from './ResourceAccessSummary';
-import { loadSandbox, loadWorkspace } from './loadHierarchy';
-import { useAuthorizedRead } from './useAuthorizedRead';
+import { useSandboxHierarchy, useWorkspaceHierarchy } from '../data/resourceAccess';
 import { useChannelFacts } from './useChannelFacts';
 import { channelLabel } from './channelLabels';
-import { sandboxStatusPresentation } from '../sandbox/presentation';
+import { sandboxStatusPresentation, type SandboxStatusObservation } from '../sandbox/presentation';
 import { sandboxChildStatus } from '../sandbox/lifecycle';
+import { groupEnvironmentDirectories } from '../shell/navigationStatuses';
+import type { SandboxLifecycle } from '../api/types';
+
+export function accessibleSandboxObservation(
+  sandbox: AccessibleSandboxSummary | AccessibleSandboxDetail,
+): SandboxStatusObservation & { readonly id: string; readonly lifecycle?: SandboxLifecycle } {
+  return sandbox.access === 'shared'
+    ? { id: sandbox.id, status: sandbox.status }
+    : {
+        id: sandbox.id,
+        status: sandbox.status,
+        lifecycle: sandboxLifecycle(sandbox.lifecycle),
+        runtimeUpdate:
+          sandbox.runtime_update === undefined ? undefined : runtimeUpdate(sandbox.runtime_update),
+      };
+}
 
 export interface TreeExpansion {
-  readonly collapsed: ReadonlySet<string>;
-  readonly toggle: (id: string) => void;
+  readonly isExpanded: (id: string, defaultExpanded?: boolean) => boolean;
+  readonly toggle: (id: string, defaultExpanded?: boolean) => void;
   readonly collapse: (id: string) => void;
 }
 
@@ -33,12 +49,6 @@ interface BranchProps {
   readonly onAccessChanged: () => void;
 }
 
-function denied(error: unknown, signal: AbortSignal) {
-  return (
-    !signal.aborted && error instanceof ApiError && [401, 403, 404, 409].includes(error.status)
-  );
-}
-
 /** Same rows as Personal, populated only by the authorized hierarchy projection. */
 export function SandboxBranch({
   client,
@@ -48,230 +58,175 @@ export function SandboxBranch({
   route,
   onNavigate,
   onAccessChanged,
+  registerWorkspaces,
 }: BranchProps & {
   readonly sandbox: AccessibleSandboxSummary;
-  readonly accessSummary?: AccessSummary;
+  readonly accessSummary?: AccessSummaryState;
+  readonly registerWorkspaces: (sandboxId: string, keys: readonly string[]) => () => void;
 }) {
+  const childrenId = useId();
   const node = `sandbox:${sandbox.id}`;
-  const { status } = sandboxStatusPresentation(sandbox);
-  const open = !expansion.collapsed.has(node);
+  const { status, label, tone } = sandboxStatusPresentation(accessibleSandboxObservation(sandbox));
+  const open = expansion.isExpanded(node, false);
   const collapse = expansion.collapse;
   const accessChanged = useCallback(() => {
     collapse(node);
     onAccessChanged();
   }, [collapse, node, onAccessChanged]);
-  return (
-    <div className="resource-tree__branch">
-      <TreeRow
-        nodeId={`sandbox:${sandbox.id}`}
-        level={1}
-        label={sandbox.name}
-        icon={<IconDataOutline16 />}
-        route={{ kind: 'sandbox', sandboxId: sandbox.id }}
-        selected={route.kind === 'sandbox' && route.sandboxId === sandbox.id}
-        expanded={open}
-        reviving={status === 'reviving'}
-        meta={stateMeta(
-          status,
-          <>
-            <span>{resourceCount(sandbox.agent_count, 'Agent')}</span>
-            <ResourceAccessSummary compact value={accessSummary} />
-          </>,
-        )}
-        onNavigate={onNavigate}
-        onToggle={() => expansion.toggle(node)}
-      />
-      {open ? (
-        <SandboxChildren
-          client={client}
-          sandbox={sandbox}
-          route={route}
-          onNavigate={onNavigate}
-          onAccessChanged={accessChanged}
-          expansion={expansion}
-        />
-      ) : null}
-    </div>
-  );
-}
+  const current = useSandboxHierarchy(client, sandbox.id, accessChanged, open);
+  const workspaces =
+    current.state.status === 'ready' ? current.state.value.detail.workspaces : undefined;
 
-function SandboxChildren({
-  client,
-  expansion,
-  sandbox,
-  route,
-  onNavigate,
-  onAccessChanged,
-}: BranchProps & {
-  readonly sandbox: AccessibleSandboxSummary;
-}) {
-  const { id } = sandbox;
-  const read = useMemo(
-    () => async (signal: AbortSignal) => {
-      try {
-        return await loadSandbox(client, id, signal);
-      } catch (error) {
-        if (denied(error, signal)) onAccessChanged();
-        throw error;
-      }
-    },
-    [client, id, onAccessChanged],
-  );
-  const current = useAuthorizedRead(read);
-  if (current.state.status === 'loading')
-    return (
-      <p className="resource-tree__notice" role="status">
-        Loading Workspaces
-      </p>
+  const directories = workspaces?.filter(({ status }) => status !== 'removed');
+  const grouped = groupEnvironmentDirectories(directories?.map(() => ({})) ?? []);
+  useEffect(() => {
+    const keys = workspaces?.flatMap(({ id, status }) =>
+      status === 'removed' ? [] : [`workspace:${id}`],
     );
-  if (current.state.status === 'error')
-    return (
-      <p className="resource-tree__notice" role="alert">
-        {current.state.message}
-      </p>
-    );
+    if (keys?.length) return registerWorkspaces(sandbox.id, keys);
+  }, [registerWorkspaces, sandbox.id, workspaces]);
+
   return (
-    <div role="group">
-      {current.state.value.detail.workspaces.map((workspace) => (
+    <TreeRow
+      nodeId={node}
+      level={1}
+      label={sandbox.name}
+      icon={<IconDataOutline16 />}
+      route={{ kind: 'sandbox', sandboxId: sandbox.id }}
+      selected={route.kind === 'sandbox' && route.sandboxId === sandbox.id}
+      expanded={open}
+      controlsId={childrenId}
+      reviving={status === 'reviving'}
+      meta={stateMeta(status, <ResourceAccessSummary compact value={accessSummary} />, {
+        label,
+        tone,
+      })}
+      onNavigate={onNavigate}
+      onToggle={() => expansion.toggle(node, false)}
+      branchNotice={hierarchyNotice(current.state, 'Workspaces', workspaces?.length)}
+    >
+      {directories?.map((workspace) => (
         <WorkspaceTreeBranch
           key={workspace.id}
           client={client}
-          id={workspace.id}
+          workspace={workspace}
+          grouped={grouped || workspace.status !== 'ready'}
           sandbox={sandbox}
-          name={workspace.name}
-          status={workspace.status}
           route={route}
           onNavigate={onNavigate}
           onAccessChanged={current.reload}
           expansion={expansion}
         />
       ))}
-      {current.state.value.detail.workspaces.length === 0 ? (
-        <p className="resource-tree__empty">No authorized Workspaces</p>
-      ) : null}
-    </div>
+    </TreeRow>
   );
 }
 
 function WorkspaceTreeBranch({
   client,
   expansion,
-  id,
+  workspace,
+  grouped,
   sandbox,
-  name,
-  status,
   route,
   onNavigate,
   onAccessChanged,
 }: BranchProps & {
-  readonly id: string;
+  readonly workspace: AccessibleWorkspaceSummary;
+  readonly grouped: boolean;
   readonly sandbox: AccessibleSandboxSummary;
-  readonly name: string;
-  readonly status: AccessibleWorkspaceSummary['status'];
 }) {
+  const { id, name, status } = workspace;
+  const childrenId = useId();
   const node = `workspace:${id}`;
-  const open = !expansion.collapsed.has(node);
+  const open = expansion.isExpanded(node);
+  const hasDisclosure = grouped || !open;
   const collapse = expansion.collapse;
   const accessChanged = useCallback(() => {
     collapse(node);
     onAccessChanged();
   }, [collapse, node, onAccessChanged]);
-  return (
-    <div className="resource-tree__branch">
+  const current = useWorkspaceHierarchy(client, id, sandbox.id, accessChanged, open);
+  const agents = current.state.status === 'ready' ? current.state.value.detail.agents : undefined;
+  const channelFacts = useChannelFacts(
+    client,
+    agents?.map((agent) => agent.id) ?? [],
+    agents !== undefined,
+  );
+  const rows = agents
+    ?.filter((agent) => agent.status !== 'deleted')
+    .map((agent) => (
       <TreeRow
-        nodeId={`workspace:${id}`}
-        parentId={`sandbox:${sandbox.id}`}
-        level={2}
-        label={name}
-        icon={<IconFolderOpenOutline16 />}
-        route={{ kind: 'workspace', workspaceId: id }}
-        selected={route.kind === 'workspace' && route.workspaceId === id}
-        expanded={open}
-        meta={stateMeta(sandboxChildStatus(sandbox, status))}
+        key={agent.id}
+        nodeId={`agent:${agent.id}`}
+        parentId={grouped ? node : `sandbox:${sandbox.id}`}
+        level={grouped ? 3 : 2}
+        label={agent.title?.trim() || 'Untitled agent'}
+        icon={<IconAgentPresetOutline16 />}
+        route={{ kind: 'agent', agentId: agent.id }}
+        selected={route.kind === 'agent' && route.agentId === agent.id}
+        meta={stateMeta(
+          sandboxChildStatus(accessibleSandboxObservation(sandbox), agent.status),
+          <>
+            {!grouped &&
+            current.state.status === 'ready' &&
+            'path' in current.state.value.detail &&
+            current.state.value.detail.path !== '/home/cma/workspace' ? (
+              <span>{name}</span>
+            ) : null}
+            {channelFacts.get(agent.id)?.has_history ? (
+              <span>{channelLabel(channelFacts.get(agent.id))}</span>
+            ) : null}
+          </>,
+        )}
         onNavigate={onNavigate}
-        onToggle={() => expansion.toggle(node)}
       />
-      {open ? (
-        <WorkspaceChildren
-          client={client}
-          id={id}
-          sandbox={sandbox}
-          route={route}
-          onNavigate={onNavigate}
-          onAccessChanged={accessChanged}
-        />
-      ) : null}
-    </div>
+    ));
+  const notice = hierarchyNotice(current.state, 'Agents', agents?.length);
+  if (!grouped && open && notice === null) return rows;
+  return (
+    <TreeRow
+      nodeId={node}
+      parentId={`sandbox:${sandbox.id}`}
+      level={2}
+      label={name}
+      icon={<IconFolderOpenOutline16 />}
+      route={{ kind: 'workspace', workspaceId: id }}
+      selected={route.kind === 'workspace' && route.workspaceId === id}
+      expanded={hasDisclosure ? open : undefined}
+      controlsId={hasDisclosure ? childrenId : undefined}
+      meta={
+        status === 'ready'
+          ? undefined
+          : stateMeta(sandboxChildStatus(accessibleSandboxObservation(sandbox), status))
+      }
+      onNavigate={onNavigate}
+      onToggle={hasDisclosure ? () => expansion.toggle(node) : undefined}
+      branchNotice={notice}
+    >
+      {hasDisclosure ? (rows ?? []) : undefined}
+    </TreeRow>
   );
 }
 
-function WorkspaceChildren({
-  client,
-  id,
-  sandbox,
-  route,
-  onNavigate,
-  onAccessChanged,
-}: Omit<BranchProps, 'expansion'> & {
-  readonly id: string;
-  readonly sandbox: AccessibleSandboxSummary;
-}) {
-  const sandboxId = sandbox.id;
-  const read = useMemo(
-    () => async (signal: AbortSignal) => {
-      try {
-        return await loadWorkspace(client, id, signal, sandboxId);
-      } catch (error) {
-        if (denied(error, signal)) onAccessChanged();
-        throw error;
-      }
-    },
-    [client, id, sandboxId, onAccessChanged],
-  );
-  const current = useAuthorizedRead(read);
-  const channelFacts = useChannelFacts(
-    client,
-    current.state.status === 'ready'
-      ? current.state.value.detail.agents.map((agent) => agent.id)
-      : [],
-    current.state.status === 'ready',
-  );
-  if (current.state.status === 'loading')
+function hierarchyNotice(
+  state:
+    | { readonly status: 'loading' | 'ready' }
+    | { readonly status: 'error'; readonly message: string },
+  label: 'Workspaces' | 'Agents',
+  count: number | undefined,
+) {
+  if (state.status === 'loading')
     return (
-      <p className="resource-tree__notice" role="status">
-        Loading Agents
-      </p>
+      <AsyncStatus as="p" live="polite" className="resource-tree__notice">
+        Loading {label}
+      </AsyncStatus>
     );
-  if (current.state.status === 'error')
+  if (state.status === 'error')
     return (
       <p className="resource-tree__notice" role="alert">
-        {current.state.message}
+        {state.message}
       </p>
     );
-  return (
-    <div role="group">
-      {current.state.value.detail.agents
-        .filter((agent) => agent.status !== 'deleted')
-        .map((agent) => (
-          <TreeRow
-            key={agent.id}
-            nodeId={`agent:${agent.id}`}
-            parentId={`workspace:${id}`}
-            level={3}
-            label={agent.title?.trim() || 'Untitled agent'}
-            icon={<IconAgentPresetOutline16 />}
-            route={{ kind: 'agent', agentId: agent.id }}
-            selected={route.kind === 'agent' && route.agentId === agent.id}
-            meta={stateMeta(
-              sandboxChildStatus(sandbox, agent.status),
-              <span>{channelLabel(channelFacts.get(agent.id))}</span>,
-            )}
-            onNavigate={onNavigate}
-          />
-        ))}
-      {current.state.value.detail.agents.length === 0 ? (
-        <p className="resource-tree__empty">No authorized Agents</p>
-      ) : null}
-    </div>
-  );
+  return count === 0 ? <p className="resource-tree__empty">No authorized {label}</p> : null;
 }

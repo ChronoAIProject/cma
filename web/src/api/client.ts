@@ -25,6 +25,10 @@ import type {
   AgentAttachment,
   AgentProvenance,
   AgentResources,
+  RepositoryAccessRefusal,
+  RepositoryScopeRepair,
+  TaskTemplate,
+  MessageFeedback,
 } from '@cma/client';
 import type { ResourceViewsClient } from '../resources/client';
 import type { BotClient } from '../bots/model';
@@ -56,7 +60,7 @@ export interface AgentLifecycleCreateInput {
   readonly name: string;
   readonly title_mode?: 'automatic' | 'named';
   readonly initial_message?: string;
-  readonly template?: import('../api-client/agents/task-template').TaskTemplate;
+  readonly template?: TaskTemplate;
   readonly desktop?: boolean;
   readonly machine_included?: boolean;
   readonly workspace_id?: string;
@@ -114,11 +118,8 @@ export interface AgentSettingsView {
   readonly permission_mode: 'guarded' | 'autonomous';
 }
 
-export type MessageVote = 'up' | 'down' | null;
-export interface MessageFeedback {
-  readonly message_id: string;
-  readonly vote: MessageVote;
-}
+export type MessageVote = MessageFeedback['vote'];
+export type { MessageFeedback } from '@cma/client';
 
 export interface AgentLifecycleCreateReceipt {
   readonly id: string;
@@ -135,13 +136,20 @@ export interface AgentLifecycleOperationEvent {
 
 export interface AgentLifecycleOperationView {
   readonly id: string;
+  readonly accepted_at?: string;
+  readonly responseTime?: number;
   readonly status: string;
   readonly phase: string;
   readonly agent_id?: string;
   readonly error?: string;
   readonly failure?: import('@cma/client').AgentLifecycleFailure;
   readonly events: readonly AgentLifecycleOperationEvent[];
-  readonly connection?: { readonly services: readonly string[]; readonly target: ConnectionTarget };
+  readonly connection?: {
+    readonly services: readonly string[];
+    readonly target: ConnectionTarget;
+    readonly repository_access?: RepositoryAccessRefusal;
+    readonly repository_scope_repair?: RepositoryScopeRepair;
+  };
 }
 
 export interface AgentLifecycleConnectionRequired {
@@ -162,6 +170,7 @@ export class AgentLifecycleCreateError extends Error {
     code?: string,
     connection?: AgentLifecycleConnectionRequired,
     failure?: import('@cma/client').AgentLifecycleFailure,
+    readonly retryAfterMs?: number,
   ) {
     super(message);
     this.name = 'AgentLifecycleCreateError';
@@ -175,18 +184,14 @@ export class AgentLifecycleCreateError extends Error {
 /** A transport-free view of the public CMA operations consumed by the web app. */
 export interface CmaWebClient {
   readonly usageViews?: import('../usage/client').UsageClient;
+  readonly accountDeletion?: Pick<Cma['accountDeletion'], 'status'>;
   /** The verified owner's acceptance of the deployment's published terms. */
   readonly legalConsent?: Pick<Cma['legalConsent'], 'status' | 'accept'>;
-  readonly readSuggestedReplies?: (
-    agentId: string,
-    scope: { readonly turn_sequence: number; readonly answer_sequence: number },
-    options?: { readonly signal?: AbortSignal },
-  ) => Promise<import('@cma/client').SuggestedReplyReading>;
   readonly deliverables?: Pick<
     Cma['agents'],
     'answerDeliverables' | 'readAnswerDeliverable' | 'downloadAnswerDeliverable'
   > &
-    Partial<Pick<Cma['agents'], 'confirmTaskDelivery'>>;
+    Partial<Pick<Cma['agents'], 'confirmTaskDelivery' | 'retainedOutput' | 'suggestions'>>;
   readonly readFeedbackDetails?: (
     agentId: string,
     messageId: string,
@@ -238,7 +243,10 @@ export interface CmaWebClient {
   readonly readTaskTitleModeSupport?: (options?: ReadOptions) => Promise<boolean>;
   readonly taskExperience?: import('@cma/client').TaskExperienceClient;
   readonly readTaskTemplateSupport?: (options?: ReadOptions) => Promise<boolean>;
+  readonly readTaskTemplateV2Support?: (options?: ReadOptions) => Promise<boolean>;
+  readonly readWebsiteTemplateV3Support?: (options?: ReadOptions) => Promise<boolean>;
   readonly readTaskRepositorySupport?: (options?: ReadOptions) => Promise<boolean>;
+  readonly readCreateAccount?: (signal: AbortSignal) => Promise<string | undefined>;
   readonly createAgentLifecycle?: (
     input: AgentLifecycleCreateInput,
     options: CommandOptions,
@@ -286,15 +294,22 @@ export interface CmaWebClient {
   ): Promise<ResourcePage<SandboxSummary>>;
   readSandbox(id: string, options?: ReadOptions): Promise<SandboxDetail>;
   readWorkspace(id: string, options?: ReadOptions): Promise<WorkspaceDetail>;
-  readAgent(id: string, options?: ReadOptions): Promise<AgentDetail>;
+  readAgent(
+    id: string,
+    options?: ReadOptions & { readonly cache?: RequestCache },
+  ): Promise<AgentDetail>;
   readAgentEvents(
     id: string,
-    options?: PageOptions<number>,
+    options?: PageOptions<number> & { readonly cache?: 'no-store' },
   ): Promise<ResourcePage<AgentEvent, number>>;
-  readonly readRetainedOutput?: (
+  readonly readAgentReplyPreview?: (
     id: string,
-    options?: import('@cma/client').RetainedOutputOptions,
-  ) => Promise<import('@cma/client').RetainedOutputPage>;
+    options?: ReadOptions,
+  ) => Promise<import('./replyPreview').ReplyPreview>;
+  readonly readAgentOriginalRequest?: (
+    id: string,
+    options?: ReadOptions,
+  ) => Promise<import('./originalRequest').OriginalRequestRead>;
   readAgentTranscript(
     id: string,
     options?: ReadOptions & {
@@ -335,8 +350,8 @@ export interface CmaWebClient {
     input: CreateAgentInput,
     options: CommandOptions,
   ): Promise<AgentDetail>;
-  pauseSandbox(id: string, options: CommandOptions): Promise<void>;
-  reviveSandbox(id: string, options: CommandOptions): Promise<void>;
+  pauseSandbox(id: string, options: CommandOptions): Promise<number>;
+  reviveSandbox(id: string, options: CommandOptions): Promise<number>;
   setSandboxAlwaysOn(
     id: string,
     alwaysOn: boolean,
@@ -347,6 +362,7 @@ export interface CmaWebClient {
   removeWorkspace(id: string, options: CommandOptions): Promise<void>;
   interruptAgent(id: string, options: CommandOptions): Promise<void>;
   stopAgent(id: string, options: CommandOptions): Promise<void>;
+  restartAgent?(id: string, options: CommandOptions): Promise<void>;
   deleteAgent(id: string, options: CommandOptions): Promise<void>;
 }
 

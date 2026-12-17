@@ -1,14 +1,14 @@
 use super::{
+    operator_client::{self, Config, Target},
     operator_http::{self, Command},
     unresolved::{Binding, Request},
 };
-use std::time::Duration;
-
-fn parse(args: &[&str]) -> Result<Command, &'static str> {
+fn parse(args: &[&str]) -> Result<(Command, Option<Target>), &'static str> {
     let mut action = match args.first().copied() {
         Some("--replica-list-unresolved") => "list",
         Some("--replica-abandonment-audit") => "audit",
         Some("--replica-abandon-unknown") => "",
+        Some("--replica-drain") => "drain",
         _ => return Err("invalid replica command"),
     };
     let mut values = std::collections::BTreeMap::new();
@@ -32,6 +32,10 @@ fn parse(args: &[&str]) -> Result<Command, &'static str> {
             at += 2;
         }
     }
+    let target = values
+        .remove("--target-url")
+        .map(Target::parse)
+        .transpose()?;
     let audit = if action == "audit" {
         Some(
             values
@@ -76,50 +80,28 @@ fn parse(args: &[&str]) -> Result<Command, &'static str> {
     if action.is_empty() || !values.is_empty() {
         return Err("unknown or missing operator argument");
     }
-    Ok(Command {
-        action: action.into(),
-        request,
-        audit,
-    })
+    Ok((
+        Command {
+            action: action.into(),
+            request,
+            audit,
+        },
+        target,
+    ))
 }
 pub fn valid_args(args: &[&str]) -> bool {
     parse(args).is_ok()
 }
 pub async fn run(args: &[&str]) -> Result<(), &'static str> {
-    let command = parse(args)?;
-    let config = crate::Config::from_env().map_err(|_| "operator configuration invalid")?;
-    if !super::config::Config::from_env()?.enabled {
-        return Err("operator command requires replica mode");
+    let (command, target) = parse(args)?;
+    if command.action == "drain" {
+        return super::drain_cli::run_with_target(target).await;
     }
+    let config = Config::from_env(target)?;
     let body = serde_json::to_vec(&command).map_err(|_| "invalid operator body")?;
-    let ticket = operator_http::ticket(
-        &config.management.master_keys,
-        &config.management.public_url,
-        config.listen.port(),
-        &body,
-        time::OffsetDateTime::now_utc().unix_timestamp(),
-    )
-    .map_err(|_| "operator authentication unavailable")?;
-    let host = if config.listen.is_ipv6() {
-        "[::1]"
-    } else {
-        "127.0.0.1"
-    };
-    let response = reqwest::Client::builder()
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        .connect_timeout(Duration::from_secs(2))
-        .timeout(Duration::from_secs(25))
-        .build()
-        .map_err(|_| "operator client unavailable")?
-        .post(format!(
-            "http://{host}:{}{}",
-            config.listen.port(),
-            operator_http::PATH
-        ))
-        .bearer_auth(ticket)
-        .header("content-type", "application/json")
-        .body(body)
+    let response = config
+        .request(&operator_client::client()?, operator_http::PATH, body)
+        .await?
         .send()
         .await
         .map_err(|_| "operator result uncertain; inspect the same request-id")?;
@@ -141,3 +123,7 @@ pub async fn run(args: &[&str]) -> Result<(), &'static str> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "operator_cli_tests.rs"]
+mod tests;

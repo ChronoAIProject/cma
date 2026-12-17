@@ -1,19 +1,15 @@
 import { createUsageClient } from '../usage/client';
 import {
   ProtocolError,
-  TransportError,
+  ApiError,
+  enumeration,
+  SandboxFundingError,
   agentLifecycleFailure,
   type AgentLifecycleFailure,
   type Cma,
 } from '@cma/client';
 import { AgentLifecycleCreateError } from './client';
-import type {
-  AgentLifecycleConnectionRequired,
-  AgentLifecycleCreateInput,
-  AgentLifecycleOperationView,
-  CmaWebClient,
-  ReadOptions,
-} from './client';
+import type { AgentLifecycleConnectionRequired, CmaWebClient, ReadOptions } from './client';
 import type { ConnectionTarget } from '../connections/client';
 import type { CreateInlineWorkspaceInput, ProfileReference } from './types';
 import {
@@ -30,8 +26,9 @@ import { messageFeedbackClient } from './rest/messageFeedback';
 import { agentFilesClient } from './rest/agentFiles';
 import { documentsClient } from './rest/documents';
 import { computerClient } from './rest/computer';
-import { exportRawHistory } from './rest/history';
+import { agentHistoryClient } from './rest/agentHistory';
 import { BusinessReadError, readBusinessProblem } from './rest/businessReadProblem';
+import { readWorkspaceDetail } from './rest/workspaceRead';
 
 /** The write succeeded; a failed detail read must not release its command key. */
 export class CreatedResourceReadError extends Error {
@@ -80,13 +77,14 @@ export function createRestWebClient(sdk: Cma, transport?: AgentTransportOptions)
   return {
     usageViews: createUsageClient(sdk),
     legalConsent: sdk.legalConsent,
+    accountDeletion: sdk.accountDeletion,
     deliverables: sdk.agents,
     documents: documentsClient(sdk.documents),
     browser: sdk.agentBrowser,
     browserControl: computer.browserControl,
     taskExperience: sdk.taskExperience,
     files: {
-      ...agentFilesClient(),
+      ...agentFilesClient(sdk.agentFiles),
       environment: computer.environment,
     },
     updateSandboxRuntime: async (id, targetVersion, options) => {
@@ -107,11 +105,9 @@ export function createRestWebClient(sdk: Cma, transport?: AgentTransportOptions)
         },
         options,
       ),
-    ...agentSettingsClient(),
-    ...messageFeedbackClient(),
-    readSuggestedReplies: (agentId, scope, options) =>
-      sdk.agents.suggestions(agentId, scope, options),
-    ...agentSkillsClient(),
+    ...agentSettingsClient(sdk.agents),
+    ...messageFeedbackClient(sdk.agents),
+    ...agentSkillsClient(sdk.agents),
     grantSandboxServiceAccess: async (id, services, options) => {
       await sdk.sandboxes.grantServiceAccess(id, { services: [...services] }, options);
     },
@@ -119,6 +115,10 @@ export function createRestWebClient(sdk: Cma, transport?: AgentTransportOptions)
     resourceViews: sdk,
     readTaskTemplateSupport: async (options) =>
       (await sdk.readOpenApi(options))['x-cma-task-templates-v1'] === true,
+    readTaskTemplateV2Support: async (options) =>
+      (await sdk.readOpenApi(options))['x-cma-task-templates-v2'] === true,
+    readWebsiteTemplateV3Support: async (options) =>
+      (await sdk.readOpenApi(options))['x-cma-website-template-v3'] === true,
     readTaskRepositorySupport: async (options) =>
       (await sdk.readOpenApi(options))['x-cma-task-repository'] === true,
     readTaskTitleModeSupport: async (options) =>
@@ -138,114 +138,74 @@ export function createRestWebClient(sdk: Cma, transport?: AgentTransportOptions)
         components?.schemas?.AgentLifecycleCreateRequest?.properties?.initial_message?.type;
       return type === 'string' || (Array.isArray(type) && type.includes('string'));
     },
-    createAgentLifecycle: async (input: AgentLifecycleCreateInput, options) => {
-      const response = await fetch('/api/agent-manager/v1/agents', {
-        method: 'POST',
-        credentials: 'same-origin',
-        cache: 'no-store',
-        signal: options.signal,
-        headers: {
-          'Content-Type': 'application/json',
-          'Idempotency-Key': options.idempotencyKey,
-        },
-        body: JSON.stringify(input),
-      });
-      if (!response.ok) {
-        let detail = `Agent Manager could not create this Agent (${String(response.status)}).`;
-        let code: string | undefined;
-        let connection: AgentLifecycleConnectionRequired | undefined;
+    readCreateAccount: async (signal) => transport?.currentUser(signal, { requireLatest: true }),
+    createAgentLifecycle: async (input, options) => {
+      const operation = { ...options, agentManager: true };
+      try {
+        const profile = input.profile;
+        const effort = profile?.reasoning_effort;
+        const body = profile
+          ? {
+              ...input,
+              profile: {
+                ...profile,
+                reasoning_effort:
+                  effort === undefined
+                    ? undefined
+                    : enumeration('minimal', 'low', 'medium', 'high', 'x_high')(effort),
+              },
+            }
+          : { ...input, profile: undefined };
+        return await sdk.agents.createLifecycle(body, operation);
+      } catch (cause) {
+        if (cause instanceof SandboxFundingError || !(cause instanceof ApiError)) throw cause;
+        const { code, status, extensions, retryAfterMs } = cause;
+        const { services, connection_target: target } = extensions;
+        const connection: AgentLifecycleConnectionRequired | undefined =
+          code === 'connection_required' &&
+          Array.isArray(services) &&
+          services.every((service): service is string => typeof service === 'string') &&
+          isConnectionTarget(target)
+            ? { code, services, target }
+            : undefined;
         let failure: AgentLifecycleFailure | undefined;
-        try {
-          const value = (await response.json()) as {
-            detail?: unknown;
-            code?: unknown;
-            services?: unknown;
-            connection_target?: unknown;
-            limit?: unknown;
-            live?: unknown;
-          };
-          if (typeof value.detail === 'string') detail = value.detail;
-          if (typeof value.code === 'string') {
-            code = value.code;
-            if (value.detail === undefined) detail = value.code;
+        if (status === 429 && code === 'sandbox_limit_reached') {
+          try {
+            failure = agentLifecycleFailure({ ...extensions, code });
+          } catch (error) {
+            if (!(error instanceof ProtocolError)) throw error;
+            // A malformed quota extension cannot establish a quota refusal.
           }
-          if (response.status === 429 && code === 'sandbox_limit_reached')
-            failure = agentLifecycleFailure(value);
-          if (
-            code === 'connection_required' &&
-            Array.isArray(value.services) &&
-            value.services.every((service): service is string => typeof service === 'string') &&
-            isConnectionTarget(value.connection_target)
-          ) {
-            connection = {
-              code,
-              services: value.services,
-              target: value.connection_target,
-            };
-          }
-        } catch {
-          /* Keep the status-based message. */
         }
-        throw new AgentLifecycleCreateError(detail, response.status, code, connection, failure);
+        throw new AgentLifecycleCreateError(
+          cause.problemDetail ??
+            code ??
+            `Agent Manager could not create this Agent (${String(status)}).`,
+          status,
+          code,
+          connection,
+          failure,
+          retryAfterMs,
+        );
       }
-      const value = (await response.json()) as { id?: unknown; status?: unknown };
-      if (typeof value.id !== 'string' || value.id.length === 0)
-        throw new Error('Agent Manager returned an invalid Agent identity.');
-      return {
-        id: value.id,
-        status: typeof value.status === 'string' ? value.status : undefined,
-      };
     },
-    readAgentLifecycle: async (
-      operationId: string,
-      options,
-    ): Promise<AgentLifecycleOperationView> => {
-      const response = await fetch(
-        `/api/agent-manager/v1/agent-lifecycle/${encodeURIComponent(operationId)}`,
-        {
-          credentials: 'same-origin',
-          cache: 'no-store',
-          signal: options?.signal,
-        },
-      ).catch((error: unknown) => {
+    readAgentLifecycle: async (id, options) => {
+      const operation = {
+        ...options,
+        agentManager: true,
+        decodeFailure: async (response: Response, signal: AbortSignal) =>
+          new BusinessReadError(await readBusinessProblem(response, options?.signal ?? signal)),
+      };
+      try {
+        return await sdk.agents.readLifecycle(id, operation);
+      } catch (cause) {
         options?.signal?.throwIfAborted();
-        if (error instanceof TypeError)
-          throw new TransportError('Agent lifecycle status could not be reached.', {
-            cause: error,
+        if (cause instanceof ProtocolError)
+          throw new ProtocolError('Agent Manager returned an invalid lifecycle operation.', {
+            cause,
           });
-        throw error;
-      });
-      if (!response.ok)
-        throw new BusinessReadError(await readBusinessProblem(response, options?.signal));
-      const value = (await response.json().catch((error: unknown) => {
-        options?.signal?.throwIfAborted();
-        if (error instanceof SyntaxError)
-          throw new ProtocolError('Agent Manager returned an invalid lifecycle operation.');
-        if (error instanceof TypeError)
-          throw new TransportError('Agent lifecycle status could not be read.', { cause: error });
-        throw error;
-      })) as AgentLifecycleOperationView;
-      if (
-        !value ||
-        typeof value !== 'object' ||
-        value.id !== operationId ||
-        !['queued', 'running', 'waiting_for_connection', 'succeeded', 'failed'].includes(
-          value.status,
-        ) ||
-        typeof value.phase !== 'string' ||
-        !Array.isArray(value.events) ||
-        (value.connection !== undefined &&
-          (!value.connection ||
-            typeof value.connection !== 'object' ||
-            !Array.isArray(value.connection.services) ||
-            !value.connection.services.every((service) => typeof service === 'string') ||
-            !isConnectionTarget(value.connection.target))) ||
-        (value.status === 'waiting_for_connection' && value.connection === undefined) ||
-        (value.status === 'succeeded' && (typeof value.agent_id !== 'string' || !value.agent_id))
-      )
-        throw new ProtocolError('Agent Manager returned an invalid lifecycle operation.');
-      if (value.failure !== undefined) agentLifecycleFailure(value.failure);
-      return value;
+        throw cause;
+      }
     },
     uploadAgentAttachment: (id, file, options) => sdk.agentAttachments.upload(id, file, options),
     botViews: sdk,
@@ -255,7 +215,7 @@ export function createRestWebClient(sdk: Cma, transport?: AgentTransportOptions)
       return { items: page.items.map(sandboxSummary), next: page.next };
     },
     readSandbox: async (id, options) => sandboxDetail(await sdk.sandboxes.read(id, options)),
-    readWorkspace: async (id, options) => workspaceDetail(await sdk.workspaces.read(id, options)),
+    readWorkspace: (id, options) => readWorkspaceDetail(sdk, id, options),
     readAgent: async (id, options) => agentDetail(await sdk.agents.read(id, options)),
     readAgentResources: (id, options) => sdk.agents.resources(id, options),
     readAgentSource: (id, options) => sdk.agents.sourceAccessible(id, options),
@@ -282,45 +242,7 @@ export function createRestWebClient(sdk: Cma, transport?: AgentTransportOptions)
         nyxidServices: content.nyxid_services,
       };
     },
-    readAgentEvents: async (id, options) => {
-      const page = await sdk.agents.events(id, {
-        after: options?.cursor,
-        signal: options?.signal,
-        toolOutput: true,
-      });
-      return {
-        items: page.items.map((event) => ({
-          seq: event.seq,
-          appendedAt: event.appended_at,
-          retainedOutput: event.retained_output,
-          kind: event.kind,
-        })),
-        next: page.next,
-      };
-    },
-    readRetainedOutput: (id, options) => sdk.agents.retainedOutput(id, options),
-    readAgentTranscript: async (id, options) => {
-      const value = await sdk.agents.transcript(id, options);
-      return {
-        agentId: value.agent_id,
-        throughSeq: value.through_seq,
-        turns: value.turns.map((turn) => ({
-          turnSequence: turn.turn_sequence,
-          retainedOutput: turn.retained_output,
-          startedAt: turn.started_at,
-          ownerMessage: turn.owner_message,
-          agentMessages: turn.agent_messages,
-          messages: turn.messages.map((message) => ({
-            sequence: message.sequence,
-            role: message.role,
-            content: message.content,
-            appendedAt: message.appended_at,
-          })),
-          outcome: turn.outcome,
-        })),
-      };
-    },
-    exportAgentHistory: (id, options) => exportRawHistory(sdk, id, options),
+    ...agentHistoryClient(sdk),
     readAgentUsage: async (id, options) => {
       const value = await sdk.agents.usage(id, options);
       return {
@@ -332,9 +254,11 @@ export function createRestWebClient(sdk: Cma, transport?: AgentTransportOptions)
             : {
                 turnSequence: value.current_turn.turn_sequence,
                 inputTokens: value.current_turn.input_tokens,
+                cachedInputTokens: value.current_turn.cached_input_tokens ?? undefined,
                 outputTokens: value.current_turn.output_tokens,
               },
         inputTokens: value.input_tokens,
+        cachedInputTokens: value.cached_input_tokens ?? undefined,
         outputTokens: value.output_tokens,
         contextUsed: value.context_used,
         contextWindow: value.context_window,
@@ -407,12 +331,8 @@ export function createRestWebClient(sdk: Cma, transport?: AgentTransportOptions)
           options,
         ),
       ),
-    pauseSandbox: async (id, options) => {
-      await sdk.sandboxes.pause(id, options);
-    },
-    reviveSandbox: async (id, options) => {
-      await sdk.sandboxes.revive(id, options);
-    },
+    pauseSandbox: async (id, options) => (await sdk.sandboxes.pause(id, options)).revision,
+    reviveSandbox: async (id, options) => (await sdk.sandboxes.revive(id, options)).revision,
     setSandboxAlwaysOn: async (id, alwaysOn, expectedRevision, options) => {
       await sdk.sandboxes.setAlwaysOn(
         id,
@@ -429,6 +349,9 @@ export function createRestWebClient(sdk: Cma, transport?: AgentTransportOptions)
     },
     interruptAgent: (id, options) => sdk.agents.interrupt(id, options),
     stopAgent: (id, options) => sdk.agents.stop(id, {}, options),
+    restartAgent: async (id, options) => {
+      await sdk.agents.restart(id, options);
+    },
     deleteAgent: (id, options) => sdk.agents.delete(id, options),
   };
 }
@@ -440,8 +363,7 @@ function isConnectionTarget(value: unknown): value is ConnectionTarget {
     (candidate.type === 'sandbox' ||
       candidate.type === 'workspace' ||
       candidate.type === 'agent' ||
-      candidate.type === 'launch' ||
-      candidate.type === 'agent_access_request') &&
+      candidate.type === 'launch') &&
     typeof candidate.id === 'string' &&
     candidate.id.length > 0
   )

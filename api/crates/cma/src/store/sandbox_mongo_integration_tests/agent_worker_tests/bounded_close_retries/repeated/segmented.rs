@@ -26,48 +26,57 @@ async fn repeated_failure_segmented_publication_keeps_head_and_exact_receipt() {
     .await
     .unwrap();
     session.commit_transaction().await.unwrap();
-    f.store
-        .append_agent_log_keyed(
-            &f.agent.id,
-            &AgentLogPublicationIdentity {
-                key: "retry-adoption".into(),
-                fingerprint: [7; 32],
-                appended_at: MINUTE.into(),
-            },
-            AgentLogKind::ConversationGap { frames: 1 },
-        )
-        .await
-        .unwrap();
-    f.agent = f.store.get_agent(&f.agent.id).await.unwrap().unwrap();
-    f.store.commit_agent_work(retry(&f.agent)).await.unwrap();
-    f.agent = claim(&f.store, &f.agent.id, TWO_MINUTES).await;
-    assert_eq!(f.row().await.get_i64("document_schema_version").unwrap(), 2);
+    let diagnostic = fixture::retained_failure("close_process", "runtime_unavailable");
+    let adoption = AgentLogPublicationIdentity {
+        key: "retry-adoption".into(),
+        fingerprint: [7; 32],
+        appended_at: MINUTE.into(),
+    };
+    // Adopt the log with a fixture diagnostic at the segmented tail.
     let marker = f
         .store
-        .agent_log_entry(&f.agent.id, f.agent.conversation.last_seq)
+        .append_agent_log_keyed(&f.agent.id, &adoption, diagnostic.clone())
         .await
-        .unwrap()
         .unwrap();
+    assert_eq!(marker.kind, diagnostic);
+    f.agent = f.store.get_agent(&f.agent.id).await.unwrap().unwrap();
+    assert_eq!(f.agent.conversation.last_seq, marker.seq);
+    let first = proposal(&f.agent, &marker, MINUTE, TWO_MINUTES);
+    f.store
+        .commit_agent_work_repeated_failure(first.clone(), None)
+        .await
+        .unwrap();
+    assert_eq!(
+        f.store.get_agent(&f.agent.id).await.unwrap(),
+        Some(first.mutation.agent)
+    );
+    f.agent = claim(&f.store, &f.agent.id, TWO_MINUTES).await;
+    assert_eq!(f.row().await.get_i64("document_schema_version").unwrap(), 2);
+    assert_eq!(f.agent.conversation.last_seq, marker.seq);
     let retry = proposal(&f.agent, &marker, TWO_MINUTES, "2026-09-05T00:03:00Z");
     f.store
         .commit_agent_work_repeated_failure(retry.clone(), None)
         .await
         .unwrap();
-    assert_eq!(
-        f.store.get_agent(&f.agent.id).await.unwrap(),
-        Some(retry.mutation.agent.clone())
-    );
-    assert_eq!(
-        f.store
-            .agent_log_entry(&f.agent.id, f.agent.conversation.last_seq)
-            .await
-            .unwrap(),
-        Some(marker)
-    );
+    let expected = retry.mutation.agent.clone();
+    let peer = MongoSandboxStore::open(&f.client, &f.name).await.unwrap();
     assert!(f
         .store
         .commit_agent_work_repeated_failure(retry, None)
         .await
         .is_err());
+    assert_eq!(peer.get_agent(&f.agent.id).await.unwrap(), Some(expected));
+    assert_eq!(
+        peer.agent_log(&f.agent.id, marker.seq - 1, 2)
+            .await
+            .unwrap(),
+        vec![marker.clone()]
+    );
+    assert_eq!(
+        peer.append_agent_log_keyed(&f.agent.id, &adoption, diagnostic)
+            .await
+            .unwrap(),
+        marker
+    );
     f.cleanup().await;
 }

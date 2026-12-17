@@ -2,7 +2,8 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
 use crate::ids::{AgentId, SandboxId, SubjectId, WorkspaceId, WorktreeId};
-use crate::sandbox::{Agent, AgentStatus, AgentStopReason, AgentWorkStep};
+use crate::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+use crate::sandbox::{Agent, AgentStatus, AgentStopReason, Sandbox, SandboxStatus};
 
 /// The exact aggregate snapshot an owner-authorized control request observed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -39,6 +40,21 @@ pub struct AgentStopRequest {
     pub requested_at: String,
 }
 
+impl AgentStopRequest {
+    /// Call after the store has verified the request's full Agent lineage.
+    pub fn replays_retirement_stop(&self, agent: &Agent, sandbox: &Sandbox) -> bool {
+        self.reason == AgentStopReason::Owner
+            && agent.status == AgentStatus::Stopping
+            && agent.requested_stop_reason == Some(AgentStopReason::SandboxRetired)
+            && agent.operation_lease().is_some_and(|lease| {
+                lease.op_kind == MajorOpKind::StopAgent && lease.phase == OpExecPhase::Executing
+            })
+            && sandbox.status == SandboxStatus::Retiring
+            && sandbox.id == agent.sandbox_id
+            && sandbox.owner == agent.owner
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AgentDeleteRequest {
@@ -60,12 +76,16 @@ pub enum AgentControlStoreError {
     NotFound,
     #[error("agent status does not permit the requested control operation: {status:?}")]
     StatusConflict { status: AgentStatus },
-    #[error("agent work conflicts with the requested control operation: {step:?}")]
-    WorkConflict { step: AgentWorkStep },
+    #[error("agent work conflicts with the requested control operation: {op_kind:?}")]
+    WorkConflict { op_kind: MajorOpKind },
     #[error("agent stop reason conflicts with the durable request")]
     StopReasonConflict,
     #[error("agent changed while the control operation was requested")]
     Conflict,
+    #[error("an exact native Agent Close observation is required")]
+    RestartEvidenceRequired,
+    #[error("the stopped Agent's retained turn could not be settled")]
+    RestartTurnUnsettled,
     #[error("agent worktree recovery is not eligible")]
     WorktreeRecoveryConflict,
     #[error("agent limit reached: {live} of {limit}")]
@@ -104,6 +124,15 @@ pub trait AgentControlStore: Send + Sync {
         _now: String,
     ) -> Result<Agent, AgentControlStoreError> {
         Err(AgentControlStoreError::WorktreeRecoveryConflict)
+    }
+
+    /// Read an exact acceptance or atomically reserve capacity for a proven restart.
+    /// A replay never needs a fresh runtime observation.
+    async fn schedule_agent_restart(
+        &self,
+        _request: super::AgentRestartRequest,
+    ) -> Result<super::AgentRestartAcceptance, AgentControlStoreError> {
+        Err(AgentControlStoreError::Conflict)
     }
 
     /// Schedule stop once; matching active stop work is an idempotent replay.

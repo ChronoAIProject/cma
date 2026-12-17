@@ -2,7 +2,10 @@ use std::sync::Arc;
 
 #[path = "answer_deliverables_tests.rs"]
 mod answer_deliverables;
+#[path = "lifecycle_transition_contract_tests.rs"]
+mod transition_contract;
 
+use super::lifecycle::{admit, AdmissionDecision, AdmissionRequest, AdmissionState};
 use super::store::{
     AgentLogStore, AgentStore, SandboxEventStore, SandboxStore, SandboxTransaction,
     SandboxTransactionStore, WorkspaceStore, WorktreeStore,
@@ -30,7 +33,7 @@ fn sandbox_snapshot() -> SandboxProfileSnapshot {
             runtime_image: None,
             cpu_millis: 1_000,
             memory_mib: 2_048,
-            nyxid_services: vec![],
+            service_scopes: vec![],
             agent_provider: AgentProvider::default(),
             model_access: ModelAccess::ChronoaiManaged,
             max_workspaces: 4,
@@ -74,7 +77,7 @@ fn agent_snapshot() -> AgentProfileSnapshot {
     }
 }
 
-fn sandbox() -> Sandbox {
+pub(super) fn sandbox() -> Sandbox {
     Sandbox {
         id: SandboxId("sbx_test".into()),
         owner: SubjectId("owner".into()),
@@ -103,7 +106,7 @@ fn sandbox() -> Sandbox {
             revoke_debt: vec![],
             sign_in: SandboxSignInState::NotRequired,
         },
-        work: SandboxWorkState::new(SandboxWorkStep::WaitForCredentialRotation, NOW.into()),
+        work: SandboxWorkState::settled(NOW.into()),
         limits: SandboxLimits {
             max_workspaces: 4,
             max_agents_per_workspace: 4,
@@ -118,7 +121,7 @@ fn sandbox() -> Sandbox {
     }
 }
 
-fn workspace() -> Workspace {
+pub(super) fn workspace() -> Workspace {
     Workspace {
         id: WorkspaceId("wks_test".into()),
         sandbox_id: SandboxId("sbx_test".into()),
@@ -130,7 +133,7 @@ fn workspace() -> Workspace {
         source: WorkspaceSource::Empty,
         resolved_commit: Some("a".repeat(40)),
         status: WorkspaceStatus::Ready,
-        work: WorkspaceWorkState::new(WorkspaceWorkStep::None, NOW.into()),
+        work: WorkspaceWorkState::new(NOW.into()),
         next_worktree_number: 1,
         created_at: NOW.into(),
         ready_at: Some(NOW.into()),
@@ -140,7 +143,7 @@ fn workspace() -> Workspace {
     }
 }
 
-fn worktree() -> Worktree {
+pub(super) fn worktree() -> Worktree {
     Worktree {
         id: WorktreeId("wkt_test".into()),
         workspace_id: WorkspaceId("wks_test".into()),
@@ -156,7 +159,7 @@ fn worktree() -> Worktree {
     }
 }
 
-fn agent() -> Agent {
+pub(super) fn agent() -> Agent {
     Agent {
         id: AgentId("agt_test".into()),
         worktree_id: WorktreeId("wkt_test".into()),
@@ -169,6 +172,7 @@ fn agent() -> Agent {
         capabilities: crate::RuntimeCapabilities::new([crate::RuntimeCapability::Conversation]),
         status: AgentStatus::Starting,
         conversation: ConversationState {
+            turn_timeout: None,
             preferences: Default::default(),
             managed_guidance_revision: 0,
             observations: Default::default(),
@@ -181,7 +185,7 @@ fn agent() -> Agent {
             operation: None,
             queued_messages: vec![],
         },
-        work: AgentWorkState::new(AgentWorkStep::AddWorktree, NOW.into()),
+        work: AgentWorkState::settled(NOW.into()),
         failure: None,
         title: None,
         created_at: NOW.into(),
@@ -208,46 +212,31 @@ fn legacy_agent_without_grants_deserializes_fail_closed() {
 fn every_status_pair_is_governed_by_an_explicit_whitelist() {
     let sandbox_statuses = [
         SandboxStatus::Provisioning,
-        SandboxStatus::Installing,
         SandboxStatus::Active,
         SandboxStatus::Pausing,
         SandboxStatus::Paused,
         SandboxStatus::Reviving,
-        SandboxStatus::CredentialRotating,
         SandboxStatus::Rotating,
         SandboxStatus::Failed,
         SandboxStatus::Retiring,
         SandboxStatus::Retired,
     ];
     let expected = [
-        (SandboxStatus::Provisioning, SandboxStatus::Installing),
+        (SandboxStatus::Provisioning, SandboxStatus::Active),
         (SandboxStatus::Provisioning, SandboxStatus::Reviving),
-        (SandboxStatus::Provisioning, SandboxStatus::Retiring),
-        (SandboxStatus::Installing, SandboxStatus::Active),
-        (SandboxStatus::Installing, SandboxStatus::Reviving),
-        (SandboxStatus::Installing, SandboxStatus::Retiring),
         (SandboxStatus::Active, SandboxStatus::Pausing),
         (SandboxStatus::Active, SandboxStatus::Reviving),
-        (SandboxStatus::Active, SandboxStatus::CredentialRotating),
         (SandboxStatus::Active, SandboxStatus::Rotating),
-        (SandboxStatus::Active, SandboxStatus::Retiring),
         (SandboxStatus::Pausing, SandboxStatus::Paused),
         (SandboxStatus::Pausing, SandboxStatus::Reviving),
         (SandboxStatus::Pausing, SandboxStatus::Active),
-        (SandboxStatus::Pausing, SandboxStatus::Retiring),
         (SandboxStatus::Paused, SandboxStatus::Reviving),
-        (SandboxStatus::Paused, SandboxStatus::Rotating),
-        (SandboxStatus::Paused, SandboxStatus::Retiring),
         (SandboxStatus::Reviving, SandboxStatus::Active),
         (SandboxStatus::Reviving, SandboxStatus::Pausing),
-        (SandboxStatus::Reviving, SandboxStatus::Retiring),
-        (SandboxStatus::CredentialRotating, SandboxStatus::Active),
-        (SandboxStatus::CredentialRotating, SandboxStatus::Reviving),
-        (SandboxStatus::CredentialRotating, SandboxStatus::Retiring),
+        (SandboxStatus::Reviving, SandboxStatus::Paused),
         (SandboxStatus::Rotating, SandboxStatus::Active),
         (SandboxStatus::Rotating, SandboxStatus::Pausing),
-        (SandboxStatus::Rotating, SandboxStatus::Retiring),
-        (SandboxStatus::Failed, SandboxStatus::Retiring),
+        (SandboxStatus::Rotating, SandboxStatus::Paused),
         (SandboxStatus::Retiring, SandboxStatus::Retired),
     ];
     for from in sandbox_statuses {
@@ -321,23 +310,38 @@ fn every_status_pair_is_governed_by_an_explicit_whitelist() {
         AgentStatus::Working,
         AgentStatus::WaitingApproval,
         AgentStatus::Paused,
+        AgentStatus::Stopping,
         AgentStatus::Stopped,
+        AgentStatus::Restarting,
+        AgentStatus::Deleting,
         AgentStatus::Deleted,
         AgentStatus::Failed,
     ];
     let agent_expected = [
         (AgentStatus::Starting, AgentStatus::Ready),
         (AgentStatus::Starting, AgentStatus::Failed),
+        (AgentStatus::Starting, AgentStatus::Deleting),
         (AgentStatus::Ready, AgentStatus::Working),
         (AgentStatus::Ready, AgentStatus::Paused),
         (AgentStatus::Working, AgentStatus::Ready),
         (AgentStatus::Working, AgentStatus::WaitingApproval),
         (AgentStatus::Working, AgentStatus::Paused),
         (AgentStatus::WaitingApproval, AgentStatus::Working),
+        (AgentStatus::WaitingApproval, AgentStatus::Ready),
         (AgentStatus::WaitingApproval, AgentStatus::Paused),
         (AgentStatus::Paused, AgentStatus::Ready),
+        (AgentStatus::Paused, AgentStatus::Deleting),
+        (AgentStatus::Stopping, AgentStatus::Stopped),
+        (AgentStatus::Stopping, AgentStatus::Deleting),
+        (AgentStatus::Stopped, AgentStatus::Restarting),
+        (AgentStatus::Stopped, AgentStatus::Deleting),
         (AgentStatus::Stopped, AgentStatus::Deleted),
+        (AgentStatus::Restarting, AgentStatus::Ready),
+        (AgentStatus::Restarting, AgentStatus::Stopped),
+        (AgentStatus::Restarting, AgentStatus::Deleting),
+        (AgentStatus::Failed, AgentStatus::Deleting),
         (AgentStatus::Failed, AgentStatus::Deleted),
+        (AgentStatus::Deleting, AgentStatus::Deleted),
     ];
     for from in agent_statuses {
         for to in agent_statuses {
@@ -349,8 +353,8 @@ fn every_status_pair_is_governed_by_an_explicit_whitelist() {
                     | AgentStatus::WaitingApproval
                     | AgentStatus::Paused
             );
-            let expected_allowed =
-                agent_expected.contains(&(from, to)) || (is_live && to == AgentStatus::Stopped);
+            let expected_allowed = agent_expected.contains(&(from, to))
+                || (is_live && matches!(to, AgentStatus::Stopping | AgentStatus::Stopped));
             assert_eq!(
                 from.transition(to).is_ok(),
                 expected_allowed,
@@ -382,7 +386,7 @@ fn revision_overflow_leaves_aggregates_unchanged() {
     sandbox.revision = u64::MAX;
     let original = sandbox.clone();
     assert!(sandbox
-        .transition(SandboxStatus::Installing, "later".into(), None)
+        .transition(SandboxStatus::Active, "later".into(), None)
         .is_err());
     assert_eq!(sandbox, original);
 
@@ -415,45 +419,22 @@ fn revision_overflow_leaves_aggregates_unchanged() {
 #[test]
 fn agent_control_model_schedules_stop_intent_before_terminal_publication() {
     let mut agent = agent();
-    let fence = agent
-        .work
-        .claim("old-worker".into(), NOW, "2026-09-05T00:01:00Z".into())
-        .unwrap();
-    assert!(agent.work.owns("old-worker", fence));
+    let stop_at = "2026-09-05T00:00:30Z";
+    assert_eq!(
+        admit(
+            AdmissionState::new(SandboxStatus::Active),
+            AdmissionRequest::StopAgent(agent.status),
+        ),
+        AdmissionDecision::Preempt,
+    );
     agent
-        .request_stop(AgentStopReason::Owner, "2026-09-05T00:00:30Z".into())
+        .request_stop(AgentStopReason::Owner, stop_at.into())
         .unwrap();
-    assert_eq!(agent.status, AgentStatus::Starting);
+    assert_eq!(agent.status, AgentStatus::Stopping);
+    assert_eq!(agent.updated_at, stop_at);
     assert_eq!(agent.requested_stop_reason, Some(AgentStopReason::Owner));
     assert_eq!(agent.stop_reason, None);
     assert_eq!(agent.stopped_at, None);
-    assert_eq!(agent.work.step, AgentWorkStep::FenceInteraction);
-    assert_eq!(agent.work.ready_at, "2026-09-05T00:00:30Z");
-    assert_eq!(
-        agent.work.cleanup_not_before.as_deref(),
-        Some("2026-09-05T00:01:00Z")
-    );
-    assert!(agent.work.lease.is_none());
-
-    let fence = agent
-        .work
-        .claim(
-            "stop-worker".into(),
-            "2026-09-05T00:00:30Z",
-            "2026-09-05T00:01:30Z".into(),
-        )
-        .unwrap();
-    agent
-        .work
-        .advance(
-            "stop-worker",
-            fence,
-            AgentWorkStep::CloseProcess,
-            "2026-09-05T00:00:30Z".into(),
-        )
-        .unwrap();
-    assert_eq!(agent.work.ready_at, "2026-09-05T00:01:00Z");
-    assert_eq!(agent.work.cleanup_not_before, None);
 
     let scheduled = agent.clone();
     assert!(agent
@@ -482,20 +463,22 @@ fn agent_control_model_schedules_delete_without_publishing_deleted() {
     stopped.status = AgentStatus::Stopped;
     stopped.stopped_at = Some(NOW.into());
     stopped.stop_reason = Some(AgentStopReason::Owner);
-    stopped.work.schedule(AgentWorkStep::None, NOW.into());
+    stopped.work.settle(NOW.into());
     let original_revision = stopped.revision;
     stopped
         .request_delete("2026-09-05T00:01:00Z".into())
         .unwrap();
-    assert_eq!(stopped.status, AgentStatus::Stopped);
+    assert_eq!(stopped.status, AgentStatus::Deleting);
     assert_eq!(stopped.deleted_at, None);
-    assert_eq!(stopped.work.step, AgentWorkStep::EnsureProcessClosed);
     assert_eq!(stopped.revision, original_revision + 1);
 
-    let mut live = agent();
-    let original = live.clone();
-    assert!(live.request_delete(NOW.into()).is_err());
-    assert_eq!(live, original);
+    assert_eq!(
+        admit(
+            AdmissionState::new(SandboxStatus::Active),
+            AdmissionRequest::DeleteAgent(AgentStatus::Ready),
+        ),
+        AdmissionDecision::Conflict409,
+    );
 }
 
 #[test]

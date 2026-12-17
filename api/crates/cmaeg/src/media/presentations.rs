@@ -4,14 +4,9 @@ use cmaeg_core::{
     seal::ReplyAddress,
 };
 
-/// Check before any transport effect. Durable idempotency replay remains available
-/// when issuance is disabled: retained operation records contain hashes, not new kinds.
+/// Check before any transport effect.
 /// Legacy WhatsApp stickers keep their independent existing media gate.
-pub(crate) fn allowed(
-    enabled: bool,
-    destination: &ReplyAddress,
-    message: &OutboundMessage,
-) -> bool {
+pub(crate) fn allowed(destination: &ReplyAddress, message: &OutboundMessage) -> bool {
     message.native_attachments.iter().all(|item| {
         let new_presentation = match item.kind {
             NativeMediaKind::Voice => {
@@ -36,16 +31,11 @@ pub(crate) fn allowed(
             },
             _ => false,
         };
-        !new_presentation || (enabled && !crate::interactions::has_controls(message))
+        !new_presentation || !crate::interactions::has_controls(message)
     })
 }
 
-pub(crate) fn special(kind: NativeMediaKind) -> bool {
-    matches!(
-        kind,
-        NativeMediaKind::Voice | NativeMediaKind::Animation | NativeMediaKind::Sticker
-    )
-}
+pub(crate) use cmaeg_media::media::presentation::special;
 
 #[cfg(test)]
 #[path = "presentations_tests.rs"]

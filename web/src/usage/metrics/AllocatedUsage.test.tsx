@@ -1,18 +1,13 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, screen, within } from '@testing-library/react';
+import { renderWithQueryClient as render } from '../../test/query';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError } from '@cma/client';
 import { MetricsDashboard } from './MetricsDashboard';
-import { defaultSelection, type Selection } from './model';
-import { metricsClient, reportFixture } from './testFixtures';
+import { defaultSelection, metricLabels, type Selection } from './model';
+import { metricRow, metricsClient, reportFixture } from './testFixtures';
 
 afterEach(() => vi.useRealTimers());
-
-vi.mock('./MetricChart', () => ({
-  MetricChart: ({ series }: { series: { metric: string } }) => (
-    <section aria-label={`${series.metric} chart`} />
-  ),
-}));
 
 function setup(
   admin = false,
@@ -51,6 +46,7 @@ it.each([false, true])(
     });
     const { actor, history } = setup(admin, defaultSelection, api);
     await screen.findByRole('button', { name: 'Research Sandbox' });
+    if (!admin) fireEvent.click(screen.getByRole('tab', { name: 'Resource usage' }));
     const capacity = screen.getByRole('region', { name: 'Allocated capacity now' });
     for (const text of ['2 cores', '4 GiB', '20 GiB'])
       expect(within(capacity).getByText(text)).toBeInTheDocument();
@@ -73,9 +69,12 @@ it.each([false, true])(
       screen.queryByRole('columnheader', { name: /mean \/ allocated|Disk used/ }),
     ).not.toBeInTheDocument();
     expect(screen.queryByText(/Infrastructure diagnostics/)).not.toBeInTheDocument();
-    const table = screen.getByRole('table', { name: 'Sandboxes and allocated usage' });
+    if (!admin) fireEvent.click(screen.getByRole('tab', { name: 'Sandboxes' }));
+    const table = screen.getByRole('table', {
+      name: admin ? 'Sandboxes and allocated usage' : 'Sandbox inventory',
+    });
     expect(
-      within(table).getByRole('columnheader', { name: /CPU \(core-hours\)/ }),
+      within(table).getByRole('columnheader', { name: admin ? /CPU \(core-hours\)/ : /Status/ }),
     ).toBeInTheDocument();
     expect(api.series).not.toHaveBeenCalled();
     await actor.click(screen.getByRole('button', { name: 'Research Sandbox' }));
@@ -87,13 +86,38 @@ it.each([false, true])(
     expect(api.sandbox).toHaveBeenCalledWith('report-one', 'sbx-1', expect.anything());
     expect(api.series).not.toHaveBeenCalled();
     await actor.click(within(detail).getByRole('button', { name: 'Lifecycle history' }));
-    await within(detail).findByRole('table', { name: 'Usage intervals' });
+    expect(await within(detail).findByText('No usage intervals recorded.')).toBeVisible();
     expect(history.events).toHaveBeenCalled();
     expect(
       screen.queryByText(/Measured coverage|Period mean|Last observed/),
     ).not.toBeInTheDocument();
   },
 );
+
+it('uses singular Agent only for a count of one in the operations Usage inventory', async () => {
+  const api = metricsClient(true);
+  api.sandboxes.mockResolvedValue({
+    report_id: 'report-one',
+    as_of: 1_700_000_000,
+    items: [0, 1, 4].map((count) => ({
+      ...metricRow,
+      sandbox_id: `sbx-count-${count}`,
+      name: `Sandbox ${count}`,
+      agent_count: count,
+    })),
+    next: null,
+    total_count: 3,
+  });
+  setup(true, defaultSelection, api);
+  for (const [count, text] of [
+    [0, '0 Agents'],
+    [1, '1 Agent'],
+    [4, '4 Agents'],
+  ]) {
+    const row = within(await screen.findByRole('row', { name: new RegExp(`Sandbox ${count} `) }));
+    expect(row.getByText(`Details · ${text}`, { exact: true })).toBeInTheDocument();
+  }
+});
 
 it.each(['cpu_mean_cores', 'memory_mean_bytes', 'disk_latest_bytes'] as const)(
   'does not request hidden measured sort %s from an old URL selection',
@@ -112,16 +136,24 @@ it.each([false, true])(
   'explicitly enables measured summary, charts and detail for admin=%s',
   async (admin) => {
     const { api, actor } = setup(admin, defaultSelection, metricsClient(admin), true);
-    await screen.findByRole('region', { name: 'cpu chart' });
-    expect(screen.getByRole('table', { name: 'Sandboxes and measured usage' })).toBeInTheDocument();
+    if (!admin) fireEvent.click(await screen.findByRole('tab', { name: 'Resource usage' }));
+    await screen.findByRole('region', { name: 'CPU chart' });
+    if (admin)
+      expect(
+        screen.getByRole('table', { name: 'Sandboxes and measured usage' }),
+      ).toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Allocated resource-hours' })).toBeInTheDocument();
     expect(screen.getAllByText(/Measured coverage:/).length).toBe(3);
     if (admin) expect(screen.getByRole('button', { name: 'Chart grouping' })).toBeInTheDocument();
-    else await actor.click(screen.getByRole('button', { name: 'Memory working set' }));
+    else {
+      await actor.click(screen.getByRole('button', { name: 'Memory working set' }));
+      fireEvent.click(screen.getByRole('tab', { name: 'Sandboxes' }));
+      expect(screen.getByRole('table', { name: 'Sandbox inventory' })).toBeVisible();
+    }
     await actor.click(screen.getByRole('button', { name: 'Research Sandbox' }));
     const detail = screen.getByRole('region', { name: 'Sandbox usage details' });
-    for (const metric of ['cpu', 'memory', 'disk'])
-      await within(detail).findByRole('region', { name: `${metric} chart` });
+    for (const label of Object.values(metricLabels))
+      await within(detail).findByRole('region', { name: `${label} chart` });
     expect(api.series).toHaveBeenCalledWith(
       'report-one',
       expect.objectContaining({ group_by: 'sandbox', series_id: 'sbx-1' }),
@@ -155,6 +187,7 @@ it('keeps allocation visible after a detail failure and never requests measured 
   const detail = screen.getByRole('region', { name: 'Sandbox usage details' });
   expect(within(detail).getByRole('alert')).toBeInTheDocument();
   expect(api.sandbox).toHaveBeenCalledTimes(4);
+  fireEvent.click(screen.getByRole('tab', { name: 'Resource usage' }));
   expect(screen.getByRole('region', { name: 'Allocated resource-hours' })).toBeInTheDocument();
   expect(api.series).not.toHaveBeenCalled();
 });

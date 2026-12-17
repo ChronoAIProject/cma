@@ -12,6 +12,7 @@ pub(super) enum RequestTier {
     Create,
     Input,
     Control,
+    Recovery,
 }
 
 impl RequestTier {
@@ -22,6 +23,7 @@ impl RequestTier {
             Self::Create => "create",
             Self::Input => "input",
             Self::Control => "control",
+            Self::Recovery => "recovery",
         }
     }
 }
@@ -36,14 +38,29 @@ pub(super) fn request_tier(
         .map(MatchedPath::as_str)
         .unwrap_or_else(|| request.uri().path());
     if matches!(request.method(), &Method::GET | &Method::HEAD)
-        && matches!(path, "/livez" | "/ready")
+        && matches!(path, "/livez" | "/ready" | "/readyz")
     {
         return RequestTier::Health;
     }
-    if request.method() != Method::POST
+    if controls
+        && matched_path.is_some()
+        && request
+            .extensions()
+            .get::<layer1_public::AuthenticatedSubject>()
+            .is_some()
+        && is_recovery_lookup(request.method(), path)
+    {
+        return RequestTier::Recovery;
+    }
+    if path == layer1_public::rest::creation_outcomes::LOOKUP_PATH
+        || request.method() != Method::POST
+        // Recording or consuming a navigation cookie does not create a Launch.
+        || matches!(anonymous_public_route(path), Some(PublicRoute::Navigation))
         || matches!(
             path,
-            "/api/v1/profile-authoring/repositories/resolve" | "/auth/connections/check"
+            "/api/v1/profile-authoring/repositories/resolve"
+                | "/auth/connections/check"
+                | "/auth/connections/repository-access"
         )
     {
         return RequestTier::Default;
@@ -62,6 +79,7 @@ pub(super) fn request_tier(
                 | "/api/v1/launches/{id}/cancel"
                 | "/api/v1/responses/{response_id}/cancel"
                 | "/api/v2/agents/{agent_id}/responses/{response_id}/interrupt"
+                | "/api/v2/agents/{agent_id}/responses/{response_id}/send-now"
                 | "/api/v2/agents/{agent_id}/responses/{response_id}/controls"
                 | "/api/v2/agents/{agent_id}/responses/{response_id}/queued-cancellation"
                 | "/api/v1/sandboxes/{id}/pause"
@@ -91,7 +109,11 @@ pub(super) fn request_tier(
                     | "/api/v1/agents/{id}/steer"
                     | "/api/v2/agents/{agent_id}/responses/{response_id}/queued-input"
             ) || (!controls
-                && path == "/api/v2/agents/{agent_id}/responses/{response_id}/interrupt"))
+                && matches!(
+                    path,
+                    "/api/v2/agents/{agent_id}/responses/{response_id}/interrupt"
+                        | "/api/v2/agents/{agent_id}/responses/{response_id}/send-now"
+                )))
     } else {
         path.split('/').rfind(|segment| !segment.is_empty()) == Some("input")
     };
@@ -101,22 +123,48 @@ pub(super) fn request_tier(
     RequestTier::Create
 }
 
+fn is_recovery_lookup(method: &Method, path: &str) -> bool {
+    match *method {
+        Method::GET | Method::HEAD => matches!(
+            path,
+            "/api/v2/agents/{agent_id}/queued-inputs"
+                | "/api/v2/commands/{command_id}"
+                | "/api/v2/agents/{agent_id}/responses/{response_id}/controls"
+                | "/api/v2/agents/{agent_id}/responses/{response_id}/queued-cancellation"
+        ),
+        Method::POST => matches!(
+            path,
+            "/api/v2/agents/{agent_id}/responses/receipt"
+                | layer1_public::rest::creation_outcomes::LOOKUP_PATH
+                | layer1_public::responses::v2::CONTROL_RECEIPT_PATH
+        ),
+        _ => false,
+    }
+}
+
 /// Routes that never require identity keep a network budget even when a
 /// browser happens to attach a cookie. Otherwise the same public operation
 /// changes buckets based on ambient credentials and can be used to exhaust a
 /// subject's protected-route allowance.
 pub(super) fn uses_client_operation_key(path: &str) -> bool {
-    // These authenticated endpoints coordinate one owner's connections. Keep
-    // users behind the same network from consuming each other's login budget.
+    // Session and connection operations use the verified subject when present.
+    // Signed-out requests still fall back to the client network.
     if matches!(
         path,
-        "/auth/connections/check" | "/auth/connections/start" | "/auth/connections/cancel"
+        "/auth/session"
+            | "/auth/service-authorization"
+            | "/auth/service-authorization/start"
+            | "/auth/connections/check"
+            | "/auth/connections/start"
+            | "/auth/connections/cancel"
+            | "/auth/connections/repository-access"
     ) {
         return false;
     }
     path == "/openapi.json"
         || path == "/api/v1/conformance"
-        || is_public_trigger_preview(path)
+        || path == "/api/v1/account/deletion"
+        || is_anonymous_public_route(path)
         || path == "/.well-known/agent-card.json"
         || path == "/auth"
         || path.starts_with("/auth/")
@@ -136,16 +184,36 @@ pub(super) fn is_rest_path(path: &str) -> bool {
         && path != "/api/v1/responses"
 }
 
-pub(super) fn is_public_trigger_preview(path: &str) -> bool {
-    exact_path_segments(path, &["api", "v1", "triggers", "public", "*"])
-        || exact_path_segments(path, &["api", "v1", "triggers", "public", "*", "badge.svg"])
+pub(super) fn is_anonymous_public_route(path: &str) -> bool {
+    anonymous_public_route(path).is_some()
 }
 
-pub(super) fn exact_path_segments(path: &str, expected: &[&str]) -> bool {
-    let mut segments = path.split('/').filter(|segment| !segment.is_empty());
-    expected.iter().all(|expected| {
-        segments
-            .next()
-            .is_some_and(|actual| *expected == "*" || actual == *expected)
-    }) && segments.next().is_none()
+enum PublicRoute {
+    Read,
+    Navigation,
+}
+
+fn anonymous_public_route(path: &str) -> Option<PublicRoute> {
+    let mut parts = path.strip_prefix("/api/v1/triggers/public/")?.split('/');
+    if parts.next()?.is_empty() {
+        return None;
+    }
+    match parts.next() {
+        None => Some(PublicRoute::Read),
+        Some("badge.svg") if parts.next().is_none() => Some(PublicRoute::Read),
+        Some("entry-intent") if parts.next().is_none() => Some(PublicRoute::Navigation),
+        Some(route @ ("open" | "button")) => {
+            let placement = parts.next()?;
+            if parts.next().is_some() || placement.is_empty() {
+                return None;
+            }
+            // Invalid placement names still share the anonymous budget on GET.
+            if route == "open" && (placement == "{placement_id}" || placement.starts_with("plc_")) {
+                Some(PublicRoute::Navigation)
+            } else {
+                Some(PublicRoute::Read)
+            }
+        }
+        _ => None,
+    }
 }

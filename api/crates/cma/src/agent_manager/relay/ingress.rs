@@ -1,8 +1,28 @@
 //! Preserve signed wire credentials across authentication that consumes them.
-use axum::{extract::Request, http::HeaderMap, middleware::Next, response::Response};
+use super::{body_intake, capacity, observation};
+use axum::{
+    body::Body,
+    extract::Request,
+    http::{HeaderMap, StatusCode},
+    middleware::Next,
+    response::Response,
+};
+use std::sync::Arc;
 
 #[derive(Clone)]
 struct WireHeaders(HeaderMap);
+
+#[derive(Clone)]
+pub(super) struct RefusedBody(pub(super) bool);
+
+pub(super) async fn file_preview_identity(mut request: Request, next: Next) -> Response {
+    if !request.headers().contains_key(super::PROOF) {
+        request
+            .extensions_mut()
+            .insert(crate::auth::relay::ReuseFilePreviewIdentity);
+    }
+    next.run(request).await
+}
 
 pub(super) async fn capture(mut request: Request, next: Next) -> Response {
     // Request-bound read authentication deliberately removes ambient credentials
@@ -23,4 +43,47 @@ pub(super) fn headers(request: &Request) -> &HeaderMap {
         .extensions()
         .get::<WireHeaders>()
         .map_or_else(|| request.headers(), |wire| &wire.0)
+}
+
+impl super::Relay {
+    pub(crate) async fn classify_audit_hop(
+        &self,
+        mut request: Request,
+    ) -> Result<(Request, bool), StatusCode> {
+        let mut proofs = request.headers().get_all(super::PROOF).iter();
+        let Some(proof) = proofs
+            .next()
+            .filter(|_| proofs.next().is_none())
+            .filter(|value| value.len() <= 4096)
+            .cloned()
+        else {
+            return Ok((request, false));
+        };
+        let path = request.uri().path();
+        let method = request.method();
+        let mixed = capacity::mixed_run(path, method);
+        let body_limit = super::http::body_limit(path);
+        let intake = self.body_intake(path, method);
+        let observation = self.observation.get().is_some() && observation::eligible(&request);
+        let Ok(budget) = body_intake::reserve(intake, request.body(), body_limit) else {
+            // No signature has been verified. Keep auditing this as a public
+            // arrival and have relay routing return the typed capacity response.
+            let observer = observation && !mixed;
+            request.extensions_mut().insert(RefusedBody(observer));
+            return Ok((request, false));
+        };
+        let (mut parts, body) = request.into_parts();
+        let (bytes, buffered) = body_intake::collect(body, budget).await?;
+        let signed = proof.to_str().is_ok_and(|proof| {
+            self.authentication
+                .verify_signature(proof, &parts.method, &parts.uri, &parts.headers, &bytes)
+                .is_ok()
+        });
+        if signed && (mixed || !observation) {
+            parts
+                .extensions
+                .insert(body_intake::VerifiedBodyBudget(Arc::new(buffered)));
+        }
+        Ok((Request::from_parts(parts, Body::from(bytes)), signed))
+    }
 }

@@ -1,7 +1,11 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
-import { parkedRuntimeUpdateFixture, workspaceFixture } from '../test/hierarchy';
+import {
+  parkedRuntimeUpdateFixture,
+  updatingRuntimeFixture,
+  workspaceFixture,
+} from '../test/hierarchy';
 import { Tree, type TreePermissions } from './Tree';
 
 const permissions: TreePermissions = {
@@ -48,20 +52,18 @@ it.each(['stale', 'submitting', 'checkpoint', 'updating', 'no-permission'] as co
   'keeps the tree deletion gate for %s',
   async (condition) => {
     const parked = parkedRuntimeUpdateFixture();
-    const sandbox = {
-      ...parked,
-      lifecycle: {
-        ...parked.lifecycle!,
-        checkpoint:
-          condition === 'checkpoint'
-            ? { phase: 'capture' as const, epoch: 1, startedAt: '2026-11-19T00:00:00Z' }
-            : undefined,
-      },
-      runtimeUpdate: {
-        ...parked.runtimeUpdate!,
-        state: condition === 'updating' ? ('updating' as const) : ('failed' as const),
-      },
-    };
+    const sandbox =
+      condition === 'updating'
+        ? updatingRuntimeFixture()
+        : condition === 'checkpoint'
+          ? {
+              ...parked,
+              lifecycle: {
+                ...parked.lifecycle!,
+                pause: { allowed: false as const, reason: 'checkpoint_in_progress' as const },
+              },
+            }
+          : parked;
     const onAction = vi.fn();
     render(
       <Tree

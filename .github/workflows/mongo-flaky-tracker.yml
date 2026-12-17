@@ -1,0 +1,30 @@
+name: "Merge-queue flaky test tracker"
+
+on:
+  workflow_dispatch: {}
+
+permissions: {}
+
+concurrency:
+  group: "mongo-flaky-tracker"
+  cancel-in-progress: false
+
+jobs:
+  track:
+    name: "Track tests retried in the merge queue"
+    if: "github.repository == 'ChronoAIProject/cma' && github.ref == 'refs/heads/develop'"
+    runs-on: "ubuntu-24.04"
+    timeout-minutes: 10
+    permissions:
+      contents: "read"
+      actions: "read"
+      issues: "write"
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: "Collect retried tests into the tracking issue"
+        timeout-minutes: 8
+        env:
+          GH_TOKEN: "${{ github.token }}"
+        run: "python3 -B .github/scripts/mongo_flaky_tracker.py"

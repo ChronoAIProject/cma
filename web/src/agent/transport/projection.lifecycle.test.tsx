@@ -74,7 +74,7 @@ it.each(['stopped', 'deleted'] as const)(
             'The Agent run failed. Its delivery or task effects may be incomplete. Review the conversation before sending another message.',
         }),
         expect.objectContaining({ title: 'Incomplete conversation history' }),
-        expect.objectContaining({ title: 'Incomplete live output', runId: '3' }),
+        expect.objectContaining({ title: 'Reply incomplete', runId: '3' }),
       ]),
     );
     expect(ended.turnOutcomes?.['3']).toBeUndefined();
@@ -82,9 +82,9 @@ it.each(['stopped', 'deleted'] as const)(
     replayed = mergeTranscriptSnapshot(replayed, ended);
     replayed = gap(gap(replayed, 3));
     expect(replayed.recovery.filter((notice) => notice.clearsOn)).toHaveLength(0);
-    expect(
-      replayed.recovery.filter((notice) => notice.title === 'Incomplete live output'),
-    ).toHaveLength(1);
+    expect(replayed.recovery.filter((notice) => notice.title === 'Reply incomplete')).toHaveLength(
+      1,
+    );
     const view = render(<MessageStream conversation={replayed} onApproval={vi.fn()} />);
     expect(view.getByText('Retained partial text')).toBeVisible();
     expect(
@@ -93,7 +93,9 @@ it.each(['stopped', 'deleted'] as const)(
       ),
     ).toBeVisible();
     expect(document.body.innerHTML).not.toContain('Retained synthetic failure');
-    expect(view.queryByText('Refreshing live updates…')).not.toBeInTheDocument();
+    expect(
+      view.queryByText('Live reply may be incomplete. Waiting for recorded output.'),
+    ).not.toBeInTheDocument();
     expect(view.container.querySelector('[data-streaming]')).toBeNull();
   },
 );

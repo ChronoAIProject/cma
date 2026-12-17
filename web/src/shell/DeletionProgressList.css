@@ -34,8 +34,7 @@
   background: var(--dsw-alias-bg-layer-1);
 }
 
-.deletion-progress__name,
-.deletion-progress__identifier {
+.deletion-progress__name {
   min-width: 0;
   overflow-wrap: anywhere;
   white-space: normal;
@@ -46,30 +45,10 @@
   font-weight: 500;
 }
 
-.deletion-progress__identifier,
-.deletion-progress__full {
-  font: 12px/20px var(--ds-font-family-code);
-}
-
 .deletion-progress__actions {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
-}
-
-.deletion-progress__feedback {
-  margin: 0;
-}
-
-.deletion-progress__feedback,
-.deletion-progress__full {
-  min-width: 0;
-  overflow-wrap: anywhere;
-  white-space: normal;
-}
-
-.deletion-progress__full {
-  user-select: text;
 }
 
 .deletion-progress__state {
@@ -86,4 +65,11 @@
 .deletion-progress__note {
   margin: 0;
   font: var(--dsw-font-xs-13);
+}
+
+.deletion-progress[data-navigation-footer] {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 60%;
+  overflow: auto;
 }

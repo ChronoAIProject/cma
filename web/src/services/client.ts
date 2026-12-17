@@ -1,4 +1,4 @@
-export type Service = 'event-gateway' | 'image-manager';
+export type Service = 'event-gateway';
 export interface ServiceSession {
   authenticated: true;
   subject: string;
@@ -14,6 +14,7 @@ export class ServiceError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    readonly code?: string,
   ) {
     super(message);
   }
@@ -35,18 +36,20 @@ export async function serviceRequest<T>(
   });
   if (!response.ok) {
     let detail = `Service request failed (${response.status}).`;
+    let code: string | undefined;
     try {
-      const body = (await response.json()) as { detail?: string };
+      const body = (await response.json()) as { detail?: string; code?: string };
       if (typeof body.detail === 'string') detail = body.detail;
+      if (typeof body.code === 'string') code = body.code;
     } catch {
       /* Status remains authoritative. */
     }
-    throw new ServiceError(response.status, detail);
+    throw new ServiceError(response.status, detail, code);
   }
   return response.status === 204 ? (undefined as T) : ((await response.json()) as T);
 }
-export function can(session: ServiceSession, service: Service, permission: string): boolean {
-  const prefix = service === 'image-manager' ? 'cma-im' : 'cma-eg';
+export function can(session: ServiceSession, permission: string): boolean {
+  const prefix = 'cma-eg';
   return (
     session.permissions.includes(`${prefix}:admin`) ||
     session.permissions.includes(`${prefix}:${permission}`)

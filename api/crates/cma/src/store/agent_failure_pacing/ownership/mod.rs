@@ -1,18 +1,12 @@
 //! One bounded advisory field; strict domain records and work custody are unchanged.
-use crate::sandbox::ownership_retry_hint::{
-    AdvisoryDecision, CapturedOwnershipProbe, HintWriteResult, OwnershipRetryHints,
-};
+use crate::sandbox::ownership_retry_hint::{AdvisoryDecision, OwnershipRetryHints};
 use crate::store::{agents::read_agent, sandbox_mongo::MongoSandboxStore, sandboxes::read_sandbox};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::{
-    agent_ownership::OwnershipToken,
-    sandbox::{Agent, AgentStatus, AgentWorkStep, Sandbox, SandboxStatus},
+    sandbox::{Agent, Sandbox, SandboxStatus},
     AgentId,
 };
-use layer3_adapter::owner_protocol::{
-    FirstOwnershipFailure, OwnershipFailureReason, OwnershipPhase, OWNER_PROTOCOL_VERSION,
-    RECEIVER_LEASE_MS,
-};
+use layer3_adapter::owner_protocol::{OWNER_PROTOCOL_VERSION, RECEIVER_LEASE_MS};
 use mongodb::{
     bson::{doc, Bson, DateTime, Document},
     ClientSession,
@@ -21,7 +15,6 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 pub(in crate::store) mod discovery;
-pub(in crate::store) mod record;
 #[cfg(test)]
 mod tests;
 
@@ -38,6 +31,8 @@ pub(super) fn policy_now(store: &MongoSandboxStore) -> Bson {
     let _ = store;
     Bson::String("$$NOW".into())
 }
+
+pub(in crate::store) const SETTLED_OPERATION: &str = "agent_settled_operation";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -119,18 +114,17 @@ impl Key {
     }
 }
 
+fn eligible_agent(agent: &Agent) -> bool {
+    super::retained_recovery_eligible(agent) && agent.deleted_at.is_none()
+}
+
 fn eligible(agent: &Agent, parent: &Sandbox) -> bool {
-    matches!(
-        agent.status,
-        AgentStatus::Ready | AgentStatus::Working | AgentStatus::WaitingApproval
-    ) && agent.work.step == AgentWorkStep::PublishConnection
-        && agent.requested_stop_reason.is_none()
-        && agent.deleted_at.is_none()
+    eligible_agent(agent)
         && agent.sandbox_id == parent.id
         && agent.owner == parent.owner
         && parent.status == SandboxStatus::Active
         && parent.runtime.is_some()
-        && parent.lifecycle.operation.is_none()
+        && parent.in_flight_operation().is_none()
         && parent.lifecycle.checkpoint_capture.is_none()
         && parent.lifecycle.runtime_update.is_none()
         && parent.lifecycle.runtime_provision.is_none()
@@ -205,8 +199,7 @@ impl Hint {
             && hint.receiver_lease_ms == RECEIVER_LEASE_MS as i64
             && hint.owner_epoch > 0
             && hint.claimed_revision > 0
-            && uuid::Uuid::parse_str(&hint.observation)
-                .is_ok_and(|id| id.to_string() == hint.observation)
+            && valid_observation_id(&hint.observation)
             && hint.key.valid()
             && hint
                 .until
@@ -218,6 +211,14 @@ impl Hint {
     fn active(&self, now: DateTime) -> bool {
         self.observed_at <= now && now < self.until
     }
+}
+
+fn valid_observation_id(value: &str) -> bool {
+    (value.len() == 64
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)))
+        || uuid::Uuid::parse_str(value).is_ok_and(|id| id.to_string() == value)
 }
 
 pub(in crate::store) fn holds(
@@ -349,25 +350,6 @@ impl OwnershipRetryHints for MongoSandboxStore {
             _ => {
                 emit("unavailable", None);
                 AdvisoryDecision::Unavailable
-            }
-        }
-    }
-
-    async fn capture(
-        &self,
-        claimed: &Agent,
-        owner: &OwnershipToken,
-    ) -> Option<Arc<dyn CapturedOwnershipProbe>> {
-        if !self.ownership_retry_hints_active() || owner.agent_id != claimed.id {
-            return None;
-        }
-        match tokio::time::timeout(BUDGET, record::capture(self, claimed, owner)).await {
-            Ok(Ok(observation)) => {
-                observation.map(|o| Arc::new(o) as Arc<dyn CapturedOwnershipProbe>)
-            }
-            _ => {
-                emit("unavailable", None);
-                None
             }
         }
     }

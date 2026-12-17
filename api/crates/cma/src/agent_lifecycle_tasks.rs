@@ -26,7 +26,7 @@ impl TaskScope {
         self.spawn(task)
     }
 
-    pub(super) fn new(capacity: usize) -> Self {
+    pub(crate) fn new(capacity: usize) -> Self {
         Self(Arc::new(State {
             tasks: Mutex::new(Some(JoinSet::new())),
             completed: watch::channel(false).0,
@@ -34,12 +34,12 @@ impl TaskScope {
         }))
     }
 
-    pub(super) fn is_closed(&self) -> bool {
+    pub(crate) fn is_closed(&self) -> bool {
         self.0.tasks.lock().unwrap().is_none()
     }
 
     /// Admission and closure share one short lock, never held across IO.
-    pub(super) fn spawn(&self, task: impl Future<Output = ()> + Send + 'static) -> bool {
+    pub(crate) fn spawn(&self, task: impl Future<Output = ()> + Send + 'static) -> bool {
         let mut state = self.0.tasks.lock().unwrap();
         let Some(tasks) = state.as_mut() else {
             return false;

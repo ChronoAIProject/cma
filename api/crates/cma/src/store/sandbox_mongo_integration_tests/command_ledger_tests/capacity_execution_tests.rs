@@ -31,9 +31,7 @@ async fn capacity_failure_refuses_queued_input_and_preserves_dispatched_recovery
             class: AGENT_LOG_CAPACITY_FAILURE.into(),
             detail: "Retained Agent history reached its lifetime budget.".into(),
         });
-        failed
-            .work
-            .schedule(AgentWorkStep::None, layer2_core::now_rfc3339());
+        failed.work.settle(layer2_core::now_rfc3339());
         failed.revision += 1;
         store
             .agents

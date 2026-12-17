@@ -195,7 +195,9 @@ for (const loss of ['reload', 'unknown', 'fenced'] as const) {
       }
       await page.clock.setFixedTime(new Date(original.expiresAt + 1));
       await page.getByRole('button', { name: 'Cancel', exact: true }).click();
-      await expect(page.getByRole('alert')).toContainText('Your original request is saved');
+      await expect(page.getByRole('main').getByRole('alert')).toContainText(
+        'Your original request is saved',
+      );
       await expect(page.getByRole('button', { name: 'Try it', exact: true })).toBeDisabled();
       await expect(page.getByRole('button', { name: 'Try again', exact: true })).toBeDisabled();
       await expect(page).toHaveURL(`${baseURL}/t/public_contract`);

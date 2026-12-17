@@ -3,6 +3,7 @@ use layer2_core::sandbox::home_backup::{
     HomeBackup, HomeBackupDeletionObservation, HomeBackupDeletionStore, HomeBackupError,
 };
 use std::{sync::Arc, time::Duration};
+use uuid::Uuid;
 
 #[cfg(test)]
 mod orphan_tests;
@@ -14,6 +15,10 @@ mod tests;
 const LEASE_SECONDS: u64 = 60;
 const STEP_SECONDS: u64 = 20;
 const STORE_SECONDS: u64 = 5;
+
+fn expiry_holder(deployment: &str, incarnation: Uuid) -> String {
+    format!("{deployment}:{incarnation}")
+}
 
 /// Composition supplies the real deletion implementation only after its exact
 /// retained-copy identity and independent absence semantics are available.
@@ -35,6 +40,7 @@ pub(crate) struct ExpiryWorker {
 }
 
 impl ExpiryWorker {
+    #[cfg(test)]
     pub(crate) fn new(
         enabled: bool,
         store: Arc<dyn HomeBackupDeletionStore>,
@@ -42,8 +48,29 @@ impl ExpiryWorker {
         orphans: Option<orphans::OrphanSources>,
         deployment: &str,
     ) -> Result<Arc<Self>, String> {
+        Self::for_registered_worker(
+            enabled,
+            store,
+            provider,
+            orphans,
+            deployment,
+            Uuid::new_v5(&Uuid::NAMESPACE_OID, deployment.as_bytes()),
+        )
+    }
+
+    pub(crate) fn for_registered_worker(
+        enabled: bool,
+        store: Arc<dyn HomeBackupDeletionStore>,
+        provider: Option<Arc<dyn DeletionProvider>>,
+        orphans: Option<orphans::OrphanSources>,
+        deployment: &str,
+        incarnation: Uuid,
+    ) -> Result<Arc<Self>, String> {
         if enabled && provider.is_none() {
             return Err("home backup expiry requires the verified deletion provider".into());
+        }
+        if deployment.trim().is_empty() || incarnation.is_nil() {
+            return Err("home backup expiry requires a registered worker incarnation".into());
         }
         Ok(Arc::new(Self {
             enabled,
@@ -52,7 +79,7 @@ impl ExpiryWorker {
             orphans: orphans
                 .map(orphans::OrphanScanner::new)
                 .map(tokio::sync::Mutex::new),
-            holder: format!("{deployment}:{}", uuid::Uuid::new_v4()),
+            holder: expiry_holder(deployment, incarnation),
         }))
     }
 
@@ -163,4 +190,15 @@ impl ExpiryWorker {
         }
         Ok(())
     }
+}
+
+#[cfg(test)]
+#[test]
+fn expiry_holder_is_stable_within_the_worker_incarnation() {
+    let incarnation = Uuid::from_u128(1);
+    let first = expiry_holder("deployment-one", incarnation);
+    assert_eq!(expiry_holder("deployment-one", incarnation), first);
+    assert_ne!(expiry_holder("deployment-two", incarnation), first);
+    assert_ne!(expiry_holder("deployment-one", Uuid::from_u128(2)), first);
+    assert!(uuid::Uuid::parse_str(first.rsplit_once(':').unwrap().1).is_ok());
 }

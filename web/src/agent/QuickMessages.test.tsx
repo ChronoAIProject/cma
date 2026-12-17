@@ -1,7 +1,8 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { Composer } from './Composer';
+import { QuickMessages } from './QuickMessages';
 import type { ComponentProps } from 'react';
 
 const messages = [
@@ -63,17 +64,18 @@ it.each([
 it('shows descriptions on hover and focus, dismisses with Escape and never sends from a preview', async () => {
   const onSend = vi.fn();
   const actor = userEvent.setup();
-  render(<Composer {...defaults} onSend={onSend} />);
+  render(<QuickMessages messages={messages} disabled={false} onSend={onSend} />);
   const button = screen.getByRole('button', { name: messages[0].name });
   expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
   await actor.hover(button);
   expect(screen.getByRole('tooltip')).toHaveTextContent(messages[0].description);
   await actor.unhover(button);
   await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument());
-  fireEvent.focus(button);
+  await actor.tab();
+  expect(button).toHaveFocus();
   expect(screen.getByRole('tooltip')).toBeVisible();
   expect(button).toHaveAccessibleDescription(messages[0].description);
-  fireEvent.keyDown(button, { key: 'Escape' });
+  await actor.keyboard('{Escape}');
   expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
   expect(onSend).not.toHaveBeenCalled();
 });
@@ -81,15 +83,17 @@ it('shows descriptions on hover and focus, dismisses with Escape and never sends
 it('shows only the latest description when focus and hover are on different shortcuts', async () => {
   const actor = userEvent.setup();
   render(
-    <Composer
-      {...defaults}
-      quickMessages={[
+    <QuickMessages
+      disabled={false}
+      onSend={vi.fn()}
+      messages={[
         ...messages,
         { name: 'Contribute', description: 'Ready artifacts', text: 'Collect artifacts' },
       ]}
     />,
   );
-  fireEvent.focus(screen.getByRole('button', { name: messages[0].name }));
+  await actor.tab();
+  expect(screen.getByRole('button', { name: messages[0].name })).toHaveFocus();
   await actor.hover(screen.getByRole('button', { name: 'Contribute' }));
   expect(screen.getAllByRole('tooltip')).toHaveLength(1);
   expect(screen.getByRole('tooltip')).toHaveTextContent('Ready artifacts');

@@ -1,6 +1,15 @@
 .channel-workspace {
   min-width: 0;
 }
+.channel-workspace:has(.studio-drawer:not([hidden])) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 448px;
+}
+@media (min-width: 901px) and (max-width: 1180px) {
+  .channel-workspace:has(.studio-drawer:not([hidden])) {
+    grid-template-columns: minmax(0, 1fr) 410px;
+  }
+}
 .channel-map {
   min-width: 0;
   display: flex;
@@ -27,6 +36,7 @@
   line-height: 20px;
 }
 .delivery-flow {
+  --xy-attribution-background-color: var(--dsw-alias-bg-layer-2);
   position: relative;
   flex: 1;
   min-height: 320px;
@@ -46,7 +56,6 @@
   --xy-controls-button-color: var(--dsw-alias-label-primary);
   --xy-controls-button-border-color: var(--dsw-alias-border-l2);
   --xy-controls-box-shadow: var(--dsw-shadow-lv1);
-  --xy-attribution-background-color: var(--dsw-alias-bg-layer-2);
 }
 .delivery-flow .react-flow__attribution a {
   color: var(--dsw-alias-label-tertiary);
@@ -68,11 +77,6 @@
 }
 .channel-map__node--illustration {
   cursor: default;
-}
-.channel-map__legend {
-  margin: 12px 24px;
-  font-size: 12px;
-  color: var(--dsw-alias-label-secondary);
 }
 .channel-map__node {
   position: relative;
@@ -121,6 +125,7 @@
 }
 .channel-map__icon svg,
 .channel-map__icon img {
+  image-rendering: pixelated;
   width: 20px;
   height: 20px;
 }
@@ -134,7 +139,8 @@
   min-width: 0;
   gap: 4px;
 }
-.channel-map__text > * {
+.channel-map__node:not(.channel-map__node--illustration) .channel-map__text > *,
+.channel-map__text > :not(small) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -146,7 +152,6 @@
 }
 .channel-map__text span,
 .channel-map__text small,
-.channel-map__empty,
 .channel-map__legend {
   font-size: 12px;
   line-height: 18px;
@@ -155,14 +160,55 @@
 .channel-map__text small[data-pending] {
   color: var(--dsw-alias-state-warn-label);
 }
-.channel-map__empty {
-  margin: auto 0;
-  padding: 16px;
-  border: 1px dashed var(--dsw-alias-border-l3);
-  border-radius: 12px;
-}
 .channel-map__legend {
   margin: 0 24px 16px;
+}
+.studio-drawer {
+  position: relative;
+  z-index: 1;
+  min-width: 0;
+  max-height: calc(100dvh - 120px);
+  overflow: auto;
+  border-inline-start: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-1);
+  padding: 16px;
+  overflow-wrap: anywhere;
+}
+.studio-map-stack,
+.studio-map-stack > section {
+  display: grid;
+  gap: 10px;
+}
+.studio-drawer pre {
+  white-space: pre-wrap;
+}
+.studio-drawer [data-studio-editor='connection'] [data-studio-scope='routing'],
+.studio-drawer [data-studio-editor='connection'][data-studio-selection='consumer'],
+.studio-drawer [data-studio-editor='agent'][data-studio-selection='producer'],
+.studio-drawer
+  [data-studio-editor='agent'][data-studio-selection='channel']
+  [data-studio-scope='definition'] {
+  display: none;
+}
+@media (max-width: 900px) {
+  .channel-workspace:has(.studio-drawer:not([hidden])) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .studio-drawer {
+    max-height: none;
+    overflow: visible;
+    padding: 14px;
+  }
+  .channel-map:has(.studio-map-stack) {
+    min-height: 0;
+    height: auto;
+  }
+  .studio-map-stack {
+    padding: 0 14px 16px;
+  }
+  .channel-map:has(.studio-map-stack) .channel-map__legend {
+    display: none;
+  }
 }
 
 .gateway-welcome {
@@ -175,29 +221,18 @@
   padding: 24px;
 }
 .gateway-welcome__copy {
-  max-width: 560px;
+  width: 100%;
+  max-width: var(--read-column);
   margin-inline: auto;
-  text-align: center;
-}
-.gateway-welcome__copy h1 {
-  font-size: 32px;
-  line-height: 40px;
-  font-weight: 500;
-  margin: 12px 0;
-}
-.gateway-welcome__copy > p {
-  font-size: 14px;
-  line-height: 22px;
-  color: var(--dsw-alias-label-secondary);
-}
-.gateway-welcome__eyebrow {
-  font-weight: 500;
 }
 .gateway-welcome__diagram {
+  margin: 0 auto;
   width: 100%;
+  max-width: 1184px;
   height: 420px;
 }
-.gateway-welcome__diagram > p {
+.gateway-welcome__diagram > figcaption {
+  margin-block: 1em;
   text-align: center;
   color: var(--dsw-alias-label-tertiary);
   font-size: 12px;
@@ -208,10 +243,6 @@
   }
   .gateway-welcome {
     padding: 16px;
-  }
-  .gateway-welcome__copy h1 {
-    font-size: 24px;
-    line-height: 32px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

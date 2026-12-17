@@ -1,4 +1,5 @@
 use super::*;
+use crate::store::transaction_terminal::GuardedTerminal as _;
 use layer2_core::resource_access::{ResourceOwner, ResourcePolicyFence};
 use layer2_core::sandbox::agent_io::TriggerExecutionProof;
 use layer2_core::sandbox::store::AgentConversationMutation;
@@ -11,8 +12,15 @@ pub(in crate::store) async fn proof(
     super::super::sandbox_mongo::start_transaction(&mut session)
         .await
         .map_err(unavailable)?;
-    let proof = proof_in_session(store, command, &mut session).await;
-    let _ = session.abort_transaction().await;
+    let proof = read_proof(
+        store,
+        command,
+        &mut session,
+        ClaimRequirement::Execution,
+        false,
+    )
+    .await;
+    let _ = session.abort_guarded().await;
     proof
 }
 
@@ -21,7 +29,7 @@ pub(in crate::store) async fn proof_in_session(
     command: &AdmittedAgentCommand,
     session: &mut ClientSession,
 ) -> Result<TriggerExecutionProof, SandboxStoreError> {
-    read_proof(store, command, session, ClaimRequirement::Execution).await
+    read_proof(store, command, session, ClaimRequirement::Execution, true).await
 }
 
 pub(in crate::store) async fn ready_for_claim(
@@ -32,10 +40,16 @@ pub(in crate::store) async fn ready_for_claim(
     super::super::sandbox_mongo::start_transaction(&mut session)
         .await
         .map_err(unavailable)?;
-    let result = read_proof(store, command, &mut session, ClaimRequirement::Readiness)
-        .await
-        .map(|_| ());
-    let _ = session.abort_transaction().await;
+    let result = read_proof(
+        store,
+        command,
+        &mut session,
+        ClaimRequirement::Readiness,
+        false,
+    )
+    .await
+    .map(|_| ());
+    let _ = session.abort_guarded().await;
     result
 }
 
@@ -49,6 +63,7 @@ async fn read_proof(
     command: &AdmittedAgentCommand,
     session: &mut ClientSession,
     requirement: ClaimRequirement,
+    write_fence: bool,
 ) -> Result<TriggerExecutionProof, SandboxStoreError> {
     let row = store
         .agents
@@ -100,26 +115,7 @@ async fn read_proof(
             require_ready(store, command, &current, session).await?;
         }
     }
-    let database = store.client.database(&store.agents.namespace().db);
-    let launch_row =
-        super::super::durability::majority_collection::<Document>(&database, "trigger_launches")
-            .find_one(doc! {"_id":binding.launch_id().as_str()})
-            .session(&mut *session)
-            .await
-            .map_err(unavailable)?
-            .ok_or(SandboxStoreError::Conflict)?;
-    let launch = super::super::trigger_definitions::decode_launch_aggregate(&launch_row)
-        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-    let receipt = super::super::durability::majority_collection::<Document>(
-        &database,
-        "trigger_launch_input_protocols",
-    )
-    .find_one(doc! {"_id":binding.launch_id().as_str()})
-    .session(&mut *session)
-    .await
-    .map_err(unavailable)?;
-    super::super::trigger_definitions::require_input_protocol_document(&launch, receipt)
-        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+    let launch = super::replay::require_source(store, &agent, &binding, session, false).await?;
     let parent = store
         .sandboxes
         .find_one(doc! {"_id":agent.sandbox_id.as_str()})
@@ -150,24 +146,38 @@ async fn read_proof(
     if parent_row.contains_key("channel_reuse_cleanup_execution") {
         return Err(SandboxStoreError::Conflict);
     }
-    let open = store.workspaces.update_one(
-        doc! {"_id":agent.workspace_id.as_str(),"channel_reuse_cleanup_execution":{"$exists":false},
-            "owned_workspace_cleanup_admission_v1":{"$exists":false}},
-        doc! {"$inc":{"owned_workspace_execution_fence":1_i64}},
-    ).session(&mut *session).await.map_err(unavailable)?;
-    if open.matched_count != 1 {
-        return Err(SandboxStoreError::Conflict);
+    if write_fence {
+        let open = store
+            .workspaces
+            .update_one(
+                doc! {
+                    "_id": agent.workspace_id.as_str(),
+                    "channel_reuse_cleanup_execution": {"$exists": false},
+                    "owned_workspace_cleanup_admission_v1": {"$exists": false},
+                },
+                doc! {"$inc": {"owned_workspace_execution_fence": 1_i64}},
+            )
+            .session(&mut *session)
+            .await
+            .map_err(unavailable)?;
+        if open.matched_count != 1 {
+            return Err(SandboxStoreError::Conflict);
+        }
     }
-    let workspace = store
+    let workspace_row = store
         .workspaces
-        .find_one(doc! {"_id":agent.workspace_id.as_str()})
+        .find_one(doc! {"_id": agent.workspace_id.as_str()})
         .session(&mut *session)
         .await
         .map_err(unavailable)?
-        .as_ref()
-        .map(super::super::workspaces::read_workspace)
-        .transpose()?
         .ok_or(SandboxStoreError::NotFound)?;
+    if !write_fence
+        && (workspace_row.contains_key("channel_reuse_cleanup_execution")
+            || workspace_row.contains_key("owned_workspace_cleanup_admission_v1"))
+    {
+        return Err(SandboxStoreError::Conflict);
+    }
+    let workspace = super::super::workspaces::read_workspace(&workspace_row)?;
     let worktree = store
         .worktrees
         .find_one(doc! {"_id":agent.worktree_id.as_str()})
@@ -213,8 +223,16 @@ async fn read_proof(
         sandbox_created_at: parent.created_at.clone(),
         policy_revision: policy.as_ref().map_or(0, |policy| policy.revision),
     };
-    TriggerExecutionProof::checked(binding, &launch, &current, agent, parent, owner, fence)
-        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
+    TriggerExecutionProof::checked(
+        binding,
+        launch.as_ref(),
+        &current,
+        agent,
+        parent,
+        owner,
+        fence,
+    )
+    .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
 }
 
 pub(in crate::store) async fn require_mutation(

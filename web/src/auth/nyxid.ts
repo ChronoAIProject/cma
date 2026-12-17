@@ -11,12 +11,23 @@
  * a single line in main.tsx, which is what the seam was for.
  */
 
-import type { AuthProvider, AuthState, Capability, LegalTerms, SignInOptions } from './types';
+import {
+  SignOutConfirmationRequired,
+  type AuthProvider,
+  type AuthState,
+  type Capability,
+  type LegalTerms,
+  type SignInOptions,
+} from './types';
 import { isCapability } from './types';
-import { canonicalReturnRoute, classifyReturnTarget } from './returnTarget';
+import { canonicalReturnRoute, classifyLoginReturnTarget } from './returnTarget';
+import { parseTaskPrefill, taskPrefillSignInTarget } from '../routing/taskPrefill';
 import { authHttpRetry, authTransportRetry } from './retryMetadata';
 import { MAX_LOGIN_URL_BYTES, retryAfterMilliseconds } from '@cma/client';
 import { retainFatherDraftForSignIn } from '../bots/fatherDraft';
+import { handoffGeneration } from '../state/verifiedHandoff';
+import { clearSilentSignInAttempt, recordSilentSignInAttempt } from '../state/authRecovery';
+import { publishSignOutNotice } from './signOutNotice';
 
 /** Where the control plane answers questions about the current browser identity. */
 const IDENTITY_ENDPOINT = '/auth/session';
@@ -34,13 +45,6 @@ const IDENTITY_TIMEOUT_MS = 8000;
 const LOGIN_ENDPOINT = '/auth/login';
 const LOGOUT_ENDPOINT = '/auth/logout';
 
-/**
- * Set for the tab once a silent sign-in has been tried. A provider that
- * declines sends the browser back here still anonymous, and asking again would
- * loop; the landing's own sign-in remains for a person who wants it.
- */
-const SILENT_ATTEMPT_KEY = 'cma.auth.silent-attempt';
-
 /** What the control plane reports for the current cookie. */
 interface IdentityResponse {
   authenticated?: unknown;
@@ -54,6 +58,8 @@ interface IdentityResponse {
   service_authorization?: unknown;
   privacy_export?: unknown;
   legal_terms?: unknown;
+  binding_diagnostics?: unknown;
+  model_credits_management_url?: unknown;
 }
 
 /** Published terms, or none when the field is absent or not exactly usable. */
@@ -115,7 +121,7 @@ export function handleFor(subject: string, displayName?: string, email?: string)
 function loginTarget(returnTo?: string, options?: SignInOptions): URL {
   const target = new URL(LOGIN_ENDPOINT, window.location.origin);
   if (returnTo !== undefined) {
-    const destination = classifyReturnTarget(returnTo);
+    const destination = classifyLoginReturnTarget(returnTo);
     if (destination.kind === 'reject')
       throw new Error('The sign-in destination is not a CMA page.');
     target.searchParams.set('return_to', destination.target);
@@ -137,25 +143,25 @@ export function signInPath(returnTo?: string, options?: SignInOptions): string {
  *
  * Only addresses the control plane accepts as a sign-in return target qualify:
  * a refused target would strand the person on an error rather than the page
- * they opened. Only defined, non-authorizing setup/tab query state is restored. Fragments
+ * they opened. Only defined, non-authorizing query state is restored. Fragments
  * stay in the browser because they may carry share credentials.
  * Visitor journeys and share links run their own sign-in, which retains the
  * link's authority across the round trip.
  */
-export function silentReturnTarget(location: {
-  readonly pathname: string;
-  readonly search: string;
-  readonly hash: string;
-}): string | undefined {
+export function silentReturnTarget(
+  location: { readonly pathname: string; readonly search: string; readonly hash: string },
+  allowTaskPrefill = true,
+): string | undefined {
   const { pathname } = location;
   if (location.hash !== '') return undefined;
-  const route = canonicalReturnRoute(pathname + location.search);
+  const relative = pathname + location.search;
+  const prefill = allowTaskPrefill ? parseTaskPrefill(relative) : undefined;
+  const route = canonicalReturnRoute(prefill ? pathname : relative);
   if (route === undefined) return undefined;
   switch (route.kind) {
     case 'home':
     case 'agent_manager':
     case 'event_gateway':
-    case 'image_manager':
     case 'agent':
     case 'sandbox':
     case 'bots':
@@ -167,9 +173,10 @@ export function silentReturnTarget(location: {
     case 'triggers':
     case 'trigger':
     case 'trigger_embed': {
-      const target = loginTarget(pathname + location.search);
+      const destination = prefill?.returnTo ?? relative;
+      const target = loginTarget(destination);
       target.searchParams.set('prompt', 'none');
-      return target.href.length <= MAX_LOGIN_URL_BYTES ? pathname + location.search : undefined;
+      return target.href.length <= MAX_LOGIN_URL_BYTES ? destination : undefined;
     }
     default:
       return undefined;
@@ -194,14 +201,17 @@ export function createNyxidAuthProvider(): AuthProvider {
   // Whether the control plane last said it implements silent sign-in. An older
   // one would refuse the request, so the client never assumes it.
   let silentSignInOffered = false;
+  let setupGeneration = handoffGeneration();
   return {
     async current(signal?: AbortSignal): Promise<AuthState> {
+      setupGeneration = handoffGeneration();
       silentSignInOffered = false;
       let response: Response;
       const timeout = AbortSignal.timeout(IDENTITY_TIMEOUT_MS);
       try {
         response = await fetch(IDENTITY_ENDPOINT, {
           credentials: 'include',
+          cache: 'no-store',
           signal: signal === undefined ? timeout : AbortSignal.any([signal, timeout]),
         });
       } catch (error) {
@@ -237,18 +247,21 @@ export function createNyxidAuthProvider(): AuthProvider {
       if (!response.ok) {
         const problem = (await response.json().catch(() => undefined)) as
           { code?: unknown } | undefined;
-        const retry = authHttpRetry(response.status, problem, retryAfterMilliseconds(response));
+        const retryAfterMs = retryAfterMilliseconds(response);
+        const retry = authHttpRetry(response.status, problem, retryAfterMs);
         if (response.status === 503 && problem?.code === 'identity_unavailable') {
           return {
             status: 'error',
             reason: 'identity_unavailable',
             retry,
+            retryAfterMs,
             message: 'The identity service is temporarily unavailable. Retrying shortly.',
           };
         }
         return {
           status: 'error',
           retry,
+          retryAfterMs,
           // Auth-store failures include upstream limits and malformed evidence.
           // Do not turn those into automatic browser retries of a NyxID 429.
           reason:
@@ -276,12 +289,10 @@ export function createNyxidAuthProvider(): AuthProvider {
         return { status: 'anonymous' };
       }
 
-      remember(() => {
-        sessionStorage.removeItem(SILENT_ATTEMPT_KEY);
-        return true;
-      });
+      clearSilentSignInAttempt();
       const displayName = optionalText(body.display_name);
       const email = optionalText(body.email);
+      const modelCreditsManagementUrl = optionalText(body.model_credits_management_url);
       return {
         status: 'authenticated',
         user: {
@@ -294,6 +305,8 @@ export function createNyxidAuthProvider(): AuthProvider {
           visitor: body.visitor === true,
           ...(body.service_authorization === true ? { serviceAuthorization: true } : {}),
           ...(body.privacy_export === true ? { privacyExport: true } : {}),
+          ...(body.binding_diagnostics === true ? { bindingDiagnostics: true } : {}),
+          ...(modelCreditsManagementUrl ? { modelCreditsManagementUrl } : {}),
           ...withLegalTerms(legalTermsFrom(body.legal_terms)),
         },
       };
@@ -303,39 +316,76 @@ export function createNyxidAuthProvider(): AuthProvider {
       // A navigation, not a fetch: the provider needs to run its own redirects
       // and may show a login page, neither of which survives XHR.
       const target = signInPath(returnTo, options);
-      retainFatherDraftForSignIn();
       window.location.assign(target);
     },
 
-    async signOut(): Promise<void> {
-      // Also a navigation. The control plane clears the cookie and redirects
-      // back, so the app reloads already signed out rather than holding stale
-      // state it would have to reconcile.
-      remember(() => {
-        sessionStorage.setItem(SILENT_ATTEMPT_KEY, '1');
-        return true;
+    async signOut(): Promise<() => void> {
+      const request = (): RequestInit => ({
+        credentials: 'same-origin',
+        mode: 'same-origin',
+        cache: 'no-store',
+        redirect: 'manual',
+        signal: AbortSignal.timeout(IDENTITY_TIMEOUT_MS),
       });
-      window.location.assign(LOGOUT_ENDPOINT);
+      const failed = new Error('Sign-out did not complete. Please try again.');
+      const confirmRemoval = async (response: Response) => {
+        if (response.type !== 'opaqueredirect') throw failed;
+        // Fetch hides the redirect status. Verify the current session separately.
+        const identity = await fetch(IDENTITY_ENDPOINT, {
+          ...request(),
+          method: 'GET',
+          redirect: 'error',
+        });
+        if (identity.status !== 401) throw failed;
+        const body: IdentityResponse | null = await identity.json().catch(() => null);
+        if (body?.authenticated !== false || body.silent_sign_in === true) throw failed;
+        return () => {
+          recordSilentSignInAttempt(false);
+          publishSignOutNotice();
+          window.location.assign('/');
+        };
+      };
+      const response = await fetch(LOGOUT_ENDPOINT, {
+        ...request(),
+        method: 'POST',
+        headers: { 'X-CMA-Logout': '1' },
+      });
+      if (
+        response.status === 405 &&
+        response.headers
+          .get('allow')
+          ?.split(',')
+          .map((method) => method.trim())
+          .sort()
+          .join(',') === 'GET,HEAD'
+      ) {
+        throw new SignOutConfirmationRequired(async () =>
+          confirmRemoval(await fetch(LOGOUT_ENDPOINT, { ...request(), method: 'GET' })),
+        );
+      }
+      return confirmRemoval(response);
     },
 
     signInSilently(): boolean {
-      if (!silentSignInOffered) return false;
-      const returnTo = silentReturnTarget(window.location);
-      if (returnTo === undefined) {
-        // An oversized setup stays at its original URL and in tab storage.
-        remember(() => {
-          retainFatherDraftForSignIn();
+      if (!silentSignInOffered || setupGeneration !== handoffGeneration()) return false;
+      const prefill = taskPrefillSignInTarget();
+      const returnTo =
+        (prefill && silentReturnTarget(new URL(prefill, window.location.origin))) ||
+        silentReturnTarget(window.location, false);
+      const botSetup = window.location.pathname === '/bots/new';
+      if (
+        botSetup &&
+        !remember(() => {
+          retainFatherDraftForSignIn(setupGeneration);
           return true;
-        });
+        })
+      )
         return false;
-      }
-      const started = remember(() => {
-        if (sessionStorage.getItem(SILENT_ATTEMPT_KEY) !== null) return false;
-        sessionStorage.setItem(SILENT_ATTEMPT_KEY, '1');
-        return true;
-      });
-      if (!started) return false;
-      const target = new URL(signInPath(returnTo), window.location.origin);
+      if (returnTo === undefined) return false;
+      // A provider can return the tab still anonymous. Claim the single attempt
+      // before navigation so that returning here cannot start a redirect loop.
+      if (!recordSilentSignInAttempt(true)) return false;
+      const target = new URL(signInPath(botSetup ? '/bots/new' : returnTo), window.location.origin);
       target.searchParams.set('prompt', 'none');
       // Replace: the anonymous page was never somewhere the person chose to
       // be, so Back should not return to it.

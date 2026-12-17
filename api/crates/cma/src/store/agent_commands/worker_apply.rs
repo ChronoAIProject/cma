@@ -1,8 +1,10 @@
 use layer2_core::sandbox::agent_io::{
-    command_ready_for_claim, AdmittedAgentCommand, AgentCommand, CommandClaim, CommandClaimRequest,
-    CommandLane, CommandLedgerError,
+    command_ready_for_claim, AdmittedAgentCommand, AgentCommand, CommandAuthorizationAudit,
+    CommandClaim, CommandClaimRequest, CommandLane, CommandLedgerError, InterruptBindReject,
 };
-use mongodb::bson::doc;
+use layer2_core::{sandbox::Agent, AgentId};
+use mongodb::bson::{doc, Bson, Document};
+use mongodb::options::{InsertOneModel, UpdateOneModel};
 use mongodb::ClientSession;
 
 use super::super::agents::read_agent;
@@ -16,7 +18,10 @@ pub(in crate::store) async fn apply(
     session: &mut ClientSession,
 ) -> Result<super::worker::TransactionResult, ApplyError> {
     if let Change::Reconcile(id) = change {
-        let (command, outcome) = super::reconcile::apply_observed(store, id, session).await?;
+        let (command, outcome) = layer2_core::diagnostic_context::DiagnosticContext::current()
+            .with_phase("command_reconcile")
+            .scope(super::reconcile::apply_observed(store, id, session))
+            .await?;
         return Ok((Some(command), Some(outcome)));
     }
     apply_mutation(store, change, session)
@@ -38,7 +43,7 @@ async fn apply_mutation(
         | Change::Release { claim, now }
         | Change::Reject { claim, now, .. } => (claim, now),
     };
-    let (mut command, mut lane) = load_claim(store, claim, now, session).await?;
+    let (mut command, mut lane, _) = load_claim(store, claim, now, session).await?;
     let revision = command.revision;
     match change {
         Change::Renew { expires_at, .. } => {
@@ -62,6 +67,10 @@ async fn apply_mutation(
         Change::Claim { .. } | Change::Reconcile(_) => unreachable!(),
     }
     command.revision = revision.checked_add(1).ok_or(CommandLedgerError::Corrupt)?;
+    let agent = load_agent(store, &claim.agent_id, session).await?;
+    if !fence_parent(store, agent.as_ref(), session).await? {
+        return Err(CommandLedgerError::StaleClaim.into());
+    }
     write(store, &command, revision, &lane, session).await?;
     Ok(Some(command))
 }
@@ -71,27 +80,78 @@ pub(super) async fn load_claim(
     claim: &CommandClaim,
     now: &str,
     session: &mut ClientSession,
-) -> Result<(AdmittedAgentCommand, CommandLane), ApplyError> {
-    let lane = store
-        .agent_command_orders
-        .find_one(doc! { "_id": claim.agent_id.as_str() })
-        .session(&mut *session)
-        .await?
-        .ok_or(CommandLedgerError::StaleClaim)?;
-    let lane = lane_records::read(&lane, claim.agent_id.as_str())?;
-    lane.require_claim(claim, now)?;
-    let command = store
-        .agent_commands
-        .find_one(doc! { "_id": claim.command_id.as_str() })
-        .session(&mut *session)
-        .await?
-        .ok_or(CommandLedgerError::StaleClaim)?;
-    let command = records::read(&command)?;
-    command.require_claim(claim, now)?;
+) -> Result<(AdmittedAgentCommand, CommandLane, Document), ApplyError> {
+    let (lane, row) = lane_with(
+        store,
+        &claim.agent_id,
+        store.agent_commands.name(),
+        claim.command_id.as_str(),
+        session,
+    )
+    .await?
+    .ok_or_else(|| {
+        InterruptBindReject::LaneClaim.record();
+        CommandLedgerError::StaleClaim
+    })?;
+    lane.require_claim(claim, now)
+        .inspect_err(|_| InterruptBindReject::LaneClaim.record())?;
+    let row = row.ok_or_else(|| {
+        InterruptBindReject::CommandClaim.record();
+        CommandLedgerError::StaleClaim
+    })?;
+    let command = records::read(&row)?;
+    command
+        .require_claim(claim, now)
+        .inspect_err(|_| InterruptBindReject::CommandClaim.record())?;
     if lane.lease != command.work.lease {
         return Err(CommandLedgerError::Corrupt.into());
     }
-    Ok((command, lane))
+    Ok((command, lane, row))
+}
+
+// Unwind in the lookup so a large queue never becomes one BSON document.
+async fn lane_rows(
+    store: &MongoSandboxStore,
+    agent: &AgentId,
+    collection: &str,
+    filter: Document,
+    session: &mut ClientSession,
+) -> Result<mongodb::SessionCursor<Document>, ApplyError> {
+    Ok(store
+        .agent_command_orders
+        .aggregate([
+            doc! { "$match": { "_id": agent.as_str() } },
+            doc! { "$lookup": {
+                "from": collection,
+                "pipeline": [{ "$match": filter }],
+                "as": "related",
+            } },
+            doc! { "$unwind": { "path": "$related", "preserveNullAndEmptyArrays": true } },
+        ])
+        .session(&mut *session)
+        .await?)
+}
+
+// Keep the lane when the related record is missing so orphan handling and
+// lane checks retain their order.
+async fn lane_with(
+    store: &MongoSandboxStore,
+    agent: &AgentId,
+    collection: &str,
+    id: &str,
+    session: &mut ClientSession,
+) -> Result<Option<(CommandLane, Option<Document>)>, ApplyError> {
+    let mut rows = lane_rows(store, agent, collection, doc! {"_id": id}, session).await?;
+    let Some(mut row) = rows.next(&mut *session).await.transpose()? else {
+        return Ok(None);
+    };
+    let lane = lane_records::read(&row, agent.as_str())?;
+    let related = match row.remove("related") {
+        Some(Bson::Document(row)) => Some(row),
+        None => None,
+        _ => return Err(CommandLedgerError::Corrupt.into()),
+    };
+    Ok(Some((lane, related)))
 }
 
 async fn claim_next(
@@ -100,15 +160,17 @@ async fn claim_next(
     observed: Option<&(layer2_core::ids::AgentCommandId, u64)>,
     session: &mut ClientSession,
 ) -> Result<Option<AdmittedAgentCommand>, ApplyError> {
-    let Some(lane) = store
-        .agent_command_orders
-        .find_one(doc! { "_id": request.agent_id.as_str() })
-        .session(&mut *session)
-        .await?
+    let Some((mut lane, agent)) = lane_with(
+        store,
+        &request.agent_id,
+        store.agents.name(),
+        request.agent_id.as_str(),
+        session,
+    )
+    .await?
     else {
         return Ok(None);
     };
-    let mut lane = lane_records::read(&lane, request.agent_id.as_str())?;
     if lane
         .lease
         .as_ref()
@@ -116,30 +178,124 @@ async fn claim_next(
     {
         return Ok(None);
     }
-    let agent = store
-        .agents
-        .find_one(doc! { "_id": request.agent_id.as_str() })
-        .session(&mut *session)
-        .await?
+    let agent = agent
         .as_ref()
         .map(read_agent)
         .transpose()
         .map_err(|_| CommandLedgerError::Corrupt)?;
+    let Some((mut command, _)) = select_next(
+        store,
+        &request.agent_id,
+        agent.as_ref(),
+        &request.now,
+        session,
+    )
+    .await?
+    else {
+        return Ok(None);
+    };
+    if observed.is_some_and(|(id, revision)| {
+        id != &command.receipt.envelope.command_id || *revision != command.revision
+    }) {
+        return Ok(None);
+    }
+    let revision = command.revision;
+    if !lane.claim(&mut command, request)? {
+        return Ok(None);
+    }
+    if !fence_parent(store, agent.as_ref(), session).await? {
+        // An empty selection permits queued preparation in the worker.
+        return Err(CommandLedgerError::StaleClaim.into());
+    }
+    write(store, &command, revision, &lane, session).await?;
+    Ok(Some(command))
+}
+
+pub(super) async fn claim_interrupt(
+    store: &MongoSandboxStore,
+    agent: &Agent,
+    proposed: &CommandClaim,
+    observed: &AdmittedAgentCommand,
+    session: &mut ClientSession,
+) -> Result<(AdmittedAgentCommand, CommandLane, Document), ApplyError> {
+    let mut rows = lane_rows(
+        store,
+        &agent.id,
+        store.agent_commands.name(),
+        queued_commands(&agent.id),
+        session,
+    )
+    .await?;
+    let mut lane = None;
+    let mut ordered = Vec::new();
+    while let Some(row) = rows.next(&mut *session).await {
+        let mut row = row?;
+        if lane.is_none() {
+            lane = Some(lane_records::read(&row, agent.id.as_str())?);
+        }
+        match row.remove("related") {
+            Some(Bson::Document(command)) => ordered.push((records::read(&command)?, command)),
+            None => return Err(CommandLedgerError::StaleClaim.into()),
+            _ => return Err(CommandLedgerError::Corrupt.into()),
+        }
+    }
+    let mut lane = lane.ok_or(CommandLedgerError::StaleClaim)?;
+    let (mut command, row) = select_ready(ordered, Some(agent), &layer2_core::now_rfc3339())
+        .ok_or(CommandLedgerError::StaleClaim)?;
+    let request = CommandClaimRequest {
+        agent_id: agent.id.clone(),
+        holder: proposed.holder.clone(),
+        now: layer2_core::now_rfc3339(),
+        expires_at: observed.queue_deadline.clone(),
+    };
+    if command != *observed
+        || !matches!(command.receipt.envelope.command, AgentCommand::Interrupt)
+        || command.queue_expired(&request.now)
+        || !lane.claim(&mut command, &request)?
+    {
+        return Err(CommandLedgerError::StaleClaim.into());
+    }
+    lane.require_claim(proposed, &request.now)?;
+    Ok((command, lane, row))
+}
+
+fn queued_commands(id: &AgentId) -> Document {
+    doc! { "agent_id": id.as_str(), "status": { "$in": ["queued", "waiting_action"] } }
+}
+
+async fn select_next(
+    store: &MongoSandboxStore,
+    agent_id: &AgentId,
+    agent: Option<&Agent>,
+    now: &str,
+    session: &mut ClientSession,
+) -> Result<Option<(AdmittedAgentCommand, Document)>, ApplyError> {
     let mut candidates = store
         .agent_commands
-        .find(doc! { "agent_id": request.agent_id.as_str(),
-        "status": { "$in": ["queued", "waiting_action"] } })
-        .sort(doc! { "agent_order": 1 })
+        .find(queued_commands(agent_id))
         .session(&mut *session)
         .await?;
     let mut ordered = Vec::new();
     while let Some(document) = candidates.next(&mut *session).await {
-        ordered.push(records::read(&document?)?);
+        let document = document?;
+        ordered.push((records::read(&document)?, document));
     }
-    ordered.sort_by_key(AdmittedAgentCommand::queue_priority);
+    Ok(select_ready(ordered, agent, now))
+}
+
+fn select_ready(
+    mut ordered: Vec<(AdmittedAgentCommand, Document)>,
+    agent: Option<&Agent>,
+    now: &str,
+) -> Option<(AdmittedAgentCommand, Document)> {
+    // The priority key already includes the durable agent order.
+    ordered.sort_by_key(|(command, _)| command.queue_priority());
     let mut message_held = false;
-    for mut command in ordered {
-        message_held |= command.holds_message_order(&request.now);
+    for (command, row) in ordered {
+        if agent.is_some_and(|agent| command.predates_owner_restart(agent)) {
+            continue;
+        }
+        message_held |= command.holds_message_order(now);
         if message_held
             && matches!(
                 command.receipt.envelope.command,
@@ -148,29 +304,144 @@ async fn claim_next(
         {
             continue;
         }
-        if !command_ready_for_claim(&command, agent.as_ref(), &request.now) {
+        if !command_ready_for_claim(&command, agent, now) {
             continue;
         }
-        if observed.is_some_and(|(id, revision)| {
-            id != &command.receipt.envelope.command_id || *revision != command.revision
-        }) {
-            return Ok(None);
-        }
-        let revision = command.revision;
-        if !lane.claim(&mut command, request)? {
-            return Ok(None);
-        }
-        write(store, &command, revision, &lane, session).await?;
-        return Ok(Some(command));
+        return Some((command, row));
     }
-    Ok(None)
+    None
 }
 
-pub(super) async fn write(
+pub(super) async fn load_agent(
+    store: &MongoSandboxStore,
+    id: &AgentId,
+    session: &mut ClientSession,
+) -> Result<Option<Agent>, ApplyError> {
+    store
+        .agents
+        .find_one(doc! { "_id": id.as_str() })
+        .session(session)
+        .await?
+        .as_ref()
+        .map(read_agent)
+        .transpose()
+        .map_err(|_| CommandLedgerError::Corrupt.into())
+}
+
+pub(super) async fn fence_parent(
+    store: &MongoSandboxStore,
+    agent: Option<&Agent>,
+    session: &mut ClientSession,
+) -> Result<bool, ApplyError> {
+    // An orphan command remains claimable for terminal refusal.
+    let Some(agent) = agent else { return Ok(true) };
+    if write_parent_fence(store, agent, session).await? {
+        return Ok(true);
+    }
+    Ok(store
+        .sandboxes
+        .find_one(doc! { "_id": agent.sandbox_id.as_str() })
+        .projection(doc! { "_id": 1 })
+        .session(session)
+        .await?
+        .is_none())
+}
+
+pub(super) async fn write_parent_fence(
+    store: &MongoSandboxStore,
+    agent: &Agent,
+    session: &mut ClientSession,
+) -> Result<bool, ApplyError> {
+    let updated = crate::store::work_lease_update::with_fence(
+        &store.sandboxes,
+        doc! {
+            "_id": agent.sandbox_id.as_str(),
+            "document_schema_version": crate::store::work_schema::versions(),
+            "owner": agent.owner.as_str(),
+            "record.owner": agent.owner.as_str(),
+        },
+        None,
+        "agent_command_worker_fence",
+        session,
+    )
+    .await?;
+    Ok(updated.matched_count == 1)
+}
+
+/// The pending Stop has a dispatch, so it cannot release an unexecuted budget.
+/// A matched-count failure must abort the whole transaction, including the audit.
+pub(in crate::store) async fn write_interrupt(
     store: &MongoSandboxStore,
     command: &AdmittedAgentCommand,
     expected_revision: u64,
     lane: &CommandLane,
+    audit: &CommandAuthorizationAudit,
+    session: &mut ClientSession,
+) -> Result<(), ApplyError> {
+    let models = vec![
+        command_update(store, command, expected_revision)?.into(),
+        lane_update(store, command, lane)?.into(),
+        InsertOneModel::builder()
+            .namespace(store.command_authorization_audits.namespace())
+            .document(super::audit::document(audit)?)
+            .build()
+            .into(),
+    ];
+    let Some(result) = super::reserve::try_ordered_writes(store, models, session).await? else {
+        write(store, command, expected_revision, lane, session).await?;
+        return super::audit::append(store, audit, session).await;
+    };
+    for index in [0, 1] {
+        if !result
+            .update_results
+            .get(&index)
+            .is_some_and(|r| r.matched_count == 1)
+        {
+            return Err(CommandLedgerError::Conflict.into());
+        }
+    }
+    if !result.insert_results.contains_key(&2) {
+        return Err(CommandLedgerError::Corrupt.into());
+    }
+    Ok(())
+}
+
+fn lane_update(
+    store: &MongoSandboxStore,
+    command: &AdmittedAgentCommand,
+    lane: &CommandLane,
+) -> Result<UpdateOneModel, ApplyError> {
+    Ok(UpdateOneModel::builder()
+        .namespace(store.agent_command_orders.namespace())
+        .filter(doc! { "_id": command.receipt.envelope.agent_id.as_str() })
+        .update(doc! { "$set": lane_records::fields(lane)? })
+        .build())
+}
+
+pub(in crate::store) async fn write(
+    store: &MongoSandboxStore,
+    command: &AdmittedAgentCommand,
+    expected_revision: u64,
+    lane: &CommandLane,
+    session: &mut ClientSession,
+) -> Result<(), ApplyError> {
+    write_command(store, command, expected_revision, session).await?;
+    let model = lane_update(store, command, lane)?;
+    let result = store
+        .agent_command_orders
+        .update_one(model.filter, model.update)
+        .session(session)
+        .await?;
+    if result.matched_count != 1 {
+        return Err(CommandLedgerError::Conflict.into());
+    }
+    Ok(())
+}
+
+pub(super) async fn write_command(
+    store: &MongoSandboxStore,
+    command: &AdmittedAgentCommand,
+    expected_revision: u64,
     session: &mut ClientSession,
 ) -> Result<(), ApplyError> {
     super::super::budget::release_unexecuted(store, command, session)
@@ -181,25 +452,36 @@ pub(super) async fn write(
             }
             _ => ApplyError::Domain(CommandLedgerError::Unavailable),
         })?;
-    // Terminal Trigger projection is completed by the scoped transaction root.
-    // Dispatch binding and reconciliation already have dispatch evidence;
-    // queued input edits are nonterminal and require no first-message event.
-    let mut fields = records::document(command)?;
-    fields.remove("_id");
-    let result = store.agent_commands.update_one(doc! { "_id": command.receipt.envelope.command_id.as_str(), "channel_history_seal": {"$exists": false}, "revision": signed(expected_revision, "command revision").map_err(|_| CommandLedgerError::Corrupt)? }, doc! { "$set": fields }).session(&mut *session).await?;
-    if result.matched_count != 1 {
-        return Err(CommandLedgerError::Conflict.into());
-    }
+    let model = command_update(store, command, expected_revision)?;
     let result = store
-        .agent_command_orders
-        .update_one(
-            doc! { "_id": command.receipt.envelope.agent_id.as_str() },
-            doc! { "$set": lane_records::fields(lane)? },
-        )
-        .session(&mut *session)
+        .agent_commands
+        .update_one(model.filter, model.update)
+        .session(session)
         .await?;
     if result.matched_count != 1 {
         return Err(CommandLedgerError::Conflict.into());
     }
     Ok(())
+}
+
+fn command_update(
+    store: &MongoSandboxStore,
+    command: &AdmittedAgentCommand,
+    expected_revision: u64,
+) -> Result<UpdateOneModel, ApplyError> {
+    // Terminal Trigger projection is completed by the scoped transaction root.
+    // Dispatch binding and reconciliation already have dispatch evidence;
+    // queued input edits are nonterminal and require no first-message event.
+    let mut fields = records::document(command)?;
+    fields.remove("_id");
+    Ok(UpdateOneModel::builder()
+        .namespace(store.agent_commands.namespace())
+        .filter(doc! {
+            "_id": command.receipt.envelope.command_id.as_str(),
+            "channel_history_seal": {"$exists": false},
+            "revision": signed(expected_revision, "command revision")
+                .map_err(|_| CommandLedgerError::Corrupt)?,
+        })
+        .update(doc! { "$set": fields })
+        .build())
 }

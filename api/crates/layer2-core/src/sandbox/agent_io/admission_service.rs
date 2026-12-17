@@ -8,24 +8,38 @@ use crate::resource_access::{
     AccessError, AccessPurpose, AuthorizedResource, CallerContext, ResourceAccessError,
     ResourceAccessService, ResourceCapability, ResourceTarget,
 };
-use crate::sandbox::{
-    store::SandboxMutationGuard, task_acceptance::permits_admission, AgentOperationError,
-};
-use crate::{rfc3339_at, AgentId};
+use crate::sandbox::{task_acceptance::permits_admission, AgentOperationError};
+use crate::AgentId;
 
 use super::*;
 
 pub(super) const IO_BOUND: Duration = Duration::from_secs(15);
-const QUEUE_LIFETIME: Duration = Duration::from_secs(300);
-const CREATION_ADMISSION_ATTEMPTS: usize = 3;
+const ADMISSION_ATTEMPTS: usize = 3;
+
+#[derive(Clone, Copy)]
+enum CustodyUse {
+    Admission,
+    Receipt,
+}
 
 #[path = "admission_authority.rs"]
 mod authority;
+#[path = "admission_direct.rs"]
+mod direct;
 #[path = "admission_ownership.rs"]
 mod ownership;
+#[path = "admission_prepare.rs"]
+mod prepare;
 
 #[path = "admission_model_credit.rs"]
 mod model_credit;
+#[path = "admission_recovery.rs"]
+mod recovery;
+#[path = "admission_refresh.rs"]
+mod refresh;
+
+pub use direct::{DirectPersonalAdmission, DirectPersonalRequest};
+use refresh::RevisionRefresh;
 
 /// Selected by a trusted interface adapter, separately from client intent.
 #[derive(Debug, Clone, Copy)]
@@ -61,9 +75,10 @@ pub enum CommandAdmissionError {
 pub struct AgentCommandService {
     pub(super) store: Arc<dyn AgentCommandStore>,
     pub(super) access: Arc<ResourceAccessService>,
-    authority: Arc<dyn AgentCommandAdmissionAuthority>,
+    pub(super) authority: Arc<dyn AgentCommandAdmissionAuthority>,
     task_experience: Arc<crate::sandbox::task_experience::TaskExperiencePolicy>,
     ownership: Option<Arc<crate::agent_ownership::OwnershipCoordinator>>,
+    cancel_wake: Option<Arc<tokio::sync::Notify>>,
     model_credit_required: bool,
     model_funding: Option<Arc<crate::sandbox::model_credit::AgentTurnFunding>>,
 }
@@ -80,6 +95,7 @@ impl AgentCommandService {
             authority,
             task_experience: Default::default(),
             ownership: None,
+            cancel_wake: None,
             model_credit_required: false,
             model_funding: None,
         })
@@ -89,6 +105,33 @@ impl AgentCommandService {
         &self,
     ) -> Arc<crate::sandbox::task_experience::TaskExperiencePolicy> {
         self.task_experience.clone()
+    }
+
+    pub fn with_cancel_wake(self: Arc<Self>, wake: Option<Arc<tokio::sync::Notify>>) -> Arc<Self> {
+        let mut service = Self::clone(&self);
+        service.cancel_wake = wake;
+        Arc::new(service)
+    }
+
+    pub(super) async fn notify_new_cancel(
+        &self,
+        envelope: &AgentCommandEnvelope,
+        committed: &AdmittedAgentCommand,
+    ) {
+        let (Some(wake), Some(ownership)) = (&self.cancel_wake, &self.ownership) else {
+            return;
+        };
+        // Each admission attempt generates a distinct ID. A confirmed replay
+        // carries the original ID, including recovery after an unknown commit.
+        if envelope.command == AgentCommand::Interrupt
+            && envelope.command_id == committed.receipt.envelope.command_id
+            && ownership
+                .local(&envelope.agent_id)
+                .await
+                .is_some_and(|authority| ownership.is_ready() && authority.is_current())
+        {
+            wake.notify_one();
+        }
     }
 
     /// Current access and durable credential custody precede reservation. No
@@ -101,8 +144,29 @@ impl AgentCommandService {
         source: CommandSubmissionSource,
         submission: CommandSubmission,
     ) -> Result<CommandStatusView, CommandAdmissionError> {
-        self.admit_inner(context, credential, source, submission, None)
+        self.admit_inner(context, credential, source, submission, None, None)
             .await
+    }
+
+    /// Admit with a caller's captured Sandbox operation fence. Every retry
+    /// uses the original observation, including an observed absence of a lease.
+    pub async fn admit_at_sandbox_fence(
+        &self,
+        context: &CallerContext,
+        credential: &str,
+        source: CommandSubmissionSource,
+        submission: CommandSubmission,
+        expected_fence: Option<u64>,
+    ) -> Result<CommandStatusView, CommandAdmissionError> {
+        self.admit_inner(
+            context,
+            credential,
+            source,
+            submission,
+            None,
+            expected_fence,
+        )
+        .await
     }
 
     /// Fence an interface's independent input-policy observation at reservation.
@@ -120,6 +184,45 @@ impl AgentCommandService {
             source,
             submission,
             Some(binding_revision),
+            None,
+        )
+        .await
+    }
+
+    /// Admit using an authorization snapshot already obtained in the same
+    /// request. The reservation transaction still fences Agent, Sandbox, and
+    /// policy revisions, and a final fence still precedes returning acceptance.
+    pub async fn admit_authorized(
+        &self,
+        authorized: AuthorizedResource,
+        context: &CallerContext,
+        credential: &str,
+        source: CommandSubmissionSource,
+        submission: CommandSubmission,
+        lookup_first: bool,
+    ) -> Result<CommandStatusView, CommandAdmissionError> {
+        let (authorized, request) = self
+            .prepare_authorized(
+                authorized,
+                context,
+                credential,
+                source,
+                submission.clone(),
+                false,
+            )
+            .await?;
+        self.admit_prepared(
+            authorized,
+            request,
+            context,
+            credential,
+            submission,
+            AdmitOptions {
+                source,
+                binding_policy: None,
+                sandbox_fence: None,
+                lookup_first,
+            },
         )
         .await
     }
@@ -131,10 +234,42 @@ impl AgentCommandService {
         source: CommandSubmissionSource,
         submission: CommandSubmission,
         binding_policy: Option<Option<u64>>,
+        sandbox_fence: Option<u64>,
     ) -> Result<CommandStatusView, CommandAdmissionError> {
-        let (mut authorized, mut request) = self
+        let (authorized, request) = self
             .prepare(context, credential, source, submission.clone())
             .await?;
+        self.admit_prepared(
+            authorized,
+            request,
+            context,
+            credential,
+            submission,
+            AdmitOptions {
+                source,
+                binding_policy,
+                sandbox_fence,
+                lookup_first: false,
+            },
+        )
+        .await
+    }
+
+    async fn admit_prepared(
+        &self,
+        mut authorized: AuthorizedResource,
+        mut request: CommandReservation,
+        context: &CallerContext,
+        credential: &str,
+        submission: CommandSubmission,
+        options: AdmitOptions,
+    ) -> Result<CommandStatusView, CommandAdmissionError> {
+        let AdmitOptions {
+            source,
+            binding_policy,
+            sandbox_fence,
+            lookup_first,
+        } = options;
         if binding_policy.is_some_and(|revision| match revision {
             Some(revision) => request
                 .binding
@@ -160,7 +295,7 @@ impl AgentCommandService {
             && !self.task_experience.allows(&context.caller.subject,
                 crate::sandbox::task_experience::TaskExperienceCapability::SuggestedFollowupAdmission))
             || !permits_admission(&self.task_experience, context, &request.envelope);
-        if requires_funding || policy_refused {
+        if requires_funding || policy_refused || lookup_first {
             let existing = self
                 .with_authority_bound(
                     &authorized,
@@ -170,7 +305,15 @@ impl AgentCommandService {
                 )
                 .await;
             self.fence(&authorized, &target, capability).await?;
-            if let Some(record) = existing?? {
+            let existing = existing??;
+            let matched = if lookup_first && !(requires_funding || policy_refused) {
+                existing.filter(|record| {
+                    record.receipt.envelope.source.kind == request.envelope.source.kind
+                })
+            } else {
+                existing
+            };
+            if let Some(record) = matched {
                 let CommandReservationResult::Existing(record) = request.replay(record)? else {
                     return Err(CommandLedgerError::Corrupt.into());
                 };
@@ -181,243 +324,123 @@ impl AgentCommandService {
             }
         }
         let expected = request.clone();
-        let lineage = &authorized.snapshot.lineage;
-        let retry_creation = submission.expected_agent_revision.is_none()
-            && request.binding.is_none()
-            && matches!(request.envelope.command, AgentCommand::Message { .. })
-            && lineage.agent.as_ref().is_some_and(|agent| {
-                lineage.workspace.as_ref().is_some_and(|workspace| {
-                    agent
-                        .bootstrap_lineage(&lineage.sandbox, workspace)
-                        .or_else(|| agent.prepared_creation_lineage(&lineage.sandbox, workspace))
-                        .is_some()
-                })
-            });
+        let refresh =
+            RevisionRefresh::capture(&authorized, &submission, &request, binding_policy.is_none());
         let retry_deadline = request
             .authority_deadline
             .map_or(tokio::time::Instant::now() + IO_BOUND, |deadline| {
                 deadline.min(tokio::time::Instant::now() + IO_BOUND)
             });
-        for attempt in 0..CREATION_ADMISSION_ATTEMPTS {
-            let result = self
-                .reserve_with_model_credit(&authorized, &target, request, requires_funding)
-                .await?;
-            if matches!(result, Err(CommandLedgerError::Conflict))
-                && retry_creation
-                && attempt + 1 < CREATION_ADMISSION_ATTEMPTS
-            {
-                // A conflict is a noncommitted transaction. Startup workers can
-                // advance either aggregate during authority IO; reauthorize the
-                // same intent rather than retrying its permanently stale guards.
-                expected.require_current_authority()?;
-                let (fresh_authorized, mut fresh) = tokio::time::timeout_at(
-                    retry_deadline,
-                    self.prepare(context, credential, source, submission.clone()),
-                )
-                .await
-                .map_err(|_| CommandLedgerError::Unavailable)??;
-                if fresh.scope() != expected.scope() || fresh.policy != expected.policy {
-                    return Err(CommandLedgerError::Conflict.into());
+        let mut deferred_refusal = self.model_credit_refusal();
+        let result = async {
+            for attempt in 0..ADMISSION_ATTEMPTS {
+                let may_refresh = refresh.enabled() && attempt + 1 < ADMISSION_ATTEMPTS;
+                let retained_append = refresh.retained_append(&authorized, &request);
+                let mut result = self
+                    .reserve_with_model_credit(
+                        &authorized,
+                        &target,
+                        request,
+                        model_credit::ReservationPolicy {
+                            requires_funding,
+                            may_refresh,
+                            sandbox_fence,
+                            retained_append,
+                        },
+                        &mut deferred_refusal,
+                    )
+                    .await?;
+                if matches!(result, Err(CommandLedgerError::KnownAborted)) && may_refresh {
+                    // The store reports an uncertain commit as Unavailable.
+                    // Refresh only after an acknowledged transaction abort.
+                    expected.require_current_authority()?;
+                    let (fresh_authorized, mut fresh) = tokio::time::timeout_at(
+                        retry_deadline,
+                        Box::pin(self.prepare(context, credential, source, submission.clone())),
+                    )
+                    .await
+                    .map_err(|_| CommandLedgerError::Unavailable)??;
+                    let decision = Box::pin(self.prepare_refresh(
+                        &expected,
+                        refresh,
+                        &authorized,
+                        (&fresh_authorized, &mut fresh),
+                        retry_deadline,
+                    ))
+                    .await;
+                    match decision {
+                        Ok(recovery::RefreshDecision::Retry) => {
+                            tracing::info!(agent_hash = %expected.admission_agent_hash(), attempt = attempt + 2,
+                                reason = refresh.code(), "Refreshing uncommitted command admission");
+                            authorized = fresh_authorized;
+                            request = fresh;
+                            continue;
+                        }
+                        Ok(recovery::RefreshDecision::RecoverTerminal) => {
+                            authorized = fresh_authorized;
+                            result = Err(CommandLedgerError::Conflict);
+                        }
+                        Ok(recovery::RefreshDecision::Conflict) => {
+                            return Err(CommandLedgerError::Conflict.into());
+                        }
+                        Err(CommandAdmissionError::Ledger(CommandLedgerError::Unavailable)) => {
+                            authorized = fresh_authorized;
+                            result = Err(CommandLedgerError::Unavailable);
+                        }
+                        Err(error) => return Err(error),
+                    }
                 }
-                fresh.envelope = AgentCommandEnvelope {
-                    authorization: fresh.envelope.authorization,
-                    ..expected.envelope.clone()
+                let result = if recovery::can_recover_terminal(source, binding_policy, &expected) {
+                    Box::pin(self.recover_terminal_on_conflict(
+                        &authorized,
+                        &target,
+                        &expected,
+                        retry_deadline,
+                        result,
+                    ))
+                    .await?
+                } else {
+                    result
                 };
-                fresh.response_id = expected.response_id.clone();
-                fresh.admitted_at = expected.admitted_at.clone();
-                fresh.queue_deadline = expected.queue_deadline.clone();
-                // Fresh evidence cannot extend the original authority or IO budget.
-                fresh.authority_deadline = Some(
-                    fresh
-                        .authority_deadline
-                        .map_or(retry_deadline, |deadline| deadline.min(retry_deadline)),
-                );
-                fresh.validate()?;
-                tracing::info!(agent_id = %submission.agent_id, attempt = attempt + 2,
-                    reason = "creation_revision_conflict", "Refreshing uncommitted command admission");
-                authorized = fresh_authorized;
-                request = fresh;
-                continue;
+                let record = match result? {
+                    CommandReservationResult::Created(record)
+                    | CommandReservationResult::Existing(record) => *record,
+                };
+                let CommandReservationResult::Existing(record) = expected.replay(record)? else {
+                    return Err(CommandLedgerError::Corrupt.into());
+                };
+                self.notify_new_cancel(&expected.envelope, &record).await;
+                return Ok(CommandStatusView::from_record(&record));
             }
-            let record = match result? {
-                CommandReservationResult::Created(record)
-                | CommandReservationResult::Existing(record) => *record,
-            };
-            let CommandReservationResult::Existing(record) = expected.replay(record)? else {
-                return Err(CommandLedgerError::Corrupt.into());
-            };
-            return Ok(CommandStatusView::from_record(&record));
+            Err(CommandLedgerError::Conflict.into())
         }
-        Err(CommandLedgerError::Conflict.into())
+        .await;
+        deferred_refusal.settle().await?;
+        result
     }
 
-    /// Recover only an already admitted exact request under fresh mutation
-    /// authority. This never reserves a key or creates work for an ambiguous
-    /// pre-migration operation whose execution may have happened elsewhere.
-    pub async fn lookup_admitted(
+    /// Recover an already admitted exact request reusing the live authorization
+    /// snapshot captured earlier in the same request.
+    pub async fn lookup_admitted_authorized(
         &self,
+        authorized: AuthorizedResource,
         context: &CallerContext,
         credential: &str,
         source: CommandSubmissionSource,
         submission: CommandSubmission,
     ) -> Result<Option<CommandStatusView>, CommandAdmissionError> {
         let (authorized, request) = self
-            .prepare(context, credential, source, submission)
+            .prepare_authorized(authorized, context, credential, source, submission, false)
             .await?;
-        let target = ResourceTarget::Agent {
-            agent_id: request.envelope.agent_id.clone(),
-        };
-        let capability = command_capability(&request.envelope.command);
-        let result = self
-            .with_authority_bound(
-                &authorized,
-                capability,
-                self.store
-                    .get_admitted_command(&request.scope(), &request.key_sha256),
-            )
-            .await;
-        self.fence(&authorized, &target, capability).await?;
-        let Some(record) = result?? else {
-            return Ok(None);
-        };
-        if record.receipt.envelope.source.kind != request.envelope.source.kind {
-            return Ok(None);
-        }
-        let CommandReservationResult::Existing(record) = request.replay(record)? else {
-            return Err(CommandLedgerError::Corrupt.into());
-        };
-        Ok(Some(CommandStatusView::from_record(&record)))
+        self.lookup_prepared(&authorized, &request, None).await
     }
+}
 
-    pub(super) async fn prepare(
-        &self,
-        context: &CallerContext,
-        credential: &str,
-        source: CommandSubmissionSource,
-        submission: CommandSubmission,
-    ) -> Result<(AuthorizedResource, CommandReservation), CommandAdmissionError> {
-        let started_at = SystemTime::now();
-        if !context.validate_principal() || context.actor.ordinary_subject().is_none() {
-            return Err(ResourceAccessError::Access(AccessError::NotFound).into());
-        }
-        if matches!(
-            &context.actor,
-            AgentActor::Api {
-                delegation_id: Some(_),
-                ..
-            }
-        ) && !matches!(source, CommandSubmissionSource::Api)
-        {
-            return Err(ResourceAccessError::Access(AccessError::NotFound).into());
-        }
-        let command = submission.command.canonical()?;
-        // Current runtime content support must not silently discard attachments.
-        if let AgentCommand::Message { input, .. } | AgentCommand::Steer { input } = &command {
-            input.clone().into_text()?;
-        }
-        let key_sha256 = command_key_digest(&submission.idempotency_key)?;
-        if submission.expected_agent_revision == Some(0) {
-            return Err(CommandLedgerError::Invalid.into());
-        }
-        let capability = command_capability(&command);
-        let target = ResourceTarget::Agent {
-            agent_id: submission.agent_id.clone(),
-        };
-        let authorized = bounded(self.access.authorize(
-            context,
-            Some(credential),
-            &target,
-            capability,
-            AccessPurpose::Mutation { started_at },
-        ))
-        .await??;
-        let owner = authorized
-            .snapshot
-            .scope(&target)
-            .map_err(ResourceAccessError::from)?
-            .owner;
-        let authority = self
-            .with_authority_bound(
-                &authorized,
-                capability,
-                self.authority
-                    .command_admission_authority(context, credential, &owner),
-            )
-            .await;
-        // Fence authority failures too, so a concurrent policy change cannot be
-        // hidden by the result of unrelated provider IO.
-        self.fence(&authorized, &target, capability).await?;
-        let authority = authority??;
-        let agent = authorized
-            .snapshot
-            .lineage
-            .agent
-            .as_ref()
-            .ok_or(CommandLedgerError::Corrupt)?;
-        if submission
-            .requested_model
-            .as_ref()
-            .is_some_and(|requested| agent.selected_model().as_ref() != Some(requested))
-        {
-            return Err(CommandAdmissionError::ModelMismatch);
-        }
-        let command_id = AgentCommandId::generate();
-        let queue_lifetime = if matches!(command, AgentCommand::Message { .. }) {
-            authorized
-                .binding_authority()
-                .map_or(QUEUE_LIFETIME, |authority| {
-                    Duration::from_secs(u64::from(
-                        authority.binding.profile.effective_queue_lifetime_seconds(),
-                    ))
-                })
-        } else {
-            QUEUE_LIFETIME
-        };
-        let request = CommandReservation {
-            binding: authorized.binding_authority().cloned(),
-            envelope: AgentCommandEnvelope {
-                continuation: None,
-                schema_version: AGENT_IO_SCHEMA_VERSION,
-                command_id: command_id.clone(),
-                agent_id: agent.id.clone(),
-                owner,
-                actor: context.actor.clone(),
-                source: AgentCommandSource {
-                    kind: match source {
-                        CommandSubmissionSource::UserInterface => AgentSourceKind::UserInterface,
-                        CommandSubmissionSource::Api => AgentSourceKind::Api,
-                    },
-                    reference: command_id.to_string(),
-                },
-                correlation_id: command_id.to_string(),
-                request_fingerprint: command.fingerprint()?,
-                authorization: authority,
-                command: command.clone(),
-            },
-            key_sha256,
-            response_id: matches!(command, AgentCommand::Message { .. })
-                .then(AgentResponseId::generate),
-            admitted_at: rfc3339_at(started_at),
-            queue_deadline: rfc3339_at(started_at + queue_lifetime),
-            queue_capacity: MAX_COMMAND_QUEUE_CAPACITY,
-            expected_agent_revision: submission.expected_agent_revision.unwrap_or(agent.revision),
-            parent: SandboxMutationGuard::capture(&authorized.snapshot.lineage.sandbox),
-            policy: authorized.snapshot.fence(),
-            authority_deadline: match (
-                authorized.decision.revalidation_deadline(capability),
-                context.credential_deadline(),
-            ) {
-                (Some(left), Some(right)) => Some(left.min(right)),
-                (left, right) => left.or(right),
-            },
-            admission_audit: Some(authorized.authorization_audit(
-                &context.actor,
-                &target,
-                capability,
-            )?),
-        };
-        Ok((authorized, request))
-    }
+struct AdmitOptions {
+    source: CommandSubmissionSource,
+    binding_policy: Option<Option<u64>>,
+    sandbox_fence: Option<u64>,
+    lookup_first: bool,
 }
 
 pub(super) async fn bounded<T>(

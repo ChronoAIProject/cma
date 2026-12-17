@@ -5,6 +5,13 @@ use tokio::time::Instant;
 #[path = "startup_evidence_tests.rs"]
 mod evidence;
 
+#[path = "startup_recovery_tests.rs"]
+mod recovery;
+
+#[path = "startup_breaker_extended_tests.rs"]
+mod extended;
+use extended::Serving;
+
 async fn fixture(enabled: bool) -> Bound {
     bound_config(
         false,
@@ -16,7 +23,7 @@ async fn fixture(enabled: bool) -> Bound {
     .await
 }
 
-fn restart(bound: &Bound, n: u32, elapsed: i64, exit: i32, reason: &str) {
+pub(super) fn restart(bound: &Bound, n: u32, elapsed: i64, exit: i32, reason: &str) {
     let mut state = bound.fixture.state.lock().unwrap();
     let status = &mut state.rows.get_mut(POD).unwrap()["status"]["containerStatuses"][0];
     let prior = status["containerID"].clone();
@@ -74,24 +81,31 @@ async fn io<T>(future: impl std::future::Future<Output = T>) -> T {
 #[tokio::test]
 async fn startup_breaker_disabled_preserves_deliveries_and_never_reads_termination() {
     let bound = fixture(false).await;
+    bound.fixture.state.lock().unwrap().calls.clear();
     for n in 1..=6 {
         restart(&bound, n, 0, 2, "Error");
         adopt(&bound).await.unwrap().unwrap();
     }
     assert_eq!(deliveries(&bound), 7);
-    assert!(!bound
-        .fixture
-        .state
-        .lock()
-        .unwrap()
-        .calls
+    let calls = bound.fixture.state.lock().unwrap().calls.clone();
+    assert!(!calls
         .iter()
-        .any(|(call, _)| call == &format!("GET {POD}")));
+        .any(|(call, _)| call == "GET /api/v1/namespaces/cma-test/pods"));
+    // Each adopt does 3 ordinary direct Pod GETs (proof, readiness, assignment)
+    // and 0 extra termination-evidence GETs when the breaker is disabled.
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|(call, _)| call == &format!("GET {POD}"))
+            .count(),
+        18
+    );
 }
 
 #[tokio::test]
 async fn startup_breaker_opens_only_after_three_fast_acknowledged_failures() {
     let bound = fixture(true).await;
+    bound.fixture.state.lock().unwrap().calls.clear();
     open(&bound).await;
     let reads = bound
         .fixture
@@ -102,7 +116,9 @@ async fn startup_breaker_opens_only_after_three_fast_acknowledged_failures() {
         .iter()
         .filter(|(call, _)| call == &format!("GET {POD}"))
         .count();
-    assert_eq!(reads, 3);
+    // 3 ordinary GETs + 1 evidence GET for attempts 1 & 2, plus 1 proof + 1
+    // evidence GET before attempt 3 opens the hold (10 total, 3 evidence reads).
+    assert_eq!(reads, 10);
     for _ in 0..5 {
         assert_eq!(hold(adopt(&bound).await).consecutive, 3);
     }
@@ -171,7 +187,7 @@ async fn startup_breaker_ignores_slow_success_missing_and_unrelated_termination(
             restart(
                 &bound,
                 n,
-                if variant == "slow" { 61 } else { 0 },
+                if variant == "slow" { 121 } else { 0 },
                 if variant == "zero" { 0 } else { 2 },
                 "Error",
             );
@@ -296,79 +312,6 @@ async fn startup_breaker_nonexecuting_inspection_reset_allows_immediate_delivery
     adopt(&bound).await.unwrap().unwrap();
     assert!(started.elapsed() < Duration::from_secs(5));
     assert_eq!(deliveries(&bound), 4);
-}
-
-struct Serving(Arc<Transport>);
-#[async_trait::async_trait]
-impl HostedControlTransport for Serving {
-    async fn retire(&self, _: &RuntimeHandle) -> Result<()> {
-        Ok(())
-    }
-    async fn bind_runtime(&self, handle: &RuntimeHandle, sandbox: &str) -> Result<()> {
-        self.0.bind_runtime(handle, sandbox).await
-    }
-    async fn exchange(&self, _: &RuntimeHandle, frame: RequestFrame) -> Result<ResponseFrame> {
-        let RequestFrame::RuntimeStatus(request) = frame else {
-            panic!("only status");
-        };
-        Ok(ResponseFrame::RuntimeStatus(RuntimeStatus {
-            sandbox_id: request.sandbox_id,
-            generation: request.generation,
-            home_identity: request.home_identity,
-            boot_id: "a".repeat(32),
-            installation_ready: true,
-            credential_ready: true,
-            restore_pending: false,
-            agent_filesystem: false,
-            agent_attachment_upload: false,
-            agent_skill_install: true,
-            agent_skill_upgrade: false,
-            agent_model_catalog: true,
-            agent_browser: false,
-            agent_resource_preparation: false,
-            agent_processes: 0,
-        }))
-    }
-    async fn open_agent(
-        &self,
-        _: &RuntimeHandle,
-        _: FencedRequest<AgentLaunch>,
-        _: Option<String>,
-        _: HostedAgentOpenSettings,
-        _: tokio::sync::mpsc::Sender<ConversationUpdate>,
-    ) -> Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
-        panic!("no Agent admission");
-    }
-}
-
-#[tokio::test]
-async fn startup_breaker_probe_serving_completion_closes_and_restores_delivery() {
-    let mut bound = fixture(true).await;
-    let home = adopted(&bound.fixture, &bound.claim).await;
-    bound.fixture.state.lock().unwrap().assignments.clear();
-    bound.backend = AgentSandboxBackend::new(
-        client(&bound.fixture, false),
-        Arc::new(Serving(bound.transport.clone())),
-    );
-    bound
-        .backend
-        .provision(bound.request.clone())
-        .await
-        .unwrap();
-    open(&bound).await;
-    tokio::time::pause();
-    tokio::time::advance(Duration::from_secs(15 * 60)).await;
-    io(adopt(&bound)).await.unwrap().unwrap();
-    assert_eq!(deliveries(&bound), 4);
-    io(bound
-        .backend
-        .inspect_native_runtime(&bound.runtime, &bound.request, &home))
-    .await
-    .unwrap()
-    .unwrap();
-    restart(&bound, 4, 0, 2, "Error");
-    io(adopt(&bound)).await.unwrap().unwrap();
-    assert_eq!(deliveries(&bound), 5);
 }
 
 #[tokio::test]
@@ -515,7 +458,7 @@ async fn startup_breaker_keeps_concurrent_healthy_deliveries_and_reads_identical
             .map(|(call, _)| call.clone())
             .collect();
         calls.sort();
-        assert!(!calls.contains(&format!("GET {POD}")));
+        assert!(!calls.contains(&"GET /api/v1/namespaces/cma-test/pods".to_string()));
         traces.push(calls);
     }
     // Includes all readiness/authority lists: startup_boot must add no read

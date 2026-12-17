@@ -78,6 +78,126 @@ async fn request(app: Router, path: &str) -> StatusCode {
 }
 
 #[tokio::test]
+async fn runtime_policy_is_captured_before_audited_work_and_preserves_refusals() {
+    use crate::agent_manager::relay::DeferQueuedCancellationActivity;
+    use cma_runtime_policy::{RuntimePolicyReader, RuntimeSwitchKey, Scope, SnapshotCell};
+    use layer1_public::{responses::v2::QueuedCancellationNeedsOwner, AuthenticatedSubject};
+
+    let cell = Arc::new(SnapshotCell::platform(Scope::AgentManager));
+    let epoch = uuid::Uuid::new_v4();
+    let store = Arc::new(Store::default());
+    let recorder = ActivityRecorder::new(ActivityService::new(store.clone()))
+        .with_runtime_policy(cell.clone());
+    let app = Router::new()
+        .route(
+            "/api/v1/sandboxes/{id}",
+            get({
+                let cell = cell.clone();
+                move || {
+                    let cell = cell.clone();
+                    async move {
+                        if cell.for_operation(Instant::now()).version().is_none() {
+                            crate::runtime_policy::install_test_policy(
+                                &cell,
+                                epoch,
+                                1,
+                                [(RuntimeSwitchKey::ActivityReadSampling, true)],
+                            );
+                        }
+                        (
+                            axum::Extension(QueuedCancellationNeedsOwner),
+                            StatusCode::FORBIDDEN,
+                        )
+                    }
+                }
+            }),
+        )
+        .layer(middleware::from_fn_with_state(recorder, super::record));
+    let send = || {
+        app.clone().oneshot(
+            Request::builder()
+                .uri("/api/v1/sandboxes/fixture")
+                .extension(DeferQueuedCancellationActivity)
+                .extension(AuthenticatedSubject(layer2_core::SubjectId::new("fixture")))
+                .body(Body::empty())
+                .unwrap(),
+        )
+    };
+    for (request, expected) in [false, true, false].into_iter().enumerate() {
+        if request == 2 {
+            crate::runtime_policy::install_test_policy(&cell, epoch, 2, []);
+        }
+        let mut response = send().await.unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        let pending = response
+            .extensions_mut()
+            .remove::<super::PendingActivity>()
+            .unwrap();
+        assert_eq!(pending.sampling, expected);
+        pending.record(StatusCode::FORBIDDEN).await;
+    }
+    assert_eq!(store.records.lock().unwrap().len(), 3);
+}
+
+#[tokio::test(start_paused = true)]
+async fn activity_uses_verified_subject_and_route_template_even_without_ingress_audit() {
+    use layer1_public::AuthenticatedSubject;
+    use layer2_core::{ActivityTarget, DetailKey, SubjectId};
+    let store = Arc::new(Store::default());
+    let recorder = ActivityRecorder::new(ActivityService::new(store.clone()));
+    let app = Router::new()
+        .route(
+            "/api/v1/agents/{id}/history",
+            get(|| async {
+                tokio::time::sleep(Duration::from_millis(15)).await;
+                StatusCode::OK
+            }),
+        )
+        .fallback(|| async { StatusCode::NOT_FOUND })
+        .layer(middleware::from_fn_with_state(recorder, super::record));
+    for (path, route, status) in [
+        (
+            "/api/v1/agents/omitted-id/history?private=omitted-query",
+            "/api/v1/agents/{id}/history",
+            200,
+        ),
+        ("/omitted-raw-path", "unknown", 404),
+    ] {
+        let request = Request::builder()
+            .uri(path)
+            .header("x-cma-actor", "omitted-header")
+            .extension(AuthenticatedSubject(SubjectId::new("fixture")))
+            .body(Body::from("omitted-body"))
+            .unwrap();
+        assert_eq!(
+            app.clone()
+                .oneshot(request)
+                .await
+                .unwrap()
+                .status()
+                .as_u16(),
+            status
+        );
+        let rows = store.records.lock().unwrap();
+        let row = rows.last().unwrap();
+        assert_eq!(row.actor, Some(SubjectId::new("fixture")));
+        assert_eq!(row.target, Some(ActivityTarget::Resource(route.to_owned())));
+        assert_eq!(row.detail.get(DetailKey::RequestRoute), Some(route));
+        assert_eq!(row.detail.get(DetailKey::RequestMethod), Some("GET"));
+        assert_eq!(
+            row.detail.get(DetailKey::HttpStatus),
+            Some(status.to_string().as_str())
+        );
+        assert_eq!(
+            row.detail.get(DetailKey::DurationMs),
+            Some(if status == 200 { "15" } else { "0" })
+        );
+        assert!(!serde_json::to_string(row).unwrap().contains("omitted"));
+    }
+    assert_eq!(store.records.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
 async fn thousand_responses_stay_within_budget_during_thirty_second_storage_stall() {
     let store = Arc::new(Store {
         delay: Duration::from_secs(30),
@@ -238,7 +358,7 @@ async fn async_mode_preserves_event_time_status_actor_and_health_exclusions() {
     let end = layer2_core::now_rfc3339();
     assert_eq!(store.calls.load(Ordering::SeqCst), 0);
     let mut shutdown = crate::shutdown::ShutdownCoordinator::new();
-    shutdown.push(worker.spawn(shutdown.subscribe()));
+    shutdown.push("fixture", worker.spawn(shutdown.subscribe()));
     assert_eq!(shutdown.drain().await, 0);
     let records = store.records.lock().unwrap();
     assert_eq!(records.len(), 1);
@@ -335,4 +455,92 @@ async fn configured_audit_sampling_preserves_default_reads_and_all_refusals_muta
             .unwrap();
         assert_eq!(store.records.lock().unwrap().len(), before + 1);
     }
+}
+
+#[tokio::test]
+async fn typed_usage_view_probe_preserves_legacy_success_and_other_failures_in_audit() {
+    use axum::{response::IntoResponse, routing::post};
+    use layer1_public::rest::UsageReportViewDisabled;
+    use layer2_core::ActivityOutcome;
+
+    async fn disabled() -> impl IntoResponse {
+        (
+            axum::Extension(UsageReportViewDisabled),
+            StatusCode::NOT_IMPLEMENTED,
+        )
+    }
+
+    let store = Arc::new(Store::default());
+    let app = Router::new()
+        .route("/api/v1/admin/usage/metrics/view", get(disabled))
+        .route("/api/v1/admin/usage/metrics/initial/view", post(disabled))
+        .route(
+            "/api/v1/admin/usage/metrics/initial/reports",
+            post(disabled),
+        )
+        .route(
+            "/api/v1/admin/usage/metrics/reports",
+            post(|| async { StatusCode::ACCEPTED }),
+        )
+        .route("/generic", get(|| async { StatusCode::NOT_IMPLEMENTED }))
+        .route(
+            "/unavailable",
+            get(|| async { StatusCode::SERVICE_UNAVAILABLE }),
+        )
+        .route("/forbidden", get(|| async { StatusCode::FORBIDDEN }))
+        .layer(middleware::from_fn_with_state(
+            ActivityRecorder::new(ActivityService::new(store.clone())),
+            super::record,
+        ));
+
+    for (method, path, status) in [
+        (
+            "GET",
+            "/api/v1/admin/usage/metrics/view",
+            StatusCode::NOT_IMPLEMENTED,
+        ),
+        (
+            "POST",
+            "/api/v1/admin/usage/metrics/initial/view",
+            StatusCode::NOT_IMPLEMENTED,
+        ),
+        (
+            "POST",
+            "/api/v1/admin/usage/metrics/reports",
+            StatusCode::ACCEPTED,
+        ),
+        (
+            "POST",
+            "/api/v1/admin/usage/metrics/initial/reports",
+            StatusCode::NOT_IMPLEMENTED,
+        ),
+        ("GET", "/generic", StatusCode::NOT_IMPLEMENTED),
+        ("GET", "/unavailable", StatusCode::SERVICE_UNAVAILABLE),
+        ("GET", "/forbidden", StatusCode::FORBIDDEN),
+    ] {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(method)
+                    .uri(path)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), status);
+    }
+    let records = store.records.lock().unwrap();
+    let outcomes: Vec<_> = records.iter().map(|record| &record.outcome).collect();
+    assert_eq!(
+        outcomes,
+        [
+            &ActivityOutcome::Succeeded,
+            &ActivityOutcome::Failed("501".into()),
+            &ActivityOutcome::Failed("501".into()),
+            &ActivityOutcome::Failed("503".into()),
+            &ActivityOutcome::Refused("403".into()),
+        ]
+    );
 }

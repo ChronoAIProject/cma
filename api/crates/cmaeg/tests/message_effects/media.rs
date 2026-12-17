@@ -74,7 +74,6 @@ async fn app() -> (App, Arc<MediaPlatform>) {
         native.clone(),
     ))));
     app.native = Some(native);
-    app.telegram_media_effects = true;
     app.restart().await;
     (app, platform)
 }
@@ -108,10 +107,9 @@ async fn reference(app: &App) -> MessageRef {
 }
 
 #[tokio::test]
-async fn telegram_media_effects_replay_after_restart_and_gate_off_without_text_edits() {
+async fn telegram_media_effects_replay_after_restart_with_attestation_off_without_text_edits() {
     let (mut app, platform) = app().await;
     let reference = reference(&app).await;
-    app.telegram_media_effects = false;
     app.state.telegram_effects_issuance_enabled = false;
     app.restart().await;
     assert_eq!(capabilities(&app, &reference).await["delete"], true);

@@ -5,10 +5,13 @@ use std::{
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-use super::*;
+use super::{read_fixture::not_found, *};
 
 #[path = "fixture_connection_tests.rs"]
 mod connection_tests;
+
+#[path = "fixture_helpers.rs"]
+mod helpers;
 
 const HEADER_LIMIT: usize = 128 * 1024;
 
@@ -17,9 +20,14 @@ pub(super) struct State {
     pub rows: BTreeMap<String, Value>,
     pub calls: Vec<(String, Value)>,
     pub lose: Vec<String>,
+    pub timeout_after_write: Vec<String>,
     pub conflict: Vec<String>,
+    pub concurrent_patch_status: BTreeMap<String, Value>,
+    pub precondition_failed: Vec<String>,
     pub list_replies: VecDeque<(u16, Value)>,
     pub read_replies: VecDeque<(String, u16, Value)>,
+    /// Scripted replies to writes, by `METHOD path`, each used once.
+    pub write_replies: VecDeque<(String, u16, Value)>,
     pub list_queries: Vec<String>,
     pub assignments: Vec<crate::runtime_bootstrap::RuntimeBootstrapRequest>,
     pub fail_exec: bool,
@@ -27,8 +35,33 @@ pub(super) struct State {
     pub inspections: usize,
     pub exec_mutations: Vec<(String, String, Value)>,
     pub native_annotation_generation: bool,
+    pub relay_outcomes: VecDeque<super::fixture_exec::RelayOutcome>,
+    pub relay_opens: usize,
+    pub relay_requests: usize,
+    pub relay_first_marker: Option<tokio::time::Instant>,
     pub response_gates: VecDeque<ResponseGate>,
+    pub watch: super::fixture_watch::WatchHub,
+    pub reject_forbidden_lists: bool,
     version: u64,
+}
+
+impl State {
+    pub(super) fn version_string(&self) -> String {
+        self.version.to_string()
+    }
+
+    pub(super) fn take_gate(&mut self, call: &str) -> Option<ResponseGate> {
+        let gate = self.response_gates.front()?;
+        if gate.call != call
+            || gate
+                .after_call
+                .as_ref()
+                .is_some_and(|after| !self.calls.iter().any(|(seen, _)| seen == after))
+        {
+            return None;
+        }
+        self.response_gates.pop_front()
+    }
 }
 
 #[derive(Clone)]
@@ -84,10 +117,21 @@ impl Fixture {
                     }
                 };
                 let head = String::from_utf8_lossy(&input[..end]);
-                if head.lines().next().unwrap().contains("/exec?") {
+                let first_line = head.lines().next().unwrap();
+                if first_line.contains("/exec?") {
+                    let relay =
+                        first_line.contains("command=-u") || first_line.contains("command=--relay");
                     let (reader, writer) = socket.into_split();
                     let reader = std::io::Cursor::new(input).chain(reader);
-                    super::fixture_exec::serve(tokio::io::join(reader, writer), &owned).await;
+                    let socket = tokio::io::join(reader, writer);
+                    if relay {
+                        let state = owned.clone();
+                        tokio::spawn(async move {
+                            super::fixture_exec::serve_relay(socket, &state).await
+                        });
+                    } else {
+                        super::fixture_exec::serve(socket, &owned).await;
+                    }
                     continue;
                 }
                 let length = head
@@ -110,6 +154,24 @@ impl Fixture {
                 let mut line = head.lines().next().unwrap().split_whitespace();
                 let method = line.next().unwrap();
                 let path = line.next().unwrap();
+                if method == "GET"
+                    && path.contains("watch=true")
+                    && owned
+                        .lock()
+                        .unwrap()
+                        .read_replies
+                        .front()
+                        .is_none_or(|(expected, _, _)| {
+                            Some(expected.as_str()) != path.split('?').next()
+                        })
+                {
+                    let state = owned.clone();
+                    let req_path = path.to_owned();
+                    tokio::spawn(async move {
+                        super::fixture_watch::serve_watch(socket, state, req_path).await;
+                    });
+                    continue;
+                }
                 let body = if length == 0 {
                     Value::Null
                 } else {
@@ -119,19 +181,10 @@ impl Fixture {
                 if lose {
                     continue;
                 }
-                let gate = {
-                    let mut state = owned.lock().unwrap();
-                    if state.response_gates.front().is_some_and(|gate| {
-                        gate.call == format!("{method} {}", path.split('?').next().unwrap())
-                            && gate.after_call.as_ref().is_none_or(|after| {
-                                state.calls.iter().any(|(call, _)| call == after)
-                            })
-                    }) {
-                        state.response_gates.pop_front()
-                    } else {
-                        None
-                    }
-                };
+                let gate = owned
+                    .lock()
+                    .unwrap()
+                    .take_gate(&format!("{method} {}", path.split('?').next().unwrap()));
                 if let Some(gate) = &gate {
                     gate.entered.notify_one();
                     gate.release.notified().await;
@@ -154,10 +207,8 @@ impl Fixture {
                 }
             }
         });
-        let kubernetes = kube::Client::try_from(kube::Config::new(
-            format!("http://{address}").parse().unwrap(),
-        ))
-        .unwrap();
+        let config = kube::Config::new(format!("http://{address}").parse().unwrap());
+        let kubernetes = super::super::connection::standard_client(config).unwrap();
         let client = AgentSandboxPools::new(kubernetes.clone(), super::super::tests::config());
         Self {
             client,
@@ -166,44 +217,6 @@ impl Fixture {
             address,
             task,
         }
-    }
-
-    pub fn lost(&self, method: &str, resource: &str) {
-        self.state
-            .lock()
-            .unwrap()
-            .lose
-            .push(format!("{method} {}/{}", prefix(), resource));
-    }
-
-    pub fn gate(&self, call: String, after_call: Option<String>) -> ResponseGate {
-        let gate = ResponseGate {
-            call,
-            after_call,
-            entered: Arc::default(),
-            release: Arc::default(),
-            disconnect: Arc::default(),
-        };
-        self.state
-            .lock()
-            .unwrap()
-            .response_gates
-            .push_back(gate.clone());
-        gate
-    }
-
-    pub fn edit(&self, resource: &str, name: &str, mutate: impl FnOnce(&mut Value)) {
-        let mut state = self.state.lock().unwrap();
-        mutate(
-            state
-                .rows
-                .get_mut(&format!("{}/{resource}/{name}", prefix()))
-                .unwrap(),
-        );
-    }
-
-    pub fn row(&self, resource: &str, name: &str) -> Value {
-        self.state.lock().unwrap().rows[&format!("{}/{resource}/{name}", prefix())].clone()
     }
 }
 
@@ -227,6 +240,13 @@ pub(super) fn respond(
         let (_, status, body) = state.read_replies.pop_front().unwrap();
         return (status, body, false);
     }
+    let scripted = state
+        .write_replies
+        .iter()
+        .position(|(on, _, _)| *on == call);
+    if let Some((_, status, body)) = scripted.and_then(|at| state.write_replies.remove(at)) {
+        return (status, body, false);
+    }
     let lost = state
         .lose
         .iter()
@@ -234,13 +254,15 @@ pub(super) fn respond(
     if let Some(index) = lost {
         state.lose.remove(index);
     }
-    let success = json!({"apiVersion":"v1","kind":"Status","status":"Success"});
-    let missing = json!({"apiVersion":"v1","kind":"Status","status":"Failure","reason":"NotFound","message":"missing","code":404});
     let conflict = json!({"apiVersion":"v1","kind":"Status","status":"Failure","reason":"Conflict","message":"conflict","code":409});
     let (status, result) = match method {
+        "GET" if helpers::intercept_get(path, state.reject_forbidden_lists).is_some() => {
+            helpers::intercept_get(path, state.reject_forbidden_lists).unwrap()
+        }
         "GET"
             if path == format!("{}/sandboxwarmpools", prefix())
-                || path == format!("{}/sandboxclaims", prefix()) =>
+                || path == format!("{}/sandboxclaims", prefix())
+                || path == format!("{}/sandboxtemplates", prefix()) =>
         {
             state
                 .list_queries
@@ -270,7 +292,7 @@ pub(super) fn respond(
                 .collect();
             (
                 200,
-                json!({"apiVersion":API_VERSION,"kind":if path.ends_with("/sandboxclaims") {"SandboxClaimList"} else {"SandboxWarmPoolList"},
+                json!({"apiVersion":API_VERSION,"kind":match path.rsplit('/').next() { Some("sandboxclaims") => "SandboxClaimList", Some("sandboxtemplates") => "SandboxTemplateList", _ => "SandboxWarmPoolList" },
                 "metadata":{"resourceVersion":state.version.to_string()},"items":items}),
             )
         }
@@ -354,12 +376,15 @@ pub(super) fn respond(
                 json!({"apiVersion":"v1","kind":"PersistentVolumeClaimList","metadata":{"resourceVersion":state.version.to_string()},"items":items}),
             )
         }
+        "GET" if path == super::fixture_watch::NETPOL_PREFIX => {
+            super::fixture_watch::list_network_policies(&mut state, path, &url)
+        }
         "GET" => state
             .rows
             .get(path)
             .cloned()
-            .map(|v| (200, v))
-            .unwrap_or((404, missing)),
+            .map(|row| (200, row))
+            .unwrap_or_else(|| (404, not_found(path))),
         "POST" => {
             let key = format!("{path}/{}", body["metadata"]["name"].as_str().unwrap());
             if state.rows.contains_key(&key) {
@@ -390,8 +415,12 @@ pub(super) fn respond(
                 state.conflict.remove(index);
                 state.version = state.version.max(version) + 1;
                 let fresh_version = state.version.to_string();
-                state.rows.get_mut(path).unwrap()["metadata"]["resourceVersion"] =
-                    json!(fresh_version);
+                let status = state.concurrent_patch_status.remove(path);
+                let row = state.rows.get_mut(path).unwrap();
+                row["metadata"]["resourceVersion"] = json!(fresh_version);
+                if let Some(status) = status {
+                    row["status"] = status;
+                }
                 return (409, conflict, false);
             }
             let mut next = current.clone();
@@ -412,34 +441,25 @@ pub(super) fn respond(
             (200, next)
         }
         "DELETE" => {
-            let current = state.rows.get(path).unwrap();
-            assert_eq!(body["preconditions"]["uid"], current["metadata"]["uid"]);
-            assert_eq!(
-                body["preconditions"]["resourceVersion"],
-                current["metadata"]["resourceVersion"]
-            );
-            if path.starts_with(prefix()) {
-                assert_eq!(body["propagationPolicy"], "Foreground");
+            match helpers::handle_delete(&mut state, path, &call, &body, &conflict, lost.is_some())
+            {
+                Ok(reply) => reply,
+                Err(early) => return early,
             }
-            if let Some(index) = state.conflict.iter().position(|pending| pending == &call) {
-                state.conflict.remove(index);
-                state.version += 1;
-                let version = state.version.to_string();
-                state.rows.get_mut(path).unwrap()["metadata"]["resourceVersion"] = json!(version);
-                return (409, conflict, false);
-            }
-            state.rows.remove(path);
-            (200, success)
         }
         _ => panic!("unexpected fixture HTTP method"),
     };
-    (status, result, lost.is_some())
+    super::read_fixture::after_write_reply(&mut state, &call, (status, result), lost.is_some())
 }
 
 fn merge(actual: &mut Value, patch: &Value) {
     if let Some(fields) = patch.as_object() {
         for (key, value) in fields {
-            merge(&mut actual[key], value);
+            if value.is_null() {
+                actual.as_object_mut().map(|fields| fields.remove(key));
+            } else {
+                merge(&mut actual[key], value);
+            }
         }
     } else {
         *actual = patch.clone();

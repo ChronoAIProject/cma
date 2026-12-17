@@ -7,6 +7,9 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
+use layer2_core::sandbox::reviewed_retirement::{
+    ReviewedRetirementMember, ReviewedRetirementOutcome, ReviewedRetirementReceipt,
+};
 use layer2_core::sandbox::store::PageRequest;
 use layer2_core::sandbox::{
     AgentAdminSummary, AgentStatus, Sandbox, SandboxAdminQuery, SandboxAdminSummary,
@@ -29,6 +32,12 @@ const DEFAULT_EVENT_LIMIT: u16 = 200;
 pub(crate) struct AdminAlwaysOnRequest {
     always_on: bool,
     expected_revision: u64,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RetireParameters {
+    expected_revision: Option<u64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -179,10 +188,19 @@ pub(crate) struct EventParams {
 pub(super) fn routes() -> Router<Arc<AdminState>> {
     Router::new()
         .route("/api/v1/admin/sandboxes", get(list))
+        .route("/api/v1/admin/sandboxes/overview", get(overview))
         .route("/api/v1/admin/sandboxes/{id}", get(read))
         .route("/api/v1/admin/sandboxes/{id}/always-on", post(always_on))
         .route("/api/v1/admin/sandboxes/{id}/events", get(events))
         .route("/api/v1/admin/sandboxes/{id}/retire", post(retire))
+        .route(
+            "/api/v1/admin/sandboxes/{id}/retire-reviewed",
+            post(retire_reviewed),
+        )
+        .route(
+            "/api/v1/admin/sandboxes/{id}/retire-reviewed/{batch}/{member}",
+            get(reviewed_retirement_receipt),
+        )
 }
 
 #[utoipa::path(
@@ -253,6 +271,34 @@ pub(crate) async fn list(
     }))
 }
 
+#[derive(Debug, Serialize, ToSchema)]
+pub(crate) struct SandboxOverviewView {
+    observed_at: String,
+    running: u64,
+    paused: u64,
+    transitioning: u64,
+    retiring: u64,
+    failed: u64,
+}
+
+/// All current, non-retired Sandboxes. Only active Sandboxes count as running.
+#[utoipa::path(get, path = "/api/v1/admin/sandboxes/overview", tag = "administration",
+    responses((status = 200, body = SandboxOverviewView), (status = 403, body = crate::rest::ProblemDocument)))]
+pub(crate) async fn overview(
+    State(state): State<Arc<AdminState>>,
+    AuthenticatedCaller(caller): AuthenticatedCaller,
+) -> Result<Json<SandboxOverviewView>, CollectionProblem> {
+    let counts = state.sandboxes.sandbox_overview(&caller).await?;
+    Ok(Json(SandboxOverviewView {
+        observed_at: layer2_core::now_rfc3339(),
+        running: counts.running,
+        paused: counts.paused,
+        transitioning: counts.transitioning,
+        retiring: counts.retiring,
+        failed: counts.failed,
+    }))
+}
+
 #[utoipa::path(get, path = "/api/v1/admin/sandboxes/{id}", tag = "administration", params(("id" = String, Path)), responses((status = 200, body = SandboxDetailView), (status = 404, body = crate::rest::ProblemDocument)))]
 pub(crate) async fn read(
     State(state): State<Arc<AdminState>>,
@@ -270,10 +316,9 @@ pub(crate) async fn read(
     )
     .await;
     let mut view = SandboxDetailView::from(value);
-    view.runtime_update = state
-        .runtime_updates
-        .as_ref()
-        .map(|service| SandboxRuntimeUpdateView::new(&view.sandbox, service));
+    if let Some(service) = &state.runtime_updates {
+        view.runtime_update = Some(SandboxRuntimeUpdateView::new(&view.sandbox, service).await);
+    }
     view.owner_name = names.get(&view.sandbox.owner.0).cloned();
     Ok(Json(view))
 }
@@ -307,17 +352,64 @@ pub(crate) async fn events(
         .map_err(ProtectedProblem::sandbox)
 }
 
-#[utoipa::path(post, path = "/api/v1/admin/sandboxes/{id}/retire", tag = "administration", params(("id" = String, Path)), responses((status = 200, body = Object), (status = 404, body = crate::rest::ProblemDocument)))]
+#[utoipa::path(
+    post,
+    path = "/api/v1/admin/sandboxes/{id}/retire",
+    tag = "administration",
+    params(("id" = String, Path), ("expected_revision" = Option<u64>, Query)),
+    responses(
+        (status = 200, body = Object),
+        (status = 400, body = crate::rest::ProblemDocument),
+        (status = 404, body = crate::rest::ProblemDocument),
+        (status = 409, body = crate::rest::ProblemDocument)
+    )
+)]
 pub(crate) async fn retire(
     State(state): State<Arc<AdminState>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     Path(id): Path<String>,
+    params: Result<Query<RetireParameters>, axum::extract::rejection::QueryRejection>,
 ) -> Result<Json<Sandbox>, ProtectedProblem> {
+    if !caller.authorization.allows(Capability::ControlAnySandbox) {
+        return Err(ProtectedProblem::Hidden(ProtectedKind::Sandbox));
+    }
+    let Query(params) = params.map_err(|_| ProtectedProblem::InvalidRequest)?;
     state
         .sandboxes
-        .retire_sandbox(&caller, &SandboxId(id))
+        .retire_sandbox(&caller, &SandboxId(id), params.expected_revision)
         .await
         .map(|result| Json(result.sandbox))
+        .map_err(ProtectedProblem::sandbox)
+}
+
+async fn retire_reviewed(
+    State(state): State<Arc<AdminState>>,
+    AuthenticatedCaller(caller): AuthenticatedCaller,
+    Path(id): Path<String>,
+    body: Result<Json<ReviewedRetirementMember>, axum::extract::rejection::JsonRejection>,
+) -> Result<Json<ReviewedRetirementOutcome>, ProtectedProblem> {
+    if !caller.authorization.allows(Capability::ControlAnySandbox) {
+        return Err(ProtectedProblem::Hidden(ProtectedKind::Sandbox));
+    }
+    let Json(member) = body.map_err(|_| ProtectedProblem::InvalidRequest)?;
+    state
+        .sandboxes
+        .admit_reviewed_retirement(&caller, &SandboxId(id), &member)
+        .await
+        .map(Json)
+        .map_err(ProtectedProblem::sandbox)
+}
+
+async fn reviewed_retirement_receipt(
+    State(state): State<Arc<AdminState>>,
+    AuthenticatedCaller(caller): AuthenticatedCaller,
+    Path((id, batch, member)): Path<(String, String, String)>,
+) -> Result<Json<ReviewedRetirementReceipt>, ProtectedProblem> {
+    state
+        .sandboxes
+        .reviewed_retirement_receipt(&caller, &SandboxId(id), &batch, &member)
+        .await
+        .map(Json)
         .map_err(ProtectedProblem::sandbox)
 }
 

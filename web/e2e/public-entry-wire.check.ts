@@ -1,3 +1,4 @@
+import { verifiedEntryHeaders } from './public-entry-binding.fixture';
 import { createHash } from 'node:crypto';
 import { test, expect } from '@playwright/test';
 import { entryReloadFixture } from './public-entry-reload.fixture';
@@ -22,11 +23,12 @@ for (const variant of [
     const choice = variant === 'new' || variant === 'resume' ? variant : undefined;
     let selectionKey: string | undefined;
     if (choice !== undefined) {
-      await page.route('**/api/v1/triggers/public/public_contract/launches', async (route) => {
+      await page.route('**/api/v2/triggers/public/public_contract/launches', async (route) => {
         if (selectionKey !== undefined) return route.fallback();
         selectionKey = route.request().headers()['idempotency-key'];
         await route.fulfill({
           status: 409,
+          headers: verifiedEntryHeaders(route.request(), 'local-owner'),
           contentType: 'application/json',
           body: JSON.stringify({
             code: 'trigger_repeat_choice_required',
@@ -101,12 +103,16 @@ test('LOCAL Entry retains a fingerprint mismatch and stops dispatch after reload
   await page.reload();
   await flow.waitPosts(2);
   expect(flow.posts[1]?.status).toBe(422);
-  await expect(page.getByRole('alert')).toContainText('check the original result');
+  await expect(page.getByRole('main').getByRole('alert')).toContainText(
+    'check the original result',
+  );
   await expect(page.getByRole('button', { name: 'Try it', exact: true })).toBeDisabled();
   expect(await flow.packet()).toEqual({ ...original, recoveryRequired: true });
   const retained = await flow.stored();
   await page.reload();
-  await expect(page.getByRole('alert')).toContainText('original request is saved');
+  await expect(page.getByRole('main').getByRole('alert')).toContainText(
+    'original request is saved',
+  );
   await expect(page.getByRole('button', { name: 'Try again', exact: true })).toBeDisabled();
   expect(flow.posts).toHaveLength(2);
   expect(await flow.stored()).toBe(retained);
@@ -133,7 +139,9 @@ test('LOCAL legacy submitted Entry without byte proof remains saved without disp
   });
   const retained = await flow.stored();
   await page.reload();
-  await expect(page.getByRole('alert')).toContainText('original request is saved');
+  await expect(page.getByRole('main').getByRole('alert')).toContainText(
+    'original request is saved',
+  );
   await expect(page.getByRole('button', { name: 'Try it', exact: true })).toBeDisabled();
   await expect(page.getByRole('button', { name: 'Try again', exact: true })).toBeDisabled();
   expect(flow.posts).toHaveLength(1);

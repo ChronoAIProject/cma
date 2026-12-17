@@ -24,31 +24,28 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-it.each(['provisioning', 'installing'] as const)(
-  'durably queues bootstrap input while the parent is %s without claiming runtime readiness',
-  async (status) => {
-    const h = harness();
-    const detail = vi.spyOn(h.client, 'readAgent').mockResolvedValue(BOOTSTRAP_AGENT);
-    vi.spyOn(h.client, 'readSandbox').mockResolvedValue(bootstrapSandbox(status));
-    const view = renderHook(() => useAgentController(h.client, 'agt_1', { viewerId: 'alice' }));
-    await waitFor(() => expect(view.result.current.inputAvailability.allowed).toBe(true));
-    expect(detail.mock.calls.length).toBeGreaterThanOrEqual(2);
-    expect(view.result.current.resourceAvailability.state).toBe('inactive');
-    const accepted = vi.fn();
-    await act(() => view.result.current.send('Queue after the original first message', accepted));
-    expect(h.post).toHaveBeenCalledOnce();
-    expect(accepted).toHaveBeenCalledOnce();
-    expect(view.result.current.state).toMatchObject({
-      detail: { status: 'starting', firstMessage: { state: 'queued' } },
-    });
-    expect(agentTransportJournal(sessionStorage, 'alice', 'agt_1').read()).toMatchObject({
-      state: 'accepted',
-      input: 'Queue after the original first message',
-    });
-    expect(h.client.runAgent).not.toHaveBeenCalled();
-    view.unmount();
-  },
-);
+it('durably queues bootstrap input during provisioning without claiming runtime readiness', async () => {
+  const h = harness();
+  const detail = vi.spyOn(h.client, 'readAgent').mockResolvedValue(BOOTSTRAP_AGENT);
+  vi.spyOn(h.client, 'readSandbox').mockResolvedValue(bootstrapSandbox());
+  const view = renderHook(() => useAgentController(h.client, 'agt_1', { viewerId: 'alice' }));
+  await waitFor(() => expect(view.result.current.inputAvailability.allowed).toBe(true));
+  expect(detail.mock.calls.length).toBeGreaterThanOrEqual(2);
+  expect(view.result.current.resourceAvailability.state).toBe('inactive');
+  const accepted = vi.fn();
+  await act(() => view.result.current.send('Queue after the original first message', accepted));
+  expect(h.post).toHaveBeenCalledOnce();
+  expect(accepted).toHaveBeenCalledOnce();
+  expect(view.result.current.state).toMatchObject({
+    detail: { status: 'starting', firstMessage: { state: 'queued' } },
+  });
+  expect(agentTransportJournal(sessionStorage, 'alice', 'agt_1').read()).toMatchObject({
+    state: 'accepted',
+    input: 'Queue after the original first message',
+  });
+  expect(h.client.runAgent).not.toHaveBeenCalled();
+  view.unmount();
+});
 
 it('invalidates a captured bootstrap send when current lineage proof is withdrawn', async () => {
   vi.useFakeTimers();
@@ -150,12 +147,12 @@ it('retains an uncertain Starting request across Ready and reload, then explicit
 
 it.each([
   [
-    'checkpoint',
+    'provision rollback',
     {
       ...parent,
       lifecycle: {
         ...parent.lifecycle!,
-        checkpoint: { phase: 'capture', startedAt: AGENT_DETAIL.createdAt, epoch: 1 },
+        operation: { opId: 'rollback', opKind: 'provision_sandbox', phase: 'fencing_rollback' },
       },
     },
   ],
@@ -165,22 +162,12 @@ it.each([
       ...parent,
       lifecycle: {
         ...parent.lifecycle!,
-        operation: { purpose: 'pause', phase: 'pause_agents', startedAt: AGENT_DETAIL.createdAt },
+        operation: { opKind: 'pause_sandbox', phase: 'executing', opId: AGENT_DETAIL.createdAt },
       },
     },
   ],
   ['paused', sandboxFixture('paused')],
   ['missing lifecycle', { ...parent, lifecycle: undefined }],
-  [
-    'checkpoint eligibility',
-    {
-      ...parent,
-      lifecycle: {
-        ...parent.lifecycle!,
-        pause: { allowed: false, reason: 'checkpoint_in_progress' },
-      },
-    },
-  ],
 ] as const)('refuses Starting input with %s even through a direct send', async (_name, sandbox) => {
   const h = harness();
   vi.spyOn(h.client, 'readAgent').mockResolvedValue(starting);

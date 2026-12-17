@@ -28,8 +28,19 @@ beforeEach(() => {
 });
 afterEach(() => vi.restoreAllMocks());
 
-async function setup(legacy = false, suggestedReplies?: SuggestedReplySet) {
+async function setup(legacy = false, suggestedReplies?: SuggestedReplySet, lostSettings = false) {
   const fixture = harness();
+  if (lostSettings) {
+    Object.assign(fixture.client, {
+      readAgentSettings: async () => ({
+        model: 'first',
+        reasoning_effort: 'high',
+        permission_mode: 'guarded',
+      }),
+      readAgentModels: async () => [{ id: 'second', label: 'Second', available: true }],
+      updateAgentSettings: vi.fn().mockRejectedValue(new Error('Lost reply')),
+    });
+  }
   if (legacy) {
     fixture.eligibility.mockResolvedValue(
       json({
@@ -122,8 +133,7 @@ async function setup(legacy = false, suggestedReplies?: SuggestedReplySet) {
           viewerId={viewer}
           lifecycleClient={fixture.client}
           controller={controller}
-          detailsOpen={false}
-          onDetailsOpenChange={() => {}}
+
           onNavigate={() => {}}
         />
       </CmaClientProvider>
@@ -150,6 +160,20 @@ async function setup(legacy = false, suggestedReplies?: SuggestedReplySet) {
   };
 }
 
+it('unlocks a suggestion blocked by an unconfirmed model and keeps the manual draft', async () => {
+  const user = userEvent.setup();
+  const { fixture, field, suggestion } = await setup(false, undefined, true);
+  await user.click(await screen.findByRole('button', { name: /^Model and reasoning effort:/ }));
+  await user.click(await screen.findByRole('radio', { name: 'Second' }));
+  await user.keyboard('{Escape}');
+  await screen.findByRole('button', { name: 'Retry settings update' });
+  await user.click(suggestion);
+  expect(fixture.post).not.toHaveBeenCalled();
+  expect(field).toHaveValue('Keep the budget limit.');
+  expect(suggestion).toBeEnabled();
+  expect(screen.getByText('Suggestion not sent. Try again.')).toBeVisible();
+});
+
 it('recovers a double-clicked suggestion with its original request while retaining the manual draft', async () => {
   const { fixture, field, suggestion } = await setup();
   fixture.post.mockRejectedValueOnce(new TypeError('Response lost'));
@@ -157,7 +181,7 @@ it('recovers a double-clicked suggestion with its original request while retaini
   fireEvent.click(suggestion);
   const group = screen.getByRole('region', { name: 'Next you can ask' });
   expect(within(group).getByRole('status')).toHaveTextContent('Sending suggestion');
-  await screen.findByText('Awaiting confirmation');
+  await screen.findByText('Awaiting confirmation', { selector: '.message__delivery' });
   expect(within(group).getByRole('status')).toHaveTextContent(
     'Awaiting confirmation — recover the pending request.',
   );
@@ -218,7 +242,7 @@ it('allows the same visible suggestion to be retried after a definitive refusal'
     ),
   );
   fireEvent.click(suggestion);
-  await screen.findByText('Not sent');
+  await screen.findByText('Not sent', { selector: '.message__delivery' });
   await waitFor(() => expect(suggestion).toBeEnabled());
   fireEvent.click(suggestion);
   await waitFor(() =>
@@ -246,7 +270,7 @@ it('removes a suggestion when another tab has invalidated its answer at admissio
     ),
   );
   fireEvent.click(suggestion);
-  await screen.findByText('Not sent');
+  await screen.findByText('Not sent', { selector: '.message__delivery' });
   expect(screen.queryByRole('region', { name: 'Next you can ask' })).not.toBeInTheDocument();
   expect(field).toHaveValue('Keep the budget limit.');
 });
@@ -300,7 +324,7 @@ it('recovers an AG-UI suggestion using the same key, scope and visible text', as
   const { fixture, field, suggestion } = await setup(true);
   fixture.post.mockRejectedValueOnce(new TypeError('Receipt lost'));
   fireEvent.click(suggestion);
-  await screen.findByText('Awaiting confirmation');
+  await screen.findByText('Awaiting confirmation', { selector: '.message__delivery' });
   const recovery = await screen.findByRole('button', { name: 'Recover pending request' });
   const original = fixture.post.mock.calls[0]![0]!;
   fixture.inputReceipt.mockImplementationOnce(async () =>
@@ -323,7 +347,7 @@ it('keeps a lost suggestion receipt locked after refreshing the conversation', a
   const { fixture, suggestion, remount } = await setup();
   fixture.post.mockRejectedValueOnce(new TypeError('Receipt lost'));
   fireEvent.click(suggestion);
-  await screen.findByText('Awaiting confirmation');
+  await screen.findByText('Awaiting confirmation', { selector: '.message__delivery' });
   remount();
   const restored = await screen.findByRole('button', {
     name: 'Add explicit comparison criteria and explain the trade-offs.',
@@ -405,7 +429,7 @@ it('disables suggestions while a manual message is awaiting confirmation', async
   const { fixture, suggestion } = await setup();
   fixture.post.mockRejectedValueOnce(new TypeError('Receipt lost'));
   fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
-  await screen.findByText('Awaiting confirmation');
+  await screen.findByText('Awaiting confirmation', { selector: '.message__delivery' });
   expect(suggestion).toBeDisabled();
 });
 

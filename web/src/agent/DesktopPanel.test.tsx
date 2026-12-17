@@ -42,6 +42,7 @@ vi.mock('@novnc/novnc', () => ({
           getImageData: () => ({ data: new Uint8ClampedArray([0, 0, 0, this.painted ? 255 : 0]) }),
         }),
       });
+      this.canvas.tabIndex = -1;
       target.append(this.canvas);
       connections.push(this);
     }
@@ -89,6 +90,46 @@ it('attaches the prepared stream once with input disabled, then reconnects norma
   expect(connectionAt(1).url).toContain('/agents/agt_demo/desktop/ws');
   expect(connectionAt(1).viewOnly).toBe(true);
   view.unmount();
+});
+
+it('waits for readiness after a prepared socket is refused', async () => {
+  vi.useFakeTimers();
+  stubDesktopSockets();
+  const preparation = { context: {}, owner: 'alice' };
+  prepareDesktop(preparation.context, 'agt_starting', preparation.owner)?.handoff();
+  desktopSocket().fail();
+
+  const sdk = createClient({ baseUrl: 'https://fixture.invalid' });
+  const discover = vi
+    .spyOn(sdk.agents, 'desktop')
+    .mockRejectedValueOnce(
+      new ApiError(503, 'Display starting', 'desktop_starting', undefined, 1_000),
+    )
+    .mockResolvedValue({ websocket_url: '/api/v1/agents/agt_starting/desktop/ws' });
+  const view = render(
+    <CmaClientProvider client={agentClient({ resourceViews: sdk })}>
+      <DesktopPanel
+        runtimeReady
+        agentId="agt_starting"
+        running={false}
+        onClose={vi.fn()}
+        preparation={preparation}
+      />
+    </CmaClientProvider>,
+  );
+
+  await act(() => vi.advanceTimersByTimeAsync(999));
+  expect(discover).toHaveBeenCalledTimes(1);
+  expect(connections).toHaveLength(0);
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  expect(discover).toHaveBeenCalledTimes(2);
+  expect(connections).toHaveLength(1);
+  expect(connectionAt(0).url).toContain('/agents/agt_starting/desktop/ws');
+  act(() => connectionAt(0).dispatchEvent(new Event('connect')));
+  await act(() => vi.advanceTimersByTimeAsync(50));
+  expect(screen.getByRole('status')).toHaveTextContent('Connected');
+  view.unmount();
+  expect(vi.getTimerCount()).toBe(0);
 });
 
 function connectionAt(index: number): Connection {
@@ -146,6 +187,7 @@ it('requires explicit control and returns input to the running Agent on request'
   act(() => connection.dispatchEvent(new Event('connect')));
   fireEvent.click(screen.getByRole('button', { name: 'Control desktop' }));
   expect(connection.viewOnly).toBe(false);
+  expect(connection.canvas).toHaveFocus();
   view.rerender(<DesktopPanel runtimeReady agentId="agt_demo" running onClose={onClose} />);
   expect(connection.viewOnly).toBe(true);
   fireEvent.click(screen.getByRole('button', { name: 'Control desktop' }));
@@ -247,7 +289,7 @@ it('shows each handoff for five seconds, replaces stale notices, and retains the
   vi.useFakeTimers();
   act(() => connectionAt(0).dispatchEvent(new Event('connect')));
   fireEvent.click(screen.getByRole('button', { name: 'Control desktop' }));
-  expect(connectionAt(0).focus).toHaveBeenCalledOnce();
+  expect(connectionAt(0).canvas).toHaveFocus();
   expect(screen.getByText('You have control. Click and type on the desktop.')).toBeInTheDocument();
   act(() => vi.advanceTimersByTime(4_000));
   view.rerender(<DesktopPanel runtimeReady agentId="agt_demo" running onClose={vi.fn()} />);
@@ -443,12 +485,12 @@ it('honors discovery Retry-After through manual retry and visibility, with one s
   await act(() => vi.advanceTimersByTimeAsync(19_999));
   expect(discover).toHaveBeenCalledTimes(1);
   hidden.mockReturnValue(true);
-  fireEvent(document, new Event('visibilitychange'));
+  fireEvent(document, new Event('visibilitychange', { bubbles: true }));
   await act(() => vi.advanceTimersByTimeAsync(60_000));
   expect(discover).toHaveBeenCalledTimes(1);
   hidden.mockReturnValue(false);
-  fireEvent(document, new Event('visibilitychange'));
-  fireEvent(document, new Event('visibilitychange'));
+  fireEvent(document, new Event('visibilitychange', { bubbles: true }));
+  fireEvent(document, new Event('visibilitychange', { bubbles: true }));
   await act(async () => {});
   expect(discover).toHaveBeenCalledTimes(2);
   expect(connections).toHaveLength(1);
@@ -457,7 +499,7 @@ it('honors discovery Retry-After through manual retry and visibility, with one s
   expect(screen.getByRole('status')).toHaveTextContent('Connected');
   expect(connection.viewOnly).toBe(true);
   hidden.mockReturnValue(true);
-  fireEvent(document, new Event('visibilitychange'));
+  fireEvent(document, new Event('visibilitychange', { bubbles: true }));
   expect(connection.disconnect).toHaveBeenCalledOnce();
   view.unmount();
   expect(vi.getTimerCount()).toBe(0);

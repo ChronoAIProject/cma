@@ -1,0 +1,24 @@
+.controls .usagePlacement,
+.controls:not(:has(.usagePlacement)) .actions {
+  margin-inline-start: auto;
+}
+
+.draftStatus {
+  color: var(--dsw-alias-label-secondary);
+  font: var(--dsw-font-xs-13);
+}
+
+@container agent-conversation (max-width: 25rem) {
+  .draftStopControls {
+    height: auto;
+    min-height: 44px;
+    flex-wrap: wrap;
+    justify-content: end;
+  }
+}
+
+@container agent-conversation (19rem < width <= 25rem) {
+  .controls.controls {
+    column-gap: var(--space-1);
+  }
+}

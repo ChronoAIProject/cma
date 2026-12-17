@@ -2,8 +2,10 @@
 
 use std::{sync::Arc, time::Duration};
 
+use futures_util::future::BoxFuture;
 use layer2_core::resource_access::CallerContext;
-use layer2_core::sandbox::agent_access::AgentAccessError;
+use layer2_core::sandbox::agent_access::{AgentAccessError, CATALOG_SLUG_COLLISION_CODE};
+use layer2_core::sandbox::agent_access_catalog::RequestableCatalogSource;
 use layer2_core::sandbox::agent_io::{
     AgentCommandService, CommandAuthorizationError, PersonalCommandAdmissionAuthority,
 };
@@ -26,6 +28,8 @@ pub(crate) struct AgentAccessWorker {
     store: Arc<MongoSandboxStore>,
     auth: Arc<AuthState>,
     broker: Arc<dyn ServiceConnectionBroker>,
+    connection_broker: Option<Arc<crate::trigger::CmaServiceConnectionBroker>>,
+    github_runtime: Option<Arc<dyn layer3_adapter::SandboxAdapter>>,
     commands: Arc<AgentCommandService>,
     holder: String,
 }
@@ -42,9 +46,21 @@ impl AgentAccessWorker {
             store,
             auth,
             broker,
+            connection_broker: None,
+            github_runtime: None,
             commands,
             holder,
         }
+    }
+
+    pub(crate) fn with_github_approval(
+        mut self,
+        broker: Arc<crate::trigger::CmaServiceConnectionBroker>,
+        runtime: Arc<dyn layer3_adapter::SandboxAdapter>,
+    ) -> Self {
+        self.connection_broker = Some(broker);
+        self.github_runtime = Some(runtime);
+        self
     }
 
     pub(crate) fn spawn(self, mut shutdown: watch::Receiver<bool>) -> JoinHandle<()> {
@@ -52,50 +68,78 @@ impl AgentAccessWorker {
             let mut interval = tokio::time::interval(Duration::from_secs(1));
             interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
-                tokio::select! {
+                let admitted = tokio::select! {
+                    biased;
                     changed = shutdown.changed() => {
                         if changed.is_err() || *shutdown.borrow() { break; }
+                        continue;
                     }
-                    _ = self.store.access_admitted.notified() => {
-                        if self.tick().await.is_err() {
-                            tracing::warn!("Agent access admitted work will retry");
-                        }
-                    }
+                    _ = self.store.access_admitted.notified() => true,
                     _ = interval.tick() => {
                         if *shutdown.borrow() { break; }
-                        // Drain bounded immediately ready durable phases; pending
-                        // owner connections release their lease for other work.
-                        if self.tick().await.is_err() {
-                            tracing::warn!("Agent access workflow will retry a durable request");
-                        }
+                        false
+                    }
+                };
+                // Drain bounded immediately ready durable phases; pending
+                // owner connections release their lease for other work.
+                if self.tick(&shutdown).await.is_err() {
+                    if admitted {
+                        tracing::warn!("Agent access admitted work will retry");
+                    } else {
+                        tracing::warn!("Agent access workflow will retry a durable request");
                     }
                 }
             }
         })
     }
 
-    async fn tick(&self) -> Result<(), AgentAccessError> {
-        let Some(mut record) = self.store.claim_access_request(&self.holder).await? else {
+    async fn tick(&self, shutdown: &watch::Receiver<bool>) -> Result<(), AgentAccessError> {
+        if *shutdown.borrow() {
+            return Ok(());
+        }
+        let Some(record) = self.claim(shutdown).await? else {
             return Ok(());
         };
+        self.process_claim(record, shutdown).await
+    }
+
+    async fn process_claim_until(
+        &self,
+        mut record: AgentAccessRecord,
+        shutdown: &watch::Receiver<bool>,
+    ) -> Result<(), AgentAccessError> {
         let lease = record.lease.clone().ok_or(AgentAccessError::Conflict)?;
         for _ in 0..12 {
+            // Leave the durable phase and expiring token for the next worker.
+            if *shutdown.borrow() {
+                return Ok(());
+            }
             // Every effect has its own finite timeout; renew while waiting on IO.
             // Lost leases stop this attempt without borrowing another claim.
             let result = {
-                let work = tokio::time::timeout(Duration::from_secs(60), self.step(&record));
+                let work = tokio::time::timeout(Duration::from_secs(60), self.phase(&record));
                 tokio::pin!(work);
                 let mut heartbeat = tokio::time::interval(Duration::from_secs(20));
                 heartbeat.tick().await;
                 loop {
                     tokio::select! {
+                        biased;
+                        _ = crate::shutdown::signalled(shutdown.clone()) => return Ok(()),
                         result = &mut work => break result.unwrap_or(Err(AgentAccessError::Unavailable)),
                         _ = heartbeat.tick() => {
-                            self.store.renew_access_lease(&lease).await?;
+                            let started = tokio::time::Instant::now();
+                            tracing::debug!(target: "cma_worker_transactions", worker = "agent_access", phase = "renewal", "transaction phase entered");
+                            let renewed = self.store.renew_access_lease(&lease).await;
+                            tracing::debug!(target: "cma_worker_transactions", worker = "agent_access", phase = "renewal",
+                                elapsed_ms = started.elapsed().as_millis(), "transaction phase completed");
+                            renewed?;
                         }
                     }
                 }
             };
+            if *shutdown.borrow() {
+                return Ok(());
+            }
             if result.is_ok() {
                 let Some(current) = self.store.agent_access_request(&record.id).await? else {
                     return Err(AgentAccessError::NotFound);
@@ -115,6 +159,9 @@ impl AgentAccessWorker {
                     record = current;
                     continue;
                 }
+            }
+            if *shutdown.borrow() {
+                return Ok(());
             }
             match result {
                 Ok(()) | Err(AgentAccessError::Conflict | AgentAccessError::Unavailable) => {
@@ -147,6 +194,10 @@ impl AgentAccessWorker {
                         AgentAccessError::ServiceConnectionRequired => {
                             "service_connection_required"
                         }
+                        AgentAccessError::CatalogUnlisted | AgentAccessError::CatalogChanged => {
+                            "requested_service_listing_changed"
+                        }
+                        AgentAccessError::CatalogSlugCollision => CATALOG_SLUG_COLLISION_CODE,
                         AgentAccessError::NotFound => "agent_identity_changed",
                         _ => "access_update_cannot_continue",
                     };
@@ -161,6 +212,32 @@ impl AgentAccessWorker {
             .await?;
         self.store.access_admitted.notify_one();
         Ok(())
+    }
+
+    // Construct the large futures outside the worker's polling frame.
+    fn claim<'a>(
+        &'a self,
+        shutdown: &'a watch::Receiver<bool>,
+    ) -> BoxFuture<'a, Result<Option<AgentAccessRecord>, AgentAccessError>> {
+        Box::pin(
+            self.store
+                .claim_access_request_until(&self.holder, Some(shutdown)),
+        )
+    }
+
+    fn process_claim<'a>(
+        &'a self,
+        record: AgentAccessRecord,
+        shutdown: &'a watch::Receiver<bool>,
+    ) -> BoxFuture<'a, Result<(), AgentAccessError>> {
+        Box::pin(self.process_claim_until(record, shutdown))
+    }
+
+    fn phase<'a>(
+        &'a self,
+        record: &'a AgentAccessRecord,
+    ) -> BoxFuture<'a, Result<(), AgentAccessError>> {
+        Box::pin(self.step(record))
     }
 
     async fn authority(
@@ -183,7 +260,54 @@ impl AgentAccessWorker {
         &self,
         record: &AgentAccessRecord,
     ) -> Result<bool, AgentAccessError> {
+        let bindings = record.catalog_bindings.as_deref().unwrap_or_default();
+        let catalog = if bindings.is_empty() {
+            None
+        } else {
+            let broker = self
+                .connection_broker
+                .as_ref()
+                .ok_or(AgentAccessError::Unavailable)?;
+            let catalog = broker
+                .requestable_catalog(&record.requester.owner, None)
+                .await?;
+            catalog.verify_bindings(bindings)?;
+            Some(catalog)
+        };
         let services = record.approved_services()?;
+        let unselected_services;
+        let services = if let Some(connection) = record.approved_connection() {
+            let broker = self
+                .connection_broker
+                .as_ref()
+                .ok_or(AgentAccessError::Unavailable)?;
+            let (_, credential) = self.authority(record).await?;
+            broker
+                .verify_github_repo_token(&credential, &connection.connection_id)
+                .await
+                .map_err(crate::agent_access::github_proof_error)?;
+            unselected_services = services
+                .iter()
+                .filter(|service| *service != &connection.service)
+                .cloned()
+                .collect::<Vec<_>>();
+            unselected_services.as_slice()
+        } else {
+            services
+        };
+        let connection_checks;
+        let services = if let Some(catalog) = catalog {
+            let Some(checks) = catalog.connection_checks(bindings, services) else {
+                return Ok(false);
+            };
+            connection_checks = checks;
+            connection_checks.as_slice()
+        } else {
+            services
+        };
+        if services.is_empty() {
+            return Ok(true);
+        }
         if matches!(&record.decision, Some(AgentAccessDecision::Approved { authorization, .. }) if authorization.authority_id.starts_with("owner-api:"))
         {
             let (context, credential) = self.authority(record).await?;
@@ -247,20 +371,23 @@ impl AgentAccessWorker {
             Phase::Connecting => {
                 if self.connections_ready(record).await? {
                     if sandbox.status == SandboxStatus::Active {
-                        waiting_quiet::schedule(&self.store, record, &sandbox, async { Ok(true) })
-                            .await?;
+                        waiting_quiet::schedule(
+                            &self.store,
+                            record,
+                            &sandbox,
+                            self.github_runtime_ready(record, &sandbox),
+                        )
+                        .await?;
                     } else {
                         self.advance(record, Phase::WaitingQuiet).await?;
                     }
                 }
             }
             Phase::WaitingQuiet => {
-                waiting_quiet::schedule(
-                    &self.store,
-                    record,
-                    &sandbox,
-                    self.connections_ready(record),
-                )
+                waiting_quiet::schedule(&self.store, record, &sandbox, async {
+                    Ok(self.connections_ready(record).await?
+                        && self.github_runtime_ready(record, &sandbox).await?)
+                })
                 .await?;
             }
             Phase::Updating => self.updated(record, &agent, &sandbox).await?,
@@ -274,6 +401,29 @@ impl AgentAccessWorker {
             Phase::Pending | Phase::Succeeded | Phase::Denied | Phase::Failed => {}
         }
         Ok(())
+    }
+
+    async fn github_runtime_ready(
+        &self,
+        record: &AgentAccessRecord,
+        sandbox: &layer2_core::sandbox::Sandbox,
+    ) -> Result<bool, AgentAccessError> {
+        if record.approved_connection().is_none() {
+            return Ok(true);
+        }
+        let runtime = self
+            .github_runtime
+            .as_ref()
+            .ok_or(AgentAccessError::Unavailable)?;
+        let binding = sandbox.runtime.as_ref().ok_or(AgentAccessError::Conflict)?;
+        let handle = layer3_adapter::RuntimeHandle::new(&binding.runtime_id);
+        let status = tokio::time::timeout(Duration::from_secs(5), runtime.runtime_status(&handle))
+            .await
+            .map_err(|_| AgentAccessError::Unavailable)?
+            .map_err(|_| AgentAccessError::Unavailable)?;
+        Ok(status.exact_github_credential_route
+            && status.credential_ready
+            && sandbox.runtime_process_matches(&status).unwrap_or(false))
     }
 
     async fn advance(

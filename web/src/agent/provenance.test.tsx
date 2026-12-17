@@ -1,7 +1,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { ReactNode } from 'react';
-import type { AgentProvenance } from '@cma/client';
+import { ApiError, type AgentProvenance } from '@cma/client';
 import { CmaClientProvider } from '../api/context';
 import { unavailableClient } from '../api/client';
 import { useAgentProvenance } from './provenance';
@@ -43,7 +43,7 @@ it('clears privileged facts across client changes, including an identical read f
   client = { ...client };
   rerender();
   expect(result.current).toEqual({ status: 'loading', agentId: 'agt_one' });
-  expect(readAgentProvenance.mock.calls[0]?.[1].signal.aborted).toBe(true);
+  await waitFor(() => expect(readAgentProvenance).toHaveBeenCalledTimes(2));
   await act(async () => pending.resolve({ ...value, details: undefined }));
   expect(result.current.status).toBe('ready');
   expect(result.current.status === 'ready' && result.current.value.details).toBeUndefined();
@@ -80,13 +80,17 @@ it('refuses a mismatched reply and ignores a late reply for a previous Agent', a
     initialProps: { id: 'agt_one' },
     wrapper,
   });
+  await waitFor(() => expect(readAgentProvenance).toHaveBeenCalledOnce());
   rerender({ id: 'agt_two' });
+  expect(readAgentProvenance).toHaveBeenNthCalledWith(1, 'agt_one', {
+    signal: expect.objectContaining({ aborted: true }),
+  });
   await waitFor(() => expect(result.current.status).toBe('unavailable'));
   await act(async () => pending.resolve(value));
   expect(result.current).toEqual({ status: 'unavailable', agentId: 'agt_two' });
 });
 
-it('polls without overlap, clears facts after refusal and cancels on unmount', async () => {
+it('refreshes stale facts only on foreground use and cancels an outstanding read', async () => {
   vi.useFakeTimers();
   const pending = deferred();
   const readAgentProvenance = vi
@@ -98,18 +102,25 @@ it('polls without overlap, clears facts after refusal and cancels on unmount', a
   const wrapper = ({ children }: { children: ReactNode }) => (
     <CmaClientProvider client={client}>{children}</CmaClientProvider>
   );
-  const { result, unmount } = renderHook(() => useAgentProvenance('agt_one', true), { wrapper });
+  const hook = renderHook(({ enabled }) => useAgentProvenance('agt_one', enabled), {
+    initialProps: { enabled: true },
+    wrapper,
+  });
   await act(async () => {});
-  expect(result.current.status).toBe('ready');
-  await act(async () => vi.advanceTimersByTimeAsync(60_000));
-  expect(result.current).toEqual({ status: 'unavailable', agentId: 'agt_one' });
-  await act(async () => document.dispatchEvent(new Event('visibilitychange')));
-  await act(async () => vi.advanceTimersByTimeAsync(120_000));
+  expect(hook.result.current.status).toBe('ready');
+  await act(() => vi.advanceTimersByTimeAsync(300_000));
+  expect(readAgentProvenance).toHaveBeenCalledOnce();
+  await act(async () => window.dispatchEvent(new Event('focus')));
+  expect(readAgentProvenance).toHaveBeenCalledTimes(2);
+  expect(hook.result.current).toEqual({ status: 'unavailable', agentId: 'agt_one' });
+  hook.rerender({ enabled: false });
+  hook.rerender({ enabled: true });
+  await act(async () => {});
   expect(readAgentProvenance).toHaveBeenCalledTimes(3);
-  unmount();
+  hook.unmount();
   expect(readAgentProvenance.mock.calls[2]?.[1].signal.aborted).toBe(true);
   await act(async () => pending.resolve(value));
-  await act(async () => vi.advanceTimersByTimeAsync(60_000));
+  await act(() => vi.advanceTimersByTimeAsync(300_000));
   expect(readAgentProvenance).toHaveBeenCalledTimes(3);
 });
 
@@ -123,6 +134,28 @@ it('waits until the page is visible to fetch optional facts', async () => {
   const { result } = renderHook(() => useAgentProvenance('agt_one', true), { wrapper });
   expect(readAgentProvenance).not.toHaveBeenCalled();
   visibility.mockReturnValue('visible');
-  await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+  await act(async () => document.dispatchEvent(new Event('visibilitychange', { bubbles: true })));
   expect(result.current.status).toBe('ready');
+});
+
+it('waits out a transient retry floor before restoring an empty optional detail', async () => {
+  vi.useFakeTimers();
+  vi.spyOn(Math, 'random').mockReturnValue(0);
+  const empty = { ...value, details: undefined };
+  const readAgentProvenance = vi
+    .fn()
+    .mockRejectedValueOnce(new ApiError(503, 'Fixture outage', undefined, undefined, 2000))
+    .mockResolvedValueOnce(empty);
+  const client = { ...unavailableClient, readAgentProvenance };
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <CmaClientProvider client={client}>{children}</CmaClientProvider>
+  );
+  const hook = renderHook(() => useAgentProvenance('agt_one', true), { wrapper });
+  expect(hook.result.current).toEqual({ status: 'loading', agentId: 'agt_one' });
+  await act(async () => {});
+  expect(hook.result.current).toEqual({ status: 'unavailable', agentId: 'agt_one' });
+  await act(() => vi.advanceTimersByTimeAsync(1999));
+  expect(readAgentProvenance).toHaveBeenCalledTimes(1);
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  expect(hook.result.current).toEqual({ status: 'ready', agentId: 'agt_one', value: empty });
 });

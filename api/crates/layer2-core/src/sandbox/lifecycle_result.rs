@@ -2,7 +2,8 @@
 use serde::Serialize;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use super::{Sandbox, SandboxLifecycleOperation, SandboxStatus, SandboxWorkStep};
+use super::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use super::{Sandbox, SandboxStatus};
 
 mod admission;
 pub use admission::SandboxLifecycleAdmission;
@@ -10,6 +11,70 @@ pub use admission::SandboxLifecycleAdmission;
 pub const LIFECYCLE_RESULT_SECONDS: u64 = 90;
 
 impl super::SandboxService {
+    /// Resolve only the caller's own durable commands on this authorized page.
+    pub async fn inventory_command_results(
+        &self,
+        caller: &crate::Caller,
+        sandboxes: &[&Sandbox],
+    ) -> Result<
+        std::collections::BTreeMap<crate::SandboxId, SandboxLifecycleResult>,
+        super::SandboxServiceError,
+    > {
+        let commands: Vec<_> = sandboxes
+            .iter()
+            .copied()
+            .filter(|sandbox| {
+                sandbox.owner == caller.subject
+                    && SandboxLifecycleAdmission::uses_command_receipt(sandbox)
+            })
+            .collect();
+        if commands.is_empty() {
+            return Ok(Default::default());
+        }
+        let admissions = self
+            .store
+            .lifecycle_result_admissions(&commands)
+            .await
+            .map_err(|_| {
+                super::SandboxServiceError::Unavailable("lifecycle admission unavailable".into())
+            })?;
+        let now = SystemTime::now();
+        let can_retire = caller.require(crate::Capability::DeleteOwnSandbox).is_ok();
+        Ok(commands
+            .into_iter()
+            .filter_map(|sandbox| {
+                SandboxLifecycleResult::observe_with_admission(
+                    sandbox,
+                    None,
+                    admissions.get(&sandbox.id),
+                    now,
+                    can_retire,
+                )
+                .map(|result| (sandbox.id.clone(), result))
+            })
+            .collect())
+    }
+
+    /// Rotations need no additional admission reads for the owner's inventory.
+    pub fn rotation_lifecycle_result(
+        &self,
+        caller: &crate::Caller,
+        sandbox: &Sandbox,
+    ) -> Option<SandboxLifecycleResult> {
+        if sandbox.owner != caller.subject
+            || (sandbox.status != SandboxStatus::Rotating && !runtime_update_parked(sandbox))
+        {
+            return None;
+        }
+        SandboxLifecycleResult::observe_with_admission(
+            sandbox,
+            None,
+            None,
+            SystemTime::now(),
+            caller.require(crate::Capability::DeleteOwnSandbox).is_ok(),
+        )
+    }
+
     pub async fn lifecycle_result(
         &self,
         caller: &crate::Caller,
@@ -18,7 +83,9 @@ impl super::SandboxService {
         if sandbox.owner != caller.subject {
             return Ok(None);
         }
-        let retirement = if sandbox.status == SandboxStatus::Retiring {
+        let retirement = if sandbox.status == SandboxStatus::Retiring
+            && !SandboxLifecycleAdmission::uses_command_receipt(sandbox)
+        {
             self.store
                 .retirement_admitted_at(&sandbox.id)
                 .await
@@ -30,9 +97,11 @@ impl super::SandboxService {
         } else {
             None
         };
-        let failed_admission = if sandbox.status == SandboxStatus::Failed {
+        let admission = if sandbox.status == SandboxStatus::Failed
+            || SandboxLifecycleAdmission::uses_command_receipt(sandbox)
+        {
             self.store
-                .failed_lifecycle_admission(sandbox)
+                .lifecycle_result_admission(sandbox)
                 .await
                 .map_err(|_| {
                     super::SandboxServiceError::Unavailable(
@@ -45,7 +114,7 @@ impl super::SandboxService {
         Ok(SandboxLifecycleResult::observe_with_admission(
             sandbox,
             retirement.as_deref(),
-            failed_admission.as_ref(),
+            admission.as_ref(),
             SystemTime::now(),
             caller.require(crate::Capability::DeleteOwnSandbox).is_ok(),
         ))
@@ -80,6 +149,8 @@ pub struct SandboxLifecycleResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub result_due_at: Option<String>,
     pub continuing: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owner_slot_released: Option<bool>,
     pub actions: Vec<SandboxLifecycleAction>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub retry_after_seconds: Option<u64>,
@@ -100,12 +171,34 @@ impl SandboxLifecycleResult {
     pub fn observe_with_admission(
         sandbox: &Sandbox,
         retirement_admitted_at: Option<&str>,
-        failed_admission: Option<&SandboxLifecycleAdmission>,
+        admission: Option<&SandboxLifecycleAdmission>,
         now: SystemTime,
         owner_can_retire: bool,
     ) -> Option<Self> {
+        if sandbox.status == SandboxStatus::Retiring {
+            let exhausted = sandbox.retirement_retry_exhausted();
+            let lease = sandbox.in_flight_operation();
+            let observation = if let Some(lease) = lease {
+                Self::from_lease(lease, admission, now, exhausted)
+            } else {
+                retirement_admitted_at.and_then(|at| {
+                    Self::from_admission(format!("{}:retire:{at}", sandbox.id), at, now, exhausted)
+                })
+            };
+            let mut result = observation.unwrap_or_else(Self::unknown_failure);
+            result.owner_slot_released = Some(sandbox.retirement_released_owner_slot());
+            if exhausted {
+                result.code = Some("retirement_retry_exhausted");
+            } else if lease.is_none() && retirement_admitted_at.is_none() {
+                result.state = SandboxLifecycleResultState::InProgress;
+                result.code = None;
+                result.continuing = true;
+                result.retry_after_seconds = Some(5);
+            }
+            return Some(result);
+        }
         let mut result = if sandbox.status == SandboxStatus::Failed {
-            failed_admission
+            admission
                 .and_then(|admission| {
                     Self::from_admission(
                         admission.operation_id.clone(),
@@ -116,30 +209,36 @@ impl SandboxLifecycleResult {
                 })
                 .unwrap_or_else(Self::unknown_failure)
         } else {
-            let (operation_id, started_at) = if sandbox.status == SandboxStatus::Retiring {
-                let at = retirement_admitted_at?;
-                (format!("{}:retire:{at}", sandbox.id), at)
-            } else if let Some(operation) = &sandbox.lifecycle.operation {
-                let authority = operation.authority();
-                (
-                    authority.operation_id.clone(),
-                    authority.requested_at.as_str(),
-                )
-            } else if matches!(
-                sandbox.status,
-                SandboxStatus::Provisioning | SandboxStatus::Installing
-            ) {
-                (
+            let parked = runtime_update_parked(sandbox);
+            let mut result = if let Some(lease) = sandbox.in_flight_operation() {
+                Self::from_lease(lease, admission, now, false)
+            } else if parked {
+                Self::from_lease(sandbox.operation_lease()?, None, now, true)
+            } else if sandbox.status == SandboxStatus::Paused {
+                let (fence, code) = sandbox.lifecycle.committed_revive_failure?;
+                let lease = sandbox.operation_lease()?;
+                if lease.op_fence != fence || sandbox.is_runtime_loss_revive(lease) {
+                    return None;
+                }
+                let mut result = Self::from_lease(lease, admission, now, true)?;
+                result.code = Some(code);
+                Some(result)
+            } else if sandbox.status == SandboxStatus::Provisioning {
+                Self::from_admission(
                     format!("{}:create:{}", sandbox.id, sandbox.created_at),
-                    sandbox.created_at.as_str(),
+                    &sandbox.created_at,
+                    now,
+                    false,
                 )
             } else {
-                return None;
-            };
-            let parked = runtime_update_parked(sandbox);
-            let mut result = Self::from_admission(operation_id, started_at, now, parked)?;
+                None
+            }?;
             if parked {
                 result.code = Some("runtime_update_parked");
+            } else if result.state == SandboxLifecycleResultState::RecoverablePending
+                && stalled_runtime_rotation(sandbox)
+            {
+                result.code = Some("runtime_update_stalled");
             }
             result
         };
@@ -163,6 +262,7 @@ impl SandboxLifecycleResult {
             started_at: None,
             result_due_at: None,
             continuing: false,
+            owner_slot_released: None,
             actions: vec![SandboxLifecycleAction::Observe],
             retry_after_seconds: None,
         }
@@ -213,43 +313,90 @@ impl SandboxLifecycleResult {
             started_at: Some(started_at.into()),
             result_due_at: Some(crate::rfc3339_at(UNIX_EPOCH + Duration::from_secs(due))),
             continuing: !failed,
+            owner_slot_released: None,
             actions: vec![SandboxLifecycleAction::Observe],
             retry_after_seconds: (!failed).then_some(5),
         })
+    }
+
+    fn from_lease(
+        lease: &ActiveOpLease,
+        admission: Option<&SandboxLifecycleAdmission>,
+        now: SystemTime,
+        failed: bool,
+    ) -> Option<Self> {
+        if let Some(proof) = admission.filter(|proof| proof.operation_id == lease.op_id) {
+            return Self::from_admission(lease.op_id.clone(), &proof.requested_at, now, failed);
+        }
+        // Takeover preserves the original hard deadline. Lease expiry only
+        // measures how long the current worker holds custody.
+        let started_at = crate::rfc3339_at(UNIX_EPOCH.checked_add(lease_started_at(lease)?)?);
+        Self::from_admission(lease.op_id.clone(), &started_at, now, failed)
     }
 }
 
 // Use the same model and successor checks as owner DELETE and its commit.
 // Corrupt/held snapshots must not promise a destructive action.
 fn retirement_admissible(sandbox: &Sandbox) -> bool {
+    let Some(at_ms) = crate::seconds_from_rfc3339(&sandbox.updated_at)
+        .and_then(|seconds| i64::try_from(seconds).ok())
+        .and_then(|seconds| seconds.checked_mul(1_000))
+    else {
+        return false;
+    };
+    let probe_id = format!("{}:retire-observation:{}", sandbox.id, sandbox.revision);
+    let Some(lease) = ActiveOpLease::successor(
+        sandbox.operation_lease(),
+        probe_id,
+        MajorOpKind::RetireSandbox,
+        "observer".into(),
+        at_ms,
+    ) else {
+        return false;
+    };
     let mut next = sandbox.clone();
     sandbox.validate().is_ok()
-        && next.begin_retirement(sandbox.updated_at.clone()).is_ok()
-        && next.validate().is_ok()
+        && next
+            .begin_retirement(sandbox.updated_at.clone(), lease)
+            .is_ok()
         && sandbox.validate_retirement_archive_successor(&next).is_ok()
 }
 
-fn runtime_update_parked(sandbox: &Sandbox) -> bool {
+fn stalled_runtime_rotation(sandbox: &Sandbox) -> bool {
+    sandbox.status == SandboxStatus::Rotating
+        && sandbox
+            .in_flight_operation()
+            .is_some_and(|lease| lease.phase == OpExecPhase::FencingRollback)
+}
+
+pub fn runtime_update_parked(sandbox: &Sandbox) -> bool {
     let Some(request) = sandbox.runtime_update_request() else {
         return false;
     };
-    if request.started_at.is_none()
-        || request.completed_at.is_some()
-        || request.failure.is_none()
-        || sandbox.work.step != SandboxWorkStep::None
-        || sandbox.work.lease.is_some()
-        || sandbox.admitted_runtime_update_target() != Some(request.target_version.as_str())
-    {
+    let Some(lease) = sandbox.operation_lease() else {
         return false;
-    }
-    match (&sandbox.status, &sandbox.lifecycle.operation) {
-        (
-            SandboxStatus::Rotating,
-            Some(SandboxLifecycleOperation::ImageRotation { authority, .. }),
-        ) => request.started_at.as_deref() == Some(authority.requested_at.as_str()),
-        (SandboxStatus::Reviving, Some(SandboxLifecycleOperation::Revive { .. })) => true,
-        _ => false,
-    }
+    };
+    // A failed update becomes a settled result after the original runtime returns
+    // to Active or after the rollback worker confirms absence and publishes Paused.
+    matches!(
+        sandbox.status,
+        SandboxStatus::Active | SandboxStatus::Paused
+    ) && lease.op_kind == MajorOpKind::UpdateSandboxImage
+        && lease.phase == OpExecPhase::FencingRollback
+        && request.completed_at.is_none()
+        && request.failure.is_some()
+        && request
+            .started_at
+            .as_deref()
+            .and_then(crate::seconds_from_rfc3339)
+            .zip(lease_started_at(lease))
+            .is_some_and(|(started, admitted)| started == admitted.as_secs())
+}
+
+fn lease_started_at(lease: &ActiveOpLease) -> Option<Duration> {
+    let budget_ms = i64::try_from(lease.op_kind.hard_deadline().as_millis()).ok()?;
+    let admitted_ms = u64::try_from(lease.deadline_at_ms.checked_sub(budget_ms)?).ok()?;
+    Some(Duration::from_millis(admitted_ms))
 }
 
 #[cfg(test)]

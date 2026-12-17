@@ -27,3 +27,13 @@ pub(super) async fn inspect<A: SandboxAdapter + ?Sized>(
         status,
     }))
 }
+
+/// Wait for independent read admission, then inspect through the adapter.
+pub(super) async fn inspect_after<A: SandboxAdapter + ?Sized>(
+    adapter: &A,
+    request: &RuntimeAdoptionRequest,
+    admission: &crate::InspectionAdmission,
+) -> Result<Option<RuntimeInspection>> {
+    admission.wait().await?;
+    adapter.inspect_runtime(request).await
+}

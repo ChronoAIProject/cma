@@ -43,8 +43,7 @@ pub(super) fn worktree_indexes() -> Vec<IndexModel> {
 pub(super) async fn ensure_indexes(
     collection: &Collection<Document>,
 ) -> Result<(), layer2_core::StoreError> {
-    collection
-        .create_indexes(worktree_indexes())
+    crate::store::schema::startup_indexes(collection, worktree_indexes())
         .await
         .map(|_| ())
         .map_err(|error| layer2_core::StoreError::Unavailable(format!("worktree indexes: {error}")))
@@ -67,6 +66,27 @@ pub(super) fn worktree_document(worktree: &Worktree) -> Result<Document, Sandbox
 
 pub(super) fn read_worktree(document: &Document) -> Result<Worktree, SandboxStoreError> {
     let worktree: Worktree = read_record(document).map_err(SandboxStoreError::Corrupt)?;
+    validate_worktree_record(document, worktree)
+}
+
+pub(super) fn read_list_worktree(bytes: &[u8]) -> Result<Worktree, SandboxStoreError> {
+    #[derive(serde::Deserialize)]
+    struct Row {
+        record: Worktree,
+        #[serde(flatten)]
+        fields: Document,
+    }
+    let row: Row = tracing::debug_span!(target: "cma.agent_inventory", "bson_decode")
+        .in_scope(|| mongodb::bson::deserialize_from_slice(bytes))
+        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+    require_version(&row.fields).map_err(SandboxStoreError::Corrupt)?;
+    validate_worktree_record(&row.fields, row.record)
+}
+
+fn validate_worktree_record(
+    document: &Document,
+    worktree: Worktree,
+) -> Result<Worktree, SandboxStoreError> {
     let status = record_bson(&worktree.status).map_err(SandboxStoreError::Corrupt)?;
     let revision =
         signed(worktree.revision, "worktree revision").map_err(SandboxStoreError::Corrupt)?;

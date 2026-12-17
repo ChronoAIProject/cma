@@ -36,6 +36,17 @@ export const integer: Parser<number> = (value) => {
   return value;
 };
 
+export function isSignedInt32(value: unknown): value is number {
+  return (
+    typeof value === 'number' && Number.isInteger(value) && value >= -(2 ** 31) && value < 2 ** 31
+  );
+}
+
+export const signedInt32: Parser<number> = (value) => {
+  if (!isSignedInt32(value)) throw new ProtocolError('expected a signed 32-bit integer');
+  return value;
+};
+
 export const positiveInteger: Parser<number> = (value) => {
   const parsed = integer(value);
   if (parsed === 0) throw new ProtocolError('expected a positive safe integer');
@@ -64,6 +75,16 @@ export function enumeration<const Values extends readonly string[]>(
     if (typeof value !== 'string' || !values.includes(value))
       throw new ProtocolError(`expected one of ${values.join(', ')}`);
     return value;
+  };
+}
+
+/** Normalize future string values in display-oriented reads. Malformed values still fail. */
+export function enumerationOrUnknown<const Values extends readonly string[]>(
+  ...values: Values
+): Parser<Values[number] | 'unknown'> {
+  return (value) => {
+    const parsed = text(value);
+    return values.includes(parsed) ? parsed : 'unknown';
   };
 }
 

@@ -144,6 +144,7 @@ async fn diagnostic_worker_refusal_preserves_dependency_reason_and_recovery() {
             Some(workers.clone()),
             false,
             Some(capture.recorder.clone()),
+            None,
         );
         tokio::task::yield_now().await;
         let (status, body) = response(&app, "/ready").await;
@@ -249,6 +250,7 @@ async fn diagnostic_pending_and_stale_responses_are_distinct() {
         "pending"
     );
     sender.send_replace(Some(CompletedCheck {
+        started: Instant::now(),
         completed: Instant::now(),
         checked_at: "2026-11-12T00:00:00Z".into(),
         duration_ms: 10,

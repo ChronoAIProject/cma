@@ -1,4 +1,4 @@
-import { memo, useContext } from 'react';
+import { memo, useContext, useId, type ReactNode } from 'react';
 import Markdown, { defaultUrlTransform, type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkCjkFriendly from 'remark-cjk-friendly/parseOnly';
@@ -11,7 +11,20 @@ import {
   safeHttpUrl,
 } from './mediaSources';
 import { CodeBlock, CodeStreamingContext } from './CodeBlock';
+import { remarkLinkSemicolon } from './remarkLinkSemicolon';
+import { isSandboxLocalHost } from './sandboxLocalHost';
+import { streamingCaret } from './streamingCaret';
 import './MessageContent.css';
+
+function SandboxLocalAddress({ children }: { readonly children: ReactNode }) {
+  const id = useId();
+  return (
+    <span role="group" tabIndex={0} aria-labelledby={id} aria-describedby={`${id}-description`}>
+      <span id={id}>{children}</span> (
+      <span id={`${id}-description`}>This address works only inside the Sandbox.</span>)
+    </span>
+  );
+}
 
 const components: Components = {
   h1: ({ children }) => <h2>{children}</h2>,
@@ -50,6 +63,8 @@ const components: Components = {
         </a>
       );
     const safeHref = safeHttpUrl(href);
+    if (safeHref && isSandboxLocalHost(new URL(safeHref).hostname))
+      return <SandboxLocalAddress>{children}</SandboxLocalAddress>;
     const path = messageFilePath(href, access?.workingDirectory);
     if (href && (safeHref || (access && path)) && messageMediaType(safeHref ?? path ?? '')) {
       return <MessageMedia src={href} label={typeof children === 'string' ? children : 'Media'} />;
@@ -75,6 +90,7 @@ const inertComponents: Components = {
   ...components,
   a: ({ children }) => <span>{children}</span>,
   img: ({ alt }) => <span>{alt}</span>,
+  pre: ({ children }) => <CodeBlock keyboardScroll>{children}</CodeBlock>,
 };
 export const MessageContent = memo(function MessageContent({
   content,
@@ -91,7 +107,25 @@ export const MessageContent = memo(function MessageContent({
       <div className="agent-content" data-streaming={streaming ? '' : undefined}>
         {/* Default HTML handling preserves placeholders and markup as inert text. */}
         <Markdown
-          remarkPlugins={[remarkGfm, remarkCjkFriendly]}
+          remarkPlugins={[remarkGfm, remarkCjkFriendly, remarkLinkSemicolon]}
+          rehypePlugins={
+            streaming
+              ? [
+                  [
+                    streamingCaret,
+                    (href: string) => {
+                      const path = messageFilePath(href, access?.workingDirectory);
+                      const remote = safeHttpUrl(href);
+                      if (remote && isSandboxLocalHost(new URL(remote).hostname)) return false;
+                      const source = remote ?? (access ? path : undefined);
+                      return (
+                        !inertResources && source !== undefined && Boolean(messageMediaType(source))
+                      );
+                    },
+                  ],
+                ]
+              : undefined
+          }
           components={inertResources ? inertComponents : components}
           urlTransform={(url) =>
             messageFilePath(url, access?.workingDirectory) === undefined

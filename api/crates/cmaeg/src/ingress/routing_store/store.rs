@@ -1,3 +1,6 @@
+#[path = "admission.rs"]
+mod admission;
+
 use super::{codec, types::*, Candidate};
 use crate::ingress::admission_trace::{self as trace, Stage};
 use crate::records::{AuthorityGuard, RecordClient, RecordError};
@@ -12,6 +15,9 @@ use std::{
 
 #[derive(Clone)]
 pub struct PlanStore {
+    pub(crate) start_fence: Option<Arc<crate::turns::routed::observability_fence::StartFence>>,
+    pub(super) ingress_timings: super::ingress_timing::LocalTimings,
+    pub(crate) start_measurement: Option<crate::telemetry::provider_start::Measurement>,
     pub(super) records: RecordClient,
     pub(super) keys: Arc<MasterKeyRing>,
     pub(super) clock: Arc<dyn Fn() -> i64 + Send + Sync>,
@@ -20,7 +26,10 @@ pub struct PlanStore {
 impl PlanStore {
     pub fn new(records: RecordClient, keys: Arc<MasterKeyRing>) -> Self {
         Self {
+            ingress_timings: Default::default(),
+            start_fence: None,
             admission_queue: None,
+            start_measurement: None,
             records: records.interactions(),
             keys,
             clock: Arc::new(|| {
@@ -29,6 +38,14 @@ impl PlanStore {
                     .map_or(0, |time| time.as_secs().try_into().unwrap_or(i64::MAX))
             }),
         }
+    }
+
+    pub fn with_start_measurement(
+        mut self,
+        measurement: crate::telemetry::provider_start::Measurement,
+    ) -> Self {
+        self.start_measurement = Some(measurement);
+        self
     }
 
     #[cfg(test)]
@@ -128,11 +145,20 @@ impl PlanStore {
         }
     }
 
-    /// Returns after the root and payload verify and any installed admission
-    /// queue acknowledges every target. Queue failure retains the original root.
+    /// Returns after confirmed immutable payload/root writes and any installed
+    /// admission queue acknowledges every target. Queue failure retains the original root.
     /// A duplicate logical request restores the original plan despite policy edits.
     pub async fn admit(&self, candidate: &Candidate) -> Result<AdmittedPlan, AdmissionError> {
-        self.admit_inner(candidate, None).await
+        self.admit_inner(candidate, None, true).await
+    }
+
+    /// The ingress replay lookup already missed. The create-only root still
+    /// resolves racing writers and restores the durable winner on conflict.
+    pub(crate) async fn admit_after_miss(
+        &self,
+        candidate: &Candidate,
+    ) -> Result<AdmittedPlan, AdmissionError> {
+        self.admit_inner(candidate, None, false).await
     }
 
     /// GitHub-only admission root. The channel version is guarded in the same
@@ -151,65 +177,9 @@ impl PlanStore {
                 channel_version,
                 authority_guards.to_vec(),
             )),
+            true,
         )
         .await
-    }
-
-    async fn admit_inner(
-        &self,
-        candidate: &Candidate,
-        github_guard: Option<(String, u64, Vec<AuthorityGuard>)>,
-    ) -> Result<AdmittedPlan, AdmissionError> {
-        candidate.live((self.clock)())?;
-        if let Some(plan) = self.load(candidate.identity()).await? {
-            return self.queue_committed(same_request(candidate, plan)?).await;
-        }
-        for (index, chunk) in candidate.bytes.chunks(CHUNK_BYTES).enumerate() {
-            candidate.live((self.clock)())?;
-            let bytes = codec::chunk_bytes(&candidate.manifest, index, chunk)?;
-            trace::admission(
-                Stage::ChunkWrite,
-                self.create_immutable(
-                    &candidate.manifest.chunk_id(index),
-                    &candidate.manifest,
-                    &bytes,
-                ),
-            )
-            .await?;
-        }
-        candidate.live((self.clock)())?;
-        let manifest = &candidate.manifest;
-        let bytes = codec::encode(manifest)?;
-        let result = trace::record(
-            Stage::RootWrite,
-            self.create_root(manifest, &bytes, github_guard),
-        )
-        .await;
-        if matches!(&result, Err(RecordError::GuardConflict { .. })) {
-            return Err(AdmissionError::GuardConflict);
-        }
-        match result {
-            Ok(()) | Err(RecordError::Conflict { .. }) | Err(RecordError::Unavailable(_)) => {
-                // A lost response is resolved by reading the immutable root. A
-                // competing same-body candidate may have a different routing plan.
-                let readback = async {
-                    if matches!(result, Err(RecordError::Conflict { .. })) {
-                        self.load_conflicting_root(&manifest.identity).await
-                    } else {
-                        self.load(&manifest.identity).await
-                    }
-                };
-                match trace::admission(Stage::RootReadback, readback).await {
-                    Ok(Some(plan)) => self.queue_committed(same_request(candidate, plan)?).await,
-                    Ok(None) if matches!(result, Err(RecordError::Conflict { .. })) => {
-                        Err(AdmissionError::ExpiredOrUnavailable)
-                    }
-                    Ok(None) | Err(AdmissionError::Unavailable) => Err(AdmissionError::Uncertain),
-                    Err(error) => Err(error),
-                }
-            }
-            Err(_) => Err(AdmissionError::Unavailable),
-        }
     }
 
     /// A retained record can be read after event authority expires. This never
@@ -234,17 +204,43 @@ impl PlanStore {
         &self,
         identity: &EventIdentity,
     ) -> Result<Option<AdmittedPlan>, AdmissionError> {
+        self.load_root_attempt(identity, None)
+            .await
+            .map(|value| value.map(|(plan, _)| plan))
+    }
+
+    /// Ciphertext includes a fresh encryption nonce for this root write attempt.
+    /// Equal plans alone cannot distinguish a replay whose ticket was consumed.
+    async fn load_root_attempt(
+        &self,
+        identity: &EventIdentity,
+        attempted_blob: Option<&[u8]>,
+    ) -> Result<Option<(AdmittedPlan, bool)>, AdmissionError> {
         identity.validate()?;
         let id = identity.admission_id();
-        let Some(bytes) = self.read(&id).await? else {
-            return Ok(None);
+        let read = self
+            .records
+            .read_by_id(&id)
+            .map_err(|_| AdmissionError::Corrupt)?;
+        let value = match read.await {
+            Ok(value) => value,
+            Err(RecordError::NotFound) => return Ok(None),
+            Err(_) => return Err(AdmissionError::Unavailable),
         };
-        let manifest: Manifest = codec::decode(&bytes)?;
+        if value.version != 1 {
+            return Err(AdmissionError::Corrupt);
+        }
+        let own_write = attempted_blob == Some(value.blob.as_slice());
+        let opened =
+            open_interaction(&self.keys, &id, &value.blob).map_err(|_| AdmissionError::Corrupt)?;
+        let manifest: Manifest = codec::decode(&opened.payload)?;
         manifest.validate((self.clock)())?;
         if manifest.identity != *identity || manifest.id != id {
             return Err(AdmissionError::Corrupt);
         }
-        self.restore(&manifest).await.map(Some)
+        self.restore(&manifest)
+            .await
+            .map(|plan| Some((plan, own_write)))
     }
 
     pub async fn inspect(&self, candidate: &Candidate) -> Result<AdmissionState, AdmissionError> {
@@ -384,41 +380,11 @@ impl PlanStore {
                 }
             })
     }
-
-    pub(super) async fn create_guarded(
-        &self,
-        id: &str,
-        manifest: &Manifest,
-        bytes: &[u8],
-        channel_record_id: &str,
-        channel_version: u64,
-        authority_guards: &[AuthorityGuard],
-    ) -> Result<(), RecordError> {
-        let blob = seal_interaction(&self.keys, id, bytes)
-            .map_err(|_| RecordError::Rejected("routed record encryption failed".into()))?;
-        let version = self
-            .records
-            .put_interaction_guarded(
-                id,
-                &manifest.identity.owner,
-                &blob,
-                manifest.retained_until,
-                channel_record_id,
-                channel_version,
-                authority_guards,
-            )
-            .await?;
-        if version == 1 {
-            Ok(())
-        } else {
-            Err(RecordError::Malformed("invalid create version".into()))
-        }
-    }
 }
 
 fn same_request(candidate: &Candidate, plan: AdmittedPlan) -> Result<AdmittedPlan, AdmissionError> {
     if plan.is_compatibility() {
-        let incoming: AdmittedPlan = codec::decode(&candidate.bytes)?;
+        let incoming = candidate.prepared_plan();
         let [target] = incoming.targets.as_slice() else {
             return Err(AdmissionError::Conflict);
         };

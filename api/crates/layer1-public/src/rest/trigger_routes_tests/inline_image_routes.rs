@@ -40,6 +40,15 @@ impl TriggerInlineTargetMaterializer for CredentialMaterializer {
             return Ok(target.clone());
         }
         self.owners.lock().unwrap().push(owner.clone());
+        if target.machine_included() {
+            return if credential.is_none() {
+                Ok(target.clone())
+            } else {
+                Err(TriggerReferenceError::Unavailable {
+                    field: "target.inline.machine_included",
+                })
+            };
+        }
         match credential {
             Some(CREDENTIAL) => Ok(target.clone()),
             Some(_) => Err(TriggerReferenceError::ImageAccessDenied { field: FIELD }),
@@ -77,6 +86,64 @@ async fn write(
     let response = json_response(&app.router, request).await;
     assert!(!response.1.to_string().contains(CREDENTIAL));
     response
+}
+
+#[tokio::test]
+async fn managed_machine_round_trips_and_reports_deployment_unavailability() {
+    let materializer = Arc::new(CredentialMaterializer::default());
+    let app = TestApp::with_inline_materializer(materializer).await;
+    let mut body = inline_body();
+    let inline = body["content"]["target"]["inline"].as_object_mut().unwrap();
+    inline.remove("image");
+    inline.insert("machine_included".into(), json!(true));
+    let (status, created) = write(
+        &app,
+        Method::POST,
+        "/api/v1/triggers",
+        body.clone(),
+        None,
+        "machine-create",
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    assert_eq!(
+        created["draft"]["target"]["inline"]["machine_included"],
+        true
+    );
+    assert!(created["draft"]["target"]["inline"].get("image").is_none());
+    let (status, problem) = write(
+        &app,
+        Method::POST,
+        "/api/v1/triggers",
+        body,
+        Some(CREDENTIAL),
+        "machine-unavailable",
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{problem}");
+    assert_eq!(problem["code"], "trigger_machine_unavailable");
+    assert_eq!(problem["field"], "target.inline.machine_included");
+}
+
+#[tokio::test]
+async fn managed_machine_conflicts_with_custom_image_before_resolution() {
+    let materializer = Arc::new(CredentialMaterializer::default());
+    let app = TestApp::with_inline_materializer(materializer.clone()).await;
+    let mut body = inline_body();
+    body["content"]["target"]["inline"]["machine_included"] = json!(true);
+    let (status, problem) = write(
+        &app,
+        Method::POST,
+        "/api/v1/triggers",
+        body,
+        None,
+        "machine-image-conflict",
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{problem}");
+    assert_eq!(problem["code"], "machine_image_conflict");
+    assert_eq!(problem["field"], FIELD);
+    assert!(materializer.owners.lock().unwrap().is_empty());
 }
 
 #[tokio::test]

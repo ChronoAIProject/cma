@@ -1,0 +1,50 @@
+use super::{quota, Binding, DocumentError, ReclamationStore};
+use mongodb::bson::doc;
+
+impl ReclamationStore {
+    pub(in crate::document_artifacts) async fn ready(&self) -> Result<bool, DocumentError> {
+        let Some(state) = self
+            .ledger
+            .find_one(doc! { "_id": quota::STATE })
+            .max_time(quota::IO)
+            .await
+            .map_err(quota::unavailable)?
+        else {
+            return Ok(false);
+        };
+        Ok(Binding::read(&state, &self.namespace).is_ok() && quota::generation_enabled(&state)?)
+    }
+
+    pub(in crate::document_artifacts) async fn enable_generations(
+        &self,
+    ) -> Result<(), DocumentError> {
+        let state = self
+            .ledger
+            .find_one(doc! { "_id": quota::STATE })
+            .max_time(quota::IO)
+            .await
+            .map_err(quota::unavailable)?
+            .filter(quota::ready)
+            .ok_or(DocumentError::Unavailable)?;
+        let binding = Binding::read(&state, &self.namespace)?;
+        if !quota::generation_enabled(&state)? {
+            let filter = doc! {
+                "_id":quota::STATE, "phase":"ready",
+                "storage_namespace_sha256":binding.namespace,
+                "activation_id":binding.activation, "inventory_sha256":binding.inventory,
+                "storage_namespace_bound_at":binding.bound_at,
+            };
+            let update = doc! {"$set":{"source_generations":true}};
+            let database = self.ledger.client().database(&self.ledger.namespace().db);
+            let updated = cma_service_migrations::effect(
+                &database,
+                doc! {"prepareDocumentReclamation":{"collection":self.ledger.name(),"filter":&filter,"update":&update}},
+                async { self.ledger.update_one(filter, update).await },
+            ).await.map_err(quota::unavailable)?;
+            if updated.matched_count != 1 {
+                return Err(DocumentError::Unavailable);
+            }
+        }
+        Ok(())
+    }
+}

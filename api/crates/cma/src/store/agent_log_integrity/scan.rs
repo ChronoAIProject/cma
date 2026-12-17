@@ -1,12 +1,18 @@
 //! Explicit complete audit; all fallbacks keep caller accounting.
 use super::*;
+use crate::store::transaction_terminal::GuardedTerminal as _;
 use crate::store::{
     cooperative_budget::Policy,
-    execution_sections::{Clock, MonotonicClock},
+    execution_sections::Clock,
+    task_audit::{measure_evidence_read, EvidenceRead},
 };
 use futures_util::TryStreamExt;
 use mongodb::options::ReadConcern;
 use std::future::IntoFuture;
+
+#[path = "scan_options.rs"]
+mod options;
+pub(in crate::store) use options::ScanOptions;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::store) enum IntegrityFailurePolicy {
@@ -126,7 +132,7 @@ async fn scan_complete_log<F>(
     last_seq: u64,
     session: &mut mongodb::ClientSession,
     options: CompleteScanOptions,
-    mut visit: F,
+    visit: F,
 ) -> Result<LogSummary, TransactionLogError>
 where
     F: FnMut(AgentLogEntry) -> Result<(), SandboxStoreError>,
@@ -141,8 +147,7 @@ where
     } else {
         find
     };
-    let row = find
-        .session(&mut *session)
+    let row = measure_evidence_read(EvidenceRead::Agent, find.session(&mut *session))
         .await
         .map_err(TransactionLogError::Driver)?;
     let agent = row
@@ -167,12 +172,74 @@ where
                     TransactionLogError::Domain(SandboxStoreError::Corrupt(_))
                 )
             {
-                let _ = session.abort_transaction().await;
+                let _ = session.abort_guarded().await;
                 proof::quarantine_row(store, row).await?;
             }
             return Err(error);
         }
     }
+    scan_validated(
+        caller,
+        store,
+        (agent_id, last_seq),
+        (agent.as_ref(), row.as_ref()),
+        session,
+        options,
+        visit,
+    )
+    .await
+}
+
+/// Use one Agent snapshot for the trusted-prefix check and its complete audit fallback.
+pub(in crate::store) async fn publication_summary(
+    caller: ScanCaller,
+    store: &MongoSandboxStore,
+    agent: &Agent,
+    row: &Document,
+    session: &mut mongodb::ClientSession,
+) -> Result<LogSummary, TransactionLogError> {
+    if let Some(summary) = trusted_summary(store, agent, row, caller, session, false).await? {
+        return Ok(summary);
+    }
+    let mut entries = Vec::new();
+    let summary = scan_validated(
+        caller,
+        store,
+        (&agent.id, agent.conversation.last_seq),
+        (Some(agent), Some(row)),
+        session,
+        CompleteScanOptions {
+            snapshot: false,
+            failure_policy: IntegrityFailurePolicy::Quarantine,
+        },
+        |entry| {
+            entries.push(entry);
+            Ok(())
+        },
+    )
+    .await?;
+    let checkpoint = semantic::audit_observed(store, agent, &entries, session, Some(row)).await?;
+    Ok(summary.with_semantic(checkpoint))
+}
+
+async fn scan_validated<F>(
+    caller: ScanCaller,
+    store: &MongoSandboxStore,
+    target: (&AgentId, u64),
+    observed: (Option<&Agent>, Option<&Document>),
+    session: &mut mongodb::ClientSession,
+    options: CompleteScanOptions,
+    mut visit: F,
+) -> Result<LogSummary, TransactionLogError>
+where
+    F: FnMut(AgentLogEntry) -> Result<(), SandboxStoreError>,
+{
+    let (agent_id, last_seq) = target;
+    let (agent, row) = observed;
+    let CompleteScanOptions {
+        snapshot,
+        failure_policy,
+    } = options;
     let mut visitor_failed = false;
     let result = scan_collection(
         caller,
@@ -188,7 +255,7 @@ where
                     workspace_id,
                     worktree_id,
                 },
-            ) = (agent.as_ref(), &entry.kind)
+            ) = (agent, &entry.kind)
             {
                 if entry.seq != 1
                     || workspace_id != &agent.workspace_id
@@ -216,8 +283,8 @@ where
             ))
         )
     {
-        let _ = session.abort_transaction().await;
-        if let Some(row) = row.as_ref() {
+        let _ = session.abort_guarded().await;
+        if let Some(row) = row {
             proof::quarantine_row(store, row).await?;
         }
     }
@@ -236,7 +303,7 @@ pub(in crate::store) async fn scan_collection<F, C: Clock>(
 where
     F: FnMut(AgentLogEntry) -> Result<(), SandboxStoreError>,
 {
-    scan_rows(
+    let scan = scan_rows(
         caller,
         collection,
         agent_id,
@@ -247,8 +314,8 @@ where
             known_corrupt: false,
         },
         visit,
-    )
-    .await
+    );
+    measure_evidence_read(EvidenceRead::LegacyScan, scan).await
 }
 
 pub(super) async fn scan_corruption(
@@ -259,7 +326,7 @@ pub(super) async fn scan_corruption(
     session: &mut mongodb::ClientSession,
     options: ScanOptions,
 ) -> Result<LogSummary, TransactionLogError> {
-    scan_rows(
+    let scan = scan_rows(
         caller,
         collection,
         agent_id,
@@ -270,48 +337,10 @@ pub(super) async fn scan_corruption(
             known_corrupt: true,
         },
         |_| Ok(()),
-    )
-    .await
+    );
+    measure_evidence_read(EvidenceRead::LegacyScan, scan).await
 }
 
-pub(in crate::store) struct ScanOptions<C = MonotonicClock> {
-    snapshot: bool,
-    cooperation: Policy,
-    raw_batches: bool,
-    clock: C,
-}
-impl Default for ScanOptions {
-    fn default() -> Self {
-        Self::new(false, Policy::default())
-    }
-}
-impl ScanOptions {
-    pub(in crate::store) fn new(snapshot: bool, cooperation: Policy) -> Self {
-        Self {
-            snapshot,
-            cooperation,
-            raw_batches: cooperation.enabled,
-            clock: MonotonicClock,
-        }
-    }
-    #[cfg(test)]
-    pub(in crate::store) fn with_clock<C: Clock>(self, clock: C) -> ScanOptions<C> {
-        ScanOptions {
-            snapshot: self.snapshot,
-            cooperation: self.cooperation,
-            raw_batches: self.raw_batches,
-            clock,
-        }
-    }
-}
-impl<C> ScanOptions<C> {
-    // Retain the old cooperative delivery as a paired benchmark control.
-    #[cfg(test)]
-    pub(in crate::store) fn with_raw_batches(mut self, enabled: bool) -> Self {
-        self.raw_batches = enabled;
-        self
-    }
-}
 struct ScanMode<C> {
     options: ScanOptions<C>,
     known_corrupt: bool,
@@ -340,11 +369,12 @@ where
         mode.options.cooperation,
         mode.options.clock,
     );
-    if last_seq > PHYSICAL_AGENT_LOG_ENTRIES {
+    let (max_entries, max_bytes) = mode.options.limits;
+    if last_seq > max_entries {
         tracing::warn!(
             limit_kind = "physical_entries",
             existing_entries = last_seq,
-            max_entries = PHYSICAL_AGENT_LOG_ENTRIES,
+            max_entries,
             "Agent log capacity rejected"
         );
         return Err(capacity_error().into());
@@ -354,7 +384,12 @@ where
     let find = raw_log
         .find(mongodb::bson::doc! { "agent_id": agent_id.as_str() })
         .sort(mongodb::bson::doc! { "seq": 1 })
-        .limit(i64::try_from(PHYSICAL_AGENT_LOG_ENTRIES + 1).unwrap_or(i64::MAX));
+        .limit(i64::try_from(max_entries + 1).unwrap_or(i64::MAX));
+    let find = if caller == ScanCaller::CommandReconciliation {
+        find.batch_size(COMMAND_SCAN_BATCH_SIZE)
+    } else {
+        find
+    };
     let find = if mode.options.snapshot {
         find.read_concern(ReadConcern::snapshot())
     } else {
@@ -383,22 +418,24 @@ where
         }
         encoded_bytes = encoded_bytes
             .checked_add(document_bytes)
-            .filter(|total| *total <= PHYSICAL_AGENT_LOG_BYTES)
+            .filter(|total| *total <= max_bytes)
             .ok_or_else(|| {
                 tracing::warn!(
                     limit_kind = "physical_bytes",
                     scanned_entries = entry_count,
                     scanned_bytes = encoded_bytes,
                     document_bytes,
-                    max_bytes = PHYSICAL_AGENT_LOG_BYTES,
+                    max_bytes,
                     "Agent log capacity rejected"
                 );
                 capacity_error()
             })
             .map_err(TransactionLogError::Domain)?;
         visit(entry).map_err(TransactionLogError::Domain)?;
-        head_hash = hash_raw(raw.as_bytes());
         entry_count = expected.unwrap_or_default();
+        if entry_count == last_seq {
+            head_hash = hash_raw(raw.as_bytes());
+        }
         Ok(())
     };
     // Both paths observe initial-find suspension, but only cursor advancement

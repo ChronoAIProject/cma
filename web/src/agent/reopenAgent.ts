@@ -1,9 +1,9 @@
-import { loadAgent } from './loadAgent';
 import { mergeTranscriptSnapshot } from './chronology';
 import { foldAgentEvent, type ConversationState } from './conversation';
 import { foldV2Item } from './transport/projection';
+import { withApprovalProjection } from './transport/externalApprovalProjection';
 import type { CmaWebClient } from '../api/client';
-import type { AgentLoadLineage, ReadyAgent } from './loadAgent';
+import type { AgentLoadLineage, ReadyAgent, loadAgent } from './loadAgent';
 
 /** Reopening a complete view refreshes metadata; replay resumes at its saved cursor. */
 export async function reopenAgent(
@@ -11,27 +11,34 @@ export async function reopenAgent(
   retained: ReadyAgent,
   signal: AbortSignal,
   lineage?: AgentLoadLineage,
-): Promise<ReadyAgent> {
+) {
+  const { id, sandbox } = retained.detail;
+  const workspaceId = retained.workspace.id;
   await retained.v2?.authorize(signal);
+  const attempt = new AbortController();
+  const lifetime = AbortSignal.any([signal, attempt.signal]);
   const [detail, workspace] = await Promise.all([
-    client.readAgent(retained.detail.id, { signal }),
-    client.readWorkspace(retained.workspace.id, { signal }),
-  ]);
+    client.readAgent(id, { signal: lifetime }),
+    client.readWorkspace(workspaceId, { signal: lifetime }),
+  ]).catch((error: unknown) => {
+    attempt.abort();
+    throw error;
+  });
   signal.throwIfAborted();
   if (
-    detail.id !== retained.detail.id ||
-    detail.workspace.id !== workspace.id ||
-    workspace.id !== retained.workspace.id ||
-    workspace.sandboxId !== detail.sandbox.id ||
-    detail.sandbox.id !== retained.detail.sandbox.id ||
-    (lineage !== undefined &&
-      (lineage.agentId !== detail.id ||
-        lineage.workspaceId !== workspace.id ||
-        lineage.sandboxId !== detail.sandbox.id))
+    detail.id !== id ||
+    workspace.id !== workspaceId ||
+    detail.workspace.id !== workspaceId ||
+    workspace.sandboxId !== sandbox.id ||
+    detail.sandbox.id !== sandbox.id ||
+    (lineage &&
+      (lineage.agentId !== id ||
+        lineage.workspaceId !== workspaceId ||
+        lineage.sandboxId !== sandbox.id))
   )
     throw new Error('Agent projections changed identity.');
   await retained.v2?.authorize(signal);
-  return { ...retained, detail, workspace };
+  return { detail, workspace };
 }
 
 export function refreshConversation(
@@ -41,7 +48,13 @@ export function refreshConversation(
   if (next.v2Items !== undefined) {
     if (current.agentIncarnation !== next.conversation.agentIncarnation)
       throw new Error('Agent snapshot changed conversation identity.');
-    return next.v2Items.reduce(foldV2Item, current);
+    // Policy belongs to the freshly qualified read, even when its durable cursor
+    // is unchanged. Preserve newer live/terminal state while replacing authority.
+    const baseline = withApprovalProjection(
+      current,
+      next.conversation.externalApprovalProjection ?? { supported: false, canReview: false },
+    );
+    return next.v2Items.reduce(foldV2Item, baseline);
   }
   if (current.cursor > next.conversation.cursor) return current;
   const folded = next.durableEvents.reduce(foldAgentEvent, current);

@@ -1,32 +1,11 @@
 name: "Runtime Omarchy"
 on:
   workflow_call: {}
-  push:
-    branches: [develop]
-    # Keep this list aligned with the pinned dependency stage, which defines the archive key.
-    paths:
-      - api/crates/layer4-runtime/Dockerfile
-      - api/crates/layer4-runtime/image/assert-no-private-keyrings.py
-      - api/crates/layer4-runtime/image/build-arch-openssl-cli.sh
-      - api/crates/layer4-runtime/image/build-omarchy-base.sh
-      - api/crates/layer4-runtime/image/install-arch-openssl-cli.sh
-      - api/crates/layer4-runtime/image/normalize-machine-id.py
-      - api/crates/layer4-runtime/image/normalize-omarchy.py
-      - api/crates/layer4-runtime/image/openssl-remove-benchmarks.patch
-      - api/crates/layer4-runtime/image/verify-openssl-cli-hardening.sh
-      - api/crates/layer4-runtime/src/omarchy/aquamarine-fullscreen.patch
-      - api/crates/layer4-runtime/src/omarchy/aquamarine-shm.patch
-      - api/crates/layer4-runtime/src/omarchy/build-graphics.sh
-      - api/crates/layer4-runtime/src/omarchy/build-hyprland.sh
-      - api/crates/layer4-runtime/src/omarchy/hyprland-shm.patch
-      - api/crates/layer4-runtime/src/omarchy/install.sh
-      - api/crates/layer4-runtime/src/omarchy/remove-google-account.patch
-      - api/crates/layer4-runtime/src/omarchy/secure-tools.sh
-      - api/crates/layer4-runtime/src/omarchy/shm-allocator.hpp
-      - api/crates/layer4-runtime/src/omarchy/wlroots-vkms.patch
 permissions:
   contents: "read"
-  issues: "read"
+  actions: "read"
+env:
+  DOCKER_BUILD_RECORD_UPLOAD: "false"
 jobs:
   omarchy:
     concurrency:
@@ -38,7 +17,7 @@ jobs:
     timeout-minutes: 150
     permissions:
       contents: "read"
-      issues: "read"
+      actions: "read"
     steps:
       -
         uses: "actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09"
@@ -49,42 +28,7 @@ jobs:
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
           df -h /
       -
-        uses: "actions/setup-node@v6"
-        with:
-          node-version: 26
-          package-manager-cache: false
-      -
-        name: "Omarchy desktop fixture regressions"
-        run: |
-          python3 -B .github/scripts/omarchy-cache-key-tests.py
-          python3 -B .github/scripts/runtime_image_layers_tests.py
-          python3 -B .github/scripts/runtime_image_metadata_tests.py
-          python3 -B .github/scripts/runtime_image_private_keyrings_tests.py
-          python3 -B .github/scripts/runtime_image_machine_id_tests.py
-          python3 -B .github/scripts/runtime_image_hygiene_tests.py
-          python3 .github/scripts/omarchy-close-browser-tests.py
-          python3 .github/scripts/omarchy-browser-input-tests.py
-          node --test .github/scripts/omarchy-browser-page.test.cjs
-          node --test .github/scripts/desktop-seccomp.test.mjs
-      -
-        # Warns before, and fails by name after, a key that signs a pinned
-        # Arch or Omarchy package expires (#3040). It runs offline from the
-        # committed lock and omarchy-signing-keys.json, which must match it.
-        name: "Arch packager key expiry"
-        run: |
-          python3 -B .github/scripts/omarchy_key_expiry_tests.py
-          python3 -B .github/scripts/omarchy_key_expiry.py
-      -
-        name: "Ledger image qualification regressions"
-        run: "node --test .github/scripts/runtime-ledger-evidence.test.mjs .github/scripts/runtime-ledger-downgrade.test.mjs"
-      -
-        name: "Debian desktop fixture regressions"
-        run: |
-          python3 -B .github/scripts/desktop-ownership-probe-tests.py
-          python3 .github/scripts/desktop-browser-input-tests.py
-          node --test .github/scripts/desktop-browser-page.test.cjs
-      -
-        uses: "docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f"
+        uses: "docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e"
         with:
           cache-binary: "${{ github.event_name == 'push' && github.ref == 'refs/heads/develop' }}"
       -
@@ -98,7 +42,7 @@ jobs:
       -
         name: "Restore complete Omarchy layer cache"
         id: "omarchy-cache-restore"
-        uses: "actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830"
+        uses: "actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25"
         timeout-minutes: 5
         continue-on-error: true
         with:
@@ -113,6 +57,25 @@ jobs:
         name: "Resolve OS security refresh key"
         id: "os-refresh"
         run: "python3 .github/scripts/os_refresh_key.py runtime-omarchy api/crates/layer4-runtime/Dockerfile \"${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}\" >> \"$GITHUB_OUTPUT\""
+      - name: Restore bounded layer archive
+        id: layer-restore
+        if: vars.CMA_BOUNDED_LAYER_CACHE == 'true'
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: |
+            ${{ runner.temp }}/cma-layer-cache/archive.tar
+            ${{ runner.temp }}/cma-layer-cache/replay.json
+          key: cma-layer-archive-v1-runtime-omarchy--${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: cma-layer-archive-v1-runtime-omarchy--
+          fail-on-cache-miss: false
+      - name: Validate restored layer archive
+        id: layer-validate
+        if: steps.layer-restore.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 5
+        run: python3 -B .github/scripts/buildkit_cache_archive.py restore "$RUNNER_TEMP/cma-layer-cache/restored" "$RUNNER_TEMP/cma-layer-cache/archive.tar"
       -
         name: "Build current-source Omarchy image"
         id: "build"
@@ -120,12 +83,10 @@ jobs:
         with:
           context: "."
           file: "api/crates/layer4-runtime/Dockerfile"
-          target: "omarchy"
+          target: "supervised-omarchy"
           platforms: "linux/amd64"
           push: false
-          load: true
-          outputs: "type=docker,rewrite-timestamp=true"
-          tags: "cma-runtime-omarchy:ci"
+          outputs: "type=cacheonly"
           build-args: |
             OMARCHY_CMA_BASE=runtime-tools
             RUNTIME_DESKTOP=1
@@ -135,117 +96,4 @@ jobs:
             SOURCE_DATE_EPOCH=0
           cache-from: |
             ${{ steps.omarchy-cache-restore.outcome == 'success' && steps.omarchy-cache-restore.outputs.cache-hit == 'true' && format('type=local,src={0}/omarchy-layer-cache', runner.temp) || '' }}
-          cache-to: "${{ github.event_name == 'push' && github.ref == 'refs/heads/develop' && (steps.omarchy-cache-restore.outcome != 'success' || steps.omarchy-cache-restore.outputs.cache-hit != 'true') && format('type=local,mode=min,dest={0}/omarchy-layer-cache', runner.temp) || '' }}"
-      -
-        name: "Release Omarchy build cache before image checks"
-        run: |
-          image_id=$(docker image inspect cma-runtime-omarchy:ci --format '{{.Id}}')
-          docker buildx prune --all --force
-          test "$(docker image inspect cma-runtime-omarchy:ci --format '{{.Id}}')" = "$image_id"
-          df -h /
-      -
-        name: "Verify every Omarchy image layer"
-        timeout-minutes: 20
-        run: "python3 -B .github/scripts/runtime_image_hygiene.py --image cma-runtime-omarchy:ci --component runtime-omarchy --output \"$RUNNER_TEMP/omarchy-evidence/layer-hygiene.json\""
-      -
-        name: "Verify Omarchy runtime contract"
-        run: "node .github/scripts/omarchy-contract.mjs \"$GITHUB_SHA\" \"$RUNNER_TEMP/omarchy-evidence/runtime-contract.json\""
-      -
-        name: "Verify Omarchy staging qualification profile"
-        run: "CMA_RUNTIME_EVIDENCE_PROFILE=omarchy node .github/scripts/runtime-image-evidence.mjs run cma-runtime-omarchy:ci \"$GITHUB_SHA\" \"$RUNNER_TEMP/omarchy-evidence/staging-qualification.json\""
-      -
-        name: "Qualify exact Omarchy ledger storage"
-        run: "node .github/scripts/runtime-ledger-evidence.mjs cma-runtime-omarchy:ci \"$GITHUB_SHA\" \"$RUNNER_TEMP/omarchy-evidence/ledger-storage.json\""
-      -
-        name: "Prepare native Chromium namespaces"
-        run: "sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0"
-      -
-        name: "Verify device-free Omarchy desktop"
-        run: "node .github/scripts/omarchy-runtime-evidence.mjs \"$GITHUB_SHA\" \"$RUNNER_TEMP/omarchy-evidence/device-free\""
-      -
-        name: "Verify Omarchy virtual graphics desktop"
-        env:
-          CMA_OMARCHY_TEST_DRM: "1"
-        run: |
-          sudo modprobe vkms
-          node .github/scripts/omarchy-runtime-evidence.mjs "$GITHUB_SHA" "$RUNNER_TEMP/omarchy-evidence/virtual-drm"
-      -
-        name: "Verify Omarchy production temporary directory"
-        env:
-          CMA_OMARCHY_TEST_IMAGE_TMP: "1"
-        run: "node .github/scripts/omarchy-runtime-evidence.mjs \"$GITHUB_SHA\" \"$RUNNER_TEMP/omarchy-evidence/image-tmp\""
-      -
-        name: "Restore Trivy databases"
-        if: "github.event_name != 'push' || github.ref != 'refs/heads/develop'"
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
-        with:
-          path: ${{ github.workspace }}/.cache/trivy
-          # Trivy uses daily keys. Restore the newest eligible database and let the scanner refresh it.
-          key: cache-trivy-readonly
-          restore-keys: cache-trivy-
-      -
-        name: "Scan tested Omarchy image"
-        uses: "aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25"
-        with:
-          cache: "${{ github.event_name == 'push' && github.ref == 'refs/heads/develop' }}"
-          image-ref: "cma-runtime-omarchy:ci"
-          format: "json"
-          output: "${{ runner.temp }}/omarchy-evidence/vulnerabilities.json"
-          severity: "HIGH,CRITICAL"
-          exit-code: "0"
-          ignore-unfixed: true
-      -
-        name: "Omarchy vulnerability gate"
-        timeout-minutes: 5
-        env:
-          BASE_SHA: "${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event_name == 'merge_group' && github.event.merge_group.base_sha || github.event.before }}"
-          GH_TOKEN: "${{ github.token }}"
-        run: "python3 -B .github/scripts/image_vulnerability_gate.py --component runtime-omarchy --report \"$RUNNER_TEMP/omarchy-evidence/vulnerabilities.json\" --base \"$BASE_SHA\""
-      -
-        name: "Retain Omarchy image evidence"
-        if: "always() && steps.build.outcome == 'success'"
-        uses: "actions/upload-artifact@v4"
-        with:
-          name: "omarchy-image-evidence-${{ github.run_id }}-${{ github.run_attempt }}"
-          path: "${{ runner.temp }}/omarchy-evidence/"
-          if-no-files-found: "error"
-          retention-days: 90
-      -
-        name: "Export tested Omarchy image"
-        if: "success() && (github.event_name == 'push' || github.event_name == 'merge_group' || github.event.pull_request.head.repo.full_name == github.repository)"
-        timeout-minutes: 10
-        run: "python3 .github/scripts/export-ci-native-image.py runtime-omarchy \"$GITHUB_SHA\" \"$RUNNER_TEMP/ci-native-image\""
-      -
-        name: "Install pinned image secret scanner"
-        if: "success() && (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))"
-        timeout-minutes: 5
-        env:
-          CD_COMPONENT: "runtime-omarchy"
-        run: |
-          bash .github/scripts/staging_cd_transport.sh
-          bash .github/scripts/install-image-gitleaks.sh
-      -
-        name: "Scan tested Omarchy image as staging publication does"
-        if: "success() && (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))"
-        timeout-minutes: 30
-        run: "python3 -B .github/scripts/ci_image_secret_scan.py runtime-omarchy \"$RUNNER_TEMP/ci-native-image\" \"$GITHUB_SHA\""
-      -
-        name: "Retain tested Omarchy image"
-        if: "success() && (github.event_name == 'push' || github.event_name == 'merge_group' || github.event.pull_request.head.repo.full_name == github.repository)"
-        timeout-minutes: 10
-        uses: "actions/upload-artifact@v4"
-        with:
-          name: "ci-native-image-runtime-omarchy-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}"
-          path: "${{ runner.temp }}/ci-native-image/"
-          if-no-files-found: "error"
-          compression-level: 0
-          retention-days: 1
-      -
-        name: "Save qualified Omarchy layer cache"
-        if: "success() && github.event_name == 'push' && github.ref == 'refs/heads/develop' && (steps.omarchy-cache-restore.outcome != 'success' || steps.omarchy-cache-restore.outputs.cache-hit != 'true')"
-        uses: "actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830"
-        timeout-minutes: 5
-        continue-on-error: true
-        with:
-          path: "${{ runner.temp }}/omarchy-layer-cache"
-          key: "omarchy-layer-archive-v1-${{ steps.cache.outputs.scope }}"
+            ${{ steps.layer-validate.outcome == 'success' && format('type=local,src={0}/cma-layer-cache/restored', runner.temp) || '' }}

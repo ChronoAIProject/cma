@@ -1,32 +1,60 @@
-import type { AuthorizedRead } from '../resources/useAuthorizedRead';
-import { Button } from '../ui/Button';
-import { SkeletonRows } from '../ui/Skeleton';
-import { RetryNotice } from './RetryNotice';
+import type { useAgentAccess } from '../data/agentAccess';
+import type { AppRouter } from '../routing/routes';
+import { AgentOpening } from './AgentOpening';
+import { AgentDetailFailure } from './AgentDetailFailure';
+import { buttonClassName } from '../ui/Button';
+import { PageHeader } from '../ui/PageHeader';
+import { useRef } from 'react';
+import { useFocusOnMount } from '../ui/focus/useFocusOnMount';
+import { useDocumentTitle } from '../ui/useDocumentTitle';
+import { ResourceLink } from '../resources/ResourceLink';
+import styles from '../resources/AgentInventory.module.css';
+
+export const taskUnavailableTitle = 'Task unavailable in this account';
 
 export function AgentAccessPending({
-  state,
-  onRetry,
+  access: { state, retry, retrying },
+  taskUnavailable = false,
+  onNavigate,
 }: {
-  readonly state: AuthorizedRead<unknown>;
-  readonly onRetry: () => void;
+  readonly access: Pick<ReturnType<typeof useAgentAccess>, 'state' | 'retry' | 'retrying'>;
+  readonly taskUnavailable?: boolean;
+  readonly onNavigate: AppRouter['navigate'];
 }) {
-  const error = state.status === 'error' ? state : undefined;
+  if (taskUnavailable) return <UnavailableTask onNavigate={onNavigate} />;
+  if (state.status === 'error' && !retrying)
+    return (
+      <AgentDetailFailure
+        onRetry={retry}
+        onBack={() => onNavigate({ kind: 'inventory' })}
+        retryAt={state.retryAt}
+      />
+    );
+  return <AgentOpening />;
+}
+
+function UnavailableTask({ onNavigate }: { readonly onNavigate: AppRouter['navigate'] }) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  useDocumentTitle(taskUnavailableTitle, 'task');
+  useFocusOnMount(heading);
   return (
-    <section
-      className="console__empty"
-      role={error?.retryAt ? 'status' : error ? 'alert' : undefined}
-    >
-      <h1>{error && !error.retryAt ? 'Agent unavailable' : 'Opening Agent'}</h1>
-      {error ? (
-        <>
-          {error.retryAt ? <RetryNotice at={error.retryAt} /> : <p>{error.message}</p>}
-          <Button onClick={onRetry} disabled={error.retryAt !== undefined}>
-            Check access again
-          </Button>
-        </>
-      ) : (
-        <SkeletonRows rows={3} label="Opening Agent" />
-      )}
+    <section className={styles.inventory} aria-labelledby="unavailable-task-title">
+      <div className={styles.header}>
+        <PageHeader
+          title={taskUnavailableTitle}
+          headingId="unavailable-task-title"
+          headingRef={heading}
+        />
+      </div>
+      <div className={styles.body}>
+        <ResourceLink
+          className={buttonClassName('primary', 'responsive', false, styles.action)}
+          route={{ kind: 'inventory' }}
+          onNavigate={(route) => onNavigate(route, { replace: true })}
+        >
+          Go to Personal
+        </ResourceLink>
+      </div>
     </section>
   );
 }

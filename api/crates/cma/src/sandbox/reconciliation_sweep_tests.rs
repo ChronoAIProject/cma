@@ -4,11 +4,11 @@ use layer3_adapter::SandboxSpec;
 use tokio::time::Instant;
 
 #[path = "reconciliation_sweep_fixtures.rs"]
-mod fixtures;
+pub(super) mod fixtures;
 use fixtures::{sandbox, setup, Failure, Output};
 
 #[path = "reconciliation_sweep_policy_tests.rs"]
-mod policy_tests;
+pub(super) mod policy_tests;
 
 async fn complete(reconciler: &SandboxReconciler) -> usize {
     for attempt in 1..=30 {
@@ -22,7 +22,6 @@ async fn complete(reconciler: &SandboxReconciler) -> usize {
 #[tokio::test(start_paused = true)]
 async fn slow_sweep_refreshes_bindings_without_replaying_maintenance_candidates() {
     let (store, reconciler) = setup(8, Duration::from_secs(2)).await;
-    let reconciler = reconciler.with_runtime_version("fixture-image".into());
     let output = Output::default();
     let subscriber = tracing_subscriber::fmt()
         .without_time()
@@ -61,12 +60,9 @@ async fn slow_sweep_refreshes_bindings_without_replaying_maintenance_candidates(
         .collect::<Vec<_>>();
     let authority_passes = store.keys("authority").len() / 4;
     assert!(authority_passes >= 2);
-    // Initial/refresh passes and runtime-update reads each visit every row.
+    // Unbound provisioning rows require only the runtime-update read.
     for id in &expected {
-        assert_eq!(
-            store.keys("get").iter().filter(|key| *key == id).count(),
-            authority_passes + 1
-        );
+        assert_eq!(store.keys("get").iter().filter(|key| *key == id).count(), 1);
     }
     assert_eq!(store.keys("pause"), expected);
     for cursor in ["start", "sbx_001", "sbx_003", "sbx_005"] {
@@ -90,14 +86,14 @@ async fn slow_sweep_refreshes_bindings_without_replaying_maintenance_candidates(
         .filter(|line| line.contains("sandbox maintenance"))
         .collect::<Vec<_>>();
     assert!(sweep.iter().any(|line| line.contains("reason=\"yielded\"")));
+    // Native claim cleanup runs inside the home inventory phase, and the
+    // manual update phase replaced the daily runtime update phase.
     for phase in [
         "authority",
-        "bindings",
         "runtime_cleanup",
-        "claim_cleanup",
-        "home_cleanup",
+        "home_inventory",
         "profiles",
-        "runtime_updates",
+        "manual_update",
         "idle_pause",
     ] {
         assert!(
@@ -375,11 +371,11 @@ mod home_inventory;
 #[path = "reconciliation_binding_tests.rs"]
 mod binding_tests;
 
-#[path = "reconciliation_schedule_tests.rs"]
-mod schedule_tests;
+#[path = "reconciliation_binding_observation_tests.rs"]
+mod binding_observation;
 
-#[path = "reconciliation_opportunity_tests.rs"]
-mod opportunity_tests;
+#[path = "reconciliation_schedule_tests.rs"]
+pub(super) mod schedule_tests;
 
 #[path = "reconciliation_diagnostics_tests.rs"]
 mod diagnostics_tests;
@@ -391,4 +387,7 @@ mod recovery_tests;
 mod supervision_tests;
 
 #[path = "reconciliation_cadence_tests.rs"]
-mod cadence_tests;
+pub(super) mod cadence_tests;
+
+#[path = "reconciliation_runtime_update_wake_tests.rs"]
+mod runtime_update_wake_tests;

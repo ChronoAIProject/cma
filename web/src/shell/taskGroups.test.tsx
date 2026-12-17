@@ -2,7 +2,6 @@ import { act, renderHook } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { taskGroup, taskTime, runningTaskTime, nextTaskTick, taskColor } from './taskGroups';
 import { useTaskClock } from './useTaskClock';
-import { readFileSync } from 'node:fs';
 import { resolveToken, themes } from '../test/palette';
 afterEach(() => vi.useRealTimers());
 it('ticks only when a running label changes or a local date group rolls over', () => {
@@ -28,12 +27,7 @@ it('ticks only when a running label changes or a local date group rolls over', (
   expect(runningTaskTime(new Date(start).toISOString(), result.current)).toBe('3m');
 });
 it('uses stable theme-aware fallback colours with at least 3:1 sidebar contrast', () => {
-  const css = readFileSync('src/styles/tokens.css', 'utf8');
   const palette = themes();
-  const values = (suffix: string) =>
-    [...css.matchAll(new RegExp(`--dsw-alias-workspace-${suffix}: (#[a-f0-9]+);`, 'g'))].map(
-      (x) => x[1]!,
-    );
   const light = (hex: string) => {
     const rgb = hex
       .slice(1)
@@ -43,13 +37,11 @@ it('uses stable theme-aware fallback colours with at least 3:1 sidebar contrast'
     return 0.2126 * rgb[0]! + 0.7152 * rgb[1]! + 0.0722 * rgb[2]!;
   };
   for (const role of ['task-blue', 'task-purple', 'accent']) {
-    values(role).forEach((ink, theme) => {
-      const a = light(ink),
-        b = light(
-          resolveToken('dsw-specific-sidebar-fill', theme === 0 ? palette.light : palette.dark),
-        );
+    for (const theme of [palette.light, palette.dark]) {
+      const a = light(resolveToken(`dsw-alias-workspace-${role}`, theme));
+      const b = light(resolveToken('dsw-specific-sidebar-fill', theme));
       expect((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)).toBeGreaterThanOrEqual(3);
-    });
+    }
   }
   expect(taskColor('one')).toBe(taskColor('one'));
   expect(taskColor('one')).toMatch(/^var\(--dsw-alias-workspace-/);

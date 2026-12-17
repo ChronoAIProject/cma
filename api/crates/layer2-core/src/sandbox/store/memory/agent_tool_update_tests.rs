@@ -24,7 +24,7 @@ async fn completed_tool_records_reported_text_without_recording_each_output_delt
             &working.id,
             1,
             &mut assembly,
-            ConversationUpdate::Said(update),
+            &ConversationUpdate::Said(update),
             NOW.into(),
         )
         .await
@@ -70,7 +70,7 @@ async fn native_command_completion_records_the_provider_reported_output() {
             &working.id,
             1,
             &mut assembly,
-            ConversationUpdate::Said(update),
+            &ConversationUpdate::Said(update),
             NOW.into(),
         )
         .await
@@ -105,7 +105,7 @@ async fn reported_output_without_status_is_bounded_and_does_not_invent_a_status(
             &working.id,
             1,
             &mut assembly,
-            ConversationUpdate::Said(update),
+            &ConversationUpdate::Said(update),
             NOW.into(),
         )
         .await
@@ -129,7 +129,7 @@ async fn output_only_tool_updates_do_not_grow_the_log_before_ordered_completion(
             &working.id,
             1,
             &mut assembly,
-            ConversationUpdate::Said(SessionUpdate::ToolCall(
+            &ConversationUpdate::Said(SessionUpdate::ToolCall(
                 ToolCall::new("call-1", "Read repository").status(ToolCallStatus::InProgress),
             )),
             NOW.into(),
@@ -150,7 +150,7 @@ async fn output_only_tool_updates_do_not_grow_the_log_before_ordered_completion(
                 &working.id,
                 1,
                 &mut assembly,
-                output_update(index),
+                &output_update(index),
                 NOW.into(),
             )
             .await
@@ -181,7 +181,7 @@ async fn output_only_tool_updates_do_not_grow_the_log_before_ordered_completion(
                 &working.id,
                 1,
                 &mut assembly,
-                ConversationUpdate::Said(SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
+                &ConversationUpdate::Said(SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
                     "call-1", fields,
                 ))),
                 NOW.into(),
@@ -195,7 +195,7 @@ async fn output_only_tool_updates_do_not_grow_the_log_before_ordered_completion(
         ));
     }
     let completed = recorder
-        .record_update(&working.id, 1, &mut assembly, turn_ended(), NOW.into())
+        .record_update(&working.id, 1, &mut assembly, &turn_ended(), NOW.into())
         .await
         .unwrap();
     assert!(completed.turn_closed);
@@ -223,13 +223,13 @@ async fn output_only_tool_update_still_flushes_pending_assistant_text() {
             &working.id,
             1,
             &mut assembly,
-            message_chunk("reply", "Visible answer."),
+            &message_chunk("reply", "Visible answer."),
             NOW.into(),
         )
         .await
         .unwrap();
     let result = recorder
-        .record_update(&working.id, 1, &mut assembly, output_update(0), NOW.into())
+        .record_update(&working.id, 1, &mut assembly, &output_update(0), NOW.into())
         .await
         .unwrap();
     assert!(
@@ -238,7 +238,7 @@ async fn output_only_tool_update_still_flushes_pending_assistant_text() {
     assert!(assembly.is_empty());
     let after = store.get_agent(&working.id).await.unwrap();
     assert!(recorder
-        .record_update(&working.id, 1, &mut assembly, output_update(1), NOW.into())
+        .record_update(&working.id, 1, &mut assembly, &output_update(1), NOW.into())
         .await
         .unwrap()
         .appended
@@ -260,7 +260,7 @@ async fn output_only_tool_update_preserves_first_message_evidence_once() {
             &working.id,
             1,
             &mut assembly,
-            output_update(0).without_prompt_evidence(),
+            &output_update(0).without_prompt_evidence(),
             NOW.into(),
         )
         .await
@@ -271,7 +271,7 @@ async fn output_only_tool_update_preserves_first_message_evidence_once() {
         Some(working.clone())
     );
     let observed = recorder
-        .record_update(&working.id, 1, &mut assembly, output_update(1), NOW.into())
+        .record_update(&working.id, 1, &mut assembly, &output_update(1), NOW.into())
         .await
         .unwrap();
     assert!(matches!(
@@ -285,12 +285,12 @@ async fn output_only_tool_update_preserves_first_message_evidence_once() {
         }]
     ));
     let repeated = recorder
-        .record_update(&working.id, 1, &mut assembly, output_update(2), NOW.into())
+        .record_update(&working.id, 1, &mut assembly, &output_update(2), NOW.into())
         .await
         .unwrap();
     assert!(repeated.appended.is_empty());
     recorder
-        .record_update(&working.id, 1, &mut assembly, turn_ended(), NOW.into())
+        .record_update(&working.id, 1, &mut assembly, &turn_ended(), NOW.into())
         .await
         .unwrap();
     assert_eq!(
@@ -377,7 +377,7 @@ async fn output_only_tool_updates_still_reject_stale_generations() {
                     &working.id,
                     generation,
                     &mut assembly,
-                    output_update(0),
+                    &output_update(0),
                     NOW.into()
                 )
                 .await,
@@ -401,7 +401,7 @@ async fn output_only_tool_updates_still_reject_stopped_agents() {
     let mut assembly = AgentMessageAssembly::default();
     assert_eq!(
         recorder
-            .record_update(&stopped.id, 1, &mut assembly, output_update(0), NOW.into())
+            .record_update(&stopped.id, 1, &mut assembly, &output_update(0), NOW.into())
             .await,
         Err(AgentConversationError::InvalidState(
             "conversation updates require a live agent"
@@ -436,7 +436,7 @@ async fn file_diffs_on_initial_tool_events_survive_the_status_only_completion() 
             &working.id,
             1,
             &mut assembly,
-            ConversationUpdate::Said(started),
+            &ConversationUpdate::Said(started),
             NOW.into(),
         )
         .await
@@ -457,10 +457,13 @@ async fn file_diffs_on_initial_tool_events_survive_the_status_only_completion() 
             &working.id,
             1,
             &mut assembly,
-            ConversationUpdate::Said(completed),
+            &ConversationUpdate::Said(completed),
             NOW.into(),
         )
         .await
         .unwrap();
     assert!(store.agent_log(&working.id, 0, 200).await.unwrap().iter().any(|entry| matches!(&entry.kind, AgentLogKind::ToolOutputReported { output, .. } if output.text.contains("+extra"))));
 }
+
+#[path = "deliverable_output_tests.rs"]
+mod deliverable_output_tests;

@@ -1,16 +1,18 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { ChannelEditor, type Channel } from '../ChannelEditor';
+import { ChannelStudio } from '../studio/ChannelStudio';
+import type { Channel } from '../channelTypes';
 import { ChannelMap } from '../ChannelMap';
 import {
   RelayCapabilitiesContext,
   nativeDiscordUnavailable,
   type RelayDiscovery,
 } from '../RelayCapabilities';
-import { NodeFields, nodeCredentials } from './NodeFields';
-import { SourceFields } from './SourceFields';
+import { SourceRowWithFacts } from './studio.test-support';
+import { nodeCredentials } from '../studio/contracts/credentials';
+import { SourceFields } from '../studio/ConnectionPanel';
 import { channelRequest, credentialsPatch, defaultSource } from './model';
-import { validateRelayAuthoring } from './relayAuthoring';
+import { validateRelayAuthoring } from '../studio/contracts/sourceValidation';
 
 const available: RelayDiscovery = {
   status: 'ready',
@@ -127,13 +129,11 @@ it('renders Discord identity, supported intents and admission without relay veri
 it('exposes a direct Discord producer choice separately from NyxID and a password-only token input', () => {
   render(
     <RelayCapabilitiesContext value={available}>
-      <NodeFields
-        draft={{ sources: [native] }}
+      <SourceRowWithFacts
+        value={{ sources: [native] }}
         onChange={vi.fn()}
-        credentials={{}}
-        onCredentials={vi.fn()}
-        section={{ kind: 'channel' }}
-        create
+        credentials={{ value: {}, onChange: vi.fn() }}
+        section={{ kind: 'producer', index: 0 }}
         sourceCount={0}
         denied={vi.fn()}
       />
@@ -143,10 +143,8 @@ it('exposes a direct Discord producer choice separately from NyxID and a passwor
   expect(token).toHaveAttribute('type', 'password');
   expect(token).toHaveValue('');
   fireEvent.click(screen.getByRole('button', { name: 'Producer 1 connection type' }));
-  expect(screen.getByRole('menuitemradio', { name: 'Direct Discord bot' })).toBeInTheDocument();
-  expect(
-    screen.getByRole('menuitemradio', { name: 'NyxID messaging connection' }),
-  ).toBeInTheDocument();
+  expect(screen.getByRole('option', { name: 'Direct Discord bot' })).toBeInTheDocument();
+  expect(screen.getByRole('option', { name: 'NyxID messaging connection' })).toBeInTheDocument();
 });
 it('sends token replacement once, clears it after success, and displays capacity refusal', async () => {
   const saved = {
@@ -164,7 +162,7 @@ it('sends token replacement once, clears it after success, and displays capacity
   vi.stubGlobal('fetch', fetcher);
   render(
     <RelayCapabilitiesContext value={available}>
-      <ChannelEditor
+      <ChannelStudio
         channel={channel}
         section={{ kind: 'producer', index: 0 }}
         onDone={vi.fn()}

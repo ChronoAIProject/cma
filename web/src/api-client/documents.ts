@@ -1,14 +1,25 @@
 import type { ResolvedConfig } from './config.js';
 import { ProtocolError } from './errors.js';
 import type { OperationOptions, RequestOptions } from './http.js';
-import { command, input, query, read, segment, type CommandOptions } from './resources.js';
+import {
+  command,
+  identity,
+  input,
+  query,
+  read,
+  segment,
+  type CommandOptions,
+} from './resources.js';
 import {
   array,
+  boolean,
   enumeration,
+  integer,
   nullable,
   object,
   optional,
   positiveInteger,
+  tagged,
   text,
   type Output,
   type Parser,
@@ -36,6 +47,24 @@ const revision = object({
   created_at: text,
   author_subject: text,
 });
+const deletionReceipt = object({ id: text, revision: positiveInteger, deleted_at: text });
+const quotaMeasure = object({ used: integer, limit: positiveInteger });
+const quotaFields = { max_document_bytes: positiveInteger, deletion_available: boolean };
+const quotaSnapshot = tagged(
+  {
+    disabled: object({ state: enumeration('disabled'), ...quotaFields }),
+    not_ready: object({ state: enumeration('not_ready'), ...quotaFields }),
+    ready: object({
+      state: enumeration('ready'),
+      ...quotaFields,
+      document_count: quotaMeasure,
+      retained_bytes: quotaMeasure,
+      retained_objects: quotaMeasure,
+      reclaim_state: optional(enumeration('pending', 'released')),
+    }),
+  },
+  'state',
+);
 const source = object({ id: text, revision: positiveInteger, markdown: text });
 const comment = object({
   id: text,
@@ -44,7 +73,7 @@ const comment = object({
   document_revision: positiveInteger,
   created_at: text,
 });
-const share = object({ subject: text, permission });
+const share = object({ subject: text, permission, display_name: optional(text) });
 const shareRecipient = object({
   subject: (value) => {
     const subject = text(value);
@@ -76,10 +105,20 @@ const createComment = object({
 });
 const page = <T>(parse: Parser<T>) => object({ items: array(parse), next: nullable(text) });
 
+const browserRequestPolicy = {
+  cache: 'no-store',
+  redirect: 'error',
+  referrerPolicy: 'no-referrer',
+  credentials: 'same-origin',
+} as const satisfies RequestOptions;
+
 /** Persistent document independent of its originating Agent or Sandbox. */
 export type Document = Output<typeof metadata>;
 /** One immutable Markdown source revision. */
 export type DocumentRevision = Output<typeof revision>;
+/** The recorded outcome of deleting an owned document. */
+export type DocumentDeletionReceipt = Output<typeof deletionReceipt>;
+export type DocumentQuota = Output<typeof quotaSnapshot>;
 /** Full, authorized Markdown source. */
 export type DocumentSource = Output<typeof source>;
 /** A comment anchored to one source revision. */
@@ -97,7 +136,15 @@ export type GrantDocument = Output<typeof grant>;
 export type CreateDocumentLink = Output<typeof createLink>;
 export type CreateDocumentComment = Output<typeof createComment>;
 export type DocumentRevisionRequest = Output<typeof expected>;
-export interface DocumentAccessOptions extends OperationOptions {
+interface DocumentRequestOptions extends OperationOptions {
+  readonly browserRequest?: boolean;
+}
+
+function requestPolicy(options: DocumentRequestOptions) {
+  return options.browserRequest ? browserRequestPolicy : undefined;
+}
+
+export interface DocumentAccessOptions extends DocumentRequestOptions {
   readonly shareToken?: string;
 }
 export interface DocumentPageOptions extends DocumentAccessOptions {
@@ -113,6 +160,14 @@ export type DocumentCommandOptions = CommandOptions & DocumentAccessOptions;
 /** Owner registry, direct recipient access, and authenticated secret-link access. */
 export class Documents {
   constructor(private readonly config: ResolvedConfig) {}
+  quota(options: OperationOptions & { readonly deletedDocumentId?: string } = {}) {
+    return read(
+      this.config,
+      query('/api/v1/documents/quota', { deleted_document_id: options.deletedDocumentId }),
+      quotaSnapshot,
+      { ...options, cache: 'no-store' },
+    );
+  }
   list(options: DocumentListOptions = {}) {
     return read(
       this.config,
@@ -123,7 +178,7 @@ export class Documents {
         q: options.q,
       }),
       page(metadata),
-      options,
+      { ...options, ...requestPolicy(options) },
     );
   }
   read(id: string, options: DocumentAccessOptions = {}) {
@@ -143,7 +198,7 @@ export class Documents {
   comments(id: string, options: DocumentPageOptions = {}) {
     return this.paged(id, '/comments', comment, options);
   }
-  shares(id: string, options: OperationOptions = {}) {
+  shares(id: string, options: DocumentRequestOptions = {}) {
     return this.get(id, '/shares', array(share), options);
   }
   shareRecipients(id: string, text?: string, options: OperationOptions = {}) {
@@ -154,22 +209,42 @@ export class Documents {
       options,
     );
   }
-  links(id: string, options: OperationOptions = {}) {
+  links(id: string, options: DocumentRequestOptions = {}) {
     return this.get(id, '/share-links', array(link), options);
   }
-  create(body: CreateDocument, options: CommandOptions) {
+  create(body: CreateDocument, options: CommandOptions & DocumentRequestOptions) {
     input(create, body);
     return read(this.config, '/api/v1/documents', metadata, {
       ...command(options),
+      ...requestPolicy(options),
       method: 'POST',
       body,
       expectedStatus: 201,
     });
   }
-  update(id: string, body: UpdateDocument, options: CommandOptions) {
+  update(id: string, body: UpdateDocument, options: CommandOptions & DocumentRequestOptions) {
     return this.write(id, '', 'PATCH', input(update, body), metadata, options);
   }
-  grant(id: string, subject: string, body: GrantDocument, options: CommandOptions) {
+  delete(
+    id: string,
+    body: DocumentRevisionRequest,
+    options: CommandOptions & DocumentRequestOptions,
+  ) {
+    return this.write(
+      id,
+      '',
+      'DELETE',
+      input(expected, body),
+      identity(deletionReceipt, id),
+      options,
+    );
+  }
+  grant(
+    id: string,
+    subject: string,
+    body: GrantDocument,
+    options: CommandOptions & DocumentRequestOptions,
+  ) {
     return this.write(
       id,
       `/shares/${segment(subject)}`,
@@ -179,7 +254,12 @@ export class Documents {
       options,
     );
   }
-  revoke(id: string, subject: string, body: DocumentRevisionRequest, options: CommandOptions) {
+  revoke(
+    id: string,
+    subject: string,
+    body: DocumentRevisionRequest,
+    options: CommandOptions & DocumentRequestOptions,
+  ) {
     return this.write(
       id,
       `/shares/${segment(subject)}`,
@@ -189,10 +269,19 @@ export class Documents {
       options,
     );
   }
-  createLink(id: string, body: CreateDocumentLink, options: CommandOptions) {
+  createLink(
+    id: string,
+    body: CreateDocumentLink,
+    options: CommandOptions & DocumentRequestOptions,
+  ) {
     return this.write(id, '/share-links', 'POST', input(createLink, body), mutation, options);
   }
-  revokeLink(id: string, linkId: string, body: DocumentRevisionRequest, options: CommandOptions) {
+  revokeLink(
+    id: string,
+    linkId: string,
+    body: DocumentRevisionRequest,
+    options: CommandOptions & DocumentRequestOptions,
+  ) {
     return this.write(
       id,
       `/share-links/${segment(linkId)}`,
@@ -226,6 +315,7 @@ export class Documents {
   private access(options: DocumentAccessOptions): RequestOptions {
     return {
       ...options,
+      ...requestPolicy(options),
       headers:
         options.shareToken === undefined
           ? {}
@@ -257,6 +347,7 @@ export class Documents {
       headers.set('X-CMA-Document-Share-Token', options.shareToken);
     return read(this.config, this.path(id, suffix), parse, {
       ...keyed,
+      ...requestPolicy(options),
       method,
       body,
       headers,

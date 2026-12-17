@@ -27,6 +27,9 @@ pub mod relay_support;
 mod reseal;
 #[path = "golden/responses.rs"]
 mod responses;
+#[path = "support/routed_harness.rs"]
+#[allow(dead_code)]
+mod routed_harness;
 #[path = "relay/signer.rs"]
 pub mod signer;
 #[path = "golden/tool_responses.rs"]

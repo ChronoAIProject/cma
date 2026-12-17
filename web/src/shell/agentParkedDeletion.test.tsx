@@ -1,5 +1,5 @@
 import '../test/connectedAccounts';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { AGENT_DETAIL, AGENT_TRANSCRIPT } from '../test/agent';
 import { parkedRuntimeResultFixture, workspaceFixture } from '../test/hierarchy';
@@ -25,11 +25,12 @@ const permissions = {
   exportHistory: true,
 };
 
-function environment(id: string, purpose: 'image_rotation' | 'revive') {
-  const base = parkedRuntimeResultFixture(purpose);
+function environment(id: string, status: 'active' | 'paused') {
+  const base = parkedRuntimeResultFixture(status);
   const sandbox = {
     ...base,
     id,
+    name: `Environment ${id}`,
     owner: 'owner',
     lifecycle: {
       ...base.lifecycle!,
@@ -54,10 +55,7 @@ function environment(id: string, purpose: 'image_rotation' | 'revive') {
 it.each(['agent', 'sandbox'] as const)(
   'dispatches whole-environment deletion from the %s tree to each current parent',
   (view) => {
-    const items = [
-      environment('parent-one', 'image_rotation'),
-      environment('parent-two', 'revive'),
-    ];
+    const items = [environment('parent-one', 'active'), environment('parent-two', 'paused')];
     const onAction = vi.fn();
     render(
       <Tree
@@ -71,16 +69,20 @@ it.each(['agent', 'sandbox'] as const)(
       />,
     );
     for (const { sandbox } of items) {
-      const row = document.querySelector(`[data-node-id="agent:agent-${sandbox.id}"]`)!;
-      fireEvent.click(within(row as HTMLElement).getByRole('button', { name: /^Options for/ }));
+      if (view === 'sandbox')
+        fireEvent.click(screen.getByRole('button', { name: `Expand ${sandbox.name}` }));
+      fireEvent.click(screen.getByRole('button', { name: `Options for Task ${sandbox.id}` }));
       const remove = screen.getByRole('menuitem', { name: /^Delete environment…/ });
       expect(remove).not.toHaveAttribute('aria-disabled', 'true');
       const agentRemove = screen.getByRole('menuitem', { name: /^Delete (?!environment)/ });
       expect(agentRemove).toHaveAttribute('aria-disabled', 'true');
       expect(agentRemove).toHaveTextContent('Retry runtime update');
-      expect(screen.getByRole('menuitem', { name: /^Stop/ })).toHaveTextContent(
-        'Delete environment',
-      );
+      const stop = screen.getByRole('menuitem', { name: /^Stop/ });
+      if (sandbox.status === 'active') expect(stop).not.toHaveAttribute('aria-disabled', 'true');
+      else {
+        expect(stop).toHaveAttribute('aria-disabled', 'true');
+        expect(stop).toHaveTextContent('Delete environment');
+      }
       fireEvent.click(remove);
       expect(onAction).toHaveBeenLastCalledWith({ kind: 'delete_sandbox', sandboxId: sandbox.id });
     }
@@ -91,7 +93,7 @@ it.each(['agent', 'sandbox'] as const)(
 it.each(['agent', 'sandbox'] as const)(
   'withdraws the %s tree environment action when the parent no longer matches',
   (view) => {
-    const item = environment('parent-one', 'image_rotation');
+    const item = environment('parent-one', 'active');
     const props = {
       view,
       viewerId: 'owner',
@@ -101,6 +103,8 @@ it.each(['agent', 'sandbox'] as const)(
       onAction: vi.fn(),
     };
     const drawn = render(<Tree {...props} items={[item]} />);
+    if (view === 'sandbox')
+      fireEvent.click(screen.getByRole('button', { name: `Expand ${item.sandbox.name}` }));
     const menu = screen.getByRole('button', { name: 'Options for Task parent-one' });
     fireEvent.click(menu);
     expect(screen.getByRole('menuitem', { name: /^Delete environment…/ })).toBeVisible();
@@ -133,8 +137,8 @@ it.each(['agent', 'sandbox'] as const)(
 
 it('dispatches header deletion using the observed current parent and rejects a later mismatched observation', () => {
   const onAction = vi.fn();
-  const current = environment('header-parent', 'image_rotation');
-  const other = environment('other-parent', 'image_rotation');
+  const current = environment('header-parent', 'active');
+  const other = environment('other-parent', 'active');
   const renderSurface = (observed: typeof current.sandbox) => (
     <AgentSurface
       agentId={AGENT_DETAIL.id}
@@ -153,8 +157,7 @@ it('dispatches header deletion using the observed current parent and rejects a l
         undefined,
         { progressObservation: { sandbox: observed, stale: false } },
       )}
-      detailsOpen={false}
-      onDetailsOpenChange={vi.fn()}
+
       onNavigate={vi.fn()}
       permissions={permissions}
       onAgentAction={onAction}

@@ -1,7 +1,31 @@
 import type { AgentDetail, AgentTranscript, AgentUsage } from '../api/types';
+import type { QueuedCancellationRecord } from '../agent/transport/queuedJournal';
 import type { CmaWebClient } from '../api/client';
 import { testClient } from './client';
 import { sandboxFixture, workspaceFixture } from './hierarchy';
+
+type AgentDeliverables = NonNullable<CmaWebClient['deliverables']>;
+
+// Seed the wire format written by older tabs. Current removals use the queued-inputs journal.
+export function seedLegacyRemoval(agent: string, intent: QueuedCancellationRecord) {
+  const prefix = 'cma:agent-transport:v1:';
+  const { user, epoch } = JSON.parse(sessionStorage.getItem(prefix + 'identity')!);
+  const key = `${prefix}${encodeURIComponent(user)}:${encodeURIComponent(agent)}:queued-cancellation:v1`;
+  sessionStorage.setItem(key, JSON.stringify({ agent, epoch, intent }));
+  return key;
+}
+
+export function agentDeliverables(overrides: Partial<AgentDeliverables>): AgentDeliverables {
+  const unexpected = async () => {
+    throw new Error('Unexpected deliverable request');
+  };
+  return {
+    answerDeliverables: unexpected,
+    readAnswerDeliverable: unexpected,
+    downloadAnswerDeliverable: unexpected,
+    ...overrides,
+  };
+}
 
 export function agentClient(overrides: Partial<CmaWebClient> = {}): CmaWebClient {
   return testClient({

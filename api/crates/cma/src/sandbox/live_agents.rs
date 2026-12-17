@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use layer2_core::sandbox::{
     AgentRuntimeConnection, AgentRuntimeError, AgentRuntimeRegistry, AgentRuntimeTarget,
@@ -12,23 +12,24 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::task::AbortHandle;
 
 mod authority;
-use authority::{accept_authority, fence_authority, validate_authority};
+use authority::{fence_authority, validate_authority, AuthorityWatermark};
 mod budget;
 mod capacity;
 mod ownership;
 mod publication;
 mod recovery;
-mod recovery_output;
+#[cfg(test)]
+mod recovery_output_tests;
 mod updates;
 pub(crate) use recovery::{
     DurableAgentConnectionLossHandler, LiveAgentAttachmentIdentity, LiveAgentConnectionLossHandler,
+    OnDemandAttachments,
 };
-#[cfg(test)]
-pub(crate) use updates::record_update as record_update_for_test;
-#[cfg(test)]
-pub(crate) use updates::spawn_update_task;
 #[cfg(not(test))]
 use updates::spawn_update_task;
+pub(super) use updates::RetainedOutput;
+#[cfg(test)]
+pub(crate) use updates::{record_update as record_update_for_test, spawn_update_task};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum LiveAgentRegistryError {
@@ -63,12 +64,6 @@ pub(crate) struct LiveAgentAttachment {
     inserted: bool,
 }
 
-impl LiveAgentAttachment {
-    pub(crate) fn inserted(&self) -> bool {
-        self.inserted
-    }
-}
-
 struct RegistryEntry {
     manager_authority: Option<Arc<layer2_core::agent_ownership::Authority>>,
     conversation_id: String,
@@ -81,28 +76,15 @@ struct RegistryEntry {
     task: AbortHandle,
 }
 
-enum AttachmentInput {
-    Opening,
-    Connected {
-        input: ConversationInputSender,
-        activation: Option<oneshot::Sender<LiveAgentAttachmentIdentity>>,
-    },
+struct AttachmentInput {
+    input: ConversationInputSender,
+    activation: Option<oneshot::Sender<LiveAgentAttachmentIdentity>>,
 }
 
 impl AttachmentInput {
     fn sender(&self) -> Option<&ConversationInputSender> {
-        match self {
-            Self::Opening => None,
-            Self::Connected { input, .. } => Some(input),
-        }
+        (!self.input.is_closed()).then_some(&self.input)
     }
-}
-
-#[derive(Debug, Clone, Copy, Default)]
-struct AuthorityWatermark {
-    runtime_generation: u64,
-    authority_fence: u64,
-    fenced: bool,
 }
 
 #[derive(Default)]
@@ -116,87 +98,45 @@ struct RegistryState {
 pub(crate) struct LiveAgentRegistry {
     ownership: OnceLock<Arc<layer2_core::agent_ownership::OwnershipCoordinator>>,
     state: Mutex<RegistryState>,
+    verified_attachment_locks: Mutex<HashMap<AgentId, Weak<tokio::sync::Mutex<()>>>>,
     next_nonce: AtomicU64,
     loss_handler: OnceLock<Arc<dyn LiveAgentConnectionLossHandler>>,
+    #[cfg(test)]
+    pub(crate) before_missing_attachment:
+        Mutex<Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>>,
 }
 
 impl LiveAgentRegistry {
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn attach(
-        self: &Arc<Self>,
-        agent_id: AgentId,
-        conversation_id: String,
-        runtime_generation: u64,
-        authority_fence: u64,
-        capabilities: RuntimeCapabilities,
-        input: ConversationInputSender,
-        updates: mpsc::Receiver<ConversationUpdate>,
-        recorder: Arc<dyn AgentUpdateRecorder>,
-    ) -> Result<LiveAgentAttachment, LiveAgentRegistryError> {
-        let manager_authority = self.attachment_owner(&agent_id)?;
-        if runtime_generation == 0 || authority_fence == 0 {
-            return Err(LiveAgentRegistryError::StaleGeneration);
-        }
-        let mut state = self.lock();
-        validate_authority(&state, &agent_id, runtime_generation, authority_fence)?;
-        if let Some(existing) = state.staged.get(&agent_id) {
-            validate_replacement(
-                existing,
-                &conversation_id,
-                runtime_generation,
-                authority_fence,
-            )?;
-            if exact_authority(existing, runtime_generation, authority_fence) {
-                return Ok(attachment(&agent_id, existing, false));
+    /// Serialize receiver replacement and publication for each Agent across workers.
+    pub(crate) async fn lock_verified_attachment(
+        &self,
+        id: &AgentId,
+    ) -> tokio::sync::OwnedMutexGuard<()> {
+        let lock = {
+            let mut locks = self
+                .verified_attachment_locks
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if locks.len() >= 64 {
+                locks.retain(|_, lock| lock.strong_count() > 0);
             }
-        }
-        if let Some(existing) = state.entries.get(&agent_id) {
-            validate_replacement(
-                existing,
-                &conversation_id,
-                runtime_generation,
-                authority_fence,
-            )?;
-            if exact_authority(existing, runtime_generation, authority_fence) {
-                return Ok(attachment(&agent_id, existing, false));
+            match locks.get(id).and_then(Weak::upgrade) {
+                Some(lock) => lock,
+                None => {
+                    let lock = Arc::new(tokio::sync::Mutex::new(()));
+                    locks.insert(id.clone(), Arc::downgrade(&lock));
+                    lock
+                }
             }
-        }
-        accept_authority(&mut state, &agent_id, runtime_generation, authority_fence);
-
-        let nonce = self.next_nonce.fetch_add(1, Ordering::Relaxed) + 1;
-        let (activate, activated) = oneshot::channel();
-        let task = spawn_update_task(Arc::downgrade(self), activated, updates, recorder);
-        let entry = RegistryEntry {
-            manager_authority,
-            conversation_id: conversation_id.clone(),
-            runtime_generation,
-            authority_fence,
-            capabilities,
-            input: AttachmentInput::Connected {
-                input,
-                activation: Some(activate),
-            },
-            published: false,
-            nonce,
-            task,
         };
-        if let Some(replaced) = state.staged.insert(agent_id.clone(), entry) {
-            replaced.task.abort();
-        }
-        Ok(LiveAgentAttachment {
-            agent_id,
-            conversation_id,
-            runtime_generation,
-            authority_fence,
-            nonce,
-            inserted: true,
-        })
+        lock.lock_owned().await
     }
 
     #[cfg(test)]
     pub(crate) fn resolve(&self, target: &LiveAgentTarget) -> Option<LiveAgentConnection> {
         self.lock().entries.get(&target.agent_id).and_then(|entry| {
             (entry.published
+                && entry.input.sender().is_some()
                 && entry.conversation_id == target.conversation_id
                 && entry.runtime_generation == target.runtime_generation)
                 .then(|| LiveAgentConnection {
@@ -205,78 +145,24 @@ impl LiveAgentRegistry {
         })
     }
 
-    pub(crate) fn published_target_is_attached(&self, target: &LiveAgentTarget) -> bool {
-        target_matches(&self.lock().entries, target)
-    }
-
     pub(crate) fn target_is_attached(&self, target: &LiveAgentTarget) -> bool {
-        let state = self.lock();
-        target_matches(&state.entries, target) || target_matches(&state.staged, target)
+        target_matches_published(&self.lock().entries, target)
     }
 
-    pub(crate) fn attachment(
-        &self,
-        target: &LiveAgentTarget,
-        authority_fence: u64,
-    ) -> Result<Option<LiveAgentAttachment>, LiveAgentRegistryError> {
-        if authority_fence == 0 {
-            return Err(LiveAgentRegistryError::StaleGeneration);
-        }
-        let mut state = self.lock();
-        validate_authority(
-            &state,
-            &target.agent_id,
-            target.runtime_generation,
-            authority_fence,
-        )?;
-        accept_authority(
-            &mut state,
-            &target.agent_id,
-            target.runtime_generation,
-            authority_fence,
-        );
-        if let Some(entry) = state.staged.get_mut(&target.agent_id).filter(|entry| {
-            entry.input.sender().is_some()
-                && (matches!(
-                    entry.input,
-                    AttachmentInput::Connected {
-                        activation: Some(_),
-                        ..
-                    }
-                ) || entry.authority_fence == authority_fence)
-                && entry.conversation_id == target.conversation_id
-                && entry.runtime_generation == target.runtime_generation
-        }) {
-            if entry.authority_fence > authority_fence {
-                return Err(LiveAgentRegistryError::StaleGeneration);
-            }
-            entry.authority_fence = authority_fence;
-            let attachment = attachment(&target.agent_id, entry, false);
-            accept_authority(
-                &mut state,
-                &target.agent_id,
-                target.runtime_generation,
-                authority_fence,
-            );
-            return Ok(Some(attachment));
-        }
-        let Some(entry) = state.entries.get(&target.agent_id).filter(|entry| {
-            entry.conversation_id == target.conversation_id
-                && entry.runtime_generation == target.runtime_generation
-        }) else {
-            return Ok(None);
-        };
-        if entry.authority_fence > authority_fence {
-            return Err(LiveAgentRegistryError::StaleGeneration);
-        }
-        let attachment = attachment(&target.agent_id, entry, false);
-        accept_authority(
-            &mut state,
-            &target.agent_id,
-            target.runtime_generation,
-            authority_fence,
-        );
-        Ok(Some(attachment))
+    pub(crate) fn has_published_entry(&self, agent_id: &AgentId) -> bool {
+        self.lock().entries.get(agent_id).is_some_and(|entry| {
+            entry.published
+                && entry.input.sender().is_some()
+                && entry
+                    .manager_authority
+                    .as_ref()
+                    .is_none_or(|owner| owner.is_current())
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn target_is_staged(&self, target: &LiveAgentTarget) -> bool {
+        target_matches(&self.lock().staged, target)
     }
 
     pub(crate) fn rollback(&self, attachment: &LiveAgentAttachment) {
@@ -328,18 +214,26 @@ impl LiveAgentRegistry {
     }
 }
 
-#[async_trait::async_trait]
-impl AgentRuntimeRegistry for LiveAgentRegistry {
-    async fn resolve(
+impl LiveAgentRegistry {
+    fn resolve_target(
         &self,
         target: &AgentRuntimeTarget,
+        owner: Option<&layer2_core::agent_ownership::OwnershipToken>,
     ) -> Result<AgentRuntimeConnection, AgentRuntimeError> {
         let state = self.lock();
         let entry = state
             .entries
             .get(&target.agent_id)
             .ok_or(AgentRuntimeError::NotFound)?;
-        if entry.runtime_generation != target.runtime_generation {
+        if entry.runtime_generation != target.runtime_generation
+            || owner.is_some_and(|token| {
+                entry
+                    .manager_authority
+                    .as_ref()
+                    .is_none_or(|bound| &bound.token != token)
+                    || entry.task.is_finished()
+            })
+        {
             return Err(AgentRuntimeError::StaleGeneration);
         }
         if !entry.published || entry.conversation_id != target.conversation_id {
@@ -361,12 +255,61 @@ impl AgentRuntimeRegistry for LiveAgentRegistry {
                 .clone(),
         })
     }
+}
+
+#[async_trait::async_trait]
+impl AgentRuntimeRegistry for LiveAgentRegistry {
+    async fn resolve(
+        &self,
+        target: &AgentRuntimeTarget,
+    ) -> Result<AgentRuntimeConnection, AgentRuntimeError> {
+        self.resolve_target(target, None)
+    }
+
+    async fn resolve_for_settings(
+        &self,
+        target: &AgentRuntimeTarget,
+    ) -> Result<AgentRuntimeConnection, AgentRuntimeError> {
+        let owner = self
+            .attachment_owner(&target.agent_id)
+            .map_err(|_| AgentRuntimeError::StaleGeneration)?;
+        let Some(owner) = owner else {
+            return self.resolve_target(target, None);
+        };
+        match self.resolve_target(target, Some(&owner.token)) {
+            Err(AgentRuntimeError::NotFound) => {}
+            result => return result,
+        }
+        let handler = self.loss_handler.get().ok_or(AgentRuntimeError::NotFound)?;
+        let until = owner
+            .established_deadline()
+            .ok_or(AgentRuntimeError::StaleGeneration)?;
+        tokio::time::timeout_at(
+            until,
+            handler.await_missing_attachment(target, self, &owner.token),
+        )
+        .await
+        .map_err(|_| AgentRuntimeError::NotFound)?;
+        self.resolve_target(target, Some(&owner.token))
+    }
 
     async fn request_reconnect(
         &self,
         target: &AgentRuntimeTarget,
     ) -> Result<(), AgentRuntimeError> {
-        self.reconnect_target(target).await
+        self.reconnect_target(target, None).await
+    }
+
+    async fn reconnect_settings_writer(
+        &self,
+        target: &AgentRuntimeTarget,
+        writer: &ConversationInputSender,
+    ) -> Result<(), AgentRuntimeError> {
+        self.reconnect_target(target, Some(writer)).await
+    }
+
+    async fn recover_missing_attachment(&self, target: &AgentRuntimeTarget) {
+        self.recover_unresolved(target).await;
     }
 
     async fn fence(
@@ -429,6 +372,23 @@ fn attachment(agent_id: &AgentId, entry: &RegistryEntry, inserted: bool) -> Live
     }
 }
 
+fn target_matches_published(
+    entries: &HashMap<AgentId, RegistryEntry>,
+    target: &LiveAgentTarget,
+) -> bool {
+    entries.get(&target.agent_id).is_some_and(|entry| {
+        entry.published
+            && entry.input.sender().is_some()
+            && entry.conversation_id == target.conversation_id
+            && entry.runtime_generation == target.runtime_generation
+            && entry
+                .manager_authority
+                .as_ref()
+                .is_none_or(|owner| owner.is_current())
+    })
+}
+
+#[cfg(test)]
 fn target_matches(entries: &HashMap<AgentId, RegistryEntry>, target: &LiveAgentTarget) -> bool {
     entries.get(&target.agent_id).is_some_and(|entry| {
         entry.conversation_id == target.conversation_id

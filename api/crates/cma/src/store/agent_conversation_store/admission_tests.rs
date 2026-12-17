@@ -1,16 +1,21 @@
 use layer2_core::sandbox::store::{
     AgentLogStore, AgentStore, SandboxInactivityPauseRequest, SandboxLifecycleCommand,
-    SandboxLifecycleCommandStore, SandboxMaintenanceStore, SandboxMutationGuard, SandboxStore,
+    SandboxLifecycleCommandDisposition, SandboxLifecycleCommandResult,
+    SandboxLifecycleCommandStore, SandboxMaintenanceOutcome, SandboxMaintenanceStore,
+    SandboxMutationGuard, SandboxStore,
 };
-use layer2_core::sandbox::{AgentStatus, Sandbox};
+use layer2_core::sandbox::{AgentStatus, Sandbox, SandboxStatus};
 use mongodb::options::ClientOptions;
 use mongodb::Client;
 
 use super::*;
-use crate::store::sandbox_maintenance::mongo_integration_tests::{database, fixture};
+use crate::store::sandbox_maintenance::mongo_integration_tests::{database, fixture, ready_agent};
+use crate::store::sandbox_mongo_integration_tests::sandbox_lifecycle_tests::{
+    active_pause_fixture, assert_parked_cohort,
+};
 use layer2_core::sandbox::AgentLogKind;
 
-const NOW: &str = "2026-09-05T00:30:00Z";
+const NOW: &str = "2026-12-01T12:00:00Z";
 
 fn turn(parent: &Sandbox, current: &Agent) -> AgentConversationMutation {
     let mut next = current.clone();
@@ -69,9 +74,10 @@ fn runtime_update(current: &Agent) -> AgentConversationMutation {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn conversation_admission_rejects_a_parent_read_from_before_maintenance() {
     let (client, name, store) = database().await;
-    let (parent, agent) = fixture(&store, "sbx_late_admission").await;
-    let request = turn(&parent, &agent);
-    store
+    store.install_sandbox_admission_routing_fixture().unwrap();
+    let (parent, agents) = active_pause_fixture(&store, "late_admission").await;
+    let request = turn(&parent, &agents[0]);
+    let outcome = store
         .schedule_inactivity_pause(SandboxInactivityPauseRequest {
             sandbox_id: parent.id.clone(),
             requested_at: NOW.into(),
@@ -82,7 +88,41 @@ async fn conversation_admission_rejects_a_parent_read_from_before_maintenance() 
         })
         .await
         .unwrap();
-    let paused = store.get_sandbox(&parent.id).await.unwrap().unwrap();
+    assert_eq!(outcome, SandboxMaintenanceOutcome::Scheduled);
+    let pausing = store.get_sandbox(&parent.id).await.unwrap().unwrap();
+    assert_eq!(pausing.status, SandboxStatus::Pausing);
+    assert_eq!(pausing.revision, parent.revision + 1);
+    let lease = pausing.in_flight_operation().unwrap();
+    assert_parked_cohort(&store, &agents, lease).await;
+    assert_eq!(
+        store.commit_agent_conversation(request).await,
+        Err(SandboxStoreError::Conflict)
+    );
+    assert_eq!(
+        store
+            .commit_agent_conversation(runtime_update(&agents[0]))
+            .await,
+        Err(SandboxStoreError::Conflict)
+    );
+    assert_parked_cohort(&store, &agents, lease).await;
+    assert_eq!(store.get_sandbox(&parent.id).await.unwrap(), Some(pausing));
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn conversation_admission_fences_parent_revision_without_blocking_live_output() {
+    let (client, name, store) = database().await;
+    let (parent, agent) = fixture(&store, "sbx_late_admission").await;
+    let request = turn(&parent, &agent);
+    // Pause also parks the Agent. Isolate the parent guard from the Agent CAS.
+    let mut revised = parent.clone();
+    revised.revision += 1;
+    revised.updated_at = NOW.into();
+    store
+        .save_sandbox(parent.revision, revised.clone())
+        .await
+        .unwrap();
     assert_eq!(
         store.get_agent(&agent.id).await.unwrap(),
         Some(agent.clone())
@@ -105,7 +145,7 @@ async fn conversation_admission_rejects_a_parent_read_from_before_maintenance() 
             .len(),
         1
     );
-    assert_eq!(store.get_sandbox(&parent.id).await.unwrap(), Some(paused));
+    assert_eq!(store.get_sandbox(&parent.id).await.unwrap(), Some(revised));
     assert_eq!(
         store.get_agent(&agent.id).await.unwrap(),
         Some(output.agent)
@@ -156,8 +196,15 @@ async fn conversation_admission_requires_parent_guard_for_input_and_preserves_pu
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn conversation_admission_parent_write_conflicts_with_lifecycle_after_snapshot_read() {
     let (client, name, store) = database().await;
-    let (parent, agent) = fixture(&store, "sbx_parent_write_race").await;
+    store.install_sandbox_admission_routing_fixture().unwrap();
+    let (parent, mut agents) = active_pause_fixture(&store, "parent_write_race").await;
+    // apply_mutation reads a legacy log. Park it alongside the segmented cohort.
+    let mut agent = ready_agent(&parent, "agt_parent_write_race");
+    store
+        .insert_retained_history_fixture(&mut agent, &parent.updated_at)
+        .await;
     let request = turn(&parent, &agent);
+    agents.push(agent);
     let mut session = client.start_session().await.unwrap();
     start_transaction(&mut session).await.unwrap();
     store
@@ -167,7 +214,7 @@ async fn conversation_admission_parent_write_conflicts_with_lifecycle_after_snap
         .await
         .unwrap()
         .unwrap();
-    store
+    let SandboxLifecycleCommandResult::Accepted(accepted) = store
         .schedule_sandbox_lifecycle(SandboxLifecycleCommand::pause(
             parent.id.clone(),
             parent.owner.clone(),
@@ -175,7 +222,16 @@ async fn conversation_admission_parent_write_conflicts_with_lifecycle_after_snap
             None,
         ))
         .await
-        .unwrap();
+        .unwrap()
+    else {
+        panic!("owner Pause was refused");
+    };
+    assert_eq!(
+        accepted.disposition,
+        SandboxLifecycleCommandDisposition::Scheduled
+    );
+    assert_eq!(accepted.sandbox.status, SandboxStatus::Pausing);
+    assert_eq!(accepted.sandbox.revision, parent.revision + 1);
     let result = apply_mutation(
         ScanCaller::ConversationPublication,
         &store,
@@ -183,16 +239,22 @@ async fn conversation_admission_parent_write_conflicts_with_lifecycle_after_snap
         &mut session,
     )
     .await;
-    assert!(matches!(result, Err(ApplyError::Driver(error)) if is_transient(&error)));
-    let _ = session.abort_transaction().await;
-    assert_eq!(
-        store.get_agent(&agent.id).await.unwrap(),
-        Some(agent.clone())
+    assert!(
+        matches!(&result, Err(ApplyError::Driver(error)) if is_transient(error)),
+        "expected a parent write conflict, got {:?}",
+        result.err()
     );
-    assert_eq!(store.agent_log(&agent.id, 0, 100).await.unwrap().len(), 1);
+    let _ = session.abort_transaction().await;
+    let lease = accepted.sandbox.in_flight_operation().unwrap();
+    assert_parked_cohort(&store, &agents, lease).await;
     assert_eq!(
         store.commit_agent_conversation(request).await,
         Err(SandboxStoreError::Conflict)
+    );
+    assert_parked_cohort(&store, &agents, lease).await;
+    assert_eq!(
+        store.get_sandbox(&parent.id).await.unwrap(),
+        Some(accepted.sandbox)
     );
     client.database(&name).drop().await.unwrap();
 }

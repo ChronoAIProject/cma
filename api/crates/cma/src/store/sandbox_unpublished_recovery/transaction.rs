@@ -1,9 +1,9 @@
 use crate::store::agent_log_telemetry::ScanCaller;
 use futures_util::TryStreamExt;
-use layer2_core::sandbox::store::SandboxStoreError;
+use layer2_core::sandbox::store::{SandboxStore, SandboxStoreError};
 use layer2_core::sandbox::{
-    apply_unpublished_runtime_recovery, AgentLogKind, Sandbox, SandboxEvent,
-    SandboxUnpublishedRecoveryRequest, SandboxUnpublishedRecoverySnapshot,
+    AgentLogKind, Sandbox, SandboxEvent, SandboxUnpublishedRecoveryRequest,
+    SandboxUnpublishedRecoverySnapshot,
 };
 use layer2_core::SandboxId;
 use layer3_adapter::recovery_diagnostics::{Observation, Reason, Stage};
@@ -22,9 +22,10 @@ use super::super::sandbox_events::{
     TransactionEventError,
 };
 use super::super::sandbox_mongo::{signed, unsigned, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION};
-use super::super::sandboxes::{read_sandbox, sandbox_replacement_fields};
+use super::super::sandboxes::read_sandbox;
 use super::super::workspaces::read_workspace;
 
+mod admission;
 mod reopen;
 mod scoped;
 pub(in crate::store) use scoped::NativeFacts;
@@ -237,6 +238,20 @@ async fn load_for_inspection(
             continue;
         }
         let mut published = false;
+        // Only legacy reopen validation retains the entire log. Bound the
+        // two full walks here, without holding slots during native checks or
+        // transaction settlement for other sandboxes.
+        static LEGACY_REOPEN_LOGS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+        let _retained_log = if require_reopen {
+            Some(
+                LEGACY_REOPEN_LOGS
+                    .acquire()
+                    .await
+                    .expect("legacy log semaphore stays open"),
+            )
+        } else {
+            None
+        };
         let mut entries = Vec::new();
         let result = if require_unpublished || require_reopen {
             scan_complete_log_with_policy(
@@ -349,6 +364,9 @@ async fn apply_with_sources(
 ) -> Result<Receipt, ApplyError> {
     let (current, last_seq) =
         load_with_sources(store, &request.snapshot.sandbox.id, session, sources).await?;
+    if current != request.snapshot {
+        return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+    }
     // A failed pause can retain a recoverable runtime binding after losing its
     // pause operation. Recovery starts a new runtime commitment, so discovery
     // or an earlier sweep result cannot authorize it under a current stop.
@@ -369,8 +387,16 @@ async fn apply_with_sources(
             ApplyError::Driver(error)
         }
     })?;
-    let mutation =
-        apply_unpublished_runtime_recovery(&current, request).map_err(ApplyError::Domain)?;
+    if let Some(release) = &request.released_runtime {
+        let (lane, _) = store
+            .managed_runtime_for_release(&current.sandbox, release)
+            .filter(|(_, image)| *image == request.target_runtime_version)
+            .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
+        store
+            .fence_released_admission(release, lane, session)
+            .await
+            .map_err(ApplyError::Domain)?;
+    }
     validate_in_transaction(store, &current.sandbox.id, last_seq, session).await?;
     // Actual writes to every child serialize native proof with dispatch, cleanup,
     // Workspace setup and lifecycle publication. Preserve every child byte.
@@ -388,17 +414,7 @@ async fn apply_with_sources(
             return Err(ApplyError::Domain(SandboxStoreError::Conflict));
         }
     }
-    let result = store.sandboxes.update_one(crate::store::work_schema::query(doc! {
-        "_id": current.sandbox.id.as_str(), "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-        "channel_reuse_cleanup_execution": { "$exists": false },
-        "channel_retirement_finalization": { "$exists": false },
-        "revision": signed(current.sandbox.revision, "recovery Sandbox revision").map_err(corrupt)?,
-        "last_seq": signed(last_seq, "recovery Sandbox event sequence").map_err(corrupt)?,
-    }), crate::store::work_lease_update::replacement(sandbox_replacement_fields(&mutation.sandbox).map_err(ApplyError::Domain)?))
-        .session(&mut *session).await.map_err(ApplyError::Driver)?;
-    if result.matched_count != 1 {
-        return Err(ApplyError::Domain(SandboxStoreError::Conflict));
-    }
+    let mutation = admission::commit(store, &current, request, last_seq, session).await?;
     crate::store::sandbox_usage::save::record_saved(
         store,
         session,

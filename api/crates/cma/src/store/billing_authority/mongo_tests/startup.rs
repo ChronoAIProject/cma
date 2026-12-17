@@ -53,6 +53,25 @@ async fn full_and_backend_free_startup_and_readiness_refuse_active_or_incomplete
         .await
         .unwrap()
         .is_none());
+    f.db.collection::<Document>("auth_subjects")
+        .drop()
+        .await
+        .unwrap();
+    assert_eq!(
+        MongoAccountStores::connect(&config).await.err().unwrap(),
+        StoreError::Unavailable("Agent Manager startup account indexes are incomplete".into()),
+    );
+    crate::store::mongo::MongoStores::declare_schema(&f.db)
+        .await
+        .unwrap();
+    f.db.collection::<Document>("users")
+        .drop_index("observed_at_-1__id_-1")
+        .await
+        .unwrap();
+    assert!(MongoAccountStores::connect(&config).await.is_err());
+    crate::store::mongo::MongoStores::declare_schema(&f.db)
+        .await
+        .unwrap();
     f.seed().await;
     f.full_stores().await.unwrap();
     MongoAccountStores::connect(&config).await.unwrap();

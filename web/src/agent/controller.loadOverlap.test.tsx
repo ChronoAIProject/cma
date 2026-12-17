@@ -2,6 +2,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { SandboxDetail } from '../api/types';
 import { AGENT_DETAIL } from '../test/agent';
+import { bootstrapSandbox } from '../test/bootstrap';
 import { sandboxFixture } from '../test/hierarchy';
 import { useAgentController } from './controller';
 import { accepted, harness, json, page } from './transport/controller.fixture';
@@ -42,7 +43,7 @@ it('allows an authorized input before the first history page resolves', async ()
   await act(async () => history.resolve(json(page([], 0))));
   await waitFor(() => expect(view.result.current.state.status).toBe('ready'));
   expect(view.result.current.inputAvailability.allowed).toBe(true);
-  expect(parentRead).toHaveBeenCalledOnce();
+  expect(parentRead).toHaveBeenCalledTimes(2);
 });
 
 it('keeps input held after loading until the overlapping parent read resolves', async () => {
@@ -162,9 +163,7 @@ it('requires a new paired Agent and parent observation when loading reveals boot
   await act(async () => history.resolve(json(page([], 0))));
   expect(view.result.current.state.status).toBe('ready');
   expect(view.result.current.inputAvailability.allowed).toBe(false);
-  await act(async () =>
-    bootstrapParent.resolve({ ...sandboxFixture('provisioning'), owner: 'alice' }),
-  );
+  await act(async () => bootstrapParent.resolve(bootstrapSandbox()));
   await waitFor(() => expect(view.result.current.inputAvailability.allowed).toBe(true));
 });
 

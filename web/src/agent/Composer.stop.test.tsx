@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { Composer } from './Composer';
 
@@ -11,6 +12,43 @@ const props = () => ({
   onStop: vi.fn(),
 });
 
+it('lets the owner type a draft immediately after clicking Stop', async () => {
+  const user = userEvent.setup();
+  const current = props();
+  let acknowledge!: () => void;
+  const onStop = vi.fn(
+    () =>
+      new Promise<void>((resolve) => {
+        acknowledge = resolve;
+      }),
+  );
+  render(
+    <>
+      <Composer {...current} queueWhileRunning onStop={onStop} />
+      <button>Other control</button>
+    </>,
+  );
+
+  const field = screen.getByRole('textbox', { name: 'Message' });
+  const focus = vi.spyOn(field, 'focus');
+  await user.click(screen.getByRole('button', { name: /Stop.*response/ }));
+  expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+  expect(field).toHaveFocus();
+  await user.keyboard('Next question');
+  expect(field).toHaveValue('Next question');
+  expect(screen.queryByRole('button', { name: 'Send message' })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Queue message' })).toBeVisible();
+  expect(onStop).toHaveBeenCalledOnce();
+  expect(current.onSend).not.toHaveBeenCalled();
+
+  const other = screen.getByRole('button', { name: 'Other control' });
+  await user.click(other);
+  await act(async () => acknowledge());
+  expect(other).toHaveFocus();
+  expect(field).toHaveValue('Next question');
+  expect(current.onSend).not.toHaveBeenCalled();
+});
+
 it.each([{ controlsUnavailable: true }, { busy: true }, { stopping: true }])(
   'does not advertise or submit an unavailable Stop: %j',
   (state) => {
@@ -18,6 +56,7 @@ it.each([{ controlsUnavailable: true }, { busy: true }, { stopping: true }])(
     render(<Composer {...current} {...state} />);
     expect(screen.getByRole('button', { name: /Stop.*response/ })).toBeDisabled();
     expect(screen.queryByText('Esc to stop')).not.toBeInTheDocument();
+    expect(screen.queryByText('Running Sandbox commands may continue.')).not.toBeInTheDocument();
     fireEvent.keyDown(screen.getByRole('textbox', { name: 'Message' }), { key: 'Escape' });
     expect(current.onStop).not.toHaveBeenCalled();
   },
@@ -59,6 +98,15 @@ it('advertises Escape only in the message field and yields to commands and IME',
   expect(screen.getByText('Esc to stop')).toBeVisible();
   act(() => screen.getByRole('button', { name: 'Desktop' }).focus());
   expect(screen.queryByText('Esc to stop')).not.toBeInTheDocument();
+  const scope = screen.getByText('Running Sandbox commands may continue.');
+  expect(scope).toHaveClass('sr-only');
+  expect(screen.getByRole('button', { name: 'Stop response' })).toHaveAttribute(
+    'title',
+    'Stop response. Running Sandbox commands may continue.',
+  );
+  expect(screen.getByRole('button', { name: 'Stop response' })).toHaveAccessibleDescription(
+    'Running Sandbox commands may continue.',
+  );
   fireEvent.keyDown(screen.getByRole('button', { name: 'Desktop' }), { key: 'Escape' });
   act(() => field.focus());
   fireEvent.compositionStart(field);
@@ -77,7 +125,7 @@ it('advertises Escape only in the message field and yields to commands and IME',
 it.each([
   ['checking', 'Checking response controls…'],
   ['checking-access', 'Checking Agent access…'],
-  ['unbound', 'Stop is unavailable for this response.'],
+  ['unbound', 'Stop is unavailable because this turn has no bound response.'],
   ['denied', 'Only the owner can stop this response.'],
 ] as const)(
   'updates button, hint and Escape together through %s and completion',
@@ -95,10 +143,16 @@ it.each([
     view.rerender(<Composer {...current} responseControls="available" />);
     expect(stop).toBeEnabled();
     expect(screen.getByText('Esc to stop')).toBeVisible();
+    expect(stop).toHaveAccessibleDescription('Esc to stop Running Sandbox commands may continue.');
+    expect(stop).toHaveAttribute(
+      'title',
+      'Stop response (Esc). Running Sandbox commands may continue.',
+    );
     await act(async () => fireEvent.keyDown(field, { key: 'Escape' }));
     expect(current.onStop).toHaveBeenCalledOnce();
     view.rerender(<Composer {...current} running={false} status="ready" />);
     expect(screen.queryByText('Esc to stop')).not.toBeInTheDocument();
+    expect(screen.queryByText('Running Sandbox commands may continue.')).not.toBeInTheDocument();
     fireEvent.keyDown(field, { key: 'Escape' });
     expect(current.onStop).toHaveBeenCalledOnce();
   },

@@ -1,42 +1,71 @@
-import { beforeEach, expect, it, vi } from 'vitest';
-import { documentShareUrl, readDocumentShareToken, retainDocumentShareToken } from './shareToken';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { publishSignOutNotice } from '../state/authRecovery';
+import { claimDocumentShareToken, retainDocumentShareForSignIn } from '../state/documentShare';
+import { resetVerifiedHandoffOwner, retainVerifiedHandoffOwner } from '../state/verifiedHandoff';
+import { documentShareUrl } from './shareToken';
+
 const id = `doc_${'a'.repeat(32)}`;
 const token = 'b'.repeat(64);
+const owner = 'reader';
+const route = `/artifacts/${id}`;
+const key = `cma:document-share:${id}`;
+
 beforeEach(() => {
   window.history.replaceState({}, '', '/');
-  vi.restoreAllMocks();
+  sessionStorage.clear();
+  localStorage.clear();
+  resetVerifiedHandoffOwner();
 });
-it('retains fragment authority for sign-in and removes it from the visible route', () => {
-  window.history.replaceState({}, '', `/artifacts/${id}#token=${token}`);
-  expect(readDocumentShareToken(id)).toBe(token);
-  retainDocumentShareToken(id, true);
+afterEach(() => vi.restoreAllMocks());
+
+it('keeps the fragment out of the sign-in return URL and binds the handoff to its first owner', () => {
+  window.history.replaceState({}, '', `${route}#token=${token}`);
+  retainDocumentShareForSignIn(id);
   expect(window.location.hash).toBe('');
   expect(window.location.search).toBe('');
-  expect(readDocumentShareToken(id)).toBe(token);
-  expect(readDocumentShareToken(`doc_${'c'.repeat(32)}`)).toBeUndefined();
+  retainVerifiedHandoffOwner(owner);
+  expect(claimDocumentShareToken(id, owner)).toBe(token);
+  expect(claimDocumentShareToken(`doc_${'c'.repeat(32)}`, owner)).toBeUndefined();
+  expect(claimDocumentShareToken(id, 'other')).toBeUndefined();
 });
+
 it('expires retained authority and rejects invalid link identities and tokens', () => {
   expect(() => documentShareUrl('../unsafe', token)).toThrow();
   expect(() => documentShareUrl(id, 'invalid')).toThrow();
+  retainVerifiedHandoffOwner(owner);
   sessionStorage.setItem(
-    `cma:document-share:${id}`,
-    JSON.stringify({ token, expiresAt: Date.now() - 1 }),
+    key,
+    JSON.stringify({ token, owner, signOutNotice: null, expiresAt: Date.now() - 1 }),
   );
-  expect(readDocumentShareToken(id)).toBeUndefined();
-  window.history.replaceState({}, '', `/artifacts/${id}#token=invalid`);
-  expect(readDocumentShareToken(id)).toBeUndefined();
+  expect(claimDocumentShareToken(id, owner)).toBeUndefined();
+  window.history.replaceState({}, '', `${route}#token=invalid`);
+  expect(claimDocumentShareToken(id, owner)).toBeUndefined();
 });
+
+it('refuses unbound legacy records and handoffs predating the latest sign-out notice', () => {
+  retainVerifiedHandoffOwner(owner);
+  sessionStorage.setItem(key, JSON.stringify({ token, expiresAt: Date.now() + 1_000 }));
+  expect(claimDocumentShareToken(id, owner)).toBeUndefined();
+  window.history.replaceState({}, '', `${route}#token=${token}`);
+  expect(claimDocumentShareToken(id, owner)).toBe(token);
+  publishSignOutNotice();
+  expect(claimDocumentShareToken(id, owner)).toBeUndefined();
+});
+
 it('refuses sign-in when fragment authority cannot be safely retained', () => {
-  window.history.replaceState({}, '', `/artifacts/${id}#token=${token}`);
-  vi.stubGlobal('sessionStorage', {
-    setItem() {
-      throw new Error('Blocked');
-    },
+  window.history.replaceState({}, '', `${route}#token=${token}`);
+  vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    throw new Error('Blocked');
   });
-  try {
-    expect(() => retainDocumentShareToken(id, true)).toThrow('Allow session storage');
-    expect(window.location.hash).toContain(token);
-  } finally {
-    vi.unstubAllGlobals();
-  }
+  expect(() => retainDocumentShareForSignIn(id)).toThrow('Allow session storage');
+  expect(window.location.hash).toContain(token);
+});
+
+it('does not capture a fresh link on behalf of a stale owner', () => {
+  retainVerifiedHandoffOwner(owner);
+  retainVerifiedHandoffOwner('other');
+  window.history.replaceState({}, '', `${route}#token=${token}`);
+  expect(claimDocumentShareToken(id, owner)).toBeUndefined();
+  expect(sessionStorage.getItem(key)).toBeNull();
+  expect(claimDocumentShareToken(id, 'other')).toBe(token);
 });

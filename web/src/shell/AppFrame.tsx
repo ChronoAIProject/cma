@@ -1,7 +1,10 @@
+import { subscribeToPageFocus } from '../data/pageFocus';
+import { focusTarget } from '../ui/focus';
 import { DragHandle } from './ColumnDragHandle';
 import { SidebarContext } from './sidebarContext';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import {
   CENTER_MIN,
   SIDEBAR_AUTO_COLLAPSE,
@@ -17,13 +20,11 @@ import {
 import { IconPanelLeftOutline16 } from '../ui/icons';
 import './AppFrame.css';
 import { usePlateFocus } from '../ui/plate';
+import { HomeMasthead, type NewAgentAction } from './HomeMasthead';
+import masthead from './HomeMasthead.module.css';
 
 /**
  * The page — the shared style contracts
- *
- * Three columns filling the viewport, and nothing above or below them. There
- * is no app bar and no footer: every band that used to hold chrome is column
- * width that the surface now has.
  *
  * Widths are **preferences, not settings**. They are not remembered across a
  * reload, deliberately: a width is a response to the window somebody has open
@@ -45,22 +46,18 @@ interface AppFrameProps {
         readonly onNavigate: () => void;
       }) => ReactNode);
   readonly center: ReactNode;
+  readonly mainContent?: { readonly id: string; readonly path?: string };
   /** Always rendered. A closed details column is zero-wide, never unmounted. */
   readonly details?: ReactNode;
   /** Whether the details column is asked for. */
   readonly detailsOpen: boolean;
+  readonly detailsExpanded?: boolean;
   readonly workspaceDetails?: boolean;
   readonly taskLayout?: boolean;
   readonly compactDetailsOverlay?: boolean;
   readonly compactDetailsInline?: boolean;
   readonly onDetailsClose?: () => void;
-  /**
-   * Whether the owner has asked for the sidebar to be closed.
-   *
-   * The frame owns the column widths, so the toggle has to reach it to change
-   * anything. Without this the sidebar re-laid its own contents into icon mode
-   * inside a track that was still 280px wide, and the control read as broken.
-   */
+  /** The frame owns the column width even when the sidebar expands. */
   readonly sidebarCollapsed?: boolean;
   /** Landing pages retain a collapsed rail without any expansion interaction. */
   readonly sidebarLocked?: boolean;
@@ -69,14 +66,18 @@ interface AppFrameProps {
   /** Things that float over every column — a banner, a dialog's own layer. */
   readonly overlay?: ReactNode;
   /** What the phone top bar names, beside its navigation button. */
-  readonly phoneTitle?: string;
+  readonly phoneTitle?: string | null;
+  readonly homeMasthead?: boolean;
+  readonly homeAction?: NewAgentAction;
 }
 
 export function AppFrame({
   sidebar,
   center,
+  mainContent,
   details,
   detailsOpen,
+  detailsExpanded = false,
   workspaceDetails = false,
   taskLayout = false,
   compactDetailsOverlay = false,
@@ -87,21 +88,26 @@ export function AppFrame({
   sidebarLocked = false,
   onSidebarCollapsedChange,
   phoneTitle = 'CMA',
+  homeMasthead = false,
+  homeAction,
 }: AppFrameProps) {
   const frameRef = useRef<HTMLDivElement>(null);
   const detailsRef = useRef<HTMLDivElement>(null);
+  const sidebarRef = useRef<HTMLDivElement>(null);
+  const sidebarOpener = useRef<HTMLButtonElement>(null);
   const [viewport, setViewport] = useState(0);
   /*
-   * Whether the tracks have been resolved at a measured width. Until then they
-   * are a placeholder solve for a zero-wide box, and easing out of it grew the
-   * centre in from nothing on every mount: its controls slid for the whole
-   * transition, so a press that landed early could release over another
-   * element and never become a click. The first measured layout is drawn as
-   * it is; only later width changes animate.
+   * The last measured frame width whose tracks have been resolved without
+   * easing. Before the first measurement they are a placeholder solve for a
+   * zero-wide box, and on a live viewport resize (such as desktop to mobile)
+   * easing fixed pixel tracks left the centre shifted and clipped past the
+   * narrower frame for the entire transition. Each measured width is drawn as
+   * it is; only user-driven sidebar/details changes at a steady width animate.
    */
-  const [settled, setSettled] = useState(false);
+  const [settledViewport, setSettledViewport] = useState(0);
+  const settled = viewport > 0 && settledViewport === viewport;
   const [taskSidebarChoice, setTaskSidebarChoice] = useState<boolean>();
-  const [sidebarWidth, setSidebarWidth] = useState(taskLayout ? SIDEBAR_MIN : SIDEBAR_DEFAULT);
+  const [sidebarWidth, setSidebarWidth] = useState(SIDEBAR_DEFAULT);
   const [detailsWidth, setDetailsWidth] = useState(DETAILS_MIN);
   const [workspaceWidth, setWorkspaceWidth] = useState<number>();
   const [dragging, setDragging] = useState(false);
@@ -128,20 +134,38 @@ export function AppFrame({
     if (element === null) {
       return;
     }
-    const measure = () => {
+    let currentWidth = 0;
+    const measure = (sync = false) => {
       const width = element.getBoundingClientRect().width;
-      if (width > 0) {
-        setViewport(width);
+      if (width > 0 && width !== currentWidth) {
+        currentWidth = width;
+        if (sync) {
+          flushSync(() => {
+            setViewport(width);
+          });
+        } else {
+          setViewport(width);
+        }
       }
     };
     let frame: number | null = null;
+    const cancelScheduledMeasure = () => {
+      if (frame !== null) {
+        cancelAnimationFrame(frame);
+        frame = null;
+      }
+    };
     const scheduleMeasure = () => {
       // Coalesced to one measurement per frame: a resize drag fires this far
       // faster than anything can be laid out in response.
       frame ??= requestAnimationFrame(() => {
         frame = null;
-        measure();
+        measure(true);
       });
+    };
+    const measureNow = () => {
+      cancelScheduledMeasure();
+      measure(true);
     };
     const measureOnForeground = () => {
       if (document.visibilityState !== 'visible') {
@@ -154,24 +178,24 @@ export function AppFrame({
        * Foregrounding is rare and needs the repaired layout immediately, so
        * bypass the frame throttle for this lifecycle edge.
        */
-      measure();
+      measureNow();
     };
     const observer = new ResizeObserver(scheduleMeasure);
     // ResizeObserver normally reports once after observe(), but a direct-load
     // frame must not depend on that delivery to give its center a width.
     measure();
     observer.observe(element);
-    window.addEventListener('resize', scheduleMeasure);
+    // Viewport resizes already fire at paint cadence; measuring immediately
+    // avoids a stale desktop-width frame clipped inside a narrowed viewport.
+    window.addEventListener('resize', measureNow);
     window.addEventListener('focus', measureOnForeground);
-    document.addEventListener('visibilitychange', measureOnForeground);
+    const unsubscribe = subscribeToPageFocus(measureOnForeground);
     return () => {
       observer.disconnect();
-      window.removeEventListener('resize', scheduleMeasure);
+      window.removeEventListener('resize', measureNow);
       window.removeEventListener('focus', measureOnForeground);
-      document.removeEventListener('visibilitychange', measureOnForeground);
-      if (frame !== null) {
-        cancelAnimationFrame(frame);
-      }
+      unsubscribe();
+      cancelScheduledMeasure();
     };
   }, []);
 
@@ -183,7 +207,7 @@ export function AppFrame({
     // Resolve the measured tracks while transitions are still off, so turning
     // them on leaves nothing earlier for the columns to ease from.
     element.getBoundingClientRect();
-    setSettled(true);
+    setSettledViewport(viewport);
   }, [settled, viewport]);
 
   const narrow =
@@ -223,8 +247,6 @@ export function AppFrame({
   const columns = phone
     ? { sidebar: effectiveSidebarCollapsed ? 0 : solved.sidebar, center: viewport, details: 0 }
     : solved;
-  const sidebarOverlay = phone && !effectiveSidebarCollapsed;
-
   const toggleSidebar = useCallback(() => {
     if (sidebarLocked) return;
     setTaskSidebarChoice(!effectiveSidebarCollapsed);
@@ -240,31 +262,24 @@ export function AppFrame({
     setExpandedAnyway(false);
   }, [effectiveSidebarCollapsed, narrow, onSidebarCollapsedChange, sidebarLocked]);
 
+  const dismissSidebarForNavigation = () => {
+    if (narrow && !taskLayout) setExpandedAnyway(false);
+    if (taskLayout && phone) {
+      setTaskSidebarChoice(true);
+      onSidebarCollapsedChange?.(true);
+    }
+  };
   const sidebarOwnsToggle = typeof sidebar === 'function';
+  const homeHeader = homeMasthead
+    ? `${masthead.mastheadHeader} ${homeAction ? masthead.mastheadHasAction : ''}`
+    : '';
   const renderedSidebar = sidebarOwnsToggle
     ? sidebar({
         collapsed: effectiveSidebarCollapsed,
         onToggle: toggleSidebar,
-        onNavigate: () => {
-          if (narrow && !taskLayout) setExpandedAnyway(false);
-          if (taskLayout && phone) {
-            setTaskSidebarChoice(true);
-            onSidebarCollapsedChange?.(true);
-          }
-        },
+        onNavigate: dismissSidebarForNavigation,
       })
     : sidebar;
-
-  /* Escape closes the sheet, as it closes any other layer over the page. */
-  useEffect(() => {
-    if (!sidebarOverlay) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.target instanceof Element && event.target.closest('[role="dialog"]')) return;
-      if (event.key === 'Escape' && !event.defaultPrevented) toggleSidebar();
-    };
-    document.addEventListener('keydown', onKeyDown);
-    return () => document.removeEventListener('keydown', onKeyDown);
-  }, [sidebarOverlay, toggleSidebar]);
 
   const onSidebarDrag = useCallback((to: number) => {
     setSidebarWidth(clampWidth(to, SIDEBAR_MIN, SIDEBAR_MAX));
@@ -284,11 +299,58 @@ export function AppFrame({
   const compactDetails = viewport > 0 && detailsOpen && columns.details === 0;
   const detailsInline = compactDetails && compactDetailsInline;
   const detailsOverlay = compactDetails && compactDetailsOverlay && !detailsInline;
+  const detailsModal = detailsOpen && (detailsOverlay || detailsExpanded);
+  const sidebarOverlay = phone && !effectiveSidebarCollapsed && !detailsModal;
+  // The top bar is already inert by the time the drawer's focus effect runs.
+  const getSidebarOpener = useCallback(() => sidebarOpener.current, []);
+  usePlateFocus(sidebarRef, toggleSidebar, sidebarOverlay, getSidebarOpener);
   usePlateFocus(
     detailsRef,
     onDetailsClose ?? (() => {}),
-    detailsOverlay && onDetailsClose !== undefined,
+    detailsModal && onDetailsClose !== undefined,
   );
+  const narrowToggle =
+    narrow && !sidebarOwnsToggle && !sidebarLocked ? (
+      <button
+        ref={sidebarOverlay ? undefined : sidebarOpener}
+        type="button"
+        className="frame__narrowtoggle"
+        aria-expanded={!effectiveSidebarCollapsed}
+        onClick={toggleSidebar}
+      >
+        {effectiveSidebarCollapsed ? 'Show navigation' : 'Hide navigation'}
+      </button>
+    ) : null;
+  // Give each destination a fresh link so native accessibility clients release the old URL.
+  const skipLink =
+    mainContent && !detailsModal ? (
+      <a
+        key={mainContent.path}
+        className="frame__skip-link sr-only"
+        href={`${mainContent.path ?? ''}#${mainContent.id}`}
+        onClick={(event) => {
+          if (
+            event.defaultPrevented ||
+            event.button !== 0 ||
+            event.metaKey ||
+            event.ctrlKey ||
+            event.shiftKey ||
+            event.altKey
+          )
+            return;
+          const main = frameRef.current?.querySelector<HTMLElement>(
+            `#${CSS.escape(mainContent.id)}`,
+          );
+          if (!main) return;
+          event.preventDefault();
+          // Commit the drawer close and its focus restoration before entering main.
+          if (sidebarOverlay) flushSync(toggleSidebar);
+          focusTarget(main);
+        }}
+      >
+        Skip to main content
+      </a>
+    ) : null;
 
   const content = (
     <div
@@ -299,6 +361,7 @@ export function AppFrame({
       data-measuring={settled ? undefined : ''}
       data-details-collapsed={columns.details === 0 ? '' : undefined}
       data-details-overlay={detailsOverlay ? '' : undefined}
+      data-details-expanded={detailsOpen && detailsExpanded ? '' : undefined}
       data-details-inline={detailsInline ? '' : undefined}
       data-sidebar-overlay={sidebarOverlay ? '' : undefined}
       data-phone={phone ? '' : undefined}
@@ -308,10 +371,16 @@ export function AppFrame({
           : `${String(columns.sidebar)}px ${String(columns.center)}px ${String(columns.details)}px`,
       }}
     >
+      {sidebarOverlay ? null : skipLink}
       <div
+        ref={sidebarRef}
         className="frame__sidebar"
-        inert={detailsOverlay || undefined}
-        hidden={phone && effectiveSidebarCollapsed}
+        inert={detailsModal || undefined}
+        hidden={phone && !sidebarOverlay}
+        role={sidebarOverlay ? 'dialog' : undefined}
+        aria-modal={sidebarOverlay || undefined}
+        tabIndex={sidebarOverlay ? -1 : undefined}
+        aria-label={sidebarOverlay ? 'Navigation' : undefined}
         style={
           sidebarOverlay
             ? { width: Math.min(columns.sidebar, Math.max(0, viewport - 48)) }
@@ -319,14 +388,21 @@ export function AppFrame({
         }
       >
         {renderedSidebar}
+        {sidebarOverlay ? narrowToggle : null}
+        {/* The drawer wraps reverse Tab from its first control to this link. */}
+        {sidebarOverlay ? skipLink : null}
       </div>
-      <div className="frame__center" inert={sidebarOverlay || detailsOverlay || undefined}>
+      <div
+        className={`frame__center ${masthead.center}`}
+        inert={sidebarOverlay || detailsModal || undefined}
+      >
         {phone && sidebarOwnsToggle ? (
-          <div className="frame__topbar">
+          <header className={`frame__topbar ${homeHeader}`}>
             {sidebarLocked ? null : (
               <button
+                ref={sidebarOpener}
                 type="button"
-                className="frame__menu"
+                className={`frame__menu ${homeMasthead ? masthead.mastheadMenu : ''}`}
                 aria-label="Show navigation"
                 aria-expanded={!effectiveSidebarCollapsed}
                 onClick={toggleSidebar}
@@ -334,8 +410,12 @@ export function AppFrame({
                 <IconPanelLeftOutline16 />
               </button>
             )}
-            <span className="frame__title">{phoneTitle}</span>
-          </div>
+            {homeMasthead ? (
+              <HomeMasthead action={sidebarOverlay ? undefined : homeAction} />
+            ) : phoneTitle !== null ? (
+              <span className="frame__title">{phoneTitle}</span>
+            ) : null}
+          </header>
         ) : null}
         {center}
       </div>
@@ -345,79 +425,78 @@ export function AppFrame({
       <div
         className="frame__details"
         ref={detailsRef}
-        role={detailsOverlay ? 'dialog' : undefined}
-        aria-modal={detailsOverlay || undefined}
-        aria-label={detailsOverlay ? 'Agent panel' : undefined}
+        inert={sidebarOverlay || undefined}
+        role={detailsModal ? 'dialog' : undefined}
+        aria-modal={detailsModal || undefined}
+        tabIndex={detailsModal ? -1 : undefined}
+        aria-label={detailsModal ? 'Agent panel' : undefined}
       >
         {details}
       </div>
 
-      {/*
-        The handles are children of the frame rather than of the columns they
-        move: a column clips its own overflow, so a strip straddling its border
-        would be cut in half by the thing it is there to resize.
-      */}
-      {sidebarLocked ? null : (
-        <DragHandle
-          side="sidebar"
-          at={columns.sidebar}
-          label="Resize navigation"
-          value={columns.sidebar}
-          min={SIDEBAR_MIN}
-          max={SIDEBAR_MAX}
-          onResize={onSidebarDrag}
-          onDrag={(dx) => {
-            onSidebarDrag(sidebarDragStart.current + dx);
-          }}
-          onDraggingChange={(active) => {
-            if (active) {
-              sidebarDragStart.current = columns.sidebar;
-            }
-            setDragging(active);
-          }}
-        />
-      )}
-      {columns.details === 0 ? null : (
-        <DragHandle
-          side="details"
-          at={columns.sidebar + columns.center}
-          label="Resize the details column"
-          value={columns.details}
-          min={workspaceDetails ? 360 : DETAILS_MIN}
-          max={
-            workspaceDetails
-              ? viewport - columns.sidebar - 360
-              : Math.min(DETAILS_MAX, viewport - columns.sidebar - CENTER_MIN)
-          }
-          onResize={onDetailsDrag}
-          onDrag={(dx) => {
-            // Dragging left widens: the column grows from its leading edge.
-            onDetailsDrag(detailsDragStart.current - dx);
-          }}
-          onDraggingChange={(active) => {
-            if (active) {
-              detailsDragStart.current = columns.details;
-            }
-            setDragging(active);
-          }}
-        />
-      )}
+      {/* Keep the handles outside the clipping columns so they can straddle their borders. */}
+      {(!sidebarLocked && !phone) || columns.details > 0 ? (
+        <section className="frame__resize-controls" aria-label="Panel resizing">
+          {sidebarLocked || phone ? null : (
+            <DragHandle
+              side="sidebar"
+              at={columns.sidebar}
+              label="Resize navigation"
+              value={columns.sidebar}
+              min={SIDEBAR_MIN}
+              max={SIDEBAR_MAX}
+              onResize={onSidebarDrag}
+              onDrag={(dx) => {
+                onSidebarDrag(sidebarDragStart.current + dx);
+              }}
+              onDraggingChange={(active) => {
+                if (active) {
+                  sidebarDragStart.current = columns.sidebar;
+                }
+                setDragging(active);
+              }}
+            />
+          )}
+          {columns.details === 0 ? null : (
+            <DragHandle
+              side="details"
+              at={columns.sidebar + columns.center}
+              label="Resize the details column"
+              value={columns.details}
+              min={workspaceDetails ? 360 : DETAILS_MIN}
+              max={
+                workspaceDetails
+                  ? viewport - columns.sidebar - 360
+                  : Math.min(DETAILS_MAX, viewport - columns.sidebar - CENTER_MIN)
+              }
+              onResize={onDetailsDrag}
+              onDrag={(dx) => {
+                // Dragging left widens: the column grows from its leading edge.
+                onDetailsDrag(detailsDragStart.current - dx);
+              }}
+              onDraggingChange={(active) => {
+                if (active) {
+                  detailsDragStart.current = columns.details;
+                }
+                setDragging(active);
+              }}
+            />
+          )}
+        </section>
+      ) : null}
 
       <div className="frame__overlay">{overlay}</div>
-      {narrow && !sidebarOwnsToggle && !sidebarLocked ? (
-        <button
-          type="button"
-          className="frame__narrowtoggle"
-          aria-expanded={!effectiveSidebarCollapsed}
-          onClick={toggleSidebar}
-        >
-          {effectiveSidebarCollapsed ? 'Show navigation' : 'Hide navigation'}
-        </button>
-      ) : null}
+      {sidebarOverlay || detailsModal ? null : narrowToggle}
     </div>
   );
   return (
-    <SidebarContext value={{ collapsed: effectiveSidebarCollapsed, toggle: toggleSidebar }}>
+    <SidebarContext
+      value={{
+        collapsed: effectiveSidebarCollapsed,
+        toggle: toggleSidebar,
+        onNavigate: dismissSidebarForNavigation,
+      }}
+    >
       {content}
     </SidebarContext>
   );

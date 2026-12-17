@@ -1,10 +1,11 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { ChannelEditor, type Channel } from '../ChannelEditor';
+import { ChannelStudio } from '../studio/ChannelStudio';
+import type { Channel } from '../channelTypes';
 import { ChannelMap } from '../ChannelMap';
 import { RelayCapabilitiesContext, type RelayDiscovery } from '../RelayCapabilities';
 import { channelDraft, channelRequest, object } from './model';
-import { nodeCredentials } from './NodeFields';
+import { nodeCredentials } from '../studio/contracts/credentials';
 
 afterEach(() => vi.unstubAllGlobals());
 const available: RelayDiscovery = {
@@ -65,7 +66,7 @@ it('saves managed Telegram consent on its exact source without credential or ide
     done = vi.fn();
   render(
     <RelayCapabilitiesContext value={available}>
-      <ChannelEditor
+      <ChannelStudio
         channel={channel}
         section={{ kind: 'producer', index: 0 }}
         onDone={done}
@@ -112,7 +113,7 @@ it.each(['all', 'message events', 'channel posts'])(
       fetcher = mockSave(channel),
       done = vi.fn();
     render(
-      <ChannelEditor
+      <ChannelStudio
         channel={channel}
         section={{ kind: 'producer', index: 0 }}
         onDone={done}
@@ -162,7 +163,7 @@ it('keeps saved connection admission when switching back to an unsaved producer 
   vi.stubGlobal('fetch', fetcher);
   const view = (kind: 'producer' | 'channel') => (
     <RelayCapabilitiesContext value={available}>
-      <ChannelEditor
+      <ChannelStudio
         channel={channel}
         section={kind === 'producer' ? { kind, index: 0 } : { kind }}
         onDone={done}
@@ -175,8 +176,8 @@ it('keeps saved connection admission when switching back to an unsaved producer 
   rerender(view('channel'));
   fireEvent.click(screen.getByLabelText('Override connection admission'));
   fireEvent.click(screen.getByRole('button', { name: 'Connection admission policy' }));
-  fireEvent.click(screen.getByRole('menuitemradio', { name: 'Allowed senders' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Save channel' }));
+  fireEvent.click(screen.getByRole('option', { name: 'Allowed senders' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save configuration' }));
   await waitFor(() => expect(done).toHaveBeenCalledTimes(1));
   rerender(view('producer'));
   expect(screen.getByLabelText('Manage the original forum topic')).toBeChecked();
@@ -207,7 +208,7 @@ it('retains managed consent on unrelated channel saves and filters hidden platfo
     agent_key: 'provider-draft',
   });
   render(
-    <ChannelEditor
+    <ChannelStudio
       channel={channel}
       section={{ kind: 'channel' }}
       onDone={done}
@@ -217,7 +218,7 @@ it('retains managed consent on unrelated channel saves and filters hidden platfo
   fireEvent.change(screen.getByLabelText('Channel name'), {
     target: { value: 'Renamed managed channel' },
   });
-  fireEvent.click(screen.getByRole('button', { name: 'Save channel' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save configuration' }));
   await waitFor(() => expect(done).toHaveBeenCalledOnce());
   expect(JSON.parse(fetcher.mock.calls[0]![1].body).sources).toEqual(channel.definition.sources);
 });

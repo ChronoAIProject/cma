@@ -31,16 +31,7 @@ mod route;
 pub use entry::{ActivityEntry, ActivityFilter, ConsumerProgress};
 pub use route::{RouteTarget, RoutingSummary, TraceStepView, TraceView};
 
-/// A channel's recent traffic, as the channel list shows it.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct RecentActivity {
-    /// When the newest entry the ring holds was recorded.
-    pub last_event: Option<OffsetDateTime>,
-    /// Entries recorded since the cut-off.
-    pub events: usize,
-    /// Of those, the ones that failed.
-    pub failures: usize,
-}
+pub use cmaeg_console::console::views::RecentActivity;
 
 /// How a known event changed.
 pub enum Update {

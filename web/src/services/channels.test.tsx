@@ -1,8 +1,8 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, screen, within } from '@testing-library/react';
+import { renderServiceWithQueryClient as render } from '../data/services/test-support';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ChannelEndpoints } from './ChannelEndpoints';
-import { ChannelTable } from './ChannelTable';
 import { EventGateway } from './EventGateway';
 
 afterEach(() => {
@@ -55,30 +55,6 @@ describe('channel endpoints', () => {
     );
     expect(screen.getByRole('button', { name: 'Copy Telegram webhook' })).toBeInTheDocument();
     expect(screen.getAllByRole('listitem')).toHaveLength(3);
-  });
-});
-
-describe('the channels table', () => {
-  it('says there are no channels yet with what a channel is for', () => {
-    render(<ChannelTable channels={[]} loading={false} onSelect={vi.fn()} />);
-    const empty = screen.getByRole('cell', { name: /No channels yet/ });
-    expect(empty).toHaveTextContent('Connect an event source to your agent.');
-    expect(empty).toHaveAttribute('colspan', '5');
-  });
-
-  it('reserves rows while loading and says when the list could not be read', () => {
-    const { rerender } = render(<ChannelTable channels={[]} loading onSelect={vi.fn()} />);
-    expect(screen.getByRole('status')).toHaveTextContent('Loading channels');
-    rerender(
-      <ChannelTable
-        channels={[]}
-        loading={false}
-        unavailable="Channels could not be loaded."
-        onSelect={vi.fn()}
-      />,
-    );
-    expect(screen.getByRole('cell', { name: 'Channels could not be loaded.' })).toBeVisible();
-    expect(screen.queryByText('No channels yet')).not.toBeInTheDocument();
   });
 });
 

@@ -1,8 +1,15 @@
 import { taskTemplate } from './task-template.js';
 import type { ResolvedConfig } from '../config.js';
-import type { OperationOptions } from '../http.js';
+import {
+  readJsonBody,
+  requestDecoded,
+  type OperationOptions,
+  type RequestOptions,
+} from '../http.js';
+import { ProtocolError } from '../errors.js';
 import { command, identity, input, read, segment, type CommandOptions } from '../resources.js';
 import { agent } from './types.js';
+import { sandboxQuotaUsage } from '../instances/capacity.js';
 import {
   array,
   boolean,
@@ -18,6 +25,11 @@ import {
   type Output,
 } from '../schema.js';
 
+export const githubRepositoryNeed = enumeration(
+  'public_repository_write',
+  'private_repository_read',
+);
+
 export const agentLifecycleCreateRequest = object({
   name: text,
   title_mode: optional(enumeration('automatic', 'named')),
@@ -28,7 +40,14 @@ export const agentLifecycleCreateRequest = object({
   workspace_id: optional(text),
   sandbox_id: optional(text),
   image: optional(object({ id: text, version: optional(text) })),
-  repository: optional(object({ url: text, ref: optional(text) })),
+  repository: optional(
+    object({
+      url: text,
+      ref: optional(text),
+      operation: optional(githubRepositoryNeed),
+      connection_id: optional(text),
+    }),
+  ),
   profile: optional(
     object({
       model: optional(text),
@@ -44,21 +63,36 @@ export const agentLifecycleCreateRequest = object({
 export type AgentLifecycleCreateRequest = Output<typeof agentLifecycleCreateRequest>;
 
 export const agentLifecycleCreateReceipt = object({
-  id: text,
+  id: nonemptyId,
   status: enumeration('provisioning'),
+});
+const agentManagerCreateReceipt = object({
+  id: nonemptyId,
+  status: enumeration('provisioning', 'queued', 'running', 'waiting_for_connection'),
+});
+const readyCreateReceipt = object({
+  id: nonemptyId,
+  status: enumeration('ready'),
+  agent_id: nonemptyId,
 });
 /** Durable admission receipt. Poll the operation before opening its Agent. */
 export type AgentLifecycleCreateReceipt = Output<typeof agentLifecycleCreateReceipt>;
 
 export const agentLifecycleConnectionTarget = tagged({
   sandbox_profile: variant('sandbox_profile', {
-    profile: object({ id: text, revision: positiveInteger }),
+    profile: object({ id: nonemptyId, revision: positiveInteger }),
   }),
-  sandbox: variant('sandbox', { id: text }),
-  workspace: variant('workspace', { id: text }),
-  agent: variant('agent', { id: text }),
-  launch: variant('launch', { id: text }),
+  sandbox: variant('sandbox', { id: nonemptyId }),
+  workspace: variant('workspace', { id: nonemptyId }),
+  agent: variant('agent', { id: nonemptyId }),
+  launch: variant('launch', { id: nonemptyId }),
 });
+
+function nonemptyId(value: unknown) {
+  const id = text(value);
+  if (!id) throw new ProtocolError('resource identity is empty');
+  return id;
+}
 /** Owner-bound target for a service connection recovery flow. */
 export type AgentLifecycleConnectionTarget = Output<typeof agentLifecycleConnectionTarget>;
 
@@ -75,42 +109,131 @@ export const agentLifecycleFailure = object({
   code: enumeration('sandbox_limit_reached'),
   limit: integer,
   live: integer,
+  quota_usage: optional(sandboxQuotaUsage),
 });
 export type AgentLifecycleFailure = Output<typeof agentLifecycleFailure>;
+
+export const repositoryAccessRefusal = enumeration(
+  'verification_unavailable',
+  'insufficient_scope',
+  'missing_connection',
+  'repository_unavailable',
+  'reference_unavailable',
+  'runtime_unsupported',
+);
+export type RepositoryAccessRefusal = Output<typeof repositoryAccessRefusal>;
+
+export const repositoryScopeRepair = object({
+  connection_id: text,
+  operation: githubRepositoryNeed,
+  required_scope: enumeration('public_repo', 'repo'),
+  manage_url: text,
+});
+export type RepositoryScopeRepair = Output<typeof repositoryScopeRepair>;
 
 export const agentLifecycleOperation = object({
   callback_url: optional(nullable(text)),
   id: text,
+  accepted_at: optional((value) => {
+    const time = text(value);
+    if (!Number.isFinite(Date.parse(time))) throw new ProtocolError('invalid acceptance time');
+    return time;
+  }),
   status: enumeration('queued', 'running', 'waiting_for_connection', 'succeeded', 'failed'),
   phase: text,
   agent_id: optional(text),
   error: optional(text),
   failure: optional(agentLifecycleFailure),
   events: array(agentLifecycleEvent),
-  connection: optional(object({ services: array(text), target: agentLifecycleConnectionTarget })),
+  connection: optional(
+    object({
+      services: array(text),
+      target: agentLifecycleConnectionTarget,
+      repository_access: optional(repositoryAccessRefusal),
+      repository_scope_repair: optional(repositoryScopeRepair),
+    }),
+  ),
 });
 /** Phase readiness is separate from the terminal operation status. */
 export type AgentLifecycleOperation = Output<typeof agentLifecycleOperation>;
 
+export interface AgentLifecycleOptions extends OperationOptions {
+  readonly agentManager?: boolean;
+  readonly decodeFailure?: RequestOptions['decodeFailure'];
+}
+
+function lifecycleOptions(options: AgentLifecycleOptions): RequestOptions {
+  return {
+    ...options,
+    ...(options.agentManager ? ({ cache: 'no-store', credentials: 'same-origin' } as const) : {}),
+  };
+}
+
 export function createAgentLifecycle(
   config: ResolvedConfig,
   body: AgentLifecycleCreateRequest,
-  options: CommandOptions,
+  options: CommandOptions & AgentLifecycleOptions,
 ) {
-  return read(config, '/api/v1/agents', agentLifecycleCreateReceipt, {
+  const path = options.agentManager ? '/api/agent-manager/v1/agents' : '/api/v1/agents';
+  const request = {
+    ...lifecycleOptions(options),
     ...command(options),
     method: 'POST',
     body: input(agentLifecycleCreateRequest, body),
-    expectedStatus: 202,
-  });
+  };
+  if (!options.agentManager)
+    return read(config, path, agentLifecycleCreateReceipt, { ...request, expectedStatus: 202 });
+  return requestDecoded(
+    config,
+    path,
+    { ...request, expectedStatus: [200, 202] },
+    async (response, signal) => {
+      const receipt = await readJsonBody(response, signal);
+      return response.status === 200
+        ? readyCreateReceipt(receipt)
+        : agentManagerCreateReceipt(receipt);
+    },
+  );
 }
 
-export function readAgentLifecycle(config: ResolvedConfig, id: string, options: OperationOptions) {
+export function readAgentLifecycle(
+  config: ResolvedConfig,
+  id: string,
+  options: AgentLifecycleOptions,
+) {
+  const prefix = options.agentManager ? '/api/agent-manager/v1' : '/api/v1';
+  const parse = identity(agentLifecycleOperation, id);
+  return requestDecoded(
+    config,
+    `${prefix}/agent-lifecycle/${segment(id)}`,
+    { ...lifecycleOptions(options), expectedStatus: 200 },
+    async (response, signal) => {
+      const operation = parse(await readJsonBody(response, signal));
+      if (
+        (operation.status === 'waiting_for_connection' && !operation.connection) ||
+        (operation.status === 'succeeded' && !operation.agent_id)
+      )
+        throw new ProtocolError('Agent Manager returned an invalid lifecycle operation.');
+      // The response dates this observation even when its event history did not change.
+      const responseTime = Date.parse(response.headers.get('date') ?? '');
+      return Number.isFinite(responseTime) ? { ...operation, responseTime } : operation;
+    },
+  );
+}
+
+export function cancelAgentLifecycle(
+  config: ResolvedConfig,
+  id: string,
+  options: OperationOptions,
+) {
   return read(
     config,
-    `/api/v1/agent-lifecycle/${segment(id)}`,
+    `/api/v1/agent-lifecycle/${segment(id)}/cancel`,
     identity(agentLifecycleOperation, id),
-    options,
+    {
+      ...options,
+      method: 'POST',
+    },
   );
 }
 

@@ -4,7 +4,7 @@ use layer2_core::sandbox::{
     AgentReadService, SandboxResourceReadError, SandboxResourceReader, SandboxResourceReading,
 };
 
-struct NoExternalCalls;
+pub(super) struct NoExternalCalls;
 #[async_trait::async_trait]
 impl SandboxResourceReader for NoExternalCalls {
     async fn sandbox_resources(
@@ -51,12 +51,8 @@ pub(super) async fn measure(store: &Arc<MongoSandboxStore>, original: &Agent, me
                     conversation_id: agent.conversation.conversation_id.clone().unwrap(),
                     runtime_generation: 1,
                 },
-                _ => AgentLogKind::WorkStepFailed {
-                    step: AgentWorkStep::RemoveWorktree,
-                    failure: TypedFailure {
-                        class: "fixture_failure".into(),
-                        detail: "synthetic retained history ".repeat(20),
-                    },
+                _ => AgentLogKind::AgentMessage {
+                    content: "synthetic retained history ".repeat(20),
                 },
             };
             crate::store::agent_log::log_document(&AgentLogEntry {

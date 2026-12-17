@@ -6,7 +6,7 @@ use layer3_adapter::{CheckpointReceipt, WriterState};
 fn paused() -> Sandbox {
     let mut value = sandbox("sbx_service_access");
     value.status = SandboxStatus::Paused;
-    value.work = SandboxWorkState::new(SandboxWorkStep::None, NOW.into());
+    value.work = SandboxWorkState::settled(NOW.into());
     value.credential.reaches = vec![ServiceId::new("chrono-llm"), ServiceId::new("ornn-api")];
     value.lifecycle.checkpoints.latest = Some(
         SandboxCheckpointRef::seal(
@@ -27,6 +27,7 @@ fn paused() -> Sandbox {
 fn transaction(before: &Sandbox, next: Sandbox, grant: SandboxServiceGrant) -> SandboxTransaction {
     SandboxTransaction::SaveSandboxAndAppend {
         command_revival: None,
+        released_runtime: None,
         expected_revision: before.revision,
         sandbox: Box::new(next),
         event_at: MINUTE.into(),

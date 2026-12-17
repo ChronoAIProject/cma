@@ -7,7 +7,7 @@ export const discoveryLinks =
 export async function agentRevocationRecovery(
   page: Page,
   baseURL: string,
-  entry: 'details' | 'header' | 'success' | 'conflicting',
+  entry: 'header' | 'success' | 'conflicting',
 ) {
   const boundary = new LocalStartup();
   await boundary.route(page, baseURL!);
@@ -112,12 +112,7 @@ export async function agentRevocationRecovery(
       },
     });
   });
-  const open = async () => {
-    if (entry === 'details') {
-      await page.getByRole('button', { name: 'Show Agent details', exact: true }).click();
-      await page.getByRole('button', { name: 'Manage share links', exact: true }).click();
-    } else await page.getByRole('button', { name: 'Share', exact: true }).click();
-  };
+  const open = () => page.getByRole('button', { name: 'Share', exact: true }).click();
   await page.goto('/agents/agt_contract');
   await open();
   await page.getByRole('button', { name: 'Revoke link', exact: true }).click();
@@ -131,7 +126,7 @@ export async function agentRevocationRecovery(
   await page.getByRole('button', { name: 'Revoke link', exact: true }).click();
   await page.getByRole('button', { name: 'Revoke access', exact: true }).click();
   if (conflicting) {
-    await expect(page.getByRole('alert')).toContainText('Pending');
+    await expect(page.getByRole('dialog').getByRole('alert')).toContainText('Pending');
     expect(statusReads).toBe(0);
     expect(commands).toHaveLength(2);
     expect(commands[1]).toEqual(commands[0]);

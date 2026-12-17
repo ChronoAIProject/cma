@@ -1,8 +1,12 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { ApiError } from '@cma/client';
+import { ApiError, createClient } from '@cma/client';
 import { App } from './App';
+import { Operations as OperationsPage } from './ConsolePages';
 import { CmaClientProvider } from './api/context';
+import { createRestWebClient } from './api/rest';
+import { useSandboxCapacity } from './sandbox/useSandboxCapacity';
+import type { CmaWebClient } from './api/client';
 import { AuthContextProvider, useAuth } from './auth/context';
 import type { AuthProvider, AuthState } from './auth/types';
 import { agentClient } from './test/agent';
@@ -85,8 +89,8 @@ it.each(['account', 'sign-in epoch', 'capability'])(
     expect(screen.queryByRole('button', { name: 'Private Alice Sandbox' })).not.toBeInTheDocument();
     if (transition === 'sign-in epoch') {
       identity = alice();
-      fireEvent.click(screen.getByRole('button', { name: 'Recheck test identity' }));
-      await screen.findByRole('tab', { name: 'Sandboxes & usage' });
+      fireEvent.click(await screen.findByRole('button', { name: 'Get Started' }));
+      await screen.findByRole('tab', { name: 'Sandboxes & Usage' });
     }
     await act(async () =>
       resolveLate({ ...reportFixture(true), scope: { principal: 'realm:alice', admin: true } }),
@@ -98,3 +102,115 @@ it.each(['account', 'sign-in epoch', 'capability'])(
     expect(metrics.sandboxes).toHaveBeenCalledTimes(1);
   },
 );
+
+function CapacityProbe({ client }: { client: CmaWebClient }) {
+  useSandboxCapacity(client, 'realm:alice');
+  return null;
+}
+
+it('pauses protected navigation reads through an uncertain session and resumes once authenticated', async () => {
+  window.history.replaceState(null, '', '/operations');
+  const account = alice();
+  if (account.status !== 'authenticated') throw new Error('Expected authenticated fixture');
+  const authenticated: AuthState = {
+    ...account,
+    user: { ...account.user, capabilities: [...account.user.capabilities, 'configure_platform'] },
+  };
+  let resolveIdentity!: (next: AuthState) => void;
+  const provider: AuthProvider = {
+    current: vi.fn(
+      () =>
+        new Promise<AuthState>((resolve) => {
+          resolveIdentity = resolve;
+        }),
+    ),
+    signIn: vi.fn(async () => {}),
+    signOut: vi.fn(async () => {}),
+  };
+  let hasCookie = false;
+  const preload = vi.spyOn(OperationsPage, 'preload');
+  let anonymousRequests = 0;
+  const calls = new Map<string, number>();
+  const paths = ['/api/v1/sandboxes', '/api/v1/sandboxes/capacity', '/api/v1/organizations'];
+  const fetcher: typeof fetch = async (input, init) => {
+    const url = new URL(String(input), window.location.origin);
+    if (!paths.includes(url.pathname)) return new Response(null, { status: 503 });
+    calls.set(url.pathname, (calls.get(url.pathname) ?? 0) + 1);
+    if (!hasCookie || init?.credentials !== 'include') {
+      anonymousRequests++;
+      return Response.json({ code: 'not_authenticated' }, { status: 401 });
+    }
+    return Response.json(
+      url.pathname.endsWith('/capacity')
+        ? {
+            resource: 'sandbox',
+            limit: 2,
+            live: 0,
+            available: 2,
+            counts_by_status: {},
+            observed_at: new Date().toISOString(),
+          }
+        : { items: [], next: null },
+    );
+  };
+  const client = createRestWebClient(createClient({ fetch: fetcher }));
+  render(
+    <AuthContextProvider provider={provider}>
+      <CmaClientProvider client={client} operator={operatorClient()}>
+        <RecheckIdentity />
+        <CapacityProbe client={client} />
+        <App />
+      </CmaClientProvider>
+    </AuthContextProvider>,
+  );
+  await waitFor(() => expect(resolveIdentity).toBeDefined());
+  expect(preload).toHaveBeenCalled();
+  preload.mockRestore();
+  expect(calls.size).toBe(0);
+
+  hasCookie = true;
+  await act(async () => resolveIdentity(authenticated));
+  const dashboard = await screen.findByRole(
+    'tab',
+    { name: 'Sandboxes & Usage' },
+    { timeout: 5000 },
+  );
+  const operationsTabs = () => {
+    expect(screen.queryByRole('tab', { name: 'Activity' })).toBeNull();
+    fireEvent.click(screen.getByRole('tab', { name: 'Platform Settings' }));
+    fireEvent.click(screen.getByRole('link', { name: 'Warm Pools' }));
+    fireEvent.click(dashboard);
+  };
+  await waitFor(() => expect(paths.map((path) => calls.get(path))).toEqual([1, 1, 1]));
+  operationsTabs();
+  expect(paths.map((path) => calls.get(path))).toEqual([1, 1, 1]);
+
+  function returnToVisibleTab() {
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    fireEvent(document, new Event('visibilitychange', { bubbles: true }));
+    visibility.mockReturnValue('visible');
+    fireEvent(document, new Event('visibilitychange', { bubbles: true }));
+    visibility.mockRestore();
+  }
+
+  hasCookie = false;
+  returnToVisibleTab();
+  operationsTabs();
+  await act(async () =>
+    resolveIdentity({
+      status: 'error',
+      message: 'The identity provider is unavailable.',
+      reason: 'identity_unavailable',
+    }),
+  );
+  returnToVisibleTab();
+  operationsTabs();
+  expect(paths.map((path) => calls.get(path))).toEqual([1, 1, 1]);
+  expect(anonymousRequests).toBe(0);
+
+  // The visibility check above owns the pending session request.
+  hasCookie = true;
+  await act(async () => resolveIdentity(authenticated));
+  await waitFor(() => expect(paths.map((path) => calls.get(path))).toEqual([2, 2, 2]));
+  expect(anonymousRequests).toBe(0);
+});

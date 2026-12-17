@@ -3,7 +3,6 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError, createClient, type AgentEnvironment } from '@cma/client';
 import { CmaClientProvider } from '../api/context';
 import { agentClient } from '../test/agent';
-import { ArtifactPublicationScope } from '../resources/artifactRecovery';
 import { AgentSidePanel, type AgentPanel } from './AgentSidePanel';
 import { SessionSettings } from './SessionSettings';
 import { AGENT_DETAIL } from '../test/agent';
@@ -37,7 +36,7 @@ const onClose = vi.fn();
 const onAccessChanged = vi.fn();
 function panel(
   client: ReturnType<typeof agentClient>,
-  tab: AgentPanel = 'files',
+  tab: AgentPanel | null = 'files',
   onSelect = vi.fn(),
   detail = AGENT_DETAIL,
   viewerId = 'owner-a',
@@ -50,11 +49,10 @@ function panel(
         shared={false}
         detail={detail}
         viewerId={viewerId}
-        panel={tab}
+        panel={tab ?? undefined}
         onSelect={onSelect}
         onClose={onClose}
         onAccessChanged={onAccessChanged}
-        publicationScope={new ArtifactPublicationScope()}
       />
     </CmaClientProvider>
   );
@@ -75,7 +73,11 @@ it('waits for actual file availability and starts one read when the runtime beco
   await waitFor(() => expect(boundary).toHaveBeenCalledTimes(1));
   expect(fileClient.list).not.toHaveBeenCalled();
   await act(async () => resolve(Response.json(environment('temporarily_unavailable'))));
-  expect(await screen.findByText('We couldn’t check file availability.')).toBeVisible();
+  expect(
+    await screen.findByText('We couldn’t check file availability.', {
+      selector: '.agent-computer *',
+    }),
+  ).toBeVisible();
   expect(fileClient.list).not.toHaveBeenCalled();
   fireEvent.focus(window);
   await waitFor(() => expect(boundary).toHaveBeenCalledTimes(2));
@@ -129,10 +131,12 @@ it('refreshes unavailable files when readiness changes and preserves an edited f
     ...AGENT_DETAIL,
     status: 'starting' as const,
     readyAt: undefined,
-    sandbox: { ...AGENT_DETAIL.sandbox, status: 'installing' as const },
+    sandbox: { ...AGENT_DETAIL.sandbox, status: 'provisioning' as const },
   };
   const view = render(panel(client, 'files', vi.fn(), starting));
-  await screen.findByText('File browsing is not available for this environment.');
+  await screen.findByText('File browsing is not available for this environment.', {
+    selector: '.agent-computer *',
+  });
   expect(fileClient.list).not.toHaveBeenCalled();
   available = true;
   view.rerender(panel(client));
@@ -140,7 +144,7 @@ it('refreshes unavailable files when readiness changes and preserves an edited f
   const editor = await screen.findByRole('textbox', { name: 'Contents of notes.txt' });
   fireEvent.change(editor, { target: { value: 'Retain the unsaved draft' } });
   view.rerender(panel(client, 'activity'));
-  view.rerender(panel(client, 'details'));
+  view.rerender(panel(client, null));
   view.rerender(panel(client));
   expect(await screen.findByRole('textbox', { name: 'Contents of notes.txt' })).toHaveValue(
     'Retain the unsaved draft',
@@ -151,63 +155,65 @@ it('refreshes unavailable files when readiness changes and preserves an edited f
   expect(fileClient.read).toHaveBeenCalledOnce();
 });
 
-it('selects the available browser without starting a hidden file read', async () => {
+it('normalizes a Standard browser selection and starts one authorized Files read', async () => {
   const onSelect = vi.fn();
   const fileClient = {
     ...files(),
     environment: async () => ({ ...environment('available'), browser: feature('available') }),
   };
   render(panel(agentClient({ files: fileClient }), 'browser', onSelect));
-  await screen.findByRole('tab', { name: 'Screen' });
-  expect(onSelect).not.toHaveBeenCalled();
-  expect(fileClient.list).not.toHaveBeenCalled();
+  expect(screen.getByRole('tab', { name: 'Files' })).toHaveAttribute('aria-selected', 'true');
+  expect(screen.queryByRole('tab', { name: 'Screen' })).toBeNull();
+  expect(onSelect).toHaveBeenCalledExactlyOnceWith('files', 'browser');
+  await waitFor(() => expect(fileClient.list).toHaveBeenCalledOnce());
 });
 
-it('refreshes the desktop browser after Agent readiness even when files were already available', async () => {
+it('refreshes Standard Files after Agent readiness without observing the browser', async () => {
   let ready = false;
-  const sdk = createClient({
-    fetch: async (input) =>
-      Response.json(
-        String(input).endsWith('/environment')
-          ? {
-              ...environment('available'),
-              browser: feature(ready ? 'available' : 'not_enabled'),
-            }
-          : {
-              agent_id: 'agt_1',
-              runtime_incarnation: 'boot-one',
-              context_id: 'context',
-              state: 'live',
-              location: 'Local page',
-              observers: 1,
-              captures: 1,
-              bytes: 3,
-              min_interval_ms: 1000,
-              fresh_for_ms: 3000,
-              max_frame_bytes: 262144,
-              max_observers: 16,
-              frame: {
-                sequence: 1,
-                captured_at: new Date().toISOString(),
-                media_type: 'image/jpeg',
-                width: 1280,
-                height: 720,
-                data: '/9j/',
-              },
+  const fetch = vi.fn(async (input: RequestInfo | URL) =>
+    Response.json(
+      String(input).endsWith('/environment')
+        ? {
+            ...environment('available'),
+            browser: feature(ready ? 'available' : 'not_enabled'),
+          }
+        : {
+            agent_id: 'agt_1',
+            runtime_incarnation: 'boot-one',
+            context_id: 'context',
+            state: 'live',
+            location: 'Local page',
+            observers: 1,
+            captures: 1,
+            bytes: 3,
+            min_interval_ms: 1000,
+            fresh_for_ms: 3000,
+            max_frame_bytes: 262144,
+            max_observers: 16,
+            frame: {
+              sequence: 1,
+              captured_at: new Date().toISOString(),
+              media_type: 'image/jpeg',
+              width: 1280,
+              height: 720,
+              data: '/9j/',
             },
-      ),
-  });
+          },
+    ),
+  );
+  const sdk = createClient({ fetch });
   const client = agentClient({
     files: { ...files(), environment: sdk.agentFiles.environment.bind(sdk.agentFiles) },
     browser: sdk.agentBrowser,
   });
   const starting = { ...AGENT_DETAIL, status: 'starting' as const, readyAt: undefined };
   const view = render(panel(client, 'browser', vi.fn(), starting));
-  await screen.findByText('Live screen is not enabled');
+  await waitFor(() => expect(fetch).toHaveBeenCalled());
   ready = true;
   view.rerender(panel(client, 'browser'));
-  expect(await screen.findByAltText('Agent browser page')).toBeVisible();
-  expect(screen.queryByText('Live screen is not enabled')).not.toBeInTheDocument();
+  await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+  expect(fetch.mock.calls.every(([url]) => String(url).endsWith('/environment'))).toBe(true);
+  expect(screen.queryByAltText('Agent browser page')).toBeNull();
 });
 
 it.each(['failure', 'expiry'] as const)(
@@ -322,18 +328,23 @@ it('keeps stored settings visible and defers only models until ready, including 
   });
   const draw = (runtimeReady: boolean) => (
     <CmaClientProvider client={client}>
-      <SessionSettings agentId="agt_1" active busy runtimeReady={runtimeReady} />
+      <SessionSettings
+        agentId="agt_1"
+        active
+        applyBlockedBy="startup"
+        runtimeReady={runtimeReady}
+      />
     </CmaClientProvider>
   );
   const view = render(draw(false));
-  expect(await screen.findByRole('button', { name: /^Agent settings:/ })).toBeVisible();
+  expect(await screen.findByRole('button', { name: /^Model and reasoning effort:/ })).toBeVisible();
   expect(readAgentModels).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole('button', { name: /^Agent settings:/ }));
+  fireEvent.click(screen.getByRole('button', { name: /^Model and reasoning effort:/ }));
   expect(readAgentModels).not.toHaveBeenCalled();
   view.rerender(draw(true));
   await waitFor(() => expect(readAgentModels).toHaveBeenCalledTimes(1));
   view.rerender(draw(false));
-  expect(screen.getByRole('button', { name: /^Agent settings:/ })).toBeVisible();
+  expect(screen.getByRole('button', { name: /^Model and reasoning effort:/ })).toBeVisible();
   view.rerender(draw(true));
   await waitFor(() => expect(readAgentModels).toHaveBeenCalledTimes(2));
 });

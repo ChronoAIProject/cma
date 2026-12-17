@@ -1,4 +1,5 @@
 import type { TriggerInlineTarget } from '@cma/client';
+import { effort, permission } from '../vocabulary/agentSettings';
 
 export function InlineTargetReview({ target }: { readonly target: TriggerInlineTarget }) {
   const repository = target.workspace?.repository;
@@ -6,8 +7,12 @@ export function InlineTargetReview({ target }: { readonly target: TriggerInlineT
     <>
       <dl>
         <div>
-          <dt>Image</dt>
-          <dd>{target.image?.id ?? 'System default image'}</dd>
+          <dt>{target.machine_included ? 'Computer' : 'Image'}</dt>
+          <dd>
+            {target.machine_included
+              ? 'Shared desktop'
+              : (target.image?.id ?? 'System default image')}
+          </dd>
         </div>
         {target.image?.version ? (
           <div>
@@ -29,11 +34,11 @@ export function InlineTargetReview({ target }: { readonly target: TriggerInlineT
         </div>
         <div>
           <dt>Reasoning effort</dt>
-          <dd>{target.agent.reasoning_effort}</dd>
+          <dd>{effort.label(target.agent.reasoning_effort)}</dd>
         </div>
         <div>
           <dt>Permission level</dt>
-          <dd>{target.agent.permission_mode}</dd>
+          <dd>{permission.label(target.agent.permission_mode)}</dd>
         </div>
         <div>
           <dt>Agent key scope</dt>

@@ -1,14 +1,17 @@
 import { expect, it } from 'vitest';
+import { generateHTML, getSchema } from '@tiptap/core';
 import { MarkdownManager } from '@tiptap/markdown';
 import { documentExtensions, safeDocumentImage } from './DocumentExtensions';
 
 it('round-trips Markdown structure, lists, tables, images, diagrams, fonts and date nodes', () => {
-  const manager = new MarkdownManager({ extensions: documentExtensions() });
+  const extensions = documentExtensions();
+  const manager = new MarkdownManager({ extensions });
+  const schema = getSchema(extensions);
   const markdown = `# Title\n\n**Bold** and *italic*.\n\n- [x] Done\n- [ ] Next\n\n| Item | Value |\n| --- | --- |\n| A | 1 |\n\n![Result](https://example.test/result.png)\n\n> Quote\n\n---\n\n[font family="serif"]Serif **text**[/font] [date value="2026-10-22"]\n\n\`\`\`mermaid\nflowchart LR\n A --> B\n\`\`\`\n`;
-  const parsed = manager.parse(markdown);
-  const restored = manager.parse(manager.serialize(parsed));
-  expect(restored).toEqual(parsed);
-  const data = JSON.stringify(restored);
+  const parsed = schema.nodeFromJSON(manager.parse(markdown));
+  const restored = schema.nodeFromJSON(manager.parse(manager.serialize(parsed.toJSON())));
+  expect(restored.eq(parsed)).toBe(true);
+  const data = JSON.stringify(restored.toJSON());
   for (const type of [
     'heading',
     'bold',
@@ -32,13 +35,27 @@ it('blocks executable and unsupported image URL schemes', () => {
     'data:image/svg+xml;base64,PHN2Zz4=',
     'file:///etc/passwd',
     '//example.test/tracker',
+    './image.png',
+    'not a URL',
   ])
     expect(safeDocumentImage(url)).toBeUndefined();
   expect(safeDocumentImage('https://example.test/image.png')).toBeDefined();
+  expect(safeDocumentImage('data:image/png;base64,AA==')).toBeDefined();
   const manager = new MarkdownManager({ extensions: documentExtensions() });
   expect(JSON.stringify(manager.parse('![unsafe](javascript:alert)'))).not.toContain(
     '"type":"image"',
   );
+});
+
+it('renders headings as programmatic focus targets without adding tab stops or Markdown attributes', () => {
+  const extensions = documentExtensions();
+  const manager = new MarkdownManager({ extensions });
+  const source = '# First heading\n\n###### Deep heading';
+  const parsed = manager.parse(source);
+  expect(generateHTML(parsed, extensions)).toBe(
+    '<h1 tabindex="-1">First heading</h1><h6 tabindex="-1">Deep heading</h6>',
+  );
+  expect(manager.serialize(parsed).trim()).toBe(source);
 });
 
 it('round-trips collapsible details without silently removing their contents', () => {

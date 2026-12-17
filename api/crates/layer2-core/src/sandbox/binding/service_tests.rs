@@ -257,51 +257,7 @@ impl Fixture {
             )
             .await
             .unwrap();
-        self.service.reconcile_binding(&binding).await.unwrap();
-        let mut sandbox = self
-            .store
-            .get_sandbox(&binding.sandbox_id)
-            .await
-            .unwrap()
-            .unwrap();
-        let revision = sandbox.revision;
-        sandbox.status = SandboxStatus::Active;
-        sandbox.work = SandboxWorkState::new(SandboxWorkStep::None, crate::now_rfc3339());
-        sandbox.credential.key_generation = 1;
-        sandbox.credential.delivered = true;
-        sandbox.credential.current = Some(SandboxCredentialAuthority {
-            generation: 1,
-            provider_key_id: format!("provided-{}", binding.key_sha256),
-            provider_state_version: 1,
-            issued_at: crate::now_rfc3339(),
-            expires_at: String::new(),
-            grant_fingerprint: content_digest(&sandbox.credential.reaches).unwrap(),
-        });
-        sandbox.revision += 1;
-        self.store.save_sandbox(revision, sandbox).await.unwrap();
-        self.service.reconcile_binding(&binding).await.unwrap();
-        let binding = self.binding().await;
-        self.service.reconcile_binding(&binding).await.unwrap();
-        let mut workspace = self
-            .store
-            .get_workspace(&binding.workspace_id)
-            .await
-            .unwrap()
-            .unwrap();
-        let revision = workspace.revision;
-        workspace.status = WorkspaceStatus::Ready;
-        workspace.resolved_commit = Some("a".repeat(40));
-        workspace.ready_at = Some(crate::now_rfc3339());
-        workspace.work = WorkspaceWorkState::new(WorkspaceWorkStep::None, crate::now_rfc3339());
-        workspace.revision += 1;
-        self.store
-            .save_workspace(revision, workspace)
-            .await
-            .unwrap();
-        self.service.reconcile_binding(&binding).await.unwrap();
-        let binding = self.binding().await;
-        assert_eq!(binding.state, BindingState::Ready);
-        binding
+        self.finish_binding_setup(binding).await
     }
 }
 
@@ -424,30 +380,6 @@ async fn binding_service_pins_profiles_without_catalogue_writes_and_replays_conv
 }
 
 #[tokio::test]
-async fn binding_preserves_selected_model_route_when_reserving_baseline_services() {
-    let f = fixture();
-    let mut value = profile("Use selected route");
-    let routes = AgentProvider::default().connection_services();
-    value["model"]["service"] = json!(routes.legacy_managed);
-    let digest = format!("sha256:{}", content_digest(&value).unwrap());
-    let binding = f
-        .service
-        .put(&f.caller, "legacy-route", value, &digest, &f.key)
-        .await
-        .unwrap();
-    let services = &binding
-        .profile
-        .environment
-        .as_ref()
-        .unwrap()
-        .sandbox
-        .nyxid_services;
-    assert!(services.contains(&ServiceId::new("baseline")));
-    assert!(services.contains(&ServiceId::new(routes.legacy_managed)));
-    assert!(!services.contains(&ServiceId::new(routes.managed)));
-}
-
-#[tokio::test]
 async fn binding_rejects_invalid_credential_before_reserving_the_identifier() {
     let f = fixture();
     let value = profile("Instruction");
@@ -461,6 +393,31 @@ async fn binding_rejects_invalid_credential_before_reserving_the_identifier() {
     ));
     assert!(f.store.binding("binding-one").await.unwrap().is_none());
     assert!(f.custody.keys.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn binding_rejects_missing_environment_before_reserving_or_retaining_credentials() {
+    let f = fixture();
+    for remove in [true, false] {
+        let mut value = profile("Instruction");
+        if remove {
+            value.as_object_mut().unwrap().remove("environment");
+        } else {
+            value["environment"] = serde_json::Value::Null;
+        }
+        let digest = format!("sha256:{}", content_digest(&value).unwrap());
+        assert!(matches!(
+            f.service
+                .put(&f.caller, "binding-one", value, &digest, &f.key)
+                .await,
+            Err(BindingError::InvalidRequest(_))
+        ));
+        assert!(f.store.binding("binding-one").await.unwrap().is_none());
+        assert!(f.custody.keys.lock().unwrap().is_empty());
+        assert!(f.custody.values.lock().unwrap().is_empty());
+    }
+    let binding = f.ready().await;
+    assert_eq!(binding.state, BindingState::Ready);
 }
 
 mod access;

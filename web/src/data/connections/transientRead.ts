@@ -1,0 +1,94 @@
+import { type ConnectionClient, type ConnectionReport } from '../../connections/client';
+import { POLL_MS, type useConnectionRetry } from '../../connections/connectionRetry';
+import { watchRecovery, type ReadIdentity } from '../readScheduler';
+import type { ReadRuntime } from '../readRuntime';
+import type { QueryClient } from '@tanstack/react-query';
+import { authorityQueryKey } from '../authorityQueryKey';
+import { startTransientRead } from '../transientRead';
+
+let nextRead = 0;
+
+interface ConnectionReadScope {
+  readonly owner: string | undefined;
+  readonly epoch: number;
+  readonly signal?: AbortSignal;
+}
+
+const cancelledError = () => new DOMException('Connection check cancelled.', 'AbortError');
+
+export { useResourceAuthority as useConnectionWizardRead } from '../resourceQuery';
+
+/** An explicit readiness check owns its response and can be cancelled independently. */
+export function startConnectionRead<Value>(
+  client: QueryClient,
+  read: (signal: AbortSignal) => Promise<Value>,
+  { owner, epoch, signal: session }: ConnectionReadScope,
+) {
+  const queryKey = authorityQueryKey(
+    owner,
+    epoch,
+    session,
+    undefined,
+    'connection-check',
+    ++nextRead,
+  );
+  return startTransientRead(client, queryKey, read, session, cancelledError);
+}
+
+export type ConnectionEvidence =
+  | { kind: 'report'; result: ConnectionReport; intentId?: string }
+  | { kind: 'failure'; cause: unknown };
+
+type ActiveConnection = Parameters<ConnectionClient['check']>[1];
+type Check = (active: ActiveConnection, signal: AbortSignal) => Promise<ConnectionReport>;
+
+export function watchConnectionChecks({
+  runtime,
+  identity,
+  retry,
+  terminal,
+  active,
+  held,
+  check,
+  next,
+  deliver,
+}: {
+  runtime: ReadRuntime;
+  identity: ReadIdentity;
+  retry: ReturnType<typeof useConnectionRetry>;
+  terminal: (cause: unknown) => boolean;
+  active: () => ActiveConnection;
+  held: () => boolean;
+  check: Check;
+  next: (report: ConnectionReport, active: ActiveConnection) => number | undefined;
+  deliver: (evidence: ConnectionEvidence) => void;
+}) {
+  let failures = 0;
+  const wait = (next: number, failed = false) => ({ next, cooldown: next, failed });
+  return watchRecovery<ConnectionEvidence>(
+    runtime,
+    { identity, notBefore: Date.now() + retry.remaining() },
+    async (signal, publish) => {
+      const floor = retry.remaining();
+      if (floor > 0) return wait(floor, true);
+      if (held()) return wait(POLL_MS);
+      const selected = active();
+      try {
+        const result = await check(selected, signal);
+        signal.throwIfAborted();
+        failures = 0;
+        publish({ kind: 'report', result, intentId: selected?.intent_id });
+        const delay = next(result, selected);
+        return delay === undefined ? undefined : wait(delay);
+      } catch (cause) {
+        signal.throwIfAborted();
+        if (cause instanceof DOMException && cause.name === 'AbortError') return wait(POLL_MS);
+        retry.record(cause);
+        publish({ kind: 'failure', cause });
+        if (terminal(cause)) return;
+        return wait(retry.delay(++failures), true);
+      }
+    },
+    deliver,
+  );
+}

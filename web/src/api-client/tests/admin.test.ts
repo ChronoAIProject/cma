@@ -2,20 +2,8 @@
 import { describe, expect, it } from 'vitest';
 import { Administration } from '../admin/index.js';
 import { ApiError, ProtocolError, ValidationError } from '../errors.js';
-import { now, sandbox, transport } from './resource-fixtures.js';
+import { now, sandbox, settings, transport } from './resource-fixtures.js';
 
-const settings = {
-  defaults: {
-    sandbox_profile: { id: 'sbp_default', revision: 1 },
-    workspace_profile: { id: 'wkp_default', revision: 2 },
-    agent_profile: { id: 'agp_default', revision: 3 },
-  },
-  inactivity: { pause_after_seconds: 900 },
-  retention: { agent_log_days: 7 },
-  limits: { max_sandboxes_per_user: 5, visitor_max_sandboxes: 1, visitor_max_launches_per_day: 10 },
-  triggers: { enabled: true, orchestration_paused: false },
-  marketplace: { enabled: true },
-};
 const summary = {
   id: sandbox.id,
   owner: 'owner-1',
@@ -49,6 +37,32 @@ const fixture = () => {
 };
 
 describe('public operator administration', () => {
+  it('carries an advertised timezone catalogue only on settings responses', async () => {
+    const t = fixture();
+    const snapshot = { revision: 1, settings };
+    const owner_day_timezones = ['UTC', 'Etc/Unknown', 'SystemAlias'];
+    t.answer(snapshot);
+    expect(await t.admin.readSettings()).not.toHaveProperty('owner_day_timezones');
+    t.answer({ ...snapshot, owner_day_timezones });
+    const read = await t.admin.readSettings();
+    expect(read.owner_day_timezones).toEqual(owner_day_timezones);
+    t.answer({ ...snapshot, revision: 2, owner_day_timezones });
+    await t.admin.replaceSettings({ expected_revision: 1, settings: read.settings });
+    expect(JSON.parse(String(t.calls.at(-1)!.init.body))).toEqual({
+      expected_revision: 1,
+      settings,
+    });
+  });
+
+  it.each([null, {}, [], ['UTC', 'Etc/Unknown', 1], ['UTC', 'utc', 'Etc/Unknown']])(
+    'refuses malformed owner timezone metadata %j',
+    async (owner_day_timezones) => {
+      const t = fixture();
+      t.answer({ revision: 1, settings, owner_day_timezones });
+      await expect(t.admin.readSettings()).rejects.toThrow(ProtocolError);
+    },
+  );
+
   it('round-trips measured visibility and preserves additive section fields', async () => {
     const t = fixture();
     for (const measured_visible of [false, true]) {
@@ -389,7 +403,47 @@ describe('public operator administration', () => {
         },
       }),
     ).toThrow(ValidationError);
+    for (const field of ['max_sandboxes_per_user', 'visitor_max_sandboxes'] as const) {
+      for (const bad of [-1, 65_536, 4_294_967_295]) {
+        const limits = { ...settings.limits, [field]: bad };
+        expect(() =>
+          t.admin.replaceSettings({ expected_revision: 1, settings: { ...settings, limits } }),
+        ).toThrow(ValidationError);
+        expect(() => t.admin.patchSettings({ expected_revision: 1, limits })).toThrow(
+          ValidationError,
+        );
+      }
+    }
     expect(t.fetch).not.toHaveBeenCalled();
+  });
+
+  it('accepts sandbox quota u16 boundaries and rejects unrepresentable responses', async () => {
+    const t = fixture();
+    for (const boundary of [0, 65_535]) {
+      const limits = {
+        max_sandboxes_per_user: boundary,
+        visitor_max_sandboxes: boundary,
+        visitor_max_launches_per_day: 65_536,
+      };
+      const updated = { ...settings, limits };
+      t.answer({ revision: 2, settings: updated });
+      expect(await t.admin.replaceSettings({ expected_revision: 1, settings: updated })).toEqual({
+        revision: 2,
+        settings: updated,
+      });
+      t.answer({ revision: 3, settings: updated });
+      expect(await t.admin.patchSettings({ expected_revision: 2, limits })).toEqual({
+        revision: 3,
+        settings: updated,
+      });
+    }
+    for (const field of ['max_sandboxes_per_user', 'visitor_max_sandboxes'] as const) {
+      t.answer({
+        revision: 4,
+        settings: { ...settings, limits: { ...settings.limits, [field]: 65_536 } },
+      });
+      await expect(t.admin.readSettings()).rejects.toBeInstanceOf(ProtocolError);
+    }
   });
 
   it.each([

@@ -1,5 +1,8 @@
 use super::*;
-use crate::hosted::HostedControlTransport;
+use crate::hosted::{HostedControlTransport, HostedMutation, HostedMutationReceipt};
+
+#[path = "native_status_overlap_tests.rs"]
+mod status_overlap_tests;
 
 #[tokio::test]
 async fn native_http_bounds_idle_sessions_without_exhausting_request_stream_permits() {
@@ -105,6 +108,37 @@ async fn fixture() -> Fixture {
     fixture
 }
 
+async fn open_complete(fixture: &Fixture) -> crate::Result<HostedMutationReceipt> {
+    let (mut request, _) = super::super::super::open::open_fixture();
+    request.provenance.as_mut().unwrap().runtime.sandbox_id = "sandbox-one".into();
+    fixture
+        .transport
+        .exchange_mutation(&handle(), &HostedMutation::OpenComplete(request))
+        .await
+}
+
+fn stop_request() -> HostedMutation {
+    let (open, _) = super::super::super::open::open_fixture();
+    let mut provenance = open.provenance.unwrap();
+    provenance.runtime.sandbox_id = "sandbox-one".into();
+    let request = FencedRequest::new_v4(
+        7,
+        crate::wire::v4::StopAgentPayload {
+            rt_op_id: "d".repeat(64),
+            slot: AgentSlot::new("agent-a"),
+        },
+        provenance,
+    );
+    HostedMutation::Stop(request)
+}
+
+async fn stop_agent(fixture: &Fixture) -> crate::Result<HostedMutationReceipt> {
+    fixture
+        .transport
+        .exchange_mutation(&handle(), &stop_request())
+        .await
+}
+
 async fn resources(fixture: &Fixture) -> crate::Result<ResponseFrame> {
     fixture
         .transport
@@ -128,7 +162,96 @@ fn start_resources(fixture: &Fixture) -> tokio::task::JoinHandle<crate::Result<R
 }
 
 #[tokio::test]
-async fn native_http_reuses_one_exec_for_status_mutation_and_history_with_fresh_pod_reads() {
+async fn queued_stop_rechecks_ownership_after_slot_admission() {
+    queued_mutation(WaitFor::Slot, stop_request()).await;
+}
+
+#[tokio::test]
+async fn queued_stop_rechecks_ownership_after_request_permit() {
+    queued_mutation(WaitFor::Permit, stop_request()).await;
+}
+
+#[tokio::test]
+async fn queued_stop_checks_once_after_both_waits_with_unchanged_owner() {
+    queued_mutation(WaitFor::Both, stop_request()).await;
+}
+
+#[tokio::test]
+async fn queued_open_still_rechecks_ownership_on_a_warm_connection() {
+    let (mut open, _) = super::super::super::open::open_fixture();
+    open.provenance.as_mut().unwrap().runtime.sandbox_id = "sandbox-one".into();
+    queued_mutation(WaitFor::Slot, HostedMutation::OpenComplete(open)).await;
+}
+
+enum WaitFor {
+    Slot,
+    Permit,
+    Both,
+}
+
+async fn queued_mutation(wait: WaitFor, request: HostedMutation) {
+    let fixture = fixture().await;
+    resources(&fixture).await.unwrap();
+    let transport = &fixture.transport;
+    let endpoint = fixture.endpoint().await.for_mutation(Some(&request));
+    let class = if matches!(request, HostedMutation::OpenComplete(_)) {
+        RuntimeWorkloadClass::Ordinary
+    } else {
+        RuntimeWorkloadClass::Control
+    };
+    let mutation = transport.native_mutation_http(
+        &endpoint,
+        endpoint.v4_mutation(&request).unwrap(),
+        request.encode().unwrap(),
+        8192,
+        (native_pool::NativeHttpLane::Control, class),
+        false,
+    );
+    tokio::pin!(mutation);
+    // Hold admission after capturing the warm endpoint.
+    let reads = fixture.state.pod_reads.load(Ordering::SeqCst);
+    let capacity = &transport.runtime_capacity;
+    let permits = capacity.available_requests();
+    let mut held = Vec::new();
+    if matches!(wait, WaitFor::Permit | WaitFor::Both) {
+        for _ in 0..permits {
+            held.push(capacity.acquire_request(class).await.unwrap());
+        }
+    }
+    if matches!(wait, WaitFor::Slot | WaitFor::Both) {
+        let _state = transport.state.lock().await;
+        assert!(futures_util::poll!(&mut mutation).is_pending());
+    }
+    if !held.is_empty() {
+        assert!(futures_util::poll!(&mut mutation).is_pending());
+    }
+    let still_owned = matches!(wait, WaitFor::Both);
+    fixture
+        .state
+        .wrong_owner
+        .store(!still_owned, Ordering::SeqCst);
+    drop(held);
+    let result = tokio::time::timeout(Duration::from_secs(2), mutation)
+        .await
+        .unwrap();
+    let requests = fixture.state.requests.lock().unwrap().len();
+    if still_owned {
+        assert!(result.unwrap().0.is_success());
+        assert_eq!(requests, 2, "warm-up and exactly one Stop");
+    } else {
+        assert_eq!(requests, 1, "only the warm-up may reach the wire");
+        assert!(
+            matches!(result, Err(AdapterError::Unavailable(ref detail)) if detail.contains("no owned Pod"))
+        );
+    }
+    assert_eq!(fixture.state.pod_reads.load(Ordering::SeqCst), reads + 1);
+    assert_eq!(capacity.available_requests(), permits);
+    transport.retire(&handle()).await.unwrap();
+    fixture.drained().await;
+}
+
+#[tokio::test]
+async fn native_http_reuses_control_for_mutation_and_history_with_fresh_pod_reads() {
     let fixture = fixture().await;
     let status = RequestFrame::RuntimeStatus(crate::RuntimeStatusRequest {
         sandbox_id: "sandbox-one".into(),
@@ -137,15 +260,11 @@ async fn native_http_reuses_one_exec_for_status_mutation_and_history_with_fresh_
     });
     fixture.transport.exchange(&handle(), status).await.unwrap();
     assert_eq!(fixture.state.pod_reads.load(Ordering::SeqCst), 3);
-    let install = RequestFrame::Install(crate::InstallRequest::new("install-once", vec![]));
     assert!(matches!(
-        fixture
-            .transport
-            .exchange(&handle(), install)
-            .await
-            .unwrap(),
-        ResponseFrame::Install(_)
+        stop_agent(&fixture).await.unwrap(),
+        HostedMutationReceipt::Stop(_)
     ));
+    // Stop rechecks the named Pod on the existing connection.
     assert_eq!(fixture.state.pod_reads.load(Ordering::SeqCst), 4);
     assert_eq!(
         fixture
@@ -155,7 +274,7 @@ async fn native_http_reuses_one_exec_for_status_mutation_and_history_with_fresh_
             .unwrap(),
         b"{\"history\":[]}"
     );
-    assert_eq!(fixture.state.pod_reads.load(Ordering::SeqCst), 5);
+    assert_eq!(fixture.state.pod_reads.load(Ordering::SeqCst), 4);
     assert_eq!(fixture.state.opened.load(Ordering::SeqCst), 1);
     let endpoint = fixture.endpoint().await;
     let mut socket = fixture
@@ -175,28 +294,24 @@ async fn native_http_reuses_one_exec_for_status_mutation_and_history_with_fresh_
 }
 
 #[tokio::test]
-async fn native_http_refuses_replaced_pod_and_restarted_container_before_reused_request_bytes() {
-    for restart in [false, true] {
-        let fixture = fixture().await;
-        resources(&fixture).await.unwrap();
-        if restart {
-            fixture.state.restarted.store(true, Ordering::SeqCst);
-        } else {
-            fixture.state.replaced.store(true, Ordering::SeqCst);
-        }
-        assert!(matches!(
-            resources(&fixture).await,
-            Err(AdapterError::Rejected(_))
-        ));
-        fixture.drained().await;
-        assert_eq!(fixture.state.requests.lock().unwrap().len(), 1);
-        assert_eq!(fixture.state.opened.load(Ordering::SeqCst), 1);
-        assert!(fixture.transport.state.lock().await.native_http.is_empty());
-    }
+async fn native_http_reuses_pinned_control_stream_without_redundant_pod_reads() {
+    let fixture = fixture().await;
+    resources(&fixture).await.unwrap();
+    let before = fixture.state.pod_reads.load(Ordering::SeqCst);
+    resources(&fixture).await.unwrap();
+    assert_eq!(
+        fixture.state.pod_reads.load(Ordering::SeqCst),
+        before,
+        "live keepalive Control reuse should skip redundant K8s Pod reads"
+    );
+    assert_eq!(fixture.state.requests.lock().unwrap().len(), 2);
+    assert_eq!(fixture.state.opened.load(Ordering::SeqCst), 1);
+    fixture.transport.retire(&handle()).await.unwrap();
+    fixture.drained().await;
 }
 
 #[tokio::test]
-async fn native_http_checks_current_pod_after_waiting_for_exclusive_checkout() {
+async fn native_http_queued_control_reuses_pinned_stream_without_redundant_pod_reads() {
     let fixture = fixture().await;
     resources(&fixture).await.unwrap();
     fixture.state.hold_response.store(true, Ordering::SeqCst);
@@ -208,31 +323,24 @@ async fn native_http_checks_current_pod_after_waiting_for_exclusive_checkout() {
     assert_eq!(
         fixture.state.pod_reads.load(Ordering::SeqCst),
         before,
-        "queued call cannot spend its proof before checkout"
+        "queued call cannot issue redundant Pod reads before checkout"
     );
-    fixture.state.restarted.store(true, Ordering::SeqCst);
     fixture.state.hold_response.store(false, Ordering::SeqCst);
     first.await.unwrap().unwrap();
-    assert!(matches!(
-        second.await.unwrap(),
-        Err(AdapterError::Rejected(_))
-    ));
+    second.await.unwrap().unwrap();
+    assert_eq!(fixture.state.pod_reads.load(Ordering::SeqCst), before);
+    assert_eq!(fixture.state.requests.lock().unwrap().len(), 3);
+    fixture.transport.retire(&handle()).await.unwrap();
     fixture.drained().await;
-    assert_eq!(fixture.state.requests.lock().unwrap().len(), 2);
 }
 
 #[tokio::test]
 async fn native_http_concurrent_calls_serialize_without_mixing_status_and_mutation_replies() {
     let fixture = fixture().await;
     resources(&fixture).await.unwrap();
-    let install = RequestFrame::Install(crate::InstallRequest::new("concurrent-install", vec![]));
-    let runtime = handle();
-    let (a, b) = tokio::join!(
-        resources(&fixture),
-        fixture.transport.exchange(&runtime, install)
-    );
-    assert!(matches!(a.unwrap(), ResponseFrame::Resources(_)));
-    assert!(matches!(b.unwrap(), ResponseFrame::Install(_)));
+    let (resources, stopped) = tokio::join!(resources(&fixture), stop_agent(&fixture));
+    assert!(matches!(resources.unwrap(), ResponseFrame::Resources(_)));
+    assert!(matches!(stopped.unwrap(), HostedMutationReceipt::Stop(_)));
     assert_eq!(fixture.state.opened.load(Ordering::SeqCst), 1);
     fixture.transport.retire(&handle()).await.unwrap();
     fixture.drained().await;
@@ -244,19 +352,12 @@ async fn native_http_lost_partial_error_oversized_and_invalid_replies_poison_wit
         let fixture = fixture().await;
         resources(&fixture).await.unwrap();
         fixture.state.fault.store(fault, Ordering::SeqCst);
-        let request = if fault == 1 {
-            RequestFrame::Install(crate::InstallRequest::new("single-effect", vec![]))
+        let result = if fault == 1 {
+            stop_agent(&fixture).await.map(|_| ())
         } else {
-            RequestFrame::Resources
+            resources(&fixture).await.map(|_| ())
         };
-        assert!(
-            fixture
-                .transport
-                .exchange(&handle(), request)
-                .await
-                .is_err(),
-            "fault {fault}"
-        );
+        assert!(result.is_err(), "fault {fault}");
         fixture.drained().await;
         assert_eq!(
             fixture.state.requests.lock().unwrap().len(),
@@ -445,7 +546,11 @@ async fn status_capability_opt_in_is_present_on_new_and_reused_native_http() {
         .await
         .unwrap();
     let endpoint = fixture.endpoint().await;
-    let slot = fixture.transport.native_slot(&endpoint).await.unwrap();
+    let slot = fixture
+        .transport
+        .native_slot_for(&endpoint, native_pool::NativeHttpLane::Status)
+        .await
+        .unwrap();
     let lease = fixture
         .transport
         .native_checkout(&endpoint, slot)
@@ -461,20 +566,105 @@ async fn status_capability_opt_in_is_present_on_new_and_reused_native_http() {
         panic!("expected status")
     };
     assert!(
-        !status.agent_resource_preparation,
-        "retained runtime did not advertise support"
+        serde_json::to_value(&status)
+            .unwrap()
+            .get("agent_resource_preparation")
+            .is_none(),
+        "the v4 status shape omits the retired resource preparation flag"
     );
+    assert!(!status.exact_github_credential_route);
     let requests = fixture.state.requests.lock().unwrap().clone();
     assert_eq!(requests.len(), 2);
     for received in requests {
         assert!(received.to_ascii_lowercase().contains(&format!(
-            "accept: {}, {}, {}",
+            "accept: {}, {}, {}, {}, {}, {}",
             crate::wire::AGENT_RESOURCES_STATUS_MEDIA_TYPE,
             crate::wire::AGENT_COMPUTER_STATUS_MEDIA_TYPE,
+            crate::wire::AGENT_PROCESS_RESTART_STATUS_MEDIA_TYPE,
             crate::wire::AGENT_SKILL_UPGRADE_STATUS_MEDIA_TYPE,
+            crate::wire::GITHUB_CREDENTIAL_ROUTE_STATUS_MEDIA_TYPE,
+            crate::wire::GITHUB_REPOSITORY_SCOPE_STATUS_MEDIA_TYPE,
         )));
     }
     assert_eq!(fixture.state.opened.load(Ordering::SeqCst), 1);
     fixture.transport.retire(&handle()).await.unwrap();
     fixture.drained().await;
+}
+
+#[tokio::test]
+async fn native_http_release_idle_transport_evicts_only_idle_target_slots_and_preserves_binding() {
+    let fixture = fixture().await;
+    let RuntimeDiscovery::AgentSandbox(client) = &fixture.transport.client else {
+        unreachable!()
+    };
+    let other_name = "claimed-other";
+    let other = RuntimeHandle::new(format!(
+        "agent-sandbox:{other_name}:{}",
+        sandbox_uid(other_name)
+    ));
+    fixture
+        .state
+        .runtimes
+        .lock()
+        .unwrap()
+        .insert(other_name.into(), client.control_token(other_name));
+    fixture
+        .transport
+        .bind_native_runtime(&other, "sandbox-other", &"b".repeat(64))
+        .await
+        .unwrap();
+
+    resources(&fixture).await.unwrap();
+    fixture
+        .transport
+        .exchange(&other, RequestFrame::Resources)
+        .await
+        .unwrap();
+    assert_eq!(fixture.state.opened.load(Ordering::SeqCst), 2);
+    assert_eq!(fixture.state.active.load(Ordering::SeqCst), 2);
+    assert_eq!(fixture.transport.state.lock().await.native_http.len(), 2);
+
+    // Release idle cached transport slots for handle() ONLY.
+    fixture.transport.release_idle_transport(&handle()).await;
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while fixture.state.active.load(Ordering::SeqCst) != 1 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("target idle exec stream closed immediately");
+    {
+        let state = fixture.transport.state.lock().await;
+        assert_eq!(state.native_http.len(), 1);
+        assert!(state.native_http.keys().all(|(key, _)| key == &other));
+        assert!(
+            state.bindings.contains_key(&handle()),
+            "release_idle_transport must keep runtime binding intact"
+        );
+    }
+
+    // Other handle still reuses its cached stream; handle() opens a fresh stream without re-binding.
+    fixture
+        .transport
+        .exchange(&other, RequestFrame::Resources)
+        .await
+        .unwrap();
+    assert_eq!(fixture.state.opened.load(Ordering::SeqCst), 2);
+    resources(&fixture).await.unwrap();
+    assert_eq!(fixture.state.opened.load(Ordering::SeqCst), 3);
+
+    // An in-flight request on handle() must NOT be disrupted by release_idle_transport.
+    fixture.state.hold_response.store(true, Ordering::SeqCst);
+    let inflight = start_resources(&fixture);
+    received(&fixture, 5).await;
+    fixture.transport.release_idle_transport(&handle()).await;
+    fixture.state.hold_response.store(false, Ordering::SeqCst);
+    inflight.await.unwrap().unwrap();
+    assert_eq!(fixture.state.opened.load(Ordering::SeqCst), 3);
+
+    // Once idle again, release_idle_transport closes handle()'s stream cleanly.
+    fixture.transport.release_idle_transport(&handle()).await;
+    fixture.transport.release_idle_transport(&other).await;
+    fixture.drained().await;
+    assert!(fixture.transport.state.lock().await.native_http.is_empty());
 }

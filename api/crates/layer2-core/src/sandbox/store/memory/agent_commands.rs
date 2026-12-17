@@ -2,13 +2,129 @@ use async_trait::async_trait;
 
 use crate::ids::AgentCommandId;
 use crate::sandbox::agent_io::{
-    validate_command_reservation, AdmittedAgentCommand, AgentCommandStore, AgentResponseStatus,
-    CommandLedgerError, CommandReservation, CommandReservationResult,
+    validate_command_reservation, AdmittedAgentCommand, AgentCommandStore, AgentOwner,
+    AgentResponseStatus, CommandLedgerError, CommandReservation, CommandReservationResult,
 };
-use crate::sandbox::store::InMemorySandboxStore;
+use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use crate::sandbox::store::{InMemorySandboxStore, SandboxStoreError};
+use crate::sandbox::{Agent, AgentStatus};
+
+use super::State;
+
+#[cfg(test)]
+mod workspace_delete_tests;
+
+/// Interrupt commands under the Workspace removal candidate's executing Delete
+/// lease and sealed conversation head, before publishing the Agent tombstone.
+pub(super) fn settle_workspace_delete_commands(
+    state: &mut State,
+    agent: &Agent,
+    lease: &ActiveOpLease,
+    at: &str,
+) -> Result<(), SandboxStoreError> {
+    let current = state
+        .agents
+        .get(&agent.id)
+        .ok_or(SandboxStoreError::NotFound)?;
+    let cutoff = agent.conversation.last_seq;
+    if crate::seconds_from_rfc3339(at).is_none()
+        || lease.op_kind != MajorOpKind::DeleteAgent
+        || lease.phase != OpExecPhase::Executing
+        || lease.op_id.is_empty()
+        || lease.op_fence == 0
+        || current.operation_lease() != Some(lease)
+        || agent.operation_lease() != Some(lease)
+        || current.operation_fence() != lease.op_fence
+        || agent.operation_fence() != lease.op_fence
+        || current.status != AgentStatus::Deleting
+        || agent.status != AgentStatus::Deleting
+        || current.owner != agent.owner
+        || current.sandbox_id != agent.sandbox_id
+        || current.workspace_id != agent.workspace_id
+        || current.worktree_id != agent.worktree_id
+        || current.creation_key != agent.creation_key
+        || current.created_at != agent.created_at
+        || agent.conversation.active_turn.is_some()
+        || !agent.conversation.queued_messages.is_empty()
+    {
+        return Err(SandboxStoreError::Conflict);
+    }
+    let tail = state.agent_logs.get(&agent.id).and_then(|log| log.last());
+    if tail.map_or(0, |entry| entry.seq) != cutoff
+        || tail.is_some_and(|entry| entry.agent_id != agent.id)
+        || cutoff < current.conversation.last_seq
+        || (current.conversation.active_turn.is_some() && cutoff == current.conversation.last_seq)
+    {
+        return Err(SandboxStoreError::SequenceConflict);
+    }
+
+    let lane = state.agent_command_orders.get(&agent.id);
+    let mut settled = Vec::new();
+    for (id, command) in &state.agent_commands {
+        let envelope = &command.receipt.envelope;
+        if envelope.agent_id != agent.id || command.status.is_terminal() {
+            continue;
+        }
+        let owner = match &envelope.owner {
+            AgentOwner::Person { subject } | AgentOwner::Organization { subject } => subject,
+        };
+        if owner != &agent.owner
+            || id != &envelope.command_id
+            || lane.is_none_or(|lane| command.receipt.agent_order > lane.last_order)
+        {
+            return Err(SandboxStoreError::Corrupt(
+                "Workspace Delete command lineage is inconsistent".into(),
+            ));
+        }
+        if command.receipt.event_cursor > cutoff
+            || command
+                .work
+                .dispatch
+                .as_ref()
+                .is_some_and(|dispatch| dispatch.operation_sequence > cutoff)
+        {
+            return Err(SandboxStoreError::Conflict);
+        }
+        command
+            .validate()
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        let mut interrupted = command.clone();
+        interrupted.revision = command
+            .revision
+            .checked_add(1)
+            .ok_or_else(|| SandboxStoreError::Corrupt("command revision overflow".into()))?;
+        interrupted.status = AgentResponseStatus::Cancelled;
+        interrupted.work.lease = None;
+        interrupted.work.failure = None;
+        settled.push((id.clone(), interrupted));
+    }
+
+    if let Some(lane) = state.agent_command_orders.get_mut(&agent.id) {
+        if lane
+            .lease
+            .as_ref()
+            .is_some_and(|lease| settled.iter().any(|(id, _)| id == &lease.claim.command_id))
+        {
+            lane.lease = None;
+        }
+    }
+    state.agent_commands.extend(settled);
+    Ok(())
+}
 
 #[async_trait]
 impl AgentCommandStore for InMemorySandboxStore {
+    fn supports_queued_interrupt(&self) -> bool {
+        true
+    }
+
+    async fn reserve_queued_interrupt(
+        &self,
+        request: crate::sandbox::agent_io::QueuedInterruptReservation,
+    ) -> Result<crate::sandbox::agent_io::AdmittedQueuedInterrupt, CommandLedgerError> {
+        super::queued_interrupts::reserve(self, request)
+    }
+
     async fn reserve_interrupting_message(
         &self,
         request: crate::sandbox::agent_io::InterruptingMessageReservation,
@@ -45,6 +161,27 @@ impl AgentCommandStore for InMemorySandboxStore {
             record.validate()?;
         }
         Ok(records)
+    }
+
+    #[cfg(feature = "test-support")]
+    async fn command_review_page(
+        &self,
+        _agent: &crate::AgentId,
+        _owner: &crate::SubjectId,
+        after: u64,
+        limit: usize,
+    ) -> Result<crate::sandbox::store::Page<AdmittedAgentCommand>, CommandLedgerError> {
+        if after > i64::MAX as u64
+            || !(1..=crate::sandbox::agent_io::MAX_COMMAND_REVIEW_PAGE).contains(&limit)
+        {
+            return Err(CommandLedgerError::Invalid);
+        }
+        // The test store has no retained reconciliation park records. Mongo
+        // contract tests cover the projection of real parked commands.
+        Ok(crate::sandbox::store::Page {
+            items: Vec::new(),
+            next: None,
+        })
     }
 
     async fn cancel_queued_response(
@@ -96,6 +233,35 @@ impl AgentCommandStore for InMemorySandboxStore {
             return Err(CommandLedgerError::Corrupt);
         }
         Ok(Some(record.clone()))
+    }
+
+    async fn read_control_receipt(
+        &self,
+        scope: &str,
+        key_sha256: &str,
+    ) -> Result<Option<crate::sandbox::agent_io::AdmittedTargetedControl>, CommandLedgerError> {
+        use crate::sandbox::agent_io::AdmittedTargetedControl;
+
+        let state = self.lock();
+        let Some(id) = state
+            .agent_command_keys
+            .get(&(scope.into(), key_sha256.into()))
+        else {
+            return Ok(None);
+        };
+        let record = state
+            .agent_commands
+            .get(id)
+            .ok_or(CommandLedgerError::Corrupt)?;
+        let binding = state
+            .targeted_controls
+            .get(id)
+            .ok_or(CommandLedgerError::Corrupt)?;
+        binding.validate(record)?;
+        Ok(Some(AdmittedTargetedControl {
+            record: record.clone(),
+            binding: binding.clone(),
+        }))
     }
 
     async fn get_external_event_command(
@@ -199,6 +365,9 @@ pub(super) fn reserve(
     }
     let key = (request.scope(), request.key_sha256.clone());
     if let Some(id) = state.agent_command_keys.get(&key) {
+        if state.queued_interrupts.contains_key(id) {
+            return Err(CommandLedgerError::IdempotencyConflict);
+        }
         let current = state
             .agent_commands
             .get(id)
@@ -263,15 +432,14 @@ pub(super) fn reserve(
                 && command.status == AgentResponseStatus::Queued
         })
         .count();
-    if waiting >= usize::from(request.queue_capacity) {
-        return Err(CommandLedgerError::QueueFull);
-    }
-    if let Some(expected) =
-        crate::sandbox::agent_io::AnswerContext::from_command(&request.envelope.command)?
+    request.require_queue_capacity(waiting as u64)?;
+    if let Some((turn, expected_answer)) =
+        crate::sandbox::agent_io::admission_predecessor(&request.envelope.command)?
     {
+        let cursor = expected_answer.map_or(turn, |a| a.answer_sequence);
         if state.agent_commands.values().any(|command| {
             command.receipt.envelope.agent_id == agent.id
-                && command.receipt.event_cursor >= expected.answer_sequence
+                && command.receipt.event_cursor >= cursor
                 && matches!(
                     command.receipt.envelope.command,
                     crate::sandbox::agent_io::AgentCommand::Message { .. }
@@ -279,15 +447,23 @@ pub(super) fn reserve(
         }) {
             return Err(CommandLedgerError::NotAdmissible);
         }
-        let answer = crate::sandbox::agent_io::answer_context_for_log(
-            agent,
-            state
-                .agent_logs
-                .get(&agent.id)
-                .map(Vec::as_slice)
-                .unwrap_or_default(),
-        )?;
-        crate::sandbox::agent_io::require_answer_context(request, agent, waiting as u64, answer)?;
+        let entries = state
+            .agent_logs
+            .get(&agent.id)
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        let matches_history = match expected_answer {
+            Some(expected) => {
+                crate::sandbox::agent_io::answer_context_for_log(agent, entries)? == Some(expected)
+            }
+            None => crate::sandbox::agent_reads_fold::fold_agent_log(agent, entries)
+                .map_err(|_| CommandLedgerError::Corrupt)?
+                .transcript
+                .turns
+                .last()
+                .is_some_and(|latest| latest.turn_sequence == turn),
+        };
+        crate::sandbox::agent_io::require_idle_predecessor(agent, waiting as u64, matches_history)?;
     }
     if state
         .agent_commands

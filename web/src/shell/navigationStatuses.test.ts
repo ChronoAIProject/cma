@@ -1,17 +1,18 @@
 import { expect, it } from 'vitest';
 import type { SandboxLifecycle, SandboxStatus } from '../api/types';
-import { sandboxFixture } from '../test/hierarchy';
+import { parkedRuntimeResultFixture, sandboxFixture } from '../test/hierarchy';
 import { sandboxStatusPresentation } from '../sandbox/presentation';
+import { sandboxNavigation } from './navigationStatuses';
 
 const statuses = {
   active: 'live',
   paused: 'paused',
   failed: 'needs_attention',
   provisioning: 'changing',
-  installing: 'changing',
+
   pausing: 'changing',
   reviving: 'changing',
-  credential_rotating: 'changing',
+
   rotating: 'changing',
   retiring: 'deleting',
   retired: 'hidden',
@@ -22,12 +23,17 @@ for (const status of Object.keys(statuses) as SandboxStatus[]) {
     const sandbox = sandboxFixture(status);
     expect(sandboxStatusPresentation(sandbox)).toMatchObject({ status, group: statuses[status] });
     expect(sandboxStatusPresentation({ status }).group).toBe(statuses[status]);
-    for (const purpose of ['pause', 'revive', 'image_rotation'] as const) {
+    for (const opKind of ['pause_sandbox', 'revive_sandbox', 'update_sandbox_image'] as const) {
       for (const result of ['in_progress', 'recoverable_pending', 'failed'] as const) {
         const lifecycle: SandboxLifecycle = {
           ...sandbox.lifecycle!,
-          result: { state: result, continuing: result !== 'failed', actions: ['observe'] },
-          operation: { purpose, phase: 'provision', startedAt: sandbox.createdAt },
+          result: {
+            state: result,
+            operationId: 'current-operation',
+            continuing: result !== 'failed',
+            actions: ['observe'],
+          },
+          operation: { opId: 'current-operation', opKind, phase: 'executing' },
         };
         expect(sandboxStatusPresentation({ status, lifecycle }).group).toBe(
           status === 'failed' || status === 'retiring' || status === 'retired'
@@ -44,3 +50,44 @@ for (const status of Object.keys(statuses) as SandboxStatus[]) {
     );
   });
 }
+
+it('excludes parked runtime updates from rotating and reviving filters while keeping them under failed', () => {
+  const parkedRotation = { ...parkedRuntimeResultFixture('active'), id: 'sbx-parked-rot' };
+  const parkedRevive = { ...parkedRuntimeResultFixture('paused'), id: 'sbx-parked-rev' };
+  const activeRotation = {
+    ...sandboxFixture('rotating'),
+    id: 'sbx-active-rot',
+    lifecycle: {
+      ...sandboxFixture('rotating').lifecycle!,
+      operation: {
+        opKind: 'update_sandbox_image' as const,
+        phase: 'executing' as const,
+        opId: 'rotation-operation',
+      },
+      result: { state: 'in_progress' as const, continuing: true, actions: ['observe' as const] },
+    },
+  };
+  const activeRevive = { ...sandboxFixture('reviving'), id: 'sbx-active-rev' };
+  const terminalFailed = { ...sandboxFixture('failed'), id: 'sbx-failed' };
+  const inventory = [parkedRotation, parkedRevive, activeRotation, activeRevive, terminalFailed];
+
+  expect(sandboxNavigation(inventory, (item) => item, 'rotating').visible.map((s) => s.id)).toEqual(
+    ['sbx-active-rot'],
+  );
+  expect(sandboxNavigation(inventory, (item) => item, 'reviving').visible.map((s) => s.id)).toEqual(
+    ['sbx-active-rev'],
+  );
+  expect(sandboxNavigation(inventory, (item) => item, 'failed').visible.map((s) => s.id)).toEqual([
+    'sbx-parked-rot',
+    'sbx-parked-rev',
+    'sbx-failed',
+  ]);
+  const all = sandboxNavigation(inventory, (item) => item, 'all');
+  expect(
+    all.groups.find((group) => group.id === 'needs_attention')?.items.map((s) => s.id),
+  ).toEqual(['sbx-parked-rot', 'sbx-parked-rev', 'sbx-failed']);
+  expect(all.groups.find((group) => group.id === 'active')?.items.map((s) => s.id)).toEqual([
+    'sbx-active-rot',
+    'sbx-active-rev',
+  ]);
+});

@@ -4,7 +4,7 @@ use crate::store::agent_ownership::MongoAgentOwnership;
 use crate::store::{MongoOperationStore, MongoSandboxStore};
 use axum::{http::Method, Router};
 use layer2_core::agent_ownership::{
-    candidates, Authority, Member, OwnershipCoordinator, OwnershipStore, PROTOCOL_VERSION,
+    Authority, Member, OwnershipCoordinator, OwnershipStore, PROTOCOL_VERSION,
 };
 use layer2_core::sandbox::{
     AgentReadService, AgentRuntimeConnection, AgentService, SandboxResourceReadError,
@@ -22,6 +22,8 @@ mod cases;
 mod idempotency;
 mod measurements;
 mod observations;
+#[cfg(feature = "qualification-hooks")]
+mod qualification;
 mod receiver_fixture;
 mod replay;
 mod routes;

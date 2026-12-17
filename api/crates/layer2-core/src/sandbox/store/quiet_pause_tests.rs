@@ -1,5 +1,7 @@
+use super::super::lifecycle_command::memory_lifecycle_lease;
 use super::*;
-use crate::sandbox::lifecycle_test_support::{agent, log, sandbox, NOW};
+use crate::sandbox::lifecycle::MajorOpKind;
+use crate::sandbox::lifecycle_test_support::{agent, log, retained_launch_home, sandbox, NOW};
 
 fn quiet_agents() -> Vec<SandboxAgentActivity> {
     ["agt_a", "agt_b"]
@@ -14,22 +16,41 @@ fn quiet_agents() -> Vec<SandboxAgentActivity> {
         .collect()
 }
 
+fn retained_sandbox() -> Sandbox {
+    let mut sandbox = sandbox();
+    sandbox.lifecycle.home = Some(Box::new(retained_launch_home(&sandbox.id)));
+    sandbox.lifecycle.runtime_generation_high_water = 1;
+    sandbox.runtime.as_mut().unwrap().provision_generation = Some(1);
+    sandbox
+}
+
+fn apply(
+    sandbox: &Sandbox,
+    activities: &[SandboxAgentActivity],
+    owner: &SubjectId,
+    at: &str,
+) -> Result<SandboxMaintenanceApplication, SandboxStoreError> {
+    apply_consented_quiet_pause(sandbox, activities, owner, at, || {
+        memory_lifecycle_lease(sandbox, MajorOpKind::PauseSandbox, at)
+    })
+}
+
 fn scheduled(activities: &[SandboxAgentActivity]) -> bool {
-    let sandbox = sandbox();
+    let sandbox = retained_sandbox();
     matches!(
-        apply_consented_quiet_pause(&sandbox, activities, &sandbox.owner, NOW).unwrap(),
+        apply(&sandbox, activities, &sandbox.owner, NOW).unwrap(),
         SandboxMaintenanceApplication::Persist { .. }
     )
 }
 
 #[test]
 fn explicit_consent_can_pause_immediately_after_the_last_turn_finishes() {
-    let sandbox = sandbox();
+    let sandbox = retained_sandbox();
     let SandboxMaintenanceApplication::Persist {
         expected_revision,
         sandbox: next,
         event,
-    } = apply_consented_quiet_pause(&sandbox, &quiet_agents(), &sandbox.owner, NOW).unwrap()
+    } = apply(&sandbox, &quiet_agents(), &sandbox.owner, NOW).unwrap()
     else {
         panic!("owner-consented quiet pause must not wait for inactivity timeout")
     };
@@ -87,20 +108,13 @@ fn partial_duplicate_or_wrong_identity_evidence_is_refused() {
 
 #[test]
 fn consent_must_match_owner_and_cannot_overlap_an_existing_lifecycle() {
-    let mut sandbox = sandbox();
-    assert!(apply_consented_quiet_pause(
-        &sandbox,
-        &quiet_agents(),
-        &SubjectId("other".into()),
-        NOW
-    )
-    .is_err());
-    assert!(
-        apply_consented_quiet_pause(&sandbox, &quiet_agents(), &sandbox.owner, "invalid").is_err()
-    );
-    sandbox.begin_pause(NOW.into(), None).unwrap();
+    let mut sandbox = retained_sandbox();
+    assert!(apply(&sandbox, &quiet_agents(), &SubjectId("other".into()), NOW).is_err());
+    assert!(apply(&sandbox, &quiet_agents(), &sandbox.owner, "invalid").is_err());
+    let lease = memory_lifecycle_lease(&sandbox, MajorOpKind::PauseSandbox, NOW).unwrap();
+    sandbox.begin_pause(NOW.into(), None, lease).unwrap();
     assert_eq!(
-        apply_consented_quiet_pause(&sandbox, &quiet_agents(), &sandbox.owner, NOW).unwrap(),
+        apply(&sandbox, &quiet_agents(), &sandbox.owner, NOW).unwrap(),
         SandboxMaintenanceApplication::Complete(SandboxMaintenanceOutcome::NotEligible),
     );
 }

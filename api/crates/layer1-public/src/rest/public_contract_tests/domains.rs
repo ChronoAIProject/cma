@@ -1,5 +1,6 @@
 use layer2_core::profiles::store::{AgentProfileStore, WorkspaceProfileStore};
 use layer2_core::profiles::{ProfileVisibility, WorkspaceLocation};
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::{AgentStore, SandboxStore, WorkspaceStore, WorktreeStore};
 use layer2_core::sandbox::AgentStatus;
 use layer2_core::{Authorization, Capability, WorkspaceProfileId};
@@ -89,17 +90,33 @@ pub(super) async fn scenario(name: &str) -> Option<Scenario> {
                     .unwrap();
             }
             let mut sandbox = if name == "instances_paused" {
-                instances::paused_sandbox("sbx_route", "owner-a")
+                instances::runtime_update_tests::retained::reopen::paused_with_retained_home(
+                    instances::paused_sandbox("sbx_route", "owner-a"),
+                )
             } else {
                 agents::sandbox("sbx_route", "owner-a")
             };
+            if name == "instances_lifecycle" {
+                sandbox.lifecycle.home = Some(Box::new(
+                    instances::runtime_update_tests::retained::reopen::home(&sandbox.id),
+                ));
+            }
             if name == "instances_corrupt" {
                 sandbox.name.clear();
             }
             if name == "instances_not_paused" {
-                sandbox
-                    .begin_retirement("2026-09-05T00:00:00Z".into())
-                    .unwrap();
+                let at = "2026-09-05T00:00:00Z";
+                let at_ms =
+                    i64::try_from(layer2_core::seconds_from_rfc3339(at).unwrap()).unwrap() * 1_000;
+                let lease = ActiveOpLease::successor(
+                    sandbox.operation_lease(),
+                    "contract-retirement".into(),
+                    MajorOpKind::RetireSandbox,
+                    "fixture-worker".into(),
+                    at_ms,
+                )
+                .unwrap();
+                sandbox.begin_retirement(at.into(), lease).unwrap();
                 sandbox.revision = 1;
             }
             if name == "instances_capacity" {
@@ -151,8 +168,14 @@ pub(super) async fn scenario(name: &str) -> Option<Scenario> {
                 },
             )
         }
-        "admin_operator" | "admin_forbidden" | "admin_anonymous" | "admin_no_inventory" => {
+        "admin_operator" | "admin_forbidden" | "admin_anonymous" | "admin_no_inventory"
+        | "admin_actor_search" => {
             let fixture = admin::fixture(name != "admin_no_inventory");
+            let actor_search = name == "admin_actor_search";
+            fixture
+                .names
+                .searches_enabled
+                .store(actor_search, std::sync::atomic::Ordering::SeqCst);
             fixture
                 .sandboxes
                 .create_sandbox(admin::sandbox("sbx_contract", "owner-a", "runtime-v1"))
@@ -174,6 +197,8 @@ pub(super) async fn scenario(name: &str) -> Option<Scenario> {
                 (name != "admin_anonymous").then_some("operator-a"),
                 if name == "admin_forbidden" {
                     vec![]
+                } else if actor_search {
+                    vec![Capability::ReadActivityLog, Capability::ReadUserDirectory]
                 } else {
                     vec![
                         Capability::ConfigurePlatform,

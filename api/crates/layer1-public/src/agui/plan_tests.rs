@@ -78,7 +78,7 @@ async fn recorded_plan_changes_survive_public_stream_reconnect_without_synthetic
                 &agent.id,
                 1,
                 &mut assembly,
-                AgentRuntimeUpdate::Said(serde_json::from_value(report).unwrap()),
+                &AgentRuntimeUpdate::Said(serde_json::from_value(report).unwrap()),
                 "2026-11-03T00:00:01Z".into(),
             )
             .await
@@ -120,7 +120,7 @@ async fn recorded_plan_changes_survive_public_stream_reconnect_without_synthetic
             &agent.id,
             1,
             &mut assembly,
-            AgentRuntimeUpdate::TurnEnded(AgentRuntimePromptResponse::new(
+            &AgentRuntimeUpdate::TurnEnded(AgentRuntimePromptResponse::new(
                 AgentRuntimeTurnStopReason::EndTurn,
             )),
             "2026-11-03T00:00:02Z".into(),

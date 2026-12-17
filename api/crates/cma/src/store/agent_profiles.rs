@@ -1,5 +1,6 @@
 //! Mongo persistence for agent profile drafts and revisions.
 
+use crate::store::transaction_terminal::GuardedTerminal as _;
 use layer2_core::ids::AgentProfileId;
 use layer2_core::profiles::store::{
     AgentProfileStore, ProfilePage, ProfilePageRequest, ProfileStoreError,
@@ -94,6 +95,15 @@ impl AgentProfileStore for MongoProfileStore {
         profile.validate()?;
         if profile.draft_version != 1 || profile.forked_from.is_some() {
             return Err(ProfileStoreError::Conflict);
+        }
+        if self.lifecycle_claim.is_some() {
+            return super::profile_draft_admission::create(
+                self,
+                &self.agent_profiles,
+                document(&profile)?,
+                super::profile_draft_admission::Pins::default(),
+            )
+            .await;
         }
         self.agent_profiles
             .insert_one(document(&profile)?)
@@ -224,6 +234,7 @@ impl MongoProfileStore {
         published_at: String,
         initial: Option<&AgentProfile>,
     ) -> Result<AgentProfileRevision, ProfileStoreError> {
+        let _writer = self.serialize_lifecycle_profile_write().await;
         let mut last_transient = None;
         for attempt in 0..TRANSACTION_ATTEMPTS {
             super::profiles::retry_pause(attempt, initial.is_some()).await;
@@ -242,19 +253,27 @@ impl MongoProfileStore {
                 }
                 return Err(ProfileStoreError::Unavailable(error.to_string()));
             }
-            let (profile, number) = match advance_publication(
-                &self.agent_profiles,
-                &mut session,
-                id.as_str(),
-                expected,
-                &published_at,
-                initial.is_some(),
-            )
-            .await
-            {
+            let publication = async {
+                self.seal_profile_lifecycle(
+                    initial.map(|profile| profile.owner.as_str()),
+                    &mut session,
+                )
+                .await?;
+                advance_publication(
+                    &self.agent_profiles,
+                    &mut session,
+                    id.as_str(),
+                    expected,
+                    &published_at,
+                    initial.is_some(),
+                )
+                .await
+            }
+            .await;
+            let (profile, number) = match publication {
                 Ok(value) => value,
                 Err(PublishError::Domain(error)) => {
-                    let _ = session.abort_transaction().await;
+                    let _ = session.abort_guarded().await;
                     if let Some(initial) = initial.filter(|_| error == ProfileStoreError::Conflict)
                     {
                         return self.replay_initial_agent(initial).await;
@@ -262,30 +281,30 @@ impl MongoProfileStore {
                     return Err(error);
                 }
                 Err(PublishError::Driver(error)) if is_transient(&error) => {
-                    let _ = session.abort_transaction().await;
+                    let _ = session.abort_guarded().await;
                     last_transient = Some(error.to_string());
                     continue;
                 }
                 Err(PublishError::Driver(error)) => {
-                    let _ = session.abort_transaction().await;
+                    let _ = session.abort_guarded().await;
                     return Err(ProfileStoreError::Unavailable(error.to_string()));
                 }
             };
             let profile = match read_profile(&profile) {
                 Ok(profile) => profile,
                 Err(error) => {
-                    let _ = session.abort_transaction().await;
+                    let _ = session.abort_guarded().await;
                     return Err(error);
                 }
             };
             if initial.is_some_and(|expected| expected != &profile) {
-                let _ = session.abort_transaction().await;
+                let _ = session.abort_guarded().await;
                 return Err(ProfileStoreError::Conflict);
             }
             let revision = match profile.publish(number, published_at.clone()) {
                 Ok(revision) => revision,
                 Err(error) => {
-                    let _ = session.abort_transaction().await;
+                    let _ = session.abort_guarded().await;
                     return Err(error.into());
                 }
             };
@@ -295,7 +314,7 @@ impl MongoProfileStore {
                 .session(&mut session)
                 .await;
             if let Err(error) = inserted {
-                let _ = session.abort_transaction().await;
+                let _ = session.abort_guarded().await;
                 if is_transient(&error) {
                     last_transient = Some(error.to_string());
                     continue;

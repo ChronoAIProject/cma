@@ -1,6 +1,6 @@
 //! Build a terminal mutation from an exact, durably drained producer seal.
 use layer3_adapter::{
-    stale_turn::{StaleTurnSeal, StaleTurnTarget},
+    stale_turn::{SealedOutput, StaleTurnSeal, StaleTurnTarget},
     AgentSlot, ConversationUpdate, RuntimeHandle,
 };
 use sha2::{Digest, Sha256};
@@ -9,10 +9,11 @@ use crate::{
     agent_ownership::{OwnershipToken, PROTOCOL_VERSION},
     sandbox::{
         agent_failure_projection::AGENT_TURN_NO_PROGRESS,
-        agent_io::{AdmittedAgentCommand, AgentOwner, AgentResponseStatus},
+        agent_io::{AdmittedAgentCommand, AgentOwner, AgentResponseStatus, CommandDispatch},
         conversation_fold::{fold_update, FoldedConversationUpdate},
-        AgentLogEntry, AgentOperationDelivery, AgentOperationKind, AgentStatus, AgentUpdateOutcome,
-        AgentWorkStep, Sandbox, SandboxStatus, SandboxWorkStep,
+        Agent, AgentLogEntry, AgentOperationDelivery, AgentOperationFailure, AgentOperationKind,
+        AgentOperationRecord, AgentSkillInstallStatus, AgentStatus, AgentUpdateOutcome, Sandbox,
+        SandboxStatus,
     },
     seconds_from_rfc3339,
 };
@@ -24,6 +25,7 @@ use super::{
 /// Exact precommit facts. The store must compare these facts under the current
 /// Agent writer and fence the parent and command in the same transaction.
 pub struct StaleTurnSettlement {
+    interrupt: Option<crate::ids::AgentCommandId>,
     snapshot: AgentMessageSnapshot,
     parent: Sandbox,
     command: AdmittedAgentCommand,
@@ -34,6 +36,32 @@ pub struct StaleTurnSettlement {
 }
 
 impl StaleTurnSettlement {
+    /// A missing acknowledgement is not evidence of a failed send. It only
+    /// qualifies this exact operation for a refusal by the original producer.
+    pub fn awaiting_input(agent: &Agent, command: &AdmittedAgentCommand) -> bool {
+        let Some(dispatch) = command.work.dispatch.as_ref() else {
+            return false;
+        };
+        let pending = AgentOperationDelivery::DispatchFenced;
+        dispatch.delivery == pending
+            && command
+                .work
+                .observation
+                .as_ref()
+                .is_none_or(|o| o.delivery == pending)
+            && agent.conversation.operation.as_ref().is_some_and(|op| {
+                op.sequence == dispatch.operation_sequence
+                    && op.intent.kind() == AgentOperationKind::SendMessage
+                    && op.state == pending
+                    && op.turn_sequence == dispatch.turn_sequence
+                    && op.runtime_generation == dispatch.runtime_generation
+            })
+    }
+
+    pub fn interrupt(&self) -> Option<&crate::ids::AgentCommandId> {
+        self.interrupt.as_ref()
+    }
+
     pub fn snapshot(&self) -> &AgentMessageSnapshot {
         &self.snapshot
     }
@@ -56,7 +84,96 @@ impl StaleTurnSettlement {
         &self.checkpoint
     }
 
+    pub fn owner_matches(owner: &AgentOwner, agent: &Agent) -> bool {
+        matches!(
+            owner,
+            AgentOwner::Person { subject } | AgentOwner::Organization { subject }
+                if *subject == agent.owner
+        )
+    }
+
+    /// Settled turn controls (`Interrupt`, `Steer`, `AnswerApproval`) on the same
+    /// active turn and generation must not permanently block stale-turn recovery.
+    pub fn operation_blocks(
+        operation: &AgentOperationRecord,
+        dispatch: &CommandDispatch,
+        turn: u64,
+        generation: u64,
+    ) -> bool {
+        if operation.turn_sequence != turn || operation.runtime_generation != generation {
+            return true;
+        }
+        if operation.sequence == dispatch.operation_sequence {
+            return operation.intent.kind() != AgentOperationKind::SendMessage;
+        }
+        if operation.sequence < dispatch.operation_sequence {
+            return true;
+        }
+        let is_turn_control = matches!(
+            operation.intent.kind(),
+            AgentOperationKind::Interrupt
+                | AgentOperationKind::Steer
+                | AgentOperationKind::AnswerApproval
+        );
+        let settled = matches!(
+            operation.state,
+            AgentOperationDelivery::WriteConfirmed
+                | AgentOperationDelivery::ExecutionObserved
+                | AgentOperationDelivery::PreWriteFailed
+        );
+        !(is_turn_control && settled)
+    }
+
+    /// A missing write acknowledgment may be resolved by a producer seal only
+    /// while the original message operation is still identifiable.
+    pub fn delivery_allows_probe(
+        agent: &Agent,
+        command: &AdmittedAgentCommand,
+        dispatch: &CommandDispatch,
+    ) -> bool {
+        use AgentOperationDelivery::{DispatchFenced, ExecutionObserved, WriteConfirmed};
+
+        match command
+            .work
+            .observation
+            .as_ref()
+            .map_or(dispatch.delivery, |observation| observation.delivery)
+        {
+            WriteConfirmed | ExecutionObserved => true,
+            DispatchFenced => agent
+                .conversation
+                .operation
+                .as_ref()
+                .is_some_and(|operation| {
+                    operation.sequence == dispatch.operation_sequence
+                        && operation.intent.kind() == AgentOperationKind::SendMessage
+                        && matches!(
+                            operation.state,
+                            DispatchFenced | WriteConfirmed | ExecutionObserved
+                        )
+                }),
+            _ => false,
+        }
+    }
+
     pub fn target(
+        snapshot: &AgentMessageSnapshot,
+        parent: &Sandbox,
+        command: &AdmittedAgentCommand,
+        owner: &OwnershipToken,
+    ) -> Result<StaleTurnTarget, SandboxStoreError> {
+        if snapshot
+            .checkpoint
+            .as_ref()
+            .is_some_and(|checkpoint| !checkpoint.assembly.is_empty())
+        {
+            return Err(SandboxStoreError::Conflict);
+        }
+        Self::receipt_target(snapshot, parent, command, owner)
+    }
+
+    /// Identify the receipt to read for a previously admitted stop.
+    pub fn receipt_target(
         snapshot: &AgentMessageSnapshot,
         parent: &Sandbox,
         command: &AdmittedAgentCommand,
@@ -69,11 +186,6 @@ impl StaleTurnSettlement {
             .dispatch
             .as_ref()
             .ok_or(SandboxStoreError::Conflict)?;
-        let delivery = command
-            .work
-            .observation
-            .as_ref()
-            .map_or(dispatch.delivery, |observation| observation.delivery);
         let turn = agent
             .conversation
             .active_turn
@@ -91,42 +203,36 @@ impl StaleTurnSettlement {
         if agent.status != AgentStatus::Working
             || agent.requested_stop_reason.is_some()
             || agent.work.cleanup_not_before.is_some()
-            || agent.work.step != AgentWorkStep::None
+            || agent.operation_lease().is_some()
+            || agent
+                .work
+                .live_skills
+                .iter()
+                .any(|skill| skill.status == AgentSkillInstallStatus::Pending)
             || owner.agent_id != agent.id
             || owner.protocol != PROTOCOL_VERSION
             || parent.id != agent.sandbox_id
             || parent.owner != agent.owner
             || parent.status != SandboxStatus::Active
-            || parent.lifecycle.operation.is_some()
-            || parent.work.lease.is_some()
-            || !matches!(
-                parent.work.step,
-                SandboxWorkStep::None | SandboxWorkStep::WaitForCredentialRotation
-            )
             || command.status != AgentResponseStatus::InProgress
             || command_envelope.agent_id != agent.id
             || command_envelope.command.kind() != AgentOperationKind::SendMessage
-            || !matches!(&command_envelope.owner, AgentOwner::Person { subject } if *subject == agent.owner)
+            || !Self::owner_matches(&command_envelope.owner, agent)
             || dispatch.claim.agent_id != agent.id
             || dispatch.claim.command_id != command_envelope.command_id
             || dispatch.turn_sequence != turn
             || dispatch.runtime_generation != generation
-            || !matches!(
-                delivery,
-                AgentOperationDelivery::WriteConfirmed | AgentOperationDelivery::ExecutionObserved
-            )
+            || !Self::delivery_allows_probe(agent, command, dispatch)
             || agent
                 .conversation
                 .operation
                 .as_ref()
                 .is_some_and(|operation| {
-                    operation.sequence != dispatch.operation_sequence
-                        || operation.turn_sequence != turn
-                        || operation.runtime_generation != generation
-                        || operation.intent.kind() != AgentOperationKind::SendMessage
+                    Self::operation_blocks(operation, dispatch, turn, generation)
                 })
             || snapshot.checkpoint.as_ref().is_none_or(|checkpoint| {
-                !checkpoint.matches(agent) || !checkpoint.assembly.is_empty()
+                !checkpoint.matches(agent)
+                    || (!checkpoint.assembly.is_empty() && checkpoint.output.is_none())
             })
         {
             return Err(SandboxStoreError::Conflict);
@@ -165,14 +271,56 @@ impl StaleTurnSettlement {
         seal: StaleTurnSeal,
         appended_at: String,
     ) -> Result<Self, SandboxStoreError> {
-        let target = Self::target(&snapshot, &parent, &command, &ownership)?;
+        Self::prepare_with_stop(
+            snapshot,
+            parent,
+            command,
+            ownership,
+            seal,
+            appended_at,
+            None,
+        )
+    }
+
+    pub fn prepare_with_stop(
+        snapshot: AgentMessageSnapshot,
+        parent: Sandbox,
+        command: AdmittedAgentCommand,
+        ownership: OwnershipToken,
+        seal: StaleTurnSeal,
+        appended_at: String,
+        interrupt: Option<crate::ids::AgentCommandId>,
+    ) -> Result<Self, SandboxStoreError> {
+        let target = Self::receipt_target(&snapshot, &parent, &command, &ownership)?;
+        if interrupt.is_some()
+            && !snapshot
+                .agent
+                .conversation
+                .operation
+                .as_ref()
+                .is_some_and(|op| {
+                    op.intent.kind() == AgentOperationKind::Interrupt
+                        && op.state == AgentOperationDelivery::WriteConfirmed
+                        && op.sequence > target.operation_sequence
+                        && op.turn_sequence == target.turn_sequence
+                        && op.runtime_generation == target.conversation_generation
+                })
+        {
+            return Err(SandboxStoreError::Conflict);
+        }
         let previous = snapshot
             .checkpoint
             .as_ref()
             .ok_or(SandboxStoreError::Conflict)?;
         previous.validate()?;
-        if !seal.matches(&target)
+        let unwritten = seal.matches_unwritten(&target)
+            && interrupt.is_none()
+            && previous.assembly.is_empty()
+            && Self::awaiting_input(&snapshot.agent, &command);
+        if !(unwritten || seal.matches(&target))
             || !seal.matches_durable_output(previous.output.as_ref())
+            || (!previous.assembly.is_empty()
+                && !matches!(&seal.output, SealedOutput::Through { .. }))
             || seconds_from_rfc3339(&appended_at).is_none()
         {
             return Err(SandboxStoreError::Conflict);
@@ -187,21 +335,76 @@ impl StaleTurnSettlement {
             command.revision,
         ))
         .map_err(|_| SandboxStoreError::Conflict)?;
-        let proof_sha256 = format!("{:x}", Sha256::digest(&proof_bytes));
-        let update = ConversationUpdate::WithoutPromptEvidence(Box::new(
+        // Preserve the historical idle-turn digest. A committed cancellation
+        // must never confirm a different control against the same checkpoint.
+        let mut proof = Sha256::new().chain_update(&proof_bytes);
+        if let Some(id) = &interrupt {
+            proof.update(id.as_str().as_bytes());
+        }
+        let proof_sha256 = format!("{:x}", proof.finalize());
+        let current = &snapshot.agent;
+        let undelivered = "The message could not be delivered. Please send it again.";
+        let update = if unwritten {
+            ConversationUpdate::Failed {
+                message: undelivered.into(),
+                capability: Some("input_not_written".into()),
+            }
+        } else if interrupt.is_some() {
+            ConversationUpdate::TurnEnded(layer3_adapter::PromptResponse::new(
+                layer3_adapter::TurnStopReason::Cancelled,
+            ))
+        } else {
             ConversationUpdate::FailedForPrompt {
                 prompt_id: target.prompt(),
                 message: "The Agent turn ended after it stopped making progress.".into(),
                 capability: Some(AGENT_TURN_NO_PROGRESS.into()),
-            },
-        ));
-        let current = &snapshot.agent;
-        let FoldedConversationUpdate::Changed(change) =
+            }
+        };
+        // A refusal proves no execution. A stop can prove execution only of
+        // this prompt, never of a later control.
+        let update = if !unwritten
+            && current.conversation.operation.as_ref().is_some_and(|op| {
+                op.sequence == target.operation_sequence
+                    && op.state == AgentOperationDelivery::DispatchFenced
+            }) {
+            update
+        } else {
+            update.without_prompt_evidence()
+        };
+        let FoldedConversationUpdate::Changed(mut change) =
             fold_update(current, &previous.assembly, update, &appended_at, true)
                 .map_err(|_| SandboxStoreError::Conflict)?
         else {
             return Err(SandboxStoreError::Conflict);
         };
+        if unwritten {
+            let operation = change
+                .agent
+                .conversation
+                .operation
+                .as_mut()
+                .ok_or(SandboxStoreError::Conflict)?;
+            let failure =
+                AgentOperationFailure::new("input_not_written", undelivered, &appended_at)
+                    .map_err(|_| SandboxStoreError::Conflict)?;
+            operation
+                .mark_pre_write_failed(failure)
+                .map_err(|_| SandboxStoreError::Conflict)?;
+            change.logs.insert(
+                0,
+                super::super::agent_operation_dispatch::operation_log(
+                    &change.agent,
+                    target.operation_sequence,
+                )
+                .map_err(|_| SandboxStoreError::Conflict)?,
+            );
+            change.agent.conversation.last_seq = change
+                .agent
+                .conversation
+                .last_seq
+                .checked_add(1)
+                .ok_or(SandboxStoreError::Conflict)?;
+        }
         let agent = change.agent;
         let mutation = AgentConversationMutation {
             admission_guard: None,
@@ -243,6 +446,7 @@ impl StaleTurnSettlement {
         };
         checkpoint.validate()?;
         Ok(Self {
+            interrupt,
             snapshot,
             parent,
             command,
@@ -253,3 +457,7 @@ impl StaleTurnSettlement {
         })
     }
 }
+
+#[cfg(test)]
+#[path = "stale_turn_settlement_tests.rs"]
+mod tests;

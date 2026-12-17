@@ -223,7 +223,7 @@ EXPOSE 9091
 # CMAEG_RESTORE_TIMEOUT_MS=800. /readyz reports local readiness and CMA reachability.
 # Relay callbacks use CMAEG_JWKS_TTL_MS=600000, CMAEG_INGRESS_MAX_BODY=1048576
 # and CMAEG_INGRESS_INFLIGHT=256. POST /v1/callbacks/{channel_id} verifies callbacks.
-# Turns use CMAEG_ACCEPT_BUDGET_MS=20000, CMAEG_TURN_TIMEOUT_MS=600000,
+# Turns use CMAEG_TURN_TIMEOUT_MS=600000,
 # CMAEG_BUSY_RETRY_MAX_MS=15000 and CMAEG_DRAIN_SECONDS=600. During shutdown,
 # /readyz returns 503 draining while tracked turns finish within the drain deadline.
 # Agent tools: /v1/events/{event_ref}/{replies,typing,context},

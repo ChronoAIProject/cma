@@ -1,11 +1,16 @@
 //! Synthetic provider API and receiving-runtime bytes; production ownership transport is unchanged.
 use futures_util::{SinkExt, StreamExt};
 use l3::hosted::{
-    HostedBackend, HostedControlTransport, InMemoryHostedBackend, LegacyReceiverImage,
-    NativeRuntimeTransport, ProviderHostedControlTransport,
+    HostedBackend, HostedControlTransport, HostedMutation, HostedMutationReceipt,
+    InMemoryHostedBackend, NativeRuntimeTransport, ProviderHostedControlTransport,
 };
+use l3::owner_protocol::{
+    OwnerConfirmation, TransportOwner, OWNER_PROTOCOL_VERSION, RECEIVER_LEASE_MS,
+};
+use l3::wire::v4::StopAgentReceipt;
 use layer3_adapter as l3;
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},
     Arc,
@@ -16,6 +21,10 @@ use tokio_tungstenite::tungstenite::{
     Message,
 };
 
+#[path = "ownership_retry_runtime_fixture/repaired_runtime.rs"]
+mod repaired_runtime;
+use repaired_runtime::repair_response;
+
 pub(super) const HANDLE: &str = "agent-sandbox:claimed:sandbox-uid";
 
 pub(super) struct Backend(
@@ -25,15 +34,36 @@ pub(super) struct Backend(
 
 #[async_trait::async_trait]
 impl HostedBackend for Backend {
+    async fn exchange_mutation(
+        &self,
+        handle: &l3::RuntimeHandle,
+        request: &HostedMutation,
+    ) -> l3::Result<HostedMutationReceipt> {
+        self.0.exchange_mutation(handle, request).await
+    }
+
     async fn adopt(
         &self,
         handle: &l3::RuntimeHandle,
-        _: &l3::provider::ProviderSandboxRequest,
+        request: &l3::provider::ProviderSandboxRequest,
     ) -> l3::Result<Option<l3::RuntimeObservation>> {
         self.0
             .exchange(handle, l3::wire::RequestFrame::Resources)
             .await?;
-        Ok(None)
+        let meta = &request.metadata;
+        self.0.bind_runtime(handle, &meta["cma/sandbox"]).await?;
+        Ok(Some(l3::RuntimeObservation {
+            handle: handle.clone(),
+            sandbox_id: meta["cma/sandbox"].clone(),
+            generation: meta["cma/runtime-generation"].parse().unwrap(),
+            image_sha256: meta["cma/image-sha256"].clone(),
+            spec_fingerprint: meta["cma/spec-sha256"].clone(),
+            runtime_contract: meta["cma/runtime-contract"].clone(),
+            lifecycle: l3::RuntimeLifecycle {
+                state: "running".into(),
+                reason: None,
+            },
+        }))
     }
     async fn provision(
         &self,
@@ -48,20 +78,22 @@ impl HostedBackend for Backend {
     ) -> l3::Result<l3::wire::ResponseFrame> {
         self.0.exchange(handle, request).await
     }
-    async fn open_agent(
+    async fn attach_agent(
         &self,
-        handle: &l3::RuntimeHandle,
-        launch: l3::wire::FencedRequest<l3::AgentLaunch>,
-        resume: Option<String>,
-        settings: l3::hosted::HostedAgentOpenSettings,
+        _handle: &l3::RuntimeHandle,
+        _slot: &l3::AgentSlot,
+        _authority_fence: u64,
+        conversation: &str,
+        _cwd: &str,
+        _settings: l3::hosted::HostedAgentOpenSettings,
         updates: tokio::sync::mpsc::Sender<l3::ConversationUpdate>,
-    ) -> l3::Result<(
-        l3::ConversationChannel,
-        l3::wire::FencedReceipt<l3::wire::AgentOpenReceipt>,
-    )> {
-        self.1
-            .open_agent(handle, launch, resume, settings, updates)
-            .await
+    ) -> l3::Result<l3::ConversationChannel> {
+        // Keep the retained output stream alive until the worker detaches.
+        tokio::spawn(async move { updates.closed().await });
+        Ok(l3::ConversationChannel {
+            input: l3::ConversationInputSender::spawn(1, |_| async { Ok(()) }),
+            conversation_id: Some(conversation.to_owned()),
+        })
     }
     async fn teardown(&self, handle: &l3::RuntimeHandle) -> l3::Result<()> {
         self.1.teardown(handle).await
@@ -76,8 +108,28 @@ pub(super) struct Counts {
     acp: AtomicUsize,
     revoke: AtomicUsize,
     pub(super) cleanup: AtomicBool,
-    restarted: AtomicBool,
-    pub(super) replace_after_revocation: AtomicBool,
+    repaired: AtomicBool,
+    hold_first_close: AtomicBool,
+    close_received: tokio::sync::Notify,
+    close_reply: tokio::sync::Notify,
+    close_receipt: std::sync::Mutex<Option<StopAgentReceipt>>,
+    closes: AtomicUsize,
+    owners: std::sync::Mutex<BTreeMap<String, ReceiverOwner>>,
+}
+
+#[derive(Default)]
+struct ReceiverOwner {
+    challenges: BTreeMap<String, TransportOwner>,
+    high_water: Option<TransportOwner>,
+    revoked: bool,
+}
+
+impl ReceiverOwner {
+    fn admits(&self, owner: &TransportOwner) -> bool {
+        self.high_water.as_ref().is_none_or(|current| {
+            current.epoch < owner.epoch || (current == owner && !self.revoked)
+        })
+    }
 }
 
 pub(super) struct Runtime {
@@ -93,13 +145,6 @@ impl Drop for Runtime {
 
 impl Runtime {
     pub(super) async fn start(failure: &'static str) -> Self {
-        Self::start_with_legacy_compatibility(failure, false).await
-    }
-
-    pub(super) async fn start_with_legacy_compatibility(
-        failure: &'static str,
-        enabled: bool,
-    ) -> Self {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let mut config = kube::Config::new(format!("http://{address}").parse().unwrap());
@@ -115,27 +160,19 @@ impl Runtime {
                 template_network_policy: None,
                 template_fs_group_change_policy: None,
                 native_claim_guard_enabled: false,
+                native_resume_placement_enabled: false,
                 runtime_startup_breaker_enabled: false,
                 control_key: "fixture".repeat(8),
             },
             "fixture",
         )
         .unwrap();
-        let legacy_image = enabled.then(|| {
-            LegacyReceiverImage::from_reviewed_mapping(
-                format!("ghcr.io/fixture/runtime@sha256:{}", "1".repeat(64)),
-                legacy_config_digest(),
-                "bc8cd8bf0f585446a37d3bd50a8e3df2d6d06e6e",
-            )
-            .unwrap()
-        });
         let transport = Arc::new(
             ProviderHostedControlTransport::for_agent_sandbox_with_transport(
                 client,
                 NativeRuntimeTransport::KubernetesExec,
             )
-            .unwrap()
-            .with_legacy_receiver_image(legacy_image),
+            .unwrap(),
         );
         let counts = Arc::new(Counts::default());
         let observed = counts.clone();
@@ -161,6 +198,54 @@ impl Runtime {
     pub(super) fn assert_counts(&self, probes: usize) {
         self.assert_counts_with_confirmation(probes, 0);
     }
+    /// The receiver refuses ownership again, as before its repair.
+    pub(super) fn refuse_again(&self) {
+        self.counts.repaired.store(false, Ordering::SeqCst);
+        self.counts.cleanup.store(false, Ordering::SeqCst);
+    }
+
+    /// A repaired receiver completes the owner protocol, including revocation acknowledgement.
+    pub(super) fn repair(&self) {
+        self.counts.repaired.store(true, Ordering::SeqCst);
+        self.counts.cleanup.store(true, Ordering::SeqCst);
+    }
+
+    pub(super) fn hold_first_close(&self) {
+        self.counts.hold_first_close.store(true, Ordering::SeqCst);
+    }
+
+    pub(super) async fn close_received(&self) {
+        self.counts.close_received.notified().await;
+    }
+
+    pub(super) fn release_close(&self) {
+        self.counts.close_reply.notify_one();
+    }
+
+    pub(super) fn assert_close_replayed(&self) {
+        assert_eq!(self.counts.closes.load(Ordering::SeqCst), 2);
+        assert!(self.counts.close_receipt.lock().unwrap().is_some());
+    }
+
+    pub(super) fn assert_repaired_probe(&self, controls: usize) {
+        assert_eq!(self.counts.challenge.load(Ordering::SeqCst), controls + 1);
+        assert_eq!(self.counts.confirm.load(Ordering::SeqCst), controls);
+        assert_eq!(self.counts.control.load(Ordering::SeqCst), controls);
+        assert_eq!(self.counts.acp.load(Ordering::SeqCst), 0);
+    }
+
+    /// Challenge, confirm, control and ACP exchanges the receiver has served.
+    pub(super) fn receiver_counts(&self) -> [usize; 4] {
+        let counts = &self.counts;
+        [
+            &counts.challenge,
+            &counts.confirm,
+            &counts.control,
+            &counts.acp,
+        ]
+        .map(|count| count.load(Ordering::SeqCst))
+    }
+
     pub(super) fn revocations(&self) -> usize {
         self.counts.revoke.load(Ordering::SeqCst)
     }
@@ -171,10 +256,6 @@ impl Runtime {
         assert_eq!(self.counts.control.load(Ordering::SeqCst), 0);
         assert_eq!(self.counts.acp.load(Ordering::SeqCst), 0);
     }
-}
-
-fn legacy_config_digest() -> String {
-    format!("sha256:{}", "2".repeat(64))
 }
 
 async fn serve(mut socket: tokio::net::TcpStream, counts: Arc<Counts>, failure: &str) {
@@ -193,27 +274,26 @@ async fn serve(mut socket: tokio::net::TcpStream, counts: Arc<Counts>, failure: 
         let body = if header.contains("/sandboxes/claimed ") {
             json!({"apiVersion":"agents.x-k8s.io/v1beta1", "kind":"Sandbox",
                 "metadata":{"name":"claimed", "namespace":"fixture", "uid":"sandbox-uid",
-                    "resourceVersion":"7", "generation":1, "labels":{"cma/control-plane":"fixture"}},
+                    "resourceVersion":"7", "generation":1, "labels":{"cma/control-plane":"fixture"},
+                    "annotations":{"cma/runtime-generation":"1"}},
                 "status":{"conditions":[{"type":"Ready", "status":"True", "observedGeneration":1}]}})
         } else {
-            assert!(header.lines().next().unwrap().contains("/pods?"));
+            let line = header.lines().next().unwrap();
+            let target = line.strip_prefix("GET ").unwrap().split([' ', '?']).next();
+            assert_eq!(target, Some("/api/v1/namespaces/fixture/pods/claimed"));
             let hash = "claimed".bytes().fold(2_166_136_261u32, |h, b| (h ^ u32::from(b)).wrapping_mul(16_777_619));
-            let restarted = counts.restarted.load(Ordering::SeqCst);
-            let image = match failure {
-                "receiverless" | "receiverless_confirm_ambiguous" => legacy_config_digest(),
-                _ => "sha256:runtime".into(),
-            };
-            json!({"apiVersion":"v1", "kind":"PodList", "metadata":{"resourceVersion":"8"}, "items":[{
-                "metadata":{"name":"claimed-pod", "namespace":"fixture", "uid":"original-pod",
+            json!({
+                "apiVersion":"v1", "kind":"Pod",
+                "metadata":{"name":"claimed", "namespace":"fixture", "uid":"original-pod",
                     "labels":{"cma/control-plane":"fixture", "agents.x-k8s.io/sandbox-name-hash":format!("{hash:08x}")},
                     "ownerReferences":[{"apiVersion":"agents.x-k8s.io/v1beta1", "kind":"Sandbox",
                         "name":"claimed", "uid":"sandbox-uid", "controller":true}]},
                 "spec":{"containers":[{"name":"runtime"}]},
                 "status":{"phase":"Running", "podIP":"10.0.0.1", "conditions":[{"type":"Ready", "status":"True"}],
-                    "containerStatuses":[{"name":"runtime", "image":"runtime", "imageID":image,
-                        "ready":true, "restartCount":usize::from(restarted),
-                        "containerID":if restarted {"containerd://replacement"} else {"containerd://original"},
-                        "state":{"running":{"startedAt":"2000-01-01T00:00:00Z"}}}]}}]})
+                    "containerStatuses":[{"name":"runtime", "image":"runtime", "imageID":"sha256:runtime",
+                        "ready":true, "restartCount":0,
+                        "containerID":"containerd://original",
+                        "state":{"running":{"startedAt":"2000-01-01T00:00:00Z"}}}]}})
         }.to_string();
         socket
             .write_all(response(200, &body).as_bytes())
@@ -266,9 +346,7 @@ async fn serve(mut socket: tokio::net::TcpStream, counts: Arc<Counts>, failure: 
     let (code, reply) = if path.contains("/challenge ") {
         counts.challenge.fetch_add(1, Ordering::SeqCst);
         match failure {
-            "capability_missing" | "receiverless" | "receiverless_unknown_image" => {
-                (404, json!({}))
-            }
+            "capability_missing" => (404, json!({})),
             "challenge_protocol_mismatch" => (
                 200,
                 json!({"protocol":2, "nonce":uuid::Uuid::new_v4(), "valid_for_ms":10000}),
@@ -281,11 +359,9 @@ async fn serve(mut socket: tokio::net::TcpStream, counts: Arc<Counts>, failure: 
                 200,
                 json!({"protocol":2, "nonce":"malformed", "valid_for_ms":10000}),
             ),
+            "auth" if counts.repaired.load(Ordering::SeqCst) => challenge(&body, &counts),
             "auth" => (403, json!({})),
-            "confirm_ambiguous" | "receiverless_confirm_ambiguous" => (
-                200,
-                json!({"protocol":1, "nonce":uuid::Uuid::new_v4(), "valid_for_ms":10000}),
-            ),
+            "confirm_ambiguous" => challenge(&body, &counts),
             "timeout" => {
                 std::future::pending::<()>().await;
                 unreachable!()
@@ -294,29 +370,46 @@ async fn serve(mut socket: tokio::net::TcpStream, counts: Arc<Counts>, failure: 
         }
     } else if path.contains("/revoke ") {
         counts.revoke.fetch_add(1, Ordering::SeqCst);
-        if counts.replace_after_revocation.load(Ordering::SeqCst) {
-            counts.restarted.store(true, Ordering::SeqCst);
-        }
-        (
-            if failure.starts_with("receiverless") {
-                404
-            } else if counts.cleanup.load(Ordering::SeqCst) {
-                200
-            } else {
-                403
-            },
-            json!({"protocol":1, "owner":serde_json::from_slice::<Value>(&body).unwrap()}),
-        )
+        revoke(&body, &counts)
     } else {
+        let repaired = counts.repaired.load(Ordering::SeqCst);
         if path.contains("/confirm ") {
             counts.confirm.fetch_add(1, Ordering::SeqCst);
-            return;
+            let request: OwnerConfirmation = serde_json::from_slice(&body).unwrap();
+            let installed = {
+                let mut owners = counts.owners.lock().unwrap();
+                let state = owners.entry(request.owner.agent_id.clone()).or_default();
+                let challenged = state.challenges.remove(&request.nonce);
+                if challenged.as_ref() == Some(&request.owner) && state.admits(&request.owner) {
+                    state.high_water = Some(request.owner.clone());
+                    state.revoked = false;
+                    true
+                } else {
+                    false
+                }
+            };
+            if !installed {
+                (409, json!({}))
+            } else {
+                if !repaired {
+                    return;
+                }
+                (
+                    200,
+                    json!({"protocol": OWNER_PROTOCOL_VERSION, "owner": request.owner}),
+                )
+            }
         } else if path.contains("/runtime/control ") {
             counts.control.fetch_add(1, Ordering::SeqCst);
+            if repaired {
+                repair_response(&head, &body, &counts).await
+            } else {
+                (500, json!({}))
+            }
         } else {
             counts.acp.fetch_add(1, Ordering::SeqCst);
+            (500, json!({}))
         }
-        (500, json!({}))
     };
     let mut response_bytes = vec![1];
     response_bytes.extend_from_slice(response(code, &reply.to_string()).as_bytes());
@@ -326,6 +419,49 @@ async fn serve(mut socket: tokio::net::TcpStream, counts: Arc<Counts>, failure: 
             .send(Message::Binary(b"\x03{\"status\":\"Success\"}".to_vec()))
             .await;
     }
+}
+
+fn challenge(bytes: &[u8], counts: &Counts) -> (u16, Value) {
+    let owner: TransportOwner = serde_json::from_slice(bytes).unwrap();
+    let mut owners = counts.owners.lock().unwrap();
+    let state = owners.entry(owner.agent_id.clone()).or_default();
+    if !state.admits(&owner) {
+        return (409, json!({}));
+    }
+    let nonce = uuid::Uuid::new_v4().to_string();
+    state.challenges.insert(nonce.clone(), owner);
+    (
+        200,
+        json!({
+            "protocol": OWNER_PROTOCOL_VERSION,
+            "nonce": nonce,
+            "valid_for_ms": RECEIVER_LEASE_MS,
+        }),
+    )
+}
+
+fn revoke(bytes: &[u8], counts: &Counts) -> (u16, Value) {
+    if !counts.cleanup.load(Ordering::SeqCst) {
+        return (403, json!({}));
+    }
+    let owner: TransportOwner = serde_json::from_slice(bytes).unwrap();
+    let mut owners = counts.owners.lock().unwrap();
+    let state = owners.entry(owner.agent_id.clone()).or_default();
+    match state.high_water.as_ref() {
+        Some(current) if owner.epoch < current.epoch => {}
+        Some(current) if owner.epoch == current.epoch && &owner != current => {
+            return (409, json!({}));
+        }
+        _ => {
+            state.high_water = Some(owner.clone());
+            state.revoked = true;
+            state.challenges.clear();
+        }
+    }
+    (
+        200,
+        json!({"protocol": OWNER_PROTOCOL_VERSION, "owner": owner}),
+    )
 }
 
 fn response(status: u16, body: &str) -> String {

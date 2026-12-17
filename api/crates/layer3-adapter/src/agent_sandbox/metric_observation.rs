@@ -1,10 +1,7 @@
-//! Namespace-confined GET/list observation. Never adopts, mounts or executes.
-use super::{api_error, model, pods, rejected, unavailable, AgentSandboxClient, PodBinding};
+//! Namespace-confined direct GET observation. Never adopts, mounts or executes.
+use super::{api_error, model, rejected, unavailable, AgentSandboxClient, PodBinding};
 use crate::{HomeVolumeAttachment, Result, RuntimeHandle};
-use kube::{
-    api::{DynamicObject, ListParams},
-    ResourceExt,
-};
+use kube::{api::DynamicObject, ResourceExt};
 
 #[derive(Clone, Debug)]
 pub struct MetricIdentity {
@@ -90,29 +87,13 @@ impl AgentSandboxClient {
                 "metric runtime assignment does not match persisted authority",
             ));
         }
-        let page = self
-            .pods
-            .list(
-                &ListParams::default()
-                    .labels(&pods::selector(&name))
-                    .limit(3),
-            )
-            .await
-            .map_err(api_error)?;
-        if page.metadata.continue_.is_some_and(|v| !v.is_empty()) {
-            return Err(unavailable("metric Pod observation is incomplete"));
+        let Some(pod) = self.pods.get_opt(&name).await.map_err(api_error)? else {
+            return Err(unavailable("metric runtime Pod absent"));
+        };
+        if !model::owned_pod(&pod, &self.config, &name, &origin.sandbox_uid) {
+            return Err(unavailable("metric runtime Pod absent"));
         }
-        let mut owned = page
-            .items
-            .iter()
-            .filter(|p| model::owned_pod(p, &self.config, &name, &origin.sandbox_uid));
-        let pod = owned
-            .next()
-            .ok_or_else(|| unavailable("metric runtime Pod absent"))?;
-        if owned.next().is_some() {
-            return Err(unavailable("ambiguous metric runtime Pod"));
-        }
-        let binding = model::pod_binding(member, pod)?;
+        let binding = model::pod_binding(member, &pod)?;
         if binding
             .runtime_container_id
             .as_deref()

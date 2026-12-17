@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
-use super::{replay_corpus, Corpus};
+use super::{corpus::replay_corpus, Corpus};
 mod agent_list_privacy;
 mod desktop_privacy;
 mod desktop_privacy_tests;
@@ -89,7 +89,7 @@ fn corpora() -> Vec<Corpus> {
         112
     );
     assert_eq!(privacy_additions, 12);
-    assert_eq!(lifecycle_additions, 4);
+    assert_eq!(lifecycle_additions, 8);
     assert_eq!(agent_list_privacy_additions, 8);
     corpora
 }

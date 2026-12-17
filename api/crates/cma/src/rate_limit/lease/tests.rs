@@ -45,32 +45,69 @@ async fn observed_demand_grows_and_shrinks_and_expired_credits_are_discarded() {
     for _ in 0..12 {
         table.check(&store, "caller", 600).await.unwrap();
     }
-    assert_eq!(*store.calls.lock().unwrap(), vec![1; 12]);
+    assert_eq!(*store.calls.lock().unwrap(), vec![3; 4]);
     tokio::time::advance(LEASE_DURATION).await;
     table.check(&store, "caller", 600).await.unwrap();
     assert_eq!(table.entry("caller").unwrap().lock().await.remaining, 11);
     assert_eq!(store.calls.lock().unwrap().last(), Some(&12));
     tokio::time::advance(LEASE_DURATION).await;
     table.check(&store, "caller", 600).await.unwrap();
-    assert_eq!(table.entry("caller").unwrap().lock().await.remaining, 0);
-    assert_eq!(store.calls.lock().unwrap().last(), Some(&1));
+    assert_eq!(table.entry("caller").unwrap().lock().await.remaining, 2);
+    assert_eq!(store.calls.lock().unwrap().last(), Some(&3));
 }
 
 #[tokio::test(start_paused = true)]
-async fn sparse_callers_stay_exact_and_batches_are_capped() {
+async fn sparse_callers_cache_minimum_high_limit_credits_while_low_limits_stay_exact() {
     let table = LeaseTable::default();
     let store = Store::default();
+    table.check(&store, "sparse-default", 600).await.unwrap();
+    assert_eq!(
+        table
+            .entry("sparse-default")
+            .unwrap()
+            .lock()
+            .await
+            .remaining,
+        2
+    );
+    table.check(&store, "sparse-default", 600).await.unwrap();
+    assert_eq!(
+        table
+            .entry("sparse-default")
+            .unwrap()
+            .lock()
+            .await
+            .remaining,
+        1
+    );
+    table.check(&store, "sparse-input", 120).await.unwrap();
+    assert_eq!(
+        table.entry("sparse-input").unwrap().lock().await.remaining,
+        1
+    );
+    table.check(&store, "sparse-input", 120).await.unwrap();
+    assert_eq!(
+        table.entry("sparse-input").unwrap().lock().await.remaining,
+        0
+    );
     for _ in 0..3 {
-        table.check(&store, "sparse", 600).await.unwrap();
+        table.check(&store, "sparse-low", 40).await.unwrap();
+        assert_eq!(table.entry("sparse-low").unwrap().lock().await.remaining, 0);
         tokio::time::advance(LEASE_DURATION * 3).await;
     }
-    assert_eq!(*store.calls.lock().unwrap(), [1, 1, 1]);
+    assert_eq!(*store.calls.lock().unwrap(), [3, 2, 1, 1, 1]);
     demand(&table, "busy", u32::MAX).await;
     table.check(&store, "busy", 600).await.unwrap();
     assert_eq!(store.calls.lock().unwrap().last(), Some(&30));
     demand(&table, "tiny", u32::MAX).await;
     table.check(&store, "tiny", 1).await.unwrap();
     assert_eq!(store.calls.lock().unwrap().last(), Some(&1));
+    table.check(&store, "burst-input", 1_200).await.unwrap();
+    assert_eq!(store.calls.lock().unwrap().last(), Some(&16));
+    assert_eq!(
+        table.entry("burst-input").unwrap().lock().await.remaining,
+        15
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -83,7 +120,7 @@ async fn full_table_uses_exact_charges_and_reclaims_only_idle_expired_entries() 
         table.check(&store, "overflow", 600).await.unwrap();
     }
     assert_eq!(table.table.lock().unwrap().entries.len(), 1);
-    assert_eq!(*store.calls.lock().unwrap(), [1, 1, 1, 1]);
+    assert_eq!(*store.calls.lock().unwrap(), [3, 1, 1, 1]);
     tokio::time::advance(LEASE_DURATION).await;
     assert!(
         table.entry("overflow").is_none(),
@@ -126,6 +163,20 @@ async fn rejected_batch_uses_single_request_result_and_retry_after() {
         );
         assert_eq!(*store.calls.lock().unwrap(), [30, 1]);
         assert_eq!(table.entry("caller").unwrap().lock().await.remaining, 0);
+
+        let cold_table = LeaseTable::default();
+        let cold_store = Store::default();
+        cold_store
+            .outcomes
+            .lock()
+            .unwrap()
+            .extend([Ok(Some(5)), Ok(single)]);
+        assert_eq!(
+            cold_table.check(&cold_store, "cold", 120).await,
+            single.map_or(Ok(()), |delay| Err(Refusal::Limited(delay)))
+        );
+        assert_eq!(*cold_store.calls.lock().unwrap(), [2, 1]);
+        assert_eq!(cold_table.entry("cold").unwrap().lock().await.remaining, 0);
     }
 }
 

@@ -93,6 +93,13 @@ impl Fixture {
             let live = crate::sandbox::lifecycle_test_support::sandbox();
             root.runtime = live.runtime;
             root.credential = live.credential;
+            root.lifecycle.home = Some(Box::new(
+                crate::sandbox::lifecycle_test_support::retained_launch_home(&root.id),
+            ));
+            root.lifecycle.runtime_generation_high_water = 1;
+            let binding = root.runtime.as_mut().unwrap();
+            binding.provision_generation = Some(1);
+            binding.boot_id = Some("a".repeat(32));
         }
         let membership = Arc::new(Membership(Mutex::new(Ok(OrganizationRole::Admin))));
         let access = Arc::new(ResourceAccessService::new(

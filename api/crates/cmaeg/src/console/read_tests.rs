@@ -53,6 +53,72 @@ fn memory(reader: Arc<FakeReader>) -> ConsoleMemory {
     memory
 }
 
+#[tokio::test(start_paused = true)]
+async fn owners_can_reload_their_channels_after_the_page_wait_expires() {
+    let heads = Arc::new(FakeHeads::default());
+    let reader = Arc::new(FakeReader::default());
+    let owners: Vec<_> = (0..100)
+        .map(|i| {
+            let subject = format!("subject-{i}");
+            reader.store(definition(&record(i), &subject, "channel"), 1);
+            heads
+                .heads
+                .lock()
+                .unwrap()
+                .push(crate::records::RecordHead {
+                    record_id: record(i).to_string(),
+                    owner: subject.clone(),
+                    version: 1,
+                });
+            authorized(&subject)
+        })
+        .collect();
+    let memory = ConsoleMemory::new(
+        &ConsoleMemoryConfig::default(),
+        Sources {
+            heads: heads.clone(),
+            reader,
+        },
+        Schedule {
+            settle: Duration::ZERO,
+            resync: Duration::from_secs(3600),
+            pacing: Pacing::default(),
+        },
+    );
+    let pages = || {
+        futures_util::future::join_all(
+            owners
+                .iter()
+                .map(|owner| memory.channels_for(owner, 0, None)),
+        )
+    };
+
+    let busy = futures_util::future::join_all(
+        (0..crate::console::cma_budget::PERMITS).map(|_| memory.budget.permit()),
+    )
+    .await;
+    assert!(pages().await.iter().all(|page| page.rows.is_empty()));
+    assert!(heads.calls.lock().unwrap().is_empty());
+    drop(busy);
+
+    let reloaded = pages().await;
+    let restored = reloaded
+        .iter()
+        .enumerate()
+        .filter(|(i, page)| {
+            page.total == 1
+                && page.rows.len() == 1
+                && page.rows[0].record_id == record(*i).to_string()
+        })
+        .count();
+    assert_eq!(
+        restored,
+        owners.len(),
+        "owners who see their own channel on reload"
+    );
+    assert_eq!(heads.calls.lock().unwrap().len(), owners.len());
+}
+
 #[tokio::test]
 async fn another_owners_records_read_as_none_everywhere() {
     let reader = Arc::new(FakeReader::default());

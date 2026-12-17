@@ -1,7 +1,47 @@
 use super::*;
+use crate::sandbox::title_scheduler::AgentTitleScheduler;
+use crate::store::request_limits::MongoRequestLimits;
 
-pub(super) fn sandbox() -> Sandbox {
-    Sandbox {
+const RUNTIME_GENERATION: u64 = 1;
+
+pub(crate) fn scheduled_title_fixture() -> (Sandbox, Agent) {
+    (sandbox(), agent())
+}
+
+pub(crate) fn start_title_scheduler(
+    service: Arc<AgentTitleService>,
+    store: Arc<dyn AgentLifecycleStore>,
+    sandbox: &Sandbox,
+    budget: Arc<MongoRequestLimits>,
+    origin: String,
+    shutdown: tokio::sync::watch::Receiver<bool>,
+) -> tokio::task::JoinHandle<()> {
+    let credentials = Arc::new(Credentials(
+        Mutex::new(Some(CredentialMaterial {
+            source: Default::default(),
+            github_route: None,
+            sandbox_id: sandbox.id.clone(),
+            owner: sandbox.owner.clone(),
+            authority: sandbox.credential.current.clone().unwrap(),
+            value: SecretValue::new(KEY.into()),
+        })),
+        AtomicUsize::new(0),
+    ));
+    let worker = AgentTitleWorker::new(
+        service,
+        store,
+        credentials,
+        Arc::new(PlatformTitleEndpoint {
+            platform_base_url: origin,
+        }),
+        MODEL.into(),
+        budget,
+    );
+    AgentTitleScheduler::new(worker).spawn(shutdown)
+}
+
+pub(in crate::sandbox) fn sandbox() -> Sandbox {
+    let mut sandbox = Sandbox {
         id: SandboxId("sbx_title".into()),
         owner: SubjectId::new("owner"),
         name: "titles".into(),
@@ -15,7 +55,7 @@ pub(super) fn sandbox() -> Sandbox {
                 runtime_image: None,
                 cpu_millis: 1000,
                 memory_mib: 2048,
-                nyxid_services: vec![ServiceId::new("chrono-llm")],
+                service_scopes: vec![ServiceId::new("chrono-llm")],
                 agent_provider: AgentProvider::Codex,
                 model_access: ModelAccess::ChronoaiManaged,
                 max_workspaces: 1,
@@ -29,7 +69,7 @@ pub(super) fn sandbox() -> Sandbox {
         failure: None,
         runtime: Some(RuntimeBinding {
             boot_id: None,
-            provision_generation: Some(1),
+            provision_generation: Some(RUNTIME_GENERATION),
             runtime_id: "runtime-title".into(),
             runtime_version: "cma-runtime:dev".into(),
             bound_at: NOW.into(),
@@ -53,25 +93,24 @@ pub(super) fn sandbox() -> Sandbox {
             revoke_debt: vec![],
             sign_in: SandboxSignInState::NotRequired,
         },
-        work: SandboxWorkState::new(SandboxWorkStep::None, NOW.into()),
+        work: SandboxWorkState::settled(NOW.into()),
         limits: SandboxLimits {
             max_workspaces: 1,
             max_agents_per_workspace: 4,
         },
-        lifecycle: SandboxLifecycleState {
-            runtime_generation_high_water: 1,
-            ..Default::default()
-        },
+        lifecycle: Default::default(),
         last_activity_at: NOW.into(),
         created_at: NOW.into(),
         updated_at: NOW.into(),
         retired_at: None,
         purge_after: None,
         revision: 1,
-    }
+    };
+    sandbox.lifecycle.runtime_generation_high_water = RUNTIME_GENERATION;
+    sandbox
 }
 
-pub(super) fn agent() -> Agent {
+pub(in crate::sandbox) fn agent() -> Agent {
     Agent {
         id: AgentId("agt_title".into()),
         worktree_id: WorktreeId("wkt_title".into()),
@@ -96,19 +135,20 @@ pub(super) fn agent() -> Agent {
         capabilities: RuntimeCapabilities::new([RuntimeCapability::Conversation]),
         status: AgentStatus::Ready,
         conversation: ConversationState {
+            turn_timeout: None,
             preferences: Default::default(),
             managed_guidance_revision: 0,
             observations: Default::default(),
             settings: None,
             conversation_id: Some("conversation-title".into()),
-            runtime_generation: Some(1),
+            runtime_generation: Some(RUNTIME_GENERATION),
             last_seq: 0,
             first_message: None,
             active_turn: None,
             operation: None,
             queued_messages: vec![],
         },
-        work: AgentWorkState::new(AgentWorkStep::None, NOW.into()),
+        work: AgentWorkState::settled(NOW.into()),
         failure: None,
         title: None,
         created_at: NOW.into(),

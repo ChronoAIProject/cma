@@ -1,5 +1,5 @@
 use super::*;
-use crate::hosted::{HostedAgentOpenSettings, HostedBackend, HostedDeployment};
+use crate::hosted::{HostedBackend, HostedDeployment};
 use crate::{RuntimeAdoptionRequest, RuntimeProvisionRequest, SandboxAdapter};
 use std::sync::{Arc, Mutex};
 
@@ -42,17 +42,11 @@ impl HostedBackend for UpgradeBackend {
     async fn teardown(&self, _: &RuntimeHandle) -> crate::Result<()> {
         panic!("upgrade retains the runtime")
     }
-    async fn open_agent(
+    async fn exchange_mutation(
         &self,
         _: &RuntimeHandle,
-        _: crate::wire::FencedRequest<crate::AgentLaunch>,
-        _: Option<String>,
-        _: HostedAgentOpenSettings,
-        _: tokio::sync::mpsc::Sender<crate::ConversationUpdate>,
-    ) -> crate::Result<(
-        crate::ConversationChannel,
-        crate::wire::FencedReceipt<crate::wire::AgentOpenReceipt>,
-    )> {
+        _: &crate::hosted::HostedMutation,
+    ) -> crate::Result<crate::hosted::HostedMutationReceipt> {
         panic!("core owns conversation reopen")
     }
 }

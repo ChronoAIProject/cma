@@ -1,7 +1,10 @@
 import '../test/connectedAccounts';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { AuthContextProvider, useAuthenticatedSubject } from '../auth/context';
+import { clearSignedOutTab } from '../auth/tabRecovery';
+import { PUBLIC_USER } from '../test/public';
 import { agentClient, AGENT_DETAIL } from '../test/agent';
 import {
   creationClient,
@@ -11,12 +14,76 @@ import {
 } from '../test/creation';
 import { sandboxFixture, workspaceFixture } from '../test/hierarchy';
 import { chooseOption } from '../test/select';
+import { deferCreateAccount } from '../test/createAccount';
 import { NewAgentCard } from './NewAgentCard';
 import { NewSandboxCard } from './NewSandboxCard';
 import { NewWorkspaceCard } from './NewWorkspaceCard';
 import { InlineWorkspaceCard } from './InlineWorkspaceCard';
 
+afterEach(() => vi.restoreAllMocks());
+
 describe('Sandbox creation', () => {
+  it('offers the same unresolved Sandbox request after the owner returns', async () => {
+    clearSignedOutTab();
+    const user = userEvent.setup();
+    let owner = 'owner';
+    const createSandbox = vi
+      .fn()
+      .mockRejectedValueOnce(new TypeError('Response lost'))
+      .mockResolvedValue(sandboxFixture());
+    const client = agentClient({ createSandbox, readCreateAccount: async () => owner });
+    const catalog = creationClient();
+    function SignedInSandbox() {
+      return useAuthenticatedSubject() ? (
+        <NewSandboxCard
+          client={client}
+          catalog={catalog}
+          initial={CREATION_SANDBOX}
+          onCreated={vi.fn()}
+          onClose={vi.fn()}
+        />
+      ) : null;
+    }
+    const open = () =>
+      render(
+        <AuthContextProvider
+          provider={{
+            current: async () => ({ status: 'authenticated', user: { ...PUBLIC_USER, id: owner } }),
+            signIn: vi.fn(),
+            signOut: vi.fn(),
+          }}
+        >
+          <SignedInSandbox />
+        </AuthContextProvider>,
+      );
+
+    const first = open();
+    await user.type(await screen.findByLabelText('Name (optional)'), 'Keep this sandbox');
+    await user.click(screen.getByRole('checkbox', { name: 'I trust this profile' }));
+    await user.click(screen.getByRole('button', { name: 'Create sandbox' }));
+    await screen.findByRole('button', { name: 'Retry creation' });
+    first.unmount();
+    const original = createSandbox.mock.calls[0]!;
+
+    owner = 'another-account';
+    const other = open();
+    await screen.findByRole('button', { name: 'Create sandbox' });
+    expect(screen.getByLabelText('Name (optional)')).toHaveValue('');
+    other.unmount();
+
+    owner = 'owner';
+    const returned = open();
+    const retry = await screen.findByRole('button', { name: 'Retry creation' });
+    expect(screen.getByLabelText('Name (optional)')).toHaveValue('Keep this sandbox');
+    expect(createSandbox).toHaveBeenCalledOnce();
+    await user.click(retry);
+    await waitFor(() => expect(createSandbox).toHaveBeenCalledTimes(2));
+    expect(createSandbox.mock.calls[1]?.[0]).toEqual(original[0]);
+    expect(createSandbox.mock.calls[1]?.[1].idempotencyKey).toBe(original[1].idempotencyKey);
+    returned.unmount();
+    clearSignedOutTab();
+  });
+
   it('requires verbatim foreign command/environment review and sends the exact revision digest', async () => {
     const user = userEvent.setup();
     const createSandbox = vi.fn().mockResolvedValue(sandboxFixture('provisioning'));
@@ -62,7 +129,7 @@ describe('Sandbox creation', () => {
       const onClose = vi.fn();
       render(
         <NewSandboxCard
-          client={agentClient({ createSandbox })}
+          client={agentClient({ createSandbox, readCreateAccount: async () => 'owner' })}
           catalog={creationClient()}
           initial={CREATION_SANDBOX}
           onCreated={vi.fn()}
@@ -77,13 +144,59 @@ describe('Sandbox creation', () => {
       await user.keyboard('{Escape}');
       expect(onClose).not.toHaveBeenCalled();
       await user.click(screen.getByRole('button', { name: 'Retry creation' }));
-      expect(createSandbox).toHaveBeenCalledTimes(2);
+      await waitFor(() => expect(createSandbox).toHaveBeenCalledTimes(2));
       expect(createSandbox.mock.calls[0]?.[0]).toEqual(createSandbox.mock.calls[1]?.[0]);
       expect(createSandbox.mock.calls[0]?.[1].idempotencyKey).toBe(
         createSandbox.mock.calls[1]?.[1].idempotencyKey,
       );
     },
   );
+
+  it('checks the original readiness owner before retrying an unconfirmed request', async () => {
+    const user = userEvent.setup();
+    const createSandbox = vi
+      .fn()
+      .mockRejectedValueOnce(new TypeError('No response'))
+      .mockResolvedValue(sandboxFixture());
+    const readCreateAccount = vi.fn().mockResolvedValue('another-account');
+    const onCreated = vi.fn();
+    render(
+      <NewSandboxCard
+        client={agentClient({ createSandbox, readCreateAccount })}
+        catalog={creationClient()}
+        initial={CREATION_SANDBOX}
+        onCreated={onCreated}
+        onClose={vi.fn()}
+      />,
+    );
+    await user.type(screen.getByLabelText('Name (optional)'), 'Keep my sandbox');
+    await user.click(screen.getByRole('checkbox', { name: 'I trust this profile' }));
+    await user.click(screen.getByRole('button', { name: 'Create sandbox' }));
+    await user.click(await screen.findByRole('button', { name: 'Retry creation' }));
+    await screen.findByText('Your CMA account may have changed.');
+    expect(createSandbox).toHaveBeenCalledOnce();
+    expect(onCreated).not.toHaveBeenCalled();
+    expect(screen.getByLabelText('Name (optional)')).toHaveValue('Keep my sandbox');
+
+    const late = deferCreateAccount();
+    readCreateAccount.mockReturnValueOnce(late.result);
+    await user.click(screen.getByRole('button', { name: 'Retry creation' }));
+    await waitFor(() => expect(readCreateAccount).toHaveBeenCalledTimes(2));
+    await act(async () => late.expire());
+    await screen.findByText('Could not confirm your CMA account. Try again.');
+    await act(async () => late.resolve('owner'));
+    expect(createSandbox).toHaveBeenCalledOnce();
+
+    readCreateAccount.mockResolvedValue('owner');
+    await user.click(screen.getByRole('button', { name: 'Retry creation' }));
+    await waitFor(() => expect(onCreated).toHaveBeenCalledOnce());
+    expect(createSandbox).toHaveBeenCalledTimes(2);
+    expect(createSandbox.mock.calls[1]?.[0]).toEqual(createSandbox.mock.calls[0]?.[0]);
+    expect(createSandbox.mock.calls[1]?.[1].idempotencyKey).toBe(
+      createSandbox.mock.calls[0]?.[1].idempotencyKey,
+    );
+    expect(readCreateAccount).toHaveBeenCalledTimes(3);
+  });
 
   it('validates UTF-8 name length and releases finite refusals for a corrected new command', async () => {
     const user = userEvent.setup();
@@ -129,7 +242,7 @@ it('creates a Workspace inside the selected active Sandbox with its reviewed set
       onClose={vi.fn()}
     />,
   );
-  await screen.findByText('Atlas');
+  await screen.findByText('Atlas', { selector: '.picker__value' });
   await user.click(screen.getByRole('checkbox', { name: 'I trust this profile' }));
   await user.click(screen.getByRole('button', { name: 'Create workspace' }));
   expect(createWorkspace).toHaveBeenCalledWith(

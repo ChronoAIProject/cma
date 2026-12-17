@@ -5,6 +5,39 @@ use crate::wire::{RequestFrame, WireFailure, WireOperation};
 use crate::{AdapterError, AgentSlot, ConversationUpdate, RuntimeHandle};
 
 impl InMemoryHostedBackend {
+    /// Enable recording of applied RestoreAndReopen effects and read the history so far.
+    #[doc(hidden)]
+    pub fn applied_reopen_effects(&self) -> Vec<(String, crate::wire::v4::RuntimeIdentity)> {
+        self.applied_reopens
+            .get_or_init(Default::default)
+            .lock()
+            .unwrap()
+            .clone()
+    }
+
+    /// Route a fixture attachment from its provider handle to its in-memory Pod.
+    #[doc(hidden)]
+    pub async fn with_routed_attachment<T>(
+        provider: &RuntimeHandle,
+        pod: &RuntimeHandle,
+        attach: impl std::future::Future<Output = crate::Result<T>>,
+    ) -> crate::Result<T> {
+        use crate::hosted::hosted_control_transport::{
+            current_attachment_identity, with_hosted_attachment_identity,
+        };
+
+        let Some(mut identity) = current_attachment_identity() else {
+            return attach.await;
+        };
+        if &identity.runtime != provider {
+            return Err(AdapterError::Rejected(
+                "attachment differs from the provider runtime handle".into(),
+            ));
+        }
+        identity.runtime = pod.clone();
+        with_hosted_attachment_identity(identity, attach).await
+    }
+
     /// Simulate a provider outage without implying that its runtimes are gone.
     pub fn set_inventory_unavailable(&self, unavailable: bool) {
         self.inventory_unavailable

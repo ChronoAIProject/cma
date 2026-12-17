@@ -6,11 +6,11 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::store::AGENT_LOG_CAPACITY_FAILURE;
+use super::lifecycle::{MajorOpKind, OpExecPhase};
+use super::store::{AgentMessageCheckpoint, AGENT_LOG_CAPACITY_FAILURE};
 use super::{
-    Agent, AgentLogEntry, AgentLogKind, AgentStatus, AgentWorkStep, RuntimeBinding, Sandbox,
-    SandboxStatus, SandboxWorkStep, Workspace, WorkspaceStatus, WorkspaceWorkStep, Worktree,
-    WorktreeStatus,
+    Agent, AgentLogEntry, AgentStatus, RuntimeBinding, Sandbox, SandboxStatus, Workspace,
+    WorkspaceStatus, Worktree, WorktreeStatus,
 };
 use crate::seconds_from_rfc3339;
 
@@ -107,7 +107,7 @@ impl CapacityRecoveryPlan {
         let mut next = self.source.clone();
         next.revision = next.revision.checked_add(1).ok_or(D::InvalidState)?;
         next.work.next_fence = next.work.next_fence.checked_add(1).ok_or(D::InvalidState)?;
-        next.work.lease = None;
+        next.hydrate_operation_lease(None);
         next.updated_at = self.admitted_at.clone();
         // Do not schedule PublishConnection or DispatchFirstMessage here.
         // S4's atomic admission carries separate non-ready recovery work.
@@ -123,6 +123,29 @@ impl CapacityRecoveryContext<'_> {
         original_failure: &AgentLogEntry,
         at: &str,
     ) -> Result<CapacityRecoveryPlan, CapacityRecoveryDisposition> {
+        self.plan_with_evidence(original_failure, None, at)
+    }
+
+    /// A conversation settlement keeps the final status row as the request
+    /// anchor. The preceding typed failure and the private receipt prove why
+    /// this precise turn closed. Read the start and appended rows from the
+    /// same captured prefix as the anchor.
+    pub fn plan_conversation(
+        &self,
+        anchor: &AgentLogEntry,
+        checkpoint: &AgentMessageCheckpoint,
+        entries: &[AgentLogEntry],
+        at: &str,
+    ) -> Result<CapacityRecoveryPlan, CapacityRecoveryDisposition> {
+        self.plan_with_evidence(anchor, Some((checkpoint, entries)), at)
+    }
+
+    fn plan_with_evidence(
+        &self,
+        original_failure: &AgentLogEntry,
+        conversation: Option<(&AgentMessageCheckpoint, &[AgentLogEntry])>,
+        at: &str,
+    ) -> Result<CapacityRecoveryPlan, CapacityRecoveryDisposition> {
         use CapacityRecoveryDisposition as D;
         let disposition = self.classify(at);
         if disposition != D::EvidenceRequired {
@@ -132,13 +155,15 @@ impl CapacityRecoveryContext<'_> {
         if original_failure.agent_id != agent.id
             || original_failure.seq != agent.conversation.last_seq
             || original_failure.seq < 2
-            || !matches!(&original_failure.kind,
-                AgentLogKind::WorkStepFailed { step, failure }
-                if Some(failure) == agent.failure.as_ref()
-                    && matches!(step, AgentWorkStep::InstallSkill | AgentWorkStep::WaitForWorkspace
-                        | AgentWorkStep::AddWorktree | AgentWorkStep::MaterializeHome
-                        | AgentWorkStep::OpenConversation | AgentWorkStep::PublishReady
-                        | AgentWorkStep::PublishConnection | AgentWorkStep::DispatchFirstMessage))
+            || match conversation {
+                Some((checkpoint, entries)) => {
+                    !self.matches_conversation_failure(original_failure, checkpoint, entries)
+                }
+                None => {
+                    original_failure.kind.capacity_recovery_failure().as_deref()
+                        != agent.failure.as_ref()
+                }
+            }
             || seconds_from_rfc3339(&original_failure.appended_at).is_none_or(|stamp| {
                 Some(stamp) < seconds_from_rfc3339(&agent.created_at)
                     || Some(stamp) > seconds_from_rfc3339(&agent.updated_at)
@@ -162,6 +187,68 @@ impl CapacityRecoveryContext<'_> {
         })
     }
 
+    fn matches_conversation_failure(
+        &self,
+        anchor: &AgentLogEntry,
+        checkpoint: &AgentMessageCheckpoint,
+        entries: &[AgentLogEntry],
+    ) -> bool {
+        use super::AgentLogKind;
+        let Some((start, appended)) = entries.split_first() else {
+            return false;
+        };
+        let [prefix @ .., failed, status] = appended else {
+            return false;
+        };
+        let AgentLogKind::TurnFailed {
+            turn_sequence,
+            failure,
+        } = &failed.kind
+        else {
+            return false;
+        };
+        let agent = self.agent;
+        checkpoint.validate().is_ok()
+            && checkpoint.matches(agent)
+            && checkpoint.active_turn.is_none()
+            && checkpoint.assembly == super::AgentMessageAssembly::default()
+            && checkpoint.outcome.turn_closed
+            && checkpoint.outcome.appended == appended
+            && status == anchor
+            && matches!(
+                status.kind,
+                AgentLogKind::StatusChanged {
+                    from: AgentStatus::Working | AgentStatus::WaitingApproval,
+                    to: AgentStatus::Failed,
+                }
+            )
+            && failure.class == AGENT_LOG_CAPACITY_FAILURE
+            && Some(failure) == agent.failure.as_ref()
+            && start.agent_id == agent.id
+            && start.seq == *turn_sequence
+            && start.seq > 0
+            && start.seq < appended[0].seq
+            && matches!(start.kind, AgentLogKind::TurnStarted { turn_sequence, .. }
+                if turn_sequence == start.seq)
+            && seconds_from_rfc3339(&start.appended_at).is_some_and(|stamp| {
+                Some(stamp) >= seconds_from_rfc3339(&agent.created_at)
+                    && Some(stamp) <= seconds_from_rfc3339(&anchor.appended_at)
+            })
+            && anchor.appended_at == agent.updated_at
+            && appended
+                .iter()
+                .all(|row| row.agent_id == agent.id && row.appended_at == anchor.appended_at)
+            && prefix.iter().all(|row| {
+                matches!(
+                    row.kind,
+                    AgentLogKind::Usage { .. }
+                        | AgentLogKind::UsageUpdated { .. }
+                        | AgentLogKind::AgentMessage { .. }
+                        | AgentLogKind::FirstMessageChanged { .. }
+                )
+            })
+    }
+
     pub fn classify(&self, now: &str) -> CapacityRecoveryDisposition {
         use CapacityRecoveryDisposition as D;
         let Self {
@@ -182,7 +269,13 @@ impl CapacityRecoveryContext<'_> {
             || agent.stopped_at.is_some()
             || agent.deleted_at.is_some()
             || agent.work.cleanup_not_before.is_some()
-            || cleanup_step(agent.work.step)
+            || matches!(agent.status, AgentStatus::Stopping | AgentStatus::Deleting)
+            || agent.operation_lease().is_some_and(|lease| {
+                matches!(
+                    lease.op_kind,
+                    MajorOpKind::StopAgent | MajorOpKind::DeleteAgent
+                ) || lease.phase == OpExecPhase::FencingRollback
+            })
             || matches!(
                 sandbox.status,
                 SandboxStatus::Retiring | SandboxStatus::Retired
@@ -200,20 +293,21 @@ impl CapacityRecoveryContext<'_> {
         {
             return D::CleanupOnly;
         }
+        let lease = agent.operation_lease();
         let failed = agent.status == AgentStatus::Failed
             && agent
                 .failure
                 .as_ref()
-                .is_some_and(|f| f.class == AGENT_LOG_CAPACITY_FAILURE)
-            && agent.work.step == AgentWorkStep::None;
+                .is_some_and(|failure| failure.class == AGENT_LOG_CAPACITY_FAILURE)
+            && lease.is_none_or(|lease| lease.op_kind == MajorOpKind::StartAgent);
         let pending = agent.failure.is_none()
+            && lease.is_some_and(|lease| lease.op_kind == MajorOpKind::StartAgent)
             && matches!(
-                (agent.status, agent.work.step),
-                (AgentStatus::Starting, AgentWorkStep::PublishReady)
-                    | (
-                        AgentStatus::Ready | AgentStatus::Working | AgentStatus::WaitingApproval,
-                        AgentWorkStep::PublishConnection
-                    )
+                agent.status,
+                AgentStatus::Starting
+                    | AgentStatus::Ready
+                    | AgentStatus::Working
+                    | AgentStatus::WaitingApproval
             );
         if !failed && !pending {
             return D::NotCapacityFailure;
@@ -256,40 +350,41 @@ impl CapacityRecoveryContext<'_> {
             || workspace.status != WorkspaceStatus::Ready
             || worktree.status != WorktreeStatus::Ready
             || !sandbox.credential.delivered
-            || sandbox.lifecycle.operation.is_some()
             || sandbox.lifecycle.checkpoint_capture.is_some()
             || sandbox.lifecycle.runtime_provision.is_some()
             || sandbox.lifecycle.home_recovery.is_some()
             || sandbox.lifecycle.unpublished_recovery.is_some()
             || sandbox.lifecycle.failed_provision.is_some()
-            || !matches!(
-                sandbox.work.step,
-                SandboxWorkStep::None | SandboxWorkStep::WaitForCredentialRotation
-            )
-            || workspace.work.step != WorkspaceWorkStep::None
         {
             return D::ParentNotReady;
         }
-        // Invalid leases are corruption, never evidence that authority expired.
-        if let Some(lease) = &agent.work.lease {
-            if lease.holder.trim().is_empty()
-                || lease.fence == 0
-                || lease.fence >= agent.work.next_fence
+        if let Some(lease) = lease {
+            if lease.owner_member.trim().is_empty()
+                || lease.op_id.trim().is_empty()
+                || lease.originating_fence() == 0
+                || lease.originating_fence() > lease.op_fence
+                || lease.deadline_at_ms <= 0
+                || lease.lease_until_ms < 0
+                || lease.op_fence != agent.operation_fence()
             {
                 return D::InvalidState;
             }
-            match seconds_from_rfc3339(&lease.expires_at) {
-                None => return D::InvalidState,
-                Some(expires) if now < expires => return D::LeaseActive,
-                Some(_) => {}
+            let Some(now_ms) = now
+                .checked_mul(1_000)
+                .and_then(|milliseconds| i64::try_from(milliseconds).ok())
+            else {
+                return D::InvalidState;
+            };
+            if now_ms < lease.lease_until_ms {
+                return D::LeaseActive;
             }
         }
         // A parent lease is settled by its owner, even when its time has passed.
-        if sandbox.work.lease.is_some() || workspace.work.lease.is_some() {
+        if sandbox.operation_lease().is_some() || !workspace.work_is_settled() {
             return D::ParentNotReady;
         }
         if agent.validate_prerequisites(worktree).is_err()
-            || worktree.validate_prerequisites(workspace).is_err()
+            || !self.valid_recovery_worktree()
             || workspace.validate_prerequisites(sandbox).is_err()
             || workspace.resolved_commit.as_ref() != Some(&worktree.base_commit)
         {
@@ -326,17 +421,14 @@ impl CapacityRecoveryContext<'_> {
         if sandbox.validate().is_err() {
             return D::InvalidState;
         }
-        let mut open = agent
-            .work
-            .receipts
-            .iter()
-            .filter(|r| r.step == AgentWorkStep::OpenConversation);
-        if open.next().is_none_or(|receipt| {
-            receipt.operation_id != format!("agent:{}:open:v1", agent.id)
-                || !valid_sha256(&receipt.request_sha256)
+        if agent.work.original_open.as_ref().is_none_or(|receipt| {
+            !agent
+                .conversation
+                .conversation_id
+                .as_deref()
+                .is_some_and(|conversation| receipt.matches(&agent.id, conversation))
                 || seconds_from_rfc3339(&receipt.completed_at).is_none_or(|at| at > now)
-        }) || open.next().is_some()
-        {
+        }) {
             return D::OpenReceiptRequired;
         }
         if !agent.work.cleanup_debt.is_empty() {
@@ -347,6 +439,30 @@ impl CapacityRecoveryContext<'_> {
         } else {
             D::EvidenceRequired
         }
+    }
+
+    fn valid_recovery_worktree(&self) -> bool {
+        let tree = self.worktree;
+        if tree.validate_prerequisites(self.workspace).is_ok() {
+            return true;
+        }
+        // Numbered startup materializes the branch with the exact Open effect.
+        // Prove that suffix before checking the original admission constraints.
+        let (Some(open), Some(conversation)) = (
+            self.agent.work.original_open.as_ref(),
+            self.agent.conversation.conversation_id.as_deref(),
+        ) else {
+            return false;
+        };
+        if !valid_sha256(&open.operation_id)
+            || !open.matches(&self.agent.id, conversation)
+            || tree.branch != format!("cma/{}-{}", tree.name, open.operation_id)
+        {
+            return false;
+        }
+        let mut original = tree.clone();
+        original.branch = format!("cma/{}", original.name);
+        original.validate_prerequisites(self.workspace).is_ok()
     }
 
     fn same_lineage(&self) -> bool {
@@ -384,19 +500,6 @@ fn home_identity(sandbox: &Sandbox) -> Option<String> {
         .attachment()?
         .identity()
         .ok()
-}
-
-fn cleanup_step(step: AgentWorkStep) -> bool {
-    matches!(
-        step,
-        AgentWorkStep::FenceInteraction
-            | AgentWorkStep::CloseProcess
-            | AgentWorkStep::PublishStopped
-            | AgentWorkStep::EnsureProcessClosed
-            | AgentWorkStep::RemoveHome
-            | AgentWorkStep::RemoveWorktree
-            | AgentWorkStep::PublishDeleted
-    )
 }
 
 #[cfg(test)]

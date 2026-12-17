@@ -19,7 +19,22 @@ impl ToolsState {
         )
         .await
         .map_err(|_| outcome(RestError::Unavailable))??;
-        // All bot verification and metadata reads precede this fresh owner/source/consumer check.
+        let operation_digest = sender_stop::digest(&serde_json::json!({
+            "event": authority.event, "custody": authority.custody,
+            "target": target, "operation": operation,
+        }));
+        let mut permit = client
+            .sender_stop
+            .as_ref()
+            .map(|sender_stop| {
+                sender_stop.begin_dispatch(
+                    &channel.definition,
+                    channel.version,
+                    operation_digest.clone(),
+                )
+            })
+            .transpose()
+            .map_err(|_| revoked())?;
         let current = tokio::time::timeout_at(
             budget.preflight_end(),
             self.recheck_thread_authority(caller, authority),
@@ -27,52 +42,82 @@ impl ToolsState {
         .await
         .map_err(|_| outcome(RestError::Unavailable))?
         .map_err(|_| revoked())?;
+        #[cfg(test)]
+        {
+            let gate = client
+                .sender_stop
+                .as_ref()
+                .and_then(|sender_stop| sender_stop.recheck_gate.lock().unwrap().take());
+            if let Some(gate) = gate {
+                gate.pause().await;
+            }
+        }
         let credential = token(&current, &authority.bot).ok_or_else(revoked)?;
         budget.dispatch()?;
-        match operation {
-            Operation::Manage { action, name } => tokio::time::timeout_at(
-                budget.write_end(),
-                client
-                    .api
-                    .manage_thread(credential, target, *action, name.as_deref()),
-            )
-            .await
-            .map_err(|_| outcome(RestError::Unknown))?
-            .map_err(outcome),
-            Operation::Create { request } => match tokio::time::timeout_at(
-                budget.write_end(),
-                client
-                    .api
-                    .create_thread(credential, target, &authority.bot, request),
-            )
-            .await
-            .unwrap_or(Err(RestError::Unknown))
-            {
-                Ok(thread) => Ok(Some(thread)),
-                Err(RestError::Unknown) => {
-                    // Reconciliation is authenticated and destination-exact. No absence/error reopens the fence.
-                    let fresh = self
-                        .recheck_thread_authority(caller, authority)
+        if let Some(permit) = &mut permit {
+            permit.start().map_err(|_| revoked())?;
+        }
+        let result = tokio::time::timeout_at(budget.write_end(), async {
+            match operation {
+                Operation::Manage { action, name } => {
+                    client
+                        .api
+                        .manage_thread(credential, target, *action, name.as_deref())
                         .await
-                        .map_err(|_| outcome(RestError::Unknown))?;
-                    let credential =
-                        token(&fresh, &authority.bot).ok_or_else(|| outcome(RestError::Unknown))?;
-                    tokio::time::timeout_at(
-                        budget.write_end(),
-                        client.api.reconcile_created_thread(
-                            credential,
-                            target,
-                            &authority.bot,
-                            request,
-                        ),
-                    )
-                    .await
-                    .map_err(|_| outcome(RestError::Unknown))?
-                    .map(Some)
-                    .map_err(|_| outcome(RestError::Unknown))
                 }
-                Err(error) => Err(outcome(error)),
-            },
+                Operation::Create { request } => client
+                    .api
+                    .create_thread(credential, target, &authority.bot, request)
+                    .await
+                    .map(Some),
+            }
+        })
+        .await
+        .unwrap_or(Err(RestError::Unknown));
+        if let Some(permit) = permit {
+            permit.finish_dispatch(&result);
+        }
+        match (operation, result) {
+            (Operation::Create { request }, Err(RestError::Unknown)) => {
+                // Reconciliation has its own admission: Closing forbids even this follow-up.
+                let mut permit = client
+                    .sender_stop
+                    .as_ref()
+                    .map(|sender_stop| {
+                        sender_stop.begin_dispatch(
+                            &channel.definition,
+                            channel.version,
+                            sender_stop::digest(&(operation_digest, "reconcile")),
+                        )
+                    })
+                    .transpose()
+                    .map_err(|_| outcome(RestError::Unknown))?;
+                let fresh = self
+                    .recheck_thread_authority(caller, authority)
+                    .await
+                    .map_err(|_| outcome(RestError::Unknown))?;
+                let credential =
+                    token(&fresh, &authority.bot).ok_or_else(|| outcome(RestError::Unknown))?;
+                if let Some(permit) = &mut permit {
+                    permit.start().map_err(|_| outcome(RestError::Unknown))?;
+                }
+                let result = tokio::time::timeout_at(
+                    budget.write_end(),
+                    client.api.reconcile_created_thread(
+                        credential,
+                        target,
+                        &authority.bot,
+                        request,
+                    ),
+                )
+                .await
+                .unwrap_or(Err(RestError::Unknown));
+                if let Some(permit) = permit {
+                    permit.finish_dispatch(&result);
+                }
+                result.map(Some).map_err(|_| outcome(RestError::Unknown))
+            }
+            (_, result) => result.map_err(outcome),
         }
     }
     async fn thread_preflight(

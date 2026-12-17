@@ -62,7 +62,7 @@ async fn checkpoint_capture_renewal_is_exact_and_replay_cannot_append_another_ev
             .unwrap();
         match kind {
             0 => capture.phase = SandboxCheckpointCapturePhase::ResumeWriters,
-            1 => capture.authority.writer_resume_generation += 1,
+            1 => capture.capture_id = "a".repeat(64),
             2 => capture.work.attempts += 1,
             _ => capture.runtime.runtime_id.push_str("-other"),
         }
@@ -118,13 +118,13 @@ async fn checkpoint_capture_renewal_is_exact_and_replay_cannot_append_another_ev
             .checkpoint_capture
             .as_ref()
             .unwrap()
-            .authority,
+            .capture_id,
         claimed
             .lifecycle
             .checkpoint_capture
             .as_ref()
             .unwrap()
-            .authority
+            .capture_id
     );
     assert_eq!(fence(&request.sandbox), fence(&claimed));
     assert_eq!(request.sandbox.runtime, claimed.runtime);
@@ -158,20 +158,20 @@ async fn checkpoint_capture_renewal_and_takeover_have_one_winner_and_preserve_re
             store.get_sandbox(&claimed.id).await.unwrap(),
             Some(current.clone())
         );
-        let old_authority = &claimed
+        let original_capture_id = &claimed
             .lifecycle
             .checkpoint_capture
             .as_ref()
             .unwrap()
-            .authority;
+            .capture_id;
         assert_eq!(
             &current
                 .lifecycle
                 .checkpoint_capture
                 .as_ref()
                 .unwrap()
-                .authority,
-            old_authority
+                .capture_id,
+            original_capture_id
         );
         let lease = current
             .lifecycle
@@ -201,7 +201,7 @@ async fn checkpoint_capture_renewal_and_takeover_have_one_winner_and_preserve_re
             Some(debt.clone())
         );
         let capture = debt.lifecycle.checkpoint_capture.as_ref().unwrap();
-        assert_eq!(&capture.authority, old_authority);
+        assert_eq!(&capture.capture_id, original_capture_id);
         assert_eq!(capture.phase, SandboxCheckpointCapturePhase::ResumeWriters);
         assert_eq!(
             reopened

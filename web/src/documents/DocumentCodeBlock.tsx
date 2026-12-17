@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { useEffect, useId, useState } from 'react';
 import CodeBlock from '@tiptap/extension-code-block';
 import {
@@ -98,7 +99,9 @@ function Diagram({ source }: { readonly source: string }) {
           src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(current.svg)}`}
         />
       ) : (
-        <p role="status">{current?.error ?? 'Rendering diagram…'}</p>
+        <AsyncStatus as="p" live="polite">
+          {current?.error ?? 'Rendering diagram…'}
+        </AsyncStatus>
       )}
     </div>
   );
@@ -115,4 +118,16 @@ function CodeBlockView({ node }: NodeViewProps) {
 }
 export const DocumentCodeBlock = CodeBlock.extend({
   addNodeView: () => ReactNodeViewRenderer(CodeBlockView),
+  renderMarkdown(node, helpers) {
+    const code = helpers.renderChildren(node.content ?? []);
+    const language = String(node.attrs?.language ?? '');
+    const backtick = String.fromCharCode(96);
+    const marker = language.includes(backtick) ? '~' : backtick;
+    let fenceLength = 3;
+    for (const run of code.matchAll(new RegExp(marker + '+', 'g'))) {
+      fenceLength = Math.max(fenceLength, run[0].length + 1);
+    }
+    const fence = marker.repeat(fenceLength);
+    return [fence + language, code, fence].join('\n');
+  },
 });

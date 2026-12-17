@@ -41,7 +41,11 @@ export class AccountDeletion {
   constructor(private readonly config: ResolvedConfig) {}
 
   status(options: OperationOptions = {}): Promise<AccountDeletionReceipt> {
-    return read(this.config, '/api/v1/account/deletion', receipt, options);
+    return read(this.config, '/api/v1/account/deletion', receipt, {
+      ...options,
+      cache: 'no-store',
+      redirect: 'error',
+    });
   }
 
   request(body: AccountDeletionRequest, options: CommandOptions): Promise<AccountDeletionReceipt> {

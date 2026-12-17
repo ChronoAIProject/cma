@@ -1,19 +1,14 @@
 import { screen, within } from '@testing-library/react';
 import type { UserEvent } from '@testing-library/user-event';
 
-/**
- * Driving the shared dropdown from a test.
- *
- * the shared style contractsgives the product one dropdown pattern, and a native
- * `<select>` cannot draw it. So the control is a button opening a menu, and
- * `user.selectOptions` (which only speaks to a real `<select>`) does not
- * reach it.
- *
- * These helpers keep the tests asserting the same behaviour they always did:
- * a value is chosen, and the choice is carried through. Only the gesture
- * changes, because only the control did — which is exactly why they are
- * written once here rather than in each suite.
- */
+function optionRole(trigger: HTMLElement) {
+  return trigger.getAttribute('aria-haspopup') === 'listbox' ? 'option' : 'menuitemradio';
+}
+
+async function dropdownList(trigger: HTMLElement, name: RegExp | string) {
+  const role = optionRole(trigger) === 'option' ? 'listbox' : 'menu';
+  return screen.findByRole(role, { name });
+}
 
 /** Open the named dropdown and choose an option by its label. */
 export async function chooseOption(
@@ -23,7 +18,7 @@ export async function chooseOption(
 ): Promise<void> {
   const trigger = screen.getByRole('button', { name: dropdown });
   await user.click(trigger);
-  await user.click(await screen.findByRole('menuitemradio', { name: option }));
+  await user.click(await screen.findByRole(optionRole(trigger), { name: option }));
 }
 
 /** What the named dropdown currently reads. */
@@ -38,9 +33,9 @@ export async function openedOptions(
 ): Promise<readonly string[]> {
   const trigger = screen.getByRole('button', { name: dropdown });
   await user.click(trigger);
-  const list = await screen.findByRole('menu', { name: dropdown });
+  const list = await dropdownList(trigger, dropdown);
   return within(list)
-    .getAllByRole('menuitemradio')
+    .getAllByRole(optionRole(trigger))
     .map((option) => option.textContent ?? '');
 }
 
@@ -51,9 +46,9 @@ export async function chooseOptionValue(
   value: string,
 ): Promise<void> {
   await user.click(trigger);
-  const menu = await screen.findByRole('menu', { name: trigger.getAttribute('aria-label') ?? '' });
+  const menu = await dropdownList(trigger, trigger.getAttribute('aria-label') ?? '');
   const option = within(menu)
-    .getAllByRole('menuitemradio')
+    .getAllByRole(optionRole(trigger))
     .find((item) => item.dataset.id === value);
   if (option === undefined) throw new Error(`Picker option unavailable: ${value}`);
   await user.click(option);

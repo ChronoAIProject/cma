@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { ApiError, type RetainedOutputPage } from '@cma/client';
-import { agentClient } from '../test/agent';
+import { agentClient, agentDeliverables } from '../test/agent';
 import { MessageStream } from './MessageStream';
 import { OwnerMessageStream } from './OwnerMessageStream';
 import { conversationFromTranscript } from './conversation';
@@ -67,7 +67,7 @@ it('restores retained chunks on reload in the failed turn without changing histo
     .mockResolvedValueOnce(last)
     .mockResolvedValueOnce(first)
     .mockResolvedValueOnce(last);
-  const client = agentClient({ readRetainedOutput: read });
+  const client = agentClient({ deliverables: agentDeliverables({ retainedOutput: read }) });
   const conversation = history();
   const original = structuredClone(conversation);
   const draw = () => (
@@ -94,6 +94,7 @@ it('restores retained chunks on reload in the failed turn without changing histo
   render(draw());
   expect(await screen.findByText('Saved prefix')).toBeInTheDocument();
   expect(read).toHaveBeenCalledTimes(4);
+  expect(read.mock.contexts[0]).toBe(client.deliverables);
   expect(conversation).toEqual(original);
 });
 
@@ -105,7 +106,11 @@ it.each(['authorization', 'viewer', 'client'] as const)(
       <OwnerMessageStream
         conversation={history()}
         onApproval={vi.fn()}
-        client={missing === 'client' ? undefined : agentClient({ readRetainedOutput: read })}
+        client={
+          missing === 'client'
+            ? undefined
+            : agentClient({ deliverables: agentDeliverables({ retainedOutput: read }) })
+        }
         agentId="agent"
         viewerId={missing === 'viewer' ? undefined : 'owner'}
         authorized={missing !== 'authorization'}
@@ -129,7 +134,7 @@ it('clears owner retained output and ignores pending chunks when authorization b
           resolve = done;
         }),
     );
-  const client = agentClient({ readRetainedOutput: read });
+  const client = agentClient({ deliverables: agentDeliverables({ retainedOutput: read }) });
   const conversation = history();
   const draw = (authorized: boolean) => (
     <OwnerMessageStream
@@ -160,7 +165,7 @@ it('keeps already fetched text during a failed chunk and retries from its exact 
     .mockResolvedValueOnce(first)
     .mockRejectedValueOnce(new ApiError(503, 'Temporary read failure'))
     .mockResolvedValueOnce(last);
-  const client = agentClient({ readRetainedOutput: read });
+  const client = agentClient({ deliverables: agentDeliverables({ retainedOutput: read }) });
   const conversation = history();
   const outcomes = conversation.turnOutcomes;
   render(
@@ -192,7 +197,7 @@ it('renders a full 512 KiB chunk and its continuation without truncating retaine
       content: ' tail',
       next: null,
     });
-  const client = agentClient({ readRetainedOutput: read });
+  const client = agentClient({ deliverables: agentDeliverables({ retainedOutput: read }) });
   render(
     <MessageStream
       conversation={history()}
@@ -224,7 +229,7 @@ it.each(['viewer', 'agent', 'authority'] as const)(
           }),
       )
       .mockResolvedValue({ output: null, offset: 0, content: '', next: null });
-    const client = agentClient({ readRetainedOutput: read });
+    const client = agentClient({ deliverables: agentDeliverables({ retainedOutput: read }) });
     const conversation = history();
     const authority = {};
     const view = render(
@@ -261,7 +266,7 @@ it('hides fetched retained text on a revoked continuation and preserves the conv
     .mockResolvedValueOnce(first)
     .mockRejectedValueOnce(new ApiError(404, 'Agent is not visible'));
   const conversation = history();
-  const client = agentClient({ readRetainedOutput: read });
+  const client = agentClient({ deliverables: agentDeliverables({ retainedOutput: read }) });
   render(
     <MessageStream
       conversation={conversation}
@@ -286,7 +291,7 @@ it('refuses inconsistent chunks without displaying foreign bytes or discarding s
       output: { ...output, agent_id: 'foreign' },
       content: 'leaked',
     });
-  const client = agentClient({ readRetainedOutput: read });
+  const client = agentClient({ deliverables: agentDeliverables({ retainedOutput: read }) });
   render(
     <MessageStream
       conversation={history()}

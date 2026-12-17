@@ -2,6 +2,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError, ProtocolError, TimeoutError, TransportError } from '@cma/client';
 import { AgentLifecycleCreateError } from '../api/client';
+import { BusinessReadError } from '../api/rest/businessReadProblem';
 import { agentClient } from '../test/agent';
 import { lifecycleStorageKey, useLifecycleIntent } from './lifecycleIntent';
 import { lifecycleFailureMessage } from './lifecycleFailure';
@@ -39,6 +40,48 @@ const unknownFailures = [
   new ProtocolError('HTTP 503 problem document carried no detail'),
   { unexpected: true },
 ];
+
+it.each(['owner', 'receipt'] as const)(
+  'keeps a timed-out status snapshot for display until the %s changes',
+  async (change) => {
+    const intent = { key: 'original-key', body, receipt: { id: 'operation' } };
+    const retained = JSON.stringify({ version: 1, intent });
+    sessionStorage.setItem(lifecycleStorageKey('owner'), retained);
+    sessionStorage.setItem(lifecycleStorageKey('other-owner'), retained);
+    const operation = {
+      id: 'operation',
+      status: 'waiting_for_connection',
+      phase: 'sandbox_ready',
+      events: [],
+    } as const;
+    const client = agentClient({
+      createAgentLifecycle: async () => ({ id: 'new-operation' }),
+      readAgentLifecycle: vi
+        .fn()
+        .mockResolvedValueOnce(operation)
+        .mockRejectedValueOnce(
+          new BusinessReadError({ status: 503, shape: 'invalid', bodyTimedOut: true }),
+        )
+        .mockImplementation(() => new Promise(() => {})),
+    });
+    const { result, rerender } = renderHook(({ owner }) => useLifecycleIntent(client, owner), {
+      initialProps: { owner: 'owner' },
+    });
+    await waitFor(() => expect(result.current.operation).toBe(operation));
+    await act(async () => result.current.retryStatus());
+    expect(result.current.failure?.kind).toBe('status-unavailable');
+    expect(result.current.timelineOperation).toBe(operation);
+    expect(result.current.operation).toBeUndefined();
+
+    if (change === 'owner') rerender({ owner: 'other-owner' });
+    else {
+      act(() => expect(result.current.clear()).toBe(true));
+      await act(() => result.current.submit(body));
+      expect(result.current.intent?.receipt?.id).toBe('new-operation');
+    }
+    expect(result.current.timelineOperation).toBeUndefined();
+  },
+);
 
 it.each(unknownFailures)(
   'explains an uncertain submit and recovers the same request for %s',
@@ -225,3 +268,39 @@ it.each(cases)(
     expect(result.current.intent?.key).toBe('original-key');
   },
 );
+
+it('retains the task and prevents early recovery after a typed request throttle', async () => {
+  vi.useFakeTimers();
+  const create = vi
+    .fn()
+    .mockRejectedValueOnce(
+      new AgentLifecycleCreateError(
+        'Throttled.',
+        429,
+        'rate_limited',
+        undefined,
+        undefined,
+        47_000,
+      ),
+    )
+    .mockResolvedValue({ id: 'operation' });
+  const { result } = observe({ createAgentLifecycle: create });
+  await act(() => result.current.submit(body));
+
+  expect(result.current.blocked).toBe(true);
+  expect(lifecycleFailureMessage(result.current.failure, recoverAction)).toMatch(
+    /Too many requests.*Try again after.*UTC.*Your original request is saved/,
+  );
+  expect(result.current.intent?.body).toEqual(body);
+  await act(async () => vi.advanceTimersByTimeAsync(46_999));
+  await act(() => result.current.submit());
+  expect(create).toHaveBeenCalledTimes(1);
+
+  await act(async () => vi.advanceTimersByTimeAsync(1));
+  expect(result.current.blocked).toBe(false);
+  expect(create).toHaveBeenCalledTimes(1);
+  await act(() => result.current.submit());
+  expect(create).toHaveBeenCalledTimes(2);
+  expect(create.mock.calls[1]?.[0]).toEqual(create.mock.calls[0]?.[0]);
+  expect(create.mock.calls[1]?.[1].idempotencyKey).toBe(create.mock.calls[0]?.[1].idempotencyKey);
+});

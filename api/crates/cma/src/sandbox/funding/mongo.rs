@@ -67,41 +67,42 @@ pub(super) struct RuntimeControl {
 }
 #[async_trait]
 impl FundingControl for RuntimeControl {
-    async fn deadline(&self, sandbox: &Sandbox, until: u64) -> Result<(), FundingError> {
+    async fn deadline(&self, runtime: FundedRuntime<'_>) -> Result<(), FundingError> {
+        let sandbox = runtime.target().sandbox();
         let Some(binding) = &sandbox.runtime else {
             return Ok(());
         };
         let request = layer3_adapter::RuntimeAdoptionRequest::new(
-            generation(sandbox),
+            runtime.target().generation(),
             layer3_adapter::RuntimeHandle::new(&binding.runtime_id),
-            crate::sandbox::runtime_mapping::sandbox_spec(sandbox, &self.deployment),
+            crate::sandbox::runtime_mapping::sandbox_spec(sandbox, &self.deployment)
+                .map_err(|error| FundingError::Invalid(error.to_string()))?,
         )
         .with_expected_image(&binding.runtime_version);
         self.adapter
-            .set_runtime_deadline(&request, until)
+            .set_runtime_deadline(&request, runtime.until())
             .await
             .map_err(|e| FundingError::Retryable(e.to_string()))
     }
     async fn pause(
         &self,
-        sandbox: &Sandbox,
+        runtime: FundingRuntime<'_>,
         detail: &str,
         now: SystemTime,
     ) -> Result<(), FundingError> {
+        let sandbox = runtime.sandbox();
         let result = self
             .store
-            .schedule_sandbox_lifecycle(
-                SandboxLifecycleCommand::pause(
-                    sandbox.id.clone(),
-                    sandbox.owner.clone(),
-                    rfc3339_at(now),
-                    Some(format!(
-                        "Prepaid funding unavailable: {}",
-                        detail.chars().take(180).collect::<String>()
-                    )),
-                )
-                .at_revision(sandbox.revision),
-            )
+            .schedule_sandbox_lifecycle(SandboxLifecycleCommand::pause_for_prepaid_funding(
+                sandbox.id.clone(),
+                sandbox.owner.clone(),
+                rfc3339_at(now),
+                Some(format!(
+                    "Prepaid funding unavailable: {}",
+                    detail.chars().take(180).collect::<String>()
+                )),
+                sandbox.revision,
+            ))
             .await
             .map_err(error)?;
         if let SandboxLifecycleCommandResult::NotEligible(current) = result {

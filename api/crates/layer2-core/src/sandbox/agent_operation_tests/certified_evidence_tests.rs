@@ -106,6 +106,16 @@ impl Case {
                 _ => {}
             }
         }
+        let approval_scope_closed_at = facts
+            .end_sequence
+            .is_none()
+            .then(|| point(self.projection.approval_epoch))
+            .filter(|row| {
+                matches!(
+                    row.kind,
+                    AgentLogKind::Stopped { .. } | AgentLogKind::Deleted
+                )
+            });
         CertifiedCommandSource {
             through: self.agent.conversation.last_seq,
             facts,
@@ -115,11 +125,10 @@ impl Case {
             terminal: facts.end_sequence.map(point),
             prewrite: facts.prewrite_failure_sequence.map(point),
             last_approval: facts.approval_change_sequence.map(point),
-            pending_approval: facts
-                .end_sequence
-                .is_none()
+            pending_approval: (facts.end_sequence.is_none() && approval_scope_closed_at.is_none())
                 .then(|| pending.values().next().copied())
                 .flatten(),
+            approval_scope_closed_at,
         }
     }
 
@@ -146,6 +155,122 @@ impl Case {
         );
         assert_eq!(lane, other);
         left
+    }
+}
+
+#[tokio::test]
+async fn interrupted_writer_recovery_matches_certified_and_full_history_in_both_orders() {
+    use AgentOperationDelivery::{DispatchFenced, RecoveryRequired};
+    for late_failure in [false, true] {
+        let mut case = Case::new().await;
+        let dispatch = case.command.work.dispatch.as_mut().unwrap();
+        dispatch.operation_sequence = 6;
+        let at = dispatch.fenced_at.clone();
+        case.command.receipt.envelope.command = AgentCommand::Interrupt;
+        case.command.receipt.envelope.request_fingerprint =
+            AgentCommand::Interrupt.fingerprint().unwrap();
+        case.command.receipt.response_id = None;
+        case.command.receipt.event_cursor = 5;
+        case.command.target_turn = Some(4);
+        let delivery = |state| AgentLogKind::OperationDeliveryChanged {
+            operation_sequence: 6,
+            operation: AgentOperationKind::Interrupt,
+            state,
+        };
+        case.push(delivery(DispatchFenced));
+        let mut op =
+            AgentOperationRecord::new(6, 3, 4, AgentOperationIntent::Interrupt, at.clone())
+                .unwrap();
+        op.require_recovery(
+            AgentOperationFailure::new("input_write_ambiguous", "No receipt.", at).unwrap(),
+        )
+        .unwrap();
+        case.agent.conversation.operation = Some(op);
+        if !late_failure {
+            case.push(delivery(RecoveryRequired));
+        }
+        case.push(AgentLogKind::TurnCompleted { turn_sequence: 4 });
+        case.agent.conversation.active_turn = None;
+        if late_failure {
+            case.push(delivery(RecoveryRequired));
+        }
+        let mut full = CommandEvidence::new(&case.command).unwrap();
+        for entry in &case.log {
+            full.observe(entry).unwrap();
+        }
+        let sparse = CommandEvidence::from_certified_source(&case.command, case.source()).unwrap();
+        let after = &case.command.work.lease.as_ref().unwrap().expires_at;
+        for proof in [full, sparse] {
+            let terminal = proof
+                .verified_ended_interrupt(&case.command, &case.agent, after)
+                .unwrap();
+            assert_eq!(
+                terminal.kind,
+                AgentLogKind::TurnCompleted { turn_sequence: 4 }
+            );
+            assert!(proof
+                .verified_missed_interrupt(&case.command, &case.agent)
+                .is_none());
+        }
+    }
+}
+
+#[tokio::test]
+async fn certified_lifecycle_close_settles_only_lost_runtime_and_preserves_delivery() {
+    for with_approval in [false, true] {
+        let mut case = Case::new().await;
+        case.push(delivery(AgentOperationDelivery::WriteConfirmed));
+        if with_approval {
+            case.push(requested("approval"));
+            assert_eq!(case.parity().status, AgentResponseStatus::WaitingAction);
+        }
+        let live = case.agent.clone();
+        case.push(AgentLogKind::Deleted);
+        for status in [AgentStatus::Deleted, AgentStatus::Ready] {
+            case.agent.status = status;
+            case.agent.conversation.runtime_generation =
+                Some(if status == AgentStatus::Ready { 4 } else { 3 });
+            let settled = case.parity();
+            assert_eq!(
+                settled.work.failure.unwrap().code,
+                CommandFailureCode::RuntimeLost
+            );
+            assert_eq!(settled.work.dispatch, case.command.work.dispatch);
+            assert_eq!(
+                settled.work.observation.unwrap().delivery,
+                AgentOperationDelivery::WriteConfirmed
+            );
+        }
+
+        // A valid lifecycle point by itself cannot settle a still-live runtime.
+        case.agent = live;
+        case.agent.conversation.last_seq = case.log.len() as u64;
+        let source = case.source();
+        let close = source.approval_scope_closed_at.unwrap();
+        let mut unrelated = close.clone();
+        unrelated.agent_id.0 = "agt_other".into();
+        assert!(CommandEvidence::from_certified_source(
+            &case.command,
+            CertifiedCommandSource {
+                approval_scope_closed_at: Some(&unrelated),
+                ..case.source()
+            }
+        )
+        .is_err());
+        assert!(CommandEvidence::from_certified_source(
+            &case.command,
+            CertifiedCommandSource {
+                approval_scope_closed_at: Some(&case.log[3]),
+                ..case.source()
+            }
+        )
+        .is_err());
+        let evidence = CommandEvidence::from_certified_source(&case.command, source).unwrap();
+        let mut command = case.command.clone();
+        assert!(evidence
+            .apply(&mut command, &mut CommandLane::default(), &case.agent)
+            .is_err());
+        assert_eq!(command, case.command);
     }
 }
 

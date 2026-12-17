@@ -7,7 +7,7 @@ import {
   spendBudget,
 } from './spendBudget';
 import { validateSpendBudget } from './spendValidation';
-import { testBudget as budget } from './spendTestFixtures';
+import { testBudget as budget } from '../test/spendTestFixtures';
 
 describe('spend policy validation', () => {
   it('accepts complete policies, explicit zero reserve and disabled empty configuration', () => {
@@ -78,6 +78,42 @@ describe('spend policy validation', () => {
         validateSpendBudget({ ...budget, platform: { ...budget.platform!, [key]: value } }),
       ),
     ).not.toHaveLength(0);
+  });
+  it.each([
+    ['UTC offset', '-05:00'],
+    ['fractional seconds', '.000Z'],
+    ['lowercase z', 'z'],
+  ])('rejects %s in both platform period bounds', (_format, suffix) => {
+    const result = validateSpendBudget({
+      ...budget,
+      platform: {
+        ...budget.platform!,
+        period_start: `2026-11-02T00:00:00${suffix}`,
+        period_end: `2026-12-02T00:00:00${suffix}`,
+      },
+    });
+    expect(result).toHaveProperty(['platform.period_start']);
+    expect(result).toHaveProperty(['platform.period_end']);
+  });
+  it('accepts canonical UTC whole seconds with uppercase Z in both bounds', () => {
+    expect(
+      validateSpendBudget({
+        ...budget,
+        platform: {
+          ...budget.platform!,
+          period_start: '1970-01-01T00:00:00Z',
+          period_end: '2028-02-29T12:34:56Z',
+        },
+      }),
+    ).toEqual({});
+  });
+  it('rejects a canonical period bound before the Unix epoch', () => {
+    expect(
+      validateSpendBudget({
+        ...budget,
+        platform: { ...budget.platform!, period_start: '1969-12-31T23:59:59Z' },
+      }),
+    ).toHaveProperty(['platform.period_start']);
   });
   it.each([
     ['turn_limit', 1001],

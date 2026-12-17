@@ -1,14 +1,25 @@
 //! Prepared health probes may briefly own capacity; no transaction waits for them.
+use crate::store::sandbox_events::read_event;
+use crate::store::sandboxes::read_sandbox;
+use crate::store::transaction_terminal::GuardedTerminal as _;
+use futures_util::future::BoxFuture;
 use std::time::Duration;
 
 use super::*;
+use crate::store::native_prepared::{PreparedCommit, PreparedConsumption};
 use crate::store::sandbox_mongo::{
     commit_transaction, is_transient, start_transaction, CommitOutcome,
 };
+use layer2_core::warm_pool::WarmPoolLane;
 
-const TRANSACTION_ATTEMPTS: usize = 16;
+const TRANSACTION_ATTEMPTS: usize = 32;
 const PREPARED_WAIT: Duration = Duration::from_millis(2_500);
 const PREPARED_POLL: Duration = Duration::from_millis(50);
+
+fn jittered_retry_delay(attempt: usize) -> Duration {
+    let jitter = (uuid::Uuid::new_v4().as_u128() as u64) & 31;
+    admission_retry_delay(attempt) + Duration::from_millis(jitter)
+}
 
 impl MongoSandboxStore {
     pub(super) async fn commit_sandbox_admission(
@@ -55,6 +66,7 @@ impl MongoSandboxStore {
         let mut last_transient = None;
         let mut failures = 0;
         let mut prepared_lease_waits = 0_u32;
+        let mut requested_health = false;
         let mut delay = Duration::ZERO;
         loop {
             if failures >= TRANSACTION_ATTEMPTS {
@@ -75,13 +87,13 @@ impl MongoSandboxStore {
                 if is_transient(&error) {
                     last_transient = Some(error.to_string());
                     failures += 1;
-                    delay = admission_retry_delay(failures);
+                    delay = jittered_retry_delay(failures);
                     continue;
                 }
                 return Err(SandboxStoreError::Unavailable(error.to_string()));
             }
             let wait_for_lease = started.elapsed() < PREPARED_WAIT;
-            let receipt = match apply(
+            let receipt = match apply_attempt(
                 self,
                 &admission,
                 &mut session,
@@ -93,41 +105,45 @@ impl MongoSandboxStore {
             .await
             {
                 Ok(receipt) => receipt,
-                Err(AdmissionError::PreparedLeaseBusy) => {
-                    let _ = session.abort_transaction().await;
+                Err(AdmissionError::PreparedLeaseBusy(expected)) => {
+                    let _ = session.abort_guarded().await;
+                    if let Some(expected) = expected.filter(|_| !requested_health) {
+                        self.request_prepared_ready_health(expected);
+                        requested_health = true;
+                    }
                     prepared_lease_waits += 1;
                     delay = PREPARED_POLL.min(PREPARED_WAIT.saturating_sub(started.elapsed()));
                     continue;
                 }
                 Err(AdmissionError::Domain(error)) => {
-                    let _ = session.abort_transaction().await;
+                    let _ = session.abort_guarded().await;
                     return Err(error);
                 }
                 Err(AdmissionError::Retry(error)) | Err(AdmissionError::Driver(error))
                     if is_transient(&error) =>
                 {
-                    let _ = session.abort_transaction().await;
+                    let _ = session.abort_guarded().await;
                     last_transient = Some(error.to_string());
                     failures += 1;
-                    delay = admission_retry_delay(failures);
+                    delay = jittered_retry_delay(failures);
                     continue;
                 }
                 Err(AdmissionError::Retry(error)) => {
-                    let _ = session.abort_transaction().await;
+                    let _ = session.abort_guarded().await;
                     last_transient = Some(error.to_string());
                     failures += 1;
-                    delay = admission_retry_delay(failures);
+                    delay = jittered_retry_delay(failures);
                     continue;
                 }
                 Err(AdmissionError::Duplicate) => {
-                    let _ = session.abort_transaction().await;
+                    let _ = session.abort_guarded().await;
                     return match durable_replay(self, &admission).await? {
                         Some(sandbox) => Ok(SandboxAdmissionResult::Existing(sandbox)),
                         None => Err(SandboxStoreError::Duplicate),
                     };
                 }
                 Err(AdmissionError::Driver(error)) => {
-                    let _ = session.abort_transaction().await;
+                    let _ = session.abort_guarded().await;
                     return Err(SandboxStoreError::Unavailable(error.to_string()));
                 }
             };
@@ -138,12 +154,13 @@ impl MongoSandboxStore {
                         started.elapsed(),
                         prepared_lease_waits,
                     );
+                    self.hand_off_prepared_hit(&receipt, PreparedCommit::Confirmed);
                     return Ok(receipt.into_result());
                 }
                 CommitOutcome::Retry(error) => {
                     last_transient = Some(error.to_string());
                     failures += 1;
-                    delay = admission_retry_delay(failures);
+                    delay = jittered_retry_delay(failures);
                 }
                 CommitOutcome::Unknown(error) => {
                     let result = reconcile(self, &admission, &receipt)
@@ -156,11 +173,14 @@ impl MongoSandboxStore {
                     // Reconciliation can prove a different concurrent winner.
                     // Only our positively reconciled creation consumed this receipt.
                     match &result {
-                        SandboxAdmissionResult::Created(_) => self.observe_prepared_admission(
-                            &receipt,
-                            started.elapsed(),
-                            prepared_lease_waits,
-                        ),
+                        SandboxAdmissionResult::Created(_) => {
+                            self.observe_prepared_admission(
+                                &receipt,
+                                started.elapsed(),
+                                prepared_lease_waits,
+                            );
+                            self.hand_off_prepared_hit(&receipt, PreparedCommit::Reconciled);
+                        }
                         SandboxAdmissionResult::Existing(sandbox) => self
                             .observe_prepared_admission(
                                 &AdmissionReceipt::Existing(sandbox.clone()),
@@ -191,13 +211,7 @@ impl MongoSandboxStore {
             } => (sandbox, *prepared_outcome),
             AdmissionReceipt::Existing(sandbox) => (sandbox, "replay"),
         };
-        let class = if sandbox
-            .profile
-            .content
-            .environment_variables
-            .iter()
-            .any(|entry| entry.name == "CMA_MACHINE_INCLUDED" && entry.value == "1")
-        {
+        let class = if machine_included(sandbox) {
             "machine"
         } else {
             "plain"
@@ -211,11 +225,119 @@ impl MongoSandboxStore {
         metrics::histogram!("cma_native_prepared_admission_seconds", "outcome" => outcome, "class" => class, "origin" => origin).record(elapsed.as_secs_f64());
         tracing::info!(outcome, class, origin, sandbox_id = %sandbox.id, prepared_lease_waits,
             admission_elapsed_ms = elapsed.as_millis(), "native prepared admission completed");
-        if outcome == "hit" {
-            // The native worker has its own permit: legacy cleanup must not
-            // consume the refill hint. No authority or target is carried here.
-            self.native_prepared_changed.notify_one();
-        }
-        self.warmup_changed.notify_one();
     }
+
+    /// Hand a committed prepared hit to its lane's PreparedBuffer worker. A
+    /// cold miss, replay or failed commit consumed no reservation.
+    fn hand_off_prepared_hit(&self, receipt: &AdmissionReceipt, commit: PreparedCommit) {
+        let AdmissionReceipt::Created {
+            sandbox,
+            prepared_outcome,
+            ..
+        } = receipt
+        else {
+            return;
+        };
+        let SandboxOrigin::Lifecycle { operation_id } = &sandbox.origin else {
+            return;
+        };
+        if *prepared_outcome != "hit" {
+            return;
+        }
+        let lane = if machine_included(sandbox) {
+            WarmPoolLane::Machine
+        } else {
+            WarmPoolLane::Agent
+        };
+        self.prepared_consumptions.committed(PreparedConsumption {
+            operation_id: operation_id.clone(),
+            reservation_id: sandbox.id.as_str().to_owned(),
+            sandbox_id: sandbox.id.as_str().to_owned(),
+            lane,
+            commit,
+        });
+    }
+}
+
+/// The Machine lane serves Sandboxes that include the Machine runtime.
+fn machine_included(sandbox: &Sandbox) -> bool {
+    sandbox
+        .profile
+        .content
+        .environment_variables
+        .iter()
+        .any(|entry| entry.name == "CMA_MACHINE_INCLUDED" && entry.value == "1")
+}
+
+fn apply_attempt<'a, F>(
+    store: &'a MongoSandboxStore,
+    admission: &'a SandboxAdmission,
+    session: &'a mut mongodb::ClientSession,
+    observe: &'a F,
+    wait_for_prepared_lease: bool,
+    retrying: bool,
+    catalogue: bool,
+) -> BoxFuture<'a, Result<AdmissionReceipt, AdmissionError>>
+where
+    F: Fn() -> String + Sync,
+{
+    // Keep the transaction future out of the retry and request poll frames.
+    Box::pin(apply(
+        store,
+        admission,
+        session,
+        observe,
+        wait_for_prepared_lease,
+        retrying,
+        catalogue,
+    ))
+}
+
+async fn reconcile(
+    store: &MongoSandboxStore,
+    admission: &SandboxAdmission,
+    receipt: &AdmissionReceipt,
+) -> Result<Option<SandboxAdmissionResult>, SandboxStoreError> {
+    if let Some(current) = durable_replay(store, admission).await? {
+        return match receipt {
+            AdmissionReceipt::Created { sandbox, event, .. } if current.id == sandbox.id => {
+                let stored_event = store
+                    .sandbox_events
+                    .find_one(doc! { "_id": format!("{}:{:020}", event.sandbox_id, 1) })
+                    .await
+                    .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
+                    .as_ref()
+                    .map(read_event)
+                    .transpose()?;
+                Ok((stored_event.as_ref() == Some(event))
+                    .then_some(SandboxAdmissionResult::Created(current)))
+            }
+            AdmissionReceipt::Created { .. } | AdmissionReceipt::Existing(_) => {
+                Ok(Some(SandboxAdmissionResult::Existing(current)))
+            }
+        };
+    }
+    let AdmissionReceipt::Created { sandbox, event, .. } = receipt else {
+        return Ok(None);
+    };
+    let stored_sandbox = store
+        .sandboxes
+        .find_one(doc! { "_id": sandbox.id.as_str() })
+        .await
+        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
+        .as_ref()
+        .map(read_sandbox)
+        .transpose()?;
+    let stored_event = store
+        .sandbox_events
+        .find_one(doc! { "_id": format!("{}:{:020}", event.sandbox_id, 1) })
+        .await
+        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
+        .as_ref()
+        .map(read_event)
+        .transpose()?;
+    Ok(
+        (stored_sandbox.as_ref() == Some(sandbox) && stored_event.as_ref() == Some(event))
+            .then(|| SandboxAdmissionResult::Created(sandbox.clone())),
+    )
 }

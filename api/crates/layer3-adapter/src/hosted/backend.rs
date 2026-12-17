@@ -1,85 +1,51 @@
-use tokio::sync::mpsc;
-
+use super::adapter::hosted_backend;
+use super::{HostedMutation, HostedMutationReceipt, RuntimeRecoveryCommand};
 use crate::provider::ProviderSandboxRequest;
-use crate::wire::{AgentOpenReceipt, FencedReceipt, FencedRequest, RequestFrame, ResponseFrame};
-use crate::{
-    AgentHomePlan, AgentHomeRequest, AgentLaunch, AgentOpenRequest, ConversationChannel,
-    ConversationUpdate, Result, RuntimeHandle, RuntimeObservation,
-};
-
-/// Trusted provider-rendered maintenance command; never user-supplied exec.
-/// The lifecycle adapter supplies authority for inspection or admitted recovery.
-/// Configuration belongs on stdin, not in Kubernetes command arguments.
-/// Fields are crate-private to keep command construction inside the adapter.
-#[doc(hidden)]
-pub struct RuntimeRecoveryCommand {
-    pub(crate) program: String,
-    pub(crate) args: Vec<String>,
-    pub(crate) input: Vec<u8>,
-}
-
-/// Kernel-specific settings used while opening its ACP conversation.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HostedAgentOpenSettings {
-    /// Trusted transport policy; the provider renderer cannot override it.
-    pub coordinated_ingress: bool,
-    pub retained_json: bool,
-    pub bounded_raw_output: bool,
-    /// Transport-owned compact permission retention policy.
-    pub bounded_permission_state: bool,
-    /// Transport policy, overwritten from trusted composition before attachment.
-    pub output_json_budget: bool,
-    /// Transport-owned policy for immutable retained domain payloads.
-    pub shared_runtime_output: bool,
-    /// Exact provider-proved initialize error for an already initialized bridge.
-    /// This permits reattachment only; it never supplies conversation/tool authority.
-    pub already_initialized_error: Option<serde_json::Value>,
-    /// Provider-proved read-only evidence of an exact completed conversation open.
-    pub open_completion: Option<super::HostedOpenCompletionProtocol>,
-    /// Trusted control-plane binding; never supplied by a provider renderer.
-    pub context_refresh: Option<super::managed_context::HostedContextRefresh>,
-    pub permission_mode: Option<String>,
-    pub own_credential: bool,
-    pub channel_tool: Option<super::HostedChannelToolBinding>,
-    pub provider_tool: Option<super::HostedProviderToolBinding>,
-    pub access_tool: Option<super::HostedAccessToolBinding>,
-    /// Control-plane correlation for an already admitted turn; not launch data.
-    pub recovered_prompt: Option<crate::PromptIdentity>,
-    /// Control-plane admitted context replay; input stays restricted to this
-    /// operation until its tools and settings have been acknowledged.
-    pub recovered_context_sequence: Option<u64>,
-}
-
-/// Provider-specific rendering needed by the otherwise shared hosted adapter.
-pub trait HostedAgentRuntime: Send + Sync {
-    fn home_plan(&self, request: &AgentHomeRequest) -> Result<AgentHomePlan>;
-    fn launch(&self, request: &AgentOpenRequest) -> Result<AgentLaunch>;
-
-    fn open_settings(&self, request: &AgentOpenRequest) -> Result<HostedAgentOpenSettings> {
-        Ok(HostedAgentOpenSettings {
-            coordinated_ingress: false,
-            retained_json: false,
-            bounded_raw_output: false,
-            bounded_permission_state: false,
-            output_json_budget: false,
-            shared_runtime_output: false,
-            already_initialized_error: None,
-            open_completion: None,
-            context_refresh: None,
-            permission_mode: None,
-            own_credential: request.options.own_credential,
-            channel_tool: None,
-            provider_tool: None,
-            access_tool: None,
-            recovered_prompt: None,
-            recovered_context_sequence: None,
-        })
+use crate::wire::v4;
+use crate::wire::{RequestFrame, ResponseFrame};
+use crate::{ConversationChannel, ConversationUpdate, Result, RuntimeHandle, RuntimeObservation};
+use tokio::sync::mpsc;
+mod agent_runtime;
+pub use agent_runtime::{HostedAgentOpenSettings, HostedAgentRuntime};
+hosted_backend! {
+    bootstrap_runtime(BootstrapRuntimeRequest) -> BootstrapRuntimeResponse as Bootstrap;
+    bootstrap_prepared_runtime(BootstrapPreparedRuntimeRequest) -> BootstrapPreparedRuntimeResponse as BootstrapPrepared;
+    initialize_workspace(InitializeWorkspaceRequest) -> InitializeWorkspaceResponse as InitializeWorkspace;
+    remove_workspace(RemoveWorkspaceRequest) -> RemoveWorkspaceResponse as RemoveWorkspace;
+    open_agent_complete(OpenAgentCompleteRequest) -> OpenAgentCompleteResponse as OpenComplete;
+    purge_agent_slot(PurgeAgentSlotRequest) -> PurgeAgentSlotResponse as PurgeSlot;
+    restore_and_reopen_batch(RestoreAndReopenBatchRequest) -> RestoreAndReopenBatchResponse as RestoreAndReopen;
+    prepare_agent_resources(PrepareAgentResourcesRequest) -> PrepareAgentResourcesResponse as PrepareResources;
+    restart_agent(RestartAgentRequest) -> RestartAgentResponse as Restart;
+    stop_agent(StopAgentRequest) -> StopAgentResponse as Stop;
+    install_skill(InstallSkillRequest) -> InstallSkillResponse as InstallSkill;
+    rotate_credential(RotateCredentialRequest) -> RotateCredentialResponse as RotateCredential;
+    {
+    async fn read_open_agent_notice(
+        &self,
+        _handle: &RuntimeHandle,
+        _request: &crate::wire::v4::ReadOpenAgentNoticeRequest,
+    ) -> crate::Result<crate::wire::v4::ReadOpenAgentNoticeResponse> {
+        Err(crate::AdapterError::Unsupported("pre-Ready Open notices are unavailable".into()))
     }
-}
 
-/// Provider lifecycle and supervisor transport used by a hosted adapter.
-#[async_trait::async_trait]
-pub trait HostedBackend: Send + Sync {
+    async fn exchange_mutation(
+        &self,
+        _handle: &RuntimeHandle,
+        _request: &HostedMutation,
+    ) -> Result<HostedMutationReceipt> {
+        Err(crate::AdapterError::Unsupported(
+            "fenced runtime mutations are unavailable".into(),
+        ))
+    }
+
+    fn stale_turn_producer(
+        &self,
+        _handle: &RuntimeHandle,
+    ) -> Option<&dyn crate::stale_turn::StaleTurnProducer> {
+        None
+    }
+
     /// Snapshot only: the caller must exclude all other binding-cache writers until done.
     fn startup_binding_headroom(&self, _handles: &[RuntimeHandle]) -> Option<usize> {
         None
@@ -96,6 +62,36 @@ pub trait HostedBackend: Send + Sync {
         _handle: &RuntimeHandle,
     ) -> Option<&dyn super::CapacityRecoveryNativeTransport> {
         None
+    }
+
+    async fn hydrate_retained_runtime(
+        &self,
+        _: &RuntimeHandle,
+        _: &ProviderSandboxRequest,
+        _: &crate::HomeVolumeAttachment,
+        _: Option<&str>,
+    ) -> Result<crate::hosted::NativeRuntimeHydration> {
+        Err(crate::AdapterError::Unsupported("retained runtime binding is unavailable".into()))
+    }
+
+    async fn publish_retained_runtime(
+        &self,
+        _: &RuntimeHandle,
+        _: &crate::HomeVolumeAttachment,
+        _: &crate::hosted::NativeRuntimeHydration,
+        _: &dyn crate::RetainedRuntimeAuthority,
+        _: &mut (dyn FnMut() + Send),
+    ) -> Result<()> {
+        Err(crate::AdapterError::Unsupported("retained runtime publication is unavailable".into()))
+    }
+
+    async fn read_file_with_binding(
+        &self,
+        _handle: &RuntimeHandle,
+        _home: &crate::HomeVolumeAttachment,
+        _request: &crate::AgentFileReadRequest,
+    ) -> Result<Option<crate::AgentFileReadReceipt>> {
+        Ok(None)
     }
 
     async fn open_desktop(
@@ -146,6 +142,17 @@ pub trait HostedBackend: Send + Sync {
     ) -> Result<Option<crate::agent_sandbox::NativePoolBinding>> {
         Ok(None)
     }
+    async fn select_native_canary_pool(
+        &self,
+        _request: &ProviderSandboxRequest,
+        _image: &crate::RuntimeImage,
+        _home: &crate::HomeVolumeRequest,
+    ) -> Result<crate::agent_sandbox::NativePoolBinding> {
+        Err(crate::AdapterError::Unsupported(
+            "native canary allocation requires a native backend".into(),
+        ))
+    }
+
     async fn validate_funding(
         &self,
         request: &ProviderSandboxRequest,
@@ -184,6 +191,15 @@ pub trait HostedBackend: Send + Sync {
             "retained provider deletion is unavailable".into(),
         ))
     }
+    async fn probe_retirement_receiver(
+        &self,
+        _handle: &RuntimeHandle,
+        _request: &ProviderSandboxRequest,
+        _home: &crate::HomeVolumeAttachment,
+        _owner: &crate::owner_protocol::TransportOwner,
+    ) -> Result<crate::RetirementReceiverProbe> {
+        Ok(crate::RetirementReceiverProbe::Inconclusive)
+    }
     async fn challenge_retirement_receiver(
         &self,
         _handle: &RuntimeHandle,
@@ -195,12 +211,13 @@ pub trait HostedBackend: Send + Sync {
             "native retirement challenge is unavailable".into(),
         ))
     }
-    async fn retire_unreachable(
+    /// A receiver fences a running Sandbox. Its absence requires proved suspension.
+    async fn retire_verified(
         &self,
         _handle: &RuntimeHandle,
         _request: &ProviderSandboxRequest,
         _home: &crate::HomeVolumeAttachment,
-        _receiver: &crate::RetirementPod,
+        _receiver: Option<&crate::RetirementPod>,
     ) -> Result<()> {
         Err(crate::AdapterError::Unsupported(
             "verified provider retirement is unavailable".into(),
@@ -228,10 +245,14 @@ pub trait HostedBackend: Send + Sync {
         &self,
         _handle: &RuntimeHandle,
         _request: &ProviderSandboxRequest,
+        _for_retirement: bool,
     ) -> Result<()> {
         Err(crate::AdapterError::Unsupported(
             "provider suspension observation is unavailable".into(),
         ))
+    }
+    fn retained_startup_policy(&self) -> Option<&dyn super::HostedRetainedStartupPolicy> {
+        None
     }
     async fn resume(
         &self,
@@ -274,6 +295,16 @@ pub trait HostedBackend: Send + Sync {
             "original hosted provider receipts are unavailable".into(),
         ))
     }
+    async fn supports_journaled_create(&self, _request: &ProviderSandboxRequest) -> Result<bool> {
+        Ok(false)
+    }
+    async fn finalize_create_allocation(
+        &self,
+        _rollback: &crate::create_allocation::CreateAllocationRollback,
+        _journal: &dyn crate::create_allocation::AllocationRollbackJournal,
+    ) -> Result<Option<crate::create_allocation::CreateAllocationFinality>> {
+        Ok(None)
+    }
     async fn finalize_runtime(
         &self,
         _original: &crate::RuntimeProvisionReceipt,
@@ -289,6 +320,13 @@ pub trait HostedBackend: Send + Sync {
         _handle: &RuntimeHandle,
     ) -> Result<Option<crate::RuntimeTermination>> {
         Ok(None)
+    }
+
+    /// Return false only after proving runtime absence for this Sandbox.
+    async fn runtime_exists_for_sandbox(&self, _sandbox_id: &str) -> Result<bool> {
+        Err(crate::AdapterError::Unsupported(
+            "hosted runtime existence checks are not supported".into(),
+        ))
     }
 
     async fn inventory(&self) -> Result<Vec<RuntimeObservation>> {
@@ -447,26 +485,22 @@ pub trait HostedBackend: Send + Sync {
         ))
     }
 
-    /// Revalidate a published checkpoint's writer hold without requiring export.
-    async fn verify_checkpoint_hold(
+    /// Attach to the exact previously opened conversation without starting a process.
+    #[allow(clippy::too_many_arguments)]
+    async fn attach_agent(
         &self,
-        handle: &RuntimeHandle,
-        request: &crate::CheckpointHoldRequest,
-    ) -> Result<ResponseFrame> {
-        self.exchange(handle, RequestFrame::CheckpointForTeardown(request.clone()))
-            .await
+        _handle: &RuntimeHandle,
+        _slot: &crate::AgentSlot,
+        _authority_fence: u64,
+        _conversation_id: &str,
+        _cwd: &str,
+        _settings: HostedAgentOpenSettings,
+        _updates: mpsc::Sender<ConversationUpdate>,
+    ) -> Result<ConversationChannel> {
+        Err(crate::AdapterError::Unsupported(
+            "conversation attachment is unavailable".into(),
+        ))
     }
-
-    /// Open keeps the ACP channel out of the JSON control receipt while using
-    /// the same launch frame that Layer 4 acknowledges.
-    async fn open_agent(
-        &self,
-        handle: &RuntimeHandle,
-        launch: FencedRequest<AgentLaunch>,
-        resume_conversation: Option<String>,
-        settings: HostedAgentOpenSettings,
-        updates: mpsc::Sender<ConversationUpdate>,
-    ) -> Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)>;
 
     async fn export_agent_history(
         &self,
@@ -479,4 +513,5 @@ pub trait HostedBackend: Send + Sync {
     }
 
     async fn teardown(&self, handle: &RuntimeHandle) -> Result<()>;
+    }
 }

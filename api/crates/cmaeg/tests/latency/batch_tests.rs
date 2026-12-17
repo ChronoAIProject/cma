@@ -5,7 +5,7 @@ async fn cold_batch_prepares_before_invalidation_and_sends_signed_http() {
     let mut app = App::new().await;
     measure(app.callback("prime-batch", 0).await, 202).await;
     app.quiet().await;
-    let before = app.cma.gets.load(Ordering::SeqCst);
+    let before = app.cma.delayed_gets.load(Ordering::SeqCst);
     assert_eq!(app.state.resolver.cache_len(), 1);
 
     let mut prepared = 0;
@@ -15,21 +15,21 @@ async fn cold_batch_prepares_before_invalidation_and_sends_signed_http() {
             1,
             "the channel was invalidated before all requests were prepared"
         );
-        assert_eq!(app.cma.gets.load(Ordering::SeqCst), before);
+        assert_eq!(app.cma.delayed_gets.load(Ordering::SeqCst), before);
         prepared += 1;
         (format!("prepared-{lane}"), lane)
     }));
     assert_eq!(prepared, 8);
     assert_eq!(requests.len(), 8);
     assert_eq!(app.state.resolver.cache_len(), 0);
-    assert_eq!(app.cma.gets.load(Ordering::SeqCst), before);
+    assert_eq!(app.cma.delayed_gets.load(Ordering::SeqCst), before);
 
     let pending = requests
         .into_iter()
         .map(|request| async move { measure(request.send().await.unwrap(), 202).await });
     let samples = futures_util::future::join_all(pending).await;
     app.quiet().await;
-    assert_eq!(app.cma.gets.load(Ordering::SeqCst) - before, 1);
+    assert_eq!(app.cma.delayed_gets.load(Ordering::SeqCst) - before, 1);
     assert!(samples.iter().all(|sample| sample["restore"] > 0.5));
     assert_eq!(app.identity.jwks_calls.load(Ordering::SeqCst), 1);
     let admitted = app
@@ -70,7 +70,7 @@ async fn cold_restore_waits_for_the_last_http_caller_instead_of_an_elapsed_delay
     let mut app = App::new().await;
     measure(app.callback("prime-delayed-batch", 0).await, 202).await;
     app.quiet().await;
-    let before = app.cma.gets.load(Ordering::SeqCst);
+    let before = app.cma.delayed_gets.load(Ordering::SeqCst);
     let mut requests = app.cold_callbacks((0..8).map(|lane| (format!("delayed-{lane}"), lane)));
     let last = requests.pop().unwrap();
     let mut early = tokio::spawn(async move {
@@ -88,7 +88,7 @@ async fn cold_restore_waits_for_the_last_http_caller_instead_of_an_elapsed_delay
             .is_err(),
         "the fake restore escaped before the eighth caller arrived"
     );
-    assert_eq!(app.cma.gets.load(Ordering::SeqCst) - before, 1);
+    assert_eq!(app.cma.delayed_gets.load(Ordering::SeqCst) - before, 1);
     assert_eq!(app.state.resolver.cache_len(), 0);
     let (samples, last) = tokio::join!(early, async {
         measure(last.send().await.unwrap(), 202).await
@@ -98,6 +98,6 @@ async fn cold_restore_waits_for_the_last_http_caller_instead_of_an_elapsed_delay
     assert_eq!(samples.len(), 8);
     assert!(samples.iter().all(|sample| sample["restore"] > 0.5));
     app.quiet().await;
-    assert_eq!(app.cma.gets.load(Ordering::SeqCst) - before, 1);
+    assert_eq!(app.cma.delayed_gets.load(Ordering::SeqCst) - before, 1);
     app.drain().await;
 }

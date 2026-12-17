@@ -1,5 +1,9 @@
-use super::*;
-use axum::{body::to_bytes, body::Body, http::Request, Router};
+use super::{gzip_proxy, *};
+use axum::{
+    body::{to_bytes, Body},
+    http::{Method, Request},
+    Router,
+};
 use std::{
     sync::{atomic::AtomicUsize, atomic::Ordering, Arc},
     time::{Duration, Instant},
@@ -117,58 +121,246 @@ fn extension_iteration_order_does_not_change_cached_bytes_or_etag() {
     );
 }
 
+async fn send(
+    router: &Router,
+    method: Method,
+    path: &str,
+    accept_encoding: Option<&str>,
+    validators: &[&str],
+) -> Response {
+    let mut req = Request::builder()
+        .method(method)
+        .uri(path)
+        .body(Body::empty())
+        .unwrap();
+    if let Some(encoding) = accept_encoding {
+        req.headers_mut()
+            .insert(header::ACCEPT_ENCODING, encoding.parse().unwrap());
+    }
+    for value in validators {
+        req.headers_mut()
+            .append(header::IF_NONE_MATCH, value.parse().unwrap());
+    }
+    router.clone().oneshot(req).await.unwrap()
+}
+
+async fn assert_not_modified(response: Response, expected_etag: &str) {
+    assert_eq!(response.status(), StatusCode::NOT_MODIFIED);
+    assert_eq!(response.headers()[header::ETAG], expected_etag);
+    assert_eq!(response.headers()[header::CACHE_CONTROL], "no-cache");
+    assert!(!response.headers().contains_key(header::CONTENT_TYPE));
+    assert!(!response.headers().contains_key(header::CONTENT_ENCODING));
+    assert!(bytes(response).await.is_empty());
+}
+
 #[tokio::test]
-async fn conditional_requests_require_one_exact_validator_and_head_has_no_body() {
+async fn conditional_requests_use_weak_comparison_and_head_has_no_body() {
     let router = crate::rest::router();
     for path in PATHS {
         let response = router.clone().oneshot(request(path)).await.unwrap();
-        let etag = response.headers()[header::ETAG].clone();
+        let etag = response.headers()[header::ETAG]
+            .to_str()
+            .unwrap()
+            .to_owned();
         let expected = bytes(response).await;
-        for value in [etag.clone(), HeaderValue::from_static("*")] {
-            let mut req = request(path);
-            req.headers_mut().insert(header::IF_NONE_MATCH, value);
-            let response = router.clone().oneshot(req).await.unwrap();
-            assert_eq!(response.status(), StatusCode::NOT_MODIFIED);
-            assert_eq!(response.headers()[header::ETAG], etag);
-            assert_eq!(response.headers()[header::CACHE_CONTROL], "no-cache");
-            assert!(bytes(response).await.is_empty());
+        let weak = format!("W/{etag}");
+        let unquoted = etag.trim_matches('"');
+
+        let matching_single = [
+            etag.clone(),
+            "*".into(),
+            " \t*\t ".into(),
+            weak.clone(),
+            format!("\"other\", {weak}"),
+            format!("{weak}, \"other\""),
+            format!("\"a,b\", {weak}"),
+            format!("\"\", {weak}"),
+            format!(" , {weak} , "),
+            format!("\t\"other\"\t,\t{weak}\t"),
+        ];
+        for value in &matching_single {
+            let res = send(&router, Method::GET, path, None, &[value]).await;
+            assert_not_modified(res, &etag).await;
         }
-        for value in [
-            "\"other\"".to_string(),
-            "malformed".to_string(),
-            format!("W/{}", etag.to_str().unwrap()),
-            format!("{}, \"other\"", etag.to_str().unwrap()),
-            "".to_string(),
+        for pair in [["\"other\"", weak.as_str()], [etag.as_str(), etag.as_str()]] {
+            let res = send(&router, Method::GET, path, None, &pair).await;
+            assert_not_modified(res, &etag).await;
+        }
+
+        let non_matching_single = [
+            "\"other\"".into(),
+            "W/\"other\"".into(),
+            format!("w/{etag}"),
+            format!("W/ {etag}"),
+            format!("W/W/{etag}"),
+            "\"*\"".into(),
+            "W/\"*\"".into(),
+            format!("*, {etag}"),
+            "W/*".into(),
+            String::new(),
+            "   ".into(),
+            ",".into(),
+            "malformed".into(),
+            unquoted.into(),
+            format!("\"a\"b\", {weak}"),
+            format!("\"unclosed, {weak}"),
+            format!("\"a b\", {weak}"),
+            format!("{etag} \"other\""),
+            format!("{etag}, malformed"),
+            format!("malformed, {weak}"),
+        ];
+        let lowercase_weak = format!("w/{etag}");
+        let non_matching_multi = [
+            ["*", "\"other\""],
+            [etag.as_str(), "malformed"],
+            ["\"other\"", lowercase_weak.as_str()],
+            ["\"other\"", "W/\"other\""],
+        ];
+        for validators in non_matching_single
+            .iter()
+            .map(|value| vec![value.as_str()])
+            .chain(non_matching_multi.iter().map(|pair| pair.to_vec()))
+        {
+            let res = send(&router, Method::GET, path, None, &validators).await;
+            assert_eq!(res.status(), StatusCode::OK);
+            assert_eq!(res.headers()[header::CONTENT_TYPE], "application/json");
+            assert_eq!(res.headers()[header::ETAG], etag.as_str());
+            assert_eq!(res.headers()[header::CACHE_CONTROL], "no-cache");
+            assert_eq!(bytes(res).await, expected);
+        }
+
+        for (validators, should_match) in [
+            (vec![], false),
+            (vec!["W/\"other\""], false),
+            (vec![etag.as_str()], true),
+            (vec![weak.as_str()], true),
         ] {
-            let mut req = request(path);
-            req.headers_mut()
-                .insert(header::IF_NONE_MATCH, value.parse().unwrap());
-            let response = router.clone().oneshot(req).await.unwrap();
-            assert_eq!(response.status(), StatusCode::OK);
-            assert_eq!(bytes(response).await, expected);
-        }
-        let mut req = request(path);
-        req.headers_mut()
-            .append(header::IF_NONE_MATCH, etag.clone());
-        req.headers_mut()
-            .append(header::IF_NONE_MATCH, etag.clone());
-        let response = router.clone().oneshot(req).await.unwrap();
-        assert_eq!(response.status(), StatusCode::OK);
-        assert_eq!(bytes(response).await, expected);
-        for validator in [None, Some(etag.clone())] {
-            let mut req = Request::head(path).body(Body::empty()).unwrap();
-            let expected_status = if let Some(value) = validator {
-                req.headers_mut().insert(header::IF_NONE_MATCH, value);
-                StatusCode::NOT_MODIFIED
+            let res = send(&router, Method::HEAD, path, None, &validators).await;
+            if should_match {
+                assert_not_modified(res, &etag).await;
             } else {
-                StatusCode::OK
-            };
-            let response = router.clone().oneshot(req).await.unwrap();
-            assert_eq!(response.status(), expected_status);
-            assert_eq!(response.headers()[header::ETAG], etag);
-            assert!(bytes(response).await.is_empty());
+                assert_eq!(res.status(), StatusCode::OK);
+                assert_eq!(res.headers()[header::CONTENT_TYPE], "application/json");
+                assert_eq!(res.headers()[header::ETAG], etag.as_str());
+                assert_eq!(res.headers()[header::CACHE_CONTROL], "no-cache");
+                assert!(bytes(res).await.is_empty());
+            }
         }
     }
+}
+
+#[tokio::test]
+async fn compressed_and_identity_representations_revalidate_with_emitted_validators() {
+    let router = gzip_proxy::router();
+    let mut emitted_weak_etags = Vec::new();
+    for path in PATHS {
+        let identity = send(&router, Method::GET, path, Some("identity"), &[]).await;
+        assert_eq!(identity.status(), StatusCode::OK);
+        assert_eq!(identity.headers()[header::CONTENT_TYPE], "application/json");
+        assert!(!identity.headers().contains_key(header::CONTENT_ENCODING));
+        let strong = identity.headers()[header::ETAG]
+            .to_str()
+            .unwrap()
+            .to_owned();
+        assert!(strong.starts_with('"'));
+        let expected = bytes(identity).await;
+
+        let res = send(&router, Method::GET, path, Some("identity"), &[&strong]).await;
+        assert_not_modified(res, &strong).await;
+
+        for different in ["\"other\"", "W/\"other\""] {
+            let res = send(&router, Method::GET, path, Some("identity"), &[different]).await;
+            assert_eq!(res.status(), StatusCode::OK);
+            assert!(!res.headers().contains_key(header::CONTENT_ENCODING));
+            assert_eq!(res.headers()[header::ETAG], strong.as_str());
+            assert_eq!(bytes(res).await, expected);
+        }
+
+        let compressed = send(&router, Method::GET, path, Some("gzip"), &[]).await;
+        assert_eq!(compressed.status(), StatusCode::OK);
+        assert_eq!(compressed.headers()[header::CONTENT_ENCODING], "gzip");
+        assert_eq!(compressed.headers()[header::VARY], "accept-encoding");
+        assert_eq!(
+            compressed.headers()[header::CONTENT_TYPE],
+            "application/json"
+        );
+        let weak = compressed.headers()[header::ETAG]
+            .to_str()
+            .unwrap()
+            .to_owned();
+        assert_eq!(weak, format!("W/{strong}"));
+        let compressed_body = bytes(compressed).await;
+        assert_ne!(compressed_body, expected);
+        assert_eq!(
+            gzip_proxy::decode_stored(&compressed_body),
+            expected.as_ref()
+        );
+        emitted_weak_etags.push((path, weak.clone(), expected.clone()));
+
+        let list = format!("\"other\", {weak}");
+        for (encoding, validator) in [
+            ("gzip", weak.as_str()),
+            ("gzip", list.as_str()),
+            ("gzip", "*"),
+            ("identity", weak.as_str()),
+            ("gzip", strong.as_str()),
+        ] {
+            let res = send(&router, Method::GET, path, Some(encoding), &[validator]).await;
+            assert_not_modified(res, &strong).await;
+        }
+
+        for different in ["W/\"other\"", "\"other\""] {
+            let res = send(&router, Method::GET, path, Some("gzip"), &[different]).await;
+            assert_eq!(res.status(), StatusCode::OK);
+            assert_eq!(res.headers()[header::CONTENT_ENCODING], "gzip");
+            assert_eq!(res.headers()[header::CONTENT_TYPE], "application/json");
+            assert_eq!(res.headers()[header::ETAG], weak.as_str());
+            assert_eq!(
+                gzip_proxy::decode_stored(&bytes(res).await),
+                expected.as_ref()
+            );
+        }
+
+        let head_ok = send(&router, Method::HEAD, path, Some("gzip"), &["W/\"other\""]).await;
+        assert_eq!(head_ok.status(), StatusCode::OK);
+        assert_eq!(head_ok.headers()[header::ETAG], weak.as_str());
+        assert!(bytes(head_ok).await.is_empty());
+
+        let head_304 = send(&router, Method::HEAD, path, Some("gzip"), &[&weak]).await;
+        assert_not_modified(head_304, &strong).await;
+    }
+
+    // Weak ETag from one document must not validate the other document.
+    for (index, (path, weak, expected)) in emitted_weak_etags.iter().enumerate() {
+        let other_weak = &emitted_weak_etags[1 - index].1;
+        assert_ne!(weak, other_weak);
+        let res = send(&router, Method::GET, path, Some("gzip"), &[other_weak]).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(res.headers()[header::ETAG], weak.as_str());
+        assert_eq!(
+            gzip_proxy::decode_stored(&bytes(res).await),
+            expected.as_ref()
+        );
+    }
+}
+
+#[test]
+fn if_none_match_handles_obs_text_and_rejects_control_bytes_in_entity_tags() {
+    let target = HeaderValue::from_static("\"abc\"");
+    let mut valid = HeaderMap::new();
+    valid.insert(
+        header::IF_NONE_MATCH,
+        HeaderValue::from_bytes(b"\"caf\xe9\", W/\"abc\"").unwrap(),
+    );
+    assert!(if_none_match(&valid, &target));
+    assert_eq!(
+        parse_entity_tag_list(b"\"bad\x7f\", W/\"abc\"", b"\"abc\""),
+        None
+    );
+    assert_eq!(
+        parse_entity_tag_list(b"\"bad\x00\", W/\"abc\"", b"\"abc\""),
+        None
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

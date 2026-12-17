@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { SandboxDetail } from '../api/types';
+import { sandboxHasParkedRuntimeUpdate } from './parkedRuntimeUpdate';
 
 interface RecoveryObservation {
   readonly sandboxId: string;
@@ -9,9 +10,10 @@ interface RecoveryObservation {
 
 /** Completion feedback requires a recovery-to-active observation in this view. */
 export function useRecoveryCompletion(sandbox: SandboxDetail, stale: boolean) {
-  const purpose = sandbox.lifecycle?.operation?.purpose;
-  const recovering = sandbox.status === 'reviving' || purpose === 'revive';
-  const active = sandbox.status === 'active' && purpose === undefined;
+  const kind = sandbox.lifecycle?.operation?.opKind;
+  const recovering = sandbox.status === 'reviving' || kind === 'revive_sandbox';
+  const active =
+    sandbox.status === 'active' && kind === undefined && !sandboxHasParkedRuntimeUpdate(sandbox);
   const snapshot = `${sandbox.id}:${recovering}:${active}:${stale}`;
   const [previous, setPrevious] = useState(snapshot);
   const [observation, setObservation] = useState<RecoveryObservation>({

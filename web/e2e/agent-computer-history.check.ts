@@ -52,7 +52,7 @@ test('LOCAL output-only updates retain command scrollback and explicit missing o
       route.fulfill({ json: { path: '', entries: [] } }),
     );
     await page.goto('/agents/agt_contract');
-    await page.getByRole('button', { name: 'Show Agent computer', exact: true }).click();
+    await page.getByRole('button', { name: 'Terminal output', exact: true }).click();
     const computer = page.getByRole('complementary', { name: 'Agent computer', exact: true });
     await computer.getByRole('tab', { name: 'Operations' }).click();
     const partial = computer.getByRole('article', {
@@ -153,7 +153,7 @@ test('LOCAL ten thousand operation turns keep complete scrollback while assistan
       route.fulfill({ json: { path: '', entries: [] } }),
     );
     await page.goto('/agents/agt_contract');
-    await page.getByRole('button', { name: 'Show Agent computer', exact: true }).click();
+    await page.getByRole('button', { name: 'Terminal output', exact: true }).click();
     const computer = page.getByRole('complementary', { name: 'Agent computer', exact: true });
     await computer.getByRole('tab', { name: 'Operations' }).click();
     await expect(
@@ -165,7 +165,7 @@ test('LOCAL ten thousand operation turns keep complete scrollback while assistan
     ).toBeVisible();
     const output = await computer.getByText('proof-10000', { exact: true }).elementHandle();
     await page.evaluate(() => {
-      const output = document.querySelector('#computer-page-activity')!;
+      const output = document.querySelector('[data-tab-panel="activity"]')!;
       const observed = {
         changes: 0,
         observer: new MutationObserver((changes) => {
@@ -195,7 +195,7 @@ test('LOCAL ten thousand operation turns keep complete scrollback while assistan
       ),
     ).toBe(0);
     await computer.getByRole('tab', { name: 'Files', exact: true }).click();
-    await expect(page.locator('#computer-page-activity')).toBeHidden();
+    await expect(page.locator('[data-tab-panel="activity"]')).toBeHidden();
     await computer.getByRole('tab', { name: 'Operations', exact: true }).click();
     await expect(computer.locator('article')).toHaveCount(10_000);
     await page.screenshot({ path: info.outputPath('computer-10000-turns.png') });

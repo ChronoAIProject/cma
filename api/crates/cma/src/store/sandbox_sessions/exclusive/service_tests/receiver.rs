@@ -1,4 +1,5 @@
 //! Shared receiver fixture models one runtime, not shared AM memory.
+use layer3_adapter::desktop_ownership::{DesktopOpenError, DesktopOwnedRuntime};
 use layer3_adapter::*;
 use mongodb::{bson::doc, Database};
 use std::{
@@ -195,30 +196,45 @@ impl DesktopConnection for Socket {
 }
 
 #[async_trait::async_trait]
-impl SandboxAdapter for Receiver {
-    async fn desktop_ownership_challenge(
-        &self,
-        _: &RuntimeHandle,
-    ) -> Result<DesktopOwnershipChallenge> {
+impl DesktopOwnedRuntime for Receiver {
+    async fn challenge(&self, _: &RuntimeHandle) -> Result<DesktopOwnershipChallenge> {
         Ok(self.state.challenge().await)
     }
-    async fn open_desktop_owned(
+    async fn open(
+        &self,
+        handle: &RuntimeHandle,
+        claim: &DesktopOwnership,
+        challenge: &DesktopOwnershipChallenge,
+    ) -> Result<DesktopConnectionHandle> {
+        self.open_fenced(handle, claim, challenge)
+            .await
+            .map_err(|failure| failure.error)
+    }
+
+    async fn open_fenced(
         &self,
         _: &RuntimeHandle,
         claim: &DesktopOwnership,
         challenge: &DesktopOwnershipChallenge,
-    ) -> Result<DesktopConnectionHandle> {
+    ) -> std::result::Result<DesktopConnectionHandle, DesktopOpenError> {
         self.committed(claim).await;
         match self.fail_open.load(Ordering::SeqCst) {
             1 => {
-                return Err(AdapterError::Unsupported(
+                return Err(DesktopOpenError::released(AdapterError::Unsupported(
                     "fixture receiver unsupported".into(),
-                ))
+                )));
             }
-            2 => return Err(AdapterError::Rejected("fixture uncertain open".into())),
+            2 => {
+                return Err(DesktopOpenError::uncertain(AdapterError::Rejected(
+                    "fixture uncertain open".into(),
+                )));
+            }
             _ => {}
         }
-        self.state.install(claim, challenge).await?;
+        self.state
+            .install(claim, challenge)
+            .await
+            .map_err(DesktopOpenError::uncertain)?;
         Ok(Box::new(Socket {
             state: self.state.clone(),
             epoch: Some(claim.epoch),
@@ -233,6 +249,14 @@ impl SandboxAdapter for Receiver {
             })),
         }))
     }
+}
+
+#[async_trait::async_trait]
+impl SandboxAdapter for Receiver {
+    fn desktop_ownership(&self, _: &RuntimeHandle) -> Option<&dyn DesktopOwnedRuntime> {
+        Some(self)
+    }
+
     async fn open_desktop(&self, _: &RuntimeHandle) -> Result<DesktopConnectionHandle> {
         self.legacy_opens.fetch_add(1, Ordering::SeqCst);
         Ok(Box::new(Socket {
@@ -248,82 +272,6 @@ impl SandboxAdapter for Receiver {
     async fn provision(&self, _spec: &SandboxSpec) -> Result<RuntimeHandle> {
         panic!("unexpected runtime effect")
     }
-    async fn run_install(
-        &self,
-        _handle: &RuntimeHandle,
-        _request: &InstallRequest,
-    ) -> Result<InstallReceipt> {
-        panic!("unexpected runtime effect")
-    }
-    async fn deliver_credential(
-        &self,
-        _handle: &RuntimeHandle,
-        _frame: CredentialFrame,
-    ) -> Result<()> {
-        panic!("unexpected runtime effect")
-    }
-    async fn prepare_workspace(
-        &self,
-        _handle: &RuntimeHandle,
-        _request: &WorkspaceRequest,
-    ) -> Result<WorkspaceReceipt> {
-        panic!("unexpected runtime effect")
-    }
-    async fn run_workspace_setup(
-        &self,
-        _handle: &RuntimeHandle,
-        _request: &WorkspaceSetupRequest,
-    ) -> Result<SetupReceipt> {
-        panic!("unexpected runtime effect")
-    }
-    async fn remove_workspace(
-        &self,
-        _handle: &RuntimeHandle,
-        _request: &WorkspaceRemoveRequest,
-    ) -> Result<()> {
-        panic!("unexpected runtime effect")
-    }
-    async fn add_worktree(
-        &self,
-        _handle: &RuntimeHandle,
-        _authority_fence: u64,
-        _request: &WorktreeRequest,
-    ) -> Result<WorktreeReceipt> {
-        panic!("unexpected runtime effect")
-    }
-    async fn remove_worktree(
-        &self,
-        _handle: &RuntimeHandle,
-        _authority_fence: u64,
-        _request: &WorktreeRef,
-    ) -> Result<()> {
-        panic!("unexpected runtime effect")
-    }
-    async fn materialize_agent_home(
-        &self,
-        _handle: &RuntimeHandle,
-        _authority_fence: u64,
-        _request: &AgentHomeRequest,
-    ) -> Result<()> {
-        panic!("unexpected runtime effect")
-    }
-    async fn remove_agent_home(
-        &self,
-        _handle: &RuntimeHandle,
-        _authority_fence: u64,
-        _request: &AgentHomeRemoveRequest,
-    ) -> Result<()> {
-        panic!("unexpected runtime effect")
-    }
-    async fn open_agent(
-        &self,
-        _handle: &RuntimeHandle,
-        _authority_fence: u64,
-        _request: &AgentOpenRequest,
-        _updates: mpsc::Sender<ConversationUpdate>,
-    ) -> Result<ConversationChannel> {
-        panic!("unexpected runtime effect")
-    }
     async fn reconnect_agent(
         &self,
         _handle: &RuntimeHandle,
@@ -332,31 +280,6 @@ impl SandboxAdapter for Receiver {
         _conversation_id: &str,
         _updates: mpsc::Sender<ConversationUpdate>,
     ) -> Result<ConversationChannel> {
-        panic!("unexpected runtime effect")
-    }
-    async fn close_agent(
-        &self,
-        _handle: &RuntimeHandle,
-        _authority_fence: u64,
-        _request: &AgentCloseRequest,
-    ) -> Result<()> {
-        panic!("unexpected runtime effect")
-    }
-    async fn capture_agent(
-        &self,
-        _handle: &RuntimeHandle,
-        _agent: &AgentSlot,
-    ) -> Result<ConversationSnapshot> {
-        panic!("unexpected runtime effect")
-    }
-    async fn checkpoint(
-        &self,
-        _handle: &RuntimeHandle,
-        _request: &CheckpointRequest,
-    ) -> Result<CheckpointReceipt> {
-        panic!("unexpected runtime effect")
-    }
-    async fn restore(&self, _handle: &RuntimeHandle, _request: &RestoreRequest) -> Result<()> {
         panic!("unexpected runtime effect")
     }
     async fn resources(&self, _handle: &RuntimeHandle) -> Result<ResourceReading> {

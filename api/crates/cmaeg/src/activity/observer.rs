@@ -132,6 +132,28 @@ impl ActivityObserver for ObservedActivity {
     ) {
         self.console.refused(record, source, event, reason);
     }
+    fn source_refused<'a>(
+        &'a self,
+        owner: &'a str,
+        record: &'a RecordId,
+        receipt: super::ChannelActivity,
+        _received: time::OffsetDateTime,
+    ) -> BoxFuture<'a, Result<(), ()>> {
+        Box::pin(async move {
+            match tokio::time::timeout(
+                std::time::Duration::from_secs(6),
+                self.store.persist_refusal(owner, record.as_str(), &receipt),
+            )
+            .await
+            {
+                Ok(Ok(())) => Ok(()),
+                _ => {
+                    tracing::warn!("channel refusal activity confirmation unavailable");
+                    Err(())
+                }
+            }
+        })
+    }
     fn launched(
         &self,
         record: &RecordId,

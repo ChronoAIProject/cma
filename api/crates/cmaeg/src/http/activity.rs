@@ -19,6 +19,7 @@ use axum::{
     Json,
 };
 use cmaeg_core::problem::ProblemCode;
+use futures_util::StreamExt;
 use serde::Deserialize;
 use std::{convert::Infallible, time::Duration};
 use utoipa::IntoParams;
@@ -109,46 +110,22 @@ pub async fn stream(
             auth_headers.append(name, value.clone());
         }
     }
-    let stream = futures_util::stream::unfold(
+    // Spread idle work across subscriptions opened or notified together.
+    let idle_phase = Duration::from_millis(500 + (uuid::Uuid::new_v4().as_u128() % 500) as u64);
+    let changes = futures_util::stream::unfold(
         (
             state,
             creator,
             id,
             record,
             updates,
-            Some(first),
             page.cursor,
-            deadline,
             auth_headers,
+            None,
         ),
-        |(
-            state,
-            creator,
-            id,
-            record,
-            mut updates,
-            mut first,
-            mut cursor,
-            deadline,
-            auth_headers,
-        )| async move {
-            if let Some(event) = first.take() {
-                return Some((
-                    Ok::<_, Infallible>(event),
-                    (
-                        state,
-                        creator,
-                        id,
-                        record,
-                        updates,
-                        first,
-                        cursor,
-                        deadline,
-                        auth_headers,
-                    ),
-                ));
-            }
-            let mut refresh_at = tokio::time::Instant::now() + Duration::from_secs(1);
+        move |(state, creator, id, record, mut updates, mut cursor, auth_headers, next_refresh)| async move {
+            let mut refresh_at =
+                next_refresh.unwrap_or_else(|| tokio::time::Instant::now() + idle_phase);
             loop {
                 // A draining Gateway and its replacement can both commit to
                 // shared records. Local notifications give immediate delivery;
@@ -173,7 +150,7 @@ pub async fn stream(
                     if current != creator {
                         return None;
                     }
-                    management::load(&state, &creator, &id).await.ok()?;
+                    management::inspect(&state, &creator, &id).await.ok()?;
                     state
                         .activity
                         .latest_if_changed(
@@ -186,7 +163,14 @@ pub async fn stream(
                 };
                 let bound = deadline.min(tokio::time::Instant::now() + Duration::from_secs(5));
                 let page = tokio::time::timeout_at(bound, read).await.ok()??;
-                refresh_at = tokio::time::Instant::now() + Duration::from_secs(1);
+                let now = tokio::time::Instant::now();
+                refresh_at = if refresh {
+                    now + Duration::from_secs(1)
+                } else {
+                    // A local change already checked authority. Postpone a nearby
+                    // poll while preserving the spacing of completed periodic reads.
+                    refresh_at.max(now + idle_phase)
+                };
                 let Some(page) = page else { continue };
                 if !reset && page.cursor == cursor {
                     continue;
@@ -201,15 +185,16 @@ pub async fn stream(
                         id,
                         record,
                         updates,
-                        first,
                         cursor,
-                        deadline,
                         auth_headers,
+                        Some(refresh_at),
                     ),
                 ));
             }
         },
     );
+    let stream =
+        futures_util::stream::once(std::future::ready(Ok::<_, Infallible>(first))).chain(changes);
     let mut response = no_store(
         Sse::new(stream)
             .keep_alive(KeepAlive::new().interval(Duration::from_secs(15)))
@@ -232,13 +217,15 @@ pub(super) async fn owned(
     creator: &Creator,
     id: &cmaeg_core::ids::ChannelId,
 ) -> Result<management::LoadedChannel, ManagementError> {
-    tokio::time::timeout(Duration::from_secs(3), management::load(state, creator, id))
-        .await
-        .unwrap_or_else(|_| {
-            Err(ManagementError::Record(
-                crate::records::RecordError::Unavailable(
-                    "channel activity authorization timed out".into(),
-                ),
-            ))
-        })
+    let (channel, _) = tokio::time::timeout(
+        Duration::from_secs(3),
+        management::inspect(state, creator, id),
+    )
+    .await
+    .map_err(|_| {
+        ManagementError::Record(crate::records::RecordError::Unavailable(
+            "channel activity authorization timed out".into(),
+        ))
+    })??;
+    Ok(channel)
 }

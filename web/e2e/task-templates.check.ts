@@ -1,100 +1,33 @@
-import { test, expect, type Page } from '@playwright/test';
-import { LocalStartup } from './agent-startup-fixtures';
+import { selectHomeTemplate } from './home-simplification.fixture';
+import { test, expect } from '@playwright/test';
+import { registerFirstVisitTemplateCases } from './task-templates-first-visit.cases';
+import { cases, fixture, settle } from './task-templates.fixture';
 import { registerRedesignTemplateCases } from './redesign-home.cases';
 
 registerRedesignTemplateCases();
+registerFirstVisitTemplateCases();
 
-const cases = [
-  { id: 'research', name: 'Research a topic', fields: [['Topic', 'Synthetic research', 'topic']] },
-  {
-    id: 'spreadsheet',
-    name: 'Analyze a spreadsheet',
-    fields: [['Spreadsheet link', 'https://example.com/data.csv', 'link']],
-  },
-  {
-    id: 'document',
-    name: 'Write a document',
-    fields: [
-      ['Document type', 'report', 'type'],
-      ['Subject', 'synthetic data', 'subject'],
-      ['Audience', 'readers', 'audience'],
-    ],
-  },
-  { id: 'website', name: 'Build a website', fields: [['Project', 'synthetic project', 'project']] },
-  {
-    id: 'code',
-    name: 'Write code',
-    fields: [
-      ['Language', 'Python', 'language'],
-      ['What should the code do?', 'prints [1, 2, 3]', 'behavior'],
-    ],
-  },
-] as const;
-async function settle(page: Page) {
-  await expect
-    .poll(() =>
-      page.locator('.frame__center').evaluate((node) => node.getBoundingClientRect().right),
-    )
-    .toBe(page.viewportSize()!.width);
-  await page.evaluate(() => document.fonts.ready);
-}
-async function fixture(page: Page, baseURL: string, supported = true) {
-  const boundary = new LocalStartup();
-  const writes: { body: Record<string, unknown>; key: string | undefined }[] = [];
-  await boundary.route(page, baseURL);
-  await page.route('**/openapi.json', async (route) => {
-    await route.fulfill({
-      json: {
-        openapi: '3.1.0',
-        info: { title: 'Synthetic', version: '1' },
-        paths: {},
-        'x-cma-task-templates-v1': supported,
-        components: {
-          schemas: {
-            AgentLifecycleCreateRequest: { properties: { initial_message: { type: 'string' } } },
-          },
-        },
-      },
-    });
-  });
-  await page.route('**/api/v2/ui/task-experience', (route) =>
-    route.fulfill({
-      json: {
-        object: 'cma.ui.task_experience',
-        schema_version: 1,
-        account_id: 'local-owner',
-        capabilities: {
-          task_home_admission: true,
-          desktop_enable: false,
-          suggested_followup_admission: false,
-          browser_takeover: false,
-          replay_presentation: false,
-        },
-      },
-    }),
-  );
-  await page.route('**/api/agent-manager/v1/agents', (route) => {
-    writes.push({
-      body: route.request().postDataJSON() as Record<string, unknown>,
-      key: route.request().headers()['idempotency-key'],
-    });
-    return route.abort('failed');
-  });
-  return { boundary, writes };
-}
-for (const theme of ['light', 'dark']) {
-  for (const item of cases) {
-    test(`LOCAL ${theme}: ${item.id} fields validate before one explicit task`, async ({
+const website = cases.find(({ id }) => id === 'website')!;
+for (const { theme, narrow, templates } of [
+  { theme: 'light', narrow: false, templates: cases },
+  { theme: 'dark', narrow: true, templates: cases },
+  { theme: 'light', narrow: true, templates: [website] },
+  { theme: 'dark', narrow: false, templates: [website] },
+] as const) {
+  for (const item of templates) {
+    const width = narrow ? 390 : item.id === 'website' ? 1600 : 1440;
+    test(`LOCAL ${theme}: ${item.id} fields validate before one explicit task at ${width}px`, async ({
       page,
       baseURL,
     }, info) => {
       const { boundary, writes } = await fixture(page, baseURL!);
-      await page.setViewportSize({ width: theme === 'dark' ? 390 : 1440, height: 900 });
+      await page.setViewportSize({ width, height: 900 });
       await page.emulateMedia({ reducedMotion: 'reduce' });
       await page.addInitScript((theme) => localStorage.setItem('cma:appearance', theme), theme);
       await page.goto('/');
       await settle(page);
-      await page.getByRole('button', { name: item.name, exact: true }).click();
+      await expect(page.getByRole('group', { name: 'Task templates' })).toBeVisible();
+      await selectHomeTemplate(page, item.name);
       const first = page.getByLabel(item.fields[0][0], { exact: true });
       await expect(first).toBeFocused();
       const start = page.getByRole('button', { name: 'Start task', exact: true });
@@ -141,7 +74,15 @@ for (const theme of ['light', 'dark']) {
         await expect(page.getByLabel(label, { exact: true })).toHaveValue(value);
       await expect(start).toBeEnabled();
       const previewText = await preview.textContent();
-      await expect(page.getByText(/↵ to run/)).toBeVisible();
+      if (item.id === 'website')
+        await expect(preview).toHaveText(
+          'Build a one-page website for synthetic project. Deliver a standalone index.html file that I can download and open directly in my browser.',
+        );
+      await expect(page.getByText(/↵ to run/)).toHaveCount(0);
+      await expect(preview).toHaveAttribute('aria-keyshortcuts', /^(Meta|Control)\+Enter$/);
+      await start.hover();
+      await expect(page.getByRole('tooltip')).toHaveText(/^Start task \((?:⌘|Ctrl) ↵\)$/);
+      await preview.hover();
       await expect(preview).not.toHaveAttribute('aria-live');
       expect(
         await preview.evaluate(
@@ -175,27 +116,73 @@ for (const theme of ['light', 'dark']) {
       await (theme === 'dark' ? preview : first).press(
         theme === 'dark' ? 'Meta+Enter' : 'Control+Enter',
       );
-      await expect(page.getByRole('button', { name: 'Recover original task' })).toBeVisible();
+      const recover = page.getByRole('button', { name: 'Recover original task' });
+      await expect(recover).toBeEnabled();
       expect(writes).toHaveLength(1);
       expect(writes[0]!.body).toEqual({
         name: 'New task',
         initial_message: previewText,
         template: {
           id: item.id,
-          version: 1,
+          version: item.id === 'website' ? 3 : 2,
           fields: Object.fromEntries(item.fields.map(([, value, key]) => [key, value])),
         },
       });
-      await first.fill('Later draft');
+      const followup = page.getByRole('textbox', { name: 'Follow-up message', exact: true });
+      await followup.fill('Later draft');
       await page.reload();
       await settle(page);
       await page.getByRole('button', { name: 'Recover original task' }).click();
       await expect.poll(() => writes.length).toBe(2);
       expect(writes[1]).toEqual(writes[0]);
-      await expect(first).toHaveValue('Later draft');
+      await expect(followup).toHaveValue('Later draft');
       expect(boundary.writes).toEqual([]);
       expect(boundary.unexpected).toEqual([]);
       expect(boundary.errors).toEqual([]);
+    });
+  }
+}
+
+for (const theme of ['light', 'dark'] as const) {
+  for (const width of [390, 1600]) {
+    test(`LOCAL ${theme} ${width}: switching templates restores focus and announces the new fields`, async ({
+      page,
+      baseURL,
+    }) => {
+      const { writes } = await fixture(page, baseURL!);
+      await page.setViewportSize({ width, height: 844 });
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
+      await page.goto('/');
+      await settle(page);
+      await selectHomeTemplate(page, 'Research a topic');
+      await expect(page.getByLabel('Topic', { exact: true })).toBeFocused();
+      const switcher = page.getByRole('button', { name: 'Templates', exact: true });
+      const menu = page.getByRole('menu', { name: 'Task templates' });
+      for (const [item, field, next, offset] of [
+        ['Write a document', 'Document type', 'Subject', 2],
+        ['Research a topic', 'Topic', 'Templates', 0],
+        ['Build a website', 'Project', 'Templates', 3],
+      ] as const) {
+        await switcher.press('Enter');
+        await expect(menu.getByRole('menuitem', { name: 'Research a topic' })).toBeFocused();
+        await page.keyboard.press('Home');
+        for (let index = 0; index < offset; index++) await page.keyboard.press('ArrowDown');
+        await expect(menu.getByRole('menuitem', { name: item, exact: true })).toBeFocused();
+        await page.keyboard.press('Enter');
+        const first = page.getByLabel(field, { exact: true });
+        await expect(first).toBeFocused();
+        await expect(first).toBeInViewport({ ratio: 1 });
+        await expect(page.getByText(`Template changed to ${item}.`)).toHaveAttribute(
+          'aria-live',
+          'polite',
+        );
+        await page.keyboard.press('Tab');
+        await expect(next === 'Templates' ? switcher : page.getByLabel(next)).toBeFocused();
+      }
+      await expect(page.getByLabel('Project', { exact: true })).toHaveValue('');
+      await expect(page.getByRole('button', { name: 'Start task', exact: true })).toBeDisabled();
+      expect(writes).toEqual([]);
     });
   }
 }
@@ -207,7 +194,7 @@ test('LOCAL unsupported template support preserves input and ordinary bracket te
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto('/');
   await settle(page);
-  await page.getByRole('button', { name: 'Research a topic', exact: true }).click();
+  await selectHomeTemplate(page, 'Research a topic');
   await page.getByLabel('Topic', { exact: true }).fill('Synthetic');
   await expect(page.getByRole('heading', { name: 'Task preview · read-only' })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Task preview · read-only' })).toHaveText(
@@ -242,7 +229,7 @@ for (const width of [1440, 390]) {
     await page.goto('/');
     await settle(page);
     await page.getByLabel('Your task').fill('My separate free-text draft');
-    await page.getByRole('button', { name: 'Write a document', exact: true }).click();
+    await selectHomeTemplate(page, 'Write a document');
     await page.getByLabel('Document type', { exact: true }).fill(' report ');
     await page.getByLabel('Subject', { exact: true }).fill('草稿 [subject]');
     const switchMode = page.getByRole('button', { name: 'Write a task without a template' });
@@ -273,11 +260,11 @@ for (const width of [1440, 390]) {
     await expect(page.getByRole('button', { name: 'Start task' })).toBeDisabled();
     await page.getByLabel('Subject', { exact: true }).press('Control+Enter');
     await expect(page.getByLabel('Audience', { exact: true })).toBeFocused();
-    await page.getByRole('button', { name: 'Write code', exact: true }).click();
+    await selectHomeTemplate(page, 'Write code');
     await page.getByLabel('Language', { exact: true }).fill('Python');
-    await page.getByRole('button', { name: 'Write a document', exact: true }).click();
+    await selectHomeTemplate(page, 'Write a document');
     await expect(page.getByLabel('Subject', { exact: true })).toHaveValue('草稿 [subject]');
-    await page.getByRole('button', { name: 'Write code', exact: true }).click();
+    await selectHomeTemplate(page, 'Write code');
     await expect(page.getByLabel('Language', { exact: true })).toHaveValue('Python');
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(
       true,
@@ -297,9 +284,10 @@ test('LOCAL complete conversion confirms replacement and keeps the template fiel
   await page.goto('/');
   await settle(page);
   await page.getByLabel('Your task').fill('Keep the existing draft until confirmation');
-  await page.getByRole('button', { name: 'Research a topic', exact: true }).click();
+  await selectHomeTemplate(page, 'Research a topic');
   await page.getByLabel('Topic', { exact: true }).fill('  Synthetic topic  ');
-  const preview = 'Research Synthetic topic and summarize the key findings, with links to sources.';
+  const preview =
+    'Research the following topic:\n\nSynthetic topic\n\nSummarize the key findings, with links to sources.';
   await page.getByRole('button', { name: 'Write a task without a template' }).click();
   const dialog = page.getByRole('dialog', { name: 'Replace your free-text draft?' });
   await dialog.getByRole('button', { name: 'Keep editing template' }).click();
@@ -323,7 +311,7 @@ test('LOCAL a storage refusal keeps the partial template and the prior saved dra
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto('/');
   await settle(page);
-  await page.getByRole('button', { name: 'Write a document', exact: true }).click();
+  await selectHomeTemplate(page, 'Write a document');
   await page.getByLabel('Subject', { exact: true }).fill('Saved subject');
   const stored = await page.evaluate(() =>
     Object.entries(sessionStorage).filter(([key]) => key.startsWith('cma:task-draft:')),
@@ -364,7 +352,7 @@ for (const width of [1440, 390]) {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.goto('/');
     await settle(page);
-    await page.getByRole('button', { name: 'Write a document', exact: true }).click();
+    await selectHomeTemplate(page, 'Write a document');
     await page.getByLabel('Document type', { exact: true }).fill(' report ');
     await page.getByLabel('Subject', { exact: true }).fill('  草稿 [subject]  ');
     await page.evaluate(() => {
@@ -398,7 +386,7 @@ for (const width of [1440, 390]) {
     });
     await recover.focus();
     await recover.press('Enter');
-    await expect(page.getByRole('alert')).toContainText('could not be saved');
+    await expect(page.getByRole('main').getByRole('alert')).toContainText('could not be saved');
     await expect(recover).toBeFocused();
     await expect(page.getByLabel('Subject', { exact: true })).toHaveValue('  草稿 [subject]  ');
     expect(

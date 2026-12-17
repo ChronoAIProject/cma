@@ -2,12 +2,14 @@
 mod acquisition;
 mod lease;
 mod output_generation;
+mod refresh_round;
+mod startup;
 use super::sandbox_mongo::MongoSandboxStore;
 use futures_util::TryStreamExt;
 use layer2_core::{
-    agent_ownership::{Member, OwnershipCoordinator},
+    agent_ownership::{Member, Membership, OwnershipCoordinator, PROTOCOL_VERSION},
     resource_access::ResourceAccessStore,
-    sandbox::{agent_observation::*, AgentReadError},
+    sandbox::{agent_observation::*, store::AgentStore, AgentReadError},
     AgentId,
 };
 use mongodb::{
@@ -23,46 +25,53 @@ const LEASE_MS: i64 = 15_000;
 pub(crate) struct MongoAgentObservation {
     source: Arc<MongoSandboxStore>,
     leases: Collection<Document>,
+    members: Collection<Document>,
     coordinator: Arc<OwnershipCoordinator>,
 }
 
 pub(crate) struct ObservationDestination {
     pub member: Member,
     pub authority: Arc<AgentObservationAuthority>,
+    pub reselected: bool,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum ObservationDestinationError {
+    #[error("observation member unavailable")]
+    MemberUnavailable,
+    #[error(transparent)]
+    Dependency(#[from] AgentReadError),
 }
 
 impl MongoAgentObservation {
-    pub(crate) async fn open(
-        source: Arc<MongoSandboxStore>,
-        coordinator: Arc<OwnershipCoordinator>,
-    ) -> Result<Arc<Self>, AgentReadError> {
-        let database = source.agents.namespace().db;
-        let database = source.client.database(&database);
-        super::schema::initialize_collections(&database, &[COLLECTION])
-            .await
-            .map_err(unavailable)?;
-        // The implicit unique _id index is the only access path. Epoch rows
-        // retain their watermark; correctness never relies on TTL cleanup.
-        Ok(Arc::new(Self {
-            leases: super::durability::majority_collection(&database, COLLECTION),
-            source,
-            coordinator,
-        }))
-    }
-
     pub(crate) async fn destination(
         &self,
         id: &AgentId,
         created_at: &str,
-    ) -> Result<ObservationDestination, AgentReadError> {
+    ) -> Result<ObservationDestination, ObservationDestinationError> {
+        self.resolve_destination(id, created_at, true).await
+    }
+
+    pub(crate) async fn peer_destination(
+        &self,
+        id: &AgentId,
+        created_at: &str,
+    ) -> Result<ObservationDestination, ObservationDestinationError> {
+        self.resolve_destination(id, created_at, false).await
+    }
+
+    async fn resolve_destination(
+        &self,
+        id: &AgentId,
+        created_at: &str,
+        allow_acquisition: bool,
+    ) -> Result<ObservationDestination, ObservationDestinationError> {
         let started = Instant::now();
         if !self.coordinator.is_ready() {
-            return Err(unavailable("member unavailable"));
+            return Err(ObservationDestinationError::MemberUnavailable);
         }
-        let membership = layer2_core::agent_ownership::bounded(self.coordinator.store.membership())
-            .await
-            .map_err(unavailable)?;
-        membership.require_compatible().map_err(unavailable)?;
+        let mut membership = self.observation_membership().await?;
+        let mut replace = None;
         if let Some(row) = self
             .leases
             .find_one(doc! {"_id": id.as_str()})
@@ -70,37 +79,87 @@ impl MongoAgentObservation {
             .map_err(unavailable)?
         {
             let retained = lease::read(&row)?;
-            if retained.expires > membership.now_ms {
-                return lease::destination(retained, created_at, &membership, started);
+            if retained.token.created_at != created_at {
+                return Err(unavailable("read custody incarnation changed").into());
             }
+            if retained.expires > membership.now_ms {
+                let token = retained.token.clone();
+                let active = if allow_acquisition && lease::needs_renewal(&retained, &membership) {
+                    if let Some(extended) = self.extend_retained(&token).await? {
+                        membership = self.observation_membership().await?;
+                        if !self.coordinator.is_ready() {
+                            return Err(ObservationDestinationError::MemberUnavailable);
+                        }
+                        Some(lease::read(&extended)?)
+                    } else {
+                        None
+                    }
+                } else {
+                    Some(retained)
+                };
+                if let Some(retained) = active {
+                    match lease::destination(retained, created_at, &membership, started) {
+                        Err(ObservationDestinationError::MemberUnavailable)
+                            if allow_acquisition =>
+                        {
+                            replace = Some(token);
+                        }
+                        result => return result,
+                    }
+                }
+            }
+        }
+        // A forwarded request verifies custody chosen by ingress. Replacing an
+        // owner here could turn one public attempt into two acquisition flows.
+        if !allow_acquisition {
+            return Err(ObservationDestinationError::MemberUnavailable);
         }
         // Reuse the native owner's placement when it exists, but do not acquire
         // or renew a native effect lease merely to read a stopped Agent's log.
         let native = layer2_core::agent_ownership::bounded(self.coordinator.store.owner(id))
             .await
             .map_err(unavailable)?;
+        let parent = self
+            .source
+            .get_agent(id)
+            .await
+            .map_err(unavailable)?
+            .filter(|agent| agent.created_at == created_at)
+            .ok_or_else(|| unavailable("read custody incarnation changed"))?
+            .sandbox_id;
+        let preferred = crate::agent_manager::shard_router::preferred_member(&parent, &membership)
+            .map_err(unavailable)?;
         let selected = native
             .as_ref()
-            .and_then(|owner| {
-                membership.members.iter().find(|member| {
-                    member.instance_id == owner.token.instance_id
-                        && member.is_live(membership.now_ms)
-                        && !member.draining
-                })
-            })
-            .or_else(|| {
-                layer2_core::agent_ownership::candidates(id, &membership, None)
-                    .ok()
-                    .and_then(|candidates| candidates.first().copied())
-            })
-            .ok_or_else(|| unavailable("no eligible observation member"))?;
-        let row = self.acquire(id, created_at, &selected.instance_id).await?;
-        lease::destination(lease::read(&row)?, created_at, &membership, started)
+            .and_then(|owner| lease::serving_member(&owner.token.instance_id, &membership))
+            .or(preferred)
+            .ok_or(ObservationDestinationError::MemberUnavailable)?;
+        let row = self
+            .acquire(id, created_at, &selected.instance_id, replace.as_ref())
+            .await?;
+        let current_membership = self.observation_membership().await?;
+        if !self.coordinator.is_ready() {
+            return Err(ObservationDestinationError::MemberUnavailable);
+        }
+        let mut destination =
+            lease::destination(lease::read(&row)?, created_at, &current_membership, started)?;
+        destination.reselected =
+            replace.is_some_and(|previous| previous != destination.authority.token);
+        Ok(destination)
     }
 
-    async fn moved_native_owners(
+    async fn observation_membership(&self) -> Result<Membership, AgentReadError> {
+        let membership = layer2_core::agent_ownership::bounded(self.coordinator.store.membership())
+            .await
+            .map_err(unavailable)?;
+        membership.require_compatible().map_err(unavailable)?;
+        Ok(membership)
+    }
+
+    async fn retire_moved_observers(
         &self,
-        ids: &[AgentId],
+        ids: &mut Vec<AgentId>,
+        tokens: &[AgentObservationToken],
     ) -> Result<std::collections::BTreeSet<String>, AgentReadError> {
         if ids.is_empty() {
             return Ok(Default::default());
@@ -123,9 +182,15 @@ impl MongoAgentObservation {
             .try_collect()
             .await
             .map_err(unavailable)?;
-        rows.into_iter()
+        let moved = rows
+            .into_iter()
             .map(|row| row.get_str("_id").map(str::to_owned).map_err(unavailable))
-            .collect()
+            .collect::<Result<std::collections::BTreeSet<_>, _>>()?;
+        if !moved.is_empty() {
+            self.expire_observers(tokens, &moved).await?;
+            ids.retain(|id| !moved.contains(id.as_str()));
+        }
+        Ok(moved)
     }
 
     async fn refresh_inner(
@@ -145,16 +210,33 @@ impl MongoAgentObservation {
             return Err(unavailable("observation belongs to a peer"));
         }
         let started = Instant::now();
-        let round = uuid::Uuid::new_v4().to_string();
+        // Member incarnations are single-use. Allocate each refresh round under
+        // the same live incarnation that its per-Agent observation tokens name.
+        let expired = |token: &AgentObservationToken| AgentObservationRefresh {
+            token: token.clone(),
+            until: started,
+            snapshot: None,
+        };
+        let Some(round) = self
+            .allocate_refresh_round(started + Duration::from_secs(2))
+            .await?
+        else {
+            // Confirmed loss of membership expires this reader's entire cohort.
+            return Ok(tokens.iter().map(expired).collect());
+        };
+        let prior_round =
+            doc! {"$convert": {"input": "$round", "to": "long", "onError": 0, "onNull": 0}};
+        let round_text = round.to_string();
         let filters: Vec<_> = tokens.iter().map(lease::filter).collect::<Result<_, _>>()?;
         self.leases
             .update_many(
                 doc! {"$or": &filters, "$expr": {"$and": [
-                    {"$gt": ["$expires_at", "$$NOW"]}, {"$lte": ["$next_refresh_at", "$$NOW"]}
+                    {"$gt": ["$expires_at", "$$NOW"]}, {"$lte": ["$next_refresh_at", "$$NOW"]},
+                    {"$lt": [prior_round, round]}
                 ]}},
                 vec![doc! {"$set": {
                     "expires_at": {"$add": ["$$NOW", LEASE_MS]},
-                    "next_refresh_at": {"$add": ["$$NOW", 1000_i64]}, "round": &round,
+                    "next_refresh_at": {"$add": ["$$NOW", 1000_i64]}, "round": &round_text,
                 }}],
             )
             .await
@@ -178,13 +260,13 @@ impl MongoAgentObservation {
                 .map_err(unavailable)?
                 .timestamp_millis();
             let value = lease::read(&row)?;
-            let claimed = row.get_str("round").map_err(unavailable)? == round;
+            let claimed = row.get_str("round").map_err(unavailable)? == round_text;
             let id = value.token.agent_id.to_string();
             if retained.insert(id, (value, now, claimed)).is_some() {
                 return Err(unavailable("duplicate read custody"));
             }
         }
-        let ids: Vec<_> = tokens
+        let mut ids: Vec<_> = tokens
             .iter()
             .filter(|token| {
                 retained
@@ -198,7 +280,9 @@ impl MongoAgentObservation {
         if !self.coordinator.is_ready() {
             return Err(unavailable("member expired during observation"));
         }
-        let moved = self.moved_native_owners(&ids).await?;
+        for id in self.retire_moved_observers(&mut ids, tokens).await? {
+            retained.remove(&id);
+        }
         let snapshots = self
             .source
             .agent_observation_snapshots(&ids)
@@ -216,16 +300,10 @@ impl MongoAgentObservation {
             .iter()
             .map(|token| {
                 let Some((lease, now, claimed)) = retained.remove(token.agent_id.as_str()) else {
-                    return Ok(AgentObservationRefresh {
-                        token: token.clone(),
-                        until: started,
-                        snapshot: None,
-                    });
+                    return Ok(expired(token));
                 };
                 let remaining = lease.expires.saturating_sub(now).max(0) as u64;
-                let snapshot = if moved.contains(token.agent_id.as_str()) {
-                    Some(Err(unavailable("native placement changed; reconnect")))
-                } else if claimed {
+                let snapshot = if claimed {
                     Some(
                         snapshots
                             .remove(token.agent_id.as_str())
@@ -254,7 +332,7 @@ impl AgentObservationStore for MongoAgentObservation {
         &self,
         ids: &[layer2_core::ids::AgentResponseId],
     ) -> Result<
-        Vec<Result<layer2_core::sandbox::agent_io::AdmittedAgentCommand, AgentReadError>>,
+        Vec<Result<layer2_core::sandbox::agent_observation::ObservedCommand, AgentReadError>>,
         AgentReadError,
     > {
         if ids.is_empty() || ids.len() > MAX_OBSERVATION_COHORT || !self.coordinator.is_ready() {
@@ -283,7 +361,12 @@ impl AgentObservationStore for MongoAgentObservation {
                 .response_id
                 .clone()
                 .ok_or_else(|| unavailable("command response absent"))?;
-            if records.insert(id, record).is_some() {
+            let review_required = super::agent_commands::command_requires_review(&record, &row);
+            let command = layer2_core::sandbox::agent_observation::ObservedCommand {
+                record,
+                review_required,
+            };
+            if records.insert(id, command).is_some() {
                 return Err(unavailable("duplicate response command"));
             }
         }
@@ -353,7 +436,7 @@ impl AgentObservationStore for MongoAgentObservation {
                 lease::read(row).map(|lease| (lease.token.agent_id.to_string(), lease.token))
             })
             .collect::<Result<_, _>>()?;
-        let ids: Vec<_> = tokens
+        let mut ids: Vec<_> = tokens
             .iter()
             .filter(|token| {
                 token.instance_id == self.coordinator.instance_id
@@ -361,7 +444,7 @@ impl AgentObservationStore for MongoAgentObservation {
             })
             .map(|token| token.agent_id.clone())
             .collect();
-        let moved = self.moved_native_owners(&ids).await?;
+        self.retire_moved_observers(&mut ids, tokens).await?;
         let snapshots = self
             .source
             .agent_observation_snapshots(&ids)
@@ -378,9 +461,6 @@ impl AgentObservationStore for MongoAgentObservation {
         Ok(tokens
             .iter()
             .map(|token| {
-                if moved.contains(token.agent_id.as_str()) {
-                    return Err(unavailable("native placement changed; reconnect"));
-                }
                 let snapshot = snapshots
                     .remove(token.agent_id.as_str())
                     .ok_or_else(|| unavailable("read epoch changed"))?

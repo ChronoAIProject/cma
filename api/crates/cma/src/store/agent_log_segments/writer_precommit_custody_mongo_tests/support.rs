@@ -12,15 +12,11 @@ pub(super) fn deadline() -> String {
 }
 
 pub(super) async fn authority(f: &Fixture) -> Sandbox {
-    let mut parent = lifecycle_caller::parent(f).await;
-    parent
-        .work
-        .schedule(SandboxWorkStep::RunLifecycleOperation, now());
-    parent.revision += 1;
-    f.store
-        .save_sandbox(parent.revision - 1, parent.clone())
-        .await
-        .unwrap();
+    let parent = lifecycle_caller::native_pause_parent(f).await;
+    let parent = f
+        .store
+        .admit_parent_pause_fixture(&parent, "precommit-pause", "precommit-worker")
+        .await;
     f.store
         .create_worktree(Worktree {
             id: f.agent.worktree_id.clone(),

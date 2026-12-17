@@ -1,6 +1,7 @@
 import type { CreationProfile } from '../create/client';
 import type { AgentProfileContent, ProfileDraft } from '../profiles/client';
 import { validateFatherDraft, type FatherDraft } from './fatherDraft';
+import { readBotRecovery, writeBotRecovery } from '../state/botRecovery';
 
 export interface FatherReceipt {
   readonly version: 1;
@@ -12,13 +13,12 @@ export interface FatherReceipt {
   readonly published?: { readonly revision: number; readonly digest: string; readonly at: string };
 }
 
-const key = (owner: string) => `cma:bot-father:${JSON.stringify([location.origin, owner])}`;
 const positive = (value: unknown) => Number.isSafeInteger(value) && Number(value) > 0;
 const validKey = (value: unknown) =>
   typeof value === 'string' && /^[\x21-\x7e]{1,200}$/.test(value);
 
 export function readFatherReceipt(owner: string): FatherReceipt | undefined {
-  const raw = sessionStorage.getItem(key(owner));
+  const raw = readBotRecovery('profile', owner);
   if (raw === null) return undefined;
   const value = JSON.parse(raw) as FatherReceipt;
   if (
@@ -44,11 +44,11 @@ export function readFatherReceipt(owner: string): FatherReceipt | undefined {
 }
 
 export function retainFatherReceipt(value: FatherReceipt): void {
-  sessionStorage.setItem(key(value.owner), JSON.stringify(value));
+  writeBotRecovery('profile', value.owner, JSON.stringify(value));
 }
 
 export function clearFatherReceipt(owner: string): void {
-  sessionStorage.removeItem(key(owner));
+  writeBotRecovery('profile', owner, undefined);
 }
 
 export function fatherProfileDraft(draft: FatherDraft): ProfileDraft<AgentProfileContent> {

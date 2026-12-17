@@ -12,6 +12,7 @@ use super::{
     stt::{SttConfig, CMAEG_STT_MAX_BYTES},
     ConfigError, CMAEG_MEDIA_MAX_BYTES,
 };
+use crate::effective_config::{origins::Origins, registry};
 use std::path::PathBuf;
 
 pub const CMAEG_MEDIA_FFMPEG_DIR: &str = "CMAEG_MEDIA_FFMPEG_DIR";
@@ -124,7 +125,21 @@ fn directory(value: &str) -> Result<PathBuf, ConfigError> {
 
 /// Read the transformer's keys from the process environment.
 pub(super) fn config_from_env() -> Result<TransformerConfig, ConfigError> {
-    TransformerConfig::from_lookup(super::media::read_env)
+    let origins = Origins::default();
+    let config = TransformerConfig::from_lookup(|key| {
+        let input = match key {
+            CMAEG_MEDIA_VIDEO_FRAMES => origins.read(&registry::CMAEG_MEDIA_VIDEO_FRAMES),
+            CMAEG_MEDIA_FFMPEG_DIR => origins.read(&registry::CMAEG_MEDIA_FFMPEG_DIR),
+            _ => unreachable!("unregistered transformer input"),
+        };
+        super::media::media_input(key, input)
+    })?;
+    origins.resolve(
+        &registry::CMAEG_MEDIA_VIDEO_FRAMES,
+        u64::from(config.video_frames),
+    );
+    origins.masked(&registry::CMAEG_MEDIA_FFMPEG_DIR);
+    Ok(config)
 }
 
 #[cfg(test)]

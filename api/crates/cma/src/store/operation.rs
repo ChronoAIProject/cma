@@ -3,11 +3,13 @@
 use std::time::{Duration, SystemTime};
 
 use layer2_core::{OperationClaim, OperationReservation, OperationStore, StoreError};
+#[cfg(test)]
+use mongodb::Client;
 use mongodb::{
     bson::{doc, spec::BinarySubtype, Binary, Bson, DateTime},
     error::{Error, ErrorKind, WriteFailure},
     options::IndexOptions,
-    Client, Collection, IndexModel,
+    Collection, IndexModel,
 };
 use serde::{Deserialize, Serialize};
 
@@ -57,15 +59,22 @@ impl MongoOperationStore {
         Self::open(client, database).await
     }
 
+    #[cfg(test)]
     pub(super) async fn open(client: &Client, database: &str) -> Result<Self, StoreError> {
         let database = client.database(database);
-        schema::initialize_collections(&database, &[OPERATIONS]).await?;
-        let store = Self {
-            operations: majority_collection(&database, OPERATIONS),
-        };
-        store.ensure_expiry_index().await?;
-        tracing::info!("operation claim store ready");
-        Ok(store)
+        Self::prepare_schema(&database).await?;
+        Ok(Self::handles(&database))
+    }
+
+    pub(super) async fn prepare_schema(database: &mongodb::Database) -> Result<(), StoreError> {
+        schema::ensure_collections(database, &[OPERATIONS]).await?;
+        Self::handles(database).ensure_expiry_index().await
+    }
+
+    pub(super) fn handles(database: &mongodb::Database) -> Self {
+        Self {
+            operations: majority_collection(database, OPERATIONS),
+        }
     }
 
     async fn held(&self, claim: &OperationClaim) -> Result<Option<OperationDoc>, StoreError> {
@@ -81,30 +90,23 @@ impl MongoOperationStore {
     }
 
     async fn ensure_expiry_index(&self) -> Result<(), StoreError> {
-        self.operations
-            .create_index(expiry_index())
+        crate::store::schema::startup_indexes(&self.operations, [expiry_index()])
             .await
             .map_err(|error| {
                 StoreError::Unavailable(format!("operation outcome index: {error}"))
             })?;
         Ok(())
     }
-}
 
-#[async_trait::async_trait]
-impl OperationStore for MongoOperationStore {
-    async fn reserve(&self, claim: &OperationClaim) -> Result<OperationReservation, StoreError> {
+    async fn reserve_with_expiry(
+        &self,
+        claim: &OperationClaim,
+    ) -> Result<(OperationReservation, bool), StoreError> {
+        let mut replaced_expired = false;
         for _ in 0..RESERVATION_RETRIES {
             let now = SystemTime::now();
-            self.operations
-                .delete_one(expired_filter(claim, now))
-                .await
-                .map_err(|error| {
-                    StoreError::Unavailable(format!("expire operation claim: {error}"))
-                })?;
-
             match self.operations.insert_one(to_doc(claim)).await {
-                Ok(_) => return Ok(OperationReservation::Acquired),
+                Ok(_) => return Ok((OperationReservation::Acquired, replaced_expired)),
                 Err(error) if is_duplicate_key(&error) => {}
                 Err(error) => {
                     return Err(StoreError::Unavailable(format!(
@@ -117,29 +119,38 @@ impl OperationStore for MongoOperationStore {
                 // The expiry monitor may have removed the conflicting row
                 // between the insert and read. Retry the acquisition rather
                 // than reporting an operation that no longer exists.
+                replaced_expired = true;
                 continue;
             };
-            let fingerprint = fingerprint_bytes(&stored)?;
-            if fingerprint != claim.fingerprint() {
-                return Ok(OperationReservation::FingerprintMismatch);
-            }
-            if let Some(outcome) = stored.outcome {
-                if stored
+            if stored.outcome.is_some()
+                && stored
                     .expires_at
                     .is_some_and(|expires_at| expires_at.to_system_time() <= now)
-                {
-                    continue;
-                }
-                return Ok(OperationReservation::Complete(outcome.bytes));
+            {
+                self.operations
+                    .delete_one(expired_filter(claim, now))
+                    .await
+                    .map_err(|error| {
+                        StoreError::Unavailable(format!("expire operation claim: {error}"))
+                    })?;
+                replaced_expired = true;
+                continue;
+            }
+            let fingerprint = fingerprint_bytes(&stored)?;
+            if fingerprint != claim.fingerprint() {
+                return Ok((OperationReservation::FingerprintMismatch, false));
+            }
+            if let Some(outcome) = stored.outcome {
+                return Ok((OperationReservation::Complete(outcome.bytes), false));
             }
             if stored.recovery_required {
-                return Ok(OperationReservation::RecoveryRequired);
+                return Ok((OperationReservation::RecoveryRequired, false));
             }
             if stored
                 .lease_expires_at
                 .is_some_and(|deadline| deadline.to_system_time() > now)
             {
-                return Ok(OperationReservation::Pending);
+                return Ok((OperationReservation::Pending, false));
             }
 
             // The execution owner disappeared or exceeded its finite lease.
@@ -156,7 +167,7 @@ impl OperationStore for MongoOperationStore {
                     StoreError::Unavailable(format!("fence operation claim for recovery: {error}"))
                 })?;
             if result.matched_count == 1 {
-                return Ok(OperationReservation::RecoveryRequired);
+                return Ok((OperationReservation::RecoveryRequired, false));
             }
             // Completion or another recovery observer may have won between
             // the read and the fence. Re-read rather than guessing its state.
@@ -166,32 +177,28 @@ impl OperationStore for MongoOperationStore {
             "operation claim changed repeatedly during reservation".into(),
         ))
     }
+}
+
+#[async_trait::async_trait]
+impl OperationStore for MongoOperationStore {
+    async fn reserve(&self, claim: &OperationClaim) -> Result<OperationReservation, StoreError> {
+        self.reserve_with_expiry(claim)
+            .await
+            .map(|(reservation, _)| reservation)
+    }
+
+    async fn reserve_detailed(
+        &self,
+        claim: &OperationClaim,
+    ) -> Result<(OperationReservation, bool), StoreError> {
+        self.reserve_with_expiry(claim).await
+    }
 
     async fn complete(&self, claim: &OperationClaim, outcome: Vec<u8>) -> Result<(), StoreError> {
-        let stored_outcome = binary(outcome.clone());
-        let expires_at = SystemTime::now()
-            .checked_add(claim.outcome_retention())
-            .ok_or_else(|| {
-                StoreError::Malformed("operation outcome retention overflowed".into())
-            })?;
+        let (filter, update) = completion_update(claim, outcome.clone())?;
         let result = self
             .operations
-            .update_one(
-                doc! {
-                    "_id": id_bson(claim),
-                    "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-                    "claim_id": claim.claim_id(),
-                    "fingerprint": binary(claim.fingerprint().to_vec()),
-                    "outcome": Bson::Null,
-                },
-                doc! {
-                    "$set": {
-                        "outcome": stored_outcome,
-                        "recovery_required": false,
-                        "expires_at": DateTime::from_system_time(expires_at),
-                    }
-                },
-            )
+            .update_one(filter, update)
             .await
             .map_err(|error| {
                 StoreError::Unavailable(format!("complete operation claim: {error}"))
@@ -225,6 +232,34 @@ impl OperationStore for MongoOperationStore {
             )),
         }
     }
+
+    fn supports_folded_command_claim(&self) -> bool {
+        true
+    }
+}
+
+pub(super) fn completion_update(
+    claim: &OperationClaim,
+    outcome: Vec<u8>,
+) -> Result<(mongodb::bson::Document, mongodb::bson::Document), StoreError> {
+    let expires_at = SystemTime::now()
+        .checked_add(claim.outcome_retention())
+        .ok_or_else(|| StoreError::Malformed("operation outcome retention overflowed".into()))?;
+    let filter = doc! {
+        "_id": id_bson(claim),
+        "document_schema_version": DOCUMENT_SCHEMA_VERSION,
+        "claim_id": claim.claim_id(),
+        "fingerprint": binary(claim.fingerprint().to_vec()),
+        "outcome": Bson::Null,
+    };
+    let update = doc! {
+        "$set": {
+            "outcome": binary(outcome),
+            "recovery_required": false,
+            "expires_at": DateTime::from_system_time(expires_at),
+        }
+    };
+    Ok((filter, update))
 }
 
 fn to_doc(claim: &OperationClaim) -> OperationDoc {

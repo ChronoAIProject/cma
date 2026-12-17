@@ -9,7 +9,9 @@ type PeriodCoverage = Pick<
 export type AllocationCoverageEvidence = Pick<PeriodCoverage, 'complete'> &
   Partial<Omit<PeriodCoverage, 'complete'>>;
 
-export function allocationCoverage(value: AllocationCoverageEvidence) {
+export type AllocationScope = 'sandbox' | 'sandboxes';
+
+export function allocationCoverage(value: AllocationCoverageEvidence, scope: AllocationScope) {
   const coverage: Coverage =
     value.unknown_seconds !== undefined && BigInt(value.unknown_seconds) > 0n
       ? 'missing'
@@ -26,6 +28,10 @@ export function allocationCoverage(value: AllocationCoverageEvidence) {
       : coverage === 'unverified'
         ? 'None confirmed'
         : humanDuration(value.unknown_seconds);
+  const missingDurationLabel =
+    scope === 'sandboxes'
+      ? 'Confirmed missing duration (sum across Sandboxes)'
+      : 'Confirmed missing duration for this Sandbox';
   return {
     coverage,
     projected,
@@ -36,14 +42,14 @@ export function allocationCoverage(value: AllocationCoverageEvidence) {
           ? 'Coverage unverified'
           : 'Coverage verified',
     missingDuration,
+    missingDurationLabel,
     description:
       coverage === 'missing'
-        ? `Confirmed missing duration: ${missingDuration}. Missing intervals are excluded from these totals; this does not mean zero usage.`
+        ? `${missingDurationLabel}: ${missingDuration}. Missing intervals are excluded from these totals; this does not mean zero usage.`
         : coverage === 'unverified'
-          ? 'No missing interval has been established.' +
-            (value.unknown_seconds === undefined
-              ? ' Missing-interval durations are unavailable for this scope.'
-              : '')
+          ? value.unknown_seconds === undefined
+            ? 'Missing-interval durations are unavailable for this scope.'
+            : 'No missing interval has been established.'
           : 'Allocation history is verified for this scope.',
     projection:
       value.projected_tail_seconds === undefined

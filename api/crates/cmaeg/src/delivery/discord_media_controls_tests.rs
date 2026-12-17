@@ -46,6 +46,7 @@ pub(super) async fn send(
                 channel: &f.channel,
                 first_send_done: false,
                 gate: &gate,
+                wire: None,
             },
             &f.original,
             message,

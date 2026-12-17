@@ -12,11 +12,79 @@ pub(crate) struct DrivenScheduler {
 }
 
 impl CommandScheduler {
+    pub(crate) fn with_test_interval(mut self, interval: Duration) -> Self {
+        self.interval = interval;
+        self
+    }
+
     pub(crate) fn driven(self) -> DrivenScheduler {
         DrivenScheduler {
             work: ScheduledWork::new(self.worker, self.concurrency, self.reconcile_pacing),
             interval: self.interval,
         }
+    }
+
+    pub(crate) fn observe_discovery(
+        self,
+        observations: tokio::sync::mpsc::Sender<Vec<AgentCommandId>>,
+        first_scan_release: Option<tokio::sync::oneshot::Receiver<()>>,
+    ) -> Self {
+        self.observe_discovery_after_start(observations, first_scan_release, false)
+    }
+
+    pub(crate) fn observe_discovery_after_start(
+        mut self,
+        observations: tokio::sync::mpsc::Sender<Vec<AgentCommandId>>,
+        first_scan_release: Option<tokio::sync::oneshot::Receiver<()>>,
+        skip_initial: bool,
+    ) -> Self {
+        self.worker = Arc::new(ObservedWork {
+            inner: self.worker,
+            observations,
+            first_scan_release: tokio::sync::Mutex::new(first_scan_release),
+            skip_initial: AtomicBool::new(skip_initial),
+        });
+        self
+    }
+}
+
+struct ObservedWork {
+    inner: Arc<dyn CommandScheduleWork>,
+    observations: tokio::sync::mpsc::Sender<Vec<AgentCommandId>>,
+    first_scan_release: tokio::sync::Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
+    skip_initial: AtomicBool,
+}
+
+#[async_trait::async_trait]
+impl CommandScheduleWork for ObservedWork {
+    async fn discover(
+        &self,
+        page: &PageRequest,
+        interrupts_only: bool,
+    ) -> Result<Page<ScheduledAgentCommand>, CommandLedgerError> {
+        let result = self.inner.discover(page, interrupts_only).await?;
+        let _ = self
+            .observations
+            .try_send(result.items.iter().map(|item| item.id.clone()).collect());
+        // A timed-out discovery can be replaced while the fixture is holding
+        // pickup. Keep the gate until its sender explicitly releases it.
+        if interrupts_only || self.skip_initial.swap(false, Ordering::SeqCst) {
+            return Ok(result);
+        }
+        let mut gate = self.first_scan_release.lock().await;
+        if let Some(release) = gate.as_mut() {
+            release.await.expect("first discovery release");
+            gate.take();
+        }
+        Ok(result)
+    }
+
+    async fn run_one(
+        &self,
+        id: &AgentCommandId,
+        pending: Option<Box<InterruptPickup>>,
+    ) -> Result<Duration, CommandLedgerError> {
+        self.inner.run_one(id, pending).await
     }
 }
 
@@ -25,14 +93,29 @@ impl DrivenScheduler {
         // Keep real cooldowns and discovery cadence, but finish each poll's
         // work before the next one so slow Mongo scans cannot lose attempts.
         tokio::time::sleep(self.interval).await;
+        self.poll_ready(|_, _| {}).await;
+    }
+
+    pub(crate) async fn poll_ready(
+        &mut self,
+        mut completed: impl FnMut(&ScheduledAgentCommand, Duration),
+    ) {
         self.work.poll();
         while let Some(result) = self.work.tasks.join_next_with_id().await {
-            match &result {
-                Err(error) => panic!("driven scheduler task failed: {error}"),
-                Ok((_, Err(error))) => panic!("driven scheduler work failed: {error:?}"),
-                Ok((_, Ok(_))) => {}
-            }
+            let failure = match &result {
+                Err(error) => Some(format!("driven scheduler task failed: {error}")),
+                Ok((_, Err(error))) => Some(format!("driven scheduler work failed: {error:?}")),
+                Ok((id, Ok(TaskOutput::Completed(delay)))) => {
+                    let Some(TaskKind::Command(item, _)) = self.work.kinds.get(id) else {
+                        panic!("command completed without scheduled work");
+                    };
+                    completed(item, *delay);
+                    None
+                }
+                Ok((_, Ok(TaskOutput::Discovered(_, _) | TaskOutput::Controls(_, _)))) => None,
+            };
             self.work.completed(result);
+            assert!(failure.is_none(), "{failure:?}");
             self.work.fill_slots();
         }
         assert!(self.work.in_flight.is_empty());
@@ -55,9 +138,12 @@ enum Behavior {
 
 #[derive(Default)]
 struct Probe {
+    interrupts: Mutex<BTreeSet<AgentCommandId>>,
     dispatched: Mutex<BTreeMap<AgentCommandId, bool>>,
+    turn_waits: Mutex<BTreeMap<AgentCommandId, AgentId>>,
     jobs: Mutex<BTreeMap<AgentCommandId, Behavior>>,
     calls: Mutex<Vec<AgentCommandId>>,
+    discovery_calls: Mutex<Vec<Instant>>,
     active: AtomicUsize,
     peak: AtomicUsize,
     fail_poll: AtomicBool,
@@ -82,10 +168,14 @@ impl Probe {
     fn scheduler(self: &Arc<Self>, concurrency: usize) -> CommandScheduler {
         CommandScheduler {
             worker: self.clone(),
+            pickup: None,
             interval: POLL_INTERVAL,
             concurrency,
             drain_timeout: Duration::from_secs(5),
             reconcile_pacing: false,
+            admitted: None,
+            cancel_wake: None,
+            turn_terminal: None,
         }
     }
 }
@@ -103,7 +193,9 @@ impl CommandScheduleWork for Probe {
     async fn discover(
         &self,
         page: &PageRequest,
+        interrupts_only: bool,
     ) -> Result<Page<ScheduledAgentCommand>, CommandLedgerError> {
+        self.discovery_calls.lock().unwrap().push(Instant::now());
         if self.fail_poll.swap(false, Ordering::SeqCst) {
             return Err(CommandLedgerError::Unavailable);
         }
@@ -124,11 +216,16 @@ impl CommandScheduleWork for Probe {
         Ok(Page {
             items: ids
                 .into_iter()
+                .filter(|id| !interrupts_only || self.interrupts.lock().unwrap().contains(id))
                 .map(|id| {
                     let dispatched = self.dispatched.lock().unwrap();
                     ScheduledAgentCommand {
+                        interrupt: self.interrupts.lock().unwrap().contains(&id),
+                        pending_interrupt: None,
+                        turn_wait_agent: self.turn_waits.lock().unwrap().get(&id).cloned(),
                         dispatched: dispatched.contains_key(&id),
                         reconcile_current: dispatched.get(&id).copied().unwrap_or(false),
+                        streaming_progress: false,
                         id,
                     }
                 })
@@ -137,7 +234,11 @@ impl CommandScheduleWork for Probe {
         })
     }
 
-    async fn run_one(&self, id: &AgentCommandId) -> Result<Duration, CommandLedgerError> {
+    async fn run_one(
+        &self,
+        id: &AgentCommandId,
+        _: Option<Box<InterruptPickup>>,
+    ) -> Result<Duration, CommandLedgerError> {
         self.calls.lock().unwrap().push(id.clone());
         let Some(behavior) = self.jobs.lock().unwrap().get(id).cloned() else {
             return Ok(Duration::ZERO);
@@ -330,3 +431,154 @@ async fn deferred_messages_release_slots_for_a_later_page_interrupt() {
 
 #[path = "scheduler_pacing_tests.rs"]
 mod pacing;
+
+#[tokio::test(start_paused = true)]
+async fn seven_slow_interrupts_leave_room_for_an_ordinary_command() {
+    check_mixed_progress(8).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn one_hundred_mixed_commands_progress_across_pages_without_duplicate_dispatch() {
+    check_mixed_progress(100).await;
+}
+
+async fn check_mixed_progress(total: usize) {
+    let probe = Arc::new(Probe::default());
+    let release = Arc::new(Notify::new());
+    let mut ids = Vec::new();
+    for index in 0..total {
+        let behavior = if index < 7 {
+            Behavior::Wait(release.clone())
+        } else {
+            Behavior::Complete
+        };
+        let id = probe.put(&format!("cmd_{index:03}"), behavior);
+        if index < 7 || index % 2 == 0 {
+            probe.interrupts.lock().unwrap().insert(id.clone());
+        }
+        ids.push(id);
+    }
+    let (shutdown, signal) = watch::channel(false);
+    let scheduler = probe.scheduler(8).spawn(signal);
+    settle().await;
+    for _ in 0..10 {
+        tokio::time::advance(POLL_INTERVAL).await;
+        settle().await;
+    }
+    assert_eq!(probe.active.load(Ordering::SeqCst), 7);
+    assert_eq!(probe.peak.load(Ordering::SeqCst), 8);
+    for id in &ids {
+        assert_eq!(probe.count(id), 1, "{id}");
+    }
+    release.notify_waiters();
+    settle().await;
+    assert!(probe.jobs.lock().unwrap().is_empty());
+    shutdown.send(true).unwrap();
+    scheduler.await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn later_page_interrupt_runs_while_all_ordinary_workers_are_busy() {
+    let probe = Arc::new(Probe::default());
+    let gates: Vec<_> = (0..8).map(|_| Arc::new(Notify::new())).collect();
+    let mut ordinary = Vec::new();
+    for index in 0..99 {
+        let behavior = gates
+            .get(index)
+            .cloned()
+            .map(Behavior::Wait)
+            .unwrap_or(Behavior::Complete);
+        ordinary.push(probe.put(&format!("cmd_{index:03}"), behavior));
+    }
+    let wake = Arc::new(Notify::new());
+    let (shutdown, signal) = watch::channel(false);
+    let scheduler = probe
+        .scheduler(8)
+        .with_cancel_wake(Some(wake.clone()))
+        .spawn(signal);
+    settle().await;
+    let interrupt = probe.put("cmd_stop", Behavior::Complete);
+    probe.interrupts.lock().unwrap().insert(interrupt.clone());
+    wake.notify_one();
+    settle().await;
+    assert_eq!(probe.count(&interrupt), 1);
+    assert_eq!(probe.active.load(Ordering::SeqCst), 7);
+    assert_eq!(probe.peak.load(Ordering::SeqCst), 8);
+    for gate in gates {
+        gate.notify_one();
+    }
+    for _ in 0..6 {
+        tokio::time::advance(POLL_INTERVAL).await;
+        settle().await;
+    }
+    assert!(ordinary.iter().all(|id| probe.count(id) == 1));
+    assert_eq!(probe.count(&interrupt), 1);
+    assert_eq!(probe.peak.load(Ordering::SeqCst), 8);
+    shutdown.send(true).unwrap();
+    scheduler.await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn remote_interrupt_scan_retries_and_keeps_paging_when_ordinary_work_is_full() {
+    let probe = Arc::new(Probe::default());
+    let release = Arc::new(Notify::new());
+    for index in 0..100 {
+        probe.put(&format!("cmd_{index:03}"), Behavior::Wait(release.clone()));
+    }
+    let interrupt = probe.put("cmd_stop", Behavior::Complete);
+    probe.interrupts.lock().unwrap().insert(interrupt.clone());
+    let (shutdown, signal) = watch::channel(false);
+    let scheduler = probe.scheduler(8).spawn(signal);
+    settle().await;
+    probe.fail_poll.store(true, Ordering::SeqCst);
+    for scan in 1..=3 {
+        tokio::time::advance(POLL_INTERVAL).await;
+        settle().await;
+        assert_eq!(probe.discovery_calls.lock().unwrap().len(), scan + 1);
+        assert_eq!(probe.count(&interrupt), usize::from(scan == 3));
+    }
+    assert_eq!(probe.active.load(Ordering::SeqCst), 7);
+    assert_eq!(probe.peak.load(Ordering::SeqCst), 8);
+    shutdown.send(true).unwrap();
+    release.notify_waiters();
+    scheduler.await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn independent_pickup_observes_reserved_slot_limit_with_duplicate_discovery() {
+    let probe = Arc::new(Probe::default());
+    let release = Arc::new(Notify::new());
+    for i in 0..10 {
+        probe.put(&format!("message-{i}"), Behavior::Wait(release.clone()));
+    }
+    let mut work = ScheduledWork::new(probe.clone(), 8, false);
+    let page = PageRequest {
+        limit: PAGE_SIZE,
+        cursor: None,
+    };
+    work.enqueue(probe.discover(&page, false).await.unwrap().items);
+    work.fill_slots();
+    settle().await;
+    assert_eq!(probe.active.load(Ordering::SeqCst), 7);
+
+    let stop = probe.put("stop", Behavior::Wait(release.clone()));
+    probe.interrupts.lock().unwrap().insert(stop.clone());
+    let controls = probe.discover(&page, true).await.unwrap().items;
+    work.enqueue(controls.clone());
+    work.enqueue(controls.clone());
+    assert_eq!(work.queued.iter().filter(|row| row.id == stop).count(), 1);
+    work.fill_slots();
+    settle().await;
+    work.enqueue(controls);
+    assert!(work.queued.iter().all(|row| row.id != stop));
+    assert_eq!(probe.count(&stop), 1);
+    assert_eq!(probe.active.load(Ordering::SeqCst), 8);
+    release.notify_waiters();
+    while let Some(result) = work.tasks.join_next_with_id().await {
+        work.completed(result);
+    }
+    assert_eq!(probe.peak.load(Ordering::SeqCst), 8);
+}
+
+#[path = "scheduler_backlog_tests.rs"]
+mod backlog;

@@ -2,6 +2,7 @@ use super::*;
 use std::time::{Duration, SystemTime};
 
 async fn protected_parent(f: &mut Fixture) -> Arc<MongoSandboxCredentialStore> {
+    f.queue_ordinary_work().await;
     f.store = f.store.clone().with_renewable_work(true);
     f.parent = f
         .store

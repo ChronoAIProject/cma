@@ -114,7 +114,7 @@ impl From<layer2_core::sandbox::agent_io::CommandFailureCode> for V2CommandFailu
             Core::ConnectionsRequired => Self::ConnectionsRequired,
             Core::AgentUnavailable => Self::AgentUnavailable,
             Core::TargetTurnChanged => Self::TargetTurnChanged,
-            Core::RuntimeUnavailable => Self::RuntimeUnavailable,
+            Core::RuntimeUnavailable | Core::SandboxReviveTimeout => Self::RuntimeUnavailable,
             Core::RuntimeLost => Self::RuntimeLost,
             Core::ExecutionFailed => Self::ExecutionFailed,
             Core::OwnerBudgetExhausted
@@ -149,6 +149,8 @@ pub struct V2CommandStatus {
     pub observed_cursor: Option<u64>,
     pub delivery: Option<V2CommandDelivery>,
     pub failure: Option<V2CommandFailure>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub review_required: bool,
 }
 
 impl From<CommandStatusView> for V2CommandStatus {
@@ -170,6 +172,7 @@ impl From<CommandStatusView> for V2CommandStatus {
             observed_cursor: value.observed_cursor,
             delivery: value.delivery.map(Into::into),
             failure: value.failure.map(|code| code.legacy_code().into()),
+            review_required: value.review_required,
         }
     }
 }
@@ -206,12 +209,17 @@ impl From<TargetedControlStatusView> for V2ResponseControl {
     }
 }
 
-/// Observed runtime support is neither caller authorization nor a promise that
-/// the response/approval will still be active when a control is admitted.
+/// Observed support can change. Admission always checks current authority
+/// and whether the response or approval is still active.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct V2ResponseControlRuntimeSupport {
     pub cancel: bool,
     pub steer: bool,
+    /// Available for the observed active turn, caller and command store.
+    /// Treat absence as unsupported, including during a rolling upgrade.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[schema(required = false)]
+    pub send_now: bool,
     pub resolve_approval: bool,
 }
 
@@ -236,6 +244,7 @@ impl From<ResponseControlObservation> for V2ResponseControls {
             runtime_support: V2ResponseControlRuntimeSupport {
                 cancel: value.runtime_support.cancel,
                 steer: value.runtime_support.steer,
+                send_now: value.send_now,
                 resolve_approval: value.runtime_support.resolve_approval,
             },
         }
@@ -250,6 +259,15 @@ mod compatibility_tests {
     };
 
     #[test]
+    fn revive_timeout_uses_the_existing_control_status_failure() {
+        let failure = V2CommandFailure::from(CommandFailureCode::SandboxReviveTimeout);
+        assert_eq!(
+            serde_json::to_value(failure).unwrap(),
+            "runtime_unavailable"
+        );
+    }
+
+    #[test]
     fn retained_precise_failures_project_to_legacy_status_without_changing_the_read() {
         for failure in [
             CommandFailureCode::CredentialSetupRequired,
@@ -261,6 +279,7 @@ mod compatibility_tests {
             CommandFailureCode::SessionCapacityUnavailable,
         ] {
             let retained = CommandStatusView {
+                review_required: false,
                 receipt: CommandReceiptView {
                     command_id: layer2_core::ids::AgentCommandId("cmd_compat".into()),
                     agent_id: layer2_core::AgentId("agt_compat".into()),

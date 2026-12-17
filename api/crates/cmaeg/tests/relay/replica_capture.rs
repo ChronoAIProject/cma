@@ -11,6 +11,7 @@ pub struct Capture {
     metadata: Value,
 }
 impl Capture {
+    #[allow(clippy::disallowed_methods, reason = "local test fixture environment")]
     pub fn new(dir: &Path, pid: u32, env: &[(&str, &str)]) -> Option<Self> {
         std::env::var_os("CMAEG_HOST_EVIDENCE")?;
         let value = |key| {
@@ -54,6 +55,7 @@ impl Capture {
 /// Export diagnostic records when the host collector supplies an evidence root.
 pub struct Ledger(Option<std::sync::Mutex<std::fs::File>>);
 impl Ledger {
+    #[allow(clippy::disallowed_methods, reason = "local test fixture environment")]
     pub fn new(replicas: usize, enabled: bool) -> Self {
         let root = std::env::var_os("CMAEG_HOST_EVIDENCE").map(PathBuf::from);
         Self::in_directory(root.as_deref(), replicas, enabled)
@@ -82,6 +84,7 @@ impl Ledger {
     }
 }
 
+#[allow(clippy::disallowed_methods, reason = "local test fixture environment")]
 pub fn verify_application() {
     if std::env::var_os("CMAEG_HOST_EVIDENCE").is_some() {
         let path = std::env::var_os("CMAEG_HOST_APPLICATION").expect("bound application required");

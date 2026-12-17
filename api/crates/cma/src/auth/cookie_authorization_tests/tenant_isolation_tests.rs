@@ -100,6 +100,24 @@ async fn tenant_isolation_warm_sessions_cannot_read_or_write_after_revocation() 
                 .0,
             200
         );
+        assert_eq!(
+            send(
+                &app,
+                &headers,
+                "GET",
+                "/api/v1/documents/quota",
+                Value::Null
+            )
+            .await,
+            (
+                200,
+                json!({
+                    "state": "disabled",
+                    "max_document_bytes": MAX_DOCUMENT_BYTES,
+                    "deletion_available": false,
+                }),
+            ),
+        );
         for suffix in [
             "",
             "/source",
@@ -188,6 +206,17 @@ async fn tenant_isolation_warm_sessions_cannot_read_or_write_after_revocation() 
                 .0,
             expected
         );
+        let (status, quota) = send(
+            &app,
+            &headers,
+            "GET",
+            "/api/v1/documents/quota",
+            Value::Null,
+        )
+        .await;
+        assert_eq!(status, expected, "{cause} quota");
+        assert!(quota.get("state").is_none(), "{cause} quota");
+        assert!(quota.get("document_count").is_none(), "{cause} quota");
         let writes = [
             ("PATCH", base.clone(), warm_write),
             (

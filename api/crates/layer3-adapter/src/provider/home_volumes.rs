@@ -1,5 +1,5 @@
 use k8s_openapi::api::core::v1::{PersistentVolumeClaim, Pod};
-use kube::api::{Api, DeleteParams, DynamicObject, ListParams, PostParams, Preconditions};
+use kube::api::{Api, DeleteParams, DynamicObject, PostParams, Preconditions};
 use kube::core::{ApiResource, GroupVersionKind};
 
 use crate::{
@@ -31,6 +31,7 @@ mod snapshot_jobs;
 /// Namespaced disk allocation and cleanup beneath recorded Sandbox home authority.
 #[derive(Clone)]
 pub struct PersistentHomeVolumes {
+    client: kube::Client,
     claims: Api<PersistentVolumeClaim>,
     templates: Api<DynamicObject>,
     export_pods: Api<Pod>,
@@ -83,7 +84,7 @@ impl PersistentHomeVolumes {
             AdapterError::Unavailable("durable home Kubernetes authority is unavailable".into())
         })?;
         let authority = config.cluster_url.to_string();
-        let client = kube::Client::try_from(config).map_err(|_| {
+        let client = crate::kube_requests::client(config).map_err(|_| {
             AdapterError::Unavailable("durable home Kubernetes authority is unavailable".into())
         })?;
         Self::namespaced(client, namespace, controller, &authority)
@@ -107,6 +108,7 @@ impl PersistentHomeVolumes {
             "volumesnapshots",
         );
         Ok(Self {
+            client: client.clone(),
             claims: Api::namespaced(client.clone(), &namespace),
             export_pods: Api::namespaced(client.clone(), &namespace),
             templates: Api::namespaced_with(client, &namespace, &resource),
@@ -118,8 +120,8 @@ impl PersistentHomeVolumes {
 
     pub async fn preflight(&self, policy: &HomeVolumePolicy) -> Result<()> {
         self.verify_template(policy).await?;
-        self.claims
-            .list(&ListParams::default().limit(1))
+        self.client
+            .apiserver_version()
             .await
             .map_err(|error| failure("read home volume authority", error))?;
         Ok(())
@@ -225,7 +227,14 @@ impl HomeVolumeStore for PersistentHomeVolumes {
         request: &HomeVolumeRequest,
         operation_id: &str,
     ) -> Result<crate::HomeProvisionReceipt> {
-        self.prepare_original(request, operation_id).await
+        self.plan_claim(request, Some(operation_id), true)
+            .await?
+            .finish()
+            .await?
+            .1
+            .ok_or_else(|| {
+                AdapterError::Unavailable("missing original Home acknowledgement".into())
+            })
     }
 
     fn allocation_scope(&self) -> Option<HomeVolumeScope> {
@@ -270,31 +279,20 @@ impl HomeVolumeStore for PersistentHomeVolumes {
     }
 
     async fn prepare(&self, request: &HomeVolumeRequest) -> Result<HomeVolumeReceipt> {
-        self.validate_request_scope(request)?;
-        self.verify_template(&request.policy).await?;
-        let claim = match self.read(request).await? {
-            Some(claim) => claim,
-            None => {
-                let desired = identity::desired_claim(&self.namespace, &self.controller, request)?;
-                match self.claims.create(&PostParams::default(), &desired).await {
-                    Ok(claim) => claim,
-                    Err(error) => {
-                        // Creation can commit before its response is lost. A matching
-                        // physical row resolves that ambiguity without allocating again.
-                        match self.read(request).await? {
-                            Some(claim) => claim,
-                            None => return Err(failure("allocate durable home", error)),
-                        }
-                    }
-                }
-            }
-        };
-        if claim.metadata.deletion_timestamp.is_some() {
-            return Err(AdapterError::Unavailable(
-                "durable home is being released".into(),
-            ));
-        }
-        self.receipt(request, &claim)
+        Ok(self
+            .plan_claim(request, None, false)
+            .await?
+            .finish()
+            .await?
+            .0)
+    }
+
+    async fn plan_dispatch<'a>(
+        &'a self,
+        request: &'a HomeVolumeRequest,
+        operation: &'a str,
+    ) -> Result<crate::HomePreparation<'a>> {
+        self.plan_claim(request, Some(operation), false).await
     }
 
     async fn verify(&self, attachment: &HomeVolumeAttachment) -> Result<()> {

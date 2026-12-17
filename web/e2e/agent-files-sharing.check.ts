@@ -1,86 +1,63 @@
-import { createHash } from 'node:crypto';
 import { test, expect, type Locator, type Page, type TestInfo } from '@playwright/test';
+import { registerComputerFilesSelectionCases } from './agent-files-selection.cases';
+import { files, longName } from './agent-files-sharing.fixture';
 import type { AgentShareLink } from '../src/api-client/index';
 import { LocalStartup, localTime } from './agent-startup-fixtures';
 
 // Public HTTP fixtures exercise the full browser UI, not a running Sandbox/backend.
-const longName = 'research-findings-with-a-deliberately-long-filename-for-truncation.md';
-const digest = (text: string) => createHash('sha256').update(text).digest('hex');
-
-async function files(page: Page, writable = true) {
-  await page.route('**/api/v2/agents/agt_contract/events/head', (route) =>
-    route.fulfill({ status: 404, json: { code: 'not_found' } }),
-  );
-  const contents = new Map([
-    ['README.md', '# Research workspace\n\nFiles are persisted under /home.\n'],
-    [longName, '# Findings\nA deliberately long filename should stay on one row.\n'],
-    ['.dockerignore', 'node_modules\ntarget\n'],
-    ['cma/notes.md', 'A nested workspace note.\n'],
-  ]);
-  const writes: { method: string; path: string }[] = [];
-  await page.route('**/api/v1/agents/agt_contract/files**', async (route) => {
-    const request = route.request();
-    const url = new URL(request.url());
-    const path = url.searchParams.get('path') ?? '';
-    if (request.method() === 'POST') {
-      expect(writable).toBe(true);
-      const body = request.postDataJSON();
-      if (body.expected_sha256) expect(body.expected_sha256).toBe(digest(contents.get(body.path)!));
-      const text = Buffer.from(body.content_base64, 'base64').toString();
-      contents.set(body.path, text);
-      writes.push({ method: 'POST', path: body.path });
-      return route.fulfill({
-        json: { path: body.path, size_bytes: Buffer.byteLength(text), sha256: digest(text) },
-      });
+const longAgentTitle = 'ReviewTheCompleteResearchEvidenceBeforePublishingTheFinalReport';
+async function narrowHeader(page: Page, title: string, owner: boolean) {
+  const header = page.locator('.agent-toolbar');
+  const heading = header.getByRole('heading', { name: title, exact: true });
+  const more = header.getByRole('button', { name: 'More Agent actions' });
+  const actions = [header.getByRole('button', { name: 'Show Agent files' }), more];
+  const share = header.getByRole('button', { name: 'Share', exact: true });
+  if (owner) actions.splice(1, 0, share);
+  else await expect(share).toHaveCount(0);
+  const widths = [479, 480, 481, 500, 520, 390, 320].map((width) => ({
+    width,
+    conversationWidth: width,
+  }));
+  if (owner) widths.unshift({ width: 784, conversationWidth: 512 });
+  for (const { width, conversationWidth } of widths) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect
+      .poll(() => header.evaluate((element) => element.clientWidth))
+      .toBe(conversationWidth);
+    if (width !== conversationWidth)
+      await expect(page.getByRole('button', { name: 'Hide navigation' })).toBeVisible();
+    await expect(header).toBeInViewport({ ratio: 1 });
+    const titleText = heading.locator('.agent-toolbar__title');
+    expect((await titleText.boundingBox())!.height).toBeLessThanOrEqual(40);
+    expect(
+      (await titleText.boundingBox())!.width,
+      `title text in the ${conversationWidth}px conversation`,
+    ).toBeGreaterThanOrEqual(96);
+    const poster = header.locator('.agent-mascot__poster');
+    await expect(poster).toHaveCSS('width', '32px');
+    await expect(poster).toHaveCSS('height', '32px');
+    await expect.poll(() => poster.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(32);
+    await expect(header.locator('.agent-mascot__sprite')).toHaveCount(0);
+    for (const action of actions) {
+      await expect(action).toBeInViewport({ ratio: 1 });
+      const box = (await action.boundingBox())!;
+      expect(box.height).toBeGreaterThanOrEqual(44);
+      expect(box.width).toBeGreaterThanOrEqual(44);
     }
-    if (request.method() === 'DELETE') {
-      expect(writable).toBe(true);
-      contents.delete(path);
-      writes.push({ method: 'DELETE', path });
-      return route.fulfill({ json: { path, deleted: true } });
-    }
-    if (url.pathname.endsWith('/tree')) {
-      const prefix = path ? `${path}/` : '';
-      const entries = [...contents].flatMap(([name, text]) => {
-        if (!name.startsWith(prefix) || name.slice(prefix.length).includes('/')) return [];
-        const leaf = name.slice(prefix.length);
-        return [
-          {
-            path: name,
-            name: leaf,
-            kind: 'file',
-            size_bytes: Buffer.byteLength(text),
-            hidden: leaf.startsWith('.'),
-          },
-        ];
-      });
-      if (!path)
-        entries.unshift({
-          path: 'cma',
-          name: 'cma',
-          kind: 'directory',
-          size_bytes: 0,
-          hidden: false,
-        });
-      return route.fulfill({ json: { path, entries } });
-    }
-    const text = contents.get(path)!;
-    if (url.pathname.endsWith('/download'))
-      return route.fulfill({ contentType: 'application/octet-stream', body: text });
-    return route.fulfill({
-      json: {
-        path,
-        size_bytes: Buffer.byteLength(text),
-        sha256: digest(text),
-        content_base64: Buffer.from(text).toString('base64'),
-      },
-    });
-  });
-  return { contents, writes };
-}
-
-async function details(page: Page) {
-  await page.getByRole('button', { name: 'Show Agent details', exact: true }).click();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+  }
+  await actions[0]!.focus();
+  for (const action of actions.slice(1)) {
+    await page.keyboard.press('Tab');
+    await expect(action).toBeFocused();
+  }
+  await page.keyboard.press('Enter');
+  const menu = page.getByRole('menu', { name: 'More Agent actions' });
+  await expect(menu).toBeVisible();
+  if (!owner) await expect(menu.getByRole('menuitem', { name: /^Rename/ })).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await expect(more).toBeFocused();
+  await page.setViewportSize({ width: 1440, height: 1000 });
 }
 
 async function screenshots(page: Page, dialog: Locator, name: string, info: TestInfo) {
@@ -91,7 +68,7 @@ async function screenshots(page: Page, dialog: Locator, name: string, info: Test
     }, theme);
     for (const width of [1440, 390, 320]) {
       await page.setViewportSize({ width, height: 1000 });
-      await dialog.getByRole('heading').first().scrollIntoViewIfNeeded();
+      await expect(dialog).toBeVisible();
       await expect
         .poll(() =>
           dialog.evaluate((element) => {
@@ -145,6 +122,13 @@ test('LOCAL owner files and independent share links fit desktop and narrow scree
   baseURL,
 }, info) => {
   const boundary = new LocalStartup();
+  boundary.sandbox = {
+    ...boundary.sandbox,
+    runtime_version: 'runtime-fixture',
+    lifecycle: { pause: { allowed: true }, revive: { allowed: false } },
+  };
+  const ownerTitle = `${longAgentTitle} — results, decisions and follow-up from the review`;
+  boundary.agent = { ...boundary.agent, owner_title: ownerTitle };
   await boundary.route(page, baseURL!);
   const filesystem = await files(page);
   let links: AgentShareLink[] = [];
@@ -183,11 +167,11 @@ test('LOCAL owner files and independent share links fit desktop and narrow scree
   });
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto('/agents/agt_contract');
+  await narrowHeader(page, ownerTitle, true);
   const composer = page.getByRole('textbox', { name: 'Message', exact: true });
   await composer.fill('Preserve my unsent message while browsing files.');
-  await details(page);
-  await page.getByRole('button', { name: 'Browse files' }).click();
-  const fileDialog = page.getByRole('dialog', { name: 'Files', exact: true });
+  await page.getByRole('button', { name: 'Show Agent files' }).click();
+  const fileDialog = page.getByRole('complementary', { name: 'Agent computer' });
   await fileDialog.getByRole('button', { name: 'Sandbox root /home/', exact: true }).click();
   await expect(fileDialog.getByRole('button', { name: '.dockerignore', exact: true })).toHaveCount(
     0,
@@ -208,22 +192,22 @@ test('LOCAL owner files and independent share links fit desktop and narrow scree
   expect(
     await fileDialog
       .locator('.agent-files__row')
-      .evaluateAll((rows) => rows.every((row) => row.getBoundingClientRect().height === 32)),
+      .evaluateAll((rows) => rows.every((row) => row.getBoundingClientRect().height === 40)),
   ).toBe(true);
   const download = page.waitForEvent('download');
   await fileDialog.getByRole('button', { name: 'Download file' }).click();
   expect((await download).suggestedFilename()).toBe(longName);
-  await fileDialog.getByRole('button', { name: 'Close', exact: true }).click();
-  await page.getByRole('button', { name: 'Manage share links' }).click();
+  await page.getByRole('button', { name: 'Close computer', exact: true }).click();
+  await page.getByRole('button', { name: 'Share', exact: true }).click();
   const shareDialog = page.getByRole('dialog', { name: 'Share Agent session' });
   await shareDialog.getByRole('button', { name: 'Create link' }).click();
   await expect(shareDialog.getByRole('textbox', { name: 'Share link 1 URL' })).toHaveValue(
     /\/agent-manager\/share\/share-1#[a-f0-9]{64}$/,
   );
   await shareDialog.getByRole('button', { name: 'Share audience' }).click();
-  await page.getByRole('menuitemradio', { name: 'Organization members' }).click();
+  await page.getByRole('option', { name: 'Organization members' }).click();
   await shareDialog.getByRole('button', { name: 'Share permission' }).click();
-  await page.getByRole('menuitemradio', { name: 'View and write', exact: true }).click();
+  await page.getByRole('option', { name: 'View and write', exact: true }).click();
   await shareDialog.getByRole('button', { name: 'Create link' }).click();
   await expect(shareDialog.getByRole('textbox', { name: 'Share link 2 URL' })).toBeVisible();
   await screenshots(page, shareDialog, 'share-links', info);
@@ -233,7 +217,6 @@ test('LOCAL owner files and independent share links fit desktop and narrow scree
   await expect(shareDialog.getByRole('article')).toHaveCount(1);
   expect(links.map((link) => link.id)).toEqual(['share-2']);
   await shareDialog.getByRole('button', { name: 'Close', exact: true }).click();
-  await page.getByRole('button', { name: 'Close Agent details' }).click();
   await expect(composer).toHaveValue('Preserve my unsent message while browsing files.');
   expect(commands).toHaveLength(3);
   expect(commands.every((command) => Boolean(command.key))).toBe(true);
@@ -255,7 +238,7 @@ test('LOCAL share URL redemption opens an attributed reader with read-only files
   const shared = {
     access: 'shared',
     id: 'agt_contract',
-    title: 'Shared research session',
+    title: longAgentTitle,
     status: 'ready',
     created_at: localTime,
     updated_at: localTime,
@@ -321,19 +304,23 @@ test('LOCAL share URL redemption opens an attributed reader with read-only files
   await expect(page.getByRole('heading', { name: shared.title })).toBeVisible();
   await expect(page.getByRole('note')).toContainText('Shared by Alex Chen');
   await expect(page.getByRole('note')).toContainText('View-only access');
+  const status = page.locator('.agent-toolbar__status');
+  await expect(status.getByText('Read only', { exact: true })).toBeVisible();
+  await expect(status.getByText('Ready', { exact: true })).toBeVisible();
+  await narrowHeader(page, shared.title, false);
   expect(new URL(page.url()).hash).toBe('');
   expect(redemption.length).toBeGreaterThan(0);
   expect(redemption.every((body) => JSON.stringify(body) === JSON.stringify({ token }))).toBe(true);
   await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /^Model and reasoning effort:/ })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Permission mode' })).toHaveCount(0);
   await page.screenshot({
     path: info.outputPath('shared-reader-desktop.png'),
     fullPage: true,
     animations: 'disabled',
   });
-  await details(page);
-  await page.getByRole('button', { name: 'Browse files' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Files', exact: true });
+  await page.getByRole('button', { name: 'Show Agent files' }).click();
+  const dialog = page.getByRole('complementary', { name: 'Agent computer' });
   await dialog.getByRole('checkbox', { name: 'Show hidden' }).check();
   await dialog.getByRole('button', { name: '.dockerignore', exact: true }).click();
   await expect(dialog.getByRole('textbox', { name: 'Contents of .dockerignore' })).toHaveAttribute(
@@ -353,3 +340,63 @@ test('LOCAL share URL redemption opens an attributed reader with read-only files
   expect(boundary.unexpected).toEqual([]);
   expect(boundary.errors).toEqual([]);
 });
+
+test('LOCAL shared composer exposes model and permission controls with operating access', async ({
+  page,
+  baseURL,
+}) => {
+  const boundary = new LocalStartup();
+  await boundary.route(page, baseURL!);
+  await page.route('**/api/v1/agents/agt_contract', (route) =>
+    route.fulfill({ json: { ...boundary.agent, access: 'shared' } }),
+  );
+  await page.route('**/api/v1/agents/provenance?*', (route) =>
+    route.fulfill({ json: { items: [] } }),
+  );
+  await page.route('**/api/v2/agents/agt_contract/events/head', (route) =>
+    route.fulfill({
+      status: 503,
+      json: { code: 'unavailable', detail: 'Optional live head unavailable.' },
+    }),
+  );
+  let operator = true;
+  await page.route('**/api/v1/resource-access/agent/agt_contract', (route) =>
+    route.fulfill({
+      json: {
+        capabilities: [
+          'view_details',
+          'view_history',
+          'interact',
+          ...(operator ? ['operate_agent'] : []),
+        ],
+        owner: { kind: 'person', is_current_person: false },
+        policy_revision: operator ? 1 : 2,
+        revalidate_at: null,
+      },
+    }),
+  );
+  await page.goto('/agents/agt_contract');
+  const form = page.getByRole('form', { name: 'Message Agent' });
+  const chip = form.getByRole('button', { name: /^Model and reasoning effort:/ });
+  const permission = form.getByRole('button', { name: 'Permission mode', exact: true });
+  await expect(permission).toBeVisible();
+  await chip.click();
+  const dialog = page.getByRole('dialog', { name: 'Model and reasoning effort' });
+  await expect(
+    dialog.getByRole('radiogroup', { name: 'Model' }).getByRole('radio', { checked: true }),
+  ).toHaveValue('gpt-6');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(chip).toBeFocused();
+  operator = false;
+  await page.reload();
+  await expect(form.getByRole('textbox', { name: 'Message' })).toBeVisible();
+  await expect(chip).toHaveCount(0);
+  await expect(permission).toHaveCount(0);
+  await expect(form.getByRole('button', { name: /^Context usage:/ })).toBeVisible();
+  expect(boundary.writes).toEqual([]);
+  expect(boundary.unexpected).toEqual([]);
+  expect(boundary.errors).toEqual([]);
+});
+
+registerComputerFilesSelectionCases();

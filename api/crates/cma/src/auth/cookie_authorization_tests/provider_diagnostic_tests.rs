@@ -30,6 +30,9 @@ async fn capture<F: std::future::Future>(future: F) -> (F::Output, Vec<Value>) {
         request_hash: "safe-request-hash".into(),
         ..DiagnosticContext::default()
     };
+    // A sibling may register the warning first without a subscriber. Keep
+    // both dispatches live so tracing checks the collecting subscriber too.
+    let _other_dispatch = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
     let result = context.scope(future).with_subscriber(subscriber).await;
     let text = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
     let events: Vec<Value> = text
@@ -61,13 +64,41 @@ async fn read(f: &Fixture, deadline: Duration) -> Result<Value, ProviderVerifica
     let metadata = f.auth.metadata().await.unwrap();
     identity_http::json(
         f.auth
-            .http
+            .fixture_http()
             .get(metadata.userinfo_endpoint.unwrap())
             .bearer_auth("must-not-leak-access-token"),
         tokio::time::Instant::now() + deadline,
         Endpoint::Userinfo,
     )
     .await
+}
+
+#[tokio::test]
+async fn first_warning_on_an_uninstrumented_thread_leaves_the_caller_observable() {
+    use crate::auth::verification_diagnostics::{record, Reason, Stage};
+
+    fn warn() {
+        record(
+            Endpoint::Verification,
+            Stage::Deadline,
+            Reason::CallerDeadline,
+            None,
+            &ProviderVerificationError::Unavailable("synthetic".into()),
+        );
+    }
+
+    let ((), events) = capture(async {
+        std::thread::spawn(warn).join().unwrap();
+        warn();
+    })
+    .await;
+    assert_event(
+        &events,
+        "verification",
+        "deadline",
+        "caller_deadline",
+        "unavailable",
+    );
 }
 
 #[tokio::test]
@@ -171,11 +202,28 @@ async fn partial_oversized_and_invalid_bodies_remain_nonretryable_and_private() 
                 .await
         })
         .await;
-        assert!(matches!(
-            result,
-            Err(ProviderVerificationError::Unavailable(_))
-        ));
-        assert_event(&events, "userinfo", stage, reason, "unavailable");
+        if case == 6 {
+            assert!(matches!(
+                result,
+                Err(ProviderVerificationError::Incomplete { .. })
+            ));
+        } else {
+            assert!(matches!(
+                result,
+                Err(ProviderVerificationError::Unavailable(_))
+            ));
+        }
+        assert_event(
+            &events,
+            "userinfo",
+            stage,
+            reason,
+            if case == 6 {
+                "incomplete"
+            } else {
+                "unavailable"
+            },
+        );
         assert_eq!(events[0]["fields"]["status"], 200);
     }
 }
@@ -197,9 +245,9 @@ async fn header_and_body_deadlines_are_distinct_without_expanding_retry() {
         if body {
             assert!(matches!(
                 result,
-                Err(ProviderVerificationError::Unavailable(_))
+                Err(ProviderVerificationError::Incomplete { .. })
             ));
-            assert_event(&events, "userinfo", "body", "timeout", "unavailable");
+            assert_event(&events, "userinfo", "body", "timeout", "incomplete");
         } else {
             assert!(matches!(
                 result,
@@ -226,7 +274,7 @@ async fn reqwest_body_timeout_retains_its_phase_and_fail_closed_policy() {
     drop(reply);
     let (result, events) = capture(identity_http::json(
         f.auth
-            .http
+            .fixture_http()
             .get(metadata.userinfo_endpoint.unwrap())
             .timeout(Duration::from_secs(1)),
         tokio::time::Instant::now() + Duration::from_secs(5),
@@ -235,9 +283,9 @@ async fn reqwest_body_timeout_retains_its_phase_and_fail_closed_policy() {
     .await;
     assert!(matches!(
         result,
-        Err(ProviderVerificationError::Unavailable(_))
+        Err(ProviderVerificationError::Incomplete { .. })
     ));
-    assert_event(&events, "userinfo", "body", "timeout", "unavailable");
+    assert_event(&events, "userinfo", "body", "timeout", "incomplete");
 }
 
 #[tokio::test]
@@ -270,7 +318,7 @@ async fn invalid_claims_configuration_and_capacity_are_separate_failures() {
             }
             "configuration" => {
                 f.auth
-                    .metadata
+                    .fixture_metadata()
                     .write()
                     .await
                     .as_mut()
@@ -279,9 +327,14 @@ async fn invalid_claims_configuration_and_capacity_are_separate_failures() {
                 ("userinfo", "configuration", "missing_configuration")
             }
             _ => {
-                permits = f.auth.verification_slots.acquire_many(64).await.unwrap();
+                permits = f
+                    .auth
+                    .fixture_verification_slots()
+                    .acquire_many(64)
+                    .await
+                    .unwrap();
                 assert_eq!(permits.num_permits(), 64);
-                ("verification", "admission", "capacity")
+                ("verification", "admission", "verification_capacity")
             }
         };
         let (result, events) = capture(f.request(state)).await;
@@ -374,6 +427,6 @@ async fn caller_and_verification_deadlines_are_observed_and_release_capacity() {
             },
             "unavailable",
         );
-        assert_eq!(f.auth.verification_slots.available_permits(), 64);
+        assert_eq!(f.auth.fixture_verification_slots().available_permits(), 64);
     }
 }

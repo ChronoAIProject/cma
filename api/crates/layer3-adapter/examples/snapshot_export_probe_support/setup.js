@@ -4,18 +4,41 @@ const {randomBytes} = require('node:crypto');
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 (async () => {
   assert.equal(process.env.CMA_PROBE_POD_UID, process.argv[1]);
+  let bootId;
   for (let attempt = 0; ; attempt++) {
     try {
-      const response = await fetch('http://127.0.0.1:9090/ready');
+      const response = await fetch('http://127.0.0.1:9090/readyz');
       assert.equal(response.status, 200);
+      const ready = await response.json();
+      assert.equal(ready.status, 'ready');
+      assert.match(ready.boot_id, /^[0-9a-f]{32}$/);
+      bootId = ready.boot_id;
       break;
     } catch { assert(attempt < 100); await delay(100); }
   }
-  const response = await fetch('http://127.0.0.1:9090/runtime/control', {
-    method: 'POST', headers: {'content-type': 'application/json'}, body: process.argv[2],
+  const request = JSON.parse(process.argv[2]);
+  const response = await fetch('http://127.0.0.1:9090/runtime/bootstrap', {
+    method: 'POST',
+    headers: {'content-type': 'application/json'},
+    body: JSON.stringify({
+      authority_fence: 1,
+      provenance: {
+        originating_fence: 1,
+        runtime: {
+          sandbox_id: process.env.CHRONO_SANDBOX_ID,
+          generation: 1,
+          home_identity: process.env.CHRONO_RUNTIME_HOME_IDENTITY,
+          boot_id: bootId,
+        },
+      },
+      request,
+    }),
   });
   assert.equal(response.status, 200);
-  assert.equal((await response.json()).t, 'install');
+  const bootstrap = await response.json();
+  assert.equal(bootstrap.authority_fence, 1);
+  assert.equal(bootstrap.receipt.rt_op_id, request.rt_op_id);
+  assert.equal(bootstrap.receipt.default_workspace.workspace_id, request.default_workspace.workspace_id);
   const work = '/home/cma/export-probe';
   const sessions = '/home/cma/.cma/agents/agt_probe/home/sessions';
   fs.mkdirSync(work); fs.mkdirSync(sessions, {recursive: true});

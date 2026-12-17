@@ -96,6 +96,7 @@ pub fn frozen(
         idempotency_key: target.launch.idempotency_key.clone(),
         input: vec![json!({"role":"user","content":"x".repeat(size)})],
         metadata: std::collections::BTreeMap::new(),
+        execution_binding: None,
         event_context: EventContextSnapshot {
             schema_version: 1,
             channel_id: plan.identity.channel_id.clone(),
@@ -139,7 +140,14 @@ impl Setup {
         request: LaunchRequest,
         source: &[u8],
     ) -> Self {
-        let server = Server::start().await;
+        Self::with_server(support, request, source, Server::start().await).await
+    }
+    pub async fn with_server(
+        support: RecoverySupport,
+        request: LaunchRequest,
+        source: &[u8],
+        server: Server,
+    ) -> Self {
         let candidate = Candidate::prepare(
             &request,
             &fixture::routed(&request),
@@ -147,11 +155,21 @@ impl Setup {
             &fixture::keys(),
             fixture::NOW,
         )
+        .unwrap()
+        .with_received_at_ms(
+            server
+                .memory
+                .clock
+                .load(Ordering::SeqCst)
+                .saturating_mul(1000),
+        )
         .unwrap();
         let plan = server.store().admit(&candidate).await.unwrap();
         let mut journal = Journal::new(server.records.clone(), Arc::new(fixture::keys()));
         let clock = server.memory.clock.clone();
         journal.clock = Arc::new(move || clock.load(Ordering::SeqCst));
+        let clock = server.memory.clock.clone();
+        journal.clock_ms = Arc::new(move || clock.load(Ordering::SeqCst).saturating_mul(1000));
         let current = Arc::new(Current {
             channel: Mutex::new(request.channel),
             calls: AtomicUsize::new(0),
@@ -172,6 +190,15 @@ impl Setup {
             port,
             dispatcher,
         }
+    }
+    pub fn with_turn_timeout(mut self, timeout: std::time::Duration) -> Self {
+        self.dispatcher = Dispatcher::new(
+            self.server.store(),
+            self.journal().clone().with_turn_timeout(timeout),
+            self.current.clone(),
+            self.port.clone(),
+        );
+        self
     }
     pub fn journal(&self) -> &Journal {
         self.dispatcher.journal()
@@ -271,7 +298,9 @@ pub fn recovery_frame(
                 matching_response_identity: true,
             }
         } else {
-            ResponsesEvent::InProgress
+            ResponsesEvent::InProgress {
+                native_agent_id: None,
+            }
         },
         raw: if terminal {
             json!({"type":"response.completed", "response_id":response, "sequence_number":sequence, "response":{"id":response}})

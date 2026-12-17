@@ -272,10 +272,28 @@ pub(super) fn marketplace_summary(
     })
 }
 
+pub(super) fn refuse_held_profile(
+    store: &MongoProfileStore,
+    id: &str,
+) -> Result<(), MarketplaceError> {
+    if store
+        .held_default_profiles
+        .read()
+        .expect("default Profile holds")
+        .iter()
+        .any(|held| held == id)
+    {
+        return Err(MarketplaceError::NotFound);
+    }
+    Ok(())
+}
+
 pub(super) async fn find_public_profile(
+    store: &MongoProfileStore,
     target: ProfileCollections<'_>,
     id: &str,
 ) -> Result<(Document, StoredProfile), MarketplaceError> {
+    refuse_held_profile(store, id)?;
     let document = target
         .profiles
         .find_one(doc! {

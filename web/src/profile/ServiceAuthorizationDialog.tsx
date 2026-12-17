@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
 import { accountGrant } from '../auth/serviceAuthorization';
+import { useProfileRead } from '../data/profileReads';
 import { signInPath } from '../auth/nyxid';
 import { classifyReturnTarget } from '../auth/returnTarget';
 import { Modal } from '../ui/Modal';
+import { AsyncStatus } from '../ui/AsyncStatus';
 
 const STATUS = {
   authorized: 'NyxID confirms the account grant is active.',
@@ -21,28 +22,27 @@ const STATUS = {
 export function ServiceAuthorizationDialog({
   owner,
   onClose,
+  getReturnFocus,
 }: {
   readonly owner: string;
   readonly onClose: () => void;
+  readonly getReturnFocus?: () => HTMLElement | null;
 }) {
-  const [grant, setGrant] = useState<Awaited<ReturnType<typeof accountGrant>>>();
   const destination = classifyReturnTarget(window.location.pathname + window.location.search);
-  useEffect(() => {
-    const controller = new AbortController();
-    void accountGrant(owner, controller.signal).then(
-      (result) => {
-        if (!controller.signal.aborted) setGrant(result);
-      },
-      () => {
-        if (!controller.signal.aborted) setGrant({ status: 'unknown' });
-      },
-    );
-    return () => controller.abort();
-  }, [owner]);
+  const query = useProfileRead(owner, accountGrant, ['account-grant'], (signal) =>
+    accountGrant(owner, signal),
+  );
+  const grant =
+    query.error === null
+      ? query.data
+      : { status: 'unknown' as const, managementAccess: undefined, managementUrl: undefined };
 
   return (
-    <Modal open title="Service authorization" onClose={onClose}>
-      <p role="status">{grant === undefined ? 'Checking account grant…' : STATUS[grant.status]}</p>
+    <Modal open title="Service authorization" onClose={onClose} getReturnFocus={getReturnFocus}>
+      <AsyncStatus
+        kind={grant === undefined ? 'loading' : 'complete'}
+        message={grant === undefined ? 'Checking account grant…' : STATUS[grant.status]}
+      />
       {grant?.managementAccess === 'unsupported_credential' && (
         <p>
           NyxID does not allow CMA to read authorization details with this sign-in. Signing in again

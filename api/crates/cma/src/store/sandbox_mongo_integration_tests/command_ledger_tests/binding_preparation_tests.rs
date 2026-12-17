@@ -54,7 +54,7 @@ impl Fixture {
         // Credential source is immutable: seed supplied custody at creation.
         let mut initial = active_sandbox("sbx_commands");
         if supplied {
-            initial.work = SandboxWorkState::new(SandboxWorkStep::None, NOW.into());
+            initial.work = SandboxWorkState::settled(NOW.into());
             initial.credential.source = SandboxCredentialSource::Binding {
                 binding_id: "command-binding".into(),
                 tool_endpoint: None,
@@ -71,7 +71,7 @@ impl Fixture {
         let revision = parent.revision;
         parent.status = SandboxStatus::Paused;
         parent.runtime = None;
-        parent.work = SandboxWorkState::new(SandboxWorkStep::None, NOW.into());
+        parent.work = SandboxWorkState::settled(NOW.into());
         parent.lifecycle.checkpoints.latest = Some(
             SandboxCheckpointRef::seal(
                 &CheckpointReceipt {

@@ -1,10 +1,12 @@
 import { ComputerRecoveryPanel } from './environment/ComputerRecoveryPanel';
 import { Modal } from '../ui/Modal';
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '../ui/Button';
 import { IconCloseOutline16 } from '../ui/icons';
 import { StateDot } from '../ui/StateDot';
 import { DesktopFeedback, useDesktopNotice } from './DesktopFeedback';
+import { DesktopLocalTime } from './DesktopLocalTime';
 import { useDesktopConnection } from './useDesktopConnection';
 import type { DesktopPreparationScope } from './desktopPreparation';
 import './DesktopPanel.css';
@@ -126,7 +128,7 @@ export function DesktopPanel({
       <header className="agent-desktop__header">
         <div>
           {embedded && ready ? (
-            <p className="workspace-control-status" role="status">
+            <AsyncStatus as="p" className="workspace-control-status" live="polite">
               <span
                 className={`workspace-control-dot${running && !control ? ' workspace-control-dot--running' : ''}`}
                 aria-hidden="true"
@@ -136,7 +138,7 @@ export function DesktopPanel({
                 : running
                   ? `Agent is in control · Working in ${application}`
                   : 'Agent paused · Desktop is idle'}
-            </p>
+            </AsyncStatus>
           ) : (
             <>
               <div className="agent-desktop__title">
@@ -157,16 +159,18 @@ export function DesktopPanel({
                         : 'Unavailable'
                       : phase === 'waiting'
                         ? 'Waiting'
-                        : 'Connecting'}
+                        : phase === 'recovering'
+                          ? 'Reconnecting…'
+                          : 'Connecting'}
                 </span>
               </div>
-              <p role="status">
+              <AsyncStatus as="p" live="polite">
                 {phase === 'waiting'
                   ? 'Waiting for your machine to be ready…'
                   : phase === 'connecting'
                     ? 'Connecting to your machine…'
                     : phase === 'recovering'
-                      ? error || 'Restoring the desktop display…'
+                      ? `Reconnecting…${error ? ` ${error}` : ''}`
                       : phase === 'loading'
                         ? 'Loading the desktop screen…'
                         : phase === 'error'
@@ -178,10 +182,15 @@ export function DesktopPanel({
                     : control
                       ? ' · You are controlling the desktop.'
                       : ' · Ask the Agent to use this desktop, or take control.')}
-              </p>
+              </AsyncStatus>
             </>
           )}
-          {fullScreenError ? <p role="status">{fullScreenError}</p> : null}
+          {!hidden ? <DesktopLocalTime /> : null}
+          {fullScreenError ? (
+            <AsyncStatus as="p" live="polite">
+              {fullScreenError}
+            </AsyncStatus>
+          ) : null}
         </div>
         <div className="agent-desktop__actions">
           <Button

@@ -3,21 +3,37 @@ use super::*;
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable real MongoDB"]
 async fn full_data_archive_hold_keeps_unconfirmed_uploads_and_refuses_purge() {
-    use layer2_core::sandbox::{retirement_archive::RetirementArchiveRequirement, SandboxStatus};
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+    use layer2_core::sandbox::retirement_archive::RetirementArchiveRequirement;
     let (client, _, database) = test_store("archive_hold").await;
     let resources = MongoSandboxStore::open(&client, &database).await.unwrap();
     let mut parent = sandbox("sbx_full_archive_hold");
-    parent.status = SandboxStatus::Retiring;
-    parent.work = SandboxWorkState::new(SandboxWorkStep::StopAgents, layer2_core::now_rfc3339());
+    let now = DateTime::now();
+    let lease = ActiveOpLease::successor(
+        parent.operation_lease(),
+        uuid::Uuid::new_v4().to_string(),
+        MajorOpKind::RetireSandbox,
+        "fixture-worker".into(),
+        now.timestamp_millis(),
+    )
+    .unwrap();
+    parent
+        .begin_retirement(layer2_core::now_rfc3339(), lease.clone())
+        .unwrap();
     parent.lifecycle.retirement_archive = Some(RetirementArchiveRequirement {
         format: 1,
-        operation_id: uuid::Uuid::new_v4().to_string(),
+        operation_id: lease.op_id.clone(),
         plan_sha256: "a".repeat(64),
         source_sha256: "b".repeat(64),
         exclusion_sha256: "c".repeat(64),
         verified: None,
     });
-    resources.create_sandbox(parent.clone()).await.unwrap();
+    let mut row = crate::store::sandboxes::sandbox_document(&parent, 0).unwrap();
+    row.insert(
+        "op_lease",
+        mongodb::bson::serialize_to_document(&lease).unwrap(),
+    );
+    resources.sandboxes.insert_one(row).await.unwrap();
     let objects = &resources.checkpoint_objects;
     let original = b"retain incomplete source upload until full archive is verified";
     let (reference, sha256) = sealed(original);
@@ -25,9 +41,7 @@ async fn full_data_archive_hold_keeps_unconfirmed_uploads_and_refuses_purge() {
         ArchiveIdentity::from_input(reference.clone(), sha256, original.len() as u64).unwrap();
     let mut stage = ManifestDoc::new(parent.id.as_str(), &identity, DateTime::now());
     stage.cleanup_after = DateTime::from_millis(1);
-    super::super::publication::admit(objects, &stage)
-        .await
-        .unwrap();
+    seed_manifest(objects, &stage).await;
     objects
         .objects
         .upload(&stage.object_key, upload(original.to_vec()))
@@ -95,15 +109,14 @@ async fn channel_markers_retain_published_bytes_without_losing_uncertain_upload_
         ArchiveIdentity::from_input(reference.clone(), sha256, late_bytes.len() as u64).unwrap();
     let mut stage = ManifestDoc::new(channel.id.as_str(), &identity, DateTime::now());
     stage.cleanup_after = DateTime::from_millis(1);
-    super::super::publication::admit(objects, &stage)
-        .await
-        .unwrap();
+    seed_manifest(objects, &stage).await;
     objects
         .gates
         .update_one(
             doc! {"_id":channel.id.as_str()},
             doc! {"$set":{"retired":true,"channel_storage_retention":"retained-fixture"}},
         )
+        .upsert(true)
         .await
         .unwrap();
     objects
@@ -111,11 +124,6 @@ async fn channel_markers_retain_published_bytes_without_losing_uncertain_upload_
         .upload(&stage.object_key, upload(late_bytes.to_vec()))
         .await
         .unwrap();
-    assert!(
-        super::super::publication::publish(objects, &stage, &identity)
-            .await
-            .is_err()
-    );
     assert!(objects.purge_sandbox(channel.id.as_str()).await.is_err());
     let now = std::time::SystemTime::now();
     objects.cleanup_due(now).await.unwrap();

@@ -12,7 +12,7 @@ pub(super) async fn read(
     subject: &layer2_core::SubjectId,
     query: &AgentListQuery,
     page: &PageRequest,
-) -> Result<Vec<AgentChannelUsageSnapshot>, SandboxStoreError> {
+) -> Result<PersonalAgentProvenanceScan, SandboxStoreError> {
     capture(store, subject, query, page)
         .await
         .map_err(|error| match error {
@@ -33,7 +33,7 @@ async fn capture(
     subject: &layer2_core::SubjectId,
     query: &AgentListQuery,
     page: &PageRequest,
-) -> Result<Vec<AgentChannelUsageSnapshot>, ReadError> {
+) -> Result<PersonalAgentProvenanceScan, ReadError> {
     let mut session = store.client.start_session().snapshot(true).await?;
     let collection = crate::store::snapshot_collection::collection(&store.agents, true);
     let mut cursor = collection
@@ -44,40 +44,41 @@ async fn capture(
         .session(&mut session)
         .await?;
     let mut telemetry = crate::store::mongo_read_telemetry::Read::find(collection.name());
-    let mut agents = Vec::new();
-    while let Some(document) = telemetry.next_in_session(&mut cursor, &mut session).await? {
+    let mut agents = Vec::with_capacity(usize::from(page.limit) + 1);
+    while cursor.advance(&mut session).await? {
+        let bytes = cursor.current().as_bytes();
+        telemetry.document(bytes.len());
         agents.push(
-            tracing::debug_span!(target: "cma.agent_inventory", "record_decode")
-                .in_scope(|| read_agent(&document))
+            crate::store::agent_reads::read_list_agent(bytes)
                 .map_err(|_| ResourceAccessStoreError::Corrupt)?,
         );
     }
     telemetry.complete();
     if agents.is_empty() {
-        return Ok(Vec::new());
+        return Ok(PersonalAgentProvenanceScan::default());
     }
     let mut evidence = Evidence::default();
-    let resources = personal_inventory::read_captured_sources(
+    let mut omitted = Vec::new();
+    let resources = personal_inventory::provenance::capture(
         store,
         &agents,
         &mut session,
         pipeline(store, &agents),
         |kind, document| evidence.insert(kind, document, agents.len()),
+        &mut omitted,
     )
     .await?;
-    if resources.len() != agents.len()
-        || resources
-            .iter()
-            .zip(&agents)
-            .any(|(row, agent)| row.lineage.agent.as_ref() != Some(agent))
-    {
+    if resources.len() + omitted.len() != agents.len() {
         return Err(ResourceAccessStoreError::Conflict.into());
     }
     let rows = resources
         .into_iter()
         .map(|resource| evidence.snapshot(resource))
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(rows)
+    Ok(PersonalAgentProvenanceScan {
+        complete: rows,
+        omitted,
+    })
 }
 
 fn pipeline(store: &MongoSandboxStore, agents: &[layer2_core::sandbox::Agent]) -> Vec<Document> {

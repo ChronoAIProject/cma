@@ -2,7 +2,7 @@ use super::super::work_tests::message_mutation;
 use super::*;
 
 #[path = "command_revival_tests.rs"]
-mod revival;
+pub(in crate::store::sandbox_mongo_integration_tests) mod revival;
 
 struct Membership(Duration);
 
@@ -79,13 +79,30 @@ async fn admit_shared(
     agent: &Agent,
     parent: &Sandbox,
 ) -> AdmittedAgentCommand {
+    store
+        .reserve_command(shared_message_reservation(store, agent, parent, "shared").await)
+        .await
+        .unwrap();
+    store
+        .claim_next_command(claim_request(agent, "worker", &layer2_core::now_rfc3339()))
+        .await
+        .unwrap()
+        .unwrap()
+}
+
+async fn shared_message_reservation(
+    store: &MongoSandboxStore,
+    agent: &Agent,
+    parent: &Sandbox,
+    key: &str,
+) -> CommandReservation {
     let snapshot = store
         .resource_access_snapshot(&ResourceTarget::Agent {
             agent_id: agent.id.clone(),
         })
         .await
         .unwrap();
-    let mut request = live_request(agent, parent, "shared");
+    let mut request = live_request(agent, parent, key);
     request.envelope.actor = context().actor;
     request.envelope.owner = snapshot
         .scope(&ResourceTarget::Agent {
@@ -94,12 +111,7 @@ async fn admit_shared(
         .unwrap()
         .owner;
     request.policy = snapshot.fence();
-    store.reserve_command(request).await.unwrap();
-    store
-        .claim_next_command(claim_request(agent, "worker", &layer2_core::now_rfc3339()))
-        .await
-        .unwrap()
-        .unwrap()
+    request
 }
 
 async fn proof(
@@ -178,6 +190,82 @@ async fn resource_execution_shared_admin_preserves_owner_receipt_and_conversatio
             .await
             .unwrap(),
         audits
+    );
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn guarded_dispatch_uses_the_authority_snapshot_for_the_parent_write() {
+    use mongodb::event::{command::CommandEvent, EventHandler};
+    use mongodb::options::ClientOptions;
+    use std::sync::Mutex;
+
+    let (client, name) = database("dispatch_parent_read").await;
+    let (store, agent, parent, _, _, _) = composed(&client, &name).await;
+    grant(&store, &parent).await;
+    let command = admit_shared(&store, &agent, &parent).await;
+    let mut mutation =
+        message_mutation(&agent, &parent, &command.work.lease.as_ref().unwrap().claim);
+    mutation.execution_fence = Some(
+        proof(store.clone(), &command, MAX_MEMBERSHIP_AGE)
+            .await
+            .fence(),
+    );
+
+    let commands = Arc::new(Mutex::new(Vec::new()));
+    let observed = commands.clone();
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();
+    let mut options = ClientOptions::parse(uri).await.unwrap();
+    options.command_event_handler = Some(EventHandler::callback(move |event| {
+        if let CommandEvent::Started(event) = event {
+            let name = event.command_name;
+            if matches!(event.command.get_bool("autocommit"), Ok(false)) {
+                if let Ok(collection) = event.command.get_str(&name) {
+                    if matches!(
+                        collection,
+                        "sandboxes" | "agent_commands" | "agent_command_orders"
+                    ) || (collection == "agents" && name == "aggregate")
+                    {
+                        observed.lock().unwrap().push((name, collection.to_owned()));
+                    }
+                }
+            }
+        }
+    }));
+    let monitored = Client::with_options(options).unwrap();
+    let dispatch = MongoSandboxStore::open(&monitored, &name).await.unwrap();
+    commands.lock().unwrap().clear();
+    dispatch.commit_agent_conversation(mutation).await.unwrap();
+    let observed = commands.lock().unwrap().clone();
+    let parent_write = observed
+        .iter()
+        .position(|(op, coll)| op == "update" && coll == "sandboxes")
+        .expect("dispatch must write-fence the parent");
+    assert!(observed[..parent_write]
+        .iter()
+        .any(|(op, coll)| op == "aggregate" && coll == "agents"));
+    assert!(
+        !observed[..parent_write]
+            .iter()
+            .any(|(op, coll)| op == "find" && coll == "sandboxes"),
+        "guarded dispatch must reuse the transaction's authority snapshot for its parent"
+    );
+    let binding = &observed[parent_write + 1..];
+    let command_write = binding
+        .iter()
+        .position(|(op, coll)| op == "update" && coll == "agent_commands")
+        .expect("dispatch must bind the exact command");
+    assert_eq!(
+        binding[..command_write]
+            .iter()
+            .filter(|(op, coll)| {
+                matches!(op.as_str(), "find" | "aggregate")
+                    && matches!(coll.as_str(), "agent_commands" | "agent_command_orders")
+            })
+            .count(),
+        1,
+        "the lane and its claimed command must be read together: {observed:?}"
     );
     client.database(&name).drop().await.unwrap();
 }

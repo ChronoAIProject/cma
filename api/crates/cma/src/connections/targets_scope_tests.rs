@@ -2,6 +2,18 @@ use super::*;
 use layer2_core::sandbox::SandboxPolicy;
 use layer2_core::{Authorization, SubjectId};
 
+async fn services(
+    store: &MongoSandboxStore,
+    policy: &dyn SandboxPolicySource,
+    caller: &Caller,
+    id: &AgentId,
+    requested: &[String],
+) -> Result<Vec<ServiceId>, ConnectionError> {
+    resolve(store, policy, caller, id, requested)
+        .await
+        .map(|target| target.services)
+}
+
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn mongo_scope_preflight_is_owner_bound_requires_baseline_and_never_grants() {

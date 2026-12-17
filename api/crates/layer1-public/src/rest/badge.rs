@@ -216,12 +216,13 @@ fn badge_response(
     known: bool,
     request_headers: &HeaderMap,
 ) -> Response {
-    let etag = badge_etag(revision_digest, spec);
+    let svg = render_badge(spec);
+    let etag = badge_etag(revision_digest, spec, &svg);
     let not_modified = if_none_match(request_headers, &etag);
     let body = if not_modified {
         Body::empty()
     } else {
-        Body::from(render_badge(spec))
+        Body::from(svg)
     };
     let mut response = Response::new(body);
     *response.status_mut() = if not_modified {
@@ -284,7 +285,7 @@ fn insert_security_headers(headers: &mut HeaderMap, content_security_policy: &'s
     );
 }
 
-pub(super) fn badge_etag(revision_digest: &str, spec: BadgeSpec) -> String {
+pub(super) fn badge_etag(revision_digest: &str, spec: BadgeSpec, svg: &str) -> String {
     let mut digest = Sha256::new();
     for component in [
         revision_digest,
@@ -295,6 +296,8 @@ pub(super) fn badge_etag(revision_digest: &str, spec: BadgeSpec) -> String {
         digest.update(component.as_bytes());
         digest.update([0]);
     }
+    // Asset changes must invalidate revalidation even when the Trigger revision is unchanged.
+    digest.update(svg.as_bytes());
     format!("\"{:x}\"", digest.finalize())
 }
 
@@ -326,7 +329,7 @@ pub(super) fn render_badge(spec: BadgeSpec) -> String {
 <title id="cma-title">{title}</title>
 <style>{style}</style>
 <rect x="0.5" y="0.5" width="{inner_width}" height="31" rx="6" fill="var(--badge-bg)" stroke="var(--badge-border)"/>
-<g color="var(--badge-mark)" transform="translate(2 4) scale(0.24)">
+<g shape-rendering="crispEdges" transform="translate(4 4) scale(0.75)">
 {CMA_MARK}
 </g>
 <text x="38" y="21" fill="var(--badge-text)" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13" font-weight="600" textLength="{text_length}" lengthAdjust="spacingAndGlyphs">{label}</text>
@@ -344,22 +347,22 @@ fn palette_style(theme: Theme, availability: BadgeAvailability) -> &'static str 
     let unavailable = availability == BadgeAvailability::Unavailable;
     match (theme, unavailable) {
         (Theme::Auto, false) => {
-            ":root{--badge-bg:#ffffff;--badge-border:#d0d7de;--badge-text:#1f2328;--badge-mark:#0a7a55}@media (prefers-color-scheme:dark){:root{--badge-bg:#0d1117;--badge-border:#30363d;--badge-text:#f0f6fc;--badge-mark:#4fd1a1}}"
+            ":root{--badge-bg:#ffffff;--badge-border:#d0d7de;--badge-text:#1f2328;--badge-mark:#d1f964;--badge-mark-edge:#18181b}@media (prefers-color-scheme:dark){:root{--badge-bg:#0d1117;--badge-border:#30363d;--badge-text:#f0f6fc;--badge-mark-edge:var(--badge-mark)}}"
         }
         (Theme::Light, false) => {
-            ":root{--badge-bg:#ffffff;--badge-border:#d0d7de;--badge-text:#1f2328;--badge-mark:#0a7a55}"
+            ":root{--badge-bg:#ffffff;--badge-border:#d0d7de;--badge-text:#1f2328;--badge-mark:#d1f964;--badge-mark-edge:#18181b}"
         }
         (Theme::Dark, false) => {
-            ":root{--badge-bg:#0d1117;--badge-border:#30363d;--badge-text:#f0f6fc;--badge-mark:#4fd1a1}"
+            ":root{--badge-bg:#0d1117;--badge-border:#30363d;--badge-text:#f0f6fc;--badge-mark:#d1f964}"
         }
         (Theme::Auto, true) => {
-            ":root{--badge-bg:#f6f8fa;--badge-border:#d8dee4;--badge-text:#6e7781;--badge-mark:#8c959f}@media (prefers-color-scheme:dark){:root{--badge-bg:#21262d;--badge-border:#30363d;--badge-text:#8b949e;--badge-mark:#6e7681}}"
+            ":root{--badge-bg:#f6f8fa;--badge-border:#d8dee4;--badge-text:#6e7781;--badge-mark:#8c959f;--badge-mark-eyes:var(--badge-bg)}@media (prefers-color-scheme:dark){:root{--badge-bg:#21262d;--badge-border:#30363d;--badge-text:#8b949e;--badge-mark:#6e7681}}"
         }
         (Theme::Light, true) => {
-            ":root{--badge-bg:#f6f8fa;--badge-border:#d8dee4;--badge-text:#6e7781;--badge-mark:#8c959f}"
+            ":root{--badge-bg:#f6f8fa;--badge-border:#d8dee4;--badge-text:#6e7781;--badge-mark:#8c959f;--badge-mark-eyes:var(--badge-bg)}"
         }
         (Theme::Dark, true) => {
-            ":root{--badge-bg:#21262d;--badge-border:#30363d;--badge-text:#8b949e;--badge-mark:#6e7681}"
+            ":root{--badge-bg:#21262d;--badge-border:#30363d;--badge-text:#8b949e;--badge-mark:#6e7681;--badge-mark-eyes:var(--badge-bg)}"
         }
     }
 }

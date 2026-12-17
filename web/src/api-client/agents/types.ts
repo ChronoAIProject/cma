@@ -83,7 +83,12 @@ export const agentSandbox = object({
   id: text,
   name: text,
   status: sandboxStatus,
-  profile: instanceProfileReference,
+  profile: object({
+    id: text,
+    revision: positiveInteger,
+    digest: text,
+    readable: optional(boolean),
+  }),
 });
 export type AgentSandbox = Output<typeof agentSandbox>;
 export const agentRuntimeMetadata = object({
@@ -96,6 +101,7 @@ export type AgentRuntimeMetadata = Output<typeof agentRuntimeMetadata>;
 export const agentTurnUsage = object({
   turn_sequence: integer,
   input_tokens: integer,
+  cached_input_tokens: optional(nullable(integer)),
   output_tokens: integer,
 });
 export type AgentTurnUsage = Output<typeof agentTurnUsage>;
@@ -133,6 +139,7 @@ export const agent = object({
   first_message: optional(firstMessageState),
   failure: optional(failure),
   stop_reason: optional(text),
+  restart_available: optional(boolean),
   created_at: text,
   updated_at: text,
   ready_at: optional(text),
@@ -183,6 +190,7 @@ export const transcriptOutcome = tagged({
 export type TranscriptOutcome = Output<typeof transcriptOutcome>;
 export const transcriptMessage = object({
   sequence: positiveInteger,
+  command_id: optional(text),
   role: enumeration('user', 'assistant'),
   content: text,
   appended_at: text,
@@ -209,6 +217,7 @@ export const agentUsage = object({
   agent_id: text,
   through_seq: integer,
   input_tokens: integer,
+  cached_input_tokens: optional(nullable(integer)),
   output_tokens: integer,
   context_used: integer,
   context_window: optional(integer),

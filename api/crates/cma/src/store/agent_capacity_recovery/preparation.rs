@@ -1,5 +1,6 @@
 //! Admission preparation occurs before the sole publication transaction. A
 //! preexisting admission with no proven publication is never treated as fresh.
+use crate::store::transaction_terminal::GuardedTerminal as _;
 use layer2_core::{
     resource_access::AuthorizedResource,
     sandbox::agent_capacity_recovery::{
@@ -9,7 +10,7 @@ use layer2_core::{
 };
 use mongodb::bson::{spec::BinarySubtype, Binary, DateTime};
 
-use super::{authority, transactions};
+use super::{authority, source, transactions};
 use crate::store::{
     agent_log_integrity::TransactionLogError,
     agent_log_segments::{
@@ -26,6 +27,7 @@ use crate::store::{
 pub(super) struct Prepared {
     pub admission: Admission,
     pub bootstrap: Option<BootstrapPlan>,
+    pub checkpoint_digest: Option<[u8; 32]>,
 }
 
 pub(super) async fn prepare(
@@ -45,15 +47,8 @@ pub(super) async fn prepare(
         let current = authority::capture(store, authorized, &request.agent_id, &mut scope).await?;
         let context = current.context()?;
         let captured = capture::capture_transaction(store, context.agent, &mut scope).await?;
-        let failures =
-            capture::points_transaction(store, &captured, &[request.failure_seq], &mut scope)
-                .await?;
-        let [failure] = failures.as_slice() else {
-            return Err(layer2_core::sandbox::store::SandboxStoreError::Conflict.into());
-        };
-        let plan = context
-            .plan(failure, &request.requested_at)
-            .map_err(|_| layer2_core::sandbox::store::SandboxStoreError::Conflict)?;
+        let (plan, checkpoint_digest) =
+            source::recovery_plan(store, &context, &captured, request, &mut scope).await?;
         let work = RecoveryWork::prepare(request.clone(), &plan, &context)
             .map_err(|_| layer2_core::sandbox::store::SandboxStoreError::Conflict)?;
         let identity = work
@@ -71,11 +66,12 @@ pub(super) async fn prepare(
             context.agent.clone(),
             operation,
             captured.format() == CapturedFormat::Legacy,
+            checkpoint_digest,
         ))
     }
     .await;
-    let _ = scope.release().abort_transaction().await;
-    let (agent, operation, legacy) = source
+    let _ = scope.release().abort_guarded().await;
+    let (agent, operation, legacy, checkpoint_digest) = source
         .inspect_err(|_error| {
             #[cfg(test)]
             eprintln!("capacity recovery source preparation refused: {_error:?}");
@@ -154,5 +150,6 @@ pub(super) async fn prepare(
     Ok(CommitOutcome::Recorded(Prepared {
         admission,
         bootstrap,
+        checkpoint_digest,
     }))
 }

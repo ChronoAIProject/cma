@@ -132,7 +132,7 @@ pub(super) async fn seed_profiles(
             runtime_image: None,
             cpu_millis: 2_000,
             memory_mib: 4_096,
-            nyxid_services: vec![ServiceId::new("github")],
+            service_scopes: vec![ServiceId::new("github")],
             agent_provider: AgentProvider::default(),
             model_access: ModelAccess::ChronoaiManaged,
             max_workspaces: 4,

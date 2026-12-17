@@ -39,8 +39,10 @@ impl ExecutionPort for IndexedPort {
         plan: &'a AdmittedPlan,
         target: &'a StoredTarget,
         body: &'a FrozenTurn,
-    ) -> BoxFuture<'a, Result<(), ExecutionError>> {
-        Box::pin(self.index.prepare(plan, target, body))
+    ) -> crate::turns::routed::ContinuationPreparation<'a> {
+        crate::turns::routed::ContinuationPreparation::Work(Box::pin(
+            self.index.prepare(plan, target, body),
+        ))
     }
     fn start<'a>(
         &'a self,

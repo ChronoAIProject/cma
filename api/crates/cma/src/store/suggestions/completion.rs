@@ -1,6 +1,10 @@
 //! Publish one retained model result across known-aborted metadata transactions.
 use super::*;
 use crate::store::sandbox_mongo::TRANSACTION_ATTEMPTS;
+use crate::store::transaction_terminal::GuardedTerminal as _;
+use cma_am_mongo_primitives::guarded::{
+    side_write_with_generation_where, RuntimeGenerationField, TransitionOutcome,
+};
 use context::ContextError;
 
 pub(super) async fn publish(
@@ -8,6 +12,22 @@ pub(super) async fn publish(
     claim: &SuggestionWork,
     completion: &SuggestionCompletion,
 ) -> Result<(), AgentReadError> {
+    if let Some(control) = &store.suggestion_control {
+        control.hold_before_publish(claim, completion).await;
+        if completion.status == SuggestionStatus::Ready && completion.set.is_some() {
+            match observe_parent_for_hold(store, claim).await {
+                Ok(Some(parent)) => {
+                    control
+                        .hold_before_parent_fence(claim, completion, &parent)
+                        .await;
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    tracing::debug!(%error, "Suggestion publication hold observation failed")
+                }
+            }
+        }
+    }
     for attempt in 0..TRANSACTION_ATTEMPTS {
         if attempt > 0 {
             tokio::task::yield_now().await;
@@ -25,21 +45,26 @@ pub(super) async fn publish(
         }
         match apply(store, claim, completion, &mut session).await {
             Ok(false) => {
-                session.abort_transaction().await.map_err(unavailable)?;
+                session.abort_guarded().await.map_err(unavailable)?;
                 return Ok(());
             }
             Ok(true) => {}
             Err(ContextError::Driver(error)) if confirmed_transient(&error) => {
-                let _ = session.abort_transaction().await;
+                let _ = session.abort_guarded().await;
                 continue;
             }
             Err(error) => {
-                let _ = session.abort_transaction().await;
+                let _ = session.abort_guarded().await;
                 return Err(error.into_read_error());
             }
         }
         match commit_transaction(&mut session).await {
-            CommitOutcome::Committed => return Ok(()),
+            CommitOutcome::Committed => {
+                if let Some(control) = &store.suggestion_control {
+                    control.record_commit(claim).await;
+                }
+                return Ok(());
+            }
             CommitOutcome::Retry(_) => continue,
             // An uncertain commit cannot authorize a new transaction. The
             // existing terminal claim semantics also prevent model redispatch.
@@ -49,6 +74,23 @@ pub(super) async fn publish(
         }
     }
     Err(unavailable("suggestion completion retry budget exhausted"))
+}
+
+async fn observe_parent_for_hold(
+    store: &MongoSandboxStore,
+    claim: &SuggestionWork,
+) -> Result<Option<layer2_core::sandbox::Sandbox>, AgentReadError> {
+    // Release this read-only snapshot before the operator hold can wait.
+    let mut session = store
+        .client
+        .start_session()
+        .snapshot(true)
+        .await
+        .map_err(unavailable)?;
+    context::current_lineage(store, claim, &mut session, true)
+        .await
+        .map(|lineage| lineage.map(|(_, parent)| parent))
+        .map_err(ContextError::into_read_error)
 }
 
 async fn apply(
@@ -70,18 +112,39 @@ async fn apply(
     if work.status != SuggestionStatus::Running || work != *claim {
         return Ok(false);
     }
-    let current = context::current_transaction(store, &work, session, false).await?;
-    store
-        .agents
-        .update_one(
-            doc! {"_id":work.agent_id.as_str()},
-            doc! {"$inc":{"suggestion_completion_fence":1_i64}},
+    let lineage = context::current_lineage(store, &work, session, false).await?;
+    if let Some((agent, parent)) = &lineage {
+        if !parent::fence(store, &work, parent, &mut *session).await? {
+            return Ok(false);
+        }
+        let revision = i64::try_from(agent.revision)
+            .map_err(|error| ContextError::Domain(unavailable(error)))?;
+        let generation = agent.conversation.runtime_generation.ok_or_else(|| {
+            ContextError::Domain(unavailable("suggestion has no Agent generation"))
+        })?;
+        let guarded = side_write_with_generation_where(
+            &store.agents,
+            session,
+            agent.id.as_str(),
+            RuntimeGenerationField::AgentConversation,
+            generation,
+            doc! {
+                "record.id": agent.id.as_str(),
+                "owner": work.owner.as_str(), "record.owner": work.owner.as_str(),
+                "sandbox_id": parent.id.as_str(), "record.sandbox_id": parent.id.as_str(),
+                "status": "ready", "record.status": "ready",
+                "revision": revision, "record.revision": revision,
+            },
+            doc! {"$inc": {"suggestion_completion_fence": 1_i64}},
         )
-        .session(&mut *session)
         .await
-        .map_err(ContextError::Driver)?;
+        .map_err(context::guard_error)?;
+        if guarded != TransitionOutcome::Applied {
+            return Ok(false);
+        }
+    }
     work.complete(
-        current,
+        lineage.is_some(),
         SuggestionCompletion {
             status: completion.status,
             set: completion.set.clone(),

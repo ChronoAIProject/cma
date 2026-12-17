@@ -1,5 +1,5 @@
-use crate::sandbox::{Agent, AgentLogEntry, AgentLogKind, AgentStatus, AgentWorkStep};
-use crate::seconds_from_rfc3339;
+use crate::sandbox::lifecycle::MajorOpKind;
+use crate::sandbox::{Agent, AgentLogEntry, AgentStatus};
 
 pub(super) fn validate(
     agent: &Agent,
@@ -17,18 +17,19 @@ pub(super) fn validate(
         {
             Ok(())
         }
-        // Initial opening durably saves the native identity and completion
-        // receipt before PublishReady appends ConversationOpened. Readers can
-        // observe that valid intermediate state, including after a restart.
+        // Retained data can contain a native Open receipt written before the
+        // matching ConversationOpened event was committed.
         // It authorizes no turn and fabricates no conversation-available event.
-        (Some(id), Some(1), None) if !id.trim().is_empty() && unpublished_open(agent, entries) => {
+        (Some(id), Some(1), None)
+            if !id.trim().is_empty() && unpublished_open(agent, id, entries) =>
+        {
             Ok(())
         }
         _ => Err("agent conversation identity disagrees with its log".into()),
     }
 }
 
-fn unpublished_open(agent: &Agent, entries: &[AgentLogEntry]) -> bool {
+fn unpublished_open(agent: &Agent, id: &str, entries: &[AgentLogEntry]) -> bool {
     if agent.ready_at.is_some()
         || agent.conversation.active_turn.is_some()
         || agent.conversation.operation.is_some()
@@ -39,35 +40,24 @@ fn unpublished_open(agent: &Agent, entries: &[AgentLogEntry]) -> bool {
                 | AgentStatus::Stopped
                 | AgentStatus::Deleted
         )
-        || (agent.status == AgentStatus::Starting && agent.work.step != AgentWorkStep::PublishReady)
+        || (agent.status == AgentStatus::Starting
+            && agent
+                .operation_lease()
+                .is_some_and(|lease| lease.op_kind != MajorOpKind::StartAgent))
     {
         return false;
     }
-    let mut receipts = agent
-        .work
-        .receipts
-        .iter()
-        .filter(|receipt| receipt.step == AgentWorkStep::OpenConversation);
-    let Some(receipt) = receipts.next() else {
+    let Some(receipt) = &agent.work.original_open else {
         return false;
     };
-    if receipts.next().is_some()
-        || receipt.operation_id != format!("agent:{}:open:v1", agent.id)
-        || receipt.request_sha256.len() != 64
-        || !receipt
-            .request_sha256
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-        || seconds_from_rfc3339(&receipt.completed_at).is_none()
-    {
+    if !receipt.matches(&agent.id, id) {
         return false;
     }
     let mut completed = entries.iter().filter(|entry| {
-        matches!(
-            entry.kind,
-            AgentLogKind::WorkStepCompleted {
-                step: AgentWorkStep::OpenConversation
-            }
+        crate::sandbox::agent_log_projection::retained_work_event(
+            &entry.kind,
+            "work_step_completed",
+            "open_conversation",
         )
     });
     completed

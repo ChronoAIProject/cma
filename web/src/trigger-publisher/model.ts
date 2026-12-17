@@ -3,6 +3,7 @@ import type {
   TriggerContent,
   TriggerDocument,
   TriggerInlineTarget,
+  TriggerQuickMessage,
 } from '@cma/client';
 import type { StatusTone } from '../vocabulary/status';
 import type { PublisherProfile } from './client';
@@ -63,7 +64,9 @@ export function validateStep(
   const errors: Record<string, string> = {};
   if (step === 0 && content.target.inline !== undefined) {
     const inline = content.target.inline;
-    if (inline.image?.id.trim() === '')
+    if (inline.machine_included && inline.image !== undefined)
+      errors['target.inline.image'] = 'A shared desktop cannot use a fixed image.';
+    else if (inline.image?.id.trim() === '')
       errors['target.inline.image'] = 'Choose an image or use the system default.';
     else if (inline.image !== undefined && inline.image.reference === undefined)
       errors['target.inline.image'] = 'The selected image has no immutable successful version.';
@@ -115,23 +118,53 @@ export function validateStep(
       errors.first_message = 'Keep the first message within 32,768 bytes.';
     if (bytes(content.presentation.signup_hint ?? '') > 200)
       errors['presentation.signup_hint'] = 'Keep the sign-up hint within 200 bytes.';
-    const messages = content.quick_messages ?? [];
-    if (messages.length > 8) errors.quick_messages = 'Keep at most eight quick messages.';
-    const names = new Set<string>();
-    for (const message of messages) {
-      const name = message.name.trim().toLowerCase();
-      if (name === '' || bytes(message.name) > 120 || /\p{Cc}/u.test(message.name))
-        errors.quick_messages =
-          'Each quick message needs a name within 120 bytes, without control characters.';
-      else if (names.has(name)) errors.quick_messages = 'Give each quick message a different name.';
-      else if (message.description.trim() === '' || bytes(message.description) > 2_000)
-        errors.quick_messages = 'Each quick message needs a description within 2,000 bytes.';
-      else if (message.text.trim() === '' || bytes(message.text) > 32_768)
-        errors.quick_messages = 'Each quick message needs message text within 32,768 bytes.';
-      names.add(name);
+    for (const issue of quickMessageIssues(content.quick_messages ?? [])) {
+      if (issue.path === 'quick_messages' || issue.firstInRow)
+        errors.quick_messages = issue.message;
     }
   }
   return errors;
+}
+
+export function quickMessageIssues(messages: readonly TriggerQuickMessage[]) {
+  const issues: { path: string; message: string; firstInRow?: boolean }[] = [];
+  if (messages.length > 8)
+    issues.push({ path: 'quick_messages', message: 'Keep at most eight quick messages.' });
+  const names = new Set<string>();
+  for (const [index, message] of messages.entries()) {
+    const name = message.name.trim().toLowerCase();
+    const row = [
+      [
+        'name',
+        name === '' || bytes(message.name) > 120 || /\p{Cc}/u.test(message.name)
+          ? 'Each quick message needs a name within 120 bytes, without control characters.'
+          : names.has(name)
+            ? 'Give each quick message a different name.'
+            : undefined,
+      ],
+      [
+        'description',
+        message.description.trim() === '' || bytes(message.description) > 2_000
+          ? 'Each quick message needs a description within 2,000 bytes.'
+          : undefined,
+      ],
+      [
+        'text',
+        message.text.trim() === '' || bytes(message.text) > 32_768
+          ? 'Each quick message needs message text within 32,768 bytes.'
+          : undefined,
+      ],
+    ] as const;
+    let firstInRow = true;
+    for (const [field, message] of row) {
+      if (message) {
+        issues.push({ path: `quick_messages.${index}.${field}`, message, firstInRow });
+        firstInRow = false;
+      }
+    }
+    names.add(name);
+  }
+  return issues;
 }
 
 export function reuseExplanation(reuse: TriggerContent['reuse']): string {
@@ -163,25 +196,10 @@ export function resultSentence(profiles: SelectedProfiles): string {
 }
 
 export function inlineResultSentence(target: TriggerInlineTarget): string {
-  const image = target.image?.id ?? 'the system default image';
   const workspace = target.workspace?.repository?.url ?? 'an empty workspace';
   const services = target.agent.services;
-  return `Visitors get an inline Agent from ${image} in ${workspace}${services.length === 0 ? '.' : ` with ${services.join(', ')} access.`}`;
-}
-
-export function placementError(label: string, source: string): string | undefined {
-  if (bytes(label) > 80) return 'Keep the placement label within 80 bytes.';
-  try {
-    const url = new URL(source);
-    if (
-      url.protocol !== 'https:' ||
-      url.username !== '' ||
-      url.password !== '' ||
-      bytes(source) > 512
-    )
-      return 'Enter an HTTPS source URL within 512 bytes and without credentials.';
-  } catch {
-    return 'Enter a public HTTPS source URL.';
-  }
-  return undefined;
+  const agent = target.machine_included
+    ? 'an Agent with a shared desktop'
+    : `an inline Agent from ${target.image?.id ?? 'the system default image'}`;
+  return `Visitors get ${agent} in ${workspace}${services.length === 0 ? '.' : ` with ${services.join(', ')} access.`}`;
 }

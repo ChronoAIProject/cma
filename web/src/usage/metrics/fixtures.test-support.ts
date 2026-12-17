@@ -92,7 +92,7 @@ export function reportFixture(admin = false, reportId = 'report-one'): UsageMetr
     mapping_revision: 1,
     available_from: asOf - 86400,
     tracking_started_at: asOf - 90000,
-    warnings: ['Partial source coverage'],
+    warnings: ['measurement_coverage_incomplete', 'allocation_history_incomplete'],
     source_health: 'partial',
     poll_url: '',
     retry_after_seconds: 1,

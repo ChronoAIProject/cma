@@ -1,8 +1,10 @@
-import { Fragment, useMemo, useState } from 'react';
-import type { ChannelBinding, ChannelUsageEvent, EffectiveAccess } from '@cma/client';
+import { AsyncStatus } from '../ui/AsyncStatus';
+import { Fragment, useState } from 'react';
+import type { ChannelBinding, ChannelUsageEvent } from '@cma/client';
 import type { ResourceViewsClient } from './client';
-import { useAuthorizedRead } from './useAuthorizedRead';
+import { useChannelHistory } from '../data/resourceDetails';
 import { Button } from '../ui/Button';
+import { IconRefreshOutline16 } from '../ui/icons';
 import './ChannelHistory.css';
 
 const reasons: Record<ChannelUsageEvent['reason'], string> = {
@@ -64,19 +66,7 @@ function ActorDetails({ actor }: { readonly actor: ChannelUsageEvent['actor'] })
     </dl>
   );
 }
-function deadline(access: EffectiveAccess, started: number): number {
-  const value = Math.min(
-    started + 55_000,
-    access.revalidate_at == null ? Infinity : Date.parse(access.revalidate_at),
-  );
-  if (
-    !access.capabilities.includes('manage_bridge') ||
-    !Number.isFinite(value) ||
-    value <= Date.now()
-  )
-    throw new Error('Current access does not allow channel history.');
-  return value;
-}
+
 function Bindings({ items }: { readonly items: readonly ChannelBinding[] }) {
   return items.length === 0 ? (
     <p>No active bindings</p>
@@ -134,40 +124,29 @@ export function ChannelHistory({
 }) {
   const [cursors, setCursors] = useState<readonly (string | undefined)[]>([undefined]);
   const cursor = cursors.at(-1);
-  const read = useMemo(
-    () =>
-      !enabled
-        ? undefined
-        : async (signal: AbortSignal) => {
-            const started = Date.now();
-            const initial = await client.resourceAccess.effective('agent', id, { signal });
-            const expires = deadline(initial, started);
-            const value = await client.agents.channelUsageHistory(id, {
-              cursor,
-              limit: 20,
-              signal,
-            });
-            signal.throwIfAborted();
-            const current = await client.resourceAccess.effective('agent', id, { signal });
-            const finalDeadline = Math.min(expires, deadline(current, started));
-            if (current.policy_revision !== initial.policy_revision || finalDeadline <= Date.now())
-              throw new Error('Channel access changed. Refresh to check your current access.');
-            return { value, revalidateAt: new Date(finalDeadline).toISOString() };
-          },
-    [client, id, cursor, enabled],
-  );
-  const current = useAuthorizedRead(read);
+  const current = useChannelHistory(client, id, cursor, enabled);
   return (
     <section className="channel-history" aria-label="Channel binding history">
-      <p>
-        Recorded attachments, changes and accepted channel messages. Creation origin stays with the
-        Agent.
-      </p>
-      <Button size="sm" disabled={!enabled} onClick={current.reload}>
-        Refresh channel history
-      </Button>
+      <div className="channel-history__header">
+        <p>
+          Recorded attachments, changes and accepted channel messages. Creation origin stays with
+          the Agent.
+        </p>
+        <Button
+          variant="outline"
+          size="sm"
+          icon={<IconRefreshOutline16 />}
+          aria-label="Refresh channel history"
+          disabled={!enabled}
+          onClick={current.reload}
+        >
+          Refresh
+        </Button>
+      </div>
       {current.state.status === 'loading' ? (
-        <p role="status">Loading channel history</p>
+        <AsyncStatus as="p" live="polite">
+          Loading channel history
+        </AsyncStatus>
       ) : current.state.status === 'error' ? (
         <p role="alert">{current.state.message}</p>
       ) : (
@@ -198,14 +177,18 @@ export function ChannelHistory({
           )}
           <div className="channel-history__pages">
             <Button
+              variant="outline"
               size="sm"
+              aria-label="Previous channel events"
               disabled={cursors.length === 1}
               onClick={() => setCursors((values) => values.slice(0, -1))}
             >
-              Previous channel events
+              Previous
             </Button>
             <Button
+              variant="outline"
               size="sm"
+              aria-label="Next channel events"
               disabled={current.state.value.next === undefined}
               onClick={() => {
                 if (current.state.status !== 'ready') return;
@@ -213,7 +196,7 @@ export function ChannelHistory({
                 if (next !== undefined) setCursors((values) => [...values, next]);
               }}
             >
-              Next channel events
+              Next
             </Button>
           </div>
         </>

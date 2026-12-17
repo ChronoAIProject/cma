@@ -28,6 +28,7 @@ pub(super) async fn scenario(name: &str) -> Option<Scenario> {
         "foreign",
         "anonymous",
         "unavailable",
+        "preparation_required",
         "task_owner",
         "task_foreign",
         "task_anonymous",
@@ -114,6 +115,11 @@ pub(super) async fn scenario(name: &str) -> Option<Scenario> {
                 .marker,
         );
     }
+    let completion_delay = if mode == "preparation_required" {
+        128
+    } else {
+        0
+    };
     for kind in [
         AgentLogKind::TurnStarted {
             model: None,
@@ -126,8 +132,13 @@ pub(super) async fn scenario(name: &str) -> Option<Scenario> {
         AgentLogKind::AgentMessage {
             content: markers.join("\n"),
         },
-        AgentLogKind::TurnCompleted { turn_sequence: 10 },
-    ] {
+    ]
+    .into_iter()
+    .chain((0..completion_delay).map(|_| AgentLogKind::ModeChanged {
+        mode: "code".into(),
+    }))
+    .chain([AgentLogKind::TurnCompleted { turn_sequence: 10 }])
+    {
         fixture
             .store
             .append_agent_log(&agent_id, "2026-11-03T00:00:00Z".into(), kind)
@@ -136,7 +147,7 @@ pub(super) async fn scenario(name: &str) -> Option<Scenario> {
     }
     let mut agent = fixture.store.get_agent(&agent_id).await.unwrap().unwrap();
     let revision = agent.revision;
-    agent.conversation.last_seq = 13;
+    agent.conversation.last_seq = 13 + completion_delay;
     if mode.starts_with("task_") {
         agent.conversation.observations.task_acceptance = Some(serde_json::from_value(serde_json::json!({
             "version": 1,

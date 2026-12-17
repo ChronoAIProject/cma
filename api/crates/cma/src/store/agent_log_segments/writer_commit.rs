@@ -48,6 +48,7 @@ pub(in crate::store) struct PreparedPublication {
     before: Head,
     batch: EncodedBatch,
     plan: PublicationPlan,
+    active_proof: Option<super::active_proof::ActiveProof>,
     delta: ProjectionDelta,
     evidence: Vec<planning::EvidenceWrite>,
     receipt: Publication,
@@ -100,4 +101,16 @@ pub(in crate::store) async fn persist(
     let result = Box::pin(persistence::persist(store, scope, prepared, aggregate)).await;
     phase.finish(&result);
     result
+}
+
+/// Queue the single Agent CAS and all segmented log/head/projection/proof/receipt
+/// writes onto the caller's ordered retirement `bulk_write` batch.
+pub(in crate::store) fn plan_persist_writes(
+    store: &MongoSandboxStore,
+    scope: &TransactionScope<'_>,
+    prepared: PreparedPublication,
+    aggregate: AggregateUpdate,
+    batch: &mut crate::store::native_retirement_action::bulk_batch::RetirementWriteBatch,
+) -> Result<Publication, TransactionLogError> {
+    persistence::plan_persist_writes(store, scope, prepared, aggregate, batch)
 }

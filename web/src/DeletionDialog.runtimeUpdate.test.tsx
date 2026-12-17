@@ -5,7 +5,12 @@ import { ApiError } from '@cma/client';
 import { DeletionDialog } from './DeletionDialog';
 import { restoreDeletion, type DeletionRequest } from './deletion';
 import { agentClient } from './test/agent';
-import { parkedRuntimeUpdateFixture, sandboxFixture } from './test/hierarchy';
+import {
+  delayedRetirementFixture,
+  parkedRuntimeUpdateFixture,
+  sandboxFixture,
+  updatingRuntimeFixture,
+} from './test/hierarchy';
 import type { CmaWebClient } from './api/client';
 
 const initial: DeletionRequest = {
@@ -58,7 +63,9 @@ it('confirms a freshly read parked update using the existing deletion command', 
   );
   await actor.click(confirm);
   expect(deleteSandbox).toHaveBeenCalledExactlyOnceWith('sbx_1', { idempotencyKey: initial.key });
-  expect(await screen.findByRole('dialog', { name: 'Deleting Sandbox' })).toBeInTheDocument();
+  expect(
+    await screen.findByRole('dialog', { name: 'Sandbox deletion status' }),
+  ).toBeInTheDocument();
   expect(screen.queryByRole('dialog', { name: 'Sandbox deleted' })).not.toBeInTheDocument();
   expect(updateSandboxRuntime).not.toHaveBeenCalled();
 });
@@ -76,20 +83,19 @@ it.each(['updating', 'checkpoint', 'unavailable', 'foreign-id'] as const)(
     expect(screen.getByRole('button', { name: 'Request deletion' })).toBeEnabled();
     if (condition === 'unavailable')
       readSandbox.mockRejectedValue(new ApiError(503, 'Unavailable'));
+    else if (condition === 'foreign-id')
+      readSandbox.mockResolvedValue({ ...parked, id: 'sbx_other' });
+    else if (condition === 'updating')
+      readSandbox.mockResolvedValue({
+        ...updatingRuntimeFixture(),
+        runtimeUpdate: { ...parked.runtimeUpdate!, state: 'updating' },
+      });
     else
       readSandbox.mockResolvedValue({
         ...parked,
-        id: condition === 'foreign-id' ? 'sbx_other' : parked.id,
         lifecycle: {
           ...parked.lifecycle!,
-          checkpoint:
-            condition === 'checkpoint'
-              ? { phase: 'capture', epoch: 1, startedAt: '2026-11-19T00:00:00Z' }
-              : undefined,
-        },
-        runtimeUpdate: {
-          ...parked.runtimeUpdate!,
-          state: condition === 'updating' ? 'updating' : 'failed',
+          pause: { allowed: false, reason: 'checkpoint_in_progress' },
         },
       });
     await act(() => vi.advanceTimersByTimeAsync(1500));
@@ -138,7 +144,9 @@ it.each([
   const actor = userEvent.setup();
   await actor.click(await screen.findByRole('checkbox'));
   await actor.click(screen.getByRole('button', { name: 'Request deletion' }));
-  expect(await screen.findByRole('alert')).toHaveTextContent(failure.message);
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'The request could not be confirmed. Check its current status.',
+  );
   expect(restoreDeletion('owner')).toEqual(initial);
   expect(deleteSandbox).toHaveBeenCalledOnce();
   expect(screen.queryByRole('dialog', { name: 'Sandbox deleted' })).not.toBeInTheDocument();
@@ -148,4 +156,29 @@ it.each([
     ['sbx_1', { idempotencyKey: initial.key }],
   ]);
   expect(updateSandboxRuntime).not.toHaveBeenCalled();
+});
+
+it('explains an overdue retirement until the exact Sandbox reports retired', async () => {
+  vi.useFakeTimers();
+  const readSandbox = vi.fn(async () => parkedRuntimeUpdateFixture());
+  const deleteSandbox = vi.fn();
+  show(agentClient({ readSandbox, deleteSandbox }));
+  await act(async () => {});
+  readSandbox.mockResolvedValue(delayedRetirementFixture());
+  await act(() => vi.advanceTimersByTimeAsync(1500));
+  expect(screen.getByRole('dialog', { name: 'Deleting Sandbox' })).toBeInTheDocument();
+  expect(screen.getByText('Cleanup taking longer')).toBeVisible();
+  expect(screen.getByText(/exceeded its expected deletion time/)).toBeVisible();
+  expect(
+    screen.getByText(
+      'Check Environments for your current Sandbox capacity while deletion finishes.',
+    ),
+  ).toBeVisible();
+  expect(restoreDeletion('owner')).toEqual({ ...initial, accepted: true });
+  expect(screen.queryByRole('button', { name: 'Check request' })).not.toBeInTheDocument();
+  readSandbox.mockResolvedValue(sandboxFixture('retired'));
+  await act(() => vi.advanceTimersByTimeAsync(1500));
+  expect(screen.getByRole('dialog', { name: 'Sandbox deleted' })).toBeInTheDocument();
+  expect(screen.queryByText(/exceeded its expected deletion time/)).not.toBeInTheDocument();
+  expect(deleteSandbox).not.toHaveBeenCalled();
 });

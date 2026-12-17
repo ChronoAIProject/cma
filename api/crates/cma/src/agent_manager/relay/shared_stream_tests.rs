@@ -4,7 +4,7 @@ use super::super::super::*;
 use axum::{Extension, Router};
 use layer1_public::agent_v2::{router, AgentV2State};
 use layer2_core::{
-    agent_ownership::{candidates, OwnershipError, HEARTBEAT_INTERVAL_MS, PROTOCOL_VERSION},
+    agent_ownership::{OwnershipError, HEARTBEAT_INTERVAL_MS, PROTOCOL_VERSION},
     resource_access::*,
     sandbox::{agent_io::*, store::*, *},
     Authorization, Caller, Capability, SubjectId, WorkspaceProfileId,
@@ -21,21 +21,43 @@ use crate::store::{
 mod containment;
 #[path = "shared_stream_tests/fixture.rs"]
 mod fixture;
+#[path = "sw04_cancel_tests.rs"]
+mod sw04_cancel;
 use fixture::{seed, Replica};
 
-async fn acquire(replicas: &[Replica], id: &AgentId) -> (usize, Arc<Authority>) {
-    let membership = replicas
-        .last()
+async fn confirm_runtime_interrupt(store: &Arc<MongoSandboxStore>, command: &AdmittedAgentCommand) {
+    use layer3_adapter::{ConversationUpdate, PromptResponse, TurnStopReason};
+    let envelope = &command.receipt.envelope;
+    if envelope.command != AgentCommand::Interrupt {
+        return;
+    }
+    // A successful transport write alone cannot settle a targeted interrupt.
+    let written = store
+        .get_command(&envelope.command_id)
+        .await
         .unwrap()
-        .coordinator
-        .store
-        .membership()
+        .unwrap();
+    assert_eq!(written.status, AgentResponseStatus::InProgress);
+    let dispatch = written.work.dispatch.as_ref().unwrap();
+    assert_eq!(Some(dispatch.turn_sequence), command.target_turn);
+    DurableAgentUpdateRecorder::new(store.clone())
+        .record_update(
+            &envelope.agent_id,
+            dispatch.runtime_generation,
+            &mut AgentMessageAssembly::default(),
+            &ConversationUpdate::TurnEnded(PromptResponse::new(TurnStopReason::Cancelled)),
+            layer2_core::now_rfc3339(),
+        )
         .await
         .unwrap();
-    let preferred = &candidates(id, &membership, None).unwrap()[0].instance_id;
+}
+
+async fn acquire(replicas: &[Replica], id: &AgentId) -> (usize, Arc<Authority>) {
+    let store = &replicas.last().unwrap().coordinator.store;
+    let preferred = crate::agent_manager::relay::tests::preferred_member(store.as_ref(), id).await;
     let index = replicas
         .iter()
-        .position(|r| &r.coordinator.instance_id == preferred)
+        .position(|r| r.coordinator.instance_id == preferred)
         .unwrap();
     let authority = replicas[index]
         .coordinator

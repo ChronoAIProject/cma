@@ -1,0 +1,7 @@
+[
+  { "source": "src/services/useChannelActivity.ts", "rules": ["data"] },
+  {
+    "source": "src/services/ChannelActivity.tsx",
+    "rules": ["data"]
+  }
+]

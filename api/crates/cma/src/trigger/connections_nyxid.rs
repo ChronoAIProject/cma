@@ -1,6 +1,6 @@
 //! NyxID service-connection adapter for Trigger Launch requirements.
 
-use std::{sync::Arc, time::Duration};
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
 use async_trait::async_trait;
 use futures_util::StreamExt as _;
@@ -18,15 +18,16 @@ use crate::auth::{persistence::SecretValue, AuthState};
 mod catalog;
 mod composition;
 mod credentials;
+mod github;
 mod protocol;
 mod read_retry;
 mod response;
 
 use protocol::{
     canonical_browser_origin, canonical_provider_timestamp, malformed, requirement_state,
-    selected_service, valid_connect_path, valid_provider_id, ConnectLinkResponse,
-    ConnectLinkStatus, ConnectedService, CreateConnectLinkRequest, CreateConnectLinkResponse,
-    UserServiceCredentialSource, UserServiceListing, UserServiceRow,
+    selected_catalog_service, selected_service, valid_connect_path, valid_provider_id,
+    ConnectLinkResponse, ConnectLinkStatus, ConnectedService, CreateConnectLinkRequest,
+    CreateConnectLinkResponse, UserServiceCredentialSource, UserServiceListing, UserServiceRow,
 };
 use response::decode;
 
@@ -35,6 +36,10 @@ use response::decode;
     reason = "exported for the production Trigger composition introduced by #824"
 )]
 pub(crate) use composition::CmaServiceConnectionBroker;
+pub(crate) use github::{
+    GitHubConnections, GitHubRepositoryCheck, GitHubRepositoryNeed, GitHubScopeCheck,
+    VerifiedGitHubConnection, GITHUB_SERVICE,
+};
 
 const CONNECT_LINKS_PATH: &str = "/api/v1/connect-links";
 const USER_SERVICES_PATH: &str = "/api/v1/user-services";
@@ -44,6 +49,16 @@ const PROVIDER_UNAVAILABLE: &str = "NyxID request failed";
 const PROVIDER_MALFORMED: &str = "NyxID response was not usable";
 const CREDENTIAL_UNAVAILABLE: &str = "visitor credential lookup failed";
 const PROVIDER_HTTP_TIMEOUT: Duration = Duration::from_secs(15);
+
+fn bounded_user_services(
+    listing: UserServiceListing,
+) -> Result<Vec<UserServiceRow>, ServiceConnectionError> {
+    let rows = listing.into_rows();
+    if rows.len() > USER_SERVICES_MAX_ROWS {
+        return Err(malformed());
+    }
+    Ok(rows)
+}
 
 #[async_trait]
 pub(crate) trait VisitorCredentialSource: Send + Sync {
@@ -117,20 +132,24 @@ impl NyxidServiceConnectionBroker {
         deadline: Option<Instant>,
     ) -> Result<Vec<UserServiceRow>, ServiceConnectionError> {
         let response = self
-            .send(
-                self.http
-                    .get(self.endpoint(USER_SERVICES_PATH))
-                    .bearer_auth(credential.expose()),
-                false,
-                deadline,
-            )
+            .user_services_response(credential.expose(), deadline)
             .await?;
-        let listing = decode(response).await?;
-        let rows = UserServiceListing::into_rows(listing);
-        if rows.len() > USER_SERVICES_MAX_ROWS {
-            return Err(malformed());
-        }
-        Ok(rows)
+        bounded_user_services(decode(response).await?)
+    }
+
+    async fn user_services_response(
+        &self,
+        credential: &str,
+        deadline: Option<Instant>,
+    ) -> Result<Response, ServiceConnectionError> {
+        self.send(
+            self.http
+                .get(self.endpoint(USER_SERVICES_PATH))
+                .bearer_auth(credential),
+            false,
+            deadline,
+        )
+        .await
     }
 
     async fn send(
@@ -194,7 +213,13 @@ impl NyxidServiceConnectionBroker {
             .is_some_and(UserServiceRow::is_usable);
         if active && matches.next().is_none() {
             if self
-                .credential_requirement(credential, &connected.id, &connected.slug, None)
+                .credential_requirement(
+                    credential,
+                    &connected.id,
+                    &connected.slug,
+                    connected.slug == "api-github",
+                    None,
+                )
                 .await?
                 != ServiceRequirementState::Satisfied
             {
@@ -269,32 +294,54 @@ impl ServiceConnectionBroker for NyxidServiceConnectionBroker {
         // all share the remaining time.
         timeout_at(deadline, async {
             let rows = self.user_services(&credential, Some(deadline)).await?;
+            let route_ids = if services.iter().any(|service| {
+                requirement_state(service, &rows) == ServiceRequirementState::Missing
+                    && rows.iter().any(|row| row.has_catalog_slug(service))
+            }) {
+                self.catalog_route_ids(&credential, deadline).await?
+            } else {
+                BTreeMap::new()
+            };
+            let mut checks = Vec::new();
             let mut requirements = services
                 .iter()
-                .map(|service| ServiceRequirement {
-                    service: service.clone(),
-                    state: requirement_state(service, &rows),
-                })
-                .collect::<Vec<_>>();
-            let checks = requirements
-                .iter()
                 .enumerate()
-                .filter_map(|(index, requirement)| {
-                    if requirement.state != ServiceRequirementState::Satisfied {
-                        return None;
+                .map(|(index, service)| {
+                    let original = requirement_state(service, &rows);
+                    let row = if original == ServiceRequirementState::Missing {
+                        route_ids
+                            .get(service.as_str())
+                            .and_then(|catalog_id| selected_catalog_service(catalog_id, &rows))
+                    } else {
+                        selected_service(service, &rows)
+                    };
+                    let state = row.map_or(original, UserServiceRow::requirement_state);
+                    if let Some(row) = row.filter(|_| state == ServiceRequirementState::Satisfied) {
+                        let github = row.slug == "api-github"
+                            || service.as_str() == "api-github"
+                            || row.catalog_service_slug.as_deref() == Some("api-github");
+                        checks.push((index, row.id.clone(), row.slug.clone(), github));
                     }
-                    let row = selected_service(&requirement.service, &rows)?;
-                    Some((index, row.id.clone(), row.slug.clone()))
+                    ServiceRequirement {
+                        service: service.clone(),
+                        state,
+                    }
                 })
                 .collect::<Vec<_>>();
             let verified = futures_util::stream::iter(checks)
-                .map(|(index, id, slug)| {
+                .map(|(index, id, slug, github)| {
                     let credential = &credential;
                     async move {
                         Ok::<_, ServiceConnectionError>((
                             index,
-                            self.credential_requirement(credential, &id, &slug, Some(deadline))
-                                .await?,
+                            self.credential_requirement(
+                                credential,
+                                &id,
+                                &slug,
+                                github,
+                                Some(deadline),
+                            )
+                            .await?,
                         ))
                     }
                 })

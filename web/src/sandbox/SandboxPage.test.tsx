@@ -1,10 +1,10 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createClient } from '@cma/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { SandboxDetail } from '../api/types';
 import type { TreePermissions } from '../shell/Tree';
 import { agentClient } from '../test/agent';
-import { sandboxFixture } from '../test/hierarchy';
+import { sandboxFixture, workspaceFixture } from '../test/hierarchy';
 import { NamedReferences } from '../test/references';
 import { SandboxPage } from './SandboxPage';
 
@@ -47,56 +47,19 @@ function lifecyclePage(readSandbox: () => Promise<SandboxDetail>) {
   );
 }
 
-const savingSandbox = (phase: 'capture' | 'resume_writers'): SandboxDetail => ({
+const savingSandbox = (): SandboxDetail => ({
   ...sandboxFixture(),
   lifecycle: {
     pause: { allowed: false, reason: 'checkpoint_in_progress' },
     revive: { allowed: false, reason: 'not_paused' },
-    checkpoint: { phase, startedAt: '2026-09-08T00:00:00Z', epoch: 7 },
   },
 });
 
-it.each(['pausing', 'reviving', 'retiring'] as const)(
-  'reads %s activity only once the Activity tab is opened',
-  async (status) => {
-    const readSandboxEvents = vi.fn(async () => []);
-    render(
-      <SandboxPage
-        client={agentClient({ readSandbox: async () => sandboxFixture(status), readSandboxEvents })}
-        sandboxId="sbx_1"
-        revision={0}
-        permissions={permissions}
-        busy={false}
-        onAction={vi.fn()}
-        onNavigate={vi.fn()}
-      />,
-    );
-    const tab = await screen.findByRole('tab', { name: 'Activity' });
-    expect(screen.queryByRole('region', { name: 'Sandbox progress' })).not.toBeInTheDocument();
-    expect(readSandboxEvents).not.toHaveBeenCalled();
-    fireEvent.click(tab);
-    expect(await screen.findByRole('region', { name: 'Sandbox progress' })).toBeInTheDocument();
-    expect(readSandboxEvents).toHaveBeenCalled();
-  },
-);
-
 it('explains provider persistence while workspace, pause and delete actions remain usable', async () => {
-  lifecyclePage(async () => ({
-    ...sandboxFixture(),
-    lifecycle: {
-      pause: { allowed: true },
-      revive: { allowed: false, reason: 'not_paused' },
-      backgroundSave: {
-        phase: 'exporting',
-        startedAt: '2026-09-10T00:00:00Z',
-        capturedAt: '2026-09-10T00:00:02Z',
-        epoch: 8,
-      },
-    },
-  }));
-  fireEvent.click(await screen.findByRole('tab', { name: 'Activity' }));
+  lifecyclePage(async () => sandboxFixture());
+  fireEvent.click(await screen.findByRole('tab', { name: 'Machine' }));
   expect(
-    await screen.findByText(/keeps its files and installed software on its saved home/),
+    await screen.findByText(/Files and installed software are saved with this environment/),
   ).toBeInTheDocument();
   expect(screen.queryByText(/S3 transfers/)).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Pause' })).toBeEnabled();
@@ -117,6 +80,7 @@ it.each(['active', 'paused'] as const)(
       owner: 'creator-private-subject',
       ownerName: 'Sam Lee',
     }));
+    fireEvent.click(await screen.findByRole('tab', { name: 'Machine' }));
     const owner = await screen.findByText('Owner');
     expect(owner.parentElement?.querySelector('dd')).toHaveTextContent('Sam Lee');
     expect(screen.queryByText('creator-private-subject')).not.toBeInTheDocument();
@@ -125,48 +89,52 @@ it.each(['active', 'paused'] as const)(
 
 it('does not replace a missing creator name with their subject ID', async () => {
   lifecyclePage(async () => ({ ...sandboxFixture(), owner: 'creator-private-subject' }));
+  fireEvent.click(await screen.findByRole('tab', { name: 'Machine' }));
   expect(await screen.findByText('Name unavailable')).toBeInTheDocument();
   expect(screen.queryByText('creator-private-subject')).not.toBeInTheDocument();
 });
 
-it('shows granted service names for a paused Sandbox without relying on Agent reads', async () => {
-  render(
-    <NamedReferences>
-      <SandboxPage
-        client={agentClient({
-          readSandbox: async () => ({
-            ...sandboxFixture('paused'),
-            nyxidServices: ['github', 'storage'],
-            workspaces: [],
-          }),
-          readAgent: async () => {
-            throw new Error('Agent unavailable');
-          },
-        })}
-        sandboxId="sbx_1"
-        revision={0}
-        permissions={permissions}
-        busy={false}
-        onAction={vi.fn()}
-        onNavigate={vi.fn()}
-      />
-    </NamedReferences>,
-  );
-  fireEvent.click(await screen.findByRole('tab', { name: 'Access' }));
-  expect(await screen.findByRole('link', { name: 'Chrono Storage' })).toHaveAttribute(
-    'href',
-    'https://nyxid.ai/services/catalog-storage',
-  );
-  expect(screen.getByRole('link', { name: 'GitHub' })).toHaveAttribute(
-    'href',
-    'https://nyxid.ai/services/catalog-github',
-  );
-  expect(screen.queryByText('Access not yet confirmed')).not.toBeInTheDocument();
-  expect(screen.queryByText('Requested services')).not.toBeInTheDocument();
-});
+it.each(['https://catalog.example.test', 'https://second.example.test'])(
+  'links a paused Sandbox’s services through %s without relying on Agent reads',
+  async (catalogOrigin) => {
+    render(
+      <NamedReferences catalogOrigin={catalogOrigin}>
+        <SandboxPage
+          client={agentClient({
+            readSandbox: async () => ({
+              ...sandboxFixture('paused'),
+              nyxidServices: ['github', 'storage'],
+              workspaces: [],
+            }),
+            readAgent: async () => {
+              throw new Error('Agent unavailable');
+            },
+          })}
+          sandboxId="sbx_1"
+          revision={0}
+          permissions={permissions}
+          busy={false}
+          onAction={vi.fn()}
+          onNavigate={vi.fn()}
+        />
+      </NamedReferences>,
+    );
+    fireEvent.click(await screen.findByRole('tab', { name: 'Tools & Skills' }));
+    expect(await screen.findByRole('link', { name: 'Chrono Storage' })).toHaveAttribute(
+      'href',
+      `${catalogOrigin}/services/catalog-storage`,
+    );
+    expect(screen.getByRole('link', { name: 'GitHub' })).toHaveAttribute(
+      'href',
+      `${catalogOrigin}/services/catalog-github`,
+    );
+    expect(screen.queryByText('Connected tools not reported')).not.toBeInTheDocument();
+    expect(screen.queryByText('Requested services')).not.toBeInTheDocument();
+  },
+);
 
 it('explains persistent PV storage in Technical details and exposes no snapshot controls', async () => {
-  const sandbox = savingSandbox('capture');
+  const sandbox = savingSandbox();
   lifecyclePage(async () => ({
     ...sandbox,
     lifecycle: sandbox.lifecycle,
@@ -174,29 +142,34 @@ it('explains persistent PV storage in Technical details and exposes no snapshot 
   await act(async () => {});
   expect(screen.queryByText('Latest snapshot')).not.toBeInTheDocument();
   openMoreActions();
-  await act(async () => fireEvent.click(menuItem('Technical details')));
-  expect(screen.getByRole('dialog', { name: 'Technical details' })).toBeInTheDocument();
-  expect(screen.getByText('Persistent storage')).toBeInTheDocument();
+  await act(async () => fireEvent.click(menuItem('Machine details')));
+  const machine = screen.getByRole('tabpanel', { name: 'Machine' });
+  expect(machine).toBeVisible();
+  fireEvent.click(within(machine).getByText('Machine details', { selector: 'summary' }));
+  expect(within(machine).getByText('Saved files')).toBeVisible();
   expect(
-    screen.getByText(/CMA does not create, schedule, download or delete S3 snapshots/),
+    within(screen.getByRole('tabpanel', { name: 'Machine' })).getByText(
+      /Files and installed software are saved with this environment/,
+    ),
   ).toBeInTheDocument();
   expect(screen.queryByRole('link', { name: 'Download snapshot' })).not.toBeInTheDocument();
 });
 
-it('refreshes lifecycle phases and restores Pause only after authoritative eligibility clears', async () => {
+it('refreshes save eligibility and restores Pause only after the server clears it', async () => {
   vi.useFakeTimers();
+  vi.spyOn(Math, 'random').mockReturnValue(0.5);
   const readSandbox = vi
     .fn()
     .mockResolvedValueOnce(sandboxFixture())
-    .mockResolvedValueOnce(savingSandbox('capture'))
-    .mockResolvedValueOnce(savingSandbox('resume_writers'))
+    .mockResolvedValueOnce(savingSandbox())
+    .mockResolvedValueOnce(savingSandbox())
     .mockResolvedValue(sandboxFixture());
   lifecyclePage(readSandbox);
   await act(async () => {});
   expect(screen.getByRole('button', { name: 'Pause' })).toBeEnabled();
-  await act(() => vi.advanceTimersByTimeAsync(5000));
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
   expect(
-    screen.getByText('Live', { selector: '[role="status"] .badge__word' }),
+    screen.getByText('Running', { selector: '[role="status"] .badge__word' }),
   ).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Pause' })).toBeDisabled();
   expect(screen.getByRole('button', { name: 'Pause' })).toHaveAccessibleDescription(
@@ -204,21 +177,26 @@ it('refreshes lifecycle phases and restores Pause only after authoritative eligi
   );
   expect(screen.queryByText(/Saving started/)).not.toBeInTheDocument();
   openMoreActions();
-  await act(async () => fireEvent.click(menuItem('Technical details')));
+  await act(async () => fireEvent.click(menuItem('Machine details')));
+  fireEvent.click(screen.getByText('Machine details', { selector: 'summary' }));
   expect(
-    screen.getByText(/CMA does not create, schedule, download or delete S3 snapshots/),
+    within(screen.getByRole('tabpanel', { name: 'Machine' })).getByText(
+      /Files and installed software are saved with this environment/,
+    ),
   ).toBeInTheDocument();
-  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Close' })));
+  fireEvent.click(screen.getByRole('tab', { name: 'Overview' }));
   openMoreActions();
   expect(menuItem('New agent')).not.toHaveAttribute('aria-disabled', 'true');
   expect(menuItem('New workspace')).not.toHaveAttribute('aria-disabled', 'true');
   fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
-  await act(() => vi.advanceTimersByTimeAsync(1500));
+  await act(() => vi.advanceTimersByTimeAsync(2000));
   expect(
-    screen.getByText('Live', { selector: '[role="status"] .badge__word' }),
+    screen.getByText('Running', { selector: '[role="status"] .badge__word' }),
   ).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Pause' })).toBeDisabled();
-  await act(() => vi.advanceTimersByTimeAsync(1500));
+  await act(() => vi.advanceTimersByTimeAsync(4999));
+  expect(screen.getByRole('button', { name: 'Pause' })).toBeDisabled();
+  await act(() => vi.advanceTimersByTimeAsync(1));
   expect(screen.getByRole('button', { name: 'Pause' })).toBeEnabled();
   expect(screen.queryByText(/Saving started/)).not.toBeInTheDocument();
   expect(readSandbox).toHaveBeenCalledTimes(4);
@@ -229,12 +207,11 @@ it('keeps loaded content on a failed refresh but holds stale Pause eligibility u
   const readSandbox = vi
     .fn()
     .mockResolvedValueOnce(sandboxFixture())
-    .mockRejectedValueOnce(new Error('temporarily unavailable'))
+    .mockRejectedValueOnce(new TypeError('temporarily unavailable'))
     .mockResolvedValue(sandboxFixture());
   lifecyclePage(readSandbox);
   await act(async () => {});
-  fireEvent.click(screen.getByRole('tab', { name: 'Workspaces' }));
-  await act(() => vi.advanceTimersByTimeAsync(5000));
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
   expect(screen.getByRole('heading', { name: 'Atlas' })).toBeInTheDocument();
   expect(screen.getByRole('link', { name: 'Agent one' })).toBeInTheDocument();
   expect(screen.getByRole('alert')).toHaveTextContent('Reconnecting');
@@ -257,17 +234,18 @@ it('does not overlap reads and defers hidden-page refresh until visible', async 
     )
     .mockResolvedValue(sandboxFixture());
   const view = lifecyclePage(readSandbox);
-  await act(() => vi.advanceTimersByTimeAsync(15000));
+  await act(() => vi.advanceTimersByTimeAsync(9999));
   expect(readSandbox).toHaveBeenCalledTimes(1);
   await act(async () => {
     resolveRead(sandboxFixture());
   });
   const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
-  await act(() => vi.advanceTimersByTimeAsync(15000));
+  act(() => document.dispatchEvent(new Event('visibilitychange', { bubbles: true })));
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
   expect(readSandbox).toHaveBeenCalledTimes(1);
   hidden.mockReturnValue(false);
   await act(async () => {
-    document.dispatchEvent(new Event('visibilitychange'));
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
   });
   expect(readSandbox).toHaveBeenCalledTimes(2);
   view.unmount();
@@ -310,14 +288,14 @@ it.each(['active'] as const)(
     fireEvent.click(menuItem('New workspace'));
     openMoreActions();
     fireEvent.click(menuItem('New agent'));
-    fireEvent.click(screen.getByRole('tab', { name: 'Workspaces' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Machine' }));
     const here = await screen.findByRole('button', { name: 'New agent in chrono-bot' });
     expect(here).toBeEnabled();
     here.click();
     expect(onAction.mock.calls).toEqual([
       [{ kind: 'new_workspace', sandboxId: 'sbx_1' }],
-      [{ kind: 'new_agent', sandboxId: 'sbx_1' }],
-      [{ kind: 'new_agent', workspaceId: 'wsp_1' }],
+      [{ kind: 'new_agent', sandboxId: 'sbx_1', sandboxLabel: 'Atlas' }],
+      [{ kind: 'new_agent', workspaceId: 'wsp_1', workspaceLabel: 'chrono-bot' }],
     ]);
   },
 );
@@ -341,10 +319,11 @@ it.each(['paused', 'reviving', 'rotating', 'provisioning', 'pausing', 'retiring'
     expect(menuItem('New agent')).toHaveAttribute('aria-disabled', 'true');
     expect(menuItem('New workspace')).toHaveAttribute('aria-disabled', 'true');
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
-    fireEvent.click(screen.getByRole('tab', { name: 'Workspaces' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Machine' }));
     if (['paused', 'pausing', 'reviving', 'rotating'].includes(status)) {
-      expect(await screen.findByRole('link', { name: 'Agent one' })).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: 'New agent in chrono-bot' })).toBeDisabled();
+      expect(await screen.findByRole('button', { name: 'New agent in chrono-bot' })).toBeDisabled();
+      fireEvent.click(screen.getByRole('tab', { name: 'Overview' }));
+      expect(await screen.findByRole('link', { name: 'Agent one' })).toBeVisible();
     } else {
       expect(
         screen.queryByRole('button', { name: 'New agent in chrono-bot' }),
@@ -365,64 +344,54 @@ it.each(['paused', 'reviving', 'rotating', 'provisioning', 'pausing', 'retiring'
   },
 );
 
-it('pages the complete Sandbox event timeline before displaying it', async () => {
-  const readSandboxEvents = vi
-    .fn()
-    .mockResolvedValueOnce([
-      { sandboxId: 'sbx_1', seq: 1, appendedAt: '2026-09-06T00:00:00Z', kind: { type: 'created' } },
-    ])
-    .mockResolvedValueOnce([
-      {
-        sandboxId: 'sbx_1',
-        seq: 2,
-        appendedAt: '2026-09-06T00:01:00Z',
-        kind: { type: 'workspace_created' },
-      },
-    ])
-    .mockResolvedValueOnce([]);
-  render(
-    <SandboxPage
-      client={agentClient({ readSandboxEvents })}
-      sandboxId="sbx_1"
-      revision={0}
-      permissions={permissions}
-      busy={false}
-      onAction={vi.fn()}
-      onNavigate={vi.fn()}
-    />,
-  );
-  fireEvent.click(await screen.findByRole('button', { name: 'More actions' }));
-  const technical = menuItem('Technical details');
-  expect(readSandboxEvents).not.toHaveBeenCalled();
-  fireEvent.click(technical);
-  expect(await screen.findByText('Workspace created')).toBeInTheDocument();
-  expect(screen.getByText('Sandbox created')).toBeInTheDocument();
-  expect(readSandboxEvents.mock.calls.map((call) => call[1].cursor)).toEqual([0, 1, 2]);
-});
-
-it('fails closed for a nonadvancing Sandbox event page', async () => {
-  const readSandboxEvents = vi
-    .fn()
-    .mockResolvedValue([
-      { sandboxId: 'sbx_1', seq: 1, appendedAt: '2026-09-06T00:00:00Z', kind: { type: 'created' } },
-    ]);
-  render(
-    <SandboxPage
-      client={agentClient({ readSandboxEvents })}
-      sandboxId="sbx_1"
-      revision={0}
-      permissions={permissions}
-      busy={false}
-      onAction={vi.fn()}
-      onNavigate={vi.fn()}
-    />,
-  );
-  fireEvent.click(await screen.findByRole('button', { name: 'More actions' }));
-  fireEvent.click(menuItem('Technical details'));
-  expect(await screen.findByRole('alert')).toHaveTextContent('Sandbox events did not advance.');
-  expect(screen.getByRole('heading', { name: 'Atlas' })).toBeInTheDocument();
-  expect(readSandboxEvents).toHaveBeenCalledTimes(2);
-});
+it.each(['atlas', 'boreal'])(
+  'opens the retained failed repository Workspace for %s while creation is disabled',
+  async (name) => {
+    const sandboxId = `sbx_${name}`;
+    const opaquePath = '/workspaces/ac12ac12ac12ac12ac12ac12ac12ac12';
+    const pathVisible = name === 'atlas';
+    const workspace = {
+      ...workspaceFixture(),
+      id: `wsp_${name}`,
+      sandboxId,
+      name: `${name}-repository`,
+      status: 'failed' as const,
+      path: pathVisible ? `/workspaces/${name}` : opaquePath,
+      agents: [],
+      worktrees: [],
+      agentCount: 0,
+      worktreeCount: 0,
+    };
+    const sandbox = { ...sandboxFixture('failed'), id: sandboxId, workspaces: [workspace] };
+    const onNavigate = vi.fn();
+    render(
+      <SandboxPage
+        client={agentClient({
+          readSandbox: async () => sandbox,
+          readWorkspace: async () => workspace,
+        })}
+        sandboxId={sandboxId}
+        revision={0}
+        permissions={{ ...permissions, createWorkspace: true, createAgent: true }}
+        busy={false}
+        onAction={vi.fn()}
+        onNavigate={onNavigate}
+      />,
+    );
+    fireEvent.click(await screen.findByRole('tab', { name: 'Machine' }));
+    const link = await screen.findByRole('link', {
+      name: pathVisible ? workspace.path : workspace.name,
+    });
+    expect(link).toHaveAttribute('href', `/workspaces/${workspace.id}`);
+    const workspaces = screen.getByRole('region', { name: 'Workspace list' });
+    expect(workspaces).toHaveTextContent('Needs attention');
+    expect(workspaces).not.toHaveTextContent(opaquePath);
+    expect(screen.getByRole('button', { name: 'Add workspace' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: `New agent in ${workspace.name}` })).toBeDisabled();
+    fireEvent.click(link);
+    expect(onNavigate).toHaveBeenCalledWith({ kind: 'workspace', workspaceId: workspace.id });
+  },
+);
 
 function sharingViews(capabilities: readonly string[]) {
   const fetch = vi.fn(async (input: RequestInfo | URL) => {
@@ -478,7 +447,7 @@ it('deletes from the last More actions row and explains held header actions', as
           lifecycle: {
             pause: { allowed: false, reason: 'work_in_progress' },
             revive: { allowed: false, reason: 'not_paused' },
-            operation: { purpose: 'pause', phase: 'capture', startedAt: '2026-10-21T00:00:00Z' },
+            operation: { opId: 'pause-observed', opKind: 'pause_sandbox', phase: 'executing' },
           },
         }),
       })}
@@ -524,5 +493,9 @@ it('dispatches Delete Sandbox for an available Sandbox', async () => {
   );
   fireEvent.click(await screen.findByRole('button', { name: 'More actions' }));
   fireEvent.click(menuItem('Delete Sandbox'));
-  expect(onAction).toHaveBeenCalledWith({ kind: 'delete_sandbox', sandboxId: 'sbx_1' });
+  expect(onAction).toHaveBeenCalledWith(
+    { kind: 'delete_sandbox', sandboxId: 'sbx_1' },
+    undefined,
+    expect.any(Function),
+  );
 });

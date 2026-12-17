@@ -422,7 +422,7 @@
           "error": {
             "type": "invalid_request_error",
             "code": "invalid_retained_output_cursor",
-            "message": "Use a cursor for this response's retained output.",
+            "message": "Use the returned retained-output cursor.",
             "param": "cursor"
           }
         },

@@ -73,10 +73,10 @@ async fn parent_pacing_worker_flag_only_changes_parent_observation_path() {
             .await
             .unwrap();
         assert_eq!(logs.len(), 1);
-        let AgentLogKind::WorkStepFailed { step, failure } = &logs[0].kind else {
-            panic!("failure observation");
-        };
-        assert_eq!(*step, AgentWorkStep::PublishConnection);
+        let failure = logs[0]
+            .kind
+            .capacity_recovery_failure()
+            .expect("retained connection failure observation");
         if enabled {
             assert_eq!(failure.class, "agent_parent_not_ready");
         } else {

@@ -1,6 +1,6 @@
 import type { ResolvedConfig } from '../config.js';
 import { ProtocolError, ValidationError } from '../errors.js';
-import { input, read, segment, type CommandOptions } from '../resources.js';
+import { input, read, segment, type DispatchOptions } from '../resources.js';
 import { enumeration, positiveInteger, text, type Output } from '../schema.js';
 import { controlIdentifier, strict, v2CommandStatus } from './controls-types.js';
 
@@ -33,7 +33,7 @@ export async function interruptWithInput(
   agent: string,
   response: string,
   body: V2ResponseInterruptionRequest,
-  options: CommandOptions,
+  options: DispatchOptions,
 ): Promise<V2ResponseInterruption> {
   input(controlIdentifier, agent);
   input(controlIdentifier, response);

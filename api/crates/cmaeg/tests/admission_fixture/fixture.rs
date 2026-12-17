@@ -37,6 +37,7 @@ async fn main() {
         std::process::exit(1);
     }
 }
+#[allow(clippy::disallowed_methods, reason = "local test fixture environment")]
 async fn execute() -> Result<(), &'static str> {
     let path = std::env::var_os("EG_DIAGNOSTIC_CONFIG").ok_or("config_path_missing")?;
     let config = config::Config::read(std::path::Path::new(&path))?;

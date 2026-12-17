@@ -14,7 +14,7 @@ export function conversationMedia(
   agentId: string,
   files: AgentFilesClient | undefined,
   authorized: boolean,
-  workingDirectory: string | undefined,
+  workingDirectory?: string,
 ): MessageMediaAccess | undefined {
   return files !== undefined && authorized ? { agentId, files, workingDirectory } : undefined;
 }

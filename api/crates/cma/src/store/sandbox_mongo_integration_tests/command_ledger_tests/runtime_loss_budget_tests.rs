@@ -30,6 +30,7 @@ fn loss(parent: &Sandbox) -> store::SandboxRuntimeLossRequest {
     store::SandboxRuntimeLossRequest {
         sandbox_id: parent.id.clone(),
         expected_revision: parent.revision,
+        expected_lease: parent.operation_lease().cloned(),
         expected_runtime: parent.runtime.clone(),
         retain_runtime: false,
         native_retirement_finality: false,
@@ -81,5 +82,6 @@ async fn runtime_loss_closes_real_admitted_turn_budget() {
 mod atomicity;
 #[path = "runtime_loss_budget_fixtures.rs"]
 mod fixtures;
+pub(in super::super) use fixtures::adopt;
 #[path = "runtime_loss_budget_recovery.rs"]
 mod recovery;

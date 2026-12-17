@@ -2,9 +2,9 @@
 use super::Platform;
 use crate::ValidationError;
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct LarkResourceBinding {
     /// Exact allowed NyxID UserService; never a provider credential.
@@ -48,7 +48,8 @@ pub fn lark_resource_service(platform: Platform) -> Option<(&'static str, &'stat
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum LarkResourceKind {
     Image,
@@ -64,7 +65,8 @@ impl LarkResourceKind {
 }
 
 /// Separate owner opt-in for effects on exact confirmed CMA outbound messages.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct LarkMessageEffectsBinding {
     pub connection: LarkResourceBinding,

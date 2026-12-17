@@ -1,7 +1,25 @@
 use super::*;
 use crate::sandbox::lifecycle_test_support::{agent, NOW};
 use crate::sandbox::runtime_update_test_support::native;
-use crate::sandbox::{AgentWorkLease, AgentWorkStep, TypedFailure};
+use crate::sandbox::{
+    lifecycle::{ActiveOpLease, MajorOpKind},
+    AgentWorkLease, SandboxWorkState, TypedFailure,
+};
+
+#[path = "retained_recovery_custom_tests.rs"]
+mod custom_runtime;
+
+fn operation(kind: MajorOpKind) -> ActiveOpLease {
+    let now_ms = i64::try_from(crate::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1000;
+    ActiveOpLease::successor(
+        None,
+        "retained-recovery-fixture".into(),
+        kind,
+        "worker".into(),
+        now_ms,
+    )
+    .unwrap()
+}
 
 fn snapshot() -> RetainedRecoverySnapshot {
     let mut sandbox = native();
@@ -12,7 +30,7 @@ fn snapshot() -> RetainedRecoverySnapshot {
         class: "restore_failed".into(),
         detail: "private provider detail".into(),
     });
-    sandbox.work.schedule(SandboxWorkStep::None, NOW.into());
+    sandbox.work = SandboxWorkState::settled(NOW.into());
     let mut child = agent("agt_retained", "original-conversation", 0);
     child.status = AgentStatus::Paused;
     child.conversation.runtime_generation = Some(1);
@@ -58,11 +76,17 @@ fn assessment_never_substitutes_image_or_changes_authority() {
             3 => held.sandbox.runtime.as_mut().unwrap().provision_generation = None,
             4 => held.sandbox.lifecycle.runtime_generation_high_water += 1,
             5 => held.sandbox.lifecycle.home.as_mut().unwrap().released = true,
-            6 => held.sandbox.lifecycle.home.as_mut().unwrap().native_pool = None,
-            7 => held
-                .sandbox
-                .work
-                .schedule(SandboxWorkStep::RunLifecycleOperation, NOW.into()),
+            6 => {
+                let home = held.sandbox.lifecycle.home.as_mut().unwrap();
+                home.native_pool = None;
+                home.receipt.as_mut().unwrap().native_authority = None;
+            }
+            7 => {
+                held.sandbox.status = SandboxStatus::Reviving;
+                held.sandbox.failure = None;
+                held.sandbox
+                    .hydrate_operation_lease(Some(operation(MajorOpKind::ReviveSandbox)));
+            }
             8 => held.sandbox.failure.as_mut().unwrap().class = "terminal_validation".into(),
             _ => unreachable!(),
         }
@@ -82,9 +106,7 @@ fn complete_children_do_not_become_recovery_permission() {
             1 => child.status = AgentStatus::Working,
             2 => child.conversation.active_turn = Some(1),
             3 => child.conversation.runtime_generation = Some(2),
-            4 => child
-                .work
-                .schedule(AgentWorkStep::RemoveWorktree, NOW.into()),
+            4 => child.hydrate_operation_lease(Some(operation(MajorOpKind::DeleteAgent))),
             5 => {
                 child.work.lease = Some(AgentWorkLease {
                     holder: "worker".into(),
@@ -107,9 +129,7 @@ fn complete_children_do_not_become_recovery_permission() {
     for status in [AgentStatus::Stopped, AgentStatus::Deleted] {
         let mut held = snapshot();
         held.agents[0].status = status;
-        held.agents[0]
-            .work
-            .schedule(AgentWorkStep::RemoveWorktree, NOW.into());
+        held.agents[0].hydrate_operation_lease(Some(operation(MajorOpKind::DeleteAgent)));
         assert!(held.source().is_err(), "terminal children are not skipped");
     }
 }
@@ -119,7 +139,6 @@ fn complete_workspace_evidence_refuses_work_failure_and_foreign_authority() {
     use crate::profiles::{WorkspaceLocation, WorkspaceProfileContent, WorkspaceProfileSnapshot};
     use crate::sandbox::{
         WorkspaceOrigin, WorkspaceSource, WorkspaceStatus, WorkspaceWorkLease, WorkspaceWorkState,
-        WorkspaceWorkStep,
     };
     let mut held = snapshot();
     held.workspaces.push(Workspace {
@@ -145,7 +164,7 @@ fn complete_workspace_evidence_refuses_work_failure_and_foreign_authority() {
         source: WorkspaceSource::Empty,
         resolved_commit: Some("c".repeat(40)),
         status: WorkspaceStatus::Ready,
-        work: WorkspaceWorkState::new(WorkspaceWorkStep::None, NOW.into()),
+        work: WorkspaceWorkState::new(NOW.into()),
         next_worktree_number: 1,
         created_at: NOW.into(),
         ready_at: Some(NOW.into()),
@@ -162,11 +181,9 @@ fn complete_workspace_evidence_refuses_work_failure_and_foreign_authority() {
                 workspace.status = WorkspaceStatus::Preparing;
                 workspace.ready_at = None;
                 workspace.resolved_commit = None;
-                workspace.work = WorkspaceWorkState::new(WorkspaceWorkStep::Prepare, NOW.into());
             }
             1 => {
                 workspace.status = WorkspaceStatus::Removing;
-                workspace.work = WorkspaceWorkState::new(WorkspaceWorkStep::Remove, NOW.into());
             }
             2 => {
                 workspace.work.next_fence = 2;

@@ -62,31 +62,36 @@ async fn native_lark_forms_deliver_typed_fields_to_the_original_provider() {
             .pop()
             .unwrap();
         let (sender, mut commands) = tokio::sync::mpsc::channel(32);
-        let runner = TurnRunner::new(
-            cards.app.state.providers.clone(),
-            cards.app.state.tracker.clone(),
-            Arc::new(cmaeg::delivery::router::ShardedScheduler::new(sender)),
+        let records = crate::fake_cma::FakeCma::start(false).await;
+        let provider = crate::fake_provider::FakeProvider::start_routed(Default::default()).await;
+        let runner = compose_test_routed(
+            RoutedTestDeps {
+                records: cmaeg::records::RecordClient::new(&records.base_url, "cma-service")
+                    .unwrap(),
+                keys: cards.app.state.keys.clone(),
+                providers: crate::routed_harness::providers(provider.base_url(), &["cma_codex"], 1),
+                authority: Arc::new(cards.app.state.resolver.clone()),
+                delivery: Arc::new(cmaeg::delivery::router::ShardedScheduler::new(sender)),
+                tracker: cards.app.state.tracker.clone(),
+                custom: cmaeg::delivery::custom::CustomDelivery::new(
+                    "https://gateway.example".into(),
+                    Arc::default(),
+                ),
+            },
             Default::default(),
         );
-        let before = cards.app.fake.log().len();
+        let before = provider.log().len();
         assert!(matches!(
             runner.launch(request).await,
-            LaunchOutcome::Accepted { .. }
+            LaunchOutcome::Admitted { .. }
         ));
-        tokio::time::timeout(std::time::Duration::from_secs(5), async {
-            while let Some(command) = commands.recv().await {
-                if matches!(
-                    command,
-                    cmaeg::delivery::intents::DeliveryCommand::StreamOutcome { .. }
-                ) {
-                    return;
-                }
-            }
-            panic!("provider turn did not finish");
-        })
-        .await
-        .unwrap();
-        let log = cards.app.fake.log();
+        let command = tokio::time::timeout(std::time::Duration::from_secs(5), commands.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        crate::routed_harness::confirm_delivery(command).await;
+        records.routed_settled(&cards.app.state.keys).await;
+        let log = provider.log();
         let turns: Vec<_> = log[before..]
             .iter()
             .filter(|call| call.method == "POST" && call.path == "/api/v2/responses")

@@ -6,11 +6,9 @@ use crate::{
 use serde_json::json;
 
 #[tokio::test]
-async fn telegram_media_controls_discovery_matches_source_destination_and_issuance_gates() {
+async fn telegram_media_controls_discovery_matches_source_destination_and_consumer_authority() {
     let tools_fixture = FixtureState::new().await;
     let mut state = state(&tools_fixture, false);
-    // Both adapters can be enabled in one gateway; Discord edit support must
-    // not advertise edits for Telegram's issuance-only media cards.
     state.native_discord_media_controls_enabled = true;
     state.discord_interactions_enabled = true;
     state.native_discord_media_card_edits_enabled = true;
@@ -30,48 +28,27 @@ async fn telegram_media_controls_discovery_matches_source_destination_and_issuan
             .unwrap()
             .payload;
         event.consumer = named.then(|| fixture::id(fixture::REVIEWER));
-        for enabled in [false, true] {
-            for consumer in [false, true] {
-                for verified in [false, true] {
-                    state.native_telegram_media_controls_enabled = enabled;
-                    state.consumer_interactions_enabled = consumer;
-                    let capabilities = NativeMediaCapabilities::for_event(
-                        &state,
-                        &request.channel,
-                        &event,
-                        &request.activity,
-                        verified,
-                    )
-                    .unwrap();
-                    assert_eq!(
-                        capabilities.controls.is_some(),
-                        enabled && verified && (!named || consumer)
-                    );
-                    if let Some(controls) = capabilities.controls {
-                        assert_eq!(controls.max_attachments, 1);
-                        assert!(controls.buttons && controls.choices);
-                        assert_eq!(controls.caption_max_chars, 1024);
-                        assert!(!controls.update);
-                        assert!(controls.replace_media.is_none());
-                    }
-                    state.native_telegram_media_control_edits_enabled = true;
-                    let editable = NativeMediaCapabilities::for_event(
-                        &state,
-                        &request.channel,
-                        &event,
-                        &request.activity,
-                        verified,
-                    )
-                    .unwrap();
-                    assert_eq!(
-                        editable.controls.as_ref().map(|c| c.update),
-                        (enabled && verified && (!named || consumer)).then_some(true)
-                    );
-                    assert!(editable
-                        .controls
-                        .as_ref()
-                        .is_none_or(|controls| controls.replace_media.is_none()));
-                    state.native_telegram_media_control_edits_enabled = false;
+        for consumer in [false, true] {
+            for verified in [false, true] {
+                state.consumer_interactions_enabled = consumer;
+                let capabilities = NativeMediaCapabilities::for_event(
+                    &state,
+                    &request.channel,
+                    &event,
+                    &request.activity,
+                    verified,
+                )
+                .unwrap();
+                assert_eq!(
+                    capabilities.controls.is_some(),
+                    verified && (!named || consumer)
+                );
+                if let Some(controls) = capabilities.controls {
+                    assert_eq!(controls.max_attachments, 1);
+                    assert!(controls.buttons && controls.choices);
+                    assert_eq!(controls.caption_max_chars, 1024);
+                    assert!(controls.update);
+                    assert!(controls.replace_media.is_none());
                 }
             }
         }
@@ -92,9 +69,9 @@ async fn telegram_media_controls_discovery_matches_source_destination_and_issuan
 }
 
 #[tokio::test]
-async fn telegram_album_discovery_is_gated_and_matches_original_native_destination() {
+async fn telegram_album_discovery_requires_verification_and_original_native_destination() {
     let tools_fixture = FixtureState::new().await;
-    let mut state = state(&tools_fixture, false);
+    let state = state(&tools_fixture, false);
     let request = fixture::request(
         |value| {
             fixture::targets(value);
@@ -108,26 +85,23 @@ async fn telegram_album_discovery_is_gated_and_matches_original_native_destinati
         .open(&fixture::keys(), fixture::NOW)
         .unwrap()
         .payload;
-    for enabled in [false, true] {
-        for verified in [false, true] {
-            state.native_telegram_albums_enabled = enabled;
-            let value = NativeMediaCapabilities::for_event(
-                &state,
-                &request.channel,
-                &event,
-                &request.activity,
-                verified,
-            )
-            .unwrap();
-            assert_eq!(value.albums.is_some(), enabled && verified);
-            if let Some(album) = value.albums {
-                assert_eq!((album.min_attachments, album.max_attachments), (2, 4));
-                assert_eq!(
-                    album.kind_groups,
-                    vec![vec!["image", "video"], vec!["file"], vec!["audio"]]
-                );
-                assert!(!album.controls && !album.message_operations);
-            }
+    for verified in [false, true] {
+        let value = NativeMediaCapabilities::for_event(
+            &state,
+            &request.channel,
+            &event,
+            &request.activity,
+            verified,
+        )
+        .unwrap();
+        assert_eq!(value.albums.is_some(), verified);
+        if let Some(album) = value.albums {
+            assert_eq!((album.min_attachments, album.max_attachments), (2, 4));
+            assert_eq!(
+                album.kind_groups,
+                vec![vec!["image", "video"], vec!["file"], vec!["audio"]]
+            );
+            assert!(!album.controls && !album.message_operations);
         }
     }
     if let cmaeg_core::seal::ReplyAddress::Telegram { chat_id, .. } = &mut event.reply {
@@ -146,9 +120,10 @@ async fn telegram_album_discovery_is_gated_and_matches_original_native_destinati
 }
 
 #[tokio::test]
-async fn native_presentation_capabilities_are_opt_in_exact_destination_and_exclude_controls() {
+async fn native_presentation_capabilities_require_verified_exact_destination_and_exclude_controls()
+{
     let tools_fixture = FixtureState::new().await;
-    let mut state = state(&tools_fixture, false);
+    let state = state(&tools_fixture, false);
     let request = fixture::request(
         |value| {
             fixture::targets(value);
@@ -162,43 +137,36 @@ async fn native_presentation_capabilities_are_opt_in_exact_destination_and_exclu
         .open(&fixture::keys(), fixture::NOW)
         .unwrap()
         .payload;
-    state.native_telegram_media_controls_enabled = true;
-    for enabled in [false, true] {
-        state.native_media_presentations_enabled = enabled;
-        for verified in [false, true] {
-            let caps = NativeMediaCapabilities::for_event(
-                &state,
-                &request.channel,
-                &event,
-                &request.activity,
-                verified,
-            )
-            .unwrap();
-            assert_eq!(caps.presentation_profiles.is_some(), enabled && verified);
-            assert_eq!(
-                caps.kinds.iter().any(|kind| kind == "voice"),
-                enabled && verified
-            );
-            if enabled && verified {
-                assert_eq!(caps.presentation_profiles.as_ref().unwrap().len(), 3);
-                assert!(caps
-                    .presentation_profiles
-                    .as_ref()
-                    .unwrap()
-                    .iter()
-                    .all(|profile| !profile.message_operations));
-                if let Some(controls) = caps.controls {
-                    assert_eq!(
-                        controls.kinds.unwrap(),
-                        vec!["image", "file", "audio", "video"]
-                    );
-                }
-            } else {
-                assert!(serde_json::to_value(caps)
-                    .unwrap()
-                    .get("presentation_profiles")
-                    .is_none());
+    for verified in [false, true] {
+        let caps = NativeMediaCapabilities::for_event(
+            &state,
+            &request.channel,
+            &event,
+            &request.activity,
+            verified,
+        )
+        .unwrap();
+        assert_eq!(caps.presentation_profiles.is_some(), verified);
+        assert_eq!(caps.kinds.iter().any(|kind| kind == "voice"), verified);
+        if verified {
+            assert_eq!(caps.presentation_profiles.as_ref().unwrap().len(), 3);
+            assert!(caps
+                .presentation_profiles
+                .as_ref()
+                .unwrap()
+                .iter()
+                .all(|profile| !profile.message_operations));
+            if let Some(controls) = caps.controls {
+                assert_eq!(
+                    controls.kinds.unwrap(),
+                    vec!["image", "file", "audio", "video"]
+                );
             }
+        } else {
+            assert!(serde_json::to_value(caps)
+                .unwrap()
+                .get("presentation_profiles")
+                .is_none());
         }
     }
     if let cmaeg_core::seal::ReplyAddress::Telegram { chat_id, .. } = &mut event.reply {

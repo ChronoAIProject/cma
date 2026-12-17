@@ -355,6 +355,37 @@ async fn image_manager_reference_replaces_supplied_or_missing_digest() {
 }
 
 #[tokio::test]
+async fn managed_machine_refuses_a_missing_release_and_never_uses_an_image_pin() {
+    let materializer = InlineTriggerProfileMaterializer::new(
+        Arc::new(InMemoryProfileStore::default()),
+        bounds(),
+        layer3_adapter::SandboxCapacity::default(),
+        Arc::new([] as [String; 0]),
+        Arc::new(AuthorizedImageResolver),
+    );
+    let owner = SubjectId::new("trigger-owner");
+    let mut requested = target();
+    requested.inline.as_mut().unwrap().machine_included = true;
+    assert!(matches!(
+        materializer.materialize(&owner, &requested).await,
+        Err(TriggerReferenceError::Unavailable {
+            field: "target.inline.image"
+        })
+    ));
+    assert!(!retains_image_settings(
+        requested.inline.as_ref(),
+        target().inline.as_ref()
+    ));
+    requested.inline.as_mut().unwrap().image = None;
+    assert!(matches!(
+        materializer.materialize(&owner, &requested).await,
+        Err(TriggerReferenceError::Unavailable {
+            field: "target.inline.machine_included"
+        })
+    ));
+}
+
+#[tokio::test]
 async fn system_default_image_does_not_require_image_manager_authority() {
     let store = Arc::new(InMemoryProfileStore::default());
     let materializer = InlineTriggerProfileMaterializer::new(
@@ -377,3 +408,6 @@ async fn system_default_image_does_not_require_image_manager_authority() {
         .unwrap();
     assert_eq!(sandbox.content.runtime_image, None);
 }
+
+#[path = "inline_tests/image_retirement.rs"]
+mod image_retirement;

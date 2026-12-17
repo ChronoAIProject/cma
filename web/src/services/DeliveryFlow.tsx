@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { lazy, Suspense, type ComponentProps } from 'react';
 import type { DeliveryFlowCanvas } from './DeliveryFlowCanvas';
 
@@ -8,7 +9,9 @@ const Canvas = lazy(() =>
 export function DeliveryFlow(props: ComponentProps<typeof DeliveryFlowCanvas>) {
   return (
     <Suspense
-      fallback={<div className="delivery-flow" role="status" aria-label="Loading delivery map" />}
+      fallback={
+        <AsyncStatus className="delivery-flow" live="polite" aria-label="Loading delivery map" />
+      }
     >
       <Canvas {...props} />
     </Suspense>

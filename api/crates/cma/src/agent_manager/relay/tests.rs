@@ -2,6 +2,12 @@ use super::*;
 mod acceptance;
 mod cluster_fixture;
 mod environment;
+mod live_reattach_tests;
+mod poke_membership;
+mod prepared_receipt_tests;
+mod reconcile_wake_tests;
+mod settings_handoff;
+mod settings_publication;
 mod transport_auth;
 use axum::{
     http::{HeaderMap, Method, StatusCode, Uri},
@@ -10,25 +16,20 @@ use axum::{
     Router,
 };
 use layer2_core::{
-    agent_ownership::{
-        candidates, test_support::MemoryOwnershipStore, OwnershipStore, PROTOCOL_VERSION,
-    },
+    agent_ownership::{test_support::MemoryOwnershipStore, OwnershipStore, PROTOCOL_VERSION},
     sandbox::{
         store::InMemorySandboxStore, AgentLiveFragment, AgentLiveFragmentKind,
         AgentLiveSubscription,
     },
 };
 
-pub(crate) use cluster_fixture::{
-    acquire, acquire_for_store, cluster, cluster_with_store, Instance,
-};
+pub(in crate::agent_manager::relay) use cluster_fixture::preferred_member;
+pub(crate) use cluster_fixture::{acquire, cluster, public_routes, Instance};
 use cluster_fixture::{cluster_with_capacity, cluster_with_middleware};
 use tokio::task::JoinHandle;
+pub(in crate::agent_manager::relay) use transport_auth::poke_contracts;
 use transport_auth::test_auth;
-
-pub(crate) fn public_routes(relay: &Arc<Relay>, router: Router) -> Router {
-    relay.routes(router)
-}
+pub(crate) use transport_auth::{install_fixture_policy, with_fixture_ingress_audit};
 
 /// A canonical request ID, which the request context preserves end to end.
 const SAME_REQUEST: &str = "00000000-0000-4000-8000-000000000001";
@@ -48,7 +49,7 @@ async fn two_and_three_instances_route_to_exact_owner_and_preserve_authorization
         let id = AgentId("agt-routing".into());
         let (owner, authority) = acquire(&store, &instances, &id).await;
         for instance in &instances {
-            let url = format!("{}/api/v1/agents/{id}/environment", instance.address);
+            let url = format!("{}/api/v1/agents/{id}/models", instance.address);
             let response = client()
                 .get(&url)
                 .header("authorization", "Bearer synthetic-authorized")
@@ -109,7 +110,7 @@ async fn two_and_three_instances_route_to_exact_owner_and_preserve_authorization
         assert_eq!(
             client()
                 .get(format!(
-                    "{}/api/v1/agents/{id}/environment",
+                    "{}/api/v1/agents/{id}/models",
                     instances[other].address
                 ))
                 .header("authorization", "Bearer synthetic-authorized")
@@ -141,24 +142,29 @@ async fn owner_routed(
 }
 
 #[tokio::test]
-async fn file_requests_without_a_live_owner_are_served_locally_and_other_owner_routes_refuse() {
+async fn files_and_model_reads_fall_back_locally_without_a_live_owner() {
     let (store, instances) = cluster(2).await;
     let id = AgentId("agt-without-owner".into());
-    let files = [
+    let local = [
         (Method::GET, "files/content"),
         (Method::GET, "files/tree"),
         (Method::POST, "files"),
         (Method::DELETE, "files"),
+        (Method::GET, "models"),
     ];
     let others = [
-        (Method::GET, "environment"),
-        (Method::GET, "models"),
+        (Method::GET, "browser/control"),
+        (Method::POST, "models"),
         (Method::POST, "attachments"),
         (Method::POST, "recover-worktree"),
     ];
     // A stopped Agent has no live owner at all.
     for instance in &instances {
-        for (method, path) in files.clone() {
+        for (method, path) in local
+            .clone()
+            .into_iter()
+            .chain([(Method::GET, "environment")])
+        {
             let (status, body) = owner_routed(instance, method, &id, path).await;
             assert_eq!(status, StatusCode::OK, "{path}");
             assert_eq!(body["instance"], serde_json::Value::Null, "{path}");
@@ -176,9 +182,9 @@ async fn file_requests_without_a_live_owner_are_served_locally_and_other_owner_r
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["instance"], instances[owner].coordinator.instance_id);
     assert_eq!(body["epoch"], authority.token.epoch);
-    // A draining owner cannot accept new work; files fall back to the peer.
+    // A draining owner cannot accept new work.
     instances[owner].coordinator.begin_drain().await;
-    for (method, path) in files {
+    for (method, path) in local {
         let (status, body) = owner_routed(peer, method, &id, path).await;
         assert_eq!(status, StatusCode::OK, "{path}");
         assert_eq!(body["instance"], serde_json::Value::Null, "{path}");
@@ -224,6 +230,70 @@ async fn next(lane: &mut AgentLiveSubscription) -> AgentLiveFragment {
     })
     .await
     .expect("live fragment delivered across instances")
+}
+
+#[tokio::test]
+async fn peer_live_stream_survives_its_opening_deadline_and_stops_on_owner_release() {
+    let (store, instances) = cluster(2).await;
+    let id = AgentId("agt-peer-live-deadline".into());
+    let (owner, authority) = acquire(&store, &instances, &id).await;
+    let peer = instances[1 - owner].relay.clone();
+    let mut destination = peer.destination(&id).await.unwrap();
+    // Model a connection opened using a deadline observed before the latest
+    // renewal. The exact owner and member rows both outlive this snapshot.
+    let opening_deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    destination.authority = Authority::new(destination.token.clone(), opening_deadline);
+    let (publisher, mut subscription) = AgentLiveSubscription::channel();
+    let (ready, admitted) = tokio::sync::oneshot::channel();
+    let following = tokio::spawn(async move {
+        peer.follow_remote(destination, &publisher, &mut Some(ready))
+            .await
+    });
+    tokio::time::timeout(Duration::from_secs(3), admitted)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let first = fragment(&id, "before the opening deadline");
+    authority
+        .run(async {
+            instances[owner].updates.publish_live_fixture(first.clone());
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        *tokio::time::timeout(Duration::from_secs(2), subscription.recv())
+            .await
+            .unwrap()
+            .unwrap(),
+        first
+    );
+    tokio::time::sleep_until(opening_deadline + Duration::from_millis(50)).await;
+    let second = fragment(&id, "after the opening deadline");
+    authority
+        .run(async {
+            instances[owner]
+                .updates
+                .publish_live_fixture(second.clone());
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        *tokio::time::timeout(Duration::from_secs(2), subscription.recv())
+            .await
+            .expect("the same remote stream stayed open past its opening deadline")
+            .unwrap(),
+        second
+    );
+
+    store.release(&authority.token).await.unwrap();
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(3), following)
+            .await
+            .unwrap()
+            .unwrap(),
+        live::LiveExit::AuthorityUnavailable
+    );
 }
 
 #[tokio::test]
@@ -389,17 +459,17 @@ mod heads;
 
 #[tokio::test]
 async fn slow_owner_response_keeps_relay_capacity_until_reader_disconnects() {
-    let (store, instances) = cluster(2).await;
+    let (store, instances) = cluster_with_capacity(
+        2,
+        crate::config::RelayCapacityConfig {
+            ordinary_limit: 1,
+            ..Default::default()
+        },
+    )
+    .await;
     let id = AgentId("agt-slow-response".into());
     let (owner, _) = acquire(&store, &instances, &id).await;
     let peer = &instances[1 - owner];
-    let reserved = peer
-        .relay
-        .slots
-        .clone()
-        .acquire_many_owned((MAX_STREAMS - 1) as u32)
-        .await
-        .unwrap();
     let url = format!("{}/api/v1/agents/{id}/files/slow", peer.address);
     let mut response = client()
         .get(&url)
@@ -409,7 +479,7 @@ async fn slow_owner_response_keeps_relay_capacity_until_reader_disconnects() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.chunk().await.unwrap().unwrap(), "first");
-    assert_eq!(peer.relay.slots.available_permits(), 0);
+    assert_eq!(peer.relay.available_test_ordinary_slots(), 0);
     assert_eq!(
         client()
             .get(&url)
@@ -422,13 +492,13 @@ async fn slow_owner_response_keeps_relay_capacity_until_reader_disconnects() {
     );
     drop(response);
     tokio::time::timeout(Duration::from_secs(2), async {
-        while peer.relay.slots.available_permits() == 0 {
+        while peer.relay.available_test_ordinary_slots() == 0 {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
     })
     .await
     .unwrap();
-    drop(reserved);
+    assert_eq!(peer.relay.available_test_ordinary_slots(), 1);
 }
 
 #[path = "capacity_tests.rs"]

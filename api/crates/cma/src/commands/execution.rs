@@ -5,14 +5,15 @@ use layer2_core::resource_access::{
 };
 use layer2_core::sandbox::agent_io::*;
 use layer2_core::sandbox::{
-    AgentContextService, AgentOperationError, AgentOperationService, SandboxStatus,
+    Agent, AgentContextService, AgentOperationError, AgentOperationService, AgentStatus, Sandbox,
+    SandboxStatus,
 };
 
 pub(crate) struct ResourceCommandExecution {
     pub source_guard: Option<Arc<dyn CommandSourceGuard>>,
     pub authority: Arc<dyn AgentCommandAuthorizer>,
     pub access: Arc<ResourceAccessService>,
-    pub store: Arc<dyn AgentCommandWorkerStore>,
+    pub store: Arc<dyn AgentCommandStore>,
     pub operations: Arc<AgentOperationService>,
     pub context: Arc<AgentContextService>,
 }
@@ -21,25 +22,46 @@ impl ResourceCommandExecution {
     pub(super) async fn checked(
         &self,
         command: &AdmittedAgentCommand,
-    ) -> Result<CommandExecutionAuthorization, CommandReadiness> {
+    ) -> Result<QueuedCommandAuthorization, CommandReadiness> {
         command.validate().map_err(|_| CommandReadiness::Retry)?;
-        let mut authority = observe_command_preparation(
+        let proof = observe_command_preparation(
             command,
             "command_authorization",
             self.authority
-                .authorize_resource_command(&self.access, &command.receipt.envelope),
+                .authorize_queued_command(&self.access, command),
             authorization_error_kind,
         )
         .await
         .map_err(authority_readiness)?;
+        let QueuedCommandAuthorization::Execute(mut authority) = proof else {
+            return Ok(proof);
+        };
         if command.receipt.envelope.continuation.is_some() {
             let source = self.source_guard.clone().ok_or(CommandReadiness::Reject(
                 CommandFailureCode::AuthorityRevoked,
             ))?;
             authority = authority.with_source_guard(source);
         }
+        let envelope = &command.receipt.envelope;
+        if let Some((agent, parent)) = authority.readiness_target(envelope) {
+            match inspect_lineage_target(agent, parent, command) {
+                Ok(())
+                    if envelope.command == AgentCommand::Interrupt
+                        || (envelope.is_ordinary_append()
+                            && !envelope.has_startup_command_authority()
+                            && agent.status == AgentStatus::Ready
+                            && parent.status == SandboxStatus::Active) =>
+                {
+                    return Ok(QueuedCommandAuthorization::Execute(authority))
+                }
+                Err(CommandReadiness::WaitingForActiveTurn) => {
+                    return Err(CommandReadiness::WaitingForActiveTurn);
+                }
+                _ => {}
+            }
+        }
         self.inspect_target(&authority, command).await?;
-        Ok(authority)
+        Ok(QueuedCommandAuthorization::Execute(authority))
     }
 
     async fn inspect_target(
@@ -53,51 +75,86 @@ impl ResourceCommandExecution {
             .map_err(|error| authority_readiness(error.into()))?
             .lineage;
         let agent = lineage.agent.ok_or(CommandReadiness::Retry)?;
-        if !agent.status.is_live()
-            || agent.requested_stop_reason.is_some()
-            || matches!(
-                lineage.sandbox.status,
-                SandboxStatus::Failed | SandboxStatus::Retiring | SandboxStatus::Retired
-            )
-        {
-            return Err(CommandReadiness::Reject(
-                CommandFailureCode::AgentUnavailable,
-            ));
-        }
-        if agent.status != layer2_core::sandbox::AgentStatus::Ready
-            && matches!(
-                command.receipt.envelope.command,
-                AgentCommand::Message { .. }
-            )
-        {
-            tracing::warn!(event = "command_readiness", boundary = "agent_readiness",
-                command_id = %command.receipt.envelope.command_id,
-                agent_id = %agent.id, sandbox_id = %lineage.sandbox.id,
-                agent_status = ?agent.status, sandbox_status = ?lineage.sandbox.status,
-                error_kind = "agent_not_ready", "Queued command is waiting for its Agent");
-        }
-        if !matches!(
+        inspect_lineage_target(&agent, &lineage.sandbox, command)
+    }
+}
+
+fn inspect_lineage_target(
+    agent: &Agent,
+    sandbox: &Sandbox,
+    command: &AdmittedAgentCommand,
+) -> Result<(), CommandReadiness> {
+    if !agent.status.is_live()
+        || command.predates_owner_restart(agent)
+        || agent.requested_stop_reason.is_some()
+        || matches!(
+            sandbox.status,
+            SandboxStatus::Failed | SandboxStatus::Retiring | SandboxStatus::Retired
+        )
+    {
+        return Err(CommandReadiness::Reject(
+            CommandFailureCode::AgentUnavailable,
+        ));
+    }
+    // A queued message targeting a paused Sandbox + paused Agent cannot claim
+    // the lane before revival is scheduled; jump straight to `prepare_queued`.
+    if sandbox.status == SandboxStatus::Paused
+        && agent.status == AgentStatus::Paused
+        && matches!(
             command.receipt.envelope.command,
             AgentCommand::Message { .. }
-        ) && (command.target_turn.is_none()
-            || command.target_turn != agent.conversation.active_turn)
-        {
-            return Err(CommandReadiness::Reject(
-                CommandFailureCode::TargetTurnChanged,
-            ));
-        }
-        Ok(())
+        )
+        && !command.receipt.envelope.has_startup_command_authority()
+    {
+        return Err(CommandReadiness::NeedsPreparation);
     }
+    // Follow-up messages behind a live turn or an unsettled first message need
+    // neither an ownership claim nor revival. The driver will re-read durable
+    // readiness after waiting or when publication/turn completion wakes it.
+    if sandbox.status == SandboxStatus::Active
+        && command.receipt.envelope.is_interactive_followup()
+        && ((agent.status == AgentStatus::Working && agent.conversation.active_turn.is_some())
+            || (matches!(
+                agent.status,
+                AgentStatus::Ready | AgentStatus::Working | AgentStatus::WaitingApproval
+            ) && agent
+                .conversation
+                .first_message
+                .as_ref()
+                .is_some_and(|first| !first.is_terminal())))
+    {
+        return Err(CommandReadiness::WaitingForActiveTurn);
+    }
+    if !matches!(
+        command.receipt.envelope.command,
+        AgentCommand::Message { .. }
+    ) && (command.target_turn.is_none() || command.target_turn != agent.conversation.active_turn)
+    {
+        return Err(CommandReadiness::Reject(
+            CommandFailureCode::TargetTurnChanged,
+        ));
+    }
+    Ok(())
 }
 
 #[async_trait::async_trait]
 impl AgentCommandExecution for ResourceCommandExecution {
     async fn check_queued(&self, command: &AdmittedAgentCommand) -> CommandReadiness {
+        self.check_queued_with_authority(command).await.0
+    }
+
+    async fn check_queued_with_authority(
+        &self,
+        command: &AdmittedAgentCommand,
+    ) -> (CommandReadiness, Option<QueuedCommandAuthorization>) {
         if matches!(command.receipt.envelope.actor, AgentActor::Channel { .. }) {
-            return CommandReadiness::Reject(CommandFailureCode::AuthorityRevoked);
+            return (
+                CommandReadiness::Reject(CommandFailureCode::AuthorityRevoked),
+                None,
+            );
         }
-        if super::trigger_execution::is_trigger(command) {
-            return self
+        if super::trigger_execution::is_first_message(command) {
+            let readiness = self
                 .operations
                 .trigger_ready_for_claim(command)
                 .await
@@ -106,11 +163,22 @@ impl AgentCommandExecution for ResourceCommandExecution {
                     CommandAttempt::Reject(code) => CommandReadiness::Reject(code),
                     _ => CommandReadiness::Retry,
                 });
+            return (readiness, None);
         }
         match self.checked(command).await {
-            Ok(_) => CommandReadiness::Ready,
-            Err(readiness) => readiness,
+            Ok(proof @ QueuedCommandAuthorization::Revive(_)) => {
+                (CommandReadiness::NeedsPreparation, Some(proof))
+            }
+            Ok(authority) => (CommandReadiness::Ready, Some(authority)),
+            Err(readiness) => (readiness, None),
         }
+    }
+
+    async fn prepare_authorized_revival(
+        &self,
+        proof: Arc<CommandRevivalAuthorization>,
+    ) -> Result<(), CommandPreparationError> {
+        self.prepare_revival(proof).await
     }
 
     async fn prepare_queued(
@@ -124,19 +192,44 @@ impl AgentCommandExecution for ResourceCommandExecution {
     }
 
     async fn execute(&self, command: &AdmittedAgentCommand) -> CommandAttempt {
+        self.execute_with_authority(command, None).await
+    }
+
+    async fn execute_with_authority(
+        &self,
+        command: &AdmittedAgentCommand,
+        prechecked: Option<CommandExecutionAuthorization>,
+    ) -> CommandAttempt {
         if matches!(command.receipt.envelope.actor, AgentActor::Channel { .. }) {
             return CommandAttempt::Reject(CommandFailureCode::AuthorityRevoked);
         }
-        if super::trigger_execution::is_trigger(command) {
+        if super::trigger_execution::is_first_message(command) {
             return match self.operations.execute_trigger_claim(command).await {
                 Ok(_) => CommandAttempt::Finished,
                 Err(error) => classify(error),
             };
         }
-        let authority = match self.checked(command).await {
-            Ok(authority) => authority,
-            Err(CommandReadiness::Reject(code)) => return CommandAttempt::Reject(code),
-            Err(_) => return CommandAttempt::Retry,
+        let authority = match prechecked.filter(|a| a.fence().require_current().is_ok()) {
+            // The observed claim covers this Interrupt's entire queue window.
+            // The binding transaction checks the durable lane, command and authority.
+            Some(authority)
+                if authority
+                    .interrupt_readiness_target(&command.receipt.envelope)
+                    .is_some()
+                    && command.work.lease.as_ref().is_some_and(|lease| {
+                        lease.expires_at == command.queue_deadline
+                            || lease.live_at(&command.queue_deadline)
+                    }) =>
+            {
+                return self.execute_current(&authority, command).await;
+            }
+            Some(authority) => authority,
+            None => match self.checked(command).await {
+                Ok(QueuedCommandAuthorization::Execute(authority)) => authority,
+                Ok(QueuedCommandAuthorization::Revive(_)) => return CommandAttempt::Retry,
+                Err(CommandReadiness::Reject(code)) => return CommandAttempt::Reject(code),
+                Err(_) => return CommandAttempt::Retry,
+            },
         };
         // Renewal changes the stored expiry while provider IO is pending. Use
         // that current lease, retaining the exact original claim and receipt.
@@ -158,17 +251,40 @@ impl AgentCommandExecution for ResourceCommandExecution {
         {
             return CommandAttempt::Retry;
         }
+        self.execute_current(&authority, &current).await
+    }
+}
+
+impl ResourceCommandExecution {
+    async fn execute_current(
+        &self,
+        authority: &CommandExecutionAuthorization,
+        current: &AdmittedAgentCommand,
+    ) -> CommandAttempt {
+        // Authorization and lease readback can consume the remaining cancel
+        // window. A late attempt must leave the selected turn undisturbed.
+        if matches!(current.receipt.envelope.command, AgentCommand::Interrupt)
+            && current.queue_expired(&layer2_core::now_rfc3339())
+        {
+            return CommandAttempt::Reject(CommandFailureCode::QueueTimeout);
+        }
         match observe_command_preparation(
-            &current,
+            current,
             "command_execution",
-            self.operations.execute_resource_claim(&authority, &current),
+            self.operations.execute_resource_claim(authority, current),
             AgentOperationError::code,
         )
         .await
         {
             Ok(_) => CommandAttempt::Finished,
+            Err(AgentOperationError::Conflict)
+                if matches!(current.receipt.envelope.command, AgentCommand::Interrupt)
+                    && current.queue_expired(&layer2_core::now_rfc3339()) =>
+            {
+                CommandAttempt::Reject(CommandFailureCode::QueueTimeout)
+            }
             Err(AgentOperationError::Conflict) => {
-                match self.inspect_target(&authority, &current).await {
+                match self.inspect_target(authority, current).await {
                     Err(CommandReadiness::Reject(code)) => CommandAttempt::Reject(code),
                     _ => CommandAttempt::Retry,
                 }
@@ -184,6 +300,7 @@ pub(super) fn classify(error: AgentOperationError) -> CommandAttempt {
     // The driver rereads binding state before acting on any classification.
     // Errors after an unknown commit therefore only lead to reconciliation.
     match error {
+        RuntimeAttachmentUnavailable(_) => CommandAttempt::RetryAttachment,
         Budget(reason) => CommandAttempt::Reject(Failure::from_budget(reason)),
         SessionCapacityUnavailable => CommandAttempt::Reject(Failure::SessionCapacityUnavailable),
         Connection(layer2_core::sandbox::SandboxCredentialPrerequisiteError::SetupRequired) => {
@@ -222,9 +339,9 @@ pub(super) fn authority_readiness(error: ResourceCommandAuthorizationError) -> C
         | ResourceCommandAuthorizationError::Resource(ResourceAccessError::Access(_)) => {
             CommandReadiness::Reject(CommandFailureCode::AuthorityRevoked)
         }
-        ResourceCommandAuthorizationError::Custody(CommandAuthorizationError::Unavailable) => {
-            CommandReadiness::Retry
-        }
+        ResourceCommandAuthorizationError::Custody(
+            CommandAuthorizationError::Unavailable | CommandAuthorizationError::RenewalRequired,
+        ) => CommandReadiness::Retry,
         ResourceCommandAuthorizationError::Resource(ResourceAccessError::Store(
             ResourceAccessStoreError::NotFound,
         )) => CommandReadiness::Reject(CommandFailureCode::AgentUnavailable),
@@ -240,19 +357,13 @@ pub(super) fn authorization_error_kind(error: &ResourceCommandAuthorizationError
         ResourceCommandAuthorizationError::Custody(CommandAuthorizationError::Unavailable) => {
             "custody_unavailable"
         }
+        ResourceCommandAuthorizationError::Custody(CommandAuthorizationError::RenewalRequired) => {
+            "custody_renewal_required"
+        }
         ResourceCommandAuthorizationError::Resource(error) => command_access_error_kind(error),
     }
 }
 
 #[cfg(test)]
-mod session_capacity_tests {
-    use super::*;
-
-    #[test]
-    fn session_capacity_refusal_is_terminal_before_runtime_dispatch() {
-        assert!(matches!(
-            classify(AgentOperationError::SessionCapacityUnavailable),
-            CommandAttempt::Reject(CommandFailureCode::SessionCapacityUnavailable)
-        ));
-    }
-}
+#[path = "execution_tests.rs"]
+mod session_capacity_tests;

@@ -5,8 +5,9 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
     routing::{get, post},
-    Json, Router,
+    Extension, Json, Router,
 };
+use layer2_core::account_deletion::OpeningAccountStanding;
 use layer2_core::profiles::WorkspaceProfileRef;
 use layer2_core::sandbox::{CreateInlineWorkspace, CreateWorkspace};
 use layer2_core::{Capability, SandboxId, WorkspaceId, WorkspaceProfileId};
@@ -22,6 +23,9 @@ use super::instances_openapi_shapes::{
 };
 use super::instances_problem::HierarchyProblem;
 use super::BodyProblem;
+
+#[cfg(test)]
+mod removal_tests;
 
 pub(super) fn routes() -> Router<HierarchyState> {
     Router::new()
@@ -143,6 +147,7 @@ pub(super) async fn list(
     resource: Option<AuthenticatedResourceCaller>,
     Path(id): Path<String>,
 ) -> Result<Json<AccessibleWorkspaceListView>, HierarchyProblem> {
+    let state = state.capture_detail_policy();
     let id = SandboxId(id);
     match resource {
         Some(resource) => {
@@ -171,17 +176,20 @@ pub(super) async fn read(
     State(state): State<HierarchyState>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     resource: Option<AuthenticatedResourceCaller>,
+    opening: Option<Extension<OpeningAccountStanding>>,
     Path(id): Path<String>,
 ) -> Result<Json<AccessibleWorkspaceDetailView>, HierarchyProblem> {
+    let state = state.capture_detail_policy();
     let id = WorkspaceId(id);
     match resource {
         Some(resource) => {
             state
                 .hierarchy
-                .workspace_authorized(
+                .workspace_authorized_with_opening_standing(
                     &resource.context,
                     resource.credential.as_ref().map(DelegatedCredential::value),
                     &id,
+                    opening.as_ref().map(|Extension(proof)| proof),
                 )
                 .await
         }

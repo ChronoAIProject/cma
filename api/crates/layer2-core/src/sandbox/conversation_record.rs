@@ -5,13 +5,14 @@ use super::{
     budget, checkpoint, live, output, DurableAgentUpdateRecorder, MAX_CONVERSATION_COMMIT_RETRIES,
 };
 use crate::sandbox::conversation::PendingAgentUpdate;
-use crate::sandbox::conversation_fold::{fold_update, FoldedConversationUpdate};
+use crate::sandbox::conversation_fold::{fold_with_output_policy, FoldedConversationUpdate};
 use crate::sandbox::store::{
     AgentConversationMutation, AgentMessageCheckpoint, AgentStore, SandboxStoreError,
 };
 use crate::sandbox::AgentOutputCommit;
 use crate::sandbox::{
-    AgentConversationError, AgentMessageAssembly, AgentOutputCategory, AgentUpdateOutcome,
+    AgentConversationError, AgentMessageAssembly, AgentOutputCategory, AgentStatus,
+    AgentUpdateOutcome,
 };
 use crate::{seconds_from_rfc3339, AgentId};
 
@@ -38,14 +39,29 @@ impl DurableAgentUpdateRecorder {
                 "flush quiet receipts before immediate recording",
             ));
         }
-        let (source, update, shared) = input.parts();
+        let (source, update) = input.parts();
+        if input.coalesce()
+            && guard.is_none()
+            && assembly.pending_update.is_none()
+            && update.is_none()
+        {
+            if let (Some(source), Some(policy)) = (source, self.coalesce_policy) {
+                if assembly.extend_quiet(id, runtime_generation, source, policy) {
+                    AgentOutputCategory::QuietReceipt.observe();
+                    return Ok(AgentOutputCommit {
+                        outcome: AgentUpdateOutcome::quiet(),
+                        committed: None,
+                    });
+                }
+            }
+        }
         let fingerprint = output::fingerprint(source, update);
         let update_id = if let Some(pending) = &assembly.pending_update {
             if pending.fingerprint != fingerprint
                 || pending.runtime_generation != runtime_generation
             {
                 return Err(AgentConversationError::InvalidState(
-                    "an uncertain update must be retried exactly",
+                    "a pending update must be retried exactly",
                 ));
             }
             pending.id.clone()
@@ -65,9 +81,18 @@ impl DurableAgentUpdateRecorder {
                 Some(guard) => guard
                     .project(&persisted)
                     .map_err(|_| AgentConversationError::StaleGeneration)?,
+                None if persisted.status == AgentStatus::Restarting => {
+                    return Err(AgentConversationError::StaleGeneration);
+                }
                 None => persisted.clone(),
             };
             if current.conversation.runtime_generation != Some(runtime_generation) {
+                return Err(AgentConversationError::StaleGeneration);
+            }
+            if assembly.pending_update.as_ref().is_some_and(|pending| {
+                current.conversation.conversation_id.as_ref()
+                    != Some(&pending.native_conversation_id)
+            }) {
                 return Err(AgentConversationError::StaleGeneration);
             }
             if guard.is_none()
@@ -221,11 +246,22 @@ impl DurableAgentUpdateRecorder {
                 });
             }
             if let Some(pending) = &assembly.pending_update {
-                if pending.active_turn != current.conversation.active_turn
-                    || pending.after_seq != current.conversation.last_seq
-                {
-                    return Err(AgentConversationError::Unavailable(
-                        "uncertain update receipt is no longer the current checkpoint".into(),
+                let turn_changed = pending.active_turn != current.conversation.active_turn;
+                let last_seq = current.conversation.last_seq;
+                if pending.may_have_committed && (turn_changed || pending.after_seq != last_seq) {
+                    let detail = "uncertain update receipt is no longer the current checkpoint";
+                    // This observer cannot reuse its stale anchor. Leave the retained
+                    // receipt unacknowledged so a new receiver replays the journal
+                    // from the durable cursor instead of retrying this batch forever.
+                    return Err(if source.is_some() && guard.is_none() {
+                        AgentConversationError::InvalidState(detail)
+                    } else {
+                        AgentConversationError::Unavailable(detail.into())
+                    });
+                }
+                if (pending.active_turn.is_some() && turn_changed) || last_seq < pending.after_seq {
+                    return Err(AgentConversationError::InvalidState(
+                        "unpublished update cannot follow a different turn or an older log head",
                     ));
                 }
             }
@@ -234,18 +270,19 @@ impl DurableAgentUpdateRecorder {
                     "conversation updates require a live agent",
                 ));
             }
+            let update = if guard.is_some_and(|guard| guard.owner_restart.is_some()) {
+                output::owner_restart_effect(update)?
+            } else {
+                update
+            };
             let folded = match &update {
-                Some(update) => fold_update(
+                Some(update) => fold_with_output_policy(
                     &current,
                     &recovered,
                     budget::terminal(
                         self.spend_source.as_deref(),
                         &current,
-                        if shared {
-                            std::borrow::Cow::Borrowed(*update)
-                        } else {
-                            std::borrow::Cow::Owned((*update).clone())
-                        },
+                        std::borrow::Cow::Borrowed(*update),
                     )
                     .await?,
                     &appended_at,
@@ -253,10 +290,15 @@ impl DurableAgentUpdateRecorder {
                         &current.owner,
                         crate::sandbox::task_experience::TaskExperienceWriter::ToolOutput,
                     ),
+                    self.incremental_text && guard.is_none(),
+                    self.writer_policy.allows_writer(
+                        &current.owner,
+                        crate::sandbox::task_experience::TaskExperienceWriter::ToolExitCodes,
+                    ),
                 )?,
                 None => FoldedConversationUpdate::Quiet(recovered.clone()),
             };
-            let (next_agent, mut next_assembly, logs, turn_closed) = match folded {
+            let (mut next_agent, mut next_assembly, logs, turn_closed) = match folded {
                 FoldedConversationUpdate::Quiet(next) => (current.clone(), next, Vec::new(), false),
                 FoldedConversationUpdate::Changed(change) => (
                     change.agent,
@@ -265,6 +307,18 @@ impl DurableAgentUpdateRecorder {
                     change.turn_closed,
                 ),
             };
+            if identity_terminal
+                && turn_closed
+                && update.is_some_and(|update| {
+                    matches!(
+                        update.effect(),
+                        layer3_adapter::ConversationUpdate::TurnEndedForPrompt { .. }
+                    )
+                })
+            {
+                self.prune_completed_queued_message(&current, &mut next_agent, &logs)
+                    .await?;
+            }
             let fragment = update.as_ref().and_then(|update| {
                 live::accepted_fragment(
                     &current,
@@ -292,10 +346,10 @@ impl DurableAgentUpdateRecorder {
                     && !durable_assembly_changed
                     && !recovered_anchor
                     && !identity_terminal
-                    && next_assembly.retain_quiet(assembly, source, runtime_generation, policy)
+                    && next_assembly.retain_quiet(assembly, id, source, runtime_generation, policy)
                 {
                     *assembly = next_assembly;
-                    self.live.publish(fragment);
+                    self.live.publish_accepted(fragment, &current.id, assembly);
                     return Ok(AgentOutputCommit {
                         outcome: AgentUpdateOutcome::quiet(),
                         committed: None,
@@ -305,7 +359,7 @@ impl DurableAgentUpdateRecorder {
             if source.is_none() && logs.is_empty() && !durable_assembly_changed && !recovered_anchor
             {
                 *assembly = next_assembly;
-                self.live.publish(fragment);
+                self.live.publish_accepted(fragment, &current.id, assembly);
                 return Ok(AgentOutputCommit {
                     outcome: AgentUpdateOutcome::quiet(),
                     committed: source.cloned(),
@@ -324,13 +378,14 @@ impl DurableAgentUpdateRecorder {
                     .collect(),
                 turn_closed,
             };
+            let native_conversation_id = current.conversation.conversation_id.as_ref().ok_or(
+                AgentConversationError::InvalidState("conversation identity is missing"),
+            )?;
             let checkpoint = AgentMessageCheckpoint {
                 version: 1,
                 update_id: update_id.clone(),
                 update_fingerprint: fingerprint.clone(),
-                native_conversation_id: current.conversation.conversation_id.clone().ok_or(
-                    AgentConversationError::InvalidState("conversation identity is missing"),
-                )?,
+                native_conversation_id: native_conversation_id.clone(),
                 runtime_generation,
                 active_turn: next_agent.conversation.active_turn,
                 after_seq: next_agent.conversation.last_seq,
@@ -383,7 +438,7 @@ impl DurableAgentUpdateRecorder {
                             source,
                             self.coalesce_policy.is_some(),
                         );
-                        self.live.publish(fragment);
+                        self.live.publish_accepted(fragment, &current.id, assembly);
                     }
                     return Ok(AgentOutputCommit {
                         outcome,
@@ -396,14 +451,25 @@ impl DurableAgentUpdateRecorder {
                         "agent log sequence is inconsistent".into(),
                     ));
                 }
-                Err(error @ SandboxStoreError::Unavailable(_)) => {
-                    assembly.pending_update = Some(Box::new(PendingAgentUpdate {
-                        id: update_id.clone(),
-                        fingerprint: fingerprint.clone(),
-                        runtime_generation,
-                        active_turn: current.conversation.active_turn,
-                        after_seq: current.conversation.last_seq,
-                    }));
+                Err(
+                    error @ (SandboxStoreError::AgentMessageUpdateUnpublished(_)
+                    | SandboxStoreError::Unavailable(_)),
+                ) => {
+                    let pending = assembly.pending_update.get_or_insert_with(|| {
+                        Box::new(PendingAgentUpdate {
+                            id: update_id.clone(),
+                            fingerprint: fingerprint.clone(),
+                            native_conversation_id: native_conversation_id.clone(),
+                            runtime_generation,
+                            active_turn: current.conversation.active_turn,
+                            after_seq: current.conversation.last_seq,
+                            may_have_committed: false,
+                        })
+                    });
+                    if matches!(error, SandboxStoreError::Unavailable(_)) {
+                        pending.after_seq = current.conversation.last_seq;
+                        pending.may_have_committed = true;
+                    }
                     return Err(store_error(error));
                 }
                 Err(error) => return Err(store_error(error)),

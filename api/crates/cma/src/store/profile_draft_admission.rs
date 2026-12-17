@@ -1,4 +1,5 @@
 //! Read erasure fences before committing newly usable draft/default/fork pins.
+use crate::store::transaction_terminal::GuardedTerminal as _;
 use mongodb::{
     bson::{doc, Document},
     error::{ErrorKind, WriteFailure, UNKNOWN_TRANSACTION_COMMIT_RESULT},
@@ -39,6 +40,7 @@ pub(super) enum Mutation {
         filter: Document,
         pipeline: Vec<Document>,
         upsert: bool,
+        audit: Option<Box<super::activity::ActivityDoc>>,
     },
 }
 
@@ -63,12 +65,13 @@ impl Mutation {
                 .projection(doc! {"_id":1_i32})
                 .session(&mut *session)
                 .await;
-            let _ = session.abort_transaction().await;
+            let _ = session.abort_guarded().await;
         }
     }
 
     async fn apply(
         &self,
+        db: &Database,
         session: &mut mongodb::ClientSession,
     ) -> mongodb::error::Result<Option<Document>> {
         match self {
@@ -109,13 +112,24 @@ impl Mutation {
                 filter,
                 pipeline,
                 upsert,
+                audit,
             } => {
-                collection
+                let updated = collection
                     .find_one_and_update(filter.clone(), pipeline.clone())
                     .return_document(mongodb::options::ReturnDocument::After)
                     .upsert(*upsert)
-                    .session(session)
-                    .await
+                    .session(&mut *session)
+                    .await?;
+                if let (Some(_), Some(entry)) = (&updated, audit.as_deref()) {
+                    db.collection::<super::activity::ActivityDoc>(super::activity::ACTIVITY)
+                        .insert_one(entry)
+                        .session(session)
+                        .await
+                        .map_err(|_| {
+                            mongodb::error::Error::custom("platform Configure audit insert failed")
+                        })?;
+                }
+                Ok(updated)
             }
         }
     }
@@ -146,22 +160,22 @@ pub(super) async fn transact_in(
     match pins.admit(db, session).await {
         Ok(true) => {}
         Ok(false) => {
-            let _ = session.abort_transaction().await;
+            let _ = session.abort_guarded().await;
             return Err(Error::ReferenceUnavailable);
         }
         Err(error) => {
-            let _ = session.abort_transaction().await;
+            let _ = session.abort_guarded().await;
             return Err(Error::Driver(error));
         }
     }
-    let result = match mutation.apply(session).await {
+    let result = match mutation.apply(db, session).await {
         Ok(Some(value)) => value,
         Ok(None) => {
-            let _ = session.abort_transaction().await;
+            let _ = session.abort_guarded().await;
             return Ok(None);
         }
         Err(error) => {
-            let _ = session.abort_transaction().await;
+            let _ = session.abort_guarded().await;
             return Err(Error::Driver(error));
         }
     };

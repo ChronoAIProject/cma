@@ -6,7 +6,15 @@ import { defineConfig } from '@playwright/test';
 process.env.PLAYWRIGHT_NO_COPY_PROMPT = '1';
 export default defineConfig({
   testDir: '.',
-  testMatch: ['mechanics.check.ts', 'connection-journey.check.ts'],
+  testMatch: [
+    'mechanics.check.ts',
+    'staging-smoke-guard.check.ts',
+    'connection-journey.check.ts',
+    'ready-observation.check.ts',
+    'public-badge-artwork.check.ts',
+    'teardown.check.ts',
+    'teardown-runner.check.ts',
+  ],
   workers: 1,
   retries: 0,
   timeout: 30_000,

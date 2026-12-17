@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
+import { createClient } from '@cma/client';
 import { agentFilesClient } from '../../api/rest/agentFiles';
 afterEach(() => {
   vi.useRealTimers();
@@ -7,6 +8,10 @@ afterEach(() => {
 });
 import { AgentFileError, type AgentFilesClient } from '../../api/agentFiles';
 import { FileExplorer } from './FileExplorer';
+
+// Preview pacing assertions count request timers. The shared announcer owns
+// a separate document-wide lifetime for screen reader messages.
+vi.mock('@react-aria/live-announcer', () => ({ announce: vi.fn() }));
 
 const file = { path: 'a.txt', name: 'a.txt', kind: 'file' as const, size_bytes: 2, hidden: false };
 const content = { path: file.path, size_bytes: 2, sha256: 'a'.repeat(64), content_base64: 'aGk=' };
@@ -108,9 +113,8 @@ it('keeps explicit preview pacing through selection changes, hiding and remount'
       ),
     )
     .mockImplementation(async () => new Response(JSON.stringify(content)));
-  vi.stubGlobal('fetch', fetcher);
   const client = {
-    ...agentFilesClient(),
+    ...agentFilesClient(createClient({ fetch: fetcher }).agentFiles),
     list: vi.fn(async () => [file, other]),
     write: vi.fn(),
     remove: vi.fn(),
@@ -152,9 +156,11 @@ it('clears preview access on a malformed HTTP 403 without displaying the body', 
     .fn()
     .mockResolvedValueOnce(new Response(JSON.stringify(content)))
     .mockResolvedValueOnce(new Response('<html>private upstream content</html>', { status: 403 }));
-  vi.stubGlobal('fetch', fetcher);
   const accessChanged = vi.fn();
-  const client = { ...agentFilesClient(), list: vi.fn(async () => [file]) };
+  const client = {
+    ...agentFilesClient(createClient({ fetch: fetcher }).agentFiles),
+    list: vi.fn(async () => [file]),
+  };
   const view = render(
     <FileExplorer
       client={client}
@@ -175,4 +181,27 @@ it('clears preview access on a malformed HTTP 403 without displaying the body', 
   expect(screen.queryByText(/private upstream/)).toBeNull();
   view.unmount();
   expect(vi.getTimerCount()).toBe(0);
+});
+
+it('refreshes the current directory once for a reported change and retains the file draft', async () => {
+  const nextFile = { ...file, name: 'b.txt', path: 'b.txt' };
+  const client: AgentFilesClient = {
+    list: vi.fn().mockResolvedValueOnce([file]).mockResolvedValueOnce([file, nextFile]),
+    read: vi.fn(async () => content),
+    write: vi.fn(),
+    remove: vi.fn(),
+    download: vi.fn(),
+  };
+  const props = { client, agentId: 'one', viewerId: 'owner', readOnly: false, onClose: vi.fn() };
+  const view = render(<FileExplorer {...props} />);
+  fireEvent.click(await screen.findByRole('button', { name: file.name }));
+  const draft = await screen.findByRole('textbox', { name: 'Contents of a.txt' });
+  fireEvent.change(draft, { target: { value: 'unsaved edit' } });
+  const change = { path: nextFile.path, added: 2 };
+  view.rerender(<FileExplorer {...props} changes={new Map([[change.path, change]])} />);
+  expect(await screen.findByRole('button', { name: nextFile.name })).toBeVisible();
+  expect(draft).toHaveValue('unsaved edit');
+  view.rerender(<FileExplorer {...props} changes={new Map([[change.path, { ...change }]])} />);
+  expect(client.list).toHaveBeenCalledTimes(2);
+  expect(client.write).not.toHaveBeenCalled();
 });

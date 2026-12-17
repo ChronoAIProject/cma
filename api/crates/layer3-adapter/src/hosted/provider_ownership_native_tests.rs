@@ -1,8 +1,9 @@
 use super::super::*;
 use crate::hosted::HostedControlTransport;
 use crate::owner_protocol::{
-    scope, test_support::TestAuthority, OwnershipFailure, OwnershipFailureReason as Reason,
-    OwnershipPhase as Phase, TransportAuthority,
+    observe_inspection_failure, scope, test_support::TestAuthority, OwnershipFailure,
+    OwnershipFailureReason as Reason, OwnershipPhase as Phase, StagingInspectionRefusal,
+    TransportAuthority,
 };
 
 #[path = "provider_ownership_retry_native_tests.rs"]
@@ -30,6 +31,7 @@ pub(super) async fn respond(
         return false;
     }
     match fault % 1000 {
+        0 => {}
         1 => {
             stream
                 .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n")
@@ -174,6 +176,84 @@ async fn native_ownership_http_refusals_keep_status_and_block_confirmation_and_c
 }
 
 #[tokio::test]
+async fn staging_inspection_refusal_reaches_the_observer_and_expires_on_the_same_binding() {
+    use std::sync::OnceLock;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    let fixture = fixture().await;
+    let endpoint = fixture.endpoint().await;
+    let authority = TestAuthority::new(7);
+    let observed = Arc::new(OnceLock::new());
+    let slot = observed.clone();
+    let runtime = handle();
+    let expiry = SystemTime::now() + Duration::from_secs(60);
+    let fail = scope(
+        authority.clone(),
+        observe_inspection_failure(
+            move |refusal| assert!(slot.set(refusal).is_ok()),
+            Some(StagingInspectionRefusal::new(
+                runtime.as_str().into(),
+                expiry,
+            )),
+            fixture.transport.receiver_lease(&endpoint),
+        ),
+    )
+    .await;
+    assert!(fail.is_err());
+    let refusal = observed
+        .get()
+        .expect("the parking observer receives the refusal");
+    assert_eq!(refusal.owner, authority.owner());
+    assert_eq!(refusal.receiver.runtime_id(), runtime.as_str());
+    assert_eq!(
+        refusal.failure,
+        OwnershipFailure::http(Phase::Challenge, 503)
+    );
+    assert!(!authority.is_current());
+    assert!(fixture
+        .state
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .all(|request| {
+            !request
+                .lines()
+                .next()
+                .unwrap()
+                .contains("/manager-ownership/challenge ")
+        }));
+    assert_eq!(
+        fixture.state.ownership_confirmations.load(Ordering::SeqCst),
+        0
+    );
+
+    for (id, time) in [
+        ("different-runtime", expiry),
+        (runtime.as_str(), UNIX_EPOCH),
+    ] {
+        let owner = TestAuthority::new(8);
+        let lease = scope(
+            owner,
+            observe_inspection_failure(
+                |_| panic!("a real receiver succeeds outside the active fixture scope"),
+                Some(StagingInspectionRefusal::new(id.into(), time)),
+                fixture.transport.receiver_lease(&endpoint),
+            ),
+        )
+        .await
+        .unwrap();
+        assert!(lease.is_some());
+    }
+    assert_eq!(
+        fixture.state.ownership_confirmations.load(Ordering::SeqCst),
+        2
+    );
+    fixture.transport.retire(&runtime).await.unwrap();
+    fixture.drained().await;
+}
+
+#[tokio::test]
 async fn native_ownership_body_deadline_preserves_the_received_status() {
     for phase in [Phase::Challenge, Phase::Confirm] {
         refused(
@@ -198,6 +278,46 @@ async fn native_ownership_body_reset_preserves_the_received_status() {
 }
 
 #[tokio::test]
+async fn native_revoke_keeps_transient_body_loss_distinct_from_terminal_validation() {
+    use crate::owner_protocol::{
+        ReceiverCleanup, ReceiverSettlementFailure as Failure, ReceiverSettlementWatch,
+    };
+
+    let fixture = fixture().await;
+    let endpoint = fixture.endpoint().await;
+    let authority = TestAuthority::new(7);
+    let lease = scope(
+        authority.clone(),
+        fixture.transport.receiver_lease(&endpoint),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    drop(lease);
+    let receiver = authority.receivers.lock().unwrap()[0].clone();
+    let watch = ReceiverSettlementWatch::default();
+
+    fixture.state.fault.store(3002, Ordering::SeqCst);
+    assert_eq!(
+        receiver.settle_typed(&watch).await,
+        Err(Failure::Unavailable)
+    );
+    assert_eq!(watch.terminal(), None);
+
+    // The next exact attempt can settle the same custody after transport recovers.
+    assert_eq!(
+        receiver.settle_typed(&watch).await,
+        Ok(ReceiverCleanup::Acknowledged)
+    );
+
+    fixture.state.fault.store(3403, Ordering::SeqCst);
+    assert_eq!(receiver.settle_typed(&watch).await, Err(Failure::Invalid));
+    assert_eq!(watch.terminal(), Some(Failure::Invalid));
+    fixture.transport.retire(&handle()).await.unwrap();
+    fixture.drained().await;
+}
+
+#[tokio::test]
 async fn native_ownership_oversized_bodies_are_malformed_with_the_received_status() {
     for phase in [Phase::Challenge, Phase::Confirm] {
         for code in [3, 4] {
@@ -218,6 +338,10 @@ async fn acting_replica_repeats_exact_retirement_challenge_without_confirming() 
         NativeRuntimeTransport::KubernetesPortforward,
     ] {
         let f = Fixture::start(Mode::Persistent, mode).await;
+        f.transport
+            .bind_runtime(&handle(), "sandbox-one")
+            .await
+            .unwrap();
         let endpoint = f.endpoint().await;
         let (_, binding) = endpoint.native_binding().unwrap();
         let authority = TestAuthority::new(3);
@@ -281,5 +405,50 @@ async fn acting_replica_repeats_exact_retirement_challenge_without_confirming() 
         }
         assert_eq!(authority.renewals.load(Ordering::SeqCst), 0);
         assert_eq!(f.state.ownership_confirmations.load(Ordering::SeqCst), 0);
+    }
+}
+
+#[tokio::test]
+async fn incomplete_native_agent_receiver_is_refused_before_custody_or_challenge() {
+    let f = fixture().await;
+    f.state.retained_evidence.store(true, Ordering::SeqCst);
+    let valid = f.endpoint().await;
+    let authority = TestAuthority::new(4);
+    let lease = scope(authority.clone(), f.transport.receiver_lease(&valid))
+        .await
+        .unwrap()
+        .unwrap();
+    drop(lease);
+    let prior = authority.receivers.lock().unwrap()[0].identity();
+    let exchanges = f.state.requests.lock().unwrap().len();
+
+    for (sandbox_id, generation) in [
+        (None, Some(1)),
+        (Some("sandbox-one"), None),
+        (Some("sandbox-one"), Some(0)),
+    ] {
+        let (runtime, mut pod) = valid.native_binding().unwrap().clone();
+        pod.runtime_generation = generation;
+        let mut identity = valid.native_identity().unwrap().clone();
+        identity.sandbox_id = sandbox_id.map(str::to_owned);
+        let incomplete = valid
+            .clone()
+            .with_native_binding(runtime, pod)
+            .with_native_identity(identity);
+        let result = scope(authority.clone(), f.transport.receiver_lease(&incomplete)).await;
+        let receivers = authority.receivers.lock().unwrap();
+        assert_eq!(
+            receivers.len(),
+            1,
+            "an incomplete capture must never take receiver custody"
+        );
+        assert_eq!(receivers[0].identity(), prior);
+        assert_eq!(
+            f.state.requests.lock().unwrap().len(),
+            exchanges,
+            "an incomplete capture must send no exchange"
+        );
+        assert!(matches!(result, Err(crate::AdapterError::Rejected(_))));
+        assert!(authority.is_current());
     }
 }

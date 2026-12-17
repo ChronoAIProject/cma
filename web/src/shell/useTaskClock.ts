@@ -1,3 +1,4 @@
+import { subscribeToPageFocus } from '../data/pageFocus';
 import { useEffect, useState } from 'react';
 import { nextTaskTick } from './taskGroups';
 
@@ -14,11 +15,11 @@ export function useTaskClock(starts: readonly string[]) {
     };
     refresh();
     window.addEventListener('focus', refresh);
-    document.addEventListener('visibilitychange', refresh);
+    const unsubscribe = subscribeToPageFocus(refresh);
     return () => {
       clearTimeout(timer);
       window.removeEventListener('focus', refresh);
-      document.removeEventListener('visibilitychange', refresh);
+      unsubscribe();
     };
   }, [key]);
   return now;

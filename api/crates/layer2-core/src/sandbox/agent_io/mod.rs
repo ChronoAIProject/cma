@@ -6,9 +6,13 @@
 //! that understands their provenance and retained deferred attempts.
 
 mod admission;
+#[cfg(feature = "test-support")]
+pub use super::agent_runtime::reconnect_guard_for_test;
 mod admission_service;
 mod answer_context;
-pub use answer_context::{answer_context_for_log, require_answer_context, AnswerContext};
+pub use answer_context::{
+    admission_predecessor, answer_context_for_log, require_idle_predecessor, AnswerContext,
+};
 mod authorization;
 mod authorization_audit;
 mod binding;
@@ -31,9 +35,17 @@ mod retained_input;
 pub use interruption::*;
 mod lane;
 mod ledger;
+mod ledger_store;
+mod outer_completion;
 mod queued_cancellation;
 mod queued_input;
+mod queued_interrupt;
 pub use queued_input::*;
+pub use queued_interrupt::{
+    AdmittedQueuedInterrupt, QueuedInterruptBinding, QueuedInterruptReservation,
+    QueuedInterruptSubmission,
+};
+mod command_review;
 mod message_replay_binding;
 mod reconcile_pacing;
 mod replay_binding;
@@ -42,6 +54,7 @@ mod response_read;
 mod revival_authority;
 mod service;
 mod status;
+pub use command_review::{CommandReview, MAX_COMMAND_REVIEW_PAGE};
 mod targeted_control;
 pub(in crate::sandbox) mod trigger;
 mod work;
@@ -50,7 +63,7 @@ mod worker_discovery;
 mod worker_funding;
 mod worker_store;
 pub use reconcile_pacing::{CommandReconcileHead, MAX_COMMAND_RECONCILE_HEADS};
-pub use worker_discovery::{CommandDiscovery, ScheduledAgentCommand};
+pub use worker_discovery::{CommandDiscovery, InterruptPickup, ScheduledAgentCommand};
 
 pub use admission::{
     AdmissionReceipt, AgentActor, AgentAuthorizationRevision, AgentCommandEnvelope,
@@ -58,10 +71,13 @@ pub use admission::{
 };
 pub use admission_service::{
     AgentCommandService, CommandAdmissionError, CommandSubmission, CommandSubmissionSource,
+    DirectPersonalAdmission, DirectPersonalRequest,
 };
 pub use authorization::{
     AgentCommandAdmissionAuthority, AgentCommandAuthorizer, CommandAuthorizationError,
-    DeferredCommandError, PersonalCommandAdmissionAuthority, ResourceCommandAuthorizationError,
+    DeferredCommandError, DirectAuthorityConfirmation, DirectAuthorityCurrentCheck,
+    DirectPersonalAuthority, PersonalCommandAdmissionAuthority, QueuedCommandAuthorization,
+    ResourceCommandAuthorizationError,
 };
 pub use authorization_audit::{
     AgentCommandAuditStore, CommandAuthorizationAudit, CommandAuthorizationEffect,
@@ -78,12 +94,24 @@ pub use execution_authority::{CommandExecutionAuthorization, CommandExecutionFen
 pub use external_event::{external_event_key, ExternalEventContext, MAX_EXTERNAL_EVENT_BYTES};
 pub use input::{AgentAttachmentReference, AgentContent, AgentInput};
 mod preparation_diagnostics;
-pub use preparation_diagnostics::{command_access_error_kind, observe_command_preparation};
+pub(super) use preparation_diagnostics::InterruptTiming;
+pub use preparation_diagnostics::{
+    command_access_error_kind, observe_command_preparation, InterruptBindReject,
+    INTERRUPT_TIMING_TARGET,
+};
 
 pub use lane::{command_ready_for_claim, CommandLane};
 pub use ledger::{
-    command_key_digest, validate_command_reservation, AdmittedAgentCommand, AgentCommandStore,
-    CommandLedgerError, CommandReservation, CommandReservationResult, MAX_COMMAND_QUEUE_CAPACITY,
+    command_key_digest, validate_command_reservation, AdmittedAgentCommand, CommandLedgerError,
+    CommandReservation, CommandReservationResult, MAX_COMMAND_QUEUE_CAPACITY,
+};
+pub use ledger_store::{
+    AgentCommandStore, DirectPersonalCommandOutcome, DirectPersonalCommandRequest,
+    ReceiptSnapshotRead,
+};
+pub use outer_completion::{
+    current_outer_completion_needs_fallback, current_outer_operation_completion,
+    scope_outer_operation_completion, OuterOperationCompletion,
 };
 pub use queued_cancellation::{
     queued_cancellation_eligible, AdmittedQueuedCancellation, QueuedCancellationBinding,
@@ -92,14 +120,14 @@ pub use queued_cancellation::{
     QueuedCancellationTarget,
 };
 pub use reservation_policy::validate_command_reservation_policy;
-pub use response_read::AgentResponseReading;
+pub use response_read::{AgentResponseReading, CommandOutputBinding, ObservedResponseReadError};
 pub use revival_authority::CommandRevivalAuthorization;
 pub use status::{CommandProjectionView, CommandReceiptView, CommandStatusView};
 pub use targeted_control::{
-    AdmittedTargetedControl, ResponseControlObservation, ResponseControlRuntimeSupport,
-    TargetedControlBinding, TargetedControlError, TargetedControlInspection,
-    TargetedControlReservation, TargetedControlStatusView, TargetedControlSubmission,
-    TargetedResponse,
+    AdmittedTargetedControl, ControlRevisionPolicy, ResponseControlObservation,
+    ResponseControlRuntimeSupport, TargetedControlBinding, TargetedControlError,
+    TargetedControlInspection, TargetedControlReservation, TargetedControlStatusView,
+    TargetedControlSubmission, TargetedResponse,
 };
 pub use trigger::{
     is_bound_trigger_first, TriggerExecutionAuthorization, TriggerExecutionFence,

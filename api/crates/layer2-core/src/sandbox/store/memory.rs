@@ -1,11 +1,9 @@
+use super::*;
 use crate::sandbox::{SandboxOrigin, SandboxStatus};
 use async_trait::async_trait;
 
-use super::*;
-
 #[macro_use]
 mod macros;
-
 mod admission;
 mod agent_admission;
 #[cfg(test)]
@@ -22,6 +20,8 @@ mod agent_conversation;
 #[cfg(test)]
 mod agent_conversation_tests;
 mod agent_lifecycle;
+use agent_lifecycle::startup::observation;
+pub(super) use agent_lifecycle::startup::MemoryAgentStartup;
 #[cfg(test)]
 mod agent_lifecycle_tests;
 mod agent_log;
@@ -46,8 +46,15 @@ mod queued_cancellations_tests;
 mod queued_inputs;
 #[cfg(test)]
 mod queued_inputs_tests;
+mod queued_interrupts;
+#[cfg(test)]
+mod queued_interrupts_tests;
+#[cfg(test)]
+mod sandbox_quotas_tests;
 mod suggestions;
 use events::{append_sandbox_event, bounded_events};
+mod custom_runtime;
+use custom_runtime::validate_new_sandbox;
 #[cfg(test)]
 mod launch_command_tests;
 mod lifecycle;
@@ -61,6 +68,8 @@ mod lifecycle_validation_tests;
 mod maintenance;
 #[cfg(test)]
 mod maintenance_tests;
+#[cfg(test)]
+mod purge_turn_timeout_tests;
 mod reconciliation;
 #[cfg(test)]
 mod reconciliation_tests;
@@ -70,8 +79,10 @@ mod retained_recovery_tests;
 mod retained_reopen;
 #[cfg(test)]
 mod retained_reopen_tests;
+mod runtime_activity;
 mod sandbox_controls;
 mod sessions;
+mod startup_commands;
 mod targeted_controls;
 #[cfg(test)]
 mod targeted_controls_tests;
@@ -80,6 +91,7 @@ mod unpublished_recovery;
 #[cfg(test)]
 mod unpublished_recovery_tests;
 mod workspace_lifecycle;
+mod workspace_store;
 
 #[async_trait]
 impl SandboxStore for InMemorySandboxStore {
@@ -90,12 +102,20 @@ impl SandboxStore for InMemorySandboxStore {
         capacity::read(self, owner)
     }
 
-    async fn failed_lifecycle_admission(
+    async fn lifecycle_result_admission(
         &self,
         sandbox: &Sandbox,
     ) -> Result<Option<crate::sandbox::SandboxLifecycleAdmission>, SandboxStoreError> {
         use crate::sandbox::SandboxLifecycleAdmission;
         let state = self.lock();
+        if let Some(id) = SandboxLifecycleAdmission::executing_command(sandbox) {
+            let record = state
+                .sandbox_controls
+                .get(&crate::ids::SandboxCommandId(id.into()));
+            return Ok(
+                record.and_then(|record| SandboxLifecycleAdmission::from_applied(sandbox, record))
+            );
+        }
         if state.sandboxes.get(&sandbox.id) != Some(sandbox) {
             return Ok(None);
         }
@@ -163,7 +183,37 @@ impl SandboxStore for InMemorySandboxStore {
         &self,
         id: &SandboxId,
     ) -> Result<Option<crate::sandbox::RetainedReopenReceipt>, SandboxStoreError> {
-        Ok(self.lock().retained_reopen_receipts.get(id).cloned())
+        Ok(self
+            .lock()
+            .retained_reopen_receipts
+            .get(id)
+            .and_then(|receipts| receipts.first())
+            .cloned())
+    }
+
+    async fn retained_reopen_history(
+        &self,
+        id: &SandboxId,
+        key_sha256: Option<&str>,
+    ) -> Result<crate::sandbox::RetainedReopenHistory, SandboxStoreError> {
+        let state = self.lock();
+        let parent = state.sandboxes.get(id).ok_or(SandboxStoreError::NotFound)?;
+        let observed_parent = Some((parent.owner.clone(), parent.revision));
+        let Some(receipts) = state.retained_reopen_receipts.get(id) else {
+            return Ok(crate::sandbox::RetainedReopenHistory {
+                observed_parent,
+                ..Default::default()
+            });
+        };
+        Ok(crate::sandbox::RetainedReopenHistory {
+            observed_parent,
+            latest_revision: receipts.last().map(|receipt| receipt.accepted.revision),
+            replay: receipts
+                .iter()
+                .find(|receipt| key_sha256 == Some(receipt.key_sha256.as_str()))
+                .cloned()
+                .map(Into::into),
+        })
     }
 
     async fn admit_retained_reopen(
@@ -184,6 +234,25 @@ impl SandboxStore for InMemorySandboxStore {
         self.managed_runtime_version.clone()
     }
 
+    fn machine_runtime_update_scope_allows(&self, _id: &SandboxId) -> bool {
+        !self.machine_runtime_update_scope_blocked
+    }
+
+    fn machine_runtime_target_is_qualified(&self, _id: &SandboxId, target: &str) -> bool {
+        !self.machine_runtime_update_scope_blocked
+            && self.managed_machine_runtime_version.as_deref() == Some(target)
+    }
+
+    #[cfg(test)]
+    fn desktop_runtime_target_is_qualified(&self, target: &str) -> bool {
+        self.desktop_runtime_version.as_deref() == Some(target)
+    }
+
+    #[cfg(test)]
+    fn managed_runtime_target_is_held(&self, target: &str) -> bool {
+        self.lock().held_runtime_target.as_deref() == Some(target)
+    }
+
     async fn unpublished_runtime_recovery_snapshot(
         &self,
         id: &SandboxId,
@@ -195,22 +264,20 @@ impl SandboxStore for InMemorySandboxStore {
         &self,
         request: crate::sandbox::SandboxUnpublishedRecoveryRequest,
     ) -> Result<Sandbox, SandboxStoreError> {
-        unpublished_recovery::admit(&mut self.lock(), request)
+        let mut state = self.lock();
+        #[cfg(test)]
+        if state
+            .expected_recovery_release
+            .as_ref()
+            .is_some_and(|expected| request.released_runtime.as_ref() != Some(expected))
+        {
+            return Err(SandboxStoreError::Conflict);
+        }
+        unpublished_recovery::admit(&mut state, request)
     }
 
     async fn create_sandbox(&self, sandbox: Sandbox) -> Result<(), SandboxStoreError> {
-        if !sandbox.credential.service_grants.is_empty()
-            || sandbox.credential.service_scope.is_some()
-        {
-            return Err(SandboxStoreError::InvalidTransaction(
-                "service access requires an existing sandbox and an atomic grant",
-            ));
-        }
-        if sandbox.origin.replay_key().is_some() {
-            return Err(SandboxStoreError::InvalidTransaction(
-                "origin-bound sandboxes require atomic admission",
-            ));
-        }
+        validate_new_sandbox(&sandbox)?;
         let mut state = self.lock();
         if state.sandboxes.values().any(|stored| {
             stored.owner == sandbox.owner
@@ -236,6 +303,9 @@ impl SandboxStore for InMemorySandboxStore {
         let mut state = self.lock();
         if state.sandboxes.get(&id).is_some_and(|current| {
             current.owner != sandbox.owner
+                || current.lifecycle.custom_runtime != sandbox.lifecycle.custom_runtime
+                || current.lifecycle.runtime_migration_admission
+                    != sandbox.lifecycle.runtime_migration_admission
                 || current
                     .validate_retirement_archive_successor(&sandbox)
                     .is_err()
@@ -272,63 +342,6 @@ impl SandboxStore for InMemorySandboxStore {
             .values()
             .filter(|sandbox| &sandbox.owner == owner)
             .map(|sandbox| (sandbox.id.to_string(), sandbox.clone()))
-            .collect();
-        page(values, request)
-    }
-}
-
-#[async_trait]
-impl WorkspaceStore for InMemorySandboxStore {
-    async fn create_workspace(&self, workspace: Workspace) -> Result<(), SandboxStoreError> {
-        let mut state = self.lock();
-        if state.workspaces.values().any(|stored| {
-            stored.sandbox_id == workspace.sandbox_id
-                && stored.name == workspace.name
-                && stored.removed_at.is_none()
-        }) {
-            return Err(SandboxStoreError::Duplicate);
-        }
-        let id = workspace.id.clone();
-        create_record!(state, workspaces, id, workspace)
-    }
-
-    async fn get_workspace(
-        &self,
-        id: &WorkspaceId,
-    ) -> Result<Option<Workspace>, SandboxStoreError> {
-        Ok(self.lock().workspaces.get(id).cloned())
-    }
-
-    async fn save_workspace(
-        &self,
-        expected_revision: u64,
-        workspace: Workspace,
-    ) -> Result<(), SandboxStoreError> {
-        let id = workspace.id.clone();
-        let mut state = self.lock();
-        if state.workspaces.get(&id).is_some_and(|current| {
-            crate::sandbox::ProvisioningExecution::validate_successor(
-                current.work.execution,
-                workspace.work.execution,
-            )
-            .is_err()
-        }) {
-            return Err(SandboxStoreError::Conflict);
-        }
-        save_record!(state, workspaces, id, expected_revision, workspace)
-    }
-
-    async fn list_workspaces(
-        &self,
-        sandbox_id: &SandboxId,
-        request: &PageRequest,
-    ) -> Result<Page<Workspace>, SandboxStoreError> {
-        let values = self
-            .lock()
-            .workspaces
-            .values()
-            .filter(|workspace| &workspace.sandbox_id == sandbox_id)
-            .map(|workspace| (workspace.id.to_string(), workspace.clone()))
             .collect();
         page(values, request)
     }
@@ -379,6 +392,18 @@ impl WorktreeStore for InMemorySandboxStore {
 
 #[async_trait]
 impl AgentStore for InMemorySandboxStore {
+    async fn trigger_ready_for_claim(
+        &self,
+        command: &super::super::agent_io::AdmittedAgentCommand,
+    ) -> Result<(), SandboxStoreError> {
+        startup_commands::bound_first_command_proof(&self.lock(), command, false).map(|_| ())
+    }
+    async fn trigger_execution_proof(
+        &self,
+        command: &super::super::agent_io::AdmittedAgentCommand,
+    ) -> Result<super::super::agent_io::TriggerExecutionProof, SandboxStoreError> {
+        startup_commands::bound_first_command_proof(&self.lock(), command, true)
+    }
     async fn require_legacy_first_message(&self, agent: &Agent) -> Result<(), SandboxStoreError> {
         let current = self
             .get_agent(&agent.id)
@@ -414,13 +439,13 @@ impl AgentStore for InMemorySandboxStore {
     }
 
     async fn get_agent(&self, id: &AgentId) -> Result<Option<Agent>, SandboxStoreError> {
-        Ok(self.lock().agents.get(id).cloned())
+        Ok(observation::get_agent(&self.lock(), id))
     }
 
     async fn save_agent(
         &self,
         expected_revision: u64,
-        agent: Agent,
+        mut agent: Agent,
     ) -> Result<(), SandboxStoreError> {
         let id = agent.id.clone();
         let mut state = self.lock();
@@ -430,6 +455,7 @@ impl AgentStore for InMemorySandboxStore {
             || current.owner != agent.owner
             || current.profile != agent.profile
             || current.conversation.settings != agent.conversation.settings
+            || current.conversation.turn_timeout != agent.conversation.turn_timeout
             || current.work.resolved_skills != agent.work.resolved_skills
             || current.work.live_skills != agent.work.live_skills
         {
@@ -439,6 +465,7 @@ impl AgentStore for InMemorySandboxStore {
             .work
             .validate_resolved_skills(&agent.profile.content.skills)
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        observation::strip_observed_lease(&state, current, &mut agent)?;
         save_record!(state, agents, id, expected_revision, agent)
     }
 
@@ -464,5 +491,23 @@ impl InMemorySandboxStore {
     pub fn with_managed_runtime_version(mut self, version: String) -> Self {
         self.managed_runtime_version = Some(version);
         self
+    }
+
+    pub fn with_managed_machine_runtime_version(mut self, version: String) -> Self {
+        self.managed_machine_runtime_version = Some(version);
+        self
+    }
+
+    pub fn with_machine_runtime_update_scope_blocked(mut self, blocked: bool) -> Self {
+        self.machine_runtime_update_scope_blocked = blocked;
+        self
+    }
+
+    pub fn set_admitted_runtime_release(
+        &self,
+        id: SandboxId,
+        release: layer3_adapter::ReleasedRuntime,
+    ) {
+        self.lock().admitted_runtime_releases.insert(id, release);
     }
 }

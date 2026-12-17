@@ -1,15 +1,11 @@
 import { useState } from 'react';
 import type { CreationIntent } from './BotCreate';
-
-export function creationStorageKey(viewer: string) {
-  return `cma:bot-creation:${JSON.stringify([location.origin, viewer])}`;
-}
+import { readBotRecovery, writeBotRecovery } from '../state/botRecovery';
 
 export function useCreationIntent(viewer: string) {
-  const key = creationStorageKey(viewer);
   const [state, setState] = useState<{ intent?: CreationIntent; error?: string }>(() => {
     try {
-      const raw = sessionStorage.getItem(key);
+      const raw = readBotRecovery('creation', viewer);
       if (raw === null) return {};
       const saved = JSON.parse(raw) as { version: number; intent: CreationIntent };
       const intent = saved.intent;
@@ -44,8 +40,11 @@ export function useCreationIntent(viewer: string) {
   const retain = (intent: CreationIntent | undefined): boolean => {
     try {
       // Configuration references only; credentials never enter the browser.
-      if (intent === undefined) sessionStorage.removeItem(key);
-      else sessionStorage.setItem(key, JSON.stringify({ version: 1, intent }));
+      writeBotRecovery(
+        'creation',
+        viewer,
+        intent === undefined ? undefined : JSON.stringify({ version: 1, intent }),
+      );
       setState({ intent });
       return true;
     } catch {

@@ -1,6 +1,13 @@
 import type { ActivityConsumer, ActivityDelivery } from './useChannelActivity';
-import { activityStateLabels, ActivityTimestamp } from './ChannelActivityStatus';
-import { deliveryLabel, deliveryTime } from './activityDelivery';
+import {
+  activityStateLabels,
+  ActivityTimestamp,
+  formatActivityTimestamp,
+} from './ChannelActivityStatus';
+import { deliveryLabel, deliveryStepLabel, deliveryTime } from './activityDelivery';
+import { Button } from '../ui/Button';
+import { canInspectRefusal } from './partitionRecovery';
+import { activityRefusal } from './channelActivityLabels';
 import { IconCheckOutline16, IconQuestionOutline14, IconWarningOutline16 } from '../ui/icons';
 
 function ReceiptIcon({ tone }: { readonly tone: 'confirmed' | 'unknown' | 'failed' }) {
@@ -37,24 +44,52 @@ function deliveryTone(delivery: ActivityDelivery) {
   }
 }
 
-export function ChannelReceiptFacts({ consumer }: { readonly consumer: ActivityConsumer }) {
+export function ChannelReceiptFacts({
+  consumer,
+  eventId,
+  eventTime,
+  retained,
+  consumerDisambiguator,
+  onInspectPartition,
+}: {
+  readonly consumer: ActivityConsumer;
+  readonly eventId?: string;
+  readonly eventTime?: string;
+  readonly retained?: boolean;
+  readonly consumerDisambiguator?: string;
+  readonly onInspectPartition?: () => void;
+}) {
   const produced =
     consumer.state === 'produced' ||
     [consumer.produced_at, consumer.produced_by].some(
       (value) => value && Number.isFinite(Date.parse(value)),
     );
-  const name = consumer.display_name ?? consumer.consumer_id;
+  const name = consumer.display_name?.trim() || consumer.consumer_id;
+  const responseTime =
+    formatActivityTimestamp(consumer.produced_at) ??
+    formatActivityTimestamp(consumer.produced_by) ??
+    formatActivityTimestamp(consumer.dispatched_at) ??
+    eventTime;
+  const consumerLabel = consumerDisambiguator ? `${name} (${consumerDisambiguator})` : name;
+  const eventLabel = eventId ? `${retained ? 'retained event' : 'event'} ${eventId}` : undefined;
+  const currentRefusal = consumer.state === 'refused' ? consumer.refusal_code : undefined;
+  const refusal = activityRefusal(consumer.refusal_code);
+  const previousRefusal = activityRefusal(consumer.last_non_admission_code);
+  const receiptLabel = [consumerLabel, eventLabel].filter(Boolean).join(', ');
+  const responseDetailsLabel = [`Response details for ${receiptLabel}`, responseTime]
+    .filter(Boolean)
+    .join(', ');
   return (
     <section
       className="channel-activity__consumer"
-      aria-label={`Response and delivery for ${name}`}
+      aria-label={`Response and delivery for ${receiptLabel}`}
     >
       <div className="channel-activity__fact">
         <ReceiptIcon tone={produced ? 'confirmed' : 'unknown'} />
         <div>
           <strong>{produced ? 'Agent response produced' : 'Agent response not confirmed'}</strong>
           <p>
-            {name} · <span>{activityStateLabels[consumer.state] ?? consumer.state}</span>
+            {name} · <span>{activityStateLabels[consumer.state]}</span>
           </p>
           {produced ? (
             <p>
@@ -62,7 +97,16 @@ export function ChannelReceiptFacts({ consumer }: { readonly consumer: ActivityC
               <ActivityTimestamp value={consumer.produced_at ?? consumer.produced_by} />
             </p>
           ) : null}
-          {!produced ? <p>No response production time is recorded.</p> : null}
+          {currentRefusal ? <p>{refusal}</p> : null}
+          {!currentRefusal && previousRefusal ? (
+            <p>Earlier admission attempt: {previousRefusal}</p>
+          ) : null}
+          {onInspectPartition && canInspectRefusal(currentRefusal) ? (
+            <Button variant="outline" size="sm" onClick={onInspectPartition}>
+              Inspect partition
+            </Button>
+          ) : null}
+          {!produced && !currentRefusal ? <p>No response production time is recorded.</p> : null}
         </div>
       </div>
       {consumer.deliveries.length === 0 ? (
@@ -78,14 +122,14 @@ export function ChannelReceiptFacts({ consumer }: { readonly consumer: ActivityC
         <ul className="channel-activity__deliveries" aria-label={`Delivery receipts for ${name}`}>
           {consumer.deliveries.map((delivery, index) => (
             <li
-              key={`${delivery.step}:${delivery.observed_at}:${index}`}
+              key={delivery.effect_id ?? `${delivery.step}:${delivery.observed_at}:${index}`}
               className="channel-activity__fact"
             >
               <ReceiptIcon tone={deliveryTone(delivery)} />
               <div>
                 <strong>{deliveryLabel(delivery)}</strong>
                 <p>
-                  {delivery.step.replaceAll('_', ' ')} ·{' '}
+                  {deliveryStepLabel(delivery, consumer.deliveries)} ·{' '}
                   {delivery.destination === 'origin'
                     ? 'Original destination'
                     : 'Default destination'}
@@ -107,18 +151,18 @@ export function ChannelReceiptFacts({ consumer }: { readonly consumer: ActivityC
         </ul>
       )}
       <details className="channel-activity__details">
-        <summary>Response details</summary>
+        <summary aria-label={responseDetailsLabel}>Response details</summary>
         <dl>
-          {consumer.refusal_code ? (
+          {refusal ? (
             <div>
               <dt>Refusal reason</dt>
-              <dd>{consumer.refusal_code}</dd>
+              <dd>{refusal}</dd>
             </div>
           ) : null}
-          {consumer.last_non_admission_code ? (
+          {previousRefusal ? (
             <div>
               <dt>Last admission refusal</dt>
-              <dd>{consumer.last_non_admission_code}</dd>
+              <dd>{previousRefusal}</dd>
             </div>
           ) : null}
           <div>
@@ -139,7 +183,11 @@ export function ChannelReceiptFacts({ consumer }: { readonly consumer: ActivityC
           </div>
           {consumer.execution_reference ? (
             <div>
-              <dt>Provider execution reference</dt>
+              <dt>
+                {consumer.provider === 'nyxbot'
+                  ? 'Verified NyxBot executor'
+                  : 'Provider execution reference'}
+              </dt>
               <dd>{consumer.execution_reference}</dd>
             </div>
           ) : null}

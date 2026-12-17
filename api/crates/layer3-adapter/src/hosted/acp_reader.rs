@@ -18,6 +18,27 @@ pub(super) fn spawn(
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         let mut ack_state = reader.output_ack_state().await;
+        let mut output_activation = reader.output_activation().await;
+        let mut output_drained = output_activation.is_none();
+        // A rejected or lost native login must retire this connection so the
+        // next receiver can replay uncommitted output and reauthenticate.
+        let login_failed = async {
+            if let Some(ready) = reader
+                .subscription
+                .as_ref()
+                .and_then(|s| s.input_readiness())
+            {
+                if !matches!(
+                    tokio::time::timeout(super::RETAINED_HISTORY_IDLE_DEADLINE, ready.check())
+                        .await,
+                    Ok(Ok(()))
+                ) {
+                    return;
+                }
+            }
+            std::future::pending::<()>().await
+        };
+        tokio::pin!(login_failed);
         let mut acknowledged = Some(acknowledged);
         // JoinSet aborts its child if the reader is cancelled during delivery.
         // The ACK writer must progress independently even when dispatch owns the
@@ -36,40 +57,112 @@ pub(super) fn spawn(
             });
         }
         loop {
-            let frame = tokio::select! {
+            let step = tokio::select! {
                 biased;
                 _ = reader.owner_revoked() => break,
+                _ = &mut login_failed, if output_drained => break,
                 _ = reader_updates.closed(), if reader_updates.bounded() => break,
                 _ = ack_tasks.join_next(), if reader_updates.bounded() => break,
+                activated = output_activated(&mut output_activation), if !output_drained => {
+                    if !activated {
+                        break;
+                    }
+                    ReaderStep::DrainOutput
+                }
                 frame = source.next() => match frame {
-                    Some(frame) => frame,
+                    Some(frame) => ReaderStep::Frame(frame),
                     None => break,
                 },
-                Some(ack) = legacy_ack(&mut acknowledged) => {
+                Some(ack) = legacy_ack(&mut acknowledged) => ReaderStep::Ack(ack),
+            };
+            match step {
+                ReaderStep::DrainOutput => {
+                    if !run_bounded(
+                        &reader_updates,
+                        &mut ack_tasks,
+                        drain_output(&reader, &reader_updates),
+                    )
+                    .await
+                    {
+                        break;
+                    }
+                    output_drained = true;
+                }
+                ReaderStep::Frame(frame) => {
+                    if !run_bounded(
+                        &reader_updates,
+                        &mut ack_tasks,
+                        dispatch(&reader, frame, &reader_updates),
+                    )
+                    .await
+                    {
+                        break;
+                    }
+                }
+                ReaderStep::Ack(ack) => {
                     if !acknowledge(&reader, ack, ack_state.as_ref()).await {
                         break;
                     }
-                    continue;
                 }
-            };
-            let delivery = dispatch(&reader, frame, &reader_updates);
-            tokio::pin!(delivery);
-            let delivered = if reader_updates.bounded() {
-                tokio::select! {
-                    _ = reader_updates.closed() => false,
-                    _ = ack_tasks.join_next() => false,
-                    result = &mut delivery => result,
-                }
-            } else {
-                delivery.await
-            };
-            if !delivered {
-                break;
             }
         }
         ack_tasks.shutdown().await;
         reader.finish().await;
     })
+}
+
+enum ReaderStep {
+    DrainOutput,
+    Frame(Result<IncomingFrame, Error>),
+    Ack(Ack),
+}
+
+async fn run_bounded(
+    updates: &UpdateRelay,
+    ack_tasks: &mut tokio::task::JoinSet<()>,
+    operation: impl std::future::Future<Output = bool>,
+) -> bool {
+    if !updates.bounded() {
+        return operation.await;
+    }
+    tokio::pin!(operation);
+    tokio::select! {
+        _ = updates.closed() => false,
+        _ = ack_tasks.join_next() => false,
+        result = &mut operation => result,
+    }
+}
+
+async fn output_activated(
+    activation: &mut Option<crate::ingress_budget::observation::DeliveryWatchReceiver<bool>>,
+) -> bool {
+    let Some(activation) = activation else {
+        return std::future::pending().await;
+    };
+    if activation.take_latest() {
+        return true;
+    }
+    loop {
+        if activation.changed().await.is_err() {
+            return false;
+        }
+        if activation.take_latest() {
+            return true;
+        }
+    }
+}
+
+async fn drain_output(reader: &Bridge, updates: &UpdateRelay) -> bool {
+    with_diagnostics(reader, async {
+        match reader.drain_queued_output(updates).await {
+            Ok(()) => true,
+            Err(error) => {
+                tracing::error!(%error, "retained runtime output was rejected");
+                false
+            }
+        }
+    })
+    .await
 }
 
 pub(super) async fn dispatch(

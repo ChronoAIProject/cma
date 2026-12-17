@@ -88,6 +88,7 @@ pub(super) fn store_error(error: SandboxStoreError) -> AgentServiceError {
         SandboxStoreError::AgentLimitReached { limit, live } => {
             AgentServiceError::LimitReached { limit, live }
         }
+        SandboxStoreError::FirstMessageAttributionInvalid => AgentServiceError::Forbidden,
         SandboxStoreError::AgentCreationConflict => AgentServiceError::CreationConflict,
         SandboxStoreError::AgentLogCapacityExceeded => AgentServiceError::LogCapacityExceeded,
         SandboxStoreError::Budget(reason) => AgentServiceError::Budget(reason),
@@ -104,9 +105,14 @@ pub(super) fn control_error(error: AgentControlStoreError) -> AgentServiceError 
         AgentControlStoreError::StatusConflict { status } => {
             AgentServiceError::StatusConflict { status }
         }
-        AgentControlStoreError::WorkConflict { step } => AgentServiceError::WorkConflict { step },
+        AgentControlStoreError::WorkConflict { op_kind } => {
+            AgentServiceError::WorkConflict { op_kind }
+        }
         AgentControlStoreError::StopReasonConflict => AgentServiceError::StopReasonConflict,
-        AgentControlStoreError::Conflict => AgentServiceError::ControlConflict,
+        AgentControlStoreError::Conflict | AgentControlStoreError::RestartEvidenceRequired => {
+            AgentServiceError::ControlConflict
+        }
+        AgentControlStoreError::RestartTurnUnsettled => AgentServiceError::RestartTurnUnsettled,
         AgentControlStoreError::WorktreeRecoveryConflict => {
             AgentServiceError::WorktreeRecoveryConflict
         }

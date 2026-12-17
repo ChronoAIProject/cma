@@ -1,6 +1,53 @@
 //! Only actual authenticated Custom ingress can use the immutable Custom opt-in.
-use super::LaunchRequest;
+use super::{LaunchRequest, Problem, ProblemCode, RoutedIngress};
 use cmaeg_core::{activity::SourceKind, channel::Source};
+use sha2::{Digest, Sha256};
+
+impl RoutedIngress {
+    pub(super) fn require_sync_delivery(&self, request: &LaunchRequest) -> Result<(), Problem> {
+        if self.sync_delivery_enabled || request.activity.source != SourceKind::Custom {
+            return Ok(());
+        }
+        let opened = request
+            .event_ref
+            .open(&self.keys, (self.clock)())
+            .map_err(|_| super::admission_problem(super::AdmissionError::Invalid))?;
+        if matches!(
+            opened.payload.reply,
+            cmaeg_core::seal::ReplyAddress::Sync { .. }
+        ) {
+            tracing::debug!(
+                event_sha256 = %format_args!("{:x}", Sha256::digest(request.activity.event_id.as_str().as_bytes())),
+                "durable Custom stream requires replica delivery"
+            );
+            return Err(Problem::new(
+                ProblemCode::ProviderUnavailable,
+                503,
+                "routed_sync_delivery_unavailable",
+            ));
+        }
+        Ok(())
+    }
+
+    pub(super) fn validate_delivery(
+        &self,
+        request: &LaunchRequest,
+        plan: &crate::ingress::routing_plan::RoutedPlan,
+    ) -> Result<(), Problem> {
+        super::validate_routed_delivery_with_sync(
+            &request.channel,
+            plan,
+            self.sync_delivery_enabled,
+        )
+        .map_err(|_| {
+            Problem::new(
+                ProblemCode::AdmissionRefused,
+                422,
+                "routed_delivery_unsupported",
+            )
+        })
+    }
+}
 
 pub(super) fn opted_in(request: &LaunchRequest) -> bool {
     request.channel.definition.durable_custom_execution

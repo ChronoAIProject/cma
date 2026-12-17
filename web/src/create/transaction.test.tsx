@@ -1,3 +1,6 @@
+import { SandboxFundingContext } from '../data/sandboxStanding';
+import { fundingRefusal, fundingState } from '../test/sandboxFunding';
+import type { PropsWithChildren } from 'react';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import type { CommandOptions } from '../api/client';
@@ -123,3 +126,23 @@ it('admits only one concurrent recovery attempt for the original request', async
   expect(onCreated).toHaveBeenCalledExactlyOnceWith('recovered workspace');
   expect(result.current.locked).toBe(false);
 });
+
+it.each([402, 503] as const)(
+  'projects a creation refusal only through current billing enablement (%s)',
+  async (status) => {
+    let funding = fundingState('eligible');
+    const wrapper = ({ children }: PropsWithChildren) => (
+      <SandboxFundingContext value={funding}>{children}</SandboxFundingContext>
+    );
+    const operation = vi.fn().mockRejectedValue(fundingRefusal(status));
+    const { result, rerender } = renderHook(() => useCreationCommand(vi.fn()), { wrapper });
+    await act(() => result.current.submit(operation));
+    expect(result.current.failure?.message).toMatch(/billing/i);
+    funding = fundingState('off');
+    rerender();
+    expect(result.current.failure?.message).not.toMatch(/billing|restricted/i);
+    expect(result.current.failure?.uncertain).toBe(false);
+    await act(() => result.current.submit(operation));
+    expect(result.current.failure?.message).not.toMatch(/billing|restricted/i);
+  },
+);

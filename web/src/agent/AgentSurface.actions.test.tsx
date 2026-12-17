@@ -1,5 +1,5 @@
 import '../test/connectedAccounts';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { AGENT_DETAIL, AGENT_TRANSCRIPT } from '../test/agent';
@@ -26,7 +26,85 @@ const ALL_ACTIONS = {
   exportHistory: true,
 };
 
-it('offers Stop, Export and Delete from the header, with the reason Delete is unavailable', async () => {
+it.each([
+  [true, false, 'Pausing'],
+  [false, false, 'Ready'],
+  [true, true, 'Ready'],
+] as const)(
+  'uses only a fresh, matching parent operation in the heading',
+  (matches, stale, label) => {
+    const sandbox = sandboxFixture();
+    render(
+      <AgentSurface
+        agentId={AGENT_DETAIL.id}
+        viewerId="owner"
+        controller={controller(
+          {
+            status: 'ready',
+            detail: AGENT_DETAIL,
+            workspace: workspaceFixture(),
+            conversation: conversationFromTranscript(AGENT_TRANSCRIPT),
+          },
+          undefined,
+          {
+            progressObservation: {
+              sandbox: {
+                ...sandbox,
+                id: matches ? AGENT_DETAIL.sandbox.id : 'sbx_other',
+                owner: 'owner',
+                lifecycle: {
+                  ...sandbox.lifecycle!,
+                  operation: {
+                    opId: 'pause-operation',
+                    opKind: 'pause_sandbox',
+                    phase: 'executing',
+                  },
+                },
+              },
+              stale,
+            },
+          },
+        )}
+
+        onNavigate={vi.fn()}
+      />,
+    );
+    expect(within(screen.getByRole('banner')).getByText(label, { exact: true })).toBeVisible();
+  },
+);
+
+it.each([false, true])(
+  'offers owner restart only when the server advertises it (%s)',
+  async (restartAvailable) => {
+    const restart = vi.fn(async () => undefined);
+    const actor = userEvent.setup();
+    render(
+      <AgentSurface
+        agentId="agt_1"
+        viewerId="owner"
+        controller={controller(
+          {
+            status: 'ready',
+            detail: { ...AGENT_DETAIL, status: 'stopped', restartAvailable },
+            workspace: workspaceFixture(),
+            conversation: conversationFromTranscript(AGENT_TRANSCRIPT),
+          },
+          undefined,
+          { restart },
+        )}
+
+        onNavigate={vi.fn()}
+        permissions={ALL_ACTIONS}
+      />,
+    );
+    const action = screen.queryByRole('button', { name: 'Restart Agent' });
+    if (restartAvailable) await actor.click(action!);
+    else expect(action).toBeNull();
+    expect(restart).toHaveBeenCalledTimes(Number(restartAvailable));
+  },
+);
+
+it('offers Stop, Export and Delete for a running Agent owned by the viewer', async () => {
   const onAgentAction = vi.fn();
   const actor = userEvent.setup();
   const ready = controller(
@@ -37,14 +115,14 @@ it('offers Stop, Export and Delete from the header, with the reason Delete is un
       conversation: conversationFromTranscript(AGENT_TRANSCRIPT),
     },
     undefined,
-    { progressObservation: { sandbox: sandboxFixture(), stale: false } },
+    { progressObservation: { sandbox: { ...sandboxFixture(), owner: 'owner' }, stale: false } },
   );
   render(
     <AgentSurface
       agentId="agt_1"
+      viewerId="owner"
       controller={ready}
-      detailsOpen={false}
-      onDetailsOpenChange={vi.fn()}
+
       onNavigate={vi.fn()}
       permissions={ALL_ACTIONS}
       onAgentAction={onAgentAction}
@@ -53,9 +131,9 @@ it('offers Stop, Export and Delete from the header, with the reason Delete is un
   await actor.click(screen.getByRole('button', { name: 'More Agent actions' }));
   expect(
     screen.getByRole('menuitem', {
-      name: 'Delete task Stop this Agent before deleting it and its Worktree.',
+      name: 'Delete task',
     }),
-  ).toHaveAttribute('aria-disabled', 'true');
+  ).toHaveAttribute('aria-disabled', 'false');
   expect(screen.getByRole('menuitem', { name: 'Export raw history' })).toBeEnabled();
   const rows = screen.getAllByRole('menuitem');
   for (const [index, label] of [
@@ -64,6 +142,7 @@ it('offers Stop, Export and Delete from the header, with the reason Delete is un
     'Update skills',
     'Export retained conversation',
     'Export raw history',
+    'Sandbox operation progress',
     'View deletion status',
     'Stop agent',
     'Delete task',
@@ -74,6 +153,7 @@ it('offers Stop, Export and Delete from the header, with the reason Delete is un
   await actor.click(screen.getByRole('menuitem', { name: 'Stop agent' }));
   expect(onAgentAction).toHaveBeenCalledExactlyOnceWith({ kind: 'stop_agent', agentId: 'agt_1' });
   for (const [label, kind] of [
+    ['Delete task', 'delete_agent'],
     ['Export raw history', 'export_history'],
     ['Export retained conversation', 'export_retained_conversation'],
   ] as const) {
@@ -100,8 +180,7 @@ it('holds every header action while another action is being confirmed', async ()
         undefined,
         { progressObservation: { sandbox: sandboxFixture(), stale: false } },
       )}
-      detailsOpen={false}
-      onDetailsOpenChange={vi.fn()}
+
       onNavigate={vi.fn()}
       permissions={ALL_ACTIONS}
       actionsBusy
@@ -116,7 +195,7 @@ it('holds every header action while another action is being confirmed', async ()
   expect(onAgentAction).not.toHaveBeenCalled();
 });
 
-it('offers only the Details toggle and creation origin to a reader without actions', async () => {
+it('offers only Environment navigation and creation origin to a reader without management actions', async () => {
   render(
     <AgentSurface
       agentId="agt_1"
@@ -126,16 +205,17 @@ it('offers only the Details toggle and creation origin to a reader without actio
         workspace: workspaceFixture(),
         conversation: conversationFromTranscript(AGENT_TRANSCRIPT),
       })}
-      detailsOpen={false}
-      onDetailsOpenChange={vi.fn()}
+
       onNavigate={vi.fn()}
     />,
   );
   await userEvent.setup().click(screen.getByRole('button', { name: 'More Agent actions' }));
-  expect(screen.getAllByRole('menuitem')).toHaveLength(6);
-  for (const item of screen.getAllByRole('menuitem'))
+  const progress = screen.getByRole('menuitem', { name: 'Sandbox operation progress' });
+  expect(progress).not.toHaveAttribute('aria-disabled', 'true');
+  expect(screen.getAllByRole('menuitem')).toHaveLength(7);
+  for (const item of screen.getAllByRole('menuitem').filter((item) => item !== progress))
     expect(item).toHaveAttribute('aria-disabled', 'true');
-  expect(screen.getByRole('button', { name: 'Show Agent details' })).toBeEnabled();
+  expect(screen.getByRole('link', { name: 'Sandbox' })).toBeVisible();
 });
 
 it('omits management actions and parent links for a shared reader with account permissions', async () => {
@@ -159,8 +239,7 @@ it('omits management actions and parent links for a shared reader with account p
           },
         },
       )}
-      detailsOpen={false}
-      onDetailsOpenChange={vi.fn()}
+
       onNavigate={vi.fn()}
       permissions={ALL_ACTIONS}
       onAgentAction={onAgentAction}
@@ -170,21 +249,23 @@ it('omits management actions and parent links for a shared reader with account p
   expect(screen.queryByRole('menuitem', { name: /^Stop agent/ })).not.toBeInTheDocument();
   expect(screen.queryByRole('menuitem', { name: /^Delete task/ })).not.toBeInTheDocument();
   expect(
-    screen.queryByRole('menuitem', { name: 'Open Sandbox to resume' }),
+    screen.queryByRole('menuitem', { name: /^Open Sandbox to resume\b/ }),
   ).not.toBeInTheDocument();
   expect(onAgentAction).not.toHaveBeenCalled();
 });
 
 it.each<{
   status: SandboxStatus;
-  agent: 'stopped' | 'failed';
+  agent: 'paused' | 'stopped' | 'failed';
   stale?: boolean;
   busy?: boolean;
   resuming?: boolean;
   reason?: string;
   link?: boolean;
 }>([
+  { status: 'paused', agent: 'paused', link: true, reason: 'Resume the Sandbox' },
   { status: 'paused', agent: 'stopped', link: true, reason: 'Resume the Sandbox' },
+  { status: 'pausing', agent: 'paused', reason: 'finish pausing' },
   { status: 'paused', agent: 'failed', link: true, reason: 'Resume the Sandbox' },
   { status: 'paused', agent: 'stopped', stale: true, reason: 'Sandbox status is unavailable' },
   { status: 'paused', agent: 'stopped', busy: true, reason: 'Another action' },
@@ -219,9 +300,9 @@ it.each<{
                   ? {
                       ...sandbox.lifecycle!,
                       operation: {
-                        purpose: 'revive',
-                        phase: 'home_restore',
-                        startedAt: sandbox.createdAt,
+                        opId: 'revive-operation',
+                        opKind: 'revive_sandbox',
+                        phase: 'executing',
                       },
                     }
                   : sandbox.lifecycle,
@@ -230,8 +311,7 @@ it.each<{
             },
           },
         )}
-        detailsOpen={false}
-        onDetailsOpenChange={vi.fn()}
+
         onNavigate={onNavigate}
         permissions={ALL_ACTIONS}
         actionsBusy={busy}
@@ -243,7 +323,7 @@ it.each<{
     const remove = screen.getByRole('menuitem', { name: /^Delete task/ });
     expect(remove).toHaveAttribute('aria-disabled', String(reason !== undefined));
     if (reason) expect(remove).toHaveTextContent(reason);
-    const resume = screen.queryByRole('menuitem', { name: 'Open Sandbox to resume' });
+    const resume = screen.queryByRole('menuitem', { name: /^Open Sandbox to resume\b/ });
     if (link) {
       expect(remove).toHaveTextContent('and its Worktree');
       expect(resume).toHaveAttribute('href', '/sandboxes/sbx_1');

@@ -6,6 +6,8 @@
 
 mod adapter;
 mod agent;
+mod agent_process_identity;
+pub use agent_process_identity::AgentProcessAction;
 mod agent_attachment;
 pub mod agent_capacity_recovery;
 mod agent_filesystem;
@@ -16,6 +18,7 @@ pub mod binding_diagnostics;
 mod browser;
 mod browser_control;
 pub mod file_read_diagnostics;
+pub mod file_receiver_retry;
 pub mod permanent_custody;
 pub mod stale_turn;
 pub use browser::{
@@ -33,6 +36,8 @@ mod capabilities;
 mod checkpoint;
 mod conversation;
 mod conversation_observation;
+pub mod create_allocation;
+pub mod terminal_observation;
 mod tool_diff;
 pub use conversation_observation::{
     ConversationDescriptionInput, ConversationDescriptionSource, ConversationMetadata,
@@ -48,15 +53,21 @@ mod home_snapshot_view;
 mod home_volume;
 mod home_volume_router;
 mod inspection_admission;
+pub mod runtime_request_audit;
 mod runtime_startup;
 pub use inspection_admission::{InspectionAdmission, InspectionRelease};
 mod inventory_cursor;
 pub use inventory_cursor::InventoryCursor;
+mod github_repository_scope;
 pub mod ingress_budget;
+pub mod kube_requests;
+mod prepared_agent_status;
 mod prompt_identity;
 mod provider_finality;
 pub mod recovery_diagnostics;
 mod released_runtime;
+#[doc(hidden)]
+pub mod reopen_diagnostics;
 pub mod resource_execution_protocol;
 mod runtime;
 pub mod runtime_bootstrap;
@@ -68,11 +79,15 @@ mod runtime_ledger_status;
 mod runtime_output;
 mod runtime_output_update;
 mod runtime_recovery;
+mod runtime_startup_policy;
 mod runtime_status;
+pub use github_repository_scope::{GithubRepositoryScope, GithubRepositoryScopeNeed};
 pub mod runtime_versions;
 mod tool_proxy;
+#[cfg(feature = "qualification-hooks")]
+pub mod warm_pool_qualification;
 mod workspace;
-mod workspace_prepare_recovery;
+pub mod workspace_prepare_observation;
 mod workspace_removal;
 
 /// Frames carried by the authenticated desktop WebSocket.
@@ -117,24 +132,20 @@ pub use agent_provider::{AgentProvider, ModelConnectionServices};
 pub use capabilities::{
     AdapterCapabilities, RuntimeContract, RUNTIME_CONTRACT_LABEL, RUNTIME_CONTRACT_VERSION,
 };
-pub use checkpoint::{
-    valid_writer_resume_token, writer_resume_tokens_match, CheckpointHoldReceipt,
-    CheckpointHoldRequest, CheckpointReceipt, CheckpointRequest, CheckpointWriterResumeReceipt,
-    CheckpointWriterResumeRequest, ResourceReading, RestoreBootstrapReceipt,
-    RestoreBootstrapRequest, RestoreRequest, WriterState,
-};
+pub use checkpoint::{CheckpointReceipt, WriterState};
 pub use conversation::{
-    has_reported_file_changes, reported_tool_call_text, reported_tool_text, AvailableCommand,
-    AvailableCommandsUpdate, ContentBlock, ContentChunk, ConversationChannel, ConversationId,
-    ConversationInput, ConversationInputGuard, ConversationInputSender, ConversationSendOutcome,
-    ConversationSettingsSupport, ConversationUpdate, MessageId, PermissionDecision,
-    PermissionLocator, PermissionOption, PermissionOptionId, PermissionOptionKind,
-    PermissionRequest, PromptResponse, RequestPermissionRequest, SessionUpdate, ToolCall,
-    ToolCallContent, ToolCallId, ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields, ToolKind,
-    TurnEvidence, TurnScopedEvidence, TurnStopReason, TurnUsage, UsageUpdate,
+    has_reported_initial_output, reported_tool_call_text, reported_tool_exit_code,
+    reported_tool_text, AvailableCommand, AvailableCommandsUpdate, ContentBlock, ContentChunk,
+    ConversationChannel, ConversationId, ConversationInput, ConversationInputGuard,
+    ConversationInputSender, ConversationSendOutcome, ConversationSettingsSupport,
+    ConversationUpdate, MessageId, PermissionDecision, PermissionLocator, PermissionOption,
+    PermissionOptionId, PermissionOptionKind, PermissionRequest, PromptResponse,
+    RequestPermissionRequest, SessionUpdate, ToolCall, ToolCallContent, ToolCallId, ToolCallStatus,
+    ToolCallUpdate, ToolCallUpdateFields, ToolKind, TurnEvidence, TurnScopedEvidence,
+    TurnStopReason, TurnUsage, UsageUpdate,
 };
 pub use error::RuntimeCapacityKind;
-pub use error::{AdapterError, Result, RuntimeContractMismatch};
+pub use error::{AdapterError, Result, RuntimeContractMismatch, RuntimeTargetStartupExit};
 pub use home_finality::{
     HomeCleanupScope, HomeDeleteReceipt, HomeFinalityReceipt, HomeProvisionReceipt,
 };
@@ -156,24 +167,28 @@ pub use home_snapshot_view::{
     HomeSnapshotViewStore,
 };
 pub use home_volume::{
-    HomeVolumeAttachment, HomeVolumeMode, HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeRequest,
-    HomeVolumeScope, HomeVolumeStore,
+    HomePreparation, HomeVolumeAttachment, HomeVolumeMode, HomeVolumePolicy, HomeVolumeReceipt,
+    HomeVolumeRequest, HomeVolumeScope, HomeVolumeStore, NativeHomeFinality,
 };
 pub use home_volume_router::RoutedHomeVolumes;
+pub use prepared_agent_status::{PreparedAgentStatus, PreparedAgentStatusRequest};
 pub use prompt_identity::PromptIdentity;
 pub use provider_finality::{
     provider_request_digest, RuntimeFinalityReceipt, RuntimeProviderIncarnation,
     RuntimeProvisionReceipt,
 };
 pub use released_runtime::{
-    PinnedReleasedRuntime, ReleasedRuntime, ReleasedRuntimeSource, StaleReleasedRuntime,
+    released_image, PinnedReleasedRuntime, ReleasedLaneRevisions, ReleasedRuntime,
+    ReleasedRuntimeSource, StaleReleasedRuntime,
 };
+pub use runtime::PlatformServiceRoute;
 pub use runtime::{
-    CommandReceipt, CredentialFrame, InstallReceipt, InstallRequest, RuntimeAdoptionRequest,
+    CommandReceipt, GithubCredentialRoute, RetainedRuntimeAuthority, RuntimeAdoptionRequest,
     RuntimeCredential, RuntimeHandle, RuntimeImage, RuntimeInspection, RuntimeLifecycle,
-    RuntimeObservation, RuntimeProvisionRequest, RuntimeTermination, SandboxCapacity, SandboxSpec,
-    DEFAULT_COMMAND_OUTPUT_LIMIT_BYTES, DEFAULT_COMMAND_TIMEOUT_SECONDS, DEFAULT_HOME_DIRECTORY,
-    DEFAULT_SUPERVISOR_PROGRAM, DEFAULT_TOTAL_TIMEOUT_SECONDS,
+    RuntimeObservation, RuntimeProvisionRequest, RuntimeTermination, RuntimeTransitionAction,
+    RuntimeTransitionPermit, SandboxCapacity, SandboxSpec, DEFAULT_COMMAND_OUTPUT_LIMIT_BYTES,
+    DEFAULT_COMMAND_TIMEOUT_SECONDS, DEFAULT_HOME_DIRECTORY, DEFAULT_SUPERVISOR_PROGRAM,
+    DEFAULT_TOTAL_TIMEOUT_SECONDS,
 };
 pub use runtime_ledger_status::{
     RuntimeLedgerCounters, RuntimeLedgerObservation, RuntimeLedgerStatus,
@@ -183,19 +198,23 @@ pub use runtime_output::{RuntimeOutputReceipt, RuntimeOutputSource};
 pub use runtime_output_update::RuntimeOutputUpdate;
 pub use runtime_recovery::{
     NonexecutingRecoveryVerification, RecoveryConversation, RecoveryConversationHistory,
-    RuntimeRecovery, RuntimeRecoveryInspection, RuntimeRecoveryInspectionRequest,
-    RuntimeRecoveryQuiescence, RuntimeRecoveryQuiescenceRequest,
+    RuntimeRecovery, RuntimeRecoveryInspection, RuntimeRecoveryInspectionError,
+    RuntimeRecoveryInspectionRequest, RuntimeRecoveryQuiescence, RuntimeRecoveryQuiescenceRequest,
 };
 pub use runtime_startup::{RuntimeStartupFailure, RuntimeStartupFailureClass, RuntimeStartupProbe};
-pub use runtime_status::{valid_home_identity, RuntimeStatus, RuntimeStatusRequest};
+pub use runtime_startup_policy::{
+    RetainedStartupPolicyControl, RetainedStartupPolicyExpectation,
+    RetainedStartupPolicyPredecessor, RetainedStartupPolicyReadback, RetainedStartupPolicyUpgrade,
+    RuntimeStartupPolicyObservation, RUNTIME_STARTUP_POLICY_STATUS_MEDIA_TYPE,
+};
+pub use runtime_status::{
+    valid_home_identity, ResourceReading, RuntimeStatus, RuntimeStatusRequest,
+};
 pub use tool_proxy::{ToolProxyRequest, ToolProxyStatus, LOCAL_TOOL_PROXY_URL};
 pub use workspace::{
-    SetupReceipt, WorkspaceReceipt, WorkspaceRemoveReceipt, WorkspaceRemoveRequest,
-    WorkspaceRequest, WorkspaceSetupRequest, WorkspaceSource, WorktreeReceipt, WorktreeRef,
-    WorktreeRemoveReceipt, WorktreeRequest,
-};
-pub use workspace_prepare_recovery::{
-    WorkspacePrepareRecoveryFrame, WorkspacePrepareRecoveryReceipt, WorkspacePrepareRecoveryRequest,
+    public_repository_archive_url, SetupReceipt, WorkspaceReceipt, WorkspaceRemoveReceipt,
+    WorkspaceRemoveRequest, WorkspaceRequest, WorkspaceSetupRequest, WorkspaceSource,
+    WorktreeReceipt, WorktreeRef, WorktreeRemoveReceipt, WorktreeRequest,
 };
 pub use workspace_removal::{
     same_runtime_writer, WorkspaceRemovalObservation, WorkspaceRemovalOutcome,
@@ -210,13 +229,16 @@ pub use agent_filesystem::{
     valid_identity as valid_agent_filesystem_identity, valid_path as valid_agent_file_path,
     AgentFileDeleteReceipt, AgentFileDeleteRequest, AgentFileEntry, AgentFileKind,
     AgentFileListReceipt, AgentFileListRequest, AgentFileReadReceipt, AgentFileReadRequest,
-    AgentFileWriteReceipt, AgentFileWriteRequest, MAX_AGENT_FILE_BYTES, MAX_AGENT_FILE_ENTRIES,
+    AgentFileRenameReceipt, AgentFileRenameRequest, AgentFileWriteReceipt, AgentFileWriteRequest,
+    MAX_AGENT_FILE_BYTES, MAX_AGENT_FILE_ENTRIES,
 };
 pub mod owner_control;
 pub mod owner_protocol;
 pub mod receiver_failure;
 mod runtime_retirement;
-pub use runtime_retirement::{RetirementPod, RuntimeRetirement};
+pub use runtime_retirement::{
+    RetirementPod, RetirementReceiverProbe, RuntimeAllocationAbsence, RuntimeRetirement,
+};
 pub mod sandbox_metrics;
 
 // Shared immutable archive locator; core persistence and runtime use one shape.

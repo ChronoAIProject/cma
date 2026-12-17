@@ -19,12 +19,10 @@ async fn full_descriptor_with_maximum_query_fits_the_small_lane_without_truncati
             agent_id: Some(format!("agt_{}", "b".repeat(32))),
             statuses: vec![
                 Status::Provisioning,
-                Status::Installing,
                 Status::Active,
                 Status::Pausing,
                 Status::Paused,
                 Status::Reviving,
-                Status::CredentialRotating,
                 Status::Rotating,
                 Status::Retiring,
                 Status::Retired,

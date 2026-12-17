@@ -1,3 +1,4 @@
+use super::super::process_memory::{AllocatorMemorySnapshot, ProcStatusMemory};
 use super::*;
 use std::time::Instant as WallInstant;
 use std::{
@@ -237,14 +238,42 @@ fn fixed_buckets_and_worker_labels_enforce_the_approved_series_cap() {
         metrics::with_local_recorder(&recorder, || record_runtime_and_checkout_series(workers));
         let text = handle.render();
         let series = text.lines().filter(|row| row.starts_with("cma_")).count();
-        assert_eq!(series, 2 * workers.min(64) + 195, "{text}");
+        assert_eq!(series, 2 * workers.min(64) + 203, "{text}");
         assert!(text.contains("cma_runtime_wake_lag_seconds_bucket{le=\"0.005\"}"));
         assert!(!text.contains("le=\"0.001\""));
     }
 }
 
+struct FixedMemoryProbe(ProcessMemorySnapshot);
+
+impl ProcessMemoryProbe for FixedMemoryProbe {
+    fn snapshot(&self) -> ProcessMemorySnapshot {
+        self.0
+    }
+}
+
+fn full_memory_snapshot() -> ProcessMemorySnapshot {
+    ProcessMemorySnapshot {
+        proc_status: ProcStatusMemory {
+            rss_bytes: Some(151_760_896),
+            rss_anon_bytes: Some(123_301_888),
+            rss_file_bytes: Some(28_459_008),
+            vsize_bytes: Some(407_769_088),
+            threads: Some(14),
+        },
+        allocator: AllocatorMemorySnapshot {
+            current_rss_bytes: 150_000_000,
+            current_commit_bytes: 134_217_728,
+            peak_commit_bytes: 167_772_160,
+        },
+    }
+}
+
 fn record_runtime_and_checkout_series(workers: usize) {
-    let mut sampler = Sampler::new(probe([snapshot(&vec![(1_000, 1); workers])]));
+    let mut sampler = Sampler::with_memory_probe(
+        probe([snapshot(&vec![(1_000, 1); workers])]),
+        FixedMemoryProbe(full_memory_snapshot()),
+    );
     sampler.sample(Instant::now());
     metrics::histogram!("cma_runtime_wake_lag_seconds").record(0.0);
     for pool in ["application", "reporting", "routing"] {
@@ -272,7 +301,7 @@ fn integrated_runtime_and_scan_series_respect_the_combined_limit() {
         });
         let text = handle.render();
         let series = text.lines().filter(|row| row.starts_with("cma_")).count();
-        assert_eq!(series, 2 * workers.min(64) + 676, "{text}");
+        assert_eq!(series, 2 * workers.min(64) + 684, "{text}");
         let scans: Vec<_> = text
             .lines()
             .filter(|row| row.starts_with("cma_agent_log_scan_"))
@@ -339,5 +368,104 @@ async fn one_shared_wake_drives_runtime_and_optional_readiness_evidence() {
         tokio::task::yield_now().await;
         assert_eq!(probe.calls.load(Ordering::Relaxed), 3);
         assert!(capture.records().is_empty());
+    }
+}
+
+#[test]
+fn sampler_emits_all_process_and_allocator_memory_gauges() {
+    let recorder = PrometheusBuilder::new().build_recorder();
+    let handle = recorder.handle();
+    metrics::with_local_recorder(&recorder, || {
+        initialize();
+        let mut sampler = Sampler::with_memory_probe(
+            probe([snapshot(&[(0, 0)])]),
+            FixedMemoryProbe(full_memory_snapshot()),
+        );
+        sampler.sample(Instant::now());
+    });
+    let text = handle.render();
+    for expected in [
+        "# HELP cma_process_rss_bytes Process resident set size from /proc/self/status VmRSS",
+        "# HELP cma_process_rss_anon_bytes Process anonymous resident memory from /proc/self/status RssAnon",
+        "# HELP cma_process_rss_file_bytes Process file-backed resident memory from /proc/self/status RssFile",
+        "# HELP cma_process_vsize_bytes Process virtual memory size from /proc/self/status VmSize",
+        "# HELP cma_process_threads OS thread count from /proc/self/status Threads",
+        "# HELP cma_allocator_rss_bytes Allocator-reported current process resident set size",
+        "# HELP cma_allocator_committed_bytes Allocator-reported current committed memory",
+        "# HELP cma_allocator_peak_committed_bytes Allocator-reported peak committed memory",
+        "cma_process_rss_bytes 151760896",
+        "cma_process_rss_anon_bytes 123301888",
+        "cma_process_rss_file_bytes 28459008",
+        "cma_process_vsize_bytes 407769088",
+        "cma_process_threads 14",
+        "cma_allocator_rss_bytes 150000000",
+        "cma_allocator_committed_bytes 134217728",
+        "cma_allocator_peak_committed_bytes 167772160",
+    ] {
+        assert!(text.contains(expected), "missing `{expected}` in:\n{text}");
+    }
+}
+
+#[test]
+fn sampler_omits_absent_proc_status_gauges_while_keeping_allocator_gauges() {
+    let allocator = AllocatorMemorySnapshot {
+        current_rss_bytes: 33_554_432,
+        current_commit_bytes: 25_165_824,
+        peak_commit_bytes: 41_943_040,
+    };
+    let cases = [
+        (
+            ProcStatusMemory::default(),
+            &[][..],
+            &[
+                "cma_process_rss_bytes",
+                "cma_process_rss_anon_bytes",
+                "cma_process_rss_file_bytes",
+                "cma_process_vsize_bytes",
+                "cma_process_threads",
+            ][..],
+        ),
+        (
+            ProcStatusMemory {
+                rss_bytes: Some(8_192),
+                threads: Some(6),
+                ..ProcStatusMemory::default()
+            },
+            &["cma_process_rss_bytes 8192", "cma_process_threads 6"][..],
+            &[
+                "cma_process_rss_anon_bytes",
+                "cma_process_rss_file_bytes",
+                "cma_process_vsize_bytes",
+            ][..],
+        ),
+    ];
+    for (proc_status, present, absent) in cases {
+        let recorder = PrometheusBuilder::new().build_recorder();
+        let handle = recorder.handle();
+        metrics::with_local_recorder(&recorder, || {
+            initialize();
+            let mut sampler = Sampler::with_memory_probe(
+                probe([snapshot(&[(0, 0)])]),
+                FixedMemoryProbe(ProcessMemorySnapshot {
+                    proc_status,
+                    allocator,
+                }),
+            );
+            sampler.sample(Instant::now());
+        });
+        let text = handle.render();
+        for expected in [
+            "cma_allocator_rss_bytes 33554432",
+            "cma_allocator_committed_bytes 25165824",
+            "cma_allocator_peak_committed_bytes 41943040",
+        ]
+        .into_iter()
+        .chain(present.iter().copied())
+        {
+            assert!(text.contains(expected), "missing `{expected}` in:\n{text}");
+        }
+        for name in absent {
+            assert!(!text.contains(name), "unexpected `{name}` in:\n{text}");
+        }
     }
 }

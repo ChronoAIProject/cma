@@ -1,6 +1,7 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { useId, useMemo, type ReactNode } from 'react';
 import { Button } from '../ui/Button';
-import type { Channel } from './ChannelEditor';
+import type { Channel } from './channelTypes';
 import { DeliveryFlow } from './DeliveryFlow';
 import {
   channelNodes,
@@ -50,9 +51,14 @@ export function ChannelMap({
         </div>
       </div>
       {channel.native_discord_activation ? (
-        <p className="channel-field-hint" role="status" aria-label="Native Discord activation">
+        <AsyncStatus
+          as="p"
+          className="channel-field-hint"
+          live="polite"
+          aria-label="Native Discord activation"
+        >
           {channel.native_discord_activation.detail}
-        </p>
+        </AsyncStatus>
       ) : null}
       <DeliveryFlow
         groups={groups}
@@ -61,9 +67,16 @@ export function ChannelMap({
           <>
             {activityPreview}
             <div className="channel-map__actions">
-              {onActivity ? <Button onClick={onActivity}>Activity</Button> : null}
+              {groups[0]?.length === 0 && <p>No sources configured</p>}
+              {onActivity ? (
+                <Button variant="outline" size="sm" onClick={onActivity}>
+                  Activity
+                </Button>
+              ) : null}
               {canAddProducer && !channel.definition.connection_ref ? (
                 <Button
+                  variant="outline"
+                  size="sm"
                   disabled={groups[0]!.length >= 4}
                   title={
                     groups[0]!.length >= 4 ? 'This channel supports up to 4 producers.' : undefined

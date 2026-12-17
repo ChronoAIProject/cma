@@ -1,10 +1,10 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import { Console } from '../Console';
 import { CmaClientProvider } from '../api/context';
 import { AuthContextProvider } from '../auth/context';
-import { createMockAuthProvider } from '../auth/mock';
+import { createMockAuthProvider } from '../test/mock';
 import type { AppRoute } from '../routing/routes';
 import { agentClient } from '../test/agent';
 import { observeAnimations } from '../test/animations';
@@ -74,6 +74,7 @@ it('fades a retained Event Gateway on re-entry while preserving its form and avo
       </CmaClientProvider>
     </AuthContextProvider>,
   );
+  await act(async () => vi.dynamicImportSettled());
   fireEvent.click(
     await within(await screen.findByRole('region', { name: 'Channel workspace' })).findByRole(
       'button',
@@ -87,20 +88,18 @@ it('fades a retained Event Gateway on re-entry while preserving its form and avo
   const gatewayReads = () =>
     fetcher.mock.calls.filter(([url]) => url.startsWith('/api/event-gateway/'));
   const reads = gatewayReads().length;
-  expect(motion.records.filter((record) => record.element === surface)).toHaveLength(1);
+  expect(motion.records.filter((record) => record.element === surface)).toHaveLength(0);
   chooseService('Agent Manager');
+  const confirmation = await screen.findByRole('dialog', { name: 'Leave without saving?' });
+  fireEvent.click(within(confirmation).getByRole('button', { name: 'Leave without saving' }));
   await screen.findByRole('heading', { name: 'Welcome to CMA' });
   expect(field).not.toBeVisible();
-  fireEvent.click(screen.getByRole('button', { name: /^Service: / }));
-  expect(screen.getByRole('menuitemradio', { name: /^Image Manager/ })).toHaveAttribute(
-    'aria-disabled',
-    'true',
-  );
-  fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+  expect(screen.queryByRole('link', { name: /^Image Manager/ })).not.toBeInTheDocument();
   chooseService('Event Gateway');
+  await waitFor(() => expect(field).toBeVisible());
   expect(screen.getByRole('textbox', { name: 'Channel name' })).toBe(field);
   expect(field).toHaveValue(draft);
-  expect(motion.records.filter((record) => record.element === surface)).toHaveLength(2);
+  expect(motion.records.filter((record) => record.element === surface)).toHaveLength(1);
   expect(gatewayReads()).toHaveLength(reads);
   expect(fetcher.mock.calls.some(([url]) => url.startsWith('/api/image-manager/'))).toBe(false);
 });

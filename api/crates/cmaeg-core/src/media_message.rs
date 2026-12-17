@@ -2,13 +2,13 @@
 use crate::{require_string, ValidationError};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
 
 pub const MAX_NATIVE_ATTACHMENTS: usize = 4;
 /// Aggregate decoded inline content, leaving room in the existing 128 KiB tool request.
 pub const MAX_NATIVE_INLINE_BYTES: usize = 64 * 1024;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum NativeMediaKind {
     Image,
@@ -23,7 +23,8 @@ pub enum NativeMediaKind {
     Sticker,
 }
 
-#[derive(Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum NativeMediaSource {
     /// The native adapter or NyxID fetches public HTTPS with bounded, pinned-address policy.
@@ -32,7 +33,8 @@ pub enum NativeMediaSource {
     Base64 { data: String },
 }
 
-#[derive(Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct NativeAttachment {
     pub kind: NativeMediaKind,

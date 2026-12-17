@@ -127,7 +127,10 @@ impl RetainedRuntimeInspector {
         let evidence = if reopening {
             recovery.inspect_idle_reopen(&history_request).await
         } else {
-            recovery.inspect_recovery(&history_request).await
+            recovery
+                .inspect_recovery(&history_request)
+                .await
+                .map_err(AdapterError::from)
         };
         // A refused history response is not allowed to conceal native drift.
         let after = self
@@ -145,6 +148,7 @@ impl RetainedRuntimeInspector {
             AdapterError::RuntimeStartupHold(_)
             | AdapterError::Unavailable(_)
             | AdapterError::RuntimeCapacity(_)
+            | AdapterError::TransactionCleanupCapacityExhausted
             | AdapterError::AtCapacity(_) => D::EvidenceUnavailable,
             _ => D::ProviderEvidenceRefused,
         })?;
@@ -299,6 +303,7 @@ fn classify(error: AdapterError) -> D {
         AdapterError::RuntimeStartupHold(_)
         | AdapterError::Unavailable(_)
         | AdapterError::RuntimeCapacity(_)
+        | AdapterError::TransactionCleanupCapacityExhausted
         | AdapterError::AtCapacity(_) => D::EvidenceUnavailable,
         _ => D::AuthorityChanged,
     }

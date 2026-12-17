@@ -37,8 +37,8 @@ async fn prepared_checkpoint_keeps_creation_identity_through_repeated_recovery()
                 .append_agent_log(
                     &agent.id,
                     NOW.into(),
-                    AgentLogKind::WorkStepCompleted {
-                        step: AgentWorkStep::None,
+                    AgentLogKind::ModeChanged {
+                        mode: "code".into(),
                     },
                 )
                 .await
@@ -92,8 +92,8 @@ async fn prepared_checkpoint_keeps_creation_identity_through_repeated_recovery()
         .append_agent_log(
             &agent.id,
             NOW.into(),
-            AgentLogKind::WorkStepCompleted {
-                step: AgentWorkStep::None
+            AgentLogKind::ModeChanged {
+                mode: "code".into()
             }
         )
         .await

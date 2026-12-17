@@ -137,7 +137,7 @@ it('accepts a valid document exactly at the 64 KiB bound', async () => {
   expect((await readBusinessProblem(response(body))).shape).toBe('problem');
 });
 
-it('marks stalled metadata invalid after one second and cancels its reader', async () => {
+it('marks a body timeout after one second and cancels its reader', async () => {
   const cancel = vi.fn();
   const value = new Response(new ReadableStream({ cancel }), {
     status: 503,
@@ -150,6 +150,7 @@ it('marks stalled metadata invalid after one second and cancels its reader', asy
   expect(await result).toMatchObject({
     status: 503,
     shape: 'invalid',
+    bodyTimedOut: true,
     retryAfterMs: 3000,
     retryAt: 3000,
   });

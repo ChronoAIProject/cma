@@ -75,7 +75,9 @@ async fn routed_existing_agent_queued_nearly_a_day_then_runs_thirty_minutes_comp
         ProviderTarget::ExistingAgent { .. }
     ));
     assert_eq!(consumer.profile.queue_lifetime_seconds, Some(QUEUE_POLICY));
-    let setup = Setup::with_request(supported(), request).await;
+    let setup = Setup::with_request(supported(), request)
+        .await
+        .with_turn_timeout(Duration::from_secs(u64::from(QUEUE_POLICY) + 3600));
     assert!(!setup.plan.prepares_binding(setup.target()));
     let provider = HttpServer::start().await;
     {

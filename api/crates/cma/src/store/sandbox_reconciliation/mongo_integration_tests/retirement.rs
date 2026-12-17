@@ -23,8 +23,27 @@ pub(super) async fn retiring(store: &MongoSandboxStore, segmented: bool) -> (San
     sandbox.runtime.as_mut().unwrap().runtime_id = "agent-sandbox:retiring:original-uid".into();
     store.create_sandbox(sandbox.clone()).await.unwrap();
     let revision = sandbox.revision;
-    sandbox.begin_retirement(BEFORE.into()).unwrap();
+    let retire = sandbox_operation(
+        &sandbox,
+        MajorOpKind::RetireSandbox,
+        "retire-fixture",
+        BEFORE,
+    );
+    sandbox
+        .begin_retirement(BEFORE.into(), retire.clone())
+        .unwrap();
     store.save_sandbox(revision, sandbox.clone()).await.unwrap();
+    store
+        .sandboxes
+        .update_one(
+            doc! { "_id": sandbox.id.as_str() },
+            doc! { "$set": {
+                "op_lease": mongodb::bson::serialize_to_bson(&retire).unwrap(),
+                "op_fence": i64::try_from(retire.op_fence).unwrap(),
+            }},
+        )
+        .await
+        .unwrap();
     let mut working = ready_agent(&sandbox, "agt_working");
     working.status = AgentStatus::Working;
     working.conversation.active_turn = Some(5);
@@ -44,27 +63,26 @@ pub(super) async fn retiring(store: &MongoSandboxStore, segmented: bool) -> (San
     working
         .request_stop(AgentStopReason::Owner, BEFORE.into())
         .unwrap();
-    working
-        .work
-        .schedule(AgentWorkStep::CloseProcess, BEFORE.into());
-    working
-        .work
-        .claim(
-            "old-worker".into(),
-            "2026-09-05T00:29:00Z",
-            "2026-09-05T00:47:00Z".into(),
-        )
-        .unwrap();
+    let mut stop = ActiveOpLease::successor(
+        None,
+        "stop-fixture".into(),
+        MajorOpKind::StopAgent,
+        "old-worker".into(),
+        (layer2_core::seconds_from_rfc3339("2026-09-05T00:29:00Z").unwrap() * 1_000) as i64,
+    )
+    .unwrap();
+    stop.lease_until_ms =
+        (layer2_core::seconds_from_rfc3339("2026-09-05T00:47:00Z").unwrap() * 1_000) as i64;
+    working.hydrate_operation_lease(Some(stop.clone()));
     working.work.cleanup_debt.push(AgentCleanupDebt {
-        step: AgentWorkStep::OpenConversation,
+        effect: AgentEffect::OpenConversation,
         operation_id: "original-open".into(),
         request_sha256: "a".repeat(64),
     });
-    store
-        .agents
-        .insert_one(crate::store::agents::agent_document(&working).unwrap())
-        .await
-        .unwrap();
+    let mut working_row = crate::store::agents::agent_document(&working).unwrap();
+    working_row.insert("op_lease", mongodb::bson::serialize_to_bson(&stop).unwrap());
+    working_row.insert("op_fence", i64::try_from(stop.op_fence).unwrap());
+    store.agents.insert_one(working_row).await.unwrap();
     for (i, kind) in [
         AgentLogKind::Created {
             workspace_id: working.workspace_id.clone(),
@@ -207,12 +225,16 @@ async fn retirement_finality_is_atomic_truthful_and_rejects_delayed_close_public
         );
         let settled = store.get_sandbox(&sandbox.id).await.unwrap().unwrap();
         assert_eq!(settled.status, SandboxStatus::Retiring);
-        assert_eq!(settled.work.step, SandboxWorkStep::StopAgents);
+        let retire = settled
+            .in_flight_operation()
+            .expect("retirement remains in custody");
+        assert_eq!(retire.op_kind, MajorOpKind::RetireSandbox);
+        assert_eq!(retire.phase, OpExecPhase::Executing);
         assert!(settled.runtime.is_none());
         assert_eq!(settled.lifecycle.home, sandbox.lifecycle.home);
         assert_eq!(settled.lifecycle.checkpoints, sandbox.lifecycle.checkpoints);
         assert_eq!(settled.credential, sandbox.credential);
-        assert!(settled.lifecycle.operation.is_none());
+        assert_eq!(Some(retire), sandbox.operation_lease());
         for child in &children {
             let after = store.get_agent(&child.id).await.unwrap().unwrap();
             if child.status == AgentStatus::Stopped {
@@ -220,7 +242,7 @@ async fn retirement_finality_is_atomic_truthful_and_rejects_delayed_close_public
                 continue;
             }
             assert_eq!(after.status, AgentStatus::Stopped);
-            assert_eq!(after.work.step, AgentWorkStep::None);
+            assert!(after.work.is_settled());
             assert!(after.work.lease.is_none());
             assert!(after.work.cleanup_debt.is_empty());
             assert_eq!(
@@ -240,7 +262,7 @@ async fn retirement_finality_is_atomic_truthful_and_rejects_delayed_close_public
                 .work
                 .receipts
                 .iter()
-                .any(|r| r.step == AgentWorkStep::CloseProcess));
+                .any(|r| r.effect == AgentEffect::CloseProcess));
         }
         let after = store.get_agent(&working.id).await.unwrap().unwrap();
         assert_eq!(
@@ -286,17 +308,21 @@ async fn retirement_finality_is_atomic_truthful_and_rejects_delayed_close_public
             .iter()
             .any(|l| matches!(l.kind, AgentLogKind::TurnCompleted { .. })));
         // The old exact work claim cannot publish its delayed close result.
-        let old_lease = working.work.lease.as_ref().unwrap();
+        let old_lease = working.operation_lease().unwrap();
         let mut delayed = working.clone();
-        delayed.revision += 1;
         delayed
-            .work
-            .schedule(AgentWorkStep::PublishStopped, OBSERVED.into());
+            .transition(
+                AgentStatus::Stopped,
+                OBSERVED.into(),
+                Some(AgentStopReason::Owner),
+            )
+            .unwrap();
+        delayed.work.settle(OBSERVED.into());
         let delayed_result = store
             .commit_agent_work(AgentWorkMutation {
                 expected_agent_revision: working.revision,
-                holder: old_lease.holder.clone(),
-                fence: old_lease.fence,
+                holder: old_lease.owner_member.clone(),
+                fence: old_lease.op_fence,
                 agent: delayed,
                 worktree: None,
                 appended_at: OBSERVED.into(),
@@ -350,12 +376,22 @@ async fn retirement_finality_refuses_new_child_stale_parent_and_external_debt() 
                         child.updated_at = "2026-09-05T00:30:01Z".into();
                     } else {
                         child.work.cleanup_debt.push(AgentCleanupDebt {
-                            step: AgentWorkStep::DispatchFirstMessage,
+                            effect: AgentEffect::CloseProcess,
                             operation_id: "external-effect".into(),
                             request_sha256: "b".repeat(64),
                         });
                     }
-                    store.save_agent(children[1].revision, child).await.unwrap();
+                    if change == "external_debt" {
+                        let row = crate::store::agents::agent_document(&child).unwrap();
+                        let changed = store.agents.replace_one(
+                            doc! {"_id": child.id.as_str(), "revision": i64::try_from(children[1].revision).unwrap()},
+                            row,
+                        ).await.unwrap();
+                        assert_eq!(changed.modified_count, 1);
+                        assert_eq!(store.get_agent(&child.id).await.unwrap(), Some(child));
+                    } else {
+                        store.save_agent(children[1].revision, child).await.unwrap();
+                    }
                 }
                 _ => unreachable!(),
             }

@@ -3,6 +3,39 @@ use std::path::Path;
 use super::{corrupt, validate_terminal_shape, Operation, Record, Subject};
 use crate::config::RuntimeConfig;
 use crate::failure::Result;
+use layer3_adapter::{AgentProcessAction, AgentSlot};
+use serde::{Deserialize, Serialize};
+
+// The on-disk journal predates contract 4 and keeps its exact receipt encoding.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct HistoricalAgentHome {
+    pub(crate) operation_id: String,
+    pub(crate) request_sha256: String,
+    pub(crate) agent_id: AgentSlot,
+    pub(crate) path: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct HistoricalAgentOpen {
+    pub(crate) operation_id: String,
+    pub(crate) request_sha256: String,
+    pub(crate) agent_id: AgentSlot,
+    pub(crate) cwd: String,
+    pub(crate) home: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) conversation_id: Option<String>,
+}
+
+// Historical Stop and home-removal receipts have the same field set.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct HistoricalAgentRemoval {
+    pub(crate) operation_id: String,
+    pub(crate) request_sha256: String,
+    pub(crate) agent_id: AgentSlot,
+}
 
 pub(super) fn validate_record(record: &Record, config: &RuntimeConfig) -> Result<()> {
     if record.version != 1 {
@@ -76,12 +109,12 @@ pub(super) fn validate_operation(operation: &Operation, config: &RuntimeConfig) 
                 cwd,
                 home,
             } => {
-                valid_agent_identity(operation, agent_id, "open")
+                valid_process_identity(operation, agent_id, AgentProcessAction::Open)
                     && Path::new(home) == config.agent_home(agent_id)
                     && crate::worktree::parse_path(&config.home, Path::new(cwd)).is_some()
             }
             Subject::CloseAgent { agent_id } => {
-                valid_agent_identity(operation, agent_id, "close")
+                valid_process_identity(operation, agent_id, AgentProcessAction::Close)
                     && operation.payload_sha256 == operation.request_sha256
                     && layer3_adapter::AgentCloseRequest {
                         operation_id: operation.operation_id.clone(),
@@ -109,6 +142,17 @@ pub(super) fn validate_operation(operation: &Operation, config: &RuntimeConfig) 
 fn valid_agent_identity(operation: &Operation, agent_id: &str, action: &str) -> bool {
     crate::paths::safe_component(agent_id, "agent id").is_ok()
         && operation.operation_id == format!("agent:{agent_id}:{action}:v1")
+}
+
+fn valid_process_identity(
+    operation: &Operation,
+    agent_id: &str,
+    action: AgentProcessAction,
+) -> bool {
+    crate::paths::safe_component(agent_id, "agent id").is_ok()
+        && action
+            .incarnation(agent_id, &operation.operation_id)
+            .is_some()
 }
 
 fn valid_receipt(record: &Record, value: &serde_json::Value, config: &RuntimeConfig) -> bool {
@@ -139,38 +183,28 @@ fn valid_receipt(record: &Record, value: &serde_json::Value, config: &RuntimeCon
                 .is_ok_and(|receipt| receipt.matches(request))
         }
         Subject::CreateAgentHome { agent_id } => {
-            serde_json::from_value::<layer3_adapter::wire::AgentHomeReceipt>(value.clone())
-                .is_ok_and(|receipt| {
-                    receipt_identity(record, &receipt.operation_id, &receipt.request_sha256)
-                        && receipt.agent_id.as_str() == agent_id
-                        && Path::new(&receipt.path) == config.agent_home(agent_id)
-                })
+            serde_json::from_value::<HistoricalAgentHome>(value.clone()).is_ok_and(|receipt| {
+                receipt_identity(record, &receipt.operation_id, &receipt.request_sha256)
+                    && receipt.agent_id.as_str() == agent_id
+                    && Path::new(&receipt.path) == config.agent_home(agent_id)
+            })
         }
         Subject::OpenAgent {
             agent_id,
             cwd,
             home,
-        } => serde_json::from_value::<layer3_adapter::wire::AgentOpenReceipt>(value.clone())
-            .is_ok_and(|receipt| {
+        } => serde_json::from_value::<HistoricalAgentOpen>(value.clone()).is_ok_and(|receipt| {
+            receipt_identity(record, &receipt.operation_id, &receipt.request_sha256)
+                && receipt.agent_id.as_str() == agent_id
+                && receipt.cwd == *cwd
+                && receipt.home == *home
+                && receipt.conversation_id.is_none()
+        }),
+        Subject::CloseAgent { agent_id } | Subject::RemoveAgentHome { agent_id } => {
+            serde_json::from_value::<HistoricalAgentRemoval>(value.clone()).is_ok_and(|receipt| {
                 receipt_identity(record, &receipt.operation_id, &receipt.request_sha256)
                     && receipt.agent_id.as_str() == agent_id
-                    && receipt.cwd == *cwd
-                    && receipt.home == *home
-                    && receipt.conversation_id.is_none()
-            }),
-        Subject::CloseAgent { agent_id } => {
-            serde_json::from_value::<layer3_adapter::wire::AgentCloseReceipt>(value.clone())
-                .is_ok_and(|receipt| {
-                    receipt_identity(record, &receipt.operation_id, &receipt.request_sha256)
-                        && receipt.agent_id.as_str() == agent_id
-                })
-        }
-        Subject::RemoveAgentHome { agent_id } => {
-            serde_json::from_value::<layer3_adapter::wire::AgentHomeRemoveReceipt>(value.clone())
-                .is_ok_and(|receipt| {
-                    receipt_identity(record, &receipt.operation_id, &receipt.request_sha256)
-                        && receipt.agent_id.as_str() == agent_id
-                })
+            })
         }
     }
 }

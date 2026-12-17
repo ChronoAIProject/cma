@@ -155,8 +155,10 @@ impl ConnectionService {
         owner: &Creator,
         after: Option<&str>,
     ) -> Result<(Vec<ConnectionView>, Option<String>), Error> {
-        let heads = self.store.page(Some(&owner.subject), after).await?;
-        let next = (heads.len() == 100).then(|| heads.last().unwrap().record_id.clone());
+        let (heads, next) = self
+            .store
+            .discovery_page(Some(&owner.subject), after)
+            .await?;
         let mut items = Vec::new();
         for head in heads {
             match self.owned(owner, &head.record_id).await {

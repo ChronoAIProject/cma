@@ -1,0 +1,10 @@
+[
+  {
+    "source": "src/services/GatewayConsumers.tsx",
+    "rules": ["data"]
+  },
+  {
+    "source": "src/services/RelayCapabilities.tsx",
+    "rules": ["data"]
+  }
+]

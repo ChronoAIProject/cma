@@ -36,8 +36,7 @@ pub(super) async fn queued(
             source_command_id: source.receipt.envelope.command_id.clone(),
             expected_command_revision: source.revision,
         },
-        observed_agent_revision: agent.revision,
-        agent_created_at: agent.created_at.clone(),
+        observed_agent: agent.clone().into(),
     };
     (store, agent, parent, request, source)
 }
@@ -201,7 +200,7 @@ async fn queued_cancellation_cannot_replace_a_dispatch_binding_or_stale_authorit
             .unwrap_err(),
         CommandLedgerError::Conflict
     );
-    request.observed_agent_revision = agent.revision;
+    request.observed_agent = agent.clone().into();
     assert_eq!(
         store.cancel_queued_response(request).await.unwrap_err(),
         CommandLedgerError::Conflict

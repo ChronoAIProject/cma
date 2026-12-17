@@ -1,16 +1,18 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { PendingRequestPanel } from './PendingRequestPanel';
-import { RetryNotice } from './RetryNotice';
-import type { Ref } from 'react';
-import { SkeletonRows } from '../ui/Skeleton';
+import { AgentDetailFailure } from './AgentDetailFailure';
 import { Button } from '../ui/Button';
-import { PageHeader } from '../ui/PageHeader';
 import { Alert } from '../ui/Alert';
-import { Presence } from '../ui/Presence';
+import { focusWhenUnclaimed } from '../ui/focusWhenUnclaimed';
+import { Presence, presenceAttributes, usePresence } from '../ui/Presence';
 import { IconCloseOutline16 } from '../ui/icons';
 import { ConnectionWizard } from '../connections/ConnectionWizard';
 import { isConnectionReport, type ConnectionReport } from '../connections/client';
 import type { useConnectionGate } from '../connections/useConnectionGate';
 import type { AgentController } from './controller';
+import type { AgentResourceState } from './controllerTypes';
+import styles from './AgentSurfaceStates.module.css';
+import './AgentSurfaceStates.css';
 
 export function AgentConnectionSetup({
   agentId,
@@ -27,8 +29,8 @@ export function AgentConnectionSetup({
   readonly onReady: (report: ConnectionReport) => void;
   readonly onCancel: () => void;
 }) {
-  if (gate.pending) return null;
   const target = { type: 'agent', id: agentId } as const;
+  if (!explicit && gate.pending) return null;
   if (!explicit)
     return (
       <ConnectionWizard
@@ -43,6 +45,7 @@ export function AgentConnectionSetup({
     <Button
       size="sm"
       variant="outline"
+      disabled={gate.pending}
       onClick={() =>
         gate.run(
           target,
@@ -60,33 +63,64 @@ export function AgentConnectionSetup({
   );
 }
 
+export function AgentHistoryRetry({ issue }: { readonly issue?: string }) {
+  const { present, exiting } = usePresence(issue !== undefined);
+  return (
+    <div className={styles.historyFeedback}>
+      {present ? (
+        <p className="agent-surface__history-notice" {...presenceAttributes(exiting)}>
+          {issue !== undefined ? <AsyncStatus as="span" kind="refresh" message={issue} /> : null}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 export function AgentSurfaceIssue({
   issue,
   historyIncomplete,
+  historyLoading = false,
   unconfirmed = false,
   onRetry,
+  retryScheduled = false,
+  restoreFocus = false,
   onDismiss,
 }: {
   readonly issue?: string;
   readonly historyIncomplete: boolean;
+  readonly historyLoading?: boolean;
   readonly unconfirmed?: boolean;
   readonly onRetry?: () => void;
+  readonly retryScheduled?: boolean;
+  readonly restoreFocus?: boolean;
   readonly onDismiss: () => void;
 }) {
   if (unconfirmed && issue === 'The Agent operation did not complete.') return null;
+  if (historyIncomplete && issue !== undefined)
+    return (
+      <p
+        className={
+          historyLoading ? `sr-only ${styles.historyLoading}` : 'agent-surface__history-notice'
+        }
+      >
+        <AsyncStatus as="span" kind="refresh" message={issue} />
+      </p>
+    );
   return (
     <Presence>
-      {issue === undefined ? null : historyIncomplete ? (
-        <p className="agent-surface__history-notice" role="status">
-          {issue}
-        </p>
-      ) : (
+      {issue === undefined ? null : (
         <Alert
           tone="error"
+          tabIndex={restoreFocus ? -1 : undefined}
+          ref={restoreFocus ? focusWhenUnclaimed : undefined}
           actions={
             <>
               {onRetry ? (
-                <Button size="sm" onClick={onRetry}>
+                <Button
+                  size="sm"
+                  aria-disabled={retryScheduled || undefined}
+                  onClick={retryScheduled ? undefined : onRetry}
+                >
                   Retry connections
                 </Button>
               ) : null}
@@ -99,7 +133,7 @@ export function AgentSurfaceIssue({
             </>
           }
         >
-          {issue}
+          {retryScheduled ? 'Connection check scheduled after the cooldown.' : issue}
         </Alert>
       )}
     </Presence>
@@ -110,19 +144,32 @@ export function AgentCommandNotices({
   controller,
   unavailable,
   starting,
+  stopRetry,
 }: {
-  readonly controller: AgentController;
+  readonly controller: React.ComponentProps<typeof PendingRequestPanel>['controller'] &
+    Pick<AgentController, 'initialSendPending' | 'controlNotice' | 'checkingStopReceipt'>;
   readonly unavailable: boolean;
   readonly starting: boolean;
+  readonly stopRetry?: AgentController['stopRetry'];
 }) {
+  const pendingMessage = controller.initialSendPending ? undefined : controller.pendingMessage;
+  // Replay may retire a turn before its Stop receipt reaches the browser.
+  // The active request still owns recovery even without a displayed target.
+  const showPendingControl =
+    controller.pendingControl &&
+    !controller.checkingStopReceipt &&
+    controller.pending !== 'interrupt' &&
+    controller.pending !== 'send' &&
+    (stopRetry === undefined || stopRetry.phase === 'needs-recovery');
   return (
     <>
-      {controller.pendingMessage === undefined && !controller.pendingControl ? null : (
+      {pendingMessage === undefined && !showPendingControl ? null : (
         <PendingRequestPanel
-          key={controller.pendingMessage}
-          controller={controller}
+          key={pendingMessage}
+          controller={{ ...controller, pendingMessage }}
           unavailable={unavailable}
           starting={starting}
+          stopRecovery={pendingMessage === undefined && stopRetry?.phase === 'needs-recovery'}
         />
       )}
       {controller.controlNotice === undefined ? null : (
@@ -132,42 +179,26 @@ export function AgentCommandNotices({
   );
 }
 
-/** The Agent surface before its Agent has loaded. The heading takes focus. */
-export function AgentOpening({ headingRef }: { readonly headingRef: Ref<HTMLHeadingElement> }) {
-  return (
-    <section className="agent-surface agent-surface--loading" aria-busy="true">
-      <PageHeader placement="agent-header" title="Agent" headingRef={headingRef} />
-      <div className="agent-loading">
-        <SkeletonRows rows={4} label="Opening your agent" />
-      </div>
-    </section>
-  );
-}
+export { AgentOpening } from './AgentOpening';
 
-/** The Agent surface when its Agent could not be read, with one way to retry. */
+/** Keep service details out of the failed bootstrap view. */
 export function AgentUnavailable({
-  message,
-  retryAt,
-  headingRef,
+  state,
   onRetry,
+  onBack,
 }: {
-  readonly message: string;
-  readonly retryAt?: number;
-  readonly headingRef: Ref<HTMLHeadingElement>;
+  readonly state: Extract<AgentResourceState, { status: 'error' }>;
   readonly onRetry: () => void;
+  readonly onBack: () => void;
 }) {
   return (
-    <section className="agent-surface agent-surface--error" role="alert">
-      <div>
-        <p className="eyebrow">Agent</p>
-        <h1 ref={headingRef} tabIndex={-1}>
-          {retryAt ? 'Opening Agent' : 'Agent unavailable'}
-        </h1>
-        <>{retryAt ? <RetryNotice at={retryAt} /> : <p>{message}</p>}</>
-        <Button variant="outline" onClick={onRetry} disabled={retryAt !== undefined}>
-          Try again
-        </Button>
-      </div>
-    </section>
+    <AgentDetailFailure
+      onRetry={onRetry}
+      onBack={onBack}
+      retryAt={state.retryAt}
+      message={
+        state.retryAt === undefined || state.workspaceUnavailable ? state.message : undefined
+      }
+    />
   );
 }

@@ -60,7 +60,7 @@ async fn recovered_provider_failure_keeps_identity_and_emits_once_without_resend
 }
 
 #[tokio::test]
-async fn unwritten_prompt_emits_only_safe_failure_and_keeps_send_disposition() {
+async fn unwritten_prompt_returns_classified_refusal_without_adapter_terminal() {
     let (client, mut server) = socket_pair().await;
     send_ready(&mut server, "agent-1").await;
     let (release, held) = tokio::sync::oneshot::channel();
@@ -97,22 +97,16 @@ async fn unwritten_prompt_emits_only_safe_failure_and_keeps_send_disposition() {
         .input
         .send_classified(ConversationInput::RecoverablePrompt {
             content: vec![ContentBlock::from("PRIVATE_INPUT_SENTINEL")],
-            prompt_id: prompt_id.clone(),
+            prompt_id,
         })
         .await;
     assert!(matches!(
         sent,
         crate::ConversationSendOutcome::PreWriteFailure(crate::AdapterError::PromptNotWritten(_))
     ));
-    let update = tokio::time::timeout(Duration::from_secs(1), received.recv())
+    tokio::time::timeout(Duration::from_secs(1), received.recv())
         .await
-        .unwrap()
-        .unwrap();
-    assert!(
-        matches!(update, ConversationUpdate::FailedForPrompt { prompt_id: actual, capability, message }
-        if actual == prompt_id && capability.as_deref() == Some("agent_turn_failed")
-            && message.starts_with("The Agent run failed.") && !message.contains("SENTINEL"))
-    );
+        .expect_err("the caller settles a pre-write refusal");
     assert_eq!(opened.bridge.owned_prompt_waiters.load(Ordering::SeqCst), 0);
     assert!(opened.bridge.pending.lock().await.is_empty());
     release.send(()).unwrap();

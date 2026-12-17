@@ -2,33 +2,44 @@
 
 use std::time::Duration;
 
-use futures_util::TryStreamExt;
 use layer2_core::ids::SubjectId;
 use layer2_core::sandbox::store::{
     SandboxAdmission, SandboxAdmissionReplay, SandboxAdmissionResult, SandboxAdmissionStore,
     SandboxLimitClass, SandboxStoreError,
 };
 use layer2_core::sandbox::{Sandbox, SandboxEvent, SandboxEventKind, SandboxOrigin};
-use mongodb::bson::{doc, Bson};
+use mongodb::bson::{doc, Bson, DateTime};
 
-use super::sandbox_events::{event_document, read_event};
+use super::outbox_debts::{DebtWriter, WriterError};
+use super::sandbox_events::event_document;
 use super::sandbox_mongo::{is_duplicate_key, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION};
-use super::sandboxes::{admitted_sandbox_document, read_sandbox, read_sandbox_admission_replay};
+use super::sandbox_transactions::ApplyError as CreateApplyError;
+use super::sandboxes::admitted_sandbox_document;
+use atomic_create::{create_admission_context, insert_create_with_guard};
 
+#[path = "sandbox_transactions/atomic_create.rs"]
+pub(in crate::store) mod atomic_create;
+mod canary;
 mod catalogue;
 mod global;
 mod names;
+mod owner_quota;
 mod public_owner;
+mod replay;
 mod retry;
-
-const REPLAY_CANDIDATE_LIMIT: i64 = 2;
+pub(super) use replay::origin_filter;
+#[cfg(test)]
+use replay::unique_origin_replay;
+use replay::{durable_origin_replay, durable_replay, replay_in_transaction};
+mod runtime_image_origin;
+mod trigger_machine;
 
 pub(super) enum AdmissionError {
     Domain(SandboxStoreError),
     Driver(mongodb::error::Error),
     Retry(mongodb::error::Error),
     Duplicate,
-    PreparedLeaseBusy,
+    PreparedLeaseBusy(Option<super::native_prepared::ReadyProofRequest>),
 }
 
 impl From<super::agent_conversation_store::ApplyError> for AdmissionError {
@@ -75,7 +86,10 @@ impl SandboxAdmissionStore for MongoSandboxStore {
         let result = self.commit_sandbox_admission(admission).await?;
         // Includes durable replays and positively reconciled ambiguous commits.
         // A failed or cancelled admission leaves periodic discovery to recover.
-        self.sandbox_admitted.notify_one();
+        let sandbox_id = match &result {
+            SandboxAdmissionResult::Created(s) | SandboxAdmissionResult::Existing(s) => &s.id,
+        };
+        self.notify_sandbox_admitted(sandbox_id);
         Ok(result)
     }
 
@@ -84,7 +98,10 @@ impl SandboxAdmissionStore for MongoSandboxStore {
         admission: SandboxAdmission,
     ) -> Result<SandboxAdmissionResult, SandboxStoreError> {
         let result = self.commit_catalogue_sandbox_admission(admission).await?;
-        self.sandbox_admitted.notify_one();
+        let sandbox_id = match &result {
+            SandboxAdmissionResult::Created(s) | SandboxAdmissionResult::Existing(s) => &s.id,
+        };
+        self.notify_sandbox_admitted(sandbox_id);
         Ok(result)
     }
 }
@@ -106,21 +123,29 @@ async fn apply<F>(
 where
     F: Fn() -> String + Sync,
 {
+    if let Some(fence) = &admission.creation_fence {
+        if store.creation_writer_epoch.as_deref() != Some(fence.epoch.as_str()) {
+            return Err(AdmissionError::Domain(SandboxStoreError::Unavailable(
+                "Sandbox creation epoch is unsupported".into(),
+            )));
+        }
+    }
     let resource_policy = store
         .bindings
         .admit_sandbox(admission, session)
         .await
         .map_err(AdmissionError::Domain)?;
     let owner = admission.sandbox.owner.as_str();
-    store
+    let fence = store
         .sandbox_admissions
-        .update_one(
+        .find_one_and_update(
             doc! { "_id": owner },
             doc! {
                 "$inc": { "fence": 1_i64 },
                 "$setOnInsert": { "document_schema_version": DOCUMENT_SCHEMA_VERSION },
             },
         )
+        .projection(doc! { "owner_quota": 1 })
         .upsert(true)
         .session(&mut *session)
         .await
@@ -135,6 +160,24 @@ where
     if let Some(sandbox) = replay_in_transaction(store, admission, session).await? {
         return Ok(AdmissionReceipt::Existing(sandbox));
     }
+    if let (SandboxOrigin::Lifecycle { operation_id }, Some(token)) =
+        (&admission.sandbox.origin, admission.lifecycle_lease())
+    {
+        if !super::agent_lifecycle_operations::seal_child_admission(
+            &database,
+            owner,
+            operation_id,
+            token,
+            session,
+        )
+        .await
+        .map_err(AdmissionError::Driver)?
+        {
+            return Err(AdmissionError::Domain(
+                SandboxStoreError::SandboxOriginConflict,
+            ));
+        }
+    }
     if super::account_deletions::erasing_in_session(&database, &admission.sandbox.owner, session)
         .await
         .map_err(AdmissionError::Driver)?
@@ -143,9 +186,15 @@ where
             SandboxStoreError::AccountDeletionInProgress,
         ));
     }
-    if catalogue {
-        catalogue::admit(&database, &admission.sandbox, session).await?;
-    }
+    let image_admission = canary::verify(
+        &database,
+        admission,
+        store.runtime_image_origin_enabled,
+        session,
+    )
+    .await?;
+    let trigger_machine =
+        catalogue && catalogue::admit(&database, &admission.sandbox, session).await?;
     if retrying
         && admission.admission_cause() == layer2_core::admission::AdmissionCause::Fresh
         && super::launch_home_capacity::precheck_fresh_home(
@@ -164,18 +213,13 @@ where
             SandboxStoreError::GlobalCapacityReached,
         ));
     }
-    let protected =
-        super::settings_barrier::acquire(&store.budget_settings, store.initial_settings, session)
-            .await
-            .map_err(|error| match error {
-                super::settings_barrier::Error::Driver(error) if is_duplicate_key(&error) => {
-                    AdmissionError::Retry(error)
-                }
-                super::settings_barrier::Error::Driver(error) => AdmissionError::Driver(error),
-                super::settings_barrier::Error::Unreadable => AdmissionError::Domain(
-                    SandboxStoreError::Budget(layer2_core::budget::BudgetError::Unavailable),
-                ),
-            })?;
+    let protected = super::settings_barrier::read_or_bootstrap(
+        &store.budget_settings,
+        store.initial_settings,
+        session,
+    )
+    .await
+    .map_err(settings_barrier_error)?;
     let mut live_limit = admission.live_limit.min(
         admission
             .limit_class
@@ -183,26 +227,43 @@ where
             .map_err(AdmissionError::Domain)?,
     );
     if admission.limit_class == SandboxLimitClass::Owner {
-        live_limit = live_limit.min(
+        live_limit = owner_quota::fenced_quota(fence.as_ref())?.effective_limit(
+            live_limit,
             store
                 .public_owner_sandbox_limit(&admission.sandbox.owner, Some(&mut *session))
                 .await
-                .map_err(AdmissionError::Driver)?
-                .unwrap_or(live_limit),
+                .map_err(AdmissionError::Driver)?,
         );
     }
+    store
+        .outbox_debts()
+        .offset_quota_release(session, &admission.sandbox.owner)
+        .await
+        .map_err(|error| match error {
+            WriterError::Mongo(error) => AdmissionError::Driver(error),
+            WriterError::StaleFence | WriterError::Superseded => {
+                AdmissionError::Domain(SandboxStoreError::Conflict)
+            }
+            error => AdmissionError::Domain(SandboxStoreError::Corrupt(error.to_string())),
+        })?;
     let live = store
         .sandboxes
-        .count_documents(doc! { "owner": owner, "retired_at": Bson::Null })
+        .count_documents(super::sandboxes::capacity::charged_owner_slots(owner))
         .session(&mut *session)
         .await
         .map_err(AdmissionError::Driver)?;
     if live >= u64::from(live_limit) {
+        let usage = super::sandboxes::capacity::quota_usage(store, owner, session)
+            .await
+            .map_err(AdmissionError::Driver)?;
         return Err(AdmissionError::Domain(SandboxStoreError::LimitReached {
             limit: live_limit,
             live: u16::try_from(live).unwrap_or(u16::MAX),
+            usage,
         }));
     }
+    super::sandboxes::capacity::enforce_owner_physical_limit(store, owner, live_limit, session)
+        .await?;
     let ceilings = super::budget::require_open_protected(
         &store.budget_settings,
         &store.model_budget,
@@ -215,57 +276,104 @@ where
     .await?;
     global::admit(store, admission, &ceilings, session).await?;
     let mut sandbox = admission.sandbox.clone();
+    image_admission
+        .record_origin(store, &mut sandbox, session)
+        .await?;
+    if trigger_machine {
+        trigger_machine::admit(store, &database, &mut sandbox, session).await?;
+    }
     sandbox.name = names::choose_name(store, session, owner, &admission.name).await?;
-    let prepared_outcome = if admission.binding.is_none() {
-        use super::native_prepared::ClaimOutcome;
-        // The transaction snapshot already exists. Observe now, so a health
-        // completion visible in this snapshot cannot postdate our lease clock.
-        let observed_at = observe();
-        match super::native_prepared::claim_ready(store, &mut sandbox, &observed_at, session)
-            .await?
-        {
-            ClaimOutcome::Claimed => "hit",
-            ClaimOutcome::Busy if wait_for_prepared_lease => {
-                return Err(AdmissionError::PreparedLeaseBusy);
-            }
-            outcome => {
-                super::warm_sandboxes::claim_ready(
-                    store,
-                    &mut sandbox,
-                    &admission.event_at,
-                    session,
-                )
-                .await?;
-                match outcome {
-                    ClaimOutcome::Busy => "miss_health_lease_timeout",
-                    ClaimOutcome::Miss(reason) => reason,
-                    ClaimOutcome::Claimed => unreachable!("claimed above"),
+    let (prepared_outcome, warm_receiver_fence) =
+        if let canary::ImageAdmission::Canary(lease) = image_admission {
+            canary::bind(&database, &lease, &sandbox.id, session).await?;
+            ("miss_runtime_canary_cold_only", None)
+        } else if admission.binding.is_none() {
+            use super::native_prepared::ClaimOutcome;
+            // The transaction snapshot already exists. Observe now, so a health
+            // completion visible in this snapshot cannot postdate our lease clock.
+            let observed_at = observe();
+            match super::native_prepared::claim_ready(store, &mut sandbox, &observed_at, session)
+                .await?
+            {
+                ClaimOutcome::Claimed {
+                    warm_receiver_fence,
+                } => ("hit", Some(warm_receiver_fence)),
+                ClaimOutcome::Busy if wait_for_prepared_lease => {
+                    return Err(AdmissionError::PreparedLeaseBusy(None));
                 }
+                ClaimOutcome::Busy => ("miss_health_lease_timeout", None),
+                ClaimOutcome::NeedsHealth(expected) if wait_for_prepared_lease => {
+                    return Err(AdmissionError::PreparedLeaseBusy(Some(expected)));
+                }
+                ClaimOutcome::NeedsHealth(_) => ("miss_stale_ready_proof", None),
+                ClaimOutcome::Miss(reason) => (reason, None),
             }
-        }
-    } else {
-        "miss_bound_creation"
-    };
+        } else {
+            ("miss_bound_creation", None)
+        };
+    if let Some(lease) = admission
+        .lifecycle_lease()
+        .filter(|_| store.fresh_machine_image_origin_enabled)
+    {
+        crate::store::fresh_machine_origin::bind(&database, &sandbox, lease, session)
+            .await
+            .map_err(|error| match error {
+                super::sandbox_events::TransactionEventError::Domain(error) => {
+                    AdmissionError::Domain(error)
+                }
+                super::sandbox_events::TransactionEventError::Driver(error) => {
+                    AdmissionError::Driver(error)
+                }
+            })?;
+    }
     let event = SandboxEvent {
         sandbox_id: sandbox.id.clone(),
         seq: 1,
         appended_at: admission.event_at.clone(),
         kind: SandboxEventKind::Created,
     };
-    store
-        .sandboxes
-        .insert_one(
-            admitted_sandbox_document(
-                &sandbox,
-                1,
-                &admission.name,
-                &admission.admission_fingerprint,
+    let mut parent = admitted_sandbox_document(
+        &sandbox,
+        1,
+        &admission.name,
+        &admission.admission_fingerprint,
+    )
+    .map_err(AdmissionError::Domain)?;
+    let admitted_at = DateTime::now();
+    let ctx = create_admission_context(
+        store,
+        &sandbox,
+        prepared_outcome == "hit",
+        warm_receiver_fence,
+        admitted_at,
+    )
+    .map_err(AdmissionError::Domain)?;
+    if prepared_outcome != "hit" {
+        store
+            .pin_cold_create_workspace(
+                session,
+                admission,
+                &ctx,
+                &protected.settings().defaults.workspace_profile,
+                &mut parent,
             )
-            .map_err(AdmissionError::Domain)?,
-        )
-        .session(&mut *session)
-        .await
-        .map_err(classify_insert)?;
+            .await?;
+    }
+    insert_create_with_guard(
+        store,
+        session,
+        &sandbox,
+        &ctx,
+        parent,
+        warm_receiver_fence,
+        admitted_at.timestamp_millis(),
+    )
+    .await
+    .map_err(|error| match error {
+        CreateApplyError::Driver(error) => classify_insert(error),
+        CreateApplyError::Domain(error) => AdmissionError::Domain(error),
+    })?;
+    sandbox.hydrate_operation_lease(Some(ctx.lease.clone()));
     store
         .sandbox_events
         .insert_one(event_document(&event).map_err(AdmissionError::Domain)?)
@@ -284,6 +392,36 @@ where
                 AdmissionError::Driver(error)
             }
         })?;
+    if !super::creation_outcomes::publish_sandbox(
+        &database,
+        admission,
+        sandbox.id.as_str(),
+        session,
+    )
+    .await
+    .map_err(AdmissionError::Driver)?
+    {
+        return Err(AdmissionError::Domain(SandboxStoreError::Unavailable(
+            "Sandbox creation evidence fence is no longer held".into(),
+        )));
+    }
+    if prepared_outcome == "hit" {
+        store
+            .stage_prepared_create_children(
+                &sandbox,
+                &ctx,
+                warm_receiver_fence,
+                &admission.event_at,
+                session,
+            )
+            .await?;
+    }
+    // Take the shared settings fence at the tail of the transaction so early
+    // refusals never contend on `platform_settings` and successful admissions
+    // hold the singleton lock only across commit.
+    super::settings_barrier::increment(&store.budget_settings, "admission_policy_fence", session)
+        .await
+        .map_err(settings_barrier_error)?;
     Ok(AdmissionReceipt::Created {
         sandbox,
         event,
@@ -291,116 +429,15 @@ where
     })
 }
 
-async fn replay_in_transaction(
-    store: &MongoSandboxStore,
-    admission: &SandboxAdmission,
-    session: &mut mongodb::ClientSession,
-) -> Result<Option<Sandbox>, AdmissionError> {
-    let Some(filter) = admission_filter(admission) else {
-        return Ok(None);
-    };
-    let mut cursor = store
-        .sandboxes
-        .find(crate::store::work_schema::query(filter))
-        .limit(REPLAY_CANDIDATE_LIMIT)
-        .session(&mut *session)
-        .await
-        .map_err(AdmissionError::Driver)?;
-    let documents = cursor
-        .stream(&mut *session)
-        .try_collect::<Vec<_>>()
-        .await
-        .map_err(AdmissionError::Driver)?;
-    unique_origin_replay(documents)
-        .map_err(AdmissionError::Domain)?
-        .map(|replay| classify_replay_record(admission, replay).map_err(AdmissionError::Domain))
-        .transpose()
-}
-
-async fn durable_replay(
-    store: &MongoSandboxStore,
-    admission: &SandboxAdmission,
-) -> Result<Option<Sandbox>, SandboxStoreError> {
-    let Some(_) = admission.origin_key() else {
-        return Ok(None);
-    };
-    durable_origin_replay(store, &admission.sandbox.owner, &admission.sandbox.origin)
-        .await?
-        .map(|replay| classify_replay_record(admission, replay))
-        .transpose()
-}
-
-async fn durable_origin_replay(
-    store: &MongoSandboxStore,
-    owner: &SubjectId,
-    origin: &SandboxOrigin,
-) -> Result<Option<SandboxAdmissionReplay>, SandboxStoreError> {
-    let mut cursor = store
-        .sandboxes
-        .find(crate::store::work_schema::query(
-            origin_filter(owner.as_str(), origin).ok_or(SandboxStoreError::InvalidTransaction(
-                "manual origin has no replay identity",
-            ))?,
-        ))
-        .limit(REPLAY_CANDIDATE_LIMIT)
-        .await
-        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-    let mut documents = Vec::new();
-    while let Some(document) = cursor
-        .try_next()
-        .await
-        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
-    {
-        documents.push(document);
-    }
-    unique_origin_replay(documents)
-}
-
-fn admission_filter(admission: &SandboxAdmission) -> Option<mongodb::bson::Document> {
-    origin_filter(admission.sandbox.owner.as_str(), &admission.sandbox.origin)
-}
-
-pub(super) fn origin_filter(
-    owner: &str,
-    origin: &SandboxOrigin,
-) -> Option<mongodb::bson::Document> {
-    let (kind, id) = origin.replay_key()?;
-    let (query_field, record_field) = match origin {
-        SandboxOrigin::Trigger { .. } => ("origin_launch_id", "record.origin.launch_id"),
-        SandboxOrigin::Lifecycle { .. } => ("origin_operation_id", "record.origin.operation_id"),
-        SandboxOrigin::Manual => return None,
-    };
-    Some(doc! {
-        "$or": [
-            { "owner": owner, "origin_type": kind, query_field: id },
-            { "record.owner": owner, "record.origin.type": kind, record_field: id },
-        ],
-    })
-}
-
-fn unique_origin_replay(
-    mut documents: Vec<mongodb::bson::Document>,
-) -> Result<Option<SandboxAdmissionReplay>, SandboxStoreError> {
-    if documents.len() > 1 {
-        return Err(SandboxStoreError::Corrupt(
-            "multiple sandboxes claim one admission origin".into(),
-        ));
-    }
-    documents
-        .pop()
-        .as_ref()
-        .map(read_sandbox_admission_replay)
-        .transpose()
-}
-
-fn classify_replay_record(
-    admission: &SandboxAdmission,
-    replay: SandboxAdmissionReplay,
-) -> Result<Sandbox, SandboxStoreError> {
-    if replay.admission_fingerprint == admission.admission_fingerprint {
-        Ok(replay.sandbox)
-    } else {
-        Err(SandboxStoreError::SandboxOriginConflict)
+fn settings_barrier_error(error: super::settings_barrier::Error) -> AdmissionError {
+    match error {
+        super::settings_barrier::Error::Driver(error) if is_duplicate_key(&error) => {
+            AdmissionError::Retry(error)
+        }
+        super::settings_barrier::Error::Driver(error) => AdmissionError::Driver(error),
+        super::settings_barrier::Error::Unreadable => AdmissionError::Domain(
+            SandboxStoreError::Budget(layer2_core::budget::BudgetError::Unavailable),
+        ),
     }
 }
 
@@ -410,55 +447,6 @@ fn classify_insert(error: mongodb::error::Error) -> AdmissionError {
     } else {
         AdmissionError::Driver(error)
     }
-}
-
-async fn reconcile(
-    store: &MongoSandboxStore,
-    admission: &SandboxAdmission,
-    receipt: &AdmissionReceipt,
-) -> Result<Option<SandboxAdmissionResult>, SandboxStoreError> {
-    if let Some(current) = durable_replay(store, admission).await? {
-        return match receipt {
-            AdmissionReceipt::Created { sandbox, event, .. } if current.id == sandbox.id => {
-                let stored_event = store
-                    .sandbox_events
-                    .find_one(doc! { "_id": format!("{}:{:020}", event.sandbox_id, 1) })
-                    .await
-                    .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
-                    .as_ref()
-                    .map(read_event)
-                    .transpose()?;
-                Ok((stored_event.as_ref() == Some(event))
-                    .then_some(SandboxAdmissionResult::Created(current)))
-            }
-            AdmissionReceipt::Created { .. } | AdmissionReceipt::Existing(_) => {
-                Ok(Some(SandboxAdmissionResult::Existing(current)))
-            }
-        };
-    }
-    let AdmissionReceipt::Created { sandbox, event, .. } = receipt else {
-        return Ok(None);
-    };
-    let stored_sandbox = store
-        .sandboxes
-        .find_one(doc! { "_id": sandbox.id.as_str() })
-        .await
-        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
-        .as_ref()
-        .map(read_sandbox)
-        .transpose()?;
-    let stored_event = store
-        .sandbox_events
-        .find_one(doc! { "_id": format!("{}:{:020}", event.sandbox_id, 1) })
-        .await
-        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
-        .as_ref()
-        .map(read_event)
-        .transpose()?;
-    Ok(
-        (stored_sandbox.as_ref() == Some(sandbox) && stored_event.as_ref() == Some(event))
-            .then(|| SandboxAdmissionResult::Created(sandbox.clone())),
-    )
 }
 
 #[cfg(test)]

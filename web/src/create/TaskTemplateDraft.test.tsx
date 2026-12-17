@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { unavailableClient, type CmaWebClient } from '../api/client';
 import { taskExperience } from '../test/taskExperience';
@@ -11,6 +12,7 @@ import {
 } from './taskDraft';
 import { emptyTemplate, taskTemplates } from './taskTemplateModel';
 import { retainTaskViewer } from './taskIdentity';
+import { selectTaskTemplate } from '../test/taskTemplateSelection';
 
 afterEach(() => {
   sessionStorage.clear();
@@ -25,6 +27,7 @@ function setup(overrides: Partial<CmaWebClient> = {}) {
       taskExperience: taskExperience('owner'),
       readTaskCreationSupport: async () => true,
       readTaskTemplateSupport: async () => true,
+      readTaskTemplateV2Support: async () => true,
       readSandboxCapacity: async () => AVAILABLE_CAPACITY,
       createAgentLifecycle: create,
       ...overrides,
@@ -35,7 +38,10 @@ function setup(overrides: Partial<CmaWebClient> = {}) {
   };
   return { ...render(<TaskHome {...props} />), props, create };
 }
-const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+const click = (name: string) =>
+  taskTemplates.some((template) => template.name === name)
+    ? selectTaskTemplate(name)
+    : fireEvent.click(screen.getByRole('button', { name }));
 const fill = (label: string, value: string) =>
   fireEvent.change(screen.getByLabelText(label), { target: { value } });
 const draftRevision = (): string =>
@@ -75,6 +81,22 @@ it('keeps each template independently when switching back and forth', async () =
   expect(screen.getByLabelText('Subject')).toHaveValue('Document draft');
   click('Write code');
   expect(screen.getByLabelText('Language')).toHaveValue('Python');
+  expect(view.create).not.toHaveBeenCalled();
+});
+
+it('moves focus into the replacement template and announces the switch', async () => {
+  const view = setup();
+  await waitFor(() => expect(screen.queryByText('Checking task creation…')).toBeNull());
+  click('Research a topic');
+  await waitFor(() => expect(screen.getByLabelText('Topic')).toHaveFocus());
+  const actor = userEvent.setup();
+  await actor.click(screen.getByRole('button', { name: 'Templates' }));
+  await actor.click(screen.getByRole('menuitem', { name: 'Write a document' }));
+  await waitFor(() => expect(screen.getByLabelText('Document type')).toHaveFocus());
+  expect(screen.getByText('Template changed to Write a document.')).toHaveAttribute(
+    'aria-live',
+    'polite',
+  );
   expect(view.create).not.toHaveBeenCalled();
 });
 
@@ -250,7 +272,12 @@ it.each([1, 2])(
     if (version === 2) click('Switch and keep draft');
     else expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(screen.getByLabelText('Your task')).toHaveValue(version === 1 ? '' : 'Separate text');
-    click(version === 1 ? 'Resume research template' : 'Resume document template');
+    if (version === 1) {
+      expect(screen.queryByRole('button', { name: 'Resume research template' })).toBeNull();
+      click('Research a topic');
+    } else {
+      click('Resume document template');
+    }
     expect(screen.getByLabelText(version === 1 ? 'Topic' : 'Subject')).toHaveValue(
       version === 1 ? '' : 'Old subject',
     );
@@ -282,7 +309,10 @@ it('keeps drafts isolated by owner and task scope and clears them on account cha
 it.each([false, true])(
   'retains partial fields when template support is %s without bypassing submit validation',
   async (support) => {
-    const { create } = setup({ readTaskTemplateSupport: async () => support });
+    const { create } = setup({
+      readTaskTemplateSupport: async () => support,
+      readTaskTemplateV2Support: async () => support,
+    });
     await waitFor(() => expect(screen.queryByText('Checking task creation…')).toBeNull());
     click('Write a document');
     fill('Subject', 'Incomplete task');
@@ -377,12 +407,12 @@ it.each(['text', 'template'] as const)(
           initial_message:
             mode === 'text'
               ? 'Same text'
-              : 'Research Same topic and summarize the key findings, with links to sources.',
+              : 'Research the following topic:\n\nSame topic\n\nSummarize the key findings, with links to sources.',
           ...(mode === 'template'
             ? {
                 template: {
                   id: 'research' as const,
-                  version: 1 as const,
+                  version: 2 as const,
                   fields: { topic: 'Same topic' },
                 },
               }
@@ -413,7 +443,8 @@ it('keeps template drafts editable through full capacity without creating anythi
   expect(screen.getByLabelText('Subject')).toHaveValue('Draft while full');
   click('Write a task without a template');
   click('Switch and keep draft');
-  click('Resume code template');
+  click('Resume template draft');
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Write code' }));
   expect(screen.getByLabelText('Language')).toHaveValue('Python');
   expect(screen.getByRole('button', { name: 'Start task' })).toBeDisabled();
   expect(create).not.toHaveBeenCalled();
@@ -428,9 +459,41 @@ it.each(taskTemplates)(
     click('Write a task without a template');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(screen.getByLabelText('Your task')).toHaveValue('Independent text survives');
-    click(`Resume ${id} template`);
+    expect(screen.queryByRole('button', { name: `Resume ${id} template` })).toBeNull();
+    click(name);
     for (const field of fields) expect(screen.getByLabelText(field.label)).toHaveValue('');
     expect(screen.getByRole('button', { name: 'Start task' })).toBeDisabled();
     expect(view.create).not.toHaveBeenCalled();
   },
 );
+
+it('removes a kept template when only whitespace remains', () => {
+  const view = setup();
+  click('Write a document');
+  fill('Subject', 'Draft to clear');
+  fill('Subject', ' \u00a0 ');
+  click('Write a task without a template');
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  view.unmount();
+  render(<TaskHome {...view.props} />);
+  expect(screen.queryByRole('button', { name: 'Resume document template' })).toBeNull();
+  expect(JSON.parse(sessionStorage.getItem(taskDraftStorageKey('owner'))!).templates).toEqual([]);
+});
+
+it('omits old empty template records on reload', () => {
+  sessionStorage.setItem(
+    taskDraftStorageKey('owner'),
+    JSON.stringify({
+      version: 3,
+      text: '',
+      legacyObserved: null,
+      recoverable: [],
+      templates: [
+        emptyTemplate('research'),
+        { ...emptyTemplate('code'), fields: { language: ' \n ', behavior: '' } },
+      ],
+    }),
+  );
+  setup();
+  expect(screen.queryAllByRole('button', { name: /^Resume .*template/ })).toEqual([]);
+});

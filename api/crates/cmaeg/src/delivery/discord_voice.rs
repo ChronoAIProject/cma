@@ -103,10 +103,14 @@ impl Sender {
         if !ctx.gate.commit() {
             return result(expired());
         }
+        let nonce = ctx
+            .wire
+            .map(|w| super::wire_keys::discord_nonce(w.operation, 0));
+        let n = nonce.as_deref();
         let sent = self
             .relay
             .discord
-            .send_voice(credential, bot_id, channel_id, message_id, &prepared)
+            .send_voice(credential, bot_id, channel_id, message_id, &prepared, n)
             .await;
         drop(permit);
         ctx.gate.progress();

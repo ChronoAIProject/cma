@@ -2,7 +2,7 @@ import type { AgentCreationCategory, AgentProvenance } from '@cma/client';
 import { useEffect } from 'react';
 import { useCmaClient } from '../api/context';
 import { useOwnerViews } from '../resources/retainedOwnerViews';
-import { useAgentFact, type AgentFactState } from './useAgentFact';
+import { useAgentFact, type AgentFactState } from '../data/agentAuxiliary/facts';
 
 export type ProvenanceState = AgentFactState<AgentProvenance>;
 
@@ -21,7 +21,7 @@ export function creationLabel(provenance: ProvenanceState): string {
 }
 
 export function useAgentProvenance(agentId: string, enabled: boolean): ProvenanceState {
-  return useAgentFact(agentId, enabled, useCmaClient().readAgentProvenance);
+  return useAgentFact(agentId, enabled, 'provenance', useCmaClient().readAgentProvenance);
 }
 
 /** Retain only the immutable category; privileged provenance/source facts still revalidate. */

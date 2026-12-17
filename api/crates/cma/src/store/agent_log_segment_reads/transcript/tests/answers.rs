@@ -35,6 +35,38 @@ async fn final_answer_seeks_exact_evidence_across_long_turns_and_later_appends()
 
 #[tokio::test]
 #[ignore = "requires a disposable replica set"]
+async fn final_answer_keeps_its_certified_message_across_a_metadata_revision() {
+    let (_, db, store, captured, entries) = fixture(1, true).await;
+    let transcript = expected(&captured, &entries);
+    let answer = transcript.turns[0].final_answer().unwrap();
+
+    let write = store.agents.update_one(
+        doc! {"_id": captured.id.as_str(), "revision": i64::try_from(captured.revision).unwrap()},
+        doc! {"$inc": {"revision": 1_i64, "record.revision": 1_i64}},
+    ).await.unwrap();
+    assert_eq!(write.modified_count, 1);
+
+    let reading = store
+        .agent_log_final_answer(&captured, answer.sequence)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(reading.turn_sequence, transcript.turns[0].turn_sequence);
+    assert_eq!(&reading.message, answer);
+
+    let mut other_generation = captured;
+    other_generation.conversation.runtime_generation = Some(2);
+    assert!(matches!(
+        store
+            .agent_log_final_answer(&other_generation, answer.sequence)
+            .await,
+        Err(SandboxStoreError::SequenceConflict)
+    ));
+    db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable replica set"]
 async fn final_answer_refuses_missing_or_mismatched_evidence_and_originals() {
     for fault in ["message", "turn", "foreign", "source", "projection"] {
         let (_, db, store, agent, entries) = fixture(2, true).await;

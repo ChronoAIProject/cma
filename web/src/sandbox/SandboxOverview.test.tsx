@@ -1,195 +1,178 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
-import { ApiError, createClient } from '@cma/client';
+import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
-import { createRestWebClient } from '../api/rest';
-import { WIRE_SANDBOX_DETAIL, wireRevision } from '../test/rest';
-import type { CmaWebClient } from '../api/client';
-import type { SandboxDetail } from '../api/types';
+import type { WorkspaceDetail } from '../api/types';
+import type { TreePermissions } from '../shell/Tree';
+import type { SkillSummary } from '../agent/SkillsSettings';
+import { sandboxFixture, workspaceFixture } from '../test/hierarchy';
 import { SandboxOverview } from './SandboxOverview';
-import { useSandboxContents } from './useSandboxContents';
-import { sandboxFixture } from '../test/hierarchy';
 
-/** The Overview tab as the Sandbox page feeds it: from the shared contents read. */
-function Overview({
-  client,
-  sandbox,
-}: {
-  readonly client: CmaWebClient;
-  readonly sandbox: SandboxDetail;
-}) {
-  const { settings, settingsLoaded, contents, retry } = useSandboxContents({
-    client,
-    sandbox,
-    readEnabled: true,
-  });
-  return (
+const permissions: TreePermissions = {
+  createWorkspace: false,
+  createAgent: false,
+  pauseSandbox: false,
+  deleteSandbox: false,
+  removeWorkspace: false,
+  stopAgent: false,
+  deleteAgent: false,
+  exportHistory: false,
+};
+
+function renderOverview(
+  workspace: WorkspaceDetail,
+  onNavigate = vi.fn(),
+  tools?: readonly string[],
+  skills?: readonly (SkillSummary | undefined)[],
+) {
+  const onSelect = vi.fn();
+  render(
     <SandboxOverview
-      sandbox={sandbox}
-      contents={contents}
-      settings={settings}
-      settingsLoaded={settingsLoaded}
-      onRetry={retry}
-      busy={false}
-    />
+      sandbox={{ ...sandboxFixture(), workspaces: [workspace], nyxidServices: tools }}
+      contents={{ agents: [], workspaces: [workspace], failed: false }}
+      skillSummaries={skills}
+      permissions={permissions}
+      onAction={vi.fn()}
+      onRetry={vi.fn()}
+      onSelect={onSelect}
+      onNavigate={onNavigate}
+    />,
   );
+  return onSelect;
 }
 
-it.each([
-  ['chronoai_managed', 'Chrono LLM (public)'],
-  ['own_credentials', 'Your ChatGPT subscription'],
-] as const)(
-  'shows pinned %s providers without reading an internal profile',
-  async (access, label) => {
-    const fetch = vi.fn<typeof globalThis.fetch>(
-      async (url) =>
-        new Response(
-          JSON.stringify(
-            String(url).includes('/sandbox-profiles/')
-              ? {
-                  status: 404,
-                  code: 'profile_not_found',
-                  detail: 'No profile matches this request.',
-                }
-              : {
-                  ...WIRE_SANDBOX_DETAIL,
-                  agent_provider: 'codex',
-                  model_access: access,
-                  nyxid_services: [],
-                  workspaces: [],
-                },
-          ),
-          {
-            status: String(url).includes('/sandbox-profiles/') ? 404 : 200,
-            headers: { 'content-type': 'application/json' },
-          },
-        ),
-    );
-    const sdk = createClient({ fetch });
-    await expect(sdk.sandboxProfiles.readRevision('profile-1', 1)).rejects.toBeInstanceOf(ApiError);
-    const client = createRestWebClient(sdk);
-    const sandbox = await client.readSandbox('sandbox-1');
-    fetch.mockClear();
-    render(<Overview client={client} sandbox={sandbox} />);
-    await act(async () => {});
-    expect(screen.getByText('Model access').parentElement).toHaveTextContent(label);
-    // The agent provider is never named in CMA copy.
-    expect(document.body.textContent).not.toMatch(/codex/i);
-    expect(screen.queryByText('Unavailable')).not.toBeInTheDocument();
-    expect(screen.queryByText(/Agent access settings could not be loaded/)).not.toBeInTheDocument();
-    expect(fetch).not.toHaveBeenCalled();
-  },
-);
-
-it('retains the pinned revision fallback for older Sandbox detail responses', async () => {
-  const fetch = vi.fn<typeof globalThis.fetch>(
-    async (url) =>
-      new Response(
-        JSON.stringify(
-          String(url).includes('/sandbox-profiles/')
-            ? { ...wireRevision('sandbox'), profile_id: 'profile-1' }
-            : { ...WIRE_SANDBOX_DETAIL, nyxid_services: [], workspaces: [] },
-        ),
-        { status: 200, headers: { 'content-type': 'application/json' } },
-      ),
-  );
-  const client = createRestWebClient(createClient({ fetch }));
-  const sandbox = await client.readSandbox('sandbox-1');
-  fetch.mockClear();
-  render(<Overview client={client} sandbox={sandbox} />);
-  expect(await screen.findByText('Your ChatGPT subscription')).toBeInTheDocument();
-  expect(fetch).toHaveBeenCalledTimes(1);
-  expect(fetch.mock.calls[0]?.[0]).toBe('/api/v1/sandbox-profiles/profile-1/revisions/1');
+it('combines reported empty tools and skills and opens the Tools & Skills tab', async () => {
+  const onSelect = renderOverview(workspaceFixture(), vi.fn(), [], []);
+  const summary = within(screen.getByRole('region', { name: 'Tools & Skills' }));
+  expect(summary.getByText('No tools or skills yet')).toBeVisible();
+  expect(summary.getAllByRole('button')).toHaveLength(1);
+  await userEvent.click(summary.getByRole('button', { name: 'Open Tools & Skills' }));
+  expect(onSelect).toHaveBeenCalledWith('tools');
 });
 
-it.each([undefined, false])('offers no enable action when Always on is %s', (alwaysOn) => {
-  const change = vi.fn();
-  render(
-    <SandboxOverview
-      sandbox={{ ...sandboxFixture(), alwaysOn }}
-      settingsLoaded
-      busy={false}
-      onRetry={vi.fn()}
-      onAlwaysOnChange={change}
-    />,
-  );
-  expect(
-    screen.getByText(/Always on is off. Only an administrator can approve an exception/),
-  ).toBeInTheDocument();
-  expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: /Always on/ })).not.toBeInTheDocument();
-  expect(change).not.toHaveBeenCalled();
-});
-
-it('only relinquishes an existing exception and shows the resulting state', async () => {
-  const change = vi.fn(async () => {});
-  const props = { settingsLoaded: true, busy: false, onRetry: vi.fn(), onAlwaysOnChange: change };
-  const view = render(
-    <SandboxOverview {...props} sandbox={{ ...sandboxFixture(), alwaysOn: true }} />,
-  );
-  expect(
-    screen.getByText(/An administrator approved Always on, so automatic pause skips this Sandbox/),
-  ).toBeInTheDocument();
-  await act(async () =>
-    fireEvent.click(screen.getByRole('button', { name: 'Turn off Always on' })),
-  );
-  expect(change).toHaveBeenCalledExactlyOnceWith(false);
-  view.rerender(<SandboxOverview {...props} sandbox={{ ...sandboxFixture(), alwaysOn: false }} />);
-  expect(screen.queryByRole('button', { name: /Always on/ })).not.toBeInTheDocument();
-});
-
-it.each([{ busy: true }, { stale: true }])(
-  'blocks relinquishment while unavailable: %j',
-  (state) => {
-    render(
-      <SandboxOverview
-        sandbox={{ ...sandboxFixture(), alwaysOn: true }}
-        settingsLoaded
-        busy={false}
-        {...state}
-        onRetry={vi.fn()}
-        onAlwaysOnChange={vi.fn()}
-      />,
-    );
-    expect(screen.getByRole('button', { name: 'Turn off Always on' })).toBeDisabled();
-  },
-);
-
-it('keeps the exception visible and reports a failed relinquishment', async () => {
-  render(
-    <SandboxOverview
-      sandbox={{ ...sandboxFixture(), alwaysOn: true }}
-      settingsLoaded
-      busy={false}
-      onRetry={vi.fn()}
-      onAlwaysOnChange={async () => {
-        throw new Error('Revision changed');
-      }}
-    />,
-  );
-  await act(async () =>
-    fireEvent.click(screen.getByRole('button', { name: 'Turn off Always on' })),
-  );
-  expect(screen.getByRole('alert')).toHaveTextContent('Revision changed');
-  expect(screen.getByRole('button', { name: 'Turn off Always on' })).toBeEnabled();
+it('combines two unreported states without presenting an empty result', () => {
+  renderOverview(workspaceFixture(), vi.fn(), undefined, ['unavailable']);
+  const summary = within(screen.getByRole('region', { name: 'Tools & Skills' }));
+  expect(summary.getByText('Tools and skills not reported')).toBeVisible();
+  expect(summary.queryByRole('button')).toBeNull();
 });
 
 it.each([
-  ['retired', 'This environment is no longer running. Live resource usage is no longer available.'],
-  ['retiring', 'Live resource usage is unavailable while this environment is retiring.'],
-] as const)(
-  'does not invite a new Agent to obtain live resources in a %s environment',
-  (status, message) => {
-    render(
-      <SandboxOverview
-        sandbox={sandboxFixture(status)}
-        settingsLoaded
-        busy={false}
-        onRetry={vi.fn()}
-      />,
-    );
-    expect(screen.getByText(message)).toBeVisible();
-    expect(
-      screen.queryByText('Resources are available when this Sandbox has an Agent.'),
-    ).not.toBeInTheDocument();
+  {
+    tools: [],
+    skills: ['unavailable'] as const,
+    titles: ['No connected tools', 'Installed skills not reported'],
   },
-);
+  { tools: undefined, skills: [], titles: ['Connected tools not reported', 'No skills installed'] },
+])('keeps distinct tools and skills states visible ($titles)', ({ tools, skills, titles }) => {
+  renderOverview(workspaceFixture(), vi.fn(), tools, skills);
+  const summary = within(screen.getByRole('region', { name: 'Tools & Skills' }));
+  for (const title of titles) expect(summary.getByText(title)).toBeVisible();
+});
+
+it('reserves the Skills row while its first reading is pending', () => {
+  renderOverview(workspaceFixture(), vi.fn(), [], [undefined]);
+  const summary = within(screen.getByRole('region', { name: 'Tools & Skills' }));
+  expect(summary.getByText('No connected tools')).toBeVisible();
+  expect(summary.getByRole('status', { name: 'Loading skills' })).toBeVisible();
+  expect(summary.queryByText('Checking skills…')).toBeNull();
+  expect(summary.queryByText('No tools or skills yet')).toBeNull();
+});
+
+it('keeps the full task title on the keyboard-accessible route', async () => {
+  const user = userEvent.setup();
+  const workspace = workspaceFixture();
+  const task = workspace.agents[0]!;
+  const title = 'Review the complete deployment plan before the scheduled maintenance window';
+  const onNavigate = vi.fn();
+  renderOverview({ ...workspace, agents: [{ ...task, ownerTitle: title }] }, onNavigate);
+
+  const link = screen.getByRole('link', { name: title });
+  await user.tab();
+  expect(link).toHaveFocus();
+  await user.keyboard('{Enter}');
+  expect(onNavigate).toHaveBeenCalledWith({ kind: 'agent', agentId: task.id });
+});
+
+it('shows the empty state when a workspace still lists a deleted task', () => {
+  renderOverview(workspaceFixture('deleted'));
+
+  expect(screen.getByText('No tasks yet')).toBeVisible();
+  expect(screen.getByText('Tasks started in this environment will appear here.')).toBeVisible();
+  expect(screen.queryByRole('link', { name: 'Agent one' })).not.toBeInTheDocument();
+});
+
+it('keeps Tasks pending when the retained empty list predates a new Workspace', () => {
+  render(
+    <SandboxOverview
+      sandbox={sandboxFixture()}
+      contents={{ agents: [], workspaces: [], failed: false }}
+      permissions={permissions}
+      onAction={vi.fn()}
+      onRetry={vi.fn()}
+      onSelect={vi.fn()}
+      onNavigate={vi.fn()}
+    />,
+  );
+
+  const tasks = within(screen.getByRole('region', { name: 'Tasks' }));
+  expect(tasks.getByRole('status', { name: 'Loading tasks' })).toBeVisible();
+  expect(tasks.queryByText('No tasks yet')).not.toBeInTheDocument();
+  expect(tasks.queryByText('0 in this environment')).not.toBeInTheDocument();
+});
+
+it('explains that the task list is unavailable after a total read failure', async () => {
+  const onRetry = vi.fn();
+  render(
+    <SandboxOverview
+      sandbox={sandboxFixture()}
+      contents={{ agents: [], workspaces: [], failed: true }}
+      permissions={permissions}
+      onAction={vi.fn()}
+      onRetry={onRetry}
+      onSelect={vi.fn()}
+      onNavigate={vi.fn()}
+    />,
+  );
+
+  const tasks = within(screen.getByRole('region', { name: 'Tasks' }));
+  expect(tasks.getByText('Tasks not reported')).toBeVisible();
+  expect(tasks.getByText('A current task list is unavailable.')).toBeVisible();
+  expect(tasks.queryByText('No tasks yet')).not.toBeInTheDocument();
+  expect(tasks.queryByText('0 in this environment')).not.toBeInTheDocument();
+  await userEvent.click(tasks.getByRole('button', { name: 'Try again' }));
+  expect(onRetry).toHaveBeenCalledOnce();
+});
+
+it.each([
+  ['/home/cma/project', '/home/cma/project'],
+  ['/home/cma/ac12ac12ac12ac12ac12ac12ac12ac12', 'chrono-bot'],
+  ['Workspace path could not be loaded', 'chrono-bot'],
+])('uses safe Workspace information in the Machine summary (%s)', (path, label) => {
+  renderOverview({ ...workspaceFixture(), path });
+
+  const machine = screen.getByText(/^Software version/);
+  expect(machine).toHaveTextContent(label);
+  if (path !== label) expect(machine).not.toHaveTextContent(path);
+});
+
+it('previews five tasks and lets the user expand and collapse the list', async () => {
+  const user = userEvent.setup();
+  const workspace = workspaceFixture();
+  const task = workspace.agents[0]!;
+  const agents = Array.from({ length: 6 }, (_, index) => ({
+    ...task,
+    id: `fixture-agent-${index + 1}`,
+    title: `Fixture task ${index + 1}`,
+  }));
+  renderOverview({ ...workspace, agents, agentCount: agents.length });
+
+  expect(screen.getAllByRole('link', { name: /^Fixture task / })).toHaveLength(5);
+  expect(screen.queryByRole('link', { name: 'Fixture task 6' })).not.toBeInTheDocument();
+
+  await user.click(screen.getByRole('button', { name: 'View all tasks' }));
+  expect(screen.getByRole('link', { name: 'Fixture task 6' })).toBeVisible();
+
+  await user.click(screen.getByRole('button', { name: 'Show fewer tasks' }));
+  expect(screen.getAllByRole('link', { name: /^Fixture task / })).toHaveLength(5);
+  expect(screen.queryByRole('link', { name: 'Fixture task 6' })).not.toBeInTheDocument();
+});

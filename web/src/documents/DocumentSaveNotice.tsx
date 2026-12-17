@@ -1,13 +1,82 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type Ref } from 'react';
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { Button } from '../ui/Button';
 import { IconCopyOutline16, IconRefreshOutline16, IconWarningOutline16 } from '../ui/icons';
 import './DocumentSaveNotice.css';
+
+export function DocumentSaveButton({
+  ref,
+  unavailable,
+  pending,
+  onSave,
+}: {
+  readonly ref?: Ref<HTMLButtonElement>;
+  readonly unavailable: boolean;
+  readonly pending: boolean;
+  readonly onSave: () => Promise<void>;
+}) {
+  return (
+    <Button
+      ref={ref}
+      size="sm"
+      variant="primary"
+      disabled={unavailable && !pending}
+      aria-disabled={pending}
+      onClick={() => {
+        if (!unavailable && !pending) void onSave();
+      }}
+    >
+      Save
+    </Button>
+  );
+}
+
+export function DocumentSaveStatus({
+  busy,
+  conflict,
+  pending,
+  dirty,
+  preview,
+}: {
+  readonly busy: boolean;
+  readonly conflict: boolean;
+  readonly pending: boolean;
+  readonly dirty: boolean;
+  readonly preview: boolean;
+}) {
+  return (
+    <AsyncStatus
+      as="span"
+      live="polite"
+      className="document-workspace__save-status document-page__save-status"
+      data-dirty={dirty || undefined}
+      data-unconfirmed={(pending && !busy) || undefined}
+    >
+      {busy
+        ? 'Saving…'
+        : conflict
+          ? 'Version changed'
+          : pending
+            ? 'Save not confirmed'
+            : dirty
+              ? 'Unsaved changes'
+              : 'Saved'}
+      {preview && dirty && !busy && !conflict ? (
+        <>
+          {' · '}
+          <span>Switch to Edit to save</span>
+        </>
+      ) : null}
+    </AsyncStatus>
+  );
+}
 
 interface DocumentSaveNoticeProps {
   readonly text: string;
   readonly busy: boolean;
   readonly canRetry: boolean;
   readonly error?: string;
+  readonly ref?: Ref<HTMLElement>;
   readonly onRetry: () => void;
 }
 
@@ -16,6 +85,7 @@ export function DocumentSaveNotice({
   busy,
   canRetry,
   error,
+  ref,
   onRetry,
 }: DocumentSaveNoticeProps) {
   const titleId = useId();
@@ -45,7 +115,7 @@ export function DocumentSaveNotice({
   };
   const copied = copy?.text === text && copy.state === 'copied';
   return (
-    <section className="document-save-notice" aria-labelledby={titleId}>
+    <section className="document-save-notice" aria-labelledby={titleId} ref={ref}>
       <div className="document-save-notice__message" role={busy ? undefined : 'alert'}>
         <h2 id={titleId}>
           <IconWarningOutline16 />
@@ -67,8 +137,11 @@ export function DocumentSaveNotice({
         <Button
           variant="primary"
           icon={<IconRefreshOutline16 />}
-          disabled={busy || !canRetry}
-          onClick={onRetry}
+          disabled={!busy && !canRetry}
+          aria-disabled={busy}
+          onClick={() => {
+            if (!busy && canRetry) onRetry();
+          }}
         >
           Retry same save
         </Button>

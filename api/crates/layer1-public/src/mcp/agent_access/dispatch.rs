@@ -20,11 +20,37 @@ pub(super) async fn invoke(state: &AccessState, capability: &str, rpc: Rpc) -> R
             Err(_) => return rpc_error(id, -32602, "Invalid tool arguments"),
         };
         if matches!(call.name.as_str(), "publish_document" | "update_document") {
-            return super::documents::invoke(state, capability, id, &call.name, call.arguments)
-                .await;
+            // Setup RPCs share this future, so avoid embedding tool execution state.
+            return Box::pin(super::documents::invoke(
+                state,
+                capability,
+                id,
+                &call.name,
+                call.arguments,
+            ))
+            .await;
         }
         if call.name == "describe_deliverable" {
-            return super::deliverables::invoke(state, capability, id, call.arguments).await;
+            return Box::pin(super::deliverables::invoke(
+                state,
+                capability,
+                id,
+                call.arguments,
+            ))
+            .await;
+        }
+        if call.name == super::computer_recovery::NAME {
+            return Box::pin(super::computer_recovery::invoke(
+                state,
+                capability,
+                &requester,
+                id,
+                call.arguments,
+            ))
+            .await;
+        }
+        if call.name == super::catalog::NAME && state.admission.supports_catalog_lookup() {
+            return Box::pin(super::catalog::invoke(state, requester, id, call.arguments)).await;
         }
         if call.name != TOOL {
             return rpc_error(id, -32602, "Unknown tool");
@@ -48,8 +74,20 @@ pub(super) async fn invoke(state: &AccessState, capability: &str, rpc: Rpc) -> R
                     AgentAccessError::NotFound | AgentAccessError::Forbidden => {
                         "This Agent can no longer request access"
                     }
-                    AgentAccessError::OwnerAuthorityRequired | AgentAccessError::ServiceConnectionRequired => {
+                    AgentAccessError::OwnerAuthorityRequired | AgentAccessError::ServiceConnectionRequired | AgentAccessError::StaleGithubApproval => {
                         "The owner must authorize the requested service and backing resources"
+                    }
+                    AgentAccessError::CatalogChanged => "The service listing changed. Verify the listing before requesting access.",
+                    AgentAccessError::CatalogSlugCollision => {
+                        return result(id, super::catalog::reply(json!({
+                            "status":"unavailable","retryable":false,"reason":error.to_string()
+                        })));
+                    }
+                    AgentAccessError::CatalogUnlisted => {
+                        return result(id, super::catalog::reply(json!({"status":"unlisted"})));
+                    }
+                    AgentAccessError::CatalogUnavailable => {
+                        return result(id, super::catalog::reply(json!({"status":"unavailable","retryable":true})));
                     }
                     AgentAccessError::Unavailable => {
                         "Access request could not be confirmed; retry with the same request_key"
@@ -99,38 +137,52 @@ pub(super) async fn invoke(state: &AccessState, capability: &str, rpc: Rpc) -> R
             if !valid {
                 return rpc_error(id, -32602, "Invalid initialize parameters");
             }
-            result(
-                id,
-                json!({
-                    "protocolVersion":VERSION,
-                    "serverInfo":{"name":"cma-agent-access","version":"1"},
-                    "capabilities":{"tools":{"listChanged":false}},
-                    "instructions":format!("Use agent_key_scope_revision when a required NyxID service lacks permission. Reuse request_key only to recover or observe the same attempt. When status is failed and the owner asks to retry, submit the returned next_request as a new attempt; keep that new key on transport retries. Failed attempts retain their history and do not grant consent to a new attempt. Wait for owner approval and CMA confirmation before retrying the service. {}", if state.documents.is_some() { super::documents::INSTRUCTIONS } else { "" }),
-                }),
-            )
+            result(id, state.initialize_result.clone())
         }
         "ping" => result(id, json!({})),
         "tools/list" => {
             if rpc.params.get("cursor").is_some() {
                 return rpc_error(id, -32602, "This tool list has no continuation cursor");
             }
-            let mut tools = list();
-            if state.documents.is_some() {
-                tools["tools"]
-                    .as_array_mut()
-                    .expect("static tool list")
-                    .extend(super::documents::list());
-            }
-            if state.deliverables.is_some() {
-                tools["tools"]
-                    .as_array_mut()
-                    .expect("static tool list")
-                    .push(super::deliverables::tool());
-            }
-            result(id, tools)
+            result(id, state.tools_list.clone())
         }
         _ => rpc_error(id, -32601, "Method not found"),
     }
+}
+
+pub(super) fn initialize_result(has_documents: bool) -> Value {
+    json!({
+        "protocolVersion": VERSION,
+        "serverInfo": {"name": "cma-agent-access", "version": "1"},
+        "capabilities": {"tools": {"listChanged": false}},
+        "instructions": format!(
+            "Use agent_key_scope_revision when a required NyxID service lacks permission. Reuse request_key only to recover or observe the same attempt. When status is failed and the owner asks to retry, submit the returned next_request as a new attempt; keep that new key on transport retries. Failed attempts retain their history and do not grant consent to a new attempt. Wait for owner approval and CMA confirmation before retrying the service. {}",
+            if has_documents { super::documents::INSTRUCTIONS } else { "" }
+        ),
+    })
+}
+
+pub(super) fn tools_list(
+    has_documents: bool,
+    has_deliverables: bool,
+    has_computer_recovery: bool,
+    has_catalog: bool,
+) -> Value {
+    let mut tools = list();
+    let entries = tools["tools"].as_array_mut().expect("static tool list");
+    if has_documents {
+        entries.extend(super::documents::list());
+    }
+    if has_deliverables {
+        entries.push(super::deliverables::tool());
+    }
+    if has_computer_recovery {
+        entries.push(super::computer_recovery::tool());
+    }
+    if has_catalog {
+        entries.push(super::catalog::tool());
+    }
+    tools
 }
 
 #[derive(Deserialize)]
@@ -153,7 +205,7 @@ fn list() -> Value {
             "properties":{
                 "request_key":{"type":"string","minLength":1,"maxLength":128,"pattern":"^[A-Za-z0-9_.:-]+$","description":"Stable idempotency key for this exact attempt. Reuse for transport retries or observation. A failed result is permanent for this key; an owner-requested new attempt uses next_request's fresh key and retry_of."},
                 "retry_of":{"type":"string","pattern":"^aar_[a-f0-9]{64}$","description":"Failed request ID being retried. Use the fresh request_key from next_request. The failed record remains unchanged and the new attempt requires fresh owner approval. Active, denied or succeeded requests cannot be retried this way."},
-                "services":{"type":"array","minItems":1,"maxItems":32,"uniqueItems":true,"description":"Canonical NyxID service slugs, not display names. This runtime's genuine gh CLI routes GitHub API requests through api-github (GitHub OAuth); request api-github for that access, not the unregistered slug github. Other services remain independent capabilities: granting api-github-pat does not configure this gh route. This API connection does not authenticate native git clone/fetch/push.","items":{"type":"string","minLength":1,"maxLength":128,"pattern":"^[A-Za-z0-9_-]+$"}},
+                "services":{"type":"array","minItems":1,"maxItems":32,"uniqueItems":true,"description":"Canonical NyxID service slugs, not display names. Request only the missing service slugs. The owner's approval must retain all required and currently granted services. This runtime's genuine gh CLI routes GitHub API requests through api-github (GitHub OAuth); request api-github for that access, not the unregistered slug github. Other services remain independent capabilities: granting api-github-pat does not configure this gh route. This API connection does not authenticate native git clone/fetch/push.","items":{"type":"string","minLength":1,"maxLength":128,"pattern":"^[A-Za-z0-9_-]+$"}},
                 "reason":{"type":"string","minLength":1,"maxLength":2048,"description":"Explain to the owner why the Agent needs these services."},
             },
         },

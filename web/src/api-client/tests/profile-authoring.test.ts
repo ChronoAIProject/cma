@@ -42,6 +42,7 @@ it('uses authenticated exact paths and retains literal versions, query encoding,
     {
       id: 'github',
       catalog_id: 'canonical-github',
+      detail_url: 'https://catalog.example.test/services/canonical-github',
       name: 'GitHub',
       description: 'Repository access',
       private_data: 'not projected',
@@ -51,6 +52,7 @@ it('uses authenticated exact paths and retains literal versions, query encoding,
     {
       id: 'github',
       catalog_id: 'canonical-github',
+      detail_url: 'https://catalog.example.test/services/canonical-github',
       name: 'GitHub',
       description: 'Repository access',
     },
@@ -82,6 +84,74 @@ it('uses authenticated exact paths and retains literal versions, query encoding,
     expect(headers.get('Idempotency-Key')).toBeNull();
   }
 });
+
+const requestedService = { id: 'paper-review', catalog_id: 'catalog-review', name: 'Paper Review' };
+const requestableCatalog = { view: 'requestable', complete: true, items: [requestedService] };
+
+it('reads requestable services as a complete owner catalog without requiring a connection', async () => {
+  const t = transport();
+  t.answer({
+    ...requestableCatalog,
+    items: [{ ...requestedService, auth_method: 'none', connected: false }],
+  });
+  await expect(t.client.profileAuthoring.requestableServices()).resolves.toEqual({
+    kind: 'complete',
+    items: [requestedService],
+  });
+  expect(t.calls[0]?.url).toBe(
+    'https://cma.example.test/api/v1/profile-authoring/services?view=requestable',
+  );
+  expect(t.calls[0]?.init.method).toBe('GET');
+  expect(t.calls[0]?.init.body).toBeUndefined();
+
+  t.answer({ ...requestableCatalog, items: [] });
+  await expect(t.client.profileAuthoring.requestableServices()).resolves.toEqual({
+    kind: 'complete',
+    items: [],
+  });
+  t.answer([requestedService]);
+  await expect(t.client.profileAuthoring.requestableServices()).resolves.toEqual({
+    kind: 'unsupported',
+  });
+});
+
+it.each([
+  { ...requestableCatalog, view: 'authoring' },
+  { ...requestableCatalog, complete: false },
+  {
+    ...requestableCatalog,
+    items: [requestedService, { ...requestedService, catalog_id: 'second' }],
+  },
+  { ...requestableCatalog, items: [requestedService, { ...requestedService, id: 'different' }] },
+  { ...requestableCatalog, items: [{ id: 'review', name: 'Missing identity' }] },
+  { ...requestableCatalog, items: [{ ...requestedService, id: 'unknown/service' }] },
+  { ...requestableCatalog, items: [{ ...requestedService, name: 'Review\u202e' }] },
+  { ...requestableCatalog, items: [{ ...requestedService, name: ' ' }] },
+  {
+    ...requestableCatalog,
+    items: Array.from({ length: 1001 }, (_, i) => ({
+      ...requestedService,
+      id: 'service-' + i,
+      catalog_id: 'catalog-' + i,
+    })),
+  },
+])('rejects invalid requestable catalogs (%#)', async (payload) => {
+  const t = transport();
+  t.answer(payload);
+  await expect(t.client.profileAuthoring.requestableServices()).rejects.toBeInstanceOf(
+    ProtocolError,
+  );
+});
+
+it.each([401, 403, 429, 503])(
+  'preserves requestable catalog refusal or outage (%s)',
+  async (status) => {
+    const t = transport();
+    t.answer({ status, code: 'catalog_unavailable', detail: 'Catalog unavailable' }, status);
+    await expect(t.client.profileAuthoring.requestableServices()).rejects.toMatchObject({ status });
+    expect(t.calls).toHaveLength(1);
+  },
+);
 
 it('resolves repositories using a read-only POST and preserves omitted reference semantics', async () => {
   const t = transport();

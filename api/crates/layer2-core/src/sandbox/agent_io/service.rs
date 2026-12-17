@@ -22,7 +22,7 @@ impl crate::sandbox::AgentReadService {
             .log(caller, id, after, limit)
             .await?
             .into_iter()
-            .map(Into::into)
+            .filter_map(|entry| super::AgentEvent::try_from(entry).ok())
             .collect())
     }
 }
@@ -36,6 +36,16 @@ impl AgentOperationService {
         caller: &Caller,
         id: &AgentId,
         command: AgentCommand,
+    ) -> Result<AgentMessageOutcome, AgentOperationError> {
+        self.execute_input(caller, id, command, None).await
+    }
+
+    pub(super) async fn execute_input(
+        &self,
+        caller: &Caller,
+        id: &AgentId,
+        command: AgentCommand,
+        admitted: Option<&super::AdmittedAgentCommand>,
     ) -> Result<AgentMessageOutcome, AgentOperationError> {
         self.require_owner_authority(caller)?;
         if command.external_event().is_some() && self.execution_authority.is_none() {
@@ -57,6 +67,9 @@ impl AgentOperationService {
                 }
                 let text = input.into_text()?;
                 match order {
+                    AgentInputOrder::AfterLatestTurn { .. } => Err(super::input::invalid(
+                        "conditional input requires durable admission",
+                    )),
                     AgentInputOrder::Append | AgentInputOrder::InterruptAfterTurn { .. } => {
                         self.execute_message(caller, id, text, metadata, task_acceptance.as_ref())
                             .await
@@ -79,7 +92,7 @@ impl AgentOperationService {
                 .await
                 .map(AgentMessageOutcome::Dispatched),
             AgentCommand::Interrupt => self
-                .execute_interrupt(caller, id)
+                .execute_interrupt(caller, id, admitted)
                 .await
                 .map(AgentMessageOutcome::Dispatched),
             AgentCommand::AnswerApproval {

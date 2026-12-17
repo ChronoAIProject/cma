@@ -8,7 +8,6 @@
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
 
 use super::SourceKind;
 use crate::{require_string, ValidationError};
@@ -34,7 +33,8 @@ pub const MAX_ALBUM_ID_BYTES: usize = 128;
 /// (transcripts, pixels, extracted text) never enters the Activity: the sealed
 /// activity digest covers only what the source reported, and derived content is
 /// produced on demand from the locator.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Attachment {
     /// Stable, non-secret identifier such as `telegram:<file_unique_id>`,
@@ -66,7 +66,8 @@ pub struct Attachment {
     pub emoji: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum AttachmentKind {
     Image,
@@ -82,7 +83,8 @@ pub enum AttachmentKind {
 /// carry retrieval authority: the NyxID message ID stays inside the sealed reply
 /// address, and every fetch is authorized by the event_ref that sealed the
 /// activity. Each type is valid only with its matching activity source.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case", tag = "type", deny_unknown_fields)]
 pub enum AttachmentSource {
     /// Exact resource of an authenticated native Lark/Feishu message.
@@ -169,7 +171,8 @@ impl fmt::Debug for Redacted {
 }
 
 /// The platform's own name for the media, finer than `AttachmentKind`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum MediaVariant {
     Photo,

@@ -60,6 +60,7 @@ impl PartialEq for Operation {
 }
 
 impl Operation {
+    #[cfg(test)]
     pub(crate) fn install_agent_skill(request: &layer3_adapter::AgentSkillInstallRequest) -> Self {
         let mut request = request.clone();
         // The supervisor routes archives through its local proxy. Persist only
@@ -87,6 +88,7 @@ impl Operation {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn add_worktree(request: &layer3_adapter::WorktreeRequest) -> Self {
         Self {
             operation_id: request.operation_id.clone(),
@@ -100,6 +102,7 @@ impl Operation {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn remove_worktree(request: &layer3_adapter::WorktreeRef) -> Self {
         Self {
             operation_id: request.operation_id.clone(),
@@ -112,6 +115,7 @@ impl Operation {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn create_agent_home(plan: &layer3_adapter::AgentHomePlan) -> Self {
         Self {
             operation_id: plan.operation_id.clone(),
@@ -123,6 +127,7 @@ impl Operation {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn open_agent(launch: &layer3_adapter::AgentLaunch) -> Self {
         Self {
             operation_id: launch.operation_id.clone(),

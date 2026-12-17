@@ -1,0 +1,241 @@
+.dialogPlacement.dialogPlacement {
+  max-block-size: calc(100dvh - 2 * var(--space-4));
+}
+
+@media (min-height: 481px) {
+  .dialogPlacement.dialogPlacement {
+    overflow: hidden;
+  }
+
+  .dialogPlacement > :has(> .bodyPlacement),
+  .dialogPlacement .bodyPlacement {
+    flex: 0 1 auto;
+    overflow: hidden;
+  }
+
+  .scroll {
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+}
+
+.form,
+.scroll {
+  min-block-size: 0;
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+}
+
+.scroll:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: -2px;
+}
+
+@media (max-width: 480px) {
+  .dialogPlacement .authorizationPlacement {
+    flex-basis: 100%;
+  }
+}
+
+@media (max-width: 360px) {
+  .dialogPlacement.dialogPlacement:has(.scroll[data-connection-error]) {
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+
+  .dialogPlacement:has(.scroll[data-connection-error]) > :has(> .bodyPlacement),
+  .dialogPlacement:has(.scroll[data-connection-error]) .bodyPlacement {
+    flex: none;
+    overflow: visible;
+  }
+
+  .scroll[data-connection-error] {
+    overflow: visible;
+  }
+}
+
+.wizard {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.description {
+  margin: 0;
+  color: var(--dsw-alias-label-secondary);
+  font: var(--dsw-font-s-14);
+  overflow-wrap: anywhere;
+}
+
+.checking {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  color: var(--dsw-alias-label-secondary);
+  font: var(--dsw-font-s-14);
+  background: var(--dsw-alias-bg-layer-1);
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 12px;
+}
+
+.checking p {
+  margin: 0;
+}
+
+.summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+
+.count {
+  margin: 0;
+  color: var(--dsw-alias-label-primary);
+  font: var(--dsw-font-xs-strong-13);
+}
+
+.progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.progressSegment {
+  width: 22px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--dsw-alias-border-l2);
+}
+
+.progressSegmentDone {
+  background: var(--dsw-alias-state-success-primary);
+}
+
+.group {
+  container-type: inline-size;
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.groupTitle {
+  margin: 0;
+  color: var(--dsw-alias-label-secondary);
+  font: var(--dsw-font-xxs-strong-12);
+}
+
+.emptyGroup {
+  margin: 0;
+  padding: 12px 16px;
+  color: var(--dsw-alias-label-secondary);
+  font: var(--dsw-font-xs-13);
+}
+
+.statusChip {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  height: 22px;
+  padding: 0 8px;
+  color: var(--dsw-alias-label-primary);
+  font: var(--dsw-font-xxs-strong-12);
+  white-space: nowrap;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 6px;
+}
+
+.statusChip[data-tone='warning'] {
+  color: var(--dsw-alias-state-warn-label);
+}
+
+.handoff {
+  display: grid;
+  gap: 12px;
+}
+
+.handoffHeader {
+  display: grid;
+  gap: 4px;
+}
+
+.handoffTitle {
+  margin: 0;
+  color: var(--dsw-alias-label-primary);
+  font: var(--dsw-font-s-strong-14);
+}
+
+.handoffCopy {
+  margin: 0;
+  color: var(--dsw-alias-label-secondary);
+  font: var(--dsw-font-xs-13);
+}
+
+.codePlate {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  background: var(--dsw-alias-bg-layer-2);
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 10px;
+}
+
+.code {
+  color: var(--dsw-alias-label-primary);
+  font-family: var(--ds-font-family-code);
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 26px;
+  letter-spacing: 0.14em;
+  overflow-wrap: anywhere;
+}
+
+.handoffStatus {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  color: var(--dsw-alias-label-secondary);
+  font: var(--dsw-font-xs-13);
+}
+
+.handoffStatus p {
+  margin: 0;
+}
+
+.sameTabLink {
+  display: inline-flex;
+  align-items: center;
+  margin-inline-end: auto;
+  color: var(--dsw-alias-brand-text);
+  font: var(--dsw-font-xs-strong-13);
+  text-decoration: underline;
+  text-decoration-color: var(--dsw-alias-border-l3);
+  text-underline-offset: 3px;
+  border-radius: 4px;
+}
+
+.sameTabLink:hover {
+  text-decoration-color: var(--dsw-alias-brand-text);
+}
+
+.sameTabLink:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.inlineActions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}

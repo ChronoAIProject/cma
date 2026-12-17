@@ -15,6 +15,7 @@ use crate::media::{
     text::TextDocument,
 };
 use cmaeg_core::activity::Attachment;
+use cmaeg_tools::attachments as pure;
 use std::sync::Arc;
 
 /// One derivation's outcome within the call's wait.
@@ -39,11 +40,8 @@ impl From<JobOutcome<Derived, DeriveError>> for Part {
 /// A view under construction, with the images selected for it.
 pub(super) struct Built {
     pub(super) view: AttachmentView,
-    page: u32,
-    images: Vec<(AttachmentImageOrigin, NormalizedImage)>,
-    pub(super) notices: Vec<String>,
-    /// Kept apart so it always comes last.
-    transcript_notice: Option<String>,
+    images: Vec<Option<NormalizedImage>>,
+    composer: pure::Composer<Reason>,
 }
 
 impl Built {
@@ -68,137 +66,115 @@ impl Built {
                 notice: None,
                 download: None,
             },
-            page,
             images: Vec::new(),
-            notices: Vec::new(),
-            transcript_notice: None,
+            composer: pure::Composer::new(
+                page,
+                MAX_RESULT_IMAGE_BYTES,
+                pure::Reasons {
+                    not_found: Reason::NotFound,
+                    images_truncated: Reason::ImagesTruncated,
+                },
+            ),
         }
     }
 
     pub(super) fn pending(&mut self, retry_after_ms: u32) {
-        self.view.status = AttachmentStatus::Pending;
-        self.view.retry_after_ms = Some(retry_after_ms);
+        self.composer.pending(retry_after_ms);
     }
 
     pub(super) fn unavailable(&mut self, reason: Reason) {
-        self.view.status = AttachmentStatus::Unavailable;
-        self.view.reason = Some(reason);
+        self.composer.unavailable(reason);
     }
 
-    /// Use a ready artifact. False when the requested text page is past the
-    /// last one; the text still says how many pages exist.
+    pub(super) fn push_notice(&mut self, notice: String) {
+        self.composer.push_notice(notice);
+    }
+
     pub(super) fn take(&mut self, derived: &Derived) -> bool {
+        let artifact = self.adapt_derived(derived);
+        self.composer.take(artifact)
+    }
+
+    fn image(&mut self, image: &NormalizedImage) -> pure::Image {
+        let handle = self.images.len();
+        self.images.push(Some(copy(image)));
+        pure::Image {
+            handle,
+            encoded_bytes: image.bytes.len(),
+            at_ms: image.at_ms,
+        }
+    }
+
+    fn adapt_derived<'a>(&mut self, derived: &'a Derived) -> pure::Artifact<'a> {
         match derived {
-            Derived::Image(image) => {
-                self.images
-                    .push((AttachmentImageOrigin::Normalized, copy(image)));
-                true
-            }
+            Derived::Image(image) => pure::Artifact::Image(self.image(image)),
             Derived::Visuals(frames) => {
-                let mut frames: Vec<_> = frames.iter().collect();
-                frames.sort_by_key(|frame| frame.at_ms);
-                for frame in frames {
-                    // Decided per image: a keyframe set can fall back to the
-                    // platform thumbnail.
-                    let origin = if frame.at_ms.is_some() {
-                        AttachmentImageOrigin::Keyframe
-                    } else {
-                        AttachmentImageOrigin::PlatformThumbnail
-                    };
-                    self.images.push((origin, copy(frame)));
-                }
-                true
+                pure::Artifact::Visuals(frames.iter().map(|image| self.image(image)).collect())
             }
-            Derived::Text(document) => self.text(AttachmentTextSource::Document, document),
+            Derived::Text(document) => pure::Artifact::Text(pages(document)),
             Derived::Transcript {
                 document,
                 truncated_at_seconds,
                 ..
-            } => {
-                self.transcript_notice = truncated_at_seconds.map(|seconds| {
-                    format!(
-                        "transcript covers only the first {} of the audio",
-                        clock(seconds)
-                    )
-                });
-                self.text(AttachmentTextSource::Transcript, document)
-            }
-            Derived::Metadata { mime, .. } => {
-                self.view.detected_type = Some((*mime).to_owned());
-                true
-            }
-            // Excerpts belong to turn input; no view requests one.
-            Derived::Excerpt { .. } => true,
+            } => pure::Artifact::Transcript {
+                document: pages(document),
+                truncated_at_seconds: *truncated_at_seconds,
+            },
+            Derived::Metadata { mime, .. } => pure::Artifact::Metadata(mime),
+            Derived::Excerpt { .. } => pure::Artifact::Excerpt,
         }
     }
 
-    /// Set the requested page; false when it is past the last page.
-    fn text(&mut self, source: AttachmentTextSource, document: &TextDocument) -> bool {
-        let pages = u32::try_from(document.pages.len()).unwrap_or(u32::MAX);
-        let content = self
-            .page
-            .checked_sub(1)
-            .and_then(|position| usize::try_from(position).ok())
-            .and_then(|position| document.pages.get(position));
-        self.view.text = Some(AttachmentText {
-            source,
-            content: content.cloned().unwrap_or_default(),
-            page: self.page,
-            pages,
-            truncated: document.truncated,
-        });
-        content.is_some()
+    fn adapt_part<'a>(&mut self, part: &'a Part) -> pure::Part<'a, Reason> {
+        match part {
+            Part::Ready(derived) => pure::Part::Ready(self.adapt_derived(derived)),
+            Part::Pending(after) => pure::Part::Pending(*after),
+            Part::Failed(reason) => pure::Part::Failed(pure::Failure {
+                reason: *reason,
+                label: reason.as_str(),
+            }),
+        }
     }
 
-    /// A video's `auto` view is ready when either part is; the other part's
-    /// outcome goes into the notice. When both fail, the transcript's reason
-    /// is the view's, because the transcript is the primary content.
     pub(super) fn video(&mut self, frames: Part, transcript: Part) {
-        let mut retry = None;
-        let mut ready = false;
-        let mut failures = Vec::new();
-        for (label, part) in [("frames", frames), ("transcript", transcript)] {
-            match part {
-                Part::Ready(derived) => {
-                    if self.take(&derived) {
-                        ready = true;
-                    } else {
-                        self.notices.push(format!("{label} unavailable: not_found"));
-                        failures.push(Reason::NotFound);
-                    }
-                }
-                Part::Pending(after) => {
-                    self.notices.push(format!("{label} pending"));
-                    retry = Some(retry.map_or(after, |current: u32| current.min(after)));
-                }
-                Part::Failed(reason) => {
-                    self.notices
-                        .push(format!("{label} unavailable: {}", reason.as_str()));
-                    failures.push(reason);
-                }
-            }
-        }
-        if ready {
-            return;
-        }
-        if let Some(after) = retry {
-            self.pending(after);
-        } else if let Some(reason) = failures.last() {
-            self.unavailable(*reason);
-        }
+        let frames = self.adapt_part(&frames);
+        let transcript = self.adapt_part(&transcript);
+        self.composer.video(frames, transcript);
     }
 
-    /// Select images within [`MAX_RESULT_IMAGE_BYTES`], in order, and
-    /// compose the notice.
     pub(super) fn finish(mut self) -> AttachmentRead {
+        let composition = self.composer.finish();
+        self.view.status = match composition.status {
+            pure::Status::Ready => AttachmentStatus::Ready,
+            pure::Status::Pending => AttachmentStatus::Pending,
+            pure::Status::Unavailable => AttachmentStatus::Unavailable,
+        };
+        self.view.reason = composition.reason;
+        self.view.retry_after_ms = composition.retry_after_ms;
+        self.view.text = composition.text.map(|text| AttachmentText {
+            source: match text.source {
+                pure::TextSource::Document => AttachmentTextSource::Document,
+                pure::TextSource::Transcript => AttachmentTextSource::Transcript,
+            },
+            content: text.content,
+            page: text.page,
+            pages: text.pages,
+            truncated: text.truncated,
+        });
+        if let Some(mime) = composition.detected_type {
+            self.view.detected_type = Some(mime);
+        }
+        self.view.notice = composition.notice;
         let mut images = Vec::new();
-        let mut raw_image_bytes = 0;
-        let offered = self.images.len();
-        for (origin, image) in self.images {
-            if raw_image_bytes + image.bytes.len() > MAX_RESULT_IMAGE_BYTES {
-                break;
-            }
-            raw_image_bytes += image.bytes.len();
+        for selected in composition.images {
+            let image = self.images[selected.handle]
+                .take()
+                .expect("selected image exists once");
+            let origin = match selected.origin {
+                pure::ImageOrigin::Normalized => AttachmentImageOrigin::Normalized,
+                pure::ImageOrigin::Keyframe => AttachmentImageOrigin::Keyframe,
+                pure::ImageOrigin::PlatformThumbnail => AttachmentImageOrigin::PlatformThumbnail,
+            };
             self.view.images.push(AttachmentImage {
                 origin,
                 mime_type: image.mime.to_owned(),
@@ -209,22 +185,18 @@ impl Built {
             });
             images.push(image);
         }
-        let omitted = offered - images.len();
-        if omitted > 0 {
-            self.view.reason = Some(Reason::ImagesTruncated);
-            self.notices.push(format!(
-                "{omitted} image(s) omitted: one result carries at most 1 MiB of images"
-            ));
-        }
-        self.notices.extend(self.transcript_notice);
-        if !self.notices.is_empty() {
-            self.view.notice = Some(self.notices.join("; "));
-        }
         AttachmentRead {
             view: self.view,
             images,
-            raw_image_bytes,
+            raw_image_bytes: composition.raw_image_bytes,
         }
+    }
+}
+
+fn pages(document: &TextDocument) -> pure::TextPages<'_> {
+    pure::TextPages {
+        pages: &document.pages,
+        truncated: document.truncated,
     }
 }
 
@@ -236,16 +208,6 @@ fn copy(image: &NormalizedImage) -> NormalizedImage {
         width: image.width,
         height: image.height,
         at_ms: image.at_ms,
-    }
-}
-
-/// `m:ss` below one hour, `h:mm:ss` from one hour.
-fn clock(seconds: u32) -> String {
-    let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
-    if hours > 0 {
-        format!("{hours}:{minutes:02}:{seconds:02}")
-    } else {
-        format!("{minutes}:{seconds:02}")
     }
 }
 
@@ -272,7 +234,7 @@ mod tests {
     #[test]
     fn a_truncated_transcript_carries_the_notice_last() {
         let mut built = Built::new(0, &voice(), 1);
-        built.notices.push("first".into());
+        built.push_notice("first".into());
         assert!(built.take(&transcript(&["words"], Some(600))));
         let read = built.finish();
         assert_eq!(read.view.status, AttachmentStatus::Ready);
@@ -301,8 +263,13 @@ mod tests {
 
     #[test]
     fn clock_shows_hours_only_from_one_hour() {
-        assert_eq!(clock(59), "0:59");
-        assert_eq!(clock(3_599), "59:59");
-        assert_eq!(clock(3_600), "1:00:00");
+        for (seconds, clock) in [(59, "0:59"), (3_599, "59:59"), (3_600, "1:00:00")] {
+            let mut built = Built::new(0, &voice(), 1);
+            assert!(built.take(&transcript(&["words"], Some(seconds))));
+            assert_eq!(
+                built.finish().view.notice.unwrap(),
+                format!("transcript covers only the first {clock} of the audio")
+            );
+        }
     }
 }

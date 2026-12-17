@@ -1,7 +1,9 @@
 import type { ApprovalDecision } from './controller';
 import type { ApprovalRequest } from './model';
 import { Button } from '../ui/Button';
-import { CharacterAvatar } from '../character/CharacterAvatar';
+import { AgentMascot } from '../brand/AgentMascot';
+import { ExternalApprovalCard } from './ExternalApprovalCard';
+import type { ExternalApprovalReviewPolicy } from './externalApproval';
 import './ApprovalCard.css';
 
 /**
@@ -28,23 +30,37 @@ export function ApprovalCard({
   busy,
   readOnly,
   onApproval,
+  active = false,
+  reviewPolicy,
+  hideCharacter,
 }: {
   readonly approval: ApprovalRequest;
   readonly busy: boolean;
   readonly readOnly: boolean;
   readonly onApproval: (id: string, decision: ApprovalDecision) => void;
+  readonly active?: boolean;
+  readonly reviewPolicy?: ExternalApprovalReviewPolicy;
+  readonly hideCharacter?: boolean;
 }) {
+  if (approval.source === 'external')
+    return (
+      <ExternalApprovalCard
+        approval={approval}
+        policy={reviewPolicy}
+        active={active}
+        readOnly={readOnly}
+        hideCharacter={hideCharacter}
+      />
+    );
   const heading = `approval-${approval.id}`;
   return (
     <section className="approval" aria-labelledby={heading}>
       <div className="approval__head">
-        {approval.decision === undefined ? (
-          // Only a request still waiting on a person carries the asking character (§28).
-          <CharacterAvatar
-            pose="approval"
-            tone="warning"
-            size={40}
-            className="approval__character"
+        {!hideCharacter && approval.decision === undefined ? (
+          <AgentMascot
+            visual={{ action: 'question', label: 'Waiting for approval' }}
+            size={32}
+            decorative
           />
         ) : null}
         <div className="approval__request">

@@ -18,6 +18,7 @@ pub enum AgentSourceKind {
     UserInterface,
     Api,
     Trigger,
+    Onboarding,
     Channel,
 }
 
@@ -100,7 +101,62 @@ pub struct AgentCommandEnvelope {
     pub command: AgentCommand,
 }
 
+pub const STARTUP_COMMAND_AUTHORITY_PREFIX: &str = "agent-startup:";
+
 impl AgentCommandEnvelope {
+    pub fn has_startup_command_authority(&self) -> bool {
+        self.authorization
+            .authority_id
+            .starts_with(STARTUP_COMMAND_AUTHORITY_PREFIX)
+    }
+
+    pub fn startup_command_operation(&self) -> Option<&str> {
+        self.authorization
+            .authority_id
+            .strip_prefix(STARTUP_COMMAND_AUTHORITY_PREFIX)
+            .filter(|operation| {
+                operation.len() == 64
+                    && operation
+                        .bytes()
+                        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+            })
+    }
+
+    pub fn is_first_message(&self) -> bool {
+        matches!(self.actor, AgentActor::Trigger { .. })
+            || matches!(
+                self.source.kind,
+                AgentSourceKind::Trigger | AgentSourceKind::Onboarding
+            )
+    }
+
+    pub fn is_ordinary_append(&self) -> bool {
+        self.is_interactive_followup()
+            && matches!(
+                self.command,
+                AgentCommand::Message {
+                    order: super::AgentInputOrder::Append,
+                    ..
+                }
+            )
+    }
+
+    pub fn is_interactive_followup(&self) -> bool {
+        self.continuation.is_none()
+            && matches!(
+                self.source.kind,
+                AgentSourceKind::UserInterface | AgentSourceKind::Api
+            )
+            && matches!(
+                self.command,
+                AgentCommand::Message {
+                    order: super::AgentInputOrder::Append
+                        | super::AgentInputOrder::InterruptAfterTurn { .. },
+                    ..
+                }
+            )
+    }
+
     /// Integrity checking is not authorization. Only the authorization service
     /// may select these identity fields before the ledger writes this record.
     pub fn validate_integrity(&self) -> Result<(), AgentOperationError> {

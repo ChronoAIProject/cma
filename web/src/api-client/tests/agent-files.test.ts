@@ -52,3 +52,15 @@ describe('persistent-home file response bounds', () => {
     ).toEqual(body);
   });
 });
+
+it.each([
+  { path: 'other.txt', new_path: 'renamed.txt' },
+  { path: 'source.txt', new_path: 'other.txt' },
+])('rejects a rename receipt with a mismatched path (%j)', async (receipt) => {
+  const fetch = vi.fn(async () => Response.json(receipt));
+  const client = createClient({ baseUrl: 'https://cma.example', fetch });
+  await expect(
+    client.agentFiles.rename('agent', { path: 'source.txt', new_path: 'renamed.txt' }),
+  ).rejects.toThrow(ProtocolError);
+  expect(fetch).toHaveBeenCalledTimes(1);
+});

@@ -47,36 +47,39 @@ export function registerRedesignHomeCases() {
         const input = page.getByLabel('Your task', { exact: true });
         if (state === 'empty') {
           await expect(page.getByRole('heading', { name: 'Give it a job.' })).toBeVisible();
-          await expect(page.getByText('Your next agent starts here')).toBeVisible();
-          await expect(page.getByText('Your first agent starts here')).toHaveCount(0);
+          await expect(
+            page.locator('.task-home__first-mascot .agent-mascot__poster'),
+          ).toBeVisible();
         } else
           await expect(
             page.getByRole('region', { name: 'Your crew' }).getByRole('button'),
           ).toHaveCount(3);
         if (state !== 'empty') {
           for (const card of await page.locator('.task-crew__card').all()) {
-            const top = await card.locator('.task-crew__top').boundingBox();
+            const poster = await card.locator('.agent-mascot').boundingBox();
             const title = await card.locator('strong').boundingBox();
-            expect(top).not.toBeNull();
+            expect(poster).not.toBeNull();
             expect(title).not.toBeNull();
-            expect(title!.y).toBeGreaterThanOrEqual(top!.y + top!.height);
+            expect(title!.x).toBeGreaterThanOrEqual(poster!.x + poster!.width);
           }
         }
         if (state === 'crew' || state === 'empty')
           await expect(page.getByRole('region', { name: 'Sandbox capacity' })).toHaveCount(0);
         if (state === 'near')
-          await expect(page.getByText('1 environment slot left', { exact: true })).toBeVisible();
+          await expect(page.getByText('1 slot left', { exact: true })).toBeVisible();
         if (state === 'full') {
           await input.fill('Draft a weekly summary of the sample project.');
-          await expect(page.getByText('All 5 Sandbox environment slots are in use')).toBeVisible();
-          await expect(page.getByText(/2 environments are being deleted/)).toBeVisible();
+          await expect(page.getByText('Environment limit reached')).toBeVisible();
+          await expect(page.getByRole('region', { name: 'Sandbox capacity' })).toHaveCount(1);
           await expect(page.getByText('5/5 Sandbox environments used')).toHaveCount(0);
           const manage = await page
             .getByRole('region', { name: 'Sandbox capacity' })
-            .getByRole('button', { name: 'Manage environments' })
+            .getByRole('button', { name: 'Environments' })
             .boundingBox();
           expect(manage!.y + manage!.height).toBeLessThan(900);
-          const templates = await page.locator('.task-home__templates').boundingBox();
+          const templates = await page
+            .getByRole('button', { name: 'Research', exact: true })
+            .boundingBox();
           expect(templates!.y).toBeLessThan(900);
           await expect(
             page.getByRole('button', { name: 'Start task', exact: true }),
@@ -101,14 +104,30 @@ export function registerRedesignHomeCases() {
         }
         await capture(page, info, theme, name);
         if (state === 'access-error') {
-          fixture.organizationsRecover();
-          await page
-            .getByRole('dialog', { name: 'Access' })
-            .getByRole('button', { name: 'Try again' })
-            .click();
+          const access = page.getByRole('dialog', { name: 'Access' });
+          const retry = access.getByRole('button', { name: 'Try again' });
+          let finishRecovery!: () => void;
+          fixture.organizationsRecover(
+            new Promise<void>((resolve) => {
+              finishRecovery = resolve;
+            }),
+          );
+          try {
+            await retry.click();
+            await expect(retry).toBeDisabled();
+            await expect(retry).toBeFocused();
+          } finally {
+            finishRecovery();
+          }
           await expect(page.getByText('Organization choices are available')).toBeVisible();
           await page.keyboard.press('Escape');
-          await expect(page.getByRole('button', { name: 'Review access' })).toBeFocused();
+          await expect(access).toBeHidden();
+          const review = page.getByRole('button', { name: 'Review access' });
+          await expect(review).toBeFocused();
+          await page.keyboard.press('Enter');
+          await expect(access).toBeVisible();
+          await page.keyboard.press('Escape');
+          await expect(review).toBeFocused();
           await expect(input).toHaveValue('Draft kept while organizations are unavailable');
         }
         if (state === 'capacity-error') {
@@ -135,9 +154,9 @@ export function registerRedesignHomeCases() {
         .fill('Draft a weekly summary of the sample project.');
       await page.getByRole('button', { name: 'Start task', exact: true }).click();
       await expect(page.getByRole('region', { name: 'Task preparation' })).toContainText(
-        'Preparation is still in progress.',
+        'Getting its cloud computer ready',
       );
-      await expect(page.getByRole('region', { name: 'Submitted task' })).toContainText(
+      await expect(page.getByRole('region', { name: 'Original request' })).toContainText(
         'Draft a weekly summary',
       );
       const original = structuredClone(fixture.writes);
@@ -150,8 +169,9 @@ export function registerRedesignHomeCases() {
       await capture(page, info, theme, '06-accepted');
       fixture.failStatus();
       await page.clock.runFor(1500);
-      await expect(page.getByText('The latest setup status is unconfirmed')).toBeVisible();
-      await expect(page.getByText(/Last confirmed: Preparing/)).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Setup updates interrupted' })).toBeVisible();
+      await page.getByText('Setup details', { exact: true }).click();
+      await expect(page.getByText('Request accepted', { exact: true })).toBeVisible();
       await expect(page.getByRole('button', { name: 'Start another task' })).toHaveCount(0);
       await capture(page, info, theme, '07-stuck');
       const recovery = page.getByRole('region', { name: 'Task preparation' });
@@ -182,8 +202,8 @@ export function registerRedesignHomeCases() {
           'placeholder',
           'Describe the job. It gets its own cloud computer to do it.',
         );
-        await page.getByRole('link', { name: 'Help starting a task' }).focus();
-        await page.keyboard.press('Tab');
+        await page.getByRole('button', { name: /^Cloud computer/ }).focus();
+        await page.keyboard.press('Shift+Tab');
         await expect(input).toBeFocused();
         const focus = await page.locator('.task-home__composer').evaluate((node) => {
           const style = getComputedStyle(node);
@@ -198,19 +218,26 @@ export function registerRedesignHomeCases() {
               });
             return channels[0]! * 0.2126 + channels[1]! * 0.7152 + channels[2]! * 0.0722;
           };
-          const ring = luminance(style.outlineColor);
-          const surfaces = [style.backgroundColor, getComputedStyle(document.body).backgroundColor];
+          // The ordinary focus ring has a 2px halo and a solid 2px outer band.
+          // Forced colors use the outline checked below.
+          const layers = style.boxShadow.match(
+            /^(rgb\([^)]+\)) 0px 0px 0px 2px, (rgb\([^)]+\)) 0px 0px 0px 4px$/,
+          );
+          if (!layers) throw new Error('Expected the shared two-layer keyboard focus ring');
+          const ring = luminance(layers[2]!);
+          const surfaces = [
+            layers[1]!,
+            style.backgroundColor,
+            getComputedStyle(document.body).backgroundColor,
+          ];
           return {
-            width: style.outlineWidth,
-            style: style.outlineStyle,
+            shadow: style.boxShadow,
             contrasts: surfaces.map((surface) => {
               const background = luminance(surface);
               return (Math.max(ring, background) + 0.05) / (Math.min(ring, background) + 0.05);
             }),
           };
         });
-        expect(focus.width).toBe('2px');
-        expect(focus.style).toBe('solid');
         for (const ratio of focus.contrasts) expect(ratio).toBeGreaterThanOrEqual(3);
         await info.attach('focus-contrast', {
           body: JSON.stringify(focus),
@@ -220,6 +247,7 @@ export function registerRedesignHomeCases() {
         await page.emulateMedia({ forcedColors: 'active' });
         await expect(page.locator('.task-home__composer')).toHaveCSS('outline-style', 'solid');
         await expect(page.locator('.task-home__composer')).toHaveCSS('outline-width', '2px');
+        await expect(page.locator('.task-home__composer')).toHaveCSS('outline-offset', '2px');
         await capture(page, info, theme, `focus-forced-colors-${width}`);
         await page.emulateMedia({ forcedColors: 'none', reducedMotion: 'no-preference' });
         await expect(input).toBeFocused();
@@ -245,10 +273,11 @@ export function registerRedesignHomeCases() {
       const input = page.getByLabel('Your task', { exact: true });
       await input.fill('Original retained task');
       await page.getByRole('button', { name: 'Start task', exact: true }).click();
-      const recovery = page.getByRole('region', { name: 'Task request recovery' });
+      const recovery = page.getByRole('region', { name: 'Task preparation', exact: true });
       await expect(recovery.getByRole('alert')).toContainText('resend the same request');
       await expect(recovery.getByRole('alert')).toHaveCount(1);
-      await input.fill('Separate newer draft');
+      const followup = page.getByRole('textbox', { name: 'Follow-up message', exact: true });
+      await followup.fill('Separate newer draft');
       await capture(page, info, theme, 'receipt-unconfirmed');
       for (const width of [320, 360, 390, 720]) {
         await page.setViewportSize({ width, height: 900 });
@@ -260,7 +289,7 @@ export function registerRedesignHomeCases() {
       await expect.poll(() => writes.length).toBe(2);
       expect(writes[1]).toEqual(writes[0]);
       expect(writes[0]!.key).toBeTruthy();
-      await expect(input).toHaveValue('Separate newer draft');
+      await expect(followup).toHaveValue('Separate newer draft');
       await expect(page).toHaveURL(/\/agent-manager$/);
       expect(fixture.writes).toEqual([]);
     });
@@ -279,13 +308,16 @@ export function registerRedesignHomeCases() {
           );
         const manage = page
           .getByRole('region', { name: 'Sandbox capacity' })
-          .getByRole('button', { name: 'Manage environments' });
+          .getByRole('button', { name: 'Environments' });
         await manage.focus();
         await expect(manage).toBeFocused();
         await capture(page, info, theme, `viewport-${width}`);
         await manage.press('Enter');
-        await expect(page.getByRole('dialog', { name: 'Manage environments' })).toBeVisible();
-        await page.keyboard.press('Escape');
+        const sidebar = page.getByRole('complementary', { name: 'Application navigation' });
+        await expect(
+          sidebar.getByRole('button', { name: 'Environments', exact: true }),
+        ).toHaveAttribute('aria-pressed', 'true');
+        await sidebar.getByRole('button', { name: 'Tasks', exact: true }).click();
         expect(fixture.writes).toEqual([]);
       });
     }
@@ -297,12 +329,31 @@ export function registerRedesignHomeCases() {
     const fixture = await redesignHomeFixture(page, baseURL!, 'navigation-error');
     await page.goto('/agent-manager');
     await expect(page.getByRole('main').getByRole('alert')).toBeVisible();
-    await expect(page.getByText('Your next agent starts here')).toHaveCount(0);
+    await expect(page.locator('.task-home__first-mascot')).toHaveCount(0);
     expect(fixture.writes).toEqual([]);
   });
 }
 
 export function registerRedesignTemplateCases() {
+  test('LOCAL leaving a blank document template creates no Resume entry', async ({
+    page,
+    baseURL,
+  }) => {
+    const fixture = await redesignHomeFixture(page, baseURL!, 'crew');
+    await page.goto('/agent-manager');
+    const task = page.getByLabel('Your task', { exact: true });
+    await task.fill('Independent free-text draft');
+    await page
+      .getByRole('group', { name: 'Task templates', exact: true })
+      .getByRole('button', { name: 'Write a doc', exact: true })
+      .click();
+    await expect(page.getByLabel('Document type', { exact: true })).toHaveValue('');
+    await page.getByRole('button', { name: 'Write a task without a template' }).click();
+    await expect(task).toHaveValue('Independent free-text draft');
+    await expect(page.getByRole('button', { name: /Resume .*template/ })).toHaveCount(0);
+    expect(fixture.writes).toEqual([]);
+  });
+
   for (const theme of ['dark', 'light']) {
     for (const supported of [true, false]) {
       test(`LOCAL redesign P1 ${theme} template ${supported ? 'empty and filled' : 'unavailable'} retains the compiled request`, async ({
@@ -313,17 +364,23 @@ export function registerRedesignTemplateCases() {
         const fixture = await redesignHomeFixture(page, baseURL!, 'crew', supported);
         await page.goto('/agent-manager');
         await page.getByLabel('Your task', { exact: true }).fill('Independent free-text draft');
-        await page.getByRole('button', { name: 'Write a document', exact: true }).click();
+        await page
+          .getByRole('group', { name: 'Task templates', exact: true })
+          .getByRole('button', { name: 'Write a doc', exact: true })
+          .click();
         await expect(page.getByLabel('Document type', { exact: true })).toBeFocused();
         await expect(page.getByRole('button', { name: 'Start task', exact: true })).toBeDisabled();
         if (supported) await capture(page, info, theme, '13-template-empty');
+        await page.getByLabel('Document type', { exact: true }).fill('brief');
         await page.getByRole('button', { name: 'Write a task without a template' }).click();
-        await expect(page.getByRole('dialog')).toHaveCount(0);
+        const keepDraft = page.getByRole('dialog', { name: 'Keep this template draft?' });
+        await keepDraft.getByRole('button', { name: 'Switch and keep draft' }).click();
+        await expect(keepDraft).toBeHidden();
         await expect(page.getByLabel('Your task', { exact: true })).toHaveValue(
           'Independent free-text draft',
         );
         await page.getByRole('button', { name: 'Resume document template' }).click();
-        await page.getByLabel('Document type', { exact: true }).fill('brief');
+        await expect(page.getByLabel('Document type', { exact: true })).toHaveValue('brief');
         await page.getByLabel('Subject', { exact: true }).fill('sample project');
         await page.getByLabel('Audience', { exact: true }).fill('the product team');
         const preview = page.getByRole('region', { name: 'Task preview · read-only' });

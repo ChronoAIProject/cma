@@ -39,6 +39,33 @@ async fn an_enqueued_result_keeps_its_error_until_the_unpolled_receiver_drops() 
     root.assert_idle();
 }
 
+#[tokio::test(start_paused = true)]
+async fn queue_deadline_holds_even_when_the_sender_is_not_polled_again() {
+    let (root, policy) = fixture();
+    let (sender, receiver) = AdmittedConversationInputSender::channel(2, policy.clone()).unwrap();
+    let mut expired = Box::pin(sender.send_classified(input(&policy, "expired")));
+    assert!(expired.as_mut().now_or_never().is_none());
+    tokio::time::advance(Duration::from_secs(15)).await;
+    let writes = Arc::new(AtomicUsize::new(0));
+    let recorded = writes.clone();
+    let driver = tokio::spawn(receiver.run(move |_| {
+        recorded.fetch_add(1, Ordering::AcqRel);
+        async { Ok(()) }
+    }));
+    assert!(matches!(
+        sender.send_classified(input(&policy, "fresh")).await,
+        AdmittedConversationSendOutcome::WriteConfirmed
+    ));
+    assert_eq!(writes.load(Ordering::Acquire), 1);
+    assert!(matches!(
+        expired.await,
+        AdmittedConversationSendOutcome::PreWriteFailure(AdmittedError::Unavailable(_))
+    ));
+    drop(sender);
+    driver.await.unwrap();
+    root.assert_idle();
+}
+
 #[tokio::test]
 async fn a_completed_unjoined_sender_keeps_the_owned_result_after_driver_teardown() {
     let (root, policy) = fixture();

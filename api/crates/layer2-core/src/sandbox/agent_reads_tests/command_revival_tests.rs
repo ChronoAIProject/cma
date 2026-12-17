@@ -1,4 +1,6 @@
 use super::*;
+use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+use crate::sandbox::lifecycle_test_support::{checkpoint, retained_launch_home};
 use crate::sandbox::store::{
     CommandRevivalStore, SandboxEventStore, SandboxLifecycleCommandResult, SandboxTransaction,
     SandboxTransactionStore,
@@ -30,8 +32,10 @@ async fn pending() -> (
     let revision = parent.revision;
     parent.status = SandboxStatus::Paused;
     parent.runtime = None;
-    parent.lifecycle.checkpoints.latest =
-        Some(crate::sandbox::lifecycle_test_support::checkpoint(1, NOW));
+    parent.lifecycle.home = Some(Box::new(retained_launch_home(&parent.id)));
+    parent.lifecycle.runtime_generation_high_water =
+        parent.lifecycle.runtime_generation_high_water.max(1);
+    parent.lifecycle.checkpoints.latest = Some(checkpoint(1, NOW));
     parent.revision += 1;
     parent.validate().unwrap();
     store.save_sandbox(revision, parent).await.unwrap();
@@ -64,11 +68,19 @@ async fn transaction(
     let expected_revision = parent.revision;
     let event_at = crate::now_rfc3339();
     let from = parent.status;
-    parent
-        .begin_revive(SandboxReviveCause::AgentMessage, event_at.clone())
-        .unwrap();
+    let now_ms = i64::try_from(crate::seconds_from_rfc3339(&event_at).unwrap()).unwrap() * 1_000;
+    let lease = ActiveOpLease::successor(
+        parent.operation_lease(),
+        format!("{}:revision:{}", parent.id, parent.revision),
+        MajorOpKind::ReviveSandbox,
+        "in-memory".into(),
+        now_ms,
+    )
+    .unwrap();
+    parent.begin_revive(event_at.clone(), lease).unwrap();
     SandboxTransaction::SaveSandboxAndAppend {
         command_revival: Some(proof),
+        released_runtime: None,
         expected_revision,
         sandbox: Box::new(parent),
         event_at,
@@ -77,6 +89,58 @@ async fn transaction(
             to: SandboxStatus::Reviving,
         },
     }
+}
+
+#[tokio::test]
+async fn cold_revival_keeps_new_interactive_messages_alive_without_resetting_old_deadlines() {
+    let (store, access, authority, _, old) = pending().await;
+    let activation = proof(&access, &old).await;
+    let service = AgentCommandService::new(store.clone(), Arc::new(access), authority);
+    let admit = |source, key| {
+        let service = service.clone();
+        async move {
+            service
+                .admit(
+                    &context("owner"),
+                    "selected-credential",
+                    source,
+                    submission(key),
+                )
+                .await
+                .unwrap()
+        }
+    };
+    let first = admit(CommandSubmissionSource::UserInterface, "paused").await;
+    let SandboxLifecycleCommandResult::Accepted(reviving) =
+        store.schedule_command_revival(activation).await.unwrap()
+    else {
+        panic!("expected revival to start")
+    };
+    assert_eq!(reviving.sandbox.status, SandboxStatus::Reviving);
+    let second = admit(CommandSubmissionSource::Api, "reviving").await;
+    let replay = admit(CommandSubmissionSource::UserInterface, "paused").await;
+    assert_eq!(first.receipt, replay.receipt);
+    for receipt in [first.receipt, second.receipt] {
+        let saved = store
+            .get_command(&receipt.command_id)
+            .await
+            .unwrap()
+            .unwrap();
+        let start = crate::seconds_from_rfc3339(&saved.receipt.admitted_at).unwrap();
+        let at = |elapsed| {
+            crate::rfc3339_at(SystemTime::UNIX_EPOCH + Duration::from_secs(start + elapsed))
+        };
+        assert!(!saved.queue_expired(&at(313)));
+        assert!(!saved.queue_expired(&at(539)));
+        assert!(saved.queue_expired(&at(540)));
+        assert!(saved.work.dispatch.is_none());
+    }
+    let original = store
+        .get_command(&old.receipt.envelope.command_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(original.queue_deadline, old.queue_deadline);
 }
 
 #[tokio::test]
@@ -206,9 +270,7 @@ async fn revival_transaction_refuses_changed_policy_command_and_transition() {
             }
             "event" => {
                 if let SandboxTransaction::SaveSandboxAndAppend { event, .. } = &mut mutation {
-                    *event = SandboxEventKind::WorkStepCompleted {
-                        step: SandboxWorkStep::RunLifecycleOperation,
-                    };
+                    *event = SandboxEventKind::Created;
                 }
             }
             "target" => {
@@ -347,7 +409,7 @@ impl SandboxCredentialPrerequisite for ChangedConnections {
         parent
             .profile
             .content
-            .nyxid_services
+            .service_scopes
             .push(crate::ServiceId::new("changed-fixture-service"));
         parent.revision += 1;
         self.0.save_sandbox(revision, parent).await.unwrap();
@@ -389,15 +451,27 @@ async fn command_revival_preserves_existing_pause_cancellation_protocol() {
     let revision = parent.revision;
     parent.status = SandboxStatus::Active;
     parent.runtime = crate::sandbox::lifecycle_test_support::sandbox().runtime;
-    parent.begin_pause(crate::now_rfc3339(), None).unwrap();
+    parent.lifecycle.home = Some(Box::new(
+        crate::sandbox::lifecycle_test_support::retained_launch_home(&parent.id),
+    ));
+    parent.lifecycle.runtime_generation_high_water =
+        parent.lifecycle.runtime_generation_high_water.max(1);
+    let binding = parent.runtime.as_mut().unwrap();
+    binding.provision_generation = Some(parent.lifecycle.runtime_generation_high_water);
+    binding.boot_id = Some("a".repeat(32));
+    let at = crate::now_rfc3339();
+    let now_ms = i64::try_from(crate::seconds_from_rfc3339(&at).unwrap()).unwrap() * 1000;
+    let lease = ActiveOpLease::successor(
+        parent.operation_lease(),
+        format!("pause:{}", parent.id),
+        MajorOpKind::PauseSandbox,
+        "fixture-member".into(),
+        now_ms,
+    )
+    .unwrap();
+    parent.begin_pause(at, None, lease).unwrap();
     store.save_sandbox(revision, parent.clone()).await.unwrap();
-    let authority = parent
-        .lifecycle
-        .operation
-        .as_ref()
-        .unwrap()
-        .authority()
-        .clone();
+    let authority = parent.operation_lease().unwrap().clone();
     let proof = proof(&access, &command).await;
     let SandboxLifecycleCommandResult::Accepted(result) =
         store.schedule_command_revival(proof).await.unwrap()
@@ -405,23 +479,17 @@ async fn command_revival_preserves_existing_pause_cancellation_protocol() {
         panic!("pause cancellation should be scheduled")
     };
     assert_eq!(result.sandbox.status, SandboxStatus::Pausing);
+    let rollback = result.sandbox.operation_lease().unwrap();
+    assert_eq!(rollback.op_id, authority.op_id);
+    assert_eq!(rollback.originating_fence(), authority.originating_fence());
     assert_eq!(
-        result
-            .sandbox
-            .lifecycle
-            .operation
-            .as_ref()
-            .unwrap()
-            .authority(),
-        &authority
+        rollback.op_kind,
+        crate::sandbox::lifecycle::MajorOpKind::PauseSandbox
     );
-    assert!(matches!(
-        result.sandbox.lifecycle.operation,
-        Some(SandboxLifecycleOperation::Pause {
-            phase: SandboxPausePhase::ResumeWriters,
-            ..
-        })
-    ));
+    assert_eq!(
+        rollback.phase,
+        crate::sandbox::lifecycle::OpExecPhase::FencingRollback
+    );
     assert_eq!(
         store
             .get_command(&command.receipt.envelope.command_id)

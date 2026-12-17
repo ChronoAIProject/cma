@@ -3,6 +3,7 @@ import type { CmaWebClient } from '../api/client';
 import type { AgentResourceState } from './controllerTypes';
 import { readCooldown, rememberReadCooldown } from './readCooldown';
 import { agentReadRetryAt } from './controllerError';
+import { noteTerminalUiCommit, retainTerminalProjections } from './transport/terminalTiming';
 
 /** Bounded, memory-only views belong to one mounted account and API client. */
 class AgentViews {
@@ -35,6 +36,7 @@ export function useRetainedAgentState(
   client: CmaWebClient,
   viewer: string | undefined,
   agent: string | undefined,
+  onSettledStop: (retired: boolean) => void,
 ) {
   const [scope, setScope] = useState(() => ({
     client,
@@ -54,16 +56,41 @@ export function useRetainedAgentState(
   useLayoutEffect(() => {
     active.current = { views, agent };
     current.current = state;
+    if (state.status === 'ready') noteTerminalUiCommit(state.conversation);
   }, [views, agent, state]);
   const setState = useCallback(
     (update: SetStateAction<AgentResourceState>) => {
       if (active.current.views !== views || active.current.agent !== agent) return;
-      const next = typeof update === 'function' ? update(current.current) : update;
+      const previous = current.current;
+      const next = typeof update === 'function' ? update(previous) : update;
+      if (next.status === 'ready' && next.v2 && next.detail.id === agent) {
+        const closed = next.conversation.lastClosedResponse;
+        if (
+          closed &&
+          (previous.status !== 'ready' ||
+            previous.v2 !== next.v2 ||
+            previous.conversation.lastClosedResponse !== closed)
+        ) {
+          // Clear the old Stop before publishing the terminal turn and enabling its successor.
+          const retired = next.v2.journal.settleStop(
+            closed.responseId,
+            closed.turnSequence,
+            next.v2Items,
+          );
+          const wasActive =
+            previous.status === 'ready' &&
+            previous.v2 === next.v2 &&
+            previous.conversation.responseBinding === closed;
+          if (retired || wasActive) onSettledStop(retired);
+        }
+      }
+      if (previous.status === 'ready' && next.status === 'ready')
+        retainTerminalProjections(previous.conversation, next.conversation);
       current.current = next;
       views.put(agent, next);
       render({ views, agent, value: next });
     },
-    [views, agent],
+    [views, agent, onSettledStop],
   );
   return [state, setState, current] as const;
 }

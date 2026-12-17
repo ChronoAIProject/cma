@@ -7,6 +7,71 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::time::Instant;
 
+#[test]
+fn membership_timing_matches_proven_defaults() {
+    assert_eq!(
+        (
+            MEMBER_LEASE_MS,
+            HEARTBEAT_INTERVAL_MS,
+            layer2_core::agent_ownership::STORE_DEADLINE_MS
+        ),
+        (15_000, 3_000, 2_000)
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable Mongo replica set"]
+async fn membership_registration_and_renewal_leave_fifteen_seconds_on_store_clock() {
+    let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").expect("use disposable Mongo");
+    let client = Client::with_uri_str(&uri).await.unwrap();
+    let name = format!("cma_member_timing_{}", uuid::Uuid::new_v4().simple());
+    let store = MongoAgentOwnership::open(&client, &name).await.unwrap();
+    let id = "timing-member";
+    let fast_peer = "fast-profile-peer";
+    store.register(member(fast_peer)).await.unwrap();
+    let fast_expiry = store.server_now().await.unwrap() + 3_600;
+    store
+        .members
+        .update_one(
+            doc! {"_id": fast_peer},
+            doc! {"$set": {"expires_at": mongodb::bson::DateTime::from_millis(fast_expiry)}},
+        )
+        .await
+        .unwrap();
+    let mut remaining = Vec::new();
+    for registration in [true, false] {
+        let before = store.server_now().await.unwrap();
+        let membership = if registration {
+            store.register(member(id)).await.unwrap()
+        } else {
+            store
+                .heartbeat_until(id, Instant::now() + Duration::from_secs(2))
+                .await
+                .unwrap()
+        };
+        let after = store.server_now().await.unwrap();
+        let row = membership
+            .members
+            .iter()
+            .find(|row| row.instance_id == id)
+            .unwrap();
+        let peer = membership
+            .members
+            .iter()
+            .find(|row| row.instance_id == fast_peer)
+            .unwrap();
+        assert_eq!(peer.expires_at_ms, fast_expiry);
+        remaining.push((row.expires_at_ms - after, row.expires_at_ms - before));
+    }
+    store.database.drop().await.unwrap();
+    for (lower, upper) in remaining {
+        assert!(
+            (14_500..=15_000).contains(&lower) && (15_000..=15_500).contains(&upper),
+            "membership lifetime bracket: {lower}..={upper} ms"
+        );
+    }
+}
+
 // Only the faulted member's maintenance heartbeat uses the tagged client. Its
 // renewals, effects, cleanup drain and the peer's whole membership use an
 // unaffected connection pool.
@@ -28,6 +93,14 @@ impl OwnershipStore for HeartbeatRouted {
         }
         self.heartbeat.heartbeat(id, draining).await
     }
+    async fn heartbeat_until(
+        &self,
+        id: &str,
+        until: tokio::time::Instant,
+    ) -> Result<Membership, HeartbeatError> {
+        self.heartbeat.heartbeat_until(id, until).await
+    }
+
     async fn membership(&self) -> Result<Membership, OwnershipError> {
         self.inner.membership().await
     }
@@ -93,6 +166,7 @@ impl Fixture {
         for index in 0..128 {
             let id = AgentId(format!("heartbeat-agent-{index}"));
             if preferred(&store, &id).await == faulted.instance_id {
+                seed_fixture_agent(&store, &id).await;
                 let owner = faulted.acquire(&id).await.unwrap().unwrap();
                 owned = Some((id, owner));
                 break;
@@ -110,7 +184,7 @@ impl Fixture {
     }
 
     async fn arm(&self, mode: mongodb::bson::Bson, fault: Document) {
-        let mut data = doc! {"failCommands": ["update"], "appName": &self.app};
+        let mut data = doc! {"failCommands": ["findAndModify"], "appName": &self.app};
         data.extend(fault);
         self.store
             .client
@@ -173,7 +247,6 @@ impl Fixture {
 async fn slow_member_heartbeat_skips_one_tick_without_renewing_or_yielding_the_agent() {
     let fixture = Fixture::new().await;
     let original = fixture.lease().await.unwrap();
-    // The blocked update still commits after the bounded call has ended.
     fixture
         .arm(
             doc! {"times": 1_i32}.into(),
@@ -189,7 +262,7 @@ async fn slow_member_heartbeat_skips_one_tick_without_renewing_or_yielding_the_a
     let ready = fixture.faulted.is_ready();
     let failed = *fixture.faulted.failure_signal().borrow();
     let current = fixture.owner.is_current();
-    tokio::time::sleep(Duration::from_secs(1)).await;
+    // The next scheduled tick is already due after the bounded heartbeat.
     fixture.disarm().await;
     let recovered = fixture.faulted.maintain().await;
     let renewed = fixture.lease().await;
@@ -217,10 +290,16 @@ async fn slow_member_heartbeat_skips_one_tick_without_renewing_or_yielding_the_a
 #[ignore = "requires disposable failpoint-enabled Mongo replica set"]
 async fn failing_member_heartbeats_end_at_membership_expiry_before_any_takeover() {
     let fixture = Fixture::new().await;
-    // Ticks are scheduled from before the last good renewal, as production
-    // schedules them, so none of its leases ends before the fifth tick.
+    // Measure the confirmed member cutoff independently of the longer owner lease.
     let started = Instant::now();
     fixture.faulted.maintain().await.unwrap();
+    let membership = fixture.faulted.subscribe_membership();
+    let layer2_core::agent_ownership::MembershipUpdate::Confirmed(view) =
+        membership.borrow().clone()
+    else {
+        panic!("expected a confirmed membership before the outage");
+    };
+    let member_until = view.valid_until;
     let original = fixture.lease().await.unwrap();
     fixture
         .arm("alwaysOn".into(), doc! {"errorCode": 91_i32})
@@ -238,11 +317,20 @@ async fn failing_member_heartbeats_end_at_membership_expiry_before_any_takeover(
         tokio::time::sleep(Duration::from_millis(250)).await;
         if started.elapsed() >= scheduled {
             fixture.peer.maintain().await.unwrap();
-            match fixture.faulted.maintain().await {
-                Ok(handoffs) if failed_tick.is_none() && handoffs.is_empty() => skipped += 1,
-                Ok(_) => observations.push("unexpected maintenance after failure"),
-                Err(_) => {
-                    failed_tick.get_or_insert(scheduled);
+            if failed_tick.is_some() {
+                assert!(fixture.faulted.maintain().await.is_err());
+            } else {
+                match fixture.faulted.maintain().await {
+                    Ok(handoffs) => {
+                        assert!(handoffs.is_empty());
+                        assert!(Instant::now() < member_until);
+                        assert_eq!(fixture.lease().await, Some(original.clone()));
+                        skipped += 1;
+                    }
+                    Err(_) => {
+                        assert!(fixture.faulted.membership_expired());
+                        failed_tick = Some(started.elapsed());
+                    }
                 }
             }
             scheduled += tick;
@@ -269,7 +357,8 @@ async fn failing_member_heartbeats_end_at_membership_expiry_before_any_takeover(
             if fixture.effect("at-takeover").await != Err("authority is not current".into()) {
                 observations.push("faulted owner was not refused at takeover");
             }
-            takeover = Some((next, started.elapsed(), scheduled));
+            assert!(fixture.store.server_now().await.unwrap() >= original.expires_at_ms);
+            takeover = Some((next, started.elapsed()));
         }
     }
     let old_check = fixture.store.check(&original.token).await;
@@ -277,22 +366,18 @@ async fn failing_member_heartbeats_end_at_membership_expiry_before_any_takeover(
     eprintln!(
         "heartbeat_outage skipped={skipped} failed_tick_ms={:?} takeover_ms={:?} observations={observations:?}",
         failed_tick.map(|at| at.as_millis()),
-        takeover.as_ref().map(|(_, at, _)| at.as_millis()),
+        takeover.as_ref().map(|(_, at)| at.as_millis()),
     );
     fixture.close().await;
 
     assert!(observations.is_empty(), "{observations:?}");
-    let (successor, _, due) = takeover.expect("a healthy peer claims the Agent after expiry");
-    assert!(successor.token.epoch > original.token.epoch);
+    let (successor, takeover_at) = takeover.expect("a healthy peer claims the Agent after expiry");
+    assert_eq!(successor.token.epoch, original.token.epoch + 1);
     let failed_tick = failed_tick.expect("membership expiry stays process-fatal");
-    // Failure is observed no later than the first tick after takeover.
-    assert!(
-        failed_tick <= due,
-        "failed_tick={failed_tick:?} due={due:?}"
-    );
-    // Ticks at 3, 6, 9 and 12 s precede the lease end; only one at 15 s can.
-    assert!((4..=5).contains(&skipped), "skipped={skipped}");
-    assert!(failed_tick <= Duration::from_millis(DEFAULT_LEASE_MS + HEARTBEAT_INTERVAL_MS));
+    assert!(skipped > 0, "expected a skipped heartbeat before expiry");
+    assert!(started + failed_tick >= member_until);
+    assert!(started + failed_tick <= member_until + tick);
+    assert!(failed_tick <= takeover_at);
     assert_eq!(old_check, Err(OwnershipError::Stale));
     assert!(late.is_err(), "late effect used the expired owner");
 }

@@ -1,7 +1,7 @@
 import {
   array,
   boolean,
-  enumeration,
+  enumerationOrUnknown,
   integer,
   nullable,
   object,
@@ -17,7 +17,7 @@ import {
   SourceKindSchema,
 } from './activities.js';
 
-export const ConsumerStateSchema = enumeration(
+export const ConsumerStateSchema = enumerationOrUnknown(
   'received',
   'queued',
   'dispatching',
@@ -26,7 +26,6 @@ export const ConsumerStateSchema = enumeration(
   'completed',
   'refused',
   'failed',
-  'unknown',
 );
 export type ConsumerState = Output<typeof ConsumerStateSchema>;
 
@@ -45,6 +44,8 @@ export const ActivityDeliverySchema = object({
   confirmed_at: optional(nullable(text)),
   answer_response_id: optional(nullable(text)),
   platform_message_id: optional(nullable(text)),
+  effect_id: optional(nullable(text)),
+  confirmed_part_ids: optional(array(text)),
   recipients: array(ActivityRecipientSchema),
 });
 export type ActivityDelivery = Output<typeof ActivityDeliverySchema>;
@@ -110,6 +111,7 @@ export type QuotedContextSummary = Output<typeof QuotedContextSummarySchema>;
 export const ChannelActivitySchema = object({
   quoted_context: optional(nullable(QuotedContextSummarySchema)),
   event_id: text,
+  source_refusal: optional(nullable(text)),
   /** Payload category only; absent on historical receipts. */
   kind: optional(nullable(text)),
   /** CloudEvent type; event data is never included. */
@@ -135,5 +137,6 @@ export const ActivityPageSchema = object({
   retention_days: integer,
   limit: integer,
   has_more: boolean,
+  history_available: optional(nullable(boolean)),
 });
 export type ActivityPage = Output<typeof ActivityPageSchema>;

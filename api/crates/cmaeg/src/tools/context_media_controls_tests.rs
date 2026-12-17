@@ -7,7 +7,6 @@ use crate::{
 async fn discord_voice_profile_requires_independent_gate_and_exact_verified_destination() {
     let f = FixtureState::new().await;
     let mut state = state(&f, false);
-    state.native_media_presentations_enabled = true;
     for enabled in [false, true] {
         for verified in [false, true] {
             state.native_discord_voice_enabled = enabled;
@@ -53,8 +52,6 @@ async fn discord_media_controls_discovery_requires_verified_source_and_each_issu
             FixtureState::new().await
         };
         let mut state = state(&f, false);
-        state.native_telegram_media_controls_enabled = true;
-        state.native_telegram_media_control_edits_enabled = true;
         for media in [false, true] {
             for controls in [false, true] {
                 for consumer in [false, true] {

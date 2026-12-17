@@ -1,0 +1,35 @@
+.placement {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 240px;
+}
+
+.effort {
+  color: var(--dsw-alias-label-tertiary);
+}
+
+@container agent-conversation (max-width: 30rem) {
+  .placement {
+    min-width: 44px;
+    max-width: 160px;
+  }
+}
+
+@container agent-conversation (max-width: 25rem) {
+  .placement .caret,
+  .placement .effort {
+    display: none;
+  }
+}
+
+@container agent-conversation (max-width: 22rem) {
+  .placement .label {
+    display: none;
+  }
+
+  [data-steering] .placement {
+    min-width: 36px;
+    width: 36px;
+    padding-inline: 0;
+  }
+}

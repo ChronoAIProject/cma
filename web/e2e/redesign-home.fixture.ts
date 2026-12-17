@@ -24,6 +24,7 @@ export async function redesignHomeFixture(
   const reads: string[] = [];
   let capacityFailed = state === 'capacity-error';
   let organizationsFailed = state === 'access-error';
+  let organizationRecovery: Promise<void> | undefined;
   let statusFailed = state === 'stuck';
   await page.clock.install({ time: new Date(redesignTime) });
   await boundary.route(page, baseURL);
@@ -56,6 +57,8 @@ export async function redesignHomeFixture(
         info: { title: 'Synthetic', version: '1' },
         paths: {},
         'x-cma-task-templates-v1': templateSupport,
+        'x-cma-task-templates-v2': templateSupport,
+        'x-cma-website-template-v3': templateSupport,
         'x-cma-agent-title-mode': true,
         'x-cma-task-repository': true,
         components: {
@@ -84,7 +87,7 @@ export async function redesignHomeFixture(
       },
     }),
   );
-  await page.route('**/api/v1/**', (route) => {
+  await page.route('**/api/v1/**', async (route) => {
     const path = new URL(route.request().url()).pathname;
     reads.push(path);
     const reply = (json: unknown, status = 200) => route.fulfill({ status, json });
@@ -100,8 +103,11 @@ export async function redesignHomeFixture(
         observed_at: redesignTime,
       });
     }
-    if (path === '/api/v1/organizations')
-      return organizationsFailed ? reply({ code: 'unavailable' }, 503) : reply({ items: [] });
+    if (path === '/api/v1/organizations') {
+      if (organizationsFailed) return reply({ code: 'unavailable' }, 503);
+      await organizationRecovery;
+      return reply({ items: [] });
+    }
     if (path === '/api/v1/sandboxes')
       return state === 'navigation-error'
         ? reply({ code: 'unavailable' }, 503)
@@ -115,6 +121,12 @@ export async function redesignHomeFixture(
     const workspace = workspaces.find((item) => path === `/api/v1/workspaces/${item.id}`);
     if (workspace) return reply(workspace);
     if (path === '/api/v1/agents/provenance') return reply({ items: [] });
+    if (
+      workspaces.some((workspace) =>
+        workspace.agents.some((agent) => path === `/api/v1/agents/${agent.id}/reply-preview`),
+      )
+    )
+      return reply({ code: 'not_found' }, 404);
     const agent = workspaces
       .flatMap((item) => item.agents)
       .find(
@@ -175,7 +187,8 @@ export async function redesignHomeFixture(
     capacityRecovers: () => {
       capacityFailed = false;
     },
-    organizationsRecover: () => {
+    organizationsRecover: (recovery: Promise<void>) => {
+      organizationRecovery = recovery;
       organizationsFailed = false;
     },
     failStatus: () => {

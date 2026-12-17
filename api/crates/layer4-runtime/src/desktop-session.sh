@@ -78,7 +78,13 @@ stop_desktop() {
     tail -c 4000 /tmp/cma-{xvfb,xfce,chromium,x11vnc,websockify}.log >&2 2>/dev/null || true
   fi
   kill "${browser_manager:-}" "${children[@]}" 2>/dev/null || true
-  wait "${browser_manager:-}" "${children[@]}" 2>/dev/null || true
+  if [[ -n "${browser_manager:-}" ]]; then
+    wait "${children[@]}" "$browser_manager" || {
+      local manager_status=$?
+      printf 'desktop browser manager exited with status %d during shutdown\n' "$manager_status" >&2
+      exit "$manager_status"
+    }
+  fi
 }
 trap stop_desktop INT TERM EXIT
 # Requests from tools and desktop shortcuts share one desktop-owned manager.

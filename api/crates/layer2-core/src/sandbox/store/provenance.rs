@@ -92,6 +92,16 @@ pub trait AgentProvenanceBackfillStore: Send + Sync {
         page: &super::PageRequest,
     ) -> Result<super::Page<AgentId>, SandboxStoreError>;
 
+    /// Narrow a scanned page to Agent IDs that still lack a valid durable
+    /// creation provenance record so idle sweeps avoid per-item no-op
+    /// transactions. Stores without a batch filter retain all scanned IDs.
+    async fn filter_missing_provenance(
+        &self,
+        ids: Vec<AgentId>,
+    ) -> Result<Vec<AgentId>, SandboxStoreError> {
+        Ok(ids)
+    }
+
     /// Capture only facts proved by the current retained creation evidence.
     /// Existing records are immutable. Missing/corrupt ancestry refuses insertion.
     async fn backfill_agent_provenance(

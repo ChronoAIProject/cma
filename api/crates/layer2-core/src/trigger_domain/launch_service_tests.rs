@@ -11,11 +11,10 @@ use crate::profiles::{
     WorkspaceProfileSnapshot, WorkspaceProfileStore,
 };
 use crate::sandbox::{
-    Agent, AgentOrigin, AgentStatus, AgentWorkState, AgentWorkStep, ConversationState,
-    FirstMessageDelivery, FirstMessageRecord, Sandbox, SandboxCredentialState, SandboxLimits,
-    SandboxOrigin, SandboxSignInState, SandboxStatus, SandboxWorkState, SandboxWorkStep,
-    TypedFailure, Workspace, WorkspaceOrigin, WorkspaceSource, WorkspaceStatus, WorkspaceWorkState,
-    WorkspaceWorkStep,
+    Agent, AgentOrigin, AgentStatus, AgentWorkState, ConversationState, FirstMessageDelivery,
+    FirstMessageRecord, Sandbox, SandboxCredentialState, SandboxLimits, SandboxOrigin,
+    SandboxSignInState, SandboxStatus, SandboxWorkState, TypedFailure, Workspace, WorkspaceOrigin,
+    WorkspaceSource, WorkspaceStatus, WorkspaceWorkState,
 };
 use crate::{
     AgentId, Authorization, Caller, Capability, LaunchId, RuntimeCapabilities, RuntimeCapability,
@@ -969,6 +968,69 @@ async fn context_corruption_and_inapplicable_choices_fail_closed() {
 }
 
 #[tokio::test]
+async fn machine_reuse_never_crosses_the_runtime_selected_for_the_trigger() {
+    let fixture = fixture(
+        ReusePolicy {
+            sandbox: SandboxReusePolicy::ReuseExisting,
+            workspace: WorkspaceReusePolicy::ReuseExisting,
+            agent: AgentReusePolicy::ResumeExisting,
+        },
+        VISITOR,
+        false,
+        false,
+        vec![],
+    )
+    .await;
+    let mut machine = fixture.public.clone();
+    machine.revision.content.target.inline = Some(
+        serde_json::from_value(serde_json::json!({
+            "machine_included": true,
+            "agent": {"reasoning_effort":"high", "permission_mode":"guarded",
+                "skills":[], "system_prompt":"", "services":[]}
+        }))
+        .unwrap(),
+    );
+    fixture.set_context(ExistingContext::LiveAgent);
+    let resolve = |trigger| {
+        fixture
+            .service
+            .resolve(&fixture.caller, trigger, &fixture.resolved_profiles, None)
+    };
+    let pending = resolve(&machine).await.unwrap();
+    assert!(pending.resolution.sandbox.is_pending());
+    assert!(!pending.existing_agent);
+    {
+        let mut state = fixture.contexts.state.lock().unwrap();
+        let parent = state.sandbox.as_mut().unwrap();
+        parent.origin = SandboxOrigin::Trigger {
+            launch_id: "lnc_machine".into(),
+        };
+        parent.lifecycle.runtime_image_origin =
+            Some(crate::sandbox::SandboxRuntimeImageOrigin::ManagedMachine);
+        parent.lifecycle.trigger_machine_image = Some(format!(
+            "registry.example/omarchy@sha256:{}",
+            "a".repeat(64)
+        ));
+    }
+    let reused = resolve(&machine).await.unwrap();
+    assert!(reused.existing_agent);
+    assert!(matches!(
+        reused.resolution.agent,
+        ResolvedResource::Reused(_)
+    ));
+    assert!(resolve(&fixture.public)
+        .await
+        .unwrap()
+        .resolution
+        .sandbox
+        .is_pending());
+    assert!(!fixture
+        .service
+        .policy
+        .allows_machine(&fixture.caller.subject));
+}
+
+#[tokio::test]
 async fn reuse_matches_parent_profile_ids_and_global_trigger_origin_across_revisions() {
     let parent_fixture = fixture(
         ReusePolicy {
@@ -1839,7 +1901,7 @@ async fn publish_sandbox(
             runtime_image: None,
             cpu_millis: 1_000,
             memory_mib: 2_048,
-            nyxid_services: services,
+            service_scopes: services,
             agent_provider: AgentProvider::default(),
             model_access: ModelAccess::ChronoaiManaged,
             max_workspaces: 4,
@@ -1896,7 +1958,7 @@ fn sandbox(profiles: &ResolvedTriggerProfiles, status: SandboxStatus) -> Sandbox
             source: Default::default(),
             service_grants: Vec::new(),
             service_scope: None,
-            reaches: profiles.sandbox.content.nyxid_services.clone(),
+            reaches: profiles.sandbox.content.service_scopes.clone(),
             key_generation: 0,
             delivered: false,
             current: None,
@@ -1904,7 +1966,7 @@ fn sandbox(profiles: &ResolvedTriggerProfiles, status: SandboxStatus) -> Sandbox
             revoke_debt: vec![],
             sign_in: SandboxSignInState::NotRequired,
         },
-        work: SandboxWorkState::new(SandboxWorkStep::None, NOW.into()),
+        work: SandboxWorkState::settled(NOW.into()),
         limits: SandboxLimits {
             max_workspaces: 4,
             max_agents_per_workspace: 4,
@@ -1931,7 +1993,7 @@ fn workspace(profiles: &ResolvedTriggerProfiles) -> Workspace {
         source: WorkspaceSource::Empty,
         resolved_commit: Some("a".repeat(40)),
         status: WorkspaceStatus::Ready,
-        work: WorkspaceWorkState::new(WorkspaceWorkStep::None, NOW.into()),
+        work: WorkspaceWorkState::new(NOW.into()),
         next_worktree_number: 1,
         created_at: NOW.into(),
         ready_at: Some(NOW.into()),
@@ -1954,6 +2016,7 @@ fn agent(profiles: &ResolvedTriggerProfiles, trigger_id: &TriggerId, status: Age
         capabilities: RuntimeCapabilities::new([RuntimeCapability::Conversation]),
         status,
         conversation: ConversationState {
+            turn_timeout: None,
             preferences: Default::default(),
             managed_guidance_revision: 0,
             observations: Default::default(),
@@ -1966,7 +2029,7 @@ fn agent(profiles: &ResolvedTriggerProfiles, trigger_id: &TriggerId, status: Age
             operation: None,
             queued_messages: vec![],
         },
-        work: AgentWorkState::new(AgentWorkStep::None, NOW.into()),
+        work: AgentWorkState::settled(NOW.into()),
         failure: None,
         title: Some("Existing Agent".into()),
         created_at: NOW.into(),

@@ -128,11 +128,13 @@ fn every_piece_of_checkpoint_metadata_is_manifest_bound() {
 }
 
 #[test]
-fn restore_projection_contains_only_the_verified_home_object() {
+fn historical_metadata_preserves_the_verified_home_object() {
     let checkpoint = checkpoint(4, "2026-09-05T00:05:00Z");
-    let request = checkpoint.restore_request().unwrap();
-    assert_eq!(request.object_reference, checkpoint.object_reference);
-    assert_eq!(request.sha256, checkpoint.sha256);
+    let encoded = serde_json::to_vec(&checkpoint).unwrap();
+    let retained: SandboxCheckpointRef = serde_json::from_slice(&encoded).unwrap();
+    retained.validate().unwrap();
+    assert_eq!(retained.object_reference, checkpoint.object_reference);
+    assert_eq!(retained.sha256, checkpoint.sha256);
 }
 
 #[test]

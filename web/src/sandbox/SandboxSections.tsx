@@ -1,4 +1,7 @@
-import type { ReactNode } from 'react';
+import pageStyles from './SandboxPage.module.css';
+import { useCallback, useRef, useState, type ReactNode, type Ref } from 'react';
+import { agentDisplayTitle } from '../agent/presentation';
+import type { ObserveSkillSummary, SkillSummary } from '../agent/SkillsSettings';
 import type { CmaWebClient } from '../api/client';
 import type { SandboxDetail } from '../api/types';
 import type { AppRoute } from '../routing/routes';
@@ -6,30 +9,26 @@ import type { TreeAction, TreePermissions } from '../shell/Tree';
 import { LifecycleProgress } from './LifecycleProgress';
 import { SandboxAccess } from './SandboxAccess';
 import { SandboxActivity } from './SandboxActivity';
+import { SandboxMachine } from './SandboxMachine';
 import { SandboxOverview } from './SandboxOverview';
 import { SandboxInterruptionHistory } from './SandboxRecoveryNotice';
 import { SandboxTabs } from './SandboxTabs';
 import { SandboxWorkspaces } from './SandboxWorkspaces';
+import { sandboxCheckpointCaptureHeld } from './lifecycle';
+import { sandboxHasParkedRuntimeUpdate } from './parkedRuntimeUpdate';
 import type { SandboxTab } from './sandboxTabRoute';
+import { environmentName, missingWorkspaceDetails } from './environmentDisplay';
 import { useSandboxContents } from './useSandboxContents';
 
-/** An active Sandbox with nothing recorded in flight has no progress to follow. */
-export function sandboxQuiet(sandbox: SandboxDetail): boolean {
-  const lifecycle = sandbox.lifecycle;
+function sandboxQuiet(sandbox: SandboxDetail): boolean {
   return (
     sandbox.status === 'active' &&
-    lifecycle?.operation === undefined &&
-    lifecycle?.checkpoint === undefined &&
-    lifecycle?.backgroundSave === undefined
+    sandbox.lifecycle?.operation === undefined &&
+    !sandboxCheckpointCaptureHeld(sandbox) &&
+    !sandboxHasParkedRuntimeUpdate(sandbox)
   );
 }
 
-/**
- * The tabbed body of the owner Sandbox page — the shared style contracts
- *
- * It owns the reads of the Sandbox's settings and children, which every tab
- * shares, so its owner keys it by Sandbox, owner and pinned profile.
- */
 export function SandboxSections({
   client,
   sandbox,
@@ -42,6 +41,8 @@ export function SandboxSections({
   createReason,
   runtime,
   selected,
+  progressRef,
+  workspacesRef,
   onSelect,
   onAction,
   onNavigate,
@@ -49,7 +50,6 @@ export function SandboxSections({
 }: {
   readonly client: CmaWebClient;
   readonly sandbox: SandboxDetail;
-  /** The signed-in viewer, when they own this Sandbox. */
   readonly owner?: string;
   readonly observedAt: string;
   readonly permissions: TreePermissions;
@@ -59,19 +59,73 @@ export function SandboxSections({
   readonly createReason?: string;
   readonly runtime?: ReactNode;
   readonly selected: SandboxTab;
+  readonly progressRef?: (element: HTMLElement | null) => void;
+  readonly workspacesRef?: Ref<HTMLHeadingElement>;
   readonly onSelect: (tab: SandboxTab) => void;
   readonly onAction: (action: TreeAction) => void;
   readonly onNavigate: (route: AppRoute) => void;
   readonly onAlwaysOnChange?: (alwaysOn: boolean) => Promise<void>;
 }) {
-  const { settings, settingsLoaded, contents, retry } = useSandboxContents({
+  const {
+    settings,
+    settingsLoaded,
+    contents: observed,
+    retry,
+  } = useSandboxContents({
     client,
     sandbox,
     readEnabled,
   });
+  // Retained details can outlive a Workspace link in the current Sandbox summary.
+  const workspaceIds = new Set(
+    sandbox.workspaces.filter(({ status }) => status !== 'removed').map(({ id }) => id),
+  );
+  const workspaces = observed?.workspaces.filter(({ id }) => workspaceIds.has(id)) ?? [];
+  const taskRows = workspaces.flatMap(({ agents }) => agents);
+  const liveTaskIds = new Set(
+    taskRows.flatMap(({ id, status }) => (status === 'deleted' ? [] : [id])),
+  );
+  const contents = observed && {
+    ...observed,
+    workspaces,
+    agents: observed.agents.filter(({ id, status }) => liveTaskIds.has(id) && status !== 'deleted'),
+  };
+  const quiet = sandboxQuiet(sandbox);
+  const toolsOwner = readEnabled ? owner : undefined;
+  const hasToolTarget = Boolean(toolsOwner && contents?.agents.length);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const openToolPickerRef = useRef<() => void>(null);
+  const [skillsByAgent, setSkillsByAgent] = useState(() => new Map<string, SkillSummary>());
+  // A partial Agent read cannot confirm the Environment's full skill list.
+  const skillSummaries =
+    !toolsOwner || contents?.failed
+      ? undefined
+      : contents &&
+          contents.agents.length === liveTaskIds.size &&
+          missingWorkspaceDetails(sandbox, contents.workspaces).length === 0
+        ? contents.agents.map(({ id }) => skillsByAgent.get(id))
+        : [undefined];
+  const observeSkillSummary = useCallback<ObserveSkillSummary>((id, summary) => {
+    setSkillsByAgent((current) => {
+      if (current.get(id) === summary) return current;
+      const next = new Map(current);
+      if (summary === undefined) next.delete(id);
+      else next.set(id, summary);
+      return next;
+    });
+  }, []);
+  const openToolPicker = () => {
+    openToolPickerRef.current?.();
+    onSelect('tools');
+  };
+  const agentNames = new Map(
+    taskRows.map(
+      (agent) => [agent.id, environmentName(agentDisplayTitle(agent), agent.id, 'Task')] as const,
+    ),
+  );
   return (
     <SandboxTabs
-      label="Sandbox sections"
+      label="Environment sections"
       selected={selected}
       onSelect={onSelect}
       tabs={[
@@ -79,70 +133,101 @@ export function SandboxSections({
           id: 'overview',
           label: 'Overview',
           content: (
-            <SandboxOverview
-              sandbox={sandbox}
-              contents={contents}
-              settings={settings}
-              settingsLoaded={settingsLoaded}
-              onRetry={retry}
-              runtime={runtime}
-              busy={busy}
-              stale={stale}
-              onAlwaysOnChange={onAlwaysOnChange}
-            />
+            <>
+              <SandboxOverview
+                sandbox={sandbox}
+                contents={contents}
+                active={selected === 'overview'}
+                skillSummaries={skillSummaries}
+                permissions={permissions}
+                createReason={createReason}
+                onAction={onAction}
+                onRetry={retry}
+                onSelect={onSelect}
+                showAddTool={Boolean(toolsOwner)}
+                onAddTools={hasToolTarget ? openToolPicker : undefined}
+                onNavigate={onNavigate}
+              />
+              {!quiet ? (
+                <LifecycleProgress
+                  client={client}
+                  sandbox={sandbox}
+                  agentNames={agentNames}
+                  observedAt={observedAt}
+                  stale={stale}
+                  summaryRef={progressRef}
+                  browseHistory
+                />
+              ) : (
+                <details
+                  className={pageStyles['sandbox-runtime-details']}
+                  onToggle={(event) => setHistoryOpen(event.currentTarget.open)}
+                >
+                  <summary id="progress" ref={progressRef}>
+                    Progress and history
+                  </summary>
+                  <p>No environment operation is in progress.</p>
+                  {historyOpen ? (
+                    <SandboxActivity
+                      client={client}
+                      sandboxId={sandbox.id}
+                      agentNames={agentNames}
+                      settled
+                      browseHistory
+                    />
+                  ) : null}
+                </details>
+              )}
+              <SandboxInterruptionHistory sandbox={sandbox} />
+            </>
           ),
         },
         {
-          id: 'workspaces',
-          label: 'Workspaces',
-          content: (
-            <SandboxWorkspaces
-              sandbox={sandbox}
-              contents={contents}
-              permissions={permissions}
-              createReason={createReason}
-              onRetry={retry}
-              onAction={onAction}
-              onNavigate={onNavigate}
-            />
-          ),
-        },
-        {
-          id: 'access',
-          label: 'Access',
+          id: 'tools',
+          label: 'Tools & Skills',
           content: (
             <SandboxAccess
               sandbox={sandbox}
               contents={contents}
-              settings={settings}
-              owner={owner}
-              active={selected === 'access'}
+              owner={toolsOwner}
+              active={selected === 'tools'}
+              readSkills={selected === 'overview' || selected === 'tools'}
+              onSkillSummary={observeSkillSummary}
+              openToolPickerRef={openToolPickerRef}
+              busy={busy}
               onRetry={retry}
             />
           ),
         },
         {
-          id: 'activity',
-          label: 'Activity',
+          id: 'machine',
+          label: 'Machine',
           lazy: true,
           content: (
-            <section className="sandbox-page__band" aria-label="Activity">
-              <h2>Activity</h2>
-              {sandboxQuiet(sandbox) ? (
-                <>
-                  <p>No Sandbox operation is in progress.</p>
-                  <SandboxActivity client={client} sandboxId={sandbox.id} settled />
-                </>
-              ) : (
-                <LifecycleProgress
-                  client={client}
+            <SandboxMachine
+              sandbox={sandbox}
+              contents={contents}
+              settings={settings}
+              settingsLoaded={settingsLoaded}
+              runtime={runtime}
+              visible={selected === 'machine'}
+              busy={busy}
+              stale={stale}
+              onRetry={retry}
+              onAlwaysOnChange={onAlwaysOnChange}
+              directories={
+                <SandboxWorkspaces
                   sandbox={sandbox}
-                  observedAt={observedAt}
-                  stale={stale}
+                  contents={contents}
+                  permissions={permissions}
+                  createReason={createReason}
+                  onRetry={retry}
+                  onAction={onAction}
+                  onNavigate={onNavigate}
+                  headingRef={workspacesRef}
                 />
-              )}
-              <SandboxInterruptionHistory sandbox={sandbox} />
-            </section>
+              }
+            />
           ),
         },
       ]}

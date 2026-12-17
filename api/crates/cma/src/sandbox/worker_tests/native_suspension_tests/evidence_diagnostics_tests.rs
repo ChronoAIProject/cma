@@ -2,6 +2,7 @@ use super::*;
 use layer2_core::sandbox::{
     SandboxUnpublishedRecoverySnapshot, SandboxUnpublishedRecoveryVerifier, TypedFailure,
 };
+use nonexecuting_recovery_tests::fenced_native::FencedNativeFixture;
 
 #[path = "evidence_refusal_cases.rs"]
 mod refusal_cases;
@@ -28,39 +29,29 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Output {
 }
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn original_evidence_keeps_typed_refusals_and_never_weakens_boot_or_home_proof() {
-    let fixture = Fixture::native().await;
-    let created = fixture.harness.create().await;
-    let mut now = start_time(&created);
+    let fixture = FencedNativeFixture::new().await;
+    let created = fixture.create_with_empty_bootstrap_roster().await;
+    let now = start_time(&created);
     let active = fixture
-        .drive(
-            &created.id,
-            &mut now,
-            SandboxStatus::Active,
-            &runtime_image(),
-        )
+        .drive(&created.id, SandboxStatus::Active, &runtime_image())
         .await;
-    let paused = fixture.pause(&active, &mut now).await;
+    let paused = fixture.pause(&active).await;
     fixture
-        .harness
         .store
         .schedule_sandbox_lifecycle(SandboxLifecycleCommand::revive(
             paused.id.clone(),
             paused.owner.clone(),
-            rfc3339_at(now),
+            layer2_core::now_rfc3339(),
             SandboxReviveCause::ExplicitRequest,
         ))
         .await
         .unwrap();
     let active = fixture
-        .drive(
-            &paused.id,
-            &mut now,
-            SandboxStatus::Active,
-            &runtime_image(),
-        )
+        .drive(&paused.id, SandboxStatus::Active, &runtime_image())
         .await;
-    let initial_calls = fixture.backend.calls.snapshot();
+    let initial_calls = fixture.provider.backend.calls.snapshot();
     let adapter = fixture.adapter(&runtime_image());
     crate::sandbox::runtime_attachment::adopt_bound_runtime(adapter.as_ref(), &active, "test")
         .await
@@ -76,9 +67,7 @@ async fn original_evidence_keeps_typed_refusals_and_never_weakens_boot_or_home_p
         class: "restore_failed".into(),
         detail: "fixture".into(),
     });
-    failed
-        .work
-        .schedule(SandboxWorkStep::None, failed.updated_at.clone());
+    settle_fixture_sandbox_work(failed.updated_at.clone(), &mut failed);
     let mut child = lifecycle_queue_tests::ready_agent(&active, now);
     child.status = AgentStatus::Paused;
     child.conversation.runtime_generation = Some(1);
@@ -89,7 +78,7 @@ async fn original_evidence_keeps_typed_refusals_and_never_weakens_boot_or_home_p
         workspaces: vec![],
     };
     snapshot.validate().unwrap();
-    *fixture.backend.recovery_plan.lock().unwrap() = serde_json::json!({
+    *fixture.provider.backend.recovery_plan.lock().unwrap() = serde_json::json!({
         "runtime": { "sandboxId": active.id.as_str(), "generation": binding.provision_generation.unwrap(), "homeIdentity": snapshot.home_identity().unwrap(), "bootId": binding.boot_id.clone().unwrap() },
         "agents": [{"agentId": child.id.as_str(), "conversationId": child.conversation.conversation_id.clone().unwrap()}],
         "histories": [{"agentId": child.id.as_str(), "conversationId": child.conversation.conversation_id.clone().unwrap(), "historySha256": "b".repeat(64)}]
@@ -120,12 +109,13 @@ async fn original_evidence_keeps_typed_refusals_and_never_weakens_boot_or_home_p
     .chain([("replaced_after", "BootMismatch", None)])
     {
         let mut current = status.clone();
-        *fixture.backend.recovery_code.lock().unwrap() = None;
-        *fixture.backend.recovery_response.lock().unwrap() = provider_response
+        *fixture.provider.backend.recovery_code.lock().unwrap() = None;
+        *fixture.provider.backend.recovery_response.lock().unwrap() = provider_response
             .as_ref()
             .map(|response| serde_json::to_vec(response).unwrap());
         let history_calls = || {
             fixture
+                .provider
                 .backend
                 .calls
                 .snapshot()
@@ -154,14 +144,15 @@ async fn original_evidence_keeps_typed_refusals_and_never_weakens_boot_or_home_p
             "valid" => {}
             "replaced_after" => {
                 fixture
+                    .provider
                     .backend
                     .replace_after_history
                     .store(true, Ordering::SeqCst);
             }
             _ if provider_response.is_some() => {}
-            _ => *fixture.backend.recovery_code.lock().unwrap() = Some(case),
+            _ => *fixture.provider.backend.recovery_code.lock().unwrap() = Some(case),
         }
-        *fixture.backend.status_override.lock().unwrap() =
+        *fixture.provider.backend.status_override.lock().unwrap() =
             (case != "replaced_after").then_some(current);
         let output = Output::default();
         let subscriber = tracing_subscriber::fmt()
@@ -212,13 +203,29 @@ async fn original_evidence_keeps_typed_refusals_and_never_weakens_boot_or_home_p
                 .to_string()
                 .contains("private provider detail"));
         }
-        if provider_response.is_some() {
+        let provider_returned_refusal = provider_response.is_some() || case == "deadline";
+        if provider_returned_refusal {
             assert_eq!(history_calls(), history_before + 1, "{case}");
-            assert!(result
-                .as_ref()
-                .unwrap_err()
-                .to_string()
-                .contains("original runtime recovery evidence is incomplete or changed"));
+            if matches!(reason, "Unavailable" | "Deadline") {
+                assert!(
+                    matches!(
+                        result,
+                        Err(SandboxStoreError::Unavailable(ref detail))
+                            if detail.contains("original runtime recovery evidence is temporarily unavailable")
+                    ),
+                    "{case}: {result:?}"
+                );
+            } else {
+                assert!(
+                    matches!(
+                        result,
+                        Err(SandboxStoreError::InvalidTransaction(
+                            "original runtime recovery evidence refused"
+                        ))
+                    ),
+                    "{case}: {result:?}"
+                );
+            }
         }
         let logs = String::from_utf8(output.0.lock().unwrap().clone()).unwrap();
         let diagnostics = logs
@@ -231,10 +238,20 @@ async fn original_evidence_keeps_typed_refusals_and_never_weakens_boot_or_home_p
                 .any(|line| line.contains(&format!("reason={reason}"))),
             "{case}: {logs}"
         );
-        if provider_response.is_some() {
+        if provider_returned_refusal {
+            let proof_reason = if matches!(reason, "Unavailable" | "Deadline") {
+                "Unavailable"
+            } else {
+                "Ineligible"
+            };
             assert!(
                 diagnostics.iter().any(|line| line.contains("stage=History")
                     && line.contains(&format!("reason={reason}"))),
+                "{case}: {logs}"
+            );
+            assert!(
+                diagnostics.iter().any(|line| line.contains("stage=Proof")
+                    && line.contains(&format!("reason={proof_reason}"))),
                 "{case}: {logs}"
             );
         }
@@ -256,8 +273,9 @@ async fn original_evidence_keeps_typed_refusals_and_never_weakens_boot_or_home_p
                 assert!(!line.contains(code), "raw provider code leaked: {line}");
             }
         }
-        assert_eq!(fixture.harness.stored(&active.id).await, active);
+        assert_eq!(fixture.stored(&active.id).await, active);
         assert!(!fixture
+            .provider
             .backend
             .calls
             .snapshot()
@@ -265,4 +283,5 @@ async fn original_evidence_keeps_typed_refusals_and_never_weakens_boot_or_home_p
             .skip(initial_calls.len())
             .any(|call| call == "suspend" || call == "delete-retained"));
     }
+    fixture.finish().await;
 }

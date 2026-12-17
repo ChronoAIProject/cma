@@ -1,7 +1,10 @@
 use std::sync::Arc;
 
 use crate::ids::{AgentId, SandboxId, SubjectId};
-use crate::sandbox::lifecycle_test_support::{agent, log, sandbox, IDLE_AT, NOW};
+use crate::sandbox::lifecycle::MajorOpKind;
+use crate::sandbox::lifecycle_test_support::{
+    agent, log, retained_launch_home, sandbox, IDLE_AT, NOW,
+};
 use crate::sandbox::store::{
     AgentStore, PageRequest, SandboxEventStore, SandboxImageRotationRequest,
     SandboxInactivityPauseRequest, SandboxMaintenanceOutcome, SandboxMaintenanceStore,
@@ -9,7 +12,7 @@ use crate::sandbox::store::{
 };
 use crate::sandbox::{
     inactivity_pause_notice, Agent, AgentStatus, Sandbox, SandboxEvent, SandboxEventKind,
-    SandboxLifecycleOperation, SandboxStatus, SandboxWorkStep,
+    SandboxRotationIdentity, SandboxStatus,
 };
 
 use super::InMemorySandboxStore;
@@ -227,13 +230,13 @@ async fn inactivity_pause_uses_every_live_agents_exact_newest_log_and_appends_st
         scheduled.lifecycle.paused_notice.as_deref(),
         Some(inactivity_pause_notice(900).as_str())
     );
-    assert_eq!(scheduled.work.step, SandboxWorkStep::RunLifecycleOperation);
-    let Some(SandboxLifecycleOperation::Pause { authority, .. }) =
-        scheduled.lifecycle.operation.as_ref()
-    else {
-        panic!("inactivity did not schedule a pause operation");
-    };
-    assert_eq!(authority.requested_at, NOW);
+    let lease = scheduled
+        .in_flight_operation()
+        .expect("inactivity pause must have numbered custody");
+    value
+        .validate_operation_successor(lease, MajorOpKind::PauseSandbox)
+        .unwrap();
+    assert_eq!(scheduled.updated_at, NOW);
 
     assert_eq!(
         store.sandbox_events(&value.id, 0, 10).await.unwrap(),
@@ -377,7 +380,7 @@ async fn corrupt_or_missing_inactivity_authority_never_mutates_or_emits() {
 #[tokio::test]
 async fn image_rotation_captures_all_live_identity_in_order_and_excludes_terminal_agents() {
     let store = InMemorySandboxStore::default();
-    let value = stored_sandbox("sbx_drift", "owner-a");
+    let value = rotation_sandbox("sbx_drift", "owner-a");
     store.create_sandbox(value.clone()).await.unwrap();
     store
         .append_sandbox_event(&value.id, IDLE_AT.into(), SandboxEventKind::Created)
@@ -403,18 +406,21 @@ async fn image_rotation_captures_all_live_identity_in_order_and_excludes_termina
     let rotated = store.get_sandbox(&value.id).await.unwrap().unwrap();
     assert_eq!(rotated.status, SandboxStatus::Rotating);
     assert_eq!(rotated.revision, value.revision + 1);
-    assert_eq!(rotated.work.step, SandboxWorkStep::RunLifecycleOperation);
-    let Some(SandboxLifecycleOperation::ImageRotation {
-        authority,
-        target_runtime_version,
-        identity,
-        ..
-    }) = rotated.lifecycle.operation.as_ref()
-    else {
-        panic!("image drift did not schedule a rotation operation");
-    };
-    assert_eq!(authority.requested_at, NOW);
-    assert_eq!(target_runtime_version, TARGET_IMAGE);
+    let lease = rotated
+        .in_flight_operation()
+        .expect("image update must have numbered custody");
+    value
+        .validate_operation_successor(lease, MajorOpKind::UpdateSandboxImage)
+        .unwrap();
+    assert_eq!(rotated.updated_at, NOW);
+    assert_eq!(rotated.admitted_runtime_update_target(), Some(TARGET_IMAGE));
+    let unchanged_agents = [
+        store.get_agent(&later.id).await.unwrap().unwrap(),
+        store.get_agent(&terminal.id).await.unwrap().unwrap(),
+        store.get_agent(&earlier.id).await.unwrap().unwrap(),
+    ];
+    assert_eq!(unchanged_agents, [later, terminal, earlier]);
+    let identity = SandboxRotationIdentity::capture(&rotated, &unchanged_agents).unwrap();
     assert_eq!(identity.sandbox_id, value.id);
     assert_eq!(identity.owner, value.owner);
     assert_eq!(identity.profile_id, value.profile.id);
@@ -447,7 +453,7 @@ async fn image_rotation_captures_all_live_identity_in_order_and_excludes_termina
 #[tokio::test]
 async fn image_rotation_replay_is_exact_and_a_different_target_cannot_replace_authority() {
     let store = InMemorySandboxStore::default();
-    let value = stored_sandbox("sbx_rotation_replay", "owner-a");
+    let value = rotation_sandbox("sbx_rotation_replay", "owner-a");
     let live = stored_agent(&value, "agt_rotation", "conversation-rotation", 1);
     store.create_sandbox(value.clone()).await.unwrap();
     store.create_agent(live).await.unwrap();
@@ -484,7 +490,7 @@ async fn image_rotation_replay_is_exact_and_a_different_target_cannot_replace_au
 #[tokio::test]
 async fn incomplete_rotation_identity_and_absent_drift_fail_closed() {
     let store = InMemorySandboxStore::default();
-    let value = stored_sandbox("sbx_rotation_incomplete", "owner-a");
+    let value = rotation_sandbox("sbx_rotation_incomplete", "owner-a");
     let mut incomplete = stored_agent(&value, "agt_incomplete", "conversation-a", 1);
     incomplete.conversation.runtime_generation = None;
     store.create_sandbox(value.clone()).await.unwrap();
@@ -554,7 +560,7 @@ async fn concurrent_identical_maintenance_requests_schedule_each_mutation_once()
     );
 
     let rotation_store = Arc::new(InMemorySandboxStore::default());
-    let rotation_sandbox = stored_sandbox("sbx_concurrent_rotation", "owner-a");
+    let rotation_sandbox = rotation_sandbox("sbx_concurrent_rotation", "owner-a");
     let live = stored_agent(
         &rotation_sandbox,
         "agt_concurrent",
@@ -698,6 +704,23 @@ fn stored_sandbox(id: &str, owner: &str) -> Sandbox {
     value.id = SandboxId(id.into());
     value.owner = SubjectId(owner.into());
     value.name = id.into();
+    value.lifecycle.home = Some(Box::new(retained_launch_home(&value.id)));
+    value.lifecycle.runtime_generation_high_water = 1;
+    let binding = value.runtime.as_mut().unwrap();
+    binding.provision_generation = Some(1);
+    binding.boot_id = Some("a".repeat(32));
+    value.revision = 1;
+    value
+}
+
+fn rotation_sandbox(id: &str, owner: &str) -> Sandbox {
+    let mut value = stored_sandbox(id, owner);
+    value.lifecycle.home = Some(Box::new(crate::sandbox::runtime_update_test_support::home(
+        &value.id,
+    )));
+    value
+        .request_runtime_update(TARGET_IMAGE.into(), false, IDLE_AT.into())
+        .unwrap();
     value.revision = 1;
     value
 }

@@ -5,6 +5,7 @@ import { conversationFromTranscript } from '../conversation';
 import { mergeTranscriptSnapshot } from '../chronology';
 import { transientReadFailure, type AgentLoadLineage, type ReadyAgent } from '../loadAgent';
 import type { ConversationState } from '../model';
+import { sameApprovalProjection, withApprovalProjection } from './externalApprovalProjection';
 import { foldV2Item } from './projection';
 import type { AgentV2Session } from './client';
 import { conversationFromHead } from './liveHead';
@@ -13,6 +14,7 @@ import { createProjectionPublication } from './publication';
 import { readAgentProjections } from './projections';
 import type { AuthorizedOpeningReads } from './openingReads';
 import { IdentityChangedError } from './identity';
+import { ApprovalBaselineRequired } from './approvalBaseline';
 import { OPENING_EVENT_PAGE_LIMIT } from './openingReplay';
 
 export async function loadV2Agent(
@@ -38,40 +40,33 @@ export async function loadV2Agent(
   prepared?.assertCurrent();
   if (prepared !== undefined && prepared.owner !== v2.owner) throw new IdentityChangedError();
   const reads = prepared?.reads ?? readAgentProjections(client, agentId, signal, lineage);
-  const readTranscript = async () => {
+  const tolerateIncomplete = async <Value>(read: () => Promise<Value>) => {
     try {
-      return await reads.transcript;
+      return await read();
     } catch (error) {
       if (signal.aborted || !allowIncomplete || !transientReadFailure(error)) throw error;
-      return undefined;
     }
   };
   let pageHandoff: (() => boolean) | undefined;
-  const readPage = async (
-    pageCursor?: string,
-    preparedPage?: Promise<V2AgentEventPage | undefined>,
-  ) => {
-    try {
+  const readPage = (pageCursor?: string) =>
+    tolerateIncomplete(async () => {
       // Only the immediately preceding post-page proof can admit the next
       // page. Publication callbacks and expired handoffs require a fresh read.
       if (pageCursor !== undefined && !pageHandoff?.()) await v2.authorize(signal);
       pageHandoff = undefined;
       signal.throwIfAborted();
       v2.journal.read();
-      if (preparedPage !== undefined) return await preparedPage;
       return await v2.events.snapshot(agentId, {
         limit: OPENING_EVENT_PAGE_LIMIT,
         pageCursor,
         signal,
+        externalApprovals: true,
         messageBindings: true,
         toolOutput: true,
+        toolExitCodes: true,
         retainedOutput: true,
       });
-    } catch (error) {
-      if (signal.aborted || !allowIncomplete || !transientReadFailure(error)) throw error;
-      return undefined;
-    }
-  };
+    });
   // Input authority and the latest transcript do not depend on rich event pages.
   // Observe every parallel failure even if another read or early callback fails.
   // Projections that finish before metadata can share one publication check.
@@ -96,40 +91,38 @@ export async function loadV2Agent(
         Number(completedFirstPage.through_cursor.split('.').at(-1))
     );
   };
+  // Metadata and the completed transcript are offered synchronously below.
+  // A later head or final history always requires its own publication proof.
+  let previewChecked =
+    onInputReady && reads.completedTranscript() ? prepared?.previewChecked : undefined;
   const publish = createProjectionPublication(
     hierarchy,
-    () => v2.authorize(signal),
+    async () => {
+      const checked = previewChecked?.(v2);
+      previewChecked = undefined;
+      if (!checked) await v2.authorize(signal);
+    },
     () => v2.journal.read(),
     signal,
+    preparedHistoryComplete,
   );
-  const hierarchyPublished =
-    onInputReady === undefined
-      ? hierarchy
-      : publish((metadata) => {
-          // A complete prepared history goes straight to the final fresh
-          // check. Avoid mounting a loading notice only to fade it out again.
-          if (preparedHistoryComplete()) return;
-          onInputReady({
-            ...metadata,
-            v2,
-            v2Items: [],
-            conversation: conversationFromTranscript({ agentId, turns: [], throughSeq: 0 }),
-            historyLoading: true,
-          });
-        });
-  const publishTranscript = async (transcript: AgentTranscript | undefined) => {
-    const preview = transcript === undefined ? undefined : conversationFromTranscript(transcript);
-    if (preview !== undefined && onInputReady !== undefined)
-      await publish((metadata) => {
-        if (preparedHistoryComplete()) return;
-        onInputReady({
+  const blank = conversationFromTranscript({ agentId, turns: [], throughSeq: 0 });
+  const publishPreview = (preview: ConversationState, skipIfComplete = true) =>
+    publish((metadata) => {
+      if (!skipIfComplete || !preparedHistoryComplete())
+        onInputReady?.({
           ...metadata,
           v2,
           v2Items: [],
           conversation: preview,
           historyLoading: true,
         });
-      });
+    });
+  const hierarchyPublished = onInputReady ? publishPreview(blank) : hierarchy;
+  const publishTranscript = async (transcript: AgentTranscript | undefined) => {
+    if (!transcript) return;
+    const preview = conversationFromTranscript(transcript);
+    if (onInputReady) await publishPreview(preview);
     return preview;
   };
   // A completed route read can join metadata's fresh publication check now.
@@ -137,45 +130,53 @@ export async function loadV2Agent(
   const completedTranscript = reads.completedTranscript();
   const transcriptPublished =
     completedTranscript === undefined
-      ? readTranscript().then(publishTranscript)
+      ? tolerateIncomplete(() => reads.transcript).then(publishTranscript)
       : publishTranscript(completedTranscript);
   const projections = Promise.all([hierarchy, transcriptPublished]).then(([metadata, preview]) => ({
     ...metadata,
     preview,
   }));
-  const firstPageRead = readPage(undefined, prepared?.replay?.firstPage).then((page) => {
-    completedFirstPage = page;
-    return page;
-  });
-  const liveHead = (async () => {
-    if (onInputReady === undefined) return undefined;
-    try {
-      const head =
-        prepared?.replay === undefined
-          ? await v2.events.head(agentId, { signal })
-          : await prepared.replay.head;
-      if (head === undefined) return undefined;
-      const conversation = conversationFromHead(head);
-      observedHead = conversation;
-      // A head publication would queue behind this metadata publication anyway.
-      // If the complete fixed prefix has arrived meanwhile, the final fresh
-      // check can publish it directly. A pending/partial/older prefix still
-      // needs its independent head so live controls never wait for history.
-      await hierarchyPublished;
-      if (
-        completedFirstPage === undefined ||
-        completedFirstPage.next_page_cursor !== null ||
-        conversation.cursor > Number(completedFirstPage.through_cursor.split('.').at(-1))
-      )
-        await publish((metadata) => {
-          onInputReady({ ...metadata, v2, v2Items: [], conversation, historyLoading: true });
-        });
-      return conversation;
-    } catch (error) {
+  const firstPageRead = (prepared?.replay?.firstPage ?? readPage()).then(
+    (page) => {
+      completedFirstPage = page;
+      return page;
+    },
+    (error: unknown) => {
       if (signal.aborted || !allowIncomplete || !transientReadFailure(error)) throw error;
       return undefined;
-    }
-  })();
+    },
+  );
+  const liveHead = tolerateIncomplete(async () => {
+    if (onInputReady === undefined) return undefined;
+    const head =
+      prepared?.replay === undefined
+        ? await v2.events.head(agentId, { signal, externalApprovals: true })
+        : await prepared.replay.head;
+    if (head === undefined) return undefined;
+    const conversation = conversationFromHead(head);
+    observedHead = conversation;
+    // A matching one-page prefix can go straight to final publication only
+    // once its transcript and usage are ready as well.
+    await hierarchyPublished;
+    const transcript = reads.completedTranscript();
+    const waitingAtHead =
+      completedFirstPage?.through_cursor === head.through_cursor &&
+      (transcript === undefined ||
+        (!usageComplete && transcript.throughSeq <= conversation.cursor)) &&
+      (!completedFirstPage.externalApprovalProjection ||
+        sameApprovalProjection(
+          conversation.externalApprovalProjection,
+          completedFirstPage.externalApprovalProjection,
+        ));
+    if (
+      completedFirstPage === undefined ||
+      completedFirstPage.next_page_cursor !== null ||
+      conversation.cursor > Number(completedFirstPage.through_cursor.split('.').at(-1)) ||
+      waitingAtHead
+    )
+      await publishPreview(conversation, false);
+    return conversation;
+  });
   const [{ detail, workspace, preview: latest }, usage, firstPage, head] = await Promise.all([
     projections,
     usageRead,
@@ -187,10 +188,7 @@ export async function loadV2Agent(
   await v2.authorize(signal);
   pageHandoff = createIdentityHandoff(IDENTITY_HANDOFF_ENABLED);
   const preview = latest === undefined ? undefined : { ...latest, usage };
-  let conversation: ConversationState = {
-    ...conversationFromTranscript({ agentId, throughSeq: 0, turns: [] }),
-    usage,
-  };
+  let conversation: ConversationState = { ...blank, usage };
   const items: V2AgentEventItem[] = [];
   let incarnation: string | undefined;
   let page = firstPage;
@@ -223,6 +221,22 @@ export async function loadV2Agent(
     incarnation = page.incarnation;
     if (head !== undefined && incarnation !== head.agentIncarnation)
       throw new Error('Agent snapshot changed conversation identity.');
+    if (page.externalApprovalProjection) {
+      if (
+        [conversation, head].some(
+          (prior) =>
+            prior?.externalApprovalProjection &&
+            !sameApprovalProjection(
+              prior.externalApprovalProjection,
+              page!.externalApprovalProjection!,
+            ),
+        )
+      ) {
+        v2.invalidateApprovalProjection();
+        throw new ApprovalBaselineRequired('policy');
+      }
+      conversation = withApprovalProjection(conversation, page.externalApprovalProjection);
+    }
     conversation = { ...conversation, agentIncarnation: incarnation };
     for (const item of page.items) conversation = foldV2Item(conversation, item);
     items.push(...page.items);
@@ -255,7 +269,7 @@ export async function loadV2Agent(
     preview === undefined
       ? complete
         ? conversation
-        : { ...conversationFromTranscript({ agentId, throughSeq: 0, turns: [] }), usage }
+        : { ...blank, usage }
       : complete
         ? mergeTranscriptSnapshot(conversation, preview, conversation.cursor, true)
         : preview;

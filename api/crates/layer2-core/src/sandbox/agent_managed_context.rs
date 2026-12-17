@@ -1,16 +1,19 @@
 //! One-time managed context refresh. User work always takes precedence.
-mod recovery;
 use super::agent_operation_dispatch::{
     new_operation, next_sequence, operation_log, runtime_target, PreWriteRollback,
     PreparedAgentOperation,
 };
 use super::agent_operation_service::{operation_store_error, MAX_OPERATION_COMMIT_RETRIES};
+use super::agent_runtime::ReconnectOnDrop;
 use super::{
     Agent, AgentOperationError, AgentOperationIntent, AgentOperationService, AgentRuntimeTarget,
     AgentWorkAuthority,
 };
 use crate::{now_rfc3339, AgentId, RuntimeCapability};
-use recovery::RefreshRecoveryOnDrop;
+
+fn valid_guidance(guidance: &str) -> bool {
+    !guidance.is_empty() && guidance.len() <= 16 * 1024 && !guidance.contains('\0')
+}
 
 impl AgentOperationService {
     pub(super) fn managed_context_input_guard(
@@ -46,13 +49,9 @@ impl AgentOperationService {
         service_origin: Option<&str>,
     ) -> Result<bool, AgentOperationError> {
         if revision == 0
-            || guidance.is_empty()
-            || guidance.len() > 16 * 1024
-            || guidance.contains('\0')
+            || !valid_guidance(guidance)
             || previous_guidance.len() > 8
-            || previous_guidance
-                .iter()
-                .any(|p| p.is_empty() || p.len() > 16 * 1024 || p.contains('\0'))
+            || previous_guidance.iter().any(|p| !valid_guidance(p))
         {
             return Err(AgentOperationError::InvalidRequest(
                 "invalid managed context revision".into(),
@@ -70,6 +69,15 @@ impl AgentOperationService {
             {
                 return Ok(false);
             }
+            let guidance = self
+                .instruction_policy
+                .pinned_managed_guidance(&current)
+                .unwrap_or(guidance);
+            if !valid_guidance(guidance) {
+                return Err(AgentOperationError::InvalidRequest(
+                    "invalid pinned managed context guidance".into(),
+                ));
+            }
             if current.conversation.operation.as_ref().is_some_and(|operation| {
                 matches!(operation.intent,AgentOperationIntent::RefreshContext{revision:prior,..} if prior==revision)
                     && operation.state==super::AgentOperationDelivery::PreWriteFailed
@@ -83,7 +91,7 @@ impl AgentOperationService {
             if settings.validate().is_err() {
                 return Ok(false);
             }
-            let (parent, queues) = self.parent_admission(&current).await?;
+            let (parent, queues) = self.parent_admission(&current, None).await?;
             if queues {
                 return Ok(false);
             }
@@ -132,11 +140,7 @@ impl AgentOperationService {
                 .await
             {
                 Ok(_) => {
-                    let mut recovery = RefreshRecoveryOnDrop {
-                        runtimes: self.runtimes.clone(),
-                        target: target.clone(),
-                        armed: true,
-                    };
+                    let mut recovery = ReconnectOnDrop::new(self.runtimes.clone(), target.clone());
                     let result = self
                         .dispatch_prepared(PreparedAgentOperation {
                             target,
@@ -409,10 +413,7 @@ impl layer3_adapter::ConversationInputGuard for RefreshInputGuard {
                     && matches!(op.intent, AgentOperationIntent::RefreshContext { .. })
             })
             || parent.owner != agent.owner
-            || !matches!(
-                parent.status,
-                super::SandboxStatus::Active | super::SandboxStatus::CredentialRotating
-            )
+            || parent.status != super::SandboxStatus::Active
             || parent.lifecycle.checkpoint_capture.is_some()
         {
             return Err(refused());

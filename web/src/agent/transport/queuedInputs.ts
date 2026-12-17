@@ -2,12 +2,26 @@ import { ApiError } from '@cma/client';
 import type { AgentV2Session } from './client';
 import type { QueuedInputIntent } from './queuedInputJournal';
 
+export const queuedInputFeedback = {
+  edit: {
+    uncertain: "We couldn't confirm that this message was edited.",
+    retry: 'Retry edit',
+    retrying: 'Retrying edit…',
+    description: 'Retry the saved edit.',
+  },
+  remove: {
+    uncertain: "We couldn't confirm that this message was removed. It may still be sent.",
+    retry: 'Retry removal',
+    retrying: 'Retrying removal…',
+    description: 'Retry the saved removal.',
+  },
+} as const;
+
 export async function sendQueuedInputIntent(
   session: AgentV2Session,
   intent: QueuedInputIntent,
   signal: AbortSignal,
 ) {
-  await session.authorize(signal);
   const body = {
     source_command_id: intent.commandId,
     expected_command_revision: intent.revision,
@@ -43,12 +57,26 @@ export async function sendQueuedInputIntent(
           )))
     ) {
       await session.authorize(signal);
+      if (intent.action === 'edit' && error.code === 'queued_input_not_admitted') {
+        session.journal.queuedInputs.settle(intent, true);
+        return;
+      }
       session.journal.queuedInputs.settle(intent);
     }
     throw error;
   }
   await session.authorize(signal);
-  session.journal.queuedInputs.settle(intent);
+  session.journal.queuedInputs.settle(
+    intent,
+    'command_revision' in result
+      ? {
+          commandId: result.target.source_command_id,
+          responseId: result.target.response_id,
+          revision: result.command_revision,
+          text: result.text,
+        }
+      : undefined,
+  );
   return {
     response: result.response,
     row:

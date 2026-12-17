@@ -8,7 +8,7 @@ use layer2_core::sandbox::store::{
 };
 use layer2_core::sandbox::{
     Sandbox, SandboxCredentialState, SandboxLimits, SandboxOrigin, SandboxSignInState,
-    SandboxStatus, SandboxWorkState, SandboxWorkStep,
+    SandboxStatus, SandboxWorkState,
 };
 use mongodb::bson::doc;
 use mongodb::Client;
@@ -19,13 +19,15 @@ use super::sandboxes::admitted_sandbox_document;
 const NOW: &str = "2026-09-05T00:00:00Z";
 const LATER: &str = "2026-09-05T00:01:00Z";
 
+#[path = "sandbox_admission/canary_tests.rs"]
+mod canary;
+#[path = "sandbox_admission/runtime_image_origin_mongo_tests.rs"]
+mod runtime_image_origin;
+
 mod visitor_limit;
 
 #[path = "sandbox_admission_always_on_service_mongo_tests.rs"]
 mod always_on_service;
-
-#[path = "warm_sandboxes/mongo_integration_tests.rs"]
-mod warmup;
 
 #[path = "sandbox_admission_wake_mongo_tests.rs"]
 mod admission_wake;
@@ -43,7 +45,7 @@ pub(crate) fn sandbox(id: &str, launch_id: &str) -> Sandbox {
         runtime_image: None,
         cpu_millis: 1_000,
         memory_mib: 2_048,
-        nyxid_services: vec![ServiceId::new("profile-service")],
+        service_scopes: vec![ServiceId::new("profile-service")],
         agent_provider: AgentProvider::Codex,
         model_access: ModelAccess::OwnCredentials,
         max_workspaces: 4,
@@ -81,7 +83,7 @@ pub(crate) fn sandbox(id: &str, launch_id: &str) -> Sandbox {
             revoke_debt: vec![],
             sign_in: SandboxSignInState::Required,
         },
-        work: SandboxWorkState::new(SandboxWorkStep::ProvisionRuntime, NOW.into()),
+        work: SandboxWorkState::settled(NOW.into()),
         limits: SandboxLimits {
             max_workspaces: 4,
             max_agents_per_workspace: 4,
@@ -359,7 +361,7 @@ mod ceilings;
 mod pending_home_ceilings;
 
 #[path = "sandbox_owner_admission_mongo_tests.rs"]
-mod owner_replicas;
+pub(super) mod owner_replicas;
 
 #[path = "sandbox_admission/public_owner_mongo_tests.rs"]
 mod public_owner;

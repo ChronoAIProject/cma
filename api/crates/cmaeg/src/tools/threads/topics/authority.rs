@@ -112,8 +112,7 @@ pub(super) async fn load(
         {
             crate::telegram::topics::Scope::Numbered(topic.clone())
         }
-        None if (creation || state.topic_client()?.general_enabled)
-            && message["chat"]["is_forum"] == true
+        None if message["chat"]["is_forum"] == true
             && message.get("message_thread_id").is_none()
             && message.get("is_topic_message").is_none()
             && message.get("direct_messages_topic").is_none()

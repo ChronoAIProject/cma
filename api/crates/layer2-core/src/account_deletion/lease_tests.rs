@@ -66,7 +66,7 @@ fn defer_waits_without_failure_or_audit_event() {
     expected.revision += 1;
     expected.work.ready_at = EXPIRED.into();
     expected.work.lease = None;
-    record.defer(fence, EXPIRED).unwrap();
+    record.defer(fence, RENEWED, EXPIRED).unwrap();
     assert_eq!(record, expected);
     assert!(!record.is_due(RENEWED));
     assert!(record.is_due(EXPIRED));
@@ -77,13 +77,20 @@ fn defer_refuses_stale_fence_and_invalid_schedule_without_mutation() {
     let (record, fence) = claimed();
     let mut stale = record.clone();
     assert_eq!(
-        stale.defer(fence + 1, EXPIRED),
+        stale.defer(fence + 1, RENEWED, EXPIRED),
         Err(AccountDeletionError::StaleFence)
     );
     assert_eq!(stale, record);
+    // The lease claimed at NOW for 90 s has expired by EXPIRED.
+    let mut expired = record.clone();
+    assert_eq!(
+        expired.defer(fence, EXPIRED, EXPIRED),
+        Err(AccountDeletionError::StaleFence)
+    );
+    assert_eq!(expired, record);
     let mut invalid = record.clone();
     assert_eq!(
-        invalid.defer(fence, "invalid"),
+        invalid.defer(fence, RENEWED, "invalid"),
         Err(AccountDeletionError::Invalid)
     );
     assert_eq!(invalid, record);

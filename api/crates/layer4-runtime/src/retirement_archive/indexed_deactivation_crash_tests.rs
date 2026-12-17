@@ -79,9 +79,10 @@ fn indexed_deactivation_crash_helper() {
             )
             .await
             .unwrap();
-            let ledger = Ledger::open(root.join("active"), config, false, 32_768)
-                .await
-                .unwrap();
+            let ledger =
+                Ledger::open_historical_fixture(root.join("active"), config, false, 32_768)
+                    .await
+                    .unwrap();
             deactivate_checked(
                 archive,
                 ledger,

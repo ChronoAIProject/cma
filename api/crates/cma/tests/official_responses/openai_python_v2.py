@@ -33,6 +33,13 @@ assert first.conversation.id == conversation.id and first.previous_response_id i
 first_read = client.responses.retrieve(first.id)
 assert first_read.output == first.output and first_read.output_text == "Hello from CMA"
 assert first_read.metadata == {"proof": "python-v2"}
+try:
+    client.responses.cancel(first.id)
+except openai.APIStatusError as error:
+    assert error.status_code == 422 and error.code == "response_cancel_unsupported", error.body
+    assert "GET /api/v2" in str(error), error.body
+else:
+    raise AssertionError("Expected response_cancel_unsupported")
 alias = openai.OpenAI(base_url=f"{base_url}/agents/{conversation.id}", **options)
 retry = list(alias.responses.create(**request, extra_headers={"Idempotency-Key": "python-v2-first"}))
 assert retry == frames

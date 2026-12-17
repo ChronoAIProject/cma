@@ -25,7 +25,10 @@ export function registerDocumentRedesignCases() {
       const original = structuredClone(fixture.writes[0]);
       await page.getByRole('button', { name: 'Preview', exact: true }).click();
       const retry = page.getByRole('button', { name: 'Retry same save' });
-      await expect(titleOf(page)).toBeDisabled();
+      await expect(
+        page.getByRole('heading', { name: 'Weekly project summary', level: 1 }),
+      ).toBeVisible();
+      await expect(titleOf(page)).toHaveCount(0);
       await expect(contentOf(page)).toHaveAttribute('contenteditable', 'false');
       await expect(retry).toBeDisabled();
       await retry.dispatchEvent('click');
@@ -125,7 +128,8 @@ export function registerDocumentRedesignCases() {
       if (status === 401 || status === 403) {
         await expect(contentOf(page)).toHaveCount(0);
         await expect(recoveryOf(page)).toHaveCount(0);
-        await expect(page.getByRole('alert')).toContainText(`Save refused (${status})`);
+        const document = page.getByRole('region', { name: 'Document', exact: true });
+        await expect(document.getByRole('alert')).toContainText(`Save refused (${status})`);
       } else if (status === 409) {
         await expect(page.locator('.document-workspace__save-status')).toHaveText(
           'Version changed',

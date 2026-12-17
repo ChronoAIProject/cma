@@ -1,9 +1,16 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { useEffect, useId, useRef, useState } from 'react';
-import markMarkup from '../assets/brand/cma-mark.svg?raw';
 import { elapsedTime } from './workspaceTime';
-import { ThinkingProgress } from './ThinkingProgress';
-const markHtml = { __html: markMarkup };
+import {
+  THINKING_NO_PROGRESS_THRESHOLD_MS,
+  WAITING_FOR_MORE_ACTIVITY,
+  type recordedTurnActivity,
+} from './ThinkingProgress';
+import { relativeMessageTime } from './relativeTime';
+import type { TurnStatus } from './turnPresentation';
+import { stopStatusText, type StopDisplay } from './transport/stopPresentation';
 import './Thinking.css';
+import timeline from './TurnLayout.module.css';
 
 export interface ThinkingActivityBody {
   readonly text: string;
@@ -23,10 +30,14 @@ export interface ThinkingActivity {
 }
 
 interface ThinkingProps {
-  readonly progressKey?: string;
+  readonly status?: TurnStatus;
+  readonly stopPresentation?: StopDisplay;
+  readonly now: number;
+  readonly observationAge: number;
   readonly text?: string;
   readonly activities?: readonly ThinkingActivity[];
   readonly startedAt?: string;
+  readonly recordedActivity?: ReturnType<typeof recordedTurnActivity>;
 }
 
 export function activityDuration(activity: ThinkingActivity): string {
@@ -46,9 +57,17 @@ export function activitySummary(activity: ThinkingActivity): string {
 }
 
 /** Active-turn liveness, with a clock anchored to the public turn record rather than mount. */
-export function Thinking({ text = '', activities = [], startedAt, progressKey }: ThinkingProps) {
+export function Thinking({
+  status = 'activity',
+  text = '',
+  activities = [],
+  startedAt,
+  now,
+  observationAge,
+  recordedActivity,
+  stopPresentation,
+}: ThinkingProps) {
   const [open, setOpen] = useState(false);
-  const [now, setNow] = useState(Date.now);
   const bodyRef = useRef<HTMLDivElement>(null);
   const bodyId = useId();
   const start = Date.parse(startedAt ?? '');
@@ -56,16 +75,23 @@ export function Thinking({ text = '', activities = [], startedAt, progressKey }:
     ? Math.max(0, Math.floor((now - start) / 1000))
     : undefined;
 
-  useEffect(() => {
-    if (!Number.isFinite(start)) return;
-    const update = () => setNow(Date.now());
-    const timer = window.setInterval(update, 1000);
-    document.addEventListener('visibilitychange', update);
-    return () => {
-      window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', update);
-    };
-  }, [start]);
+  const stalled = status === 'activity' && observationAge >= THINKING_NO_PROGRESS_THRESHOLD_MS;
+  const recordedPhase = recordedActivity?.phase;
+  const phase = recordedPhase === 'Reasoning' ? 'Thinking' : recordedPhase;
+  const label =
+    status === 'stopping'
+      ? 'Stopping…'
+      : status === 'unconfirmed'
+        ? 'Activity status is unconfirmed'
+        : stalled
+          ? 'No new activity seen here'
+          : phase === undefined || phase === 'Waiting for a response'
+            ? 'Working'
+            : phase;
+  const showElapsed = status === 'activity' && !stalled && seconds !== undefined;
+  const admittedStop =
+    stopPresentation && 'onCheckStatus' in stopPresentation ? stopPresentation : undefined;
+  const showCheckStatus = admittedStop !== undefined && admittedStop.phase !== 'waiting';
 
   useEffect(() => {
     const body = bodyRef.current;
@@ -73,16 +99,23 @@ export function Thinking({ text = '', activities = [], startedAt, progressKey }:
   }, [activities, text, open]);
 
   return (
-    <section className="thinking" aria-label="What the agent is working through">
+    <section className={`thinking ${timeline.turn}`} aria-label="What the agent is working through">
       <div className="thinking__key">
-        <span className="thinking__logo" aria-hidden="true" dangerouslySetInnerHTML={markHtml} />
-        <span className="thinking__title" role="status">
-          Thinking
-        </span>
-        {seconds === undefined ? null : (
-          <span className="thinking__elapsed">{elapsedTime(seconds * 1000)}</span>
-        )}
-        <span aria-hidden="true">·</span>
+        {showCheckStatus ? (
+          <button
+            type="button"
+            className="thinking__activity-toggle"
+            onClick={admittedStop.onCheckStatus}
+          >
+            Check status
+          </button>
+        ) : null}
+        {showElapsed ? (
+          <span className={`thinking__elapsed ${timeline.elapsed}`} aria-live="off">
+            {elapsedTime(seconds * 1000)}
+          </span>
+        ) : null}
+        {showCheckStatus || showElapsed ? <span aria-hidden="true">·</span> : null}
         <button
           type="button"
           className="thinking__activity-toggle"
@@ -92,27 +125,72 @@ export function Thinking({ text = '', activities = [], startedAt, progressKey }:
         >
           View activity
         </button>
+        <span aria-hidden="true">·</span>
+        <span className={timeline.phase}>
+          <AsyncStatus as="span" live="polite">
+            {stopStatusText(stopPresentation, status === 'stopping') ?? label}
+          </AsyncStatus>
+          {stalled ? (
+            <span aria-live="off"> for {Math.floor(observationAge / 60_000)}m</span>
+          ) : null}
+        </span>
       </div>
-      <ThinkingProgress key={progressKey ?? JSON.stringify([text, activities])} />
       {open ? (
-        <div className="thinking__body" id={bodyId} ref={bodyRef}>
-          {text === '' ? null : <div className="thinking__reasoning">{text}</div>}
-          {text === '' && activities.length === 0 ? 'Waiting for the next update.' : null}
-          {activities.length === 0 ? null : (
-            <ul className="thinking__activities">
-              {activities.map((item) => (
-                <li className="thinking__activity" key={item.id}>
-                  <p className="thinking__activityline">{activitySummary(item)}</p>
-                  <ActivityBody label="Arguments" body={item.arguments} />
-                  <ActivityBody label="Result" body={item.result} />
-                  <ActivityBody label="Details" body={item.detail} />
-                </li>
-              ))}
-            </ul>
+        <div id={bodyId} className={timeline.details}>
+          {admittedStop?.delivered ? (
+            <p className="message__delivery">
+              The Stop request was delivered; the reply has not ended yet.
+            </p>
+          ) : null}
+          {recordedActivity === undefined ? null : (
+            <dl className="thinking__facts">
+              <dt>Current phase</dt>
+              <dd>{phase}</dd>
+              <dt>Phase started</dt>
+              <dd>
+                <ActivityTime value={recordedActivity.since} now={now} />
+              </dd>
+              <dt>Last recorded progress</dt>
+              <dd>
+                <ActivityTime value={recordedActivity.lastAt} now={now} />
+              </dd>
+            </dl>
+          )}
+          {text === '' && activities.length === 0 ? (
+            phase !== WAITING_FOR_MORE_ACTIVITY && (
+              <p className="message__delivery">No reasoning or tool details recorded yet.</p>
+            )
+          ) : (
+            <div className="thinking__body" ref={bodyRef}>
+              {text === '' ? null : <div className="thinking__reasoning">{text}</div>}
+              {activities.length === 0 ? null : (
+                <ul className="thinking__activities">
+                  {activities.map((item) => (
+                    <li className="thinking__activity" key={item.id}>
+                      <p className="thinking__activityline">{activitySummary(item)}</p>
+                      <ActivityBody label="Arguments" body={item.arguments} />
+                      <ActivityBody label="Result" body={item.result} />
+                      <ActivityBody label="Details" body={item.detail} />
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
           )}
         </div>
       ) : null}
     </section>
+  );
+}
+
+function ActivityTime({ value, now }: { readonly value?: string; readonly now: number }) {
+  const label = relativeMessageTime(value, now);
+  return label ? (
+    <time aria-live="off" dateTime={value}>
+      {label}
+    </time>
+  ) : (
+    'Unavailable'
   );
 }
 

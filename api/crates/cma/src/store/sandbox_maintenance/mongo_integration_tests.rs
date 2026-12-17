@@ -13,9 +13,9 @@ use layer2_core::sandbox::store::{
 };
 use layer2_core::sandbox::{
     inactivity_pause_notice, Agent, AgentLogEntry, AgentLogKind, AgentOrigin, AgentStatus,
-    AgentWorkState, AgentWorkStep, ConversationState, RuntimeBinding, Sandbox, SandboxEvent,
-    SandboxEventKind, SandboxLifecycleOperation, SandboxStatus, Workspace, WorkspaceOrigin,
-    WorkspaceSource, WorkspaceStatus, WorkspaceWorkState, WorkspaceWorkStep,
+    AgentWorkState, ConversationState, RuntimeBinding, Sandbox, SandboxEvent, SandboxEventKind,
+    SandboxStatus, Workspace, WorkspaceOrigin, WorkspaceSource, WorkspaceStatus,
+    WorkspaceWorkState,
 };
 use mongodb::options::ClientOptions;
 use mongodb::Client;
@@ -36,6 +36,7 @@ mod contention_completion;
 mod contention_tests;
 mod desktop_evidence_tests;
 mod idle_tests;
+mod legacy_log_budget_tests;
 mod operator_audit_tests;
 #[path = "platform_stop_integration_tests.rs"]
 mod platform_stop_integration_tests;
@@ -95,6 +96,7 @@ pub(in crate::store) fn ready_agent(sandbox: &Sandbox, id: &str) -> Agent {
         ]),
         status: AgentStatus::Ready,
         conversation: ConversationState {
+            turn_timeout: None,
             preferences: Default::default(),
             managed_guidance_revision: 0,
             observations: Default::default(),
@@ -107,7 +109,7 @@ pub(in crate::store) fn ready_agent(sandbox: &Sandbox, id: &str) -> Agent {
             operation: None,
             queued_messages: vec![],
         },
-        work: AgentWorkState::new(AgentWorkStep::None, IDLE_AT.into()),
+        work: AgentWorkState::settled(IDLE_AT.into()),
         failure: None,
         title: None,
         created_at: IDLE_AT.into(),
@@ -127,11 +129,16 @@ pub(in crate::store) async fn insert_agent(
     agent: &Agent,
     appended_at: &str,
 ) {
-    store
-        .agents
-        .insert_one(agent_document(agent).unwrap())
-        .await
-        .unwrap();
+    let mut row = agent_document(agent).unwrap();
+    if let Some(lease) = agent.operation_lease() {
+        row.insert("op_lease", mongodb::bson::serialize_to_bson(lease).unwrap());
+    } else if agent.operation_fence() > 0 {
+        row.insert(
+            "op_lease",
+            mongodb::bson::doc! {"op_fence": i64::try_from(agent.operation_fence()).unwrap()},
+        );
+    }
+    store.agents.insert_one(row).await.unwrap();
     let entry = AgentLogEntry {
         agent_id: agent.id.clone(),
         seq: 1,
@@ -183,3 +190,6 @@ mod integrity;
 mod retries;
 #[path = "maintenance_scheduling_tests.rs"]
 mod scheduling;
+
+#[path = "custom_runtime_mongo_tests.rs"]
+mod custom_runtime_mongo_tests;

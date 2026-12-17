@@ -85,7 +85,13 @@ impl MetricsWorkers {
                     }
                     // Serialize mapping revision/CAS commits after concurrent I/O.
                     self.store
-                        .reconcile_bindings(holder, sandbox.id.as_str(), bindings, at)
+                        .reconcile_bindings_with_evidence(
+                            holder,
+                            sandbox.id.as_str(),
+                            bindings,
+                            at,
+                            self.measured.as_ref().map(|_| &sandbox),
+                        )
                         .await?;
                     max_proof_age_seconds = max_proof_age_seconds
                         .max(crate::store::usage_reports::now().saturating_sub(at));
@@ -137,8 +143,8 @@ fn binding(
         runtime_container_id: runtime.and_then(|r| r.pod.runtime_container_id.clone()),
         restart_count: runtime.and_then(|r| r.pod.runtime_restart_count),
         runtime_generation: runtime.map(|r| r.generation),
-        pvc_name: identity.pvc_name.clone(),
-        pvc_uid: identity.pvc_uid.clone(),
+        volume_name: identity.pvc_name.clone(),
+        volume_uid: identity.pvc_uid.clone(),
         kind,
         cpu_limit_cores: runtime.and_then(|r| r.cpu_limit_cores),
         memory_limit_bytes: runtime.and_then(|r| r.memory_limit_bytes),

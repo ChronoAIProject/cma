@@ -1,10 +1,12 @@
 //! Mongo persistence for agent aggregates.
 
 use layer2_core::ids::{AgentId, SubjectId};
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::{
     AgentStore, Page, PageRequest, SandboxStoreError, MAX_PAGE_SIZE,
 };
-use layer2_core::sandbox::Agent;
+use layer2_core::sandbox::{Agent, AgentOrigin};
+use layer2_core::sandbox_shard_id;
 use mongodb::bson::{doc, Bson, Document};
 use mongodb::options::IndexOptions;
 use mongodb::{Collection, IndexModel};
@@ -15,7 +17,9 @@ use super::sandbox_mongo::{
     MongoSandboxStore, DOCUMENT_SCHEMA_VERSION,
 };
 
-mod save;
+mod operation;
+pub(super) use operation::revive_child_lease;
+pub(super) mod save;
 
 pub(super) const LIVE_STATUSES: &[&str] =
     &["starting", "ready", "working", "waiting_approval", "paused"];
@@ -46,6 +50,10 @@ pub(super) fn agent_indexes() -> Vec<IndexModel> {
                     .name("agents_sandbox".to_string())
                     .build(),
             )
+            .build(),
+        IndexModel::builder()
+            .keys(doc! {"shard_id": 1, "status": 1, "op_lease.op_kind": 1, "work_ready_at": 1, "_id": 1})
+            .options(IndexOptions::builder().name("agents_scoped_startup".to_owned()).build())
             .build(),
         IndexModel::builder()
             .keys(doc! { "workspace_id": 1, "status": 1 })
@@ -112,8 +120,7 @@ pub(super) fn agent_indexes() -> Vec<IndexModel> {
 pub(super) async fn ensure_indexes(
     collection: &Collection<Document>,
 ) -> Result<(), layer2_core::StoreError> {
-    collection
-        .create_indexes(agent_indexes())
+    crate::store::schema::startup_indexes(collection, agent_indexes())
         .await
         .map(|_| ())
         .map_err(|error| layer2_core::StoreError::Unavailable(format!("agent indexes: {error}")))
@@ -121,6 +128,48 @@ pub(super) async fn ensure_indexes(
 
 pub(super) fn agent_updated_at(agent: &Agent) -> &str {
     &agent.updated_at
+}
+
+// Admission can happen on a member that does not own the parent's shard.
+// An initial claim fills this vacancy under fence 1. A takeover after an
+// actual dispatch must advance the fence.
+pub(super) const STARTUP_UNCLAIMED: &str = "unclaimed";
+
+pub(in crate::store) fn startup_operation_id(
+    origin: &AgentOrigin,
+    owner: &SubjectId,
+    creation_key: &str,
+) -> String {
+    match origin {
+        AgentOrigin::Lifecycle { operation_id } => operation_id.clone(),
+        _ => layer2_core::DeterministicKeyTree::ingress_scope_key(
+            owner.as_str(),
+            "start_agent",
+            creation_key,
+        ),
+    }
+}
+
+pub(super) fn insert_startup_lease(
+    agent: &Agent,
+    document: &mut Document,
+) -> Result<ActiveOpLease, SandboxStoreError> {
+    let op_id = startup_operation_id(&agent.origin, &agent.owner, &agent.creation_key);
+    let admitted_at_ms = mongodb::bson::DateTime::now().timestamp_millis();
+    let mut lease = ActiveOpLease::successor(
+        None,
+        op_id,
+        MajorOpKind::StartAgent,
+        STARTUP_UNCLAIMED.to_owned(),
+        admitted_at_ms,
+    )
+    .ok_or(SandboxStoreError::Conflict)?;
+    lease.lease_until_ms = admitted_at_ms;
+    document.insert(
+        "op_lease",
+        record_bson(&lease).map_err(SandboxStoreError::Corrupt)?,
+    );
+    Ok(lease)
 }
 
 pub(super) fn agent_document(agent: &Agent) -> Result<Document, SandboxStoreError> {
@@ -132,18 +181,26 @@ pub(super) fn agent_document(agent: &Agent) -> Result<Document, SandboxStoreErro
         .validate_resolved_skills(&agent.profile.content.skills)
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
     let lease = agent.work.lease.as_ref();
+    let runtime_generation = agent
+        .conversation
+        .runtime_generation
+        .map(|generation| signed(generation, "agent runtime generation"))
+        .transpose()
+        .map_err(SandboxStoreError::Corrupt)?;
     let mut document = doc! {
         "_id": agent.id.as_str(),
         "document_schema_version": DOCUMENT_SCHEMA_VERSION,
         "owner": agent.owner.as_str(),
         "sandbox_id": agent.sandbox_id.as_str(),
+        "shard_id": i32::from(sandbox_shard_id(agent.sandbox_id.as_str())),
         "workspace_id": agent.workspace_id.as_str(),
         "worktree_id": agent.worktree_id.as_str(),
         "creation_key": &agent.creation_key,
         "creation_fingerprint": &agent.creation_fingerprint,
         "status": record_bson(&agent.status).map_err(SandboxStoreError::Corrupt)?,
+        "runtime_generation": runtime_generation,
         "updated_at": agent_updated_at(agent),
-        "work_pending": agent.work.step.is_pending(),
+        "work_pending": operation::work_pending(agent),
         "work_ready_at": &agent.work.ready_at,
         "work_lease_holder": lease
             .map(|lease| Bson::String(lease.holder.clone()))
@@ -183,15 +240,31 @@ pub(super) fn agent_document(agent: &Agent) -> Result<Document, SandboxStoreErro
 pub(super) fn read_agent(document: &Document) -> Result<Agent, SandboxStoreError> {
     super::agent_log_segments::require_agent_version(document)
         .map_err(SandboxStoreError::Corrupt)?;
-    let mut agent: Agent = mongodb::bson::deserialize_from_bson(
+    let agent: Agent = mongodb::bson::deserialize_from_bson(
         document
             .get("record")
             .cloned()
             .ok_or_else(|| SandboxStoreError::Corrupt("Agent record missing".into()))?,
     )
     .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+    validate_agent_record(document, agent)
+}
+
+pub(super) fn validate_agent_record(
+    document: &Document,
+    mut agent: Agent,
+) -> Result<Agent, SandboxStoreError> {
     super::agent_log_segments::validate_identity(document, &agent)?;
     super::trigger_first_messages::hydrate(document, &mut agent)?;
+    operation::hydrate(document, &mut agent)?;
+    if let Some(timeout) = &agent.conversation.turn_timeout {
+        timeout
+            .validate()
+            .map_err(|_| SandboxStoreError::Corrupt("invalid turn policy".into()))?;
+        if !timeout.binding().matches_incarnation(&agent) {
+            return Err(SandboxStoreError::Conflict);
+        }
+    }
     agent
         .validate_worktree_recoveries()
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
@@ -200,6 +273,8 @@ pub(super) fn read_agent(document: &Document) -> Result<Agent, SandboxStoreError
         .validate_resolved_skills(&agent.profile.content.skills)
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
     let status = record_bson(&agent.status).map_err(SandboxStoreError::Corrupt)?;
+    let runtime_generation =
+        record_bson(&agent.conversation.runtime_generation).map_err(SandboxStoreError::Corrupt)?;
     let revision = signed(agent.revision, "agent revision").map_err(SandboxStoreError::Corrupt)?;
     let last_seq = signed(agent.conversation.last_seq, "agent log sequence")
         .map_err(SandboxStoreError::Corrupt)?;
@@ -221,6 +296,7 @@ pub(super) fn read_agent(document: &Document) -> Result<Agent, SandboxStoreError
     if !string_field_matches(document, "_id", agent.id.as_str())
         || !string_field_matches(document, "owner", agent.owner.as_str())
         || !string_field_matches(document, "sandbox_id", agent.sandbox_id.as_str())
+        || !valid_shard_projection(document, sandbox_shard_id(agent.sandbox_id.as_str()))
         || !string_field_matches(document, "workspace_id", agent.workspace_id.as_str())
         || !string_field_matches(document, "worktree_id", agent.worktree_id.as_str())
         || !string_field_matches(document, "creation_key", &agent.creation_key)
@@ -230,8 +306,11 @@ pub(super) fn read_agent(document: &Document) -> Result<Agent, SandboxStoreError
             &agent.creation_fingerprint,
         )
         || document.get("status") != Some(&status)
+        || document
+            .get("runtime_generation")
+            .is_some_and(|stored| stored != &runtime_generation)
         || !string_field_matches(document, "updated_at", agent_updated_at(&agent))
-        || document.get_bool("work_pending").ok() != Some(agent.work.step.is_pending())
+        || document.get_bool("work_pending").ok() != Some(operation::work_pending(&agent))
         || !string_field_matches(document, "work_ready_at", &agent.work.ready_at)
         || document.get("work_lease_holder") != Some(&lease_holder)
         || document.get("work_lease_fence") != Some(&lease_fence)
@@ -244,6 +323,7 @@ pub(super) fn read_agent(document: &Document) -> Result<Agent, SandboxStoreError
             "agent query fields disagree with its aggregate".into(),
         ));
     }
+    super::agent_log_segments::startup_failure::hydrate_purged_first_message(document, &mut agent);
     Ok(agent)
 }
 
@@ -273,6 +353,27 @@ async fn classify_miss(
             Ok(SandboxStoreError::Conflict)
         }
     }
+}
+
+fn valid_shard_projection(document: &Document, bucket: u16) -> bool {
+    match document.get("shard_id") {
+        // Historical rows remain readable before backfill. Scoped work requires
+        // the persisted bucket in its query and cannot claim a missing shard.
+        None => true,
+        Some(Bson::Int32(shard)) => *shard == i32::from(bucket),
+        Some(Bson::Int64(shard)) => *shard == i64::from(bucket),
+        Some(_) => false,
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn agent_shard_projection_validates_stored_bucket_and_type() {
+    assert!(valid_shard_projection(&doc! {}, 37));
+    assert!(valid_shard_projection(&doc! {"shard_id": 37_i32}, 37));
+    assert!(valid_shard_projection(&doc! {"shard_id": 37_i64}, 37));
+    assert!(!valid_shard_projection(&doc! {"shard_id": 38_i32}, 37));
+    assert!(!valid_shard_projection(&doc! {"shard_id": "37"}, 37));
 }
 
 #[async_trait::async_trait]
@@ -325,13 +426,21 @@ impl AgentStore for MongoSandboxStore {
     }
 
     async fn get_agent(&self, id: &AgentId) -> Result<Option<Agent>, SandboxStoreError> {
-        self.agents
+        let agent = self
+            .agents
             .find_one(doc! { "_id": id.as_str() })
             .await
-            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
+            .map_err(super::mongo_request_unavailable)?
             .as_ref()
             .map(read_agent)
-            .transpose()
+            .transpose()?;
+        if let Some(agent) = &agent {
+            layer2_core::agent_ownership::receiver_diagnostics::observe_agent_sandbox(
+                &agent.id,
+                &agent.sandbox_id,
+            );
+        }
+        Ok(agent)
     }
 
     async fn save_agent(
@@ -361,12 +470,12 @@ impl AgentStore for MongoSandboxStore {
             .sort(doc! { "_id": 1 })
             .limit(i64::from(page.limit) + 1)
             .await
-            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+            .map_err(super::mongo_request_unavailable)?;
         let mut items = Vec::new();
         while let Some(document) = read
             .next(&mut cursor)
             .await
-            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
+            .map_err(super::mongo_request_unavailable)?
         {
             items.push(read_agent(&document)?);
         }

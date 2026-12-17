@@ -6,10 +6,12 @@ export function CatalogFailureNotice({
   failure,
   onRetry,
   disabled,
+  showDiagnostics = true,
 }: {
   readonly failure: CatalogFailure;
   readonly onRetry: () => void;
   readonly disabled: boolean;
+  readonly showDiagnostics?: boolean;
 }) {
   const [delay, setDelay] = useState({ failure, ready: failure.retryAfterMs === undefined });
   if (delay.failure !== failure) {
@@ -30,13 +32,13 @@ export function CatalogFailureNotice({
   return (
     <div role="alert">
       <p>{failure.message}</p>
-      {failure.status !== undefined && (
+      {showDiagnostics && failure.status !== undefined && (
         <p>
           HTTP {failure.status}
           {failure.code === undefined ? '' : ` · ${failure.code}`}
         </p>
       )}
-      {failure.requestId !== undefined && <p>Request ID: {failure.requestId}</p>}
+      {showDiagnostics && failure.requestId !== undefined && <p>Request ID: {failure.requestId}</p>}
       {failure.retry && (
         <>
           {!delay.ready && <p>Please wait before retrying.</p>}

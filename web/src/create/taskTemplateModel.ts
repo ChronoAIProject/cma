@@ -1,11 +1,14 @@
-import { taskTemplate, type TaskTemplate } from '../api-client/agents/task-template';
-export type { TaskTemplate } from '../api-client/agents/task-template';
+import { taskTemplate, type TaskTemplate } from '@cma/client';
+export { taskTemplate as parseTaskTemplate, type TaskTemplate } from '@cma/client';
 export type TaskTemplateId = TaskTemplate['id'];
 export interface TemplateIssue {
   readonly field?: string;
   readonly message: string;
 }
 const field = (key: string, label: string, placeholder: string) => ({ key, label, placeholder });
+const legacyWebsiteTemplate = 'Build a one-page website for [project] and share a preview link.';
+const websitePrompt = (project: string) =>
+  `Build a one-page website for ${project}. Deliver a standalone index.html file that I can download and open directly in my browser.`;
 export const taskTemplates = [
   {
     id: 'research',
@@ -33,7 +36,7 @@ export const taskTemplates = [
     id: 'website',
     name: 'Build a website',
     fields: [field('project', 'Project', '[project]')],
-    legacy: 'Build a one-page website for [project] and share a preview link.',
+    legacy: websitePrompt('[project]'),
   },
   {
     id: 'code',
@@ -48,14 +51,15 @@ export const taskTemplates = [
 export function templateDefinition(id: TaskTemplateId) {
   return taskTemplates.find((template) => template.id === id)!;
 }
-export function emptyTemplate(id: TaskTemplateId): TaskTemplate {
+export function emptyTemplate(id: TaskTemplateId, version: 1 | 2 = 1): TaskTemplate {
   return taskTemplate({
     id,
-    version: 1,
+    version,
     fields: Object.fromEntries(templateDefinition(id).fields.map(({ key }) => [key, ''])),
   });
 }
 export function legacyTemplate(text: string): TaskTemplate | undefined {
+  if (text === legacyWebsiteTemplate) return emptyTemplate('website');
   const match = taskTemplates.find((template) => template.legacy === text);
   return match ? emptyTemplate(match.id) : undefined;
 }
@@ -63,10 +67,26 @@ export function changeTemplateField(
   template: TaskTemplate,
   field: string,
   value: string,
+  allowV2 = false,
 ): TaskTemplate {
-  return taskTemplate({ ...template, fields: { ...template.fields, [field]: value } });
+  if ((template.fields as Readonly<Record<string, string>>)[field] === value) return template;
+  return taskTemplate({
+    ...template,
+    version: allowV2 && template.version === 1 ? 2 : template.version,
+    fields: { ...template.fields, [field]: value },
+  });
 }
 const trim = (value: string) => value.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, '');
+
+export function hasTaskTemplateContent(template: TaskTemplate) {
+  const fields: Readonly<Record<string, string>> = template.fields;
+  return templateDefinition(template.id).fields.some(({ key }) => trim(fields[key] ?? '') !== '');
+}
+
+export function editableTaskTemplate(template: TaskTemplate): TaskTemplate {
+  return template.id === 'website' ? { ...template, version: 3 } : template;
+}
+
 export function compileTaskTemplate(template: TaskTemplate): {
   text: string;
   issue?: TemplateIssue;
@@ -89,21 +109,26 @@ export function compileTaskTemplate(template: TaskTemplate): {
   const text = (() => {
     switch (template.id) {
       case 'research':
+        if (template.version === 2)
+          return `Research the following topic:\n\n${value('topic')}\n\nSummarize the key findings, with links to sources.`;
         return `Research ${value('topic')} and summarize the key findings, with links to sources.`;
       case 'spreadsheet':
         return `Analyze the spreadsheet at ${value('link')} and point out trends, outliers and what to do next.`;
       case 'document':
         return `Write a ${value('type')} about ${value('subject')} for ${value('audience')}.`;
       case 'website':
-        return `Build a one-page website for ${value('project')} and share a preview link.`;
+        return template.version === 3
+          ? websitePrompt(value('project'))
+          : `Build a one-page website for ${value('project')} and share a preview link.`;
       case 'code':
+        if (template.version === 2) {
+          const behavior = value('behavior');
+          return `Write a ${value('language')} script for the following task:\n\n${behavior}${/[.!?。！？]$/u.test(behavior) ? '' : '.'}`;
+        }
         return `Write a ${value('language')} script that ${value('behavior')}.`;
     }
   })();
   return new TextEncoder().encode(text).length > 262144
     ? { text, issue: { message: 'Your task exceeds the 262144-byte limit.' } }
     : { text };
-}
-export function parseTaskTemplate(value: unknown) {
-  return taskTemplate(value);
 }

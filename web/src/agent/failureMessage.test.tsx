@@ -1,5 +1,8 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { AuthContextProvider, useAuthenticatedSubject } from '../auth/context';
+import { createNyxidAuthProvider } from '../auth/nyxid';
 import type { AgentTranscript } from '../api/types';
 import { conversationFromTranscript, foldAgentEvent, foldLiveEvent } from './conversation';
 import { failureMessage } from './failureMessage';
@@ -14,6 +17,7 @@ const diagnostics = `${sentinel} http://127.0.0.1:9876/private Ray ID: synthetic
 const html = (status: number) =>
   `unexpected status ${status}: <!doctype html><html><style>.proxy{color:red}</style><body>${diagnostics}</body></html>`;
 const bodies: readonly [string, unknown][] = [
+  ['untyped 402', 'unexpected status 402 Payment Required'],
   ['503 HTML', html(503)],
   ['524 HTML', html(524)],
   ['JSON', JSON.stringify({ error: diagnostics, status: 503 })],
@@ -26,6 +30,7 @@ const bodies: readonly [string, unknown][] = [
 ];
 const categories = [
   'provider_failure',
+  'provider_turn_failed',
   `unknown-${sentinel}`,
   undefined,
   { class: 'upstream_unavailable', status: 503 },
@@ -36,6 +41,8 @@ const categories = [
   'agent_log_capacity_exceeded',
 ];
 const at = '2026-11-18T00:00:00Z';
+const creditsUrl = 'https://identity.example.test/billing';
+const suppliedByFailure = 'https://foreign.example.test/billing';
 const transcript: AgentTranscript = {
   agentId: 'local-agent',
   throughSeq: 4,
@@ -66,7 +73,7 @@ const currentTurn = {
 };
 
 function failed(path: 'live' | 'durable' | 'transcript', category: unknown, detail: unknown) {
-  const failure = { class: category, detail };
+  const failure = { class: category, detail, url: suppliedByFailure };
   if (path === 'transcript')
     return conversationFromTranscript({
       ...transcript,
@@ -88,6 +95,7 @@ function failed(path: 'live' | 'durable' | 'transcript', category: unknown, deta
           timestamp: at,
           code: category,
           message: detail,
+          url: suppliedByFailure,
           'cma:retainedOutput': { available: true },
         },
         'local-agent',
@@ -101,6 +109,60 @@ function failed(path: 'live' | 'durable' | 'transcript', category: unknown, deta
 }
 
 afterEach(() => vi.unstubAllGlobals());
+
+function SignedInSubject() {
+  return <span>{useAuthenticatedSubject()}</span>;
+}
+
+async function renderCreditsRecovery(
+  conversation: ReturnType<typeof failed>,
+  configuredUrl: string | undefined,
+) {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () =>
+      Response.json({
+        authenticated: true,
+        subject: 'signed-in-fixture',
+        model_credits_management_url: configuredUrl,
+      }),
+    ),
+  );
+  render(
+    <AuthContextProvider provider={createNyxidAuthProvider()}>
+      <SignedInSubject />
+      <MessageStream conversation={conversation} onApproval={vi.fn()} />
+    </AuthContextProvider>,
+  );
+  await screen.findByText('signed-in-fixture');
+}
+
+it.each([
+  ['provider_turn_failed', 'The model service reported an error', 'Model service error', 503],
+  ['upstream_timeout', 'Service request timed out', 'Upstream request timed out', 504],
+  ['upstream_unavailable', 'Service temporarily unavailable', 'Upstream service unavailable', 502],
+  ['insufficient_credits', 'Out of model credits', 'Insufficient model credits', 402],
+] as const)(
+  'opens category-only details from the keyboard for %s',
+  async (category, heading, label, providerStatus) => {
+    const user = userEvent.setup();
+    const conversation = failed('live', category, html(providerStatus));
+    render(<MessageStream conversation={conversation} onApproval={vi.fn()} />);
+
+    const card = screen.getByRole('article', { name: heading });
+    expect(within(card).getByRole('heading', { name: heading })).toBeVisible();
+    const details = within(card).getByRole('button', { name: 'Details' });
+    expect(details).toHaveAttribute('aria-expanded', 'false');
+    act(() => details.focus());
+    await user.keyboard('[Enter]');
+    expect(details).toHaveAttribute('aria-expanded', 'true');
+    expect(within(card).getByText(label, { exact: true })).toBeVisible();
+    expect(within(card).queryByText('HTTP status', { exact: true })).toBeNull();
+    expect(within(card).queryByText(String(providerStatus), { exact: true })).toBeNull();
+    await user.keyboard('[Space]');
+    expect(details).toHaveAttribute('aria-expanded', 'false');
+  },
+);
 
 describe.each(['live', 'durable', 'transcript'] as const)('%s failed turns', (path) => {
   it.each(bodies)('omits the entire %s body for every failure category', (_name, detail) => {
@@ -117,21 +179,23 @@ describe.each(['live', 'durable', 'transcript'] as const)('%s failed turns', (pa
           onApproval={onApproval}
         />,
       );
-      expect(screen.getByText('Agent run failed')).toBeVisible();
-      expect(screen.getByText(failureMessage(category).detail)).toBeVisible();
-      expect(screen.getByRole('status')).toHaveTextContent('does not automatically replay');
-      expect(screen.getByRole('status')).toHaveTextContent('may repeat effects');
+      const projected = failureMessage(category);
+      const details = screen.queryByRole('button', { name: 'Details' });
+      if (projected.technicalDetails) {
+        const card = screen.getByRole('article');
+        expect(within(card).getByRole('heading')).toBeVisible();
+        expect(within(card).getByText(projected.detail)).toBeVisible();
+        expect(details).toHaveAttribute('aria-expanded', 'false');
+        expect(within(card).queryByText(/automatically replay/)).toBeNull();
+      } else {
+        expect(screen.getByText('Agent run failed')).toBeVisible();
+        expect(screen.getByText(fallback)).toBeVisible();
+        expect(screen.getByRole('status')).toHaveTextContent('does not automatically replay');
+        expect(screen.getByRole('status')).toHaveTextContent('may repeat effects');
+        expect(details).toBeNull();
+      }
       expect(notice.code).toBeUndefined();
       expect(JSON.stringify(notice)).not.toContain(sentinel);
-      const details = view.container.querySelector('details');
-      if (details) {
-        expect(details).not.toHaveAttribute('open');
-        fireEvent.click(screen.getByText('Technical details'));
-        expect(details).toHaveAttribute('open');
-        expect(details.textContent).toContain('Category:');
-      } else {
-        expect(screen.getByText(fallback)).toBeVisible();
-      }
       for (const privateText of [
         sentinel,
         '127.0.0.1',
@@ -143,12 +207,34 @@ describe.each(['live', 'durable', 'transcript'] as const)('%s failed turns', (pa
       ])
         expect(document.body.innerHTML).not.toContain(privateText);
       expect(screen.queryByRole('link')).not.toBeInTheDocument();
-      expect(screen.queryByRole('button')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /retry/i })).not.toBeInTheDocument();
       expect(fetcher).not.toHaveBeenCalled();
       expect(onApproval).not.toHaveBeenCalled();
       view.unmount();
     }
   });
+
+  it.each([
+    ['insufficient_credits', true],
+    ['owner_budget_exhausted', false],
+    ['provider_failure', false],
+  ] as const)(
+    'links to the account management page only for the typed credit refusal (%s)',
+    async (category, show) => {
+      const state = failed(path, category, 'unexpected status 402 Payment Required');
+      await renderCreditsRecovery(state, creditsUrl);
+      const link = screen.queryByRole('link', {
+        name: 'Check credits in NyxID (opens in a new tab)',
+      });
+      if (show) {
+        expect(link).toHaveAttribute('href', creditsUrl);
+        expect(link).toHaveAttribute('target', '_blank');
+        expect(link).toHaveAttribute('rel', 'noreferrer noopener');
+      } else {
+        expect(link).not.toBeInTheDocument();
+      }
+    },
+  );
 
   it('retains terminal state, identity, output and chronology through replay', () => {
     const state = failed(path, 'provider_failure', html(503));
@@ -184,21 +270,84 @@ describe.each(['live', 'durable', 'transcript'] as const)('%s failed turns', (pa
 });
 
 it.each([
-  ['upstream_unavailable', 'temporarily unavailable (503)', 503],
-  ['upstream_timeout', 'timed out (524)', 524],
-  ['insufficient_credits', 'insufficient credits (402)', 402],
-  ['permission_denied', 'permission was denied', undefined],
-  ['agent_log_capacity_exceeded', 'retained partial output', undefined],
-] as const)(
-  'maps only normalized %s to safe copy and structured fields',
-  (category, summary, status) => {
-    expect(failureMessage(category).detail).toContain(summary);
-    expect(failureMessage(category).technicalDetails).toEqual({
-      category,
-      ...(status === undefined ? {} : { httpStatus: status }),
-    });
-  },
-);
+  undefined,
+  'http://identity.example.test/billing',
+  'javascript:alert(1)',
+  'https://user@identity.example.test/billing',
+  'https://identity.example.test/billing?next=somewhere',
+  'https://identity.example.test/billing#credits',
+  'https://identity.example.test/redirect',
+])('omits an absent or unsafe credits URL (%s)', async (configuredUrl) => {
+  const state = failed('live', 'insufficient_credits', creditsUrl);
+  await renderCreditsRecovery(state, configuredUrl);
+  expect(screen.getByRole('heading', { name: 'Out of model credits' })).toBeVisible();
+  expect(screen.queryByRole('link', { name: /check credits in NyxID/i })).not.toBeInTheDocument();
+});
+
+const cards = [
+  [
+    'provider_turn_failed',
+    'The model service reported an error',
+    'The cause is unknown. Review saved work before sending another message.',
+  ],
+  [
+    'upstream_unavailable',
+    'Service temporarily unavailable',
+    'Check what finished in the conversation before sending another message.',
+  ],
+  [
+    'upstream_timeout',
+    'Service request timed out',
+    'Check what finished in the conversation before sending another message.',
+  ],
+  [
+    'insufficient_credits',
+    'Out of model credits',
+    'Add credits in NyxID, then send a message to continue.',
+  ],
+  [
+    'owner_budget_exhausted',
+    'Daily model budget used',
+    'Send a message when the account’s daily model budget is available again.',
+  ],
+  [
+    'turn_budget_exhausted',
+    'Turn budget reached',
+    'Send a smaller request when model budget is available.',
+  ],
+  [
+    'platform_budget_exhausted',
+    'CMA model budget reached',
+    'Send a message when CMA can accept new work again.',
+  ],
+  ['budget_unavailable', 'Can’t check model budget', 'Wait a moment, then send a new message.'],
+  [
+    'permission_denied',
+    'Permission denied',
+    'Check the required access with the Sandbox owner before sending another message.',
+  ],
+  [
+    'agent_log_capacity_exceeded',
+    'Conversation storage limit reached',
+    'Review any saved results here before starting a new task.',
+  ],
+] as const;
+
+it.each(cards)('renders the approved %s card', (category, heading, detail) => {
+  render(
+    <MessageStream conversation={failed('transcript', category, html(503))} onApproval={vi.fn()} />,
+  );
+  const card = screen.getByRole('article', { name: heading });
+  expect(within(card).getByRole('heading', { name: heading })).toBeVisible();
+  expect(within(card).getByText(detail)).toBeVisible();
+  expect(within(card).getByRole('button', { name: 'Details' })).toHaveAttribute(
+    'aria-expanded',
+    'false',
+  );
+  expect(failureMessage(category).technicalDetails).toEqual({
+    category,
+  });
+});
 
 it.each([
   null,
@@ -239,6 +388,6 @@ it('keeps sign-in recovery separate from failed-turn details', () => {
     'https://example.test/sign-in',
   );
   expect(screen.getByText('SYNTHETIC-CODE')).toBeVisible();
-  expect(screen.queryByText('Technical details')).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Details' })).not.toBeInTheDocument();
   expect(state.turnOutcomes).toEqual({ '1': 'completed' });
 });

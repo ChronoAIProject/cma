@@ -2,7 +2,6 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createClient } from '@cma/client';
 import { CmaClientProvider } from '../api/context';
-import { ArtifactPublicationScope } from '../resources/artifactRecovery';
 import { agentClient } from '../test/agent';
 import { AgentSidePanel } from './AgentSidePanel';
 import { AgentComputerObservation } from './environment/observation';
@@ -57,7 +56,6 @@ it('withdraws existing shared output when current read authority expires or rene
         panel="activity"
         onClose={vi.fn()}
         onAccessChanged={vi.fn()}
-        publicationScope={new ArtifactPublicationScope()}
         observation={observation}
       />
     </CmaClientProvider>,
@@ -70,11 +68,15 @@ it('withdraws existing shared output when current read authority expires or rene
   fireEvent.focus(window);
   await act(() => vi.advanceTimersByTimeAsync(0));
   expect(screen.queryByText('scoped-proof', { exact: true })).not.toBeInTheDocument();
-  expect(screen.getByText('Checking operation output access…')).toBeVisible();
+  expect(
+    screen.getByText('Checking operation output access…', { selector: '.agent-computer *' }),
+  ).toBeVisible();
   await act(() => vi.advanceTimersByTimeAsync(15_001));
   expect(screen.queryByText('scoped-proof', { exact: true })).not.toBeInTheDocument();
   expect(
-    screen.getByText('Operation output access could not be checked. Try again.'),
+    screen.getByText('Operation output access could not be checked. Try again.', {
+      selector: '.agent-computer *',
+    }),
   ).toBeVisible();
   renewal = 'ready';
   fireEvent.click(screen.getByRole('button', { name: 'Check output access again' }));
@@ -86,7 +88,9 @@ it('withdraws existing shared output when current read authority expires or rene
   await act(() => vi.advanceTimersByTimeAsync(0));
   expect(screen.queryByText('scoped-proof', { exact: true })).not.toBeInTheDocument();
   expect(
-    screen.getByText('Operation output access could not be checked. Try again.'),
+    screen.getByText('Operation output access could not be checked. Try again.', {
+      selector: '.agent-computer *',
+    }),
   ).toBeVisible();
   view.unmount();
 });

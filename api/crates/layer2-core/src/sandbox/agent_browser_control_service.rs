@@ -75,7 +75,7 @@ impl AgentFileService {
                 input: None,
                 ..request.clone()
             };
-            let recovered = self.send_browser_control(&authorized, &lookup).await;
+            let recovered = self.send_browser_control(sandbox, &lookup).await;
             self.finish(&authorized, agent_id, capability).await?;
             match recovered {
                 Ok(receipt)
@@ -91,7 +91,7 @@ impl AgentFileService {
                 Err(error) => return Err(error),
             }
         }
-        let receipt = self.send_browser_control(&authorized, &request).await?;
+        let receipt = self.send_browser_control(sandbox, &request).await?;
         self.finish(&authorized, agent_id, capability).await?;
         Ok(BrowserControlView {
             agent_id: agent_id.to_string(),
@@ -135,7 +135,25 @@ impl AgentFileService {
                 false,
             ));
         }
-        let sandbox = &authorized.snapshot.lineage.sandbox;
+        let feature = self
+            .observe_control_feature(&authorized.snapshot.lineage.sandbox, agent_id)
+            .await?;
+        self.finish(authorized, agent_id, ResourceCapability::ViewDetails)
+            .await?;
+        Ok(feature)
+    }
+
+    pub(super) async fn observe_control_feature(
+        &self,
+        sandbox: &Sandbox,
+        agent_id: &AgentId,
+    ) -> Result<EnvironmentFeature, AgentFileError> {
+        let feature = |state, reason, writable| EnvironmentFeature {
+            state,
+            reason,
+            scope: "agent_browser",
+            writable,
+        };
         let mut request = control_request(
             sandbox,
             agent_id,
@@ -153,9 +171,7 @@ impl AgentFileService {
             },
         )?;
         request.context_id = None;
-        let result = self.send_browser_control(authorized, &request).await;
-        self.finish(authorized, agent_id, ResourceCapability::ViewDetails)
-            .await?;
+        let result = self.send_browser_control(sandbox, &request).await;
         Ok(match result {
             Ok(value) if value.control.state != BrowserControlState::Unknown => feature(
                 EnvironmentAvailability::Available,
@@ -173,14 +189,14 @@ impl AgentFileService {
 
     async fn send_browser_control(
         &self,
-        authorized: &AuthorizedResource,
+        sandbox: &Sandbox,
         request: &BrowserControlRequest,
     ) -> Result<BrowserControlReceipt, AgentFileError> {
-        let sandbox = &authorized.snapshot.lineage.sandbox;
-        if sandbox.status != SandboxStatus::Active || sandbox.lifecycle.operation.is_some() {
+        if !sandbox.status.accepts_work() {
             return Err(AgentFileError::NotReady);
         }
         let adapter = self.adapter.browser().ok_or(AgentFileError::Unsupported)?;
+        self.hydrate_runtime(sandbox).await?;
         let receipt = adapter
             .browser_control(&RuntimeHandle(runtime(sandbox)?), request)
             .await

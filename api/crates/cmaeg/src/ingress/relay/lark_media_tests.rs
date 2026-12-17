@@ -4,7 +4,7 @@
 use super::*;
 use crate::ingress::relay::seeded_rng::Rng;
 use cmaeg_core::{
-    activity::{validate_attachments, SourceKind},
+    activity::{validate_attachments, AttachmentKind, AttachmentSource, MediaVariant, SourceKind},
     channel::Platform,
 };
 use serde_json::{json, Map};
@@ -52,73 +52,6 @@ fn only_image_file_audio_media_and_video_messages_are_media() {
         };
         assert_eq!(media.attachment.reference, format!("lark:{key}"));
     }
-}
-
-#[test]
-fn keys_are_ascii_graphic_strings_of_at_most_1024_bytes() {
-    for valid in [
-        json!("img_v3_0abc-x"),
-        json!("!~"),
-        json!("k".repeat(1_024)),
-    ] {
-        assert_eq!(lark_key(Some(&valid)), valid.as_str());
-    }
-    for invalid in [
-        Value::Null,
-        json!(7),
-        json!(["img_v3_k"]),
-        json!(""),
-        json!("k".repeat(1_025)),
-        json!("has space"),
-        json!("tab\tkey"),
-        json!("bell\u{7}"),
-        json!("img_é"),
-        json!("文"),
-    ] {
-        assert_eq!(lark_key(Some(&invalid)), None, "{invalid}");
-    }
-    assert_eq!(lark_key(None), None);
-}
-
-#[test]
-fn durations_round_milliseconds_up_and_ignore_non_integers() {
-    for (milliseconds, seconds) in [
-        (json!(0), 0),
-        (json!(1), 1),
-        (json!(1_000), 1),
-        (json!(1_001), 2),
-        (json!(2_000), 2),
-        (json!(u64::MAX), u32::MAX),
-    ] {
-        assert_eq!(duration_seconds(Some(&milliseconds)), Some(seconds));
-    }
-    for invalid in [
-        json!(-1),
-        json!(2000.5),
-        json!(2000.0),
-        json!("2000"),
-        Value::Null,
-    ] {
-        assert_eq!(duration_seconds(Some(&invalid)), None, "{invalid}");
-    }
-    assert_eq!(duration_seconds(None), None);
-    // Over 86400 seconds the fact is dropped by normalization, never clamped.
-    let long = media(
-        "audio",
-        json!({"file_key": "file_v3_a", "duration": 90_000_000_000_u64}),
-        json!([]),
-    );
-    assert_eq!(long.attachment.duration_seconds, None);
-    assert_eq!(
-        long.repairs.fields().collect::<Vec<_>>(),
-        ["duration_seconds"]
-    );
-    let image = media(
-        "image",
-        json!({"image_key": "img_v3_k", "duration": 2_000}),
-        json!([]),
-    );
-    assert_eq!(image.attachment.duration_seconds, None);
 }
 
 #[test]

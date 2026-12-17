@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import type { RelayDiscovery } from '../RelayCapabilities';
-import { validateRelayAuthoring } from './relayAuthoring';
+import { validateRelayAuthoring } from '../studio/contracts/sourceValidation';
 const enabled: RelayDiscovery = {
   status: 'ready',
   authoring: {

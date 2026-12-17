@@ -43,12 +43,28 @@ pub(super) fn compose(
                 stores.sandbox_model.clone(),
                 access.clone(),
                 auth,
-                AgentAttachmentService::new(access, adapter),
+                AgentAttachmentService::with_runtime_hydrator(
+                    access,
+                    adapter.clone(),
+                    Some(crate::sandbox::runtime_attachment::RuntimeHydrator::shared(
+                        adapter,
+                        &config.deployment_id,
+                        stores.sandbox_model.clone(),
+                    )),
+                ),
                 &gateway.base_url,
             )
         })
         .transpose()
 }
+pub(super) fn cancel_wake(
+    config: &Config,
+    has_ownership: bool,
+) -> Option<Arc<tokio::sync::Notify>> {
+    (config.features.command_cancel_wake && has_ownership)
+        .then(|| Arc::new(tokio::sync::Notify::new()))
+}
+
 pub(super) fn commands(
     dependencies: crate::commands::ProductionCommandDependencies,
     holder: String,
@@ -60,13 +76,15 @@ pub(super) fn commands(
     let execution: Arc<dyn layer2_core::sandbox::agent_io::AgentCommandExecution> =
         crate::commands::ResourceCommandExecution::production(dependencies);
     let worker = AgentCommandWorker::with_recheck_delay(
-        store,
+        store.clone(),
         execution,
         holder,
         std::time::Duration::from_secs(u64::from(reconcile_pacing)),
     )
     .map_err(|error| format!("Agent command worker is not usable: {error}"))?
-    .with_ownership(ownership)
+    .with_ownership(ownership.clone())
     .with_model_funding(model_funding);
-    Ok(crate::commands::CommandScheduler::new(worker).with_reconcile_pacing(reconcile_pacing))
+    Ok(crate::commands::CommandScheduler::new(worker)
+        .with_control_pickup(store, ownership)
+        .with_reconcile_pacing(reconcile_pacing))
 }

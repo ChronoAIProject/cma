@@ -1,9 +1,9 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { RelayCapabilitiesContext, type RelayDiscovery } from '../RelayCapabilities';
-import { NodeFields } from './NodeFields';
+import { SourceRowWithFacts } from './studio.test-support';
 import { defaultSource } from './model';
-import { validateRelayAuthoring } from './relayAuthoring';
+import { validateRelayAuthoring } from '../studio/contracts/sourceValidation';
 
 const discovery: RelayDiscovery = {
   status: 'ready',
@@ -25,28 +25,26 @@ const draft = { sources: [native], provider: { slug: 'nyxbot' } };
 it('explains a provider refusal before saving and updates when the provider changes', () => {
   const props = {
     onChange: vi.fn(),
-    credentials: {},
-    onCredentials: vi.fn(),
-    section: { kind: 'channel' as const },
-    create: true,
+    credentials: { value: {}, onChange: vi.fn() },
+    section: { kind: 'producer' as const, index: 0 },
     sourceCount: 0,
     denied: vi.fn(),
   };
   const view = render(
     <RelayCapabilitiesContext value={discovery}>
-      <NodeFields {...props} draft={draft} />
+      <SourceRowWithFacts {...props} value={draft} />
     </RelayCapabilitiesContext>,
   );
   expect(screen.getByText(/nyxbot does not support reconnecting/)).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Producer 1 connection type' }));
-  const choice = screen.getByRole('menuitemradio', { name: /Direct Discord bot/ });
+  const choice = screen.getByRole('option', { name: /Direct Discord bot/ });
   expect(choice).toHaveAttribute('aria-disabled', 'true');
   fireEvent.click(choice);
   expect(props.onChange).not.toHaveBeenCalled();
-  fireEvent.keyDown(document, { key: 'Escape' });
+  fireEvent.keyDown(screen.getByRole('listbox'), { key: 'Escape' });
   view.rerender(
     <RelayCapabilitiesContext value={discovery}>
-      <NodeFields {...props} draft={{ ...draft, provider: { slug: 'cma_codex' } }} />
+      <SourceRowWithFacts {...props} value={{ ...draft, provider: { slug: 'cma_codex' } }} />
     </RelayCapabilitiesContext>,
   );
   expect(screen.queryByText(/nyxbot does not support reconnecting/)).not.toBeInTheDocument();

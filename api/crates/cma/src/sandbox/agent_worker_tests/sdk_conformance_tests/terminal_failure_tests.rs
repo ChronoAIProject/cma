@@ -34,9 +34,7 @@ async fn body(response: Response) -> String {
 }
 
 async fn exercise(route: Route) -> Vec<Value> {
-    let harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
-    let agent = harness.admit("public-runtime-failure", vec![]).await;
-    let agent = harness.drive_ready(&agent.id).await;
+    let (harness, agent) = ready_sdk_agent("public-runtime-failure").await;
     let probe = runtime_tests::RuntimeProbe::failing();
     let (router, worker) =
         conversation_router_with_probe(&harness, Some(probe.clone()), "failure-first-worker").await;

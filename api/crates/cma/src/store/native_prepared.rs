@@ -3,18 +3,28 @@
 use super::sandbox_mongo::{
     read_record, record_bson, signed, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION,
 };
-use layer2_core::sandbox::{SandboxStoreError, WarmSandbox};
+use layer2_core::sandbox::{SandboxStoreError, WarmSandbox, WarmSandboxState};
 use layer2_core::SandboxId;
-use mongodb::bson::{doc, Document};
+use mongodb::bson::{doc, Bson, Document};
+use mongodb::options::IndexOptions;
 use mongodb::{Collection, IndexModel};
 
 mod admission;
+mod admission_health;
+mod admission_ready;
 mod adoption;
 mod agent_open_ready;
-mod agent_replay;
 pub(in crate::store) use agent_open_ready::open_ready_proof_revision;
 mod authority;
+mod consumption;
+pub(crate) use consumption::{
+    PreparedCommit, PreparedConsumption, PreparedConsumptionSink, PreparedConsumptions,
+    PreparedWake, WakeOrigin,
+};
+mod machine_origin;
 mod model;
+pub(super) use machine_origin::verify_machine_origin;
+#[cfg(test)]
 mod planning;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -22,33 +32,95 @@ mod tools;
 mod work;
 mod workspace_proof;
 pub(super) use admission::{claim_ready, ClaimOutcome};
+pub(crate) use adoption::PREPARED_CLAIM_CLEANUP;
 pub(super) use adoption::{
     adopt_agent, adopt_workspace, completed_installation_digest, completed_workspace,
 };
-pub(super) use agent_replay::replay_proof_revision;
 pub(crate) use model::NativePreparedPlan;
 use model::Record;
 #[cfg(test)]
 pub(super) use tools::prepared_conversation;
 pub(super) use tools::prepared_conversation_transaction;
 pub(crate) use work::NativePreparedClaim;
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct ReadyProofRequest {
+    pub(crate) id: SandboxId,
+    pub(crate) revision: u64,
+}
 pub(crate) use workspace_proof::NativePreparedWorkspaceProof;
 
 pub(super) const COLLECTION: &str = "native_prepared_sandboxes";
+pub(super) const RETIREMENT_SETTLED_FIELD: &str = "retirement_settled";
+/// Versioned proof that a terminal `Claimed` or `Retired` reservation passed
+/// full `Record::validate()` (including ownership profiles and native cleanup)
+/// before being persisted or backfilled. Bump this version whenever stricter
+/// settlement validation would invalidate previously marked rows.
+pub(super) const RETIREMENT_SETTLED_VERSION: i32 = 1;
+
+pub(super) fn non_int_marker_filter() -> Document {
+    doc! {
+        "$or": [
+            { RETIREMENT_SETTLED_FIELD: { "$type": "long" } },
+            { RETIREMENT_SETTLED_FIELD: { "$type": "double" } },
+            { RETIREMENT_SETTLED_FIELD: { "$type": "decimal" } },
+        ]
+    }
+}
 
 pub(super) async fn ensure_indexes(
     collection: &Collection<Document>,
 ) -> Result<(), layer2_core::StoreError> {
-    collection
-        .create_indexes([IndexModel::builder()
-            .keys(doc! {"kind":1,"state":1,"check_after":1,"lease_until":1})
-            .build()])
-        .await
-        .map(|_| ())
-        .map_err(|e| layer2_core::StoreError::Unavailable(e.to_string()))
+    let partial = |keys: Document, filter: Document, name: Option<&str>| {
+        let mut opts = IndexOptions::builder()
+            .partial_filter_expression(filter)
+            .build();
+        opts.name = name.map(str::to_owned);
+        IndexModel::builder().keys(keys).options(opts).build()
+    };
+    crate::store::schema::startup_indexes(
+        collection,
+        [
+            IndexModel::builder()
+                .keys(doc! {"kind":1,"state":1,"check_after":1,"lease_until":1})
+                .build(),
+            IndexModel::builder()
+                .keys(doc! {
+                    "kind": 1,
+                    RETIREMENT_SETTLED_FIELD: 1,
+                    "state": 1,
+                    "record.payload.state": 1,
+                })
+                .build(),
+            partial(
+                doc! { RETIREMENT_SETTLED_FIELD: 1 },
+                non_int_marker_filter(),
+                Some("retirement_settled_non_int_numeric"),
+            ),
+            partial(doc! {"kind.0":1}, doc! {"kind.0":{"$exists":true}}, None),
+            partial(
+                doc! {"retirement_settled.0":1},
+                doc! {"retirement_settled.0":{"$exists":true}},
+                None,
+            ),
+            partial(doc! {"state.0":1}, doc! {"state.0":{"$exists":true}}, None),
+            partial(
+                doc! {"record.payload.state.0":1},
+                doc! {"record.payload.state.0":{"$exists":true}},
+                None,
+            ),
+        ],
+    )
+    .await
+    .map(|_| ())
+    .map_err(|e| layer2_core::StoreError::Unavailable(e.to_string()))
 }
 
-fn document(record: &Record) -> Result<Document, SandboxStoreError> {
+fn is_terminal(state: WarmSandboxState) -> bool {
+    matches!(state, WarmSandboxState::Claimed | WarmSandboxState::Retired)
+}
+
+fn core_document(record: &Record) -> Result<Document, SandboxStoreError> {
     record.validate()?;
     let mut value = doc! {
         "_id": record.payload.id.as_str(), "kind":"reservation",
@@ -63,11 +135,101 @@ fn document(record: &Record) -> Result<Document, SandboxStoreError> {
     Ok(value)
 }
 
+impl NativePreparedPlan {
+    pub(crate) fn adopted_slot_document(
+        &self,
+        sandbox: &SandboxId,
+        authority: &super::warm_pools_v2::adapter_contract::DetachedHomeAuthority,
+        at: &str,
+    ) -> Result<Document, SandboxStoreError> {
+        let origin = authority
+            .home_receipt
+            .native_authority
+            .as_deref()
+            .ok_or_else(|| model::corrupt("detached prepared Home lacks provider authority"))?;
+        let claim = &origin.claim;
+        if authority.home_attachment.receipt != authority.home_receipt
+            || authority.home_attachment.request != claim.request.home
+            || authority.claim_uid != claim.uid
+            || authority.claim_name != claim.name
+            || authority.sandbox_uid != origin.sandbox_uid
+            || claim.sandbox_name.as_deref() != Some(authority.sandbox_name.as_str())
+            || authority.pvc_uid != origin.pvc_uid
+            || authority.pvc_name != authority.home_receipt.storage_reference
+            || authority.pool_id != claim.request.pool.config_sha256
+            || authority.image != claim.request.pool.spec.image.uri
+            || authority.image != self.warm.runtime_version
+            || claim.request.runtime_generation != 1
+        {
+            return Err(model::corrupt(
+                "detached prepared Home identity differs from its claim",
+            ));
+        }
+        let mut payload = WarmSandbox::new(self.warm.clone(), at.to_owned())?;
+        payload.id = sandbox.clone();
+        payload.home = Some(Box::new(layer2_core::sandbox::SandboxHome {
+            request: authority.home_attachment.request.clone(),
+            receipt: Some(authority.home_receipt.clone()),
+            released: false,
+            native_pool: Some(Box::new(layer2_core::sandbox::SandboxNativePool {
+                request: claim.request.clone(),
+                claim: Some(claim.clone()),
+                cleanup: None,
+                cleaned: false,
+            })),
+        }));
+        let mut encoded = document(&Record {
+            plan: self.clone(),
+            payload,
+            ownership: None,
+        })?;
+        encoded.insert("lease_token", Bson::Null);
+        encoded.insert("lease_until", at);
+        encoded.insert("check_after", at);
+        Ok(encoded)
+    }
+}
+
+fn document(record: &Record) -> Result<Document, SandboxStoreError> {
+    let mut value = core_document(record)?;
+    if is_terminal(record.payload.state) {
+        value.insert(RETIREMENT_SETTLED_FIELD, RETIREMENT_SETTLED_VERSION);
+    }
+    Ok(value)
+}
+
+fn validate_settlement_marker(
+    document: &Document,
+    state: WarmSandboxState,
+) -> Result<(), SandboxStoreError> {
+    match document.get(RETIREMENT_SETTLED_FIELD) {
+        None => Ok(()),
+        Some(Bson::Int32(version))
+            if *version == RETIREMENT_SETTLED_VERSION && is_terminal(state) =>
+        {
+            Ok(())
+        }
+        Some(_) => Err(model::corrupt("invalid retirement settlement marker")),
+    }
+}
+
 fn read(document: &Document) -> Result<Record, SandboxStoreError> {
+    read_with_workspace_proof(document).map(|(record, _)| record)
+}
+
+fn read_with_workspace_proof(
+    document: &Document,
+) -> Result<
+    (
+        Record,
+        Option<workspace_proof::NativePreparedWorkspaceProof>,
+    ),
+    SandboxStoreError,
+> {
     let record: Record = read_record(document).map_err(SandboxStoreError::Corrupt)?;
     let channel = match document.get("machine") {
-        None | Some(mongodb::bson::Bson::Boolean(false)) => false,
-        Some(mongodb::bson::Bson::Boolean(true)) => true,
+        None | Some(Bson::Boolean(false)) => false,
+        Some(Bson::Boolean(true)) => true,
         _ => return Err(model::corrupt("invalid preparation channel")),
     };
     if channel != record.plan.machine() {
@@ -75,24 +237,16 @@ fn read(document: &Document) -> Result<Record, SandboxStoreError> {
             "preparation channel disagrees with immutable plan",
         ));
     }
-    let expected = self::document(&record)?;
+    let expected = core_document(&record)?;
     if expected
         .iter()
         .any(|(key, value)| document.get(key) != Some(value))
     {
         return Err(model::corrupt("query fields disagree with record"));
     }
-    workspace_proof::read(document, &record.payload)?;
-    Ok(record)
-}
-
-/// Consumed reservations retain historical payloads; ownership now lives in the
-/// Sandbox aggregate. Retirement only considers still-unowned preparation work.
-pub(super) fn unowned_for_retirement(
-    document: &Document,
-) -> Result<Option<WarmSandbox>, SandboxStoreError> {
-    let record = read(document)?;
-    Ok(record.ownership.is_none().then_some(record.payload))
+    validate_settlement_marker(document, record.payload.state)?;
+    let proof = workspace_proof::read(document, &record.payload)?;
+    Ok((record, proof))
 }
 
 fn unavailable(error: mongodb::error::Error) -> SandboxStoreError {
@@ -104,8 +258,12 @@ impl MongoSandboxStore {
         &self,
         id: &SandboxId,
     ) -> Result<Option<Record>, SandboxStoreError> {
+        let mut filter = doc! {"_id":id.as_str()};
+        if !self.startup_document_containment {
+            filter.insert("kind", "reservation");
+        }
         self.native_prepared
-            .find_one(doc! {"_id":id.as_str(),"kind":"reservation"})
+            .find_one(filter)
             .await
             .map_err(unavailable)?
             .as_ref()

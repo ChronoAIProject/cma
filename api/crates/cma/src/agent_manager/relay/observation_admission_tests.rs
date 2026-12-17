@@ -31,6 +31,52 @@ async fn assert_public(response: Response) {
     );
 }
 
+#[tokio::test(start_paused = true)]
+async fn peer_stream_stops_on_drain_without_cancelling_admission_or_a_refusal() {
+    use tokio::sync::{watch, Semaphore};
+
+    for streaming in [true, false] {
+        let (drain, receiver) = watch::channel(false);
+        let permit = Arc::new(Semaphore::new(1)).acquire_owned().await.unwrap();
+        let envelope = layer1_public::request_custody::scope_with_drain(
+            Arc::new(permit),
+            receiver,
+            async move {
+                acknowledge(async move {
+                    if !streaming {
+                        return public_response();
+                    }
+                    Response::builder()
+                        .header("content-type", "text/event-stream; charset=utf-8")
+                        .body(Body::from_stream(stream::pending::<io::Result<Bytes>>()))
+                        .unwrap()
+                })
+            },
+        )
+        .await;
+        if !streaming {
+            drain.send_replace(true);
+        }
+        let response = decode(envelope.into_body().into_data_stream())
+            .await
+            .unwrap();
+        if streaming {
+            assert!(is_event_stream(&response));
+            let body = to_bytes(response.into_body(), 1024);
+            tokio::pin!(body);
+            assert!(futures_util::poll!(&mut body).is_pending());
+            drain.send_replace(true);
+            assert!(tokio::time::timeout(Duration::from_millis(1), body)
+                .await
+                .unwrap()
+                .unwrap()
+                .is_empty());
+        } else {
+            assert_public(response).await;
+        }
+    }
+}
+
 #[tokio::test]
 async fn admission_headers_arrive_before_handler_and_preserve_its_refusal() {
     let ready = Arc::new(Notify::new());
@@ -176,4 +222,45 @@ fn negotiation_requires_one_supported_version() {
     assert!(requested(&headers));
     headers.append(HEADER, HeaderValue::from_static(VERSION));
     assert!(!requested(&headers));
+}
+
+#[tokio::test]
+async fn peer_forwarded_sse_reattaches_stream_telemetry_contract() {
+    use layer1_public::stream_telemetry::{Contract, ContractKind};
+    let app = Router::new().route(
+        "/sse",
+        get(|| async {
+            acknowledge(async {
+                let mut res = Response::new(Body::from("data: ok\n\n"));
+                res.headers_mut().insert(
+                    "content-type",
+                    HeaderValue::from_static("text/event-stream; charset=utf-8"),
+                );
+                res
+            })
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/sse", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    for (path, expected) in [
+        ("/api/v1/agui/events", Some(ContractKind::Agui.label())),
+        (
+            "/api/v2/responses/resp_1/events",
+            Some(ContractKind::ResponsesV2.label()),
+        ),
+        ("/api/v2/agents/agt_1/events", None),
+    ] {
+        let peer = client.get(&url).send().await.unwrap();
+        let decoded = response_for_path(peer, path).await.unwrap();
+        let observed = decoded
+            .extensions()
+            .get::<Contract>()
+            .map(|contract| contract.kind().label());
+        assert_eq!(observed, expected, "{path}");
+    }
+    let non_sse = attach_contract(public_response(), "/api/v1/agui/events");
+    assert!(non_sse.extensions().get::<Contract>().is_none());
+    server.abort();
 }

@@ -8,6 +8,8 @@ use crate::failure::{Result, RuntimeError};
 use crate::upstream::CredentialHolder;
 use crate::upstream_target::TargetBase;
 
+pub(crate) const ACCESS_PATH_ENV: &str = "CMA_GITHUB_ACCESS_PATH";
+
 const PLACEHOLDER: &str = "local-proxy-no-credential-needed";
 
 #[derive(Clone, Debug)]
@@ -56,6 +58,8 @@ pub(crate) fn configuration(
         ("GH_HOST".into(), "github.com".into()),
         ("GH_TOKEN".into(), PLACEHOLDER.into()),
         ("GH_PROMPT_DISABLED".into(), "1".into()),
+        ("GH_NO_UPDATE_NOTIFIER".into(), "1".into()),
+        ("GH_NO_EXTENSION_UPDATE_NOTIFIER".into(), "1".into()),
     ]);
     Ok(Some(GithubProxyConfig {
         directory,
@@ -66,7 +70,13 @@ pub(crate) fn configuration(
 pub(crate) fn reserved_environment(name: &str) -> bool {
     matches!(
         name,
-        "GH_CONFIG_DIR" | "GH_HOST" | "GH_TOKEN" | "GH_PROMPT_DISABLED"
+        "GH_CONFIG_DIR"
+            | "GH_HOST"
+            | "GH_TOKEN"
+            | "GH_PROMPT_DISABLED"
+            | "GH_NO_UPDATE_NOTIFIER"
+            | "GH_NO_EXTENSION_UPDATE_NOTIFIER"
+            | ACCESS_PATH_ENV
     )
 }
 

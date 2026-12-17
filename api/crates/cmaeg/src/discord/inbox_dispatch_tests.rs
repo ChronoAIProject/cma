@@ -180,12 +180,7 @@ async fn discovered_native_selection_admits_only_verified_inbox_and_receipt_prec
     .unwrap() else {
         panic!("expected admitted native message")
     };
-    assert!(!f
-        .state
-        .routed
-        .as_ref()
-        .unwrap()
-        .selected(&f.channel.record_id));
+    assert!(f.state.routed.as_ref().unwrap().native_eligible(&f.channel));
     assert!(f
         .state
         .capture_routed(&verified.request, b"arbitrary HTTP bytes", true)

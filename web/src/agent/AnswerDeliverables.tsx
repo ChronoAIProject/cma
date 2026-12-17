@@ -1,6 +1,18 @@
-import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { AnswerDeliverable, DeliverableResource, TaskAcceptance } from '@cma/client';
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type {
+  AnswerDeliverable,
+  AnswerDeliverables as DeliveryMetadata,
+  DeliverableResource,
+  TaskAcceptance,
+} from '@cma/client';
 import { ApiError, DeliverableUnavailable } from '@cma/client';
+import { useAgentDetailRequest } from '../data/agentDetails/request';
+import { useResourceMutations } from '../data/resourceMutations';
+import { useIdentityUncertain } from '../auth/context';
+import { resourceScopeId } from '../data/sourceIdentity';
+import { useQuerySession } from '../data/queryIdentity';
+import { isTransientReadCancellation, useTransientRead } from '../data/transientRead';
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { AnswerDeliveryContext, type AnswerDeliveryAccess } from './answerDeliveries';
 import { Button } from '../ui/Button';
 import { IconDownloadOutline16 } from '../ui/icons';
@@ -8,6 +20,7 @@ import './AnswerDeliverables.css';
 import { DeliverablePreviewContext } from './previewSelection';
 import { saveDelivery } from './saveDelivery';
 import { DocsLink } from '../services/DocsLink';
+import { compensateConversationScroll } from './useConversationScroll';
 
 export const statusText: Record<AnswerDeliverable['status'], string> = {
   ready: 'Ready to download',
@@ -56,81 +69,141 @@ function preserveFollowingMessage(element: HTMLElement | null) {
     const scrollTop = scroller.scrollTop;
     return () => {
       if (anchor.isConnected && Math.abs(scroller.scrollTop - scrollTop) <= 1)
-        scroller.scrollTop += anchor.getBoundingClientRect().top - top;
+        compensateConversationScroll(scroller, anchor.getBoundingClientRect().top - top);
     };
   }
 }
 
+type DeliveryAction =
+  | { readonly kind: 'download' }
+  | { readonly kind: 'verify' }
+  | { readonly kind: 'confirm'; readonly taskId: string };
+
+interface ListAttempt {
+  readonly access: AnswerDeliveryAccess;
+  readonly session: AbortSignal | undefined;
+}
+
+interface PendingDelivery {
+  readonly kind: DeliveryAction['kind'];
+  readonly signal: AbortSignal;
+  readonly cancel: () => void;
+}
+
 function DeliveryRow({
-  access,
+  agentId,
   answerId,
+  loaded,
+  current,
   initial,
   taskId,
   onTaskDeliveryConfirmed,
 }: {
-  readonly access: AnswerDeliveryAccess;
+  readonly agentId: string;
   readonly answerId: string;
+  readonly loaded: LoadedDeliveries;
+  readonly current: ListAttempt | undefined;
   readonly initial: AnswerDeliverable;
   readonly taskId?: string;
   readonly onTaskDeliveryConfirmed?: () => void;
 }) {
   const preview = useContext(DeliverablePreviewContext);
-  const [item, setItem] = useState(initial);
-  const [busy, setBusy] = useState<'download' | 'retry' | 'confirm'>();
-  const [error, setError] = useState<string>();
-  const pending = useRef<AbortController | undefined>(undefined);
-  useEffect(() => () => pending.current?.abort(), [access, answerId]);
-  async function download() {
-    if (pending.current) return;
-    const abort = new AbortController();
-    pending.current = abort;
-    setBusy('download');
-    setError(undefined);
-    try {
-      const bytes = await access.client.downloadAnswerDeliverable(access.agentId, answerId, item, {
-        signal: abort.signal,
-      });
-      if (abort.signal.aborted) return;
-      saveDelivery(bytes, item.reference.name);
-    } catch (error) {
-      if (!abort.signal.aborted) {
-        const status = downloadFailureStatus(error);
-        if (status) setItem({ ...item, status });
-        else setError('Download failed; retry');
-      }
-    } finally {
-      if (!abort.signal.aborted) {
-        pending.current = undefined;
-        setBusy(undefined);
-      }
-    }
-  }
-  async function verify(confirm: boolean) {
-    if (pending.current) return;
-    const abort = new AbortController();
-    pending.current = abort;
-    setBusy(confirm ? 'confirm' : 'retry');
-    setError(undefined);
-    try {
-      if (confirm && taskId && access.client.confirmTaskDelivery) {
-        await access.client.confirmTaskDelivery(access.agentId, answerId, item.id, taskId, {
-          signal: abort.signal,
-        });
-        if (!abort.signal.aborted) onTaskDeliveryConfirmed?.();
+  const readDetail = useAgentDetailRequest(agentId);
+  const { operation, start } = useResourceMutations();
+  const [override, setOverride] = useState<{
+    readonly loaded: LoadedDeliveries;
+    readonly item: AnswerDeliverable;
+    readonly error?: string;
+  }>();
+  const rowState = override?.loaded === loaded ? override : undefined;
+  const item = rowState?.item ?? initial;
+  const error = rowState?.error;
+  const access = current?.session?.aborted ? undefined : current?.access;
+  const canDownload = ['ready', 'unchecked', 'version_changed'].includes(item.status);
+  const canConfirm = Boolean(
+    taskId && access?.client.confirmTaskDelivery && (canDownload || item.status === 'unavailable'),
+  );
+  const [hadConfirmation, setHadConfirmation] = useState(false);
+  if (current && hadConfirmation !== canConfirm) setHadConfirmation(canConfirm);
+
+  const committed = useRef<ListAttempt>(undefined);
+  const committedTask = useRef<string>(undefined);
+  const active = useRef<PendingDelivery>(undefined);
+  useLayoutEffect(() => {
+    committed.current = current;
+    return () => {
+      committed.current = undefined;
+      active.current?.cancel();
+    };
+  }, [current]);
+  useLayoutEffect(() => {
+    committedTask.current = taskId;
+    return () => {
+      committedTask.current = undefined;
+      if (active.current?.kind === 'confirm') active.current.cancel();
+    };
+  }, [taskId]);
+
+  const operationPrefix = `${resourceScopeId(current)}:`;
+  const acting = operation?.startsWith(operationPrefix) === true;
+  const pendingLabel = operation === `${operationPrefix}download` ? 'Downloading…' : 'Verifying…';
+  const canRetry = item.status !== 'ready' || error !== undefined;
+  const currentAuthority = () => {
+    if (!access || !current || committed.current !== current || current.session?.aborted) return;
+    return access;
+  };
+  async function run(action: DeliveryAction) {
+    const access = currentAuthority();
+    if (
+      !access ||
+      (active.current !== undefined && !active.current.signal.aborted) ||
+      (action.kind === 'download' && !canDownload) ||
+      (action.kind === 'verify' && !canRetry) ||
+      (action.kind === 'confirm' && (!canConfirm || committedTask.current !== action.taskId))
+    )
+      return;
+    const command = start(`${operationPrefix}${action.kind}`, async (signal) => {
+      if (action.kind === 'download') {
+        const bytes = await readDetail('deliverable-download', signal, (signal) =>
+          access.client.downloadAnswerDeliverable(agentId, answerId, item, { signal }),
+        );
+        signal.throwIfAborted();
+        saveDelivery(bytes, item.reference.name);
         return;
       }
-      const result = await access.client.readAnswerDeliverable(access.agentId, answerId, item.id, {
-        signal: abort.signal,
-        verify: true,
-      });
-      if (!abort.signal.aborted) setItem(result.item);
-    } catch {
-      if (!abort.signal.aborted) setError('Verification failed; retry');
-    } finally {
-      if (!abort.signal.aborted) {
-        pending.current = undefined;
-        setBusy(undefined);
+      if (action.kind === 'confirm') {
+        const confirm = access.client.confirmTaskDelivery;
+        if (!confirm) throw new DOMException('Confirmation access changed.', 'AbortError');
+        await confirm.call(access.client, agentId, answerId, item.id, action.taskId, { signal });
+        return;
       }
+      const result = await readDetail('deliverable-verification', signal, (signal) =>
+        access.client.readAnswerDeliverable(agentId, answerId, item.id, { signal, verify: true }),
+      );
+      return result.item;
+    });
+    const { signal } = command;
+    const pending = { ...command, kind: action.kind };
+    active.current = pending;
+    setOverride({ loaded, item });
+    try {
+      const updated = await command.result;
+      if (signal.aborted) return;
+      if (updated) setOverride({ loaded, item: updated });
+      if (action.kind === 'confirm') onTaskDeliveryConfirmed?.();
+    } catch (cause) {
+      if (signal.aborted || (cause instanceof DOMException && cause.name === 'AbortError')) return;
+      const status = action.kind === 'download' ? downloadFailureStatus(cause) : undefined;
+      if (status) setOverride({ loaded, item: { ...item, status } });
+      else
+        setOverride({
+          loaded,
+          item,
+          error:
+            action.kind === 'download' ? 'Download failed; retry' : 'Verification failed; retry',
+        });
+    } finally {
+      if (active.current === pending) active.current = undefined;
     }
   }
   return (
@@ -145,13 +218,22 @@ function DeliveryRow({
             className="answer-deliveries__name"
             aria-label={`Preview ${item.reference.name}`}
             aria-pressed={
+              access !== undefined &&
               preview.selected?.access === access &&
               preview.selected.answerId === answerId &&
               preview.selected.item.id === item.id
             }
-            onClick={(event) =>
-              preview.open({ access, answerId, item, trigger: event.currentTarget })
-            }
+            disabled={!access}
+            onClick={(event) => {
+              const authority = currentAuthority();
+              if (authority)
+                preview.open({
+                  access: authority,
+                  answerId,
+                  item,
+                  trigger: event.currentTarget,
+                });
+            }}
           >
             {item.reference.name}
           </button>
@@ -166,20 +248,19 @@ function DeliveryRow({
               : `Document revision ${item.reference.resource.revision}`}{' '}
           · {item.reference.size_bytes.toLocaleString()} bytes
         </span>
-        <span className="answer-deliveries__status" role="status">
-          {error ??
-            (busy === 'download'
-              ? 'Downloading…'
-              : busy === 'retry' || busy === 'confirm'
-                ? 'Verifying…'
-                : statusText[item.status])}
-        </span>
+        <AsyncStatus as="span" className="answer-deliveries__status" live="polite">
+          {error ?? (acting ? pendingLabel : statusText[item.status])}
+        </AsyncStatus>
       </div>
       <div className="answer-deliveries__actions">
-        {taskId &&
-        access.client.confirmTaskDelivery &&
-        ['ready', 'unchecked', 'version_changed', 'unavailable'].includes(item.status) ? (
-          <Button size="sm" disabled={busy !== undefined} onClick={() => void verify(true)}>
+        {(access ? canConfirm : hadConfirmation) ? (
+          <Button
+            size="sm"
+            disabled={acting || !canConfirm}
+            onClick={() => {
+              if (taskId) void run({ kind: 'confirm', taskId });
+            }}
+          >
             Verify required output
           </Button>
         ) : null}
@@ -188,17 +269,15 @@ function DeliveryRow({
           size="sm"
           aria-label={`Download ${item.reference.name}`}
           icon={<IconDownloadOutline16 />}
-          disabled={
-            busy !== undefined || !['ready', 'unchecked', 'version_changed'].includes(item.status)
-          }
-          onClick={() => void download()}
+          disabled={!access || acting || !canDownload}
+          onClick={() => void run({ kind: 'download' })}
         />
-        {item.status !== 'ready' || error ? (
+        {canRetry ? (
           <Button
             size="sm"
             aria-label={`Retry ${item.reference.name}`}
-            disabled={busy !== undefined}
-            onClick={() => void verify(false)}
+            disabled={!access || acting}
+            onClick={() => void run({ kind: 'verify' })}
           >
             Retry
           </Button>
@@ -208,100 +287,153 @@ function DeliveryRow({
   );
 }
 
-export function AnswerDeliverables({
-  answerId,
-  references,
-  taskAcceptance,
-  onTaskDeliveryConfirmed,
-}: {
+interface AnswerDeliverablesProps {
   readonly answerId: string;
   readonly references: number;
   readonly taskAcceptance?: TaskAcceptance;
   readonly onTaskDeliveryConfirmed?: () => void;
-}) {
-  const access = useContext(AnswerDeliveryContext);
-  const invalidate = useContext(DeliverablePreviewContext)?.invalidate;
-  useEffect(
-    () => () => {
-      if (access) invalidate?.(access);
-    },
-    [access, invalidate],
+}
+
+export function AnswerDeliverables(props: AnswerDeliverablesProps) {
+  const scope = useContext(AnswerDeliveryContext);
+  const session = useQuerySession();
+  const identityUncertain = useIdentityUncertain();
+  if (
+    !scope ||
+    !props.references ||
+    identityUncertain ||
+    (session.subject !== undefined && session.subject !== scope.viewerId)
+  )
+    return null;
+  const access = 'client' in scope ? scope : undefined;
+  const sourceId = 'kind' in scope ? scope.sourceId : resourceScopeId(scope.client);
+  const basis = resourceScopeId(access?.authority);
+  if (basis !== null && !session.ready) return null;
+  const { agentId, viewerId } = scope;
+  const key = JSON.stringify([agentId, viewerId, session.epoch, sourceId, basis, props.answerId]);
+  return (
+    <ScopedDeliverables {...props} key={key} agentId={agentId} access={access} session={session} />
   );
-  const container = useRef<HTMLDivElement>(null);
+}
+
+interface LoadedDeliveries {
+  readonly kind: 'loaded';
+  readonly attempt: ListAttempt;
+  readonly metadata: DeliveryMetadata;
+}
+
+type ListRead = LoadedDeliveries | { readonly kind: 'failed'; readonly attempt: ListAttempt };
+
+function ScopedDeliverables({
+  agentId,
+  access,
+  session,
+  answerId,
+  taskAcceptance,
+  onTaskDeliveryConfirmed,
+}: AnswerDeliverablesProps & {
+  readonly agentId: string;
+  readonly access: AnswerDeliveryAccess | undefined;
+  readonly session: ReturnType<typeof useQuerySession>;
+}) {
+  const read = useTransientRead();
+  const invalidate = useContext(DeliverablePreviewContext)?.invalidate;
+  const [container, setContainer] = useState<HTMLDivElement | null>(null);
+  const [visibleContainer, setVisibleContainer] = useState<HTMLDivElement | null>(null);
+  const visible =
+    container !== null &&
+    (typeof IntersectionObserver === 'undefined' || visibleContainer === container);
   const restorePosition = useRef<(() => void) | undefined>(undefined);
-  const [visible, setVisible] = useState(() => typeof IntersectionObserver === 'undefined');
-  const [loaded, setLoaded] = useState<{
-    access: AnswerDeliveryAccess;
-    answerId: string;
-    attempt: number;
-    items: readonly AnswerDeliverable[];
-    turnSequence: number;
-  }>();
-  const [failed, setFailed] = useState<AnswerDeliveryAccess>();
-  const [attempt, setAttempt] = useState(0);
+  const [settled, setSettled] = useState<ListRead>();
+  const [retry, setRetry] = useState(0);
+  const liveAccess = session.ready ? access : undefined;
+  const attempt = useMemo(
+    () => (liveAccess ? { access: liveAccess, session: session.signal, retry } : undefined),
+    [liveAccess, session.signal, retry],
+  );
+  const committed = useRef<ListAttempt>(undefined);
+  useLayoutEffect(() => {
+    committed.current = attempt;
+    return () => {
+      committed.current = undefined;
+    };
+  }, [attempt]);
+  useLayoutEffect(
+    () => () => {
+      if (liveAccess) invalidate?.(liveAccess, answerId);
+    },
+    [answerId, invalidate, liveAccess, session.signal],
+  );
+
+  const loaded = settled?.kind === 'loaded' ? settled : undefined;
+  const metadata = loaded?.metadata;
   useLayoutEffect(() => {
     restorePosition.current?.();
     restorePosition.current = undefined;
-  }, [loaded]);
+  }, [settled]);
   useEffect(() => {
-    if (!access || !references || typeof IntersectionObserver === 'undefined') return;
+    if (!container || typeof IntersectionObserver === 'undefined') return;
     const observer = new IntersectionObserver((entries) => {
-      setVisible(entries.some((entry) => entry.isIntersecting));
+      setVisibleContainer(entries.some((entry) => entry.isIntersecting) ? container : null);
     });
-    if (container.current) observer.observe(container.current);
+    observer.observe(container);
     return () => observer.disconnect();
-  }, [access, references]);
+  }, [container]);
   useEffect(() => {
-    if (
-      !visible ||
-      !access ||
-      !references ||
-      (loaded?.access === access && loaded.answerId === answerId && loaded.attempt === attempt)
-    )
-      return;
-    const abort = new AbortController();
-    void access.client
-      .answerDeliverables(access.agentId, answerId, { signal: abort.signal })
-      .then((result) => {
-        if (!abort.signal.aborted) {
-          restorePosition.current = preserveFollowingMessage(container.current);
-          setLoaded({
-            access,
-            answerId,
-            attempt,
-            items: result.items,
-            turnSequence: result.turn_sequence,
-          });
+    if (!visible || !attempt || attempt.session?.aborted || settled?.attempt === attempt) return;
+    const live = attempt.access;
+    const request = read(live.viewerId, (signal) =>
+      live.client.answerDeliverables(agentId, answerId, { signal }),
+    );
+    const isCurrent = () =>
+      committed.current === attempt && !attempt.session?.aborted && !request.cancelled;
+    void request.result.then(
+      (metadata) => {
+        if (!isCurrent()) return;
+        restorePosition.current = preserveFollowingMessage(container);
+        setSettled({
+          kind: 'loaded',
+          attempt,
+          metadata,
+        });
+      },
+      (cause: unknown) => {
+        if (isCurrent() && !isTransientReadCancellation(cause, attempt.session)) {
+          restorePosition.current = preserveFollowingMessage(container);
+          setSettled({ kind: 'failed', attempt });
         }
-      })
-      .catch(() => {
-        if (!abort.signal.aborted) setFailed(access);
-      });
-    return () => abort.abort();
-  }, [visible, access, answerId, references, attempt, loaded]);
-  if (!access || !references) return null;
-  const items =
-    loaded?.access === access && loaded.answerId === answerId ? loaded.items : undefined;
+      },
+    );
+    return request.cancel;
+  }, [visible, attempt, agentId, answerId, container, settled, read]);
+
+  if (!access && !metadata?.items.length) return null;
+  const current = metadata && settled?.attempt === attempt ? attempt : undefined;
+  const failed = attempt !== undefined && settled?.kind === 'failed' && settled.attempt === attempt;
   const task =
     taskAcceptance?.verdict.status === 'needs_attention' &&
     taskAcceptance.verdict.reason === 'required_deliverables_missing' &&
-    taskAcceptance.turn_sequence === loaded?.turnSequence
+    taskAcceptance.turn_sequence === metadata?.turn_sequence
       ? taskAcceptance
       : undefined;
   return (
-    <div ref={container} className="answer-deliveries">
-      {items?.length ? <h3 className="answer-deliveries__heading">Files from this task</h3> : null}
-      {items?.length || failed === access ? (
+    <div ref={setContainer} className="answer-deliveries">
+      {metadata?.items.length ? (
+        <h3 className="answer-deliveries__heading">Files from this task</h3>
+      ) : null}
+      {metadata?.items.length || failed ? (
         <DocsLink view="find-your-outputs">Help finding and downloading outputs</DocsLink>
       ) : null}
-      {items ? (
-        items.length ? (
+      {loaded ? (
+        loaded.metadata.items.length ? (
           <ul aria-label="Answer deliverables" className="answer-deliveries__list">
-            {items.map((item) => (
+            {loaded.metadata.items.map((item) => (
               <DeliveryRow
                 key={item.id}
-                access={access}
+                agentId={agentId}
                 answerId={answerId}
+                loaded={loaded}
+                current={current}
                 initial={item}
                 taskId={
                   task?.unconfirmed_outputs.some((output) =>
@@ -316,15 +448,15 @@ export function AnswerDeliverables({
           </ul>
         ) : null
       ) : (
-        <div className="answer-deliveries__pending" role="status">
-          {failed === access ? (
+        <AsyncStatus className="answer-deliveries__pending" live="polite">
+          {failed ? (
             <>
               Deliveries unavailable.{' '}
               <Button
                 size="sm"
                 onClick={() => {
-                  setFailed(undefined);
-                  setAttempt((value) => value + 1);
+                  if (attempt && committed.current === attempt && !attempt.session?.aborted)
+                    setRetry((value) => value + 1);
                 }}
               >
                 Retry deliveries
@@ -333,7 +465,7 @@ export function AnswerDeliverables({
           ) : (
             'Checking answer deliveries…'
           )}
-        </div>
+        </AsyncStatus>
       )}
     </div>
   );

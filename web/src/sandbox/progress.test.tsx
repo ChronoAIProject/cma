@@ -18,20 +18,9 @@ it('advances only recorded Sandbox steps and ignores another Sandbox history', (
   expect(sandboxProgress(sandbox, []).map((step) => step.status)).toEqual([
     'In progress',
     'Waiting',
-    'Waiting',
-    'Waiting',
-    'Waiting',
   ]);
-  const events = ['provision_runtime', 'run_install', 'deliver_initial_credential'].map(
-    (kind, index) => event(index + 1, { type: 'work_step_completed', step: { kind } }),
-  );
-  expect(sandboxProgress(sandbox, events).map((step) => step.status)).toEqual([
-    'Done',
-    'Done',
-    'Done',
-    'In progress',
-    'Waiting',
-  ]);
+  const events = [event(1, { type: 'status_changed', from: 'provisioning', to: 'active' })];
+  expect(sandboxProgress(sandbox, events).map((step) => step.status)).toEqual(['Done', 'Done']);
   expect(
     sandboxProgress(
       sandbox,
@@ -46,14 +35,14 @@ it('advances only recorded Sandbox steps and ignores another Sandbox history', (
 it('attributes a failure only to the recorded work step', () => {
   const failure = { class: 'install_failed', detail: 'Software installation did not complete.' };
   const steps = sandboxProgress({ ...sandboxFixture('failed'), failure }, [
-    event(1, { type: 'work_step_completed', step: { kind: 'provision_runtime' } }),
-    event(2, { type: 'work_step_failed', step: { kind: 'run_install' }, failure }),
+    event(1, { type: 'failed', failure }),
   ]);
-  expect(steps[1]).toMatchObject({
-    label: 'Installing software',
+  expect(steps[0]).toMatchObject({
+    label: 'Preparing the Sandbox',
     status: "Didn't work",
     detail: failure.detail,
   });
+  expect(steps[1]).toMatchObject({ label: 'Ready', status: 'Waiting' });
 });
 
 it('renders server-provided remediation and keeps a fallback for older failure records', () => {
@@ -74,7 +63,7 @@ it('renders server-provided remediation and keeps a fallback for older failure r
     />,
   );
   expect(screen.getByRole('alert')).toHaveTextContent(
-    'Review the selected profile before creating a replacement.',
+    'Review the environment details for the next step.',
   );
 });
 
@@ -129,7 +118,7 @@ it('polls incremental Sandbox events, preserves progress on read failure, and sl
   const readSandbox = vi
     .fn()
     .mockResolvedValueOnce({ ...sandboxFixture('provisioning'), workspaces: [] })
-    .mockRejectedValueOnce(new Error('offline'))
+    .mockRejectedValueOnce(new TypeError('offline'))
     .mockResolvedValue({ ...sandboxFixture(), workspaces: [] });
   const readSandboxEvents = vi.fn(async (_id, options) =>
     options.cursor === 0 ? [event(1, { type: 'created' })] : [],
@@ -159,33 +148,32 @@ it('polls incremental Sandbox events, preserves progress on read failure, and sl
   });
   expect(readSandboxEvents.mock.calls.map((call) => call[1].cursor)).toEqual([0, 1]);
   expect(
-    within(screen.getByRole('region', { name: 'Live activity' })).getByText('Sandbox created'),
+    within(screen.getByRole('region', { name: 'Live activity' })).getByText('Environment created'),
   ).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
-  await act(async () =>
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Technical details' })),
-  );
+  await act(async () => fireEvent.click(screen.getByRole('menuitem', { name: 'Machine details' })));
+  expect(screen.getByRole('tabpanel', { name: 'Machine' })).toBeVisible();
+  fireEvent.click(screen.getByRole('tab', { name: 'Overview' }));
   expect(
-    within(screen.getByRole('region', { name: 'Sandbox preparation' })).getByText(
-      'Starting the sandbox',
-    ),
-  ).toBeInTheDocument();
+    within(screen.getByRole('region', { name: 'Sandbox progress' })).getByText('Starting'),
+  ).toBeVisible();
   await act(async () => {
-    await vi.advanceTimersByTimeAsync(1500);
+    await vi.advanceTimersByTimeAsync(2000);
   });
-  expect(screen.getByRole('alert')).toHaveTextContent('Progress could not be refreshed');
-  expect(screen.getByRole('region', { name: 'Sandbox preparation' })).toBeInTheDocument();
+  expect(screen.getByText('Progress could not be refreshed. Reconnecting.')).toBeInTheDocument();
+  expect(screen.getByRole('region', { name: 'Sandbox progress' })).toBeInTheDocument();
   await act(async () => {
     await vi.advanceTimersByTimeAsync(5000);
   });
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   expect(readSandboxEvents.mock.calls.at(-1)?.[1].cursor).toBe(1);
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(10000);
-  });
-  expect(readSandbox).toHaveBeenCalledTimes(5);
+  expect(readSandbox).toHaveBeenCalledTimes(3);
+  await act(() => vi.advanceTimersByTimeAsync(59999));
+  expect(readSandbox).toHaveBeenCalledTimes(3);
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  expect(readSandbox).toHaveBeenCalledTimes(4);
   expect(readSandboxEvents.mock.calls.at(-1)?.[1].cursor).toBe(1);
-  expect(screen.queryByRole('region', { name: 'Sandbox preparation' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('region', { name: 'Sandbox progress' })).not.toBeInTheDocument();
   view.unmount();
 });
 

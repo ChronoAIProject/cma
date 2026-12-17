@@ -169,7 +169,8 @@ async fn native_cancelled_mutation_retains_unknown_custody() {
 #[tokio::test]
 async fn exact_lost_reservation_and_publication_acks_do_not_resend_provider() {
     let fixture = Fixture::new(false, true).await;
-    let state = fixture.state().await;
+    let mut state = fixture.state().await;
+    state.channel_update_receipts_enabled = true;
     let body = fixture.body();
     let creator = owner("alice", false);
     let created = management::create(
@@ -196,15 +197,36 @@ async fn exact_lost_reservation_and_publication_acks_do_not_resend_provider() {
         .peer
         .lose_ack
         .store(next.record.version + 3, Ordering::SeqCst);
-    let next = management::update(
+    let request = fixture.update(&body, next.record.version, "Published");
+    let replay = super::update_replay::Replay::new(
+        "lost-publication",
+        serde_json::json!({"expected_version": request.expected_version, "name": request.name}),
+    );
+    let render = |definition: &cmaeg_core::channel::ChannelDefinition, version| {
+        Ok(serde_json::json!({"version": version, "definition": definition, "provider": {}}))
+    };
+    let (next, receipt) = management::update_with_receipt(
         &state,
         &creator,
         &created.channel_id,
-        fixture.update(&body, next.record.version, "Published"),
+        request.clone(),
+        Some((&replay, &render)),
     )
     .await
     .unwrap();
     assert_eq!(next.definition.name, "Published");
+    let other = fixture.state().await;
+    let (_, replayed) = management::update_with_receipt(
+        &other,
+        &creator,
+        &created.channel_id,
+        request,
+        Some((&replay, &render)),
+    )
+    .await
+    .unwrap();
+    assert_eq!(replayed, receipt);
+    assert!(replayed.is_some());
     assert_eq!(*fixture.peer.calls.lock().unwrap(), ["PUT", "PUT", "PUT"]);
     fixture.cleanup().await;
 }

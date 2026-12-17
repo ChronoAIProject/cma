@@ -1,0 +1,62 @@
+name: NyxID loopback pairing
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pairing:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 80
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      RUST_MIN_STACK: '33554432'
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Runner and workflow contracts
+        run: |
+          bash -n .github/scripts/nyxid-pairing/run.sh
+          python3 -B .github/scripts/nyxid-pairing/run-tests.py
+          ruby .github/scripts/nyxid-pairing/workflow-tests.rb
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends build-essential cmake pkg-config libssl-dev
+      - name: Read pinned Rust toolchain
+        id: toolchain
+        run: >-
+          python3 -c 'import os,tomllib;
+          channel=tomllib.load(open("api/rust-toolchain.toml","rb"))["toolchain"]["channel"];
+          open(os.environ["GITHUB_OUTPUT"],"a").write("channel="+channel+"\n")'
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with:
+          toolchain: ${{ steps.toolchain.outputs.channel }}
+      - name: Fetch pinned public NyxID source without credentials
+        timeout-minutes: 5
+        env:
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          pin=$(cat .github/scripts/nyxid-pairing/nyxid-commit)
+          [[ "$pin" =~ ^[0-9a-f]{40}$ ]]
+          git init -q "$RUNNER_TEMP/nyxid-source"
+          git -C "$RUNNER_TEMP/nyxid-source" -c credential.helper= -c core.askPass= \
+            fetch -q --depth=1 https://github.com/ChronoAIProject/NyxID.git "$pin"
+          git -C "$RUNNER_TEMP/nyxid-source" checkout -q --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/nyxid-source" rev-parse HEAD)" = "$pin"
+      - name: Pair the ignored loopback tests
+        timeout-minutes: 65
+        run: .github/scripts/nyxid-pairing/run.sh "$RUNNER_TEMP/nyxid-source" "$RUNNER_TEMP/nyxid-pairing-receipts.log"
+      - name: Upload bounded receipts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: nyxid-pairing-receipts
+          path: ${{ runner.temp }}/nyxid-pairing-receipts.log
+          retention-days: 7
+          if-no-files-found: ignore

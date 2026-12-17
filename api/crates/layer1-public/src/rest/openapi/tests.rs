@@ -83,6 +83,27 @@ fn usage_and_agent_pagination_document_runtime_limits_and_problem_responses() {
 }
 
 #[test]
+fn receipt_routes_document_retryable_problem_responses() {
+    let document = serde_json::to_value(document()).unwrap();
+    for path in [
+        "/api/v1/usage/metrics/receipts/sandboxes/{sandbox}",
+        "/api/v1/admin/usage/metrics/receipts/sandboxes/{sandbox}",
+    ] {
+        let responses = &operation(&document, "get", path)["responses"];
+        for status in ["429", "503"] {
+            assert_eq!(
+                responses[status]["headers"]["Retry-After"]["schema"]["type"],
+                "integer"
+            );
+            assert_eq!(
+                responses[status]["content"]["application/problem+json"]["schema"]["$ref"],
+                "#/components/schemas/ProblemDocument"
+            );
+        }
+    }
+}
+
+#[test]
 fn event_worker_list_documents_optional_query_parameters() {
     let document = serde_json::to_value(document()).expect("OpenAPI serializes");
     let parameters = operation(&document, "get", "/api/v1/event-worker-profiles")["parameters"]
@@ -214,8 +235,8 @@ fn profile_authoring_documents_read_only_queries_and_exact_response_shapes() {
         (
             "get",
             "services",
-            "AuthoringServiceView",
-            vec!["401", "403", "503"],
+            "AuthoringServicesResponse",
+            vec!["400", "401", "403", "503"],
         ),
         (
             "get",
@@ -234,11 +255,6 @@ fn profile_authoring_documents_read_only_queries_and_exact_response_shapes() {
         let operation = operation(&document, method, &path);
         assert_eq!(operation["security"].as_array().unwrap().len(), 2);
         let success = &operation["responses"]["200"]["content"]["application/json"]["schema"];
-        let success = if suffix == "services" {
-            &success["items"]
-        } else {
-            success
-        };
         assert_eq!(success["$ref"], format!("#/components/schemas/{schema}"));
         for status in statuses {
             assert_eq!(
@@ -257,6 +273,32 @@ fn profile_authoring_documents_read_only_queries_and_exact_response_shapes() {
                 .iter()
                 .any(|parameter| parameter["name"] == "Idempotency-Key")));
     }
+    let services = operation(&document, "get", "/api/v1/profile-authoring/services");
+    let parameters = services["parameters"].as_array().unwrap();
+    assert_eq!(parameters.len(), 1);
+    assert_eq!(parameters[0]["name"], "view");
+    assert_eq!(parameters[0]["in"], "query");
+    assert_eq!(parameters[0]["required"], false);
+    let schemas = &document["components"]["schemas"];
+    let responses = schemas["AuthoringServicesResponse"]["oneOf"]
+        .as_array()
+        .unwrap();
+    assert_eq!(responses.len(), 2);
+    assert_eq!(
+        responses[0]["items"]["$ref"],
+        "#/components/schemas/AuthoringServiceView"
+    );
+    let requestable = &responses[1];
+    assert_eq!(requestable["properties"]["view"]["type"], "string");
+    assert_eq!(requestable["properties"]["complete"]["type"], "boolean");
+    assert_eq!(
+        requestable["properties"]["items"]["items"]["$ref"],
+        "#/components/schemas/RequestableServiceView"
+    );
+    assert_eq!(
+        schemas["RequestableServiceView"]["required"],
+        serde_json::json!(["id", "catalog_id", "name"])
+    );
     let skills = operation(&document, "get", "/api/v1/profile-authoring/skills");
     let parameters = skills["parameters"].as_array().unwrap();
     assert_eq!(parameters.len(), 3);
@@ -281,68 +323,6 @@ fn profile_authoring_documents_read_only_queries_and_exact_response_shapes() {
             .any(|field| field == optional));
         assert_eq!(schema["properties"][optional]["type"], "string");
     }
-}
-
-#[test]
-fn every_admin_route_is_documented_and_authenticated() {
-    let document = document();
-    let mut operation_ids = HashSet::new();
-    let admin: Vec<_> = document
-        .paths
-        .paths
-        .iter()
-        .filter(|(path, _)| path.starts_with("/api/v1/admin/"))
-        .collect();
-    assert_eq!(admin.len(), 36);
-    for (_, item) in admin {
-        for operation in [
-            item.get.as_ref(),
-            item.put.as_ref(),
-            item.post.as_ref(),
-            item.patch.as_ref(),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            assert!(operation_ids.insert(operation.operation_id.as_deref().unwrap()));
-            assert_eq!(operation.security.as_ref().map(Vec::len), Some(2));
-        }
-    }
-    assert_eq!(operation_ids.len(), 39);
-    assert!(document.paths.paths["/api/v1/admin/admission/ceilings"]
-        .put
-        .is_some());
-    let view = document.paths.paths["/api/v1/admin/usage/metrics/view"]
-        .get
-        .as_ref()
-        .expect("retained admin usage view is documented");
-    assert_eq!(
-        serde_json::to_value(&view.security).unwrap(),
-        serde_json::json!([{"bearerAuth": []}, {"sessionCookie": []}])
-    );
-    assert!(document.paths.paths["/api/v1/admin/admission"]
-        .get
-        .is_some());
-    for path in [
-        "/api/v1/admin/admission/stop",
-        "/api/v1/admin/admission/resume",
-        "/api/v1/admin/admission/pending-homes/reconcile",
-    ] {
-        assert!(document.paths.paths[path].post.is_some());
-    }
-    assert!(document
-        .paths
-        .paths
-        .contains_key("/api/v1/admin/profiles/{kind}/{id}/retire"));
-    assert!(document
-        .paths
-        .paths
-        .contains_key("/api/v1/admin/runtime-inventory"));
-    let pools = &document.paths.paths["/api/v1/admin/warm-pools"];
-    assert!(pools.get.is_some() && pools.post.is_some());
-    assert!(document.paths.paths["/api/v1/admin/warm-pools/{id}"]
-        .put
-        .is_some());
 }
 
 #[test]
@@ -430,55 +410,6 @@ fn every_owner_hierarchy_route_is_documented_and_authenticated() {
     }
 }
 
-#[test]
-fn only_public_discovery_previews_and_bounded_diagnostics_are_anonymous() {
-    let document = serde_json::to_value(document()).expect("OpenAPI serializes");
-    let authenticated = serde_json::json!([
-        {"bearerAuth": []},
-        {"sessionCookie": []},
-    ]);
-    let mut anonymous = BTreeSet::new();
-
-    for (path, item) in document["paths"].as_object().expect("paths object") {
-        for method in ["get", "put", "post", "delete", "patch"] {
-            let Some(operation) = item.get(method) else {
-                continue;
-            };
-            let security = &operation["security"];
-            if security.as_array().is_some_and(Vec::is_empty) {
-                anonymous.insert(format!("{method} {path}"));
-            } else if path == crate::rest::worker_credentials::WORKER_CLASSIFIER_PATH {
-                assert_eq!(method, "post");
-                assert_eq!(security, &serde_json::json!([{ "bearerAuth": [] }]));
-            } else {
-                assert_eq!(security, &authenticated, "security for {method} {path}");
-            }
-        }
-    }
-
-    assert_eq!(
-        anonymous,
-        BTreeSet::from([
-            "get /api/v1/agui/capabilities".to_owned(),
-            "get /api/v1/conformance".to_owned(),
-            "get /api/v1/triggers/public/{public_id}".to_owned(),
-            "get /api/v1/triggers/public/{public_id}/badge.svg".to_owned(),
-            "get /api/v1/triggers/public/{public_id}/open/{placement_id}".to_owned(),
-            "post /api/v1/triggers/public/{public_id}/entry-intent".to_owned(),
-            "get /auth/signup-options".to_owned(),
-            "post /api/v1/telemetry/browser".to_owned(),
-        ])
-    );
-    assert_eq!(
-        operation(
-            &document,
-            "post",
-            "/api/v1/triggers/public/{public_id}/launches",
-        )["security"],
-        authenticated
-    );
-}
-
 fn schema_ref(value: &serde_json::Value) -> &str {
     value["$ref"]
         .as_str()
@@ -556,3 +487,6 @@ mod trigger_routes;
 
 #[path = "tests/trigger_schemas.rs"]
 mod trigger_schemas;
+
+#[path = "tests/access_contract.rs"]
+mod access_contract;

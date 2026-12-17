@@ -1,11 +1,15 @@
 mod binding;
+mod control;
 mod creation;
 mod launch;
+#[path = "owner_agent_restart_service.rs"]
+mod restart;
 mod support;
 use launch::CreationAttribution;
+pub use restart::{AgentRestartControl, AgentRestartObservation, AgentRestartService};
 use support::{
-    control_error, creation_key, profile_error, require, require_launch, runtime_error,
-    store_error, validate_title,
+    control_error, creation_key, profile_error, require, require_launch, store_error,
+    validate_title,
 };
 
 use std::sync::Arc;
@@ -27,12 +31,12 @@ use crate::{
 
 use super::service_trust::{validate_agent_profile, validate_agent_revision};
 use super::store::{
-    AgentAdmission, AgentAdmissionResult, AgentControlStoreError, AgentControlTarget,
-    AgentDeleteRequest, AgentServiceStore, AgentStopRequest, Page, PageRequest, SandboxStoreError,
+    AgentAdmission, AgentAdmissionResult, AgentControlStoreError, AgentServiceStore, Page,
+    PageRequest, SandboxStoreError,
 };
 use super::{
-    Agent, AgentLogEntry, AgentOrigin, AgentRuntimeError, AgentRuntimeRegistry, AgentStatus,
-    AgentStopReason, AgentWorkStep, FirstMessageRecord, Sandbox, Workspace, WorkspaceStatus,
+    lifecycle::MajorOpKind, Agent, AgentLogEntry, AgentOrigin, AgentRuntimeError,
+    AgentRuntimeRegistry, AgentStatus, FirstMessageRecord, Sandbox, Workspace, WorkspaceStatus,
 };
 
 const MAX_TITLE_SCALARS: usize = 64;
@@ -67,14 +71,18 @@ pub enum AgentServiceError {
     SandboxNotReady,
     #[error("agent runtime does not support {capability:?}")]
     CapabilityUnsupported { capability: RuntimeCapability },
+    #[error("sandbox runtime does not support Agent restart")]
+    RestartRuntimeUnsupported,
+    #[error("the stopped Agent still has an unresolved turn")]
+    RestartTurnUnsettled,
     #[error("agent limit reached: {live} of {limit}")]
     LimitReached { limit: u8, live: u8 },
     #[error("agent creation key is already bound to another request")]
     CreationConflict,
     #[error("agent status does not permit this operation: {status:?}")]
     StatusConflict { status: AgentStatus },
-    #[error("agent lifecycle work conflicts with this operation: {step:?}")]
-    WorkConflict { step: AgentWorkStep },
+    #[error("agent lifecycle work conflicts with this operation: {op_kind:?}")]
+    WorkConflict { op_kind: MajorOpKind },
     #[error("agent stop reason conflicts with the durable request")]
     StopReasonConflict,
     #[error("agent changed while the operation was requested")]
@@ -111,6 +119,8 @@ impl AgentServiceError {
             Self::WorkspaceNotReady => "workspace_not_ready",
             Self::SandboxNotReady => "sandbox_not_ready",
             Self::CapabilityUnsupported { .. } => "agent_capability_unsupported",
+            Self::RestartRuntimeUnsupported => "agent_restart_runtime_unsupported",
+            Self::RestartTurnUnsettled => "agent_restart_turn_unsettled",
             Self::LimitReached { .. } => "agent_limit_reached",
             Self::CreationConflict => "agent_creation_conflict",
             Self::StatusConflict { .. } => "agent_status_conflict",
@@ -217,7 +227,16 @@ impl AgentService {
             .require([RuntimeCapability::Conversation])
             .map_err(|capability| AgentServiceError::CapabilityUnsupported { capability })?;
         validate_title(request.title.as_deref())?;
-        let workspace = self.owned_workspace(caller, workspace_id).await?;
+        let (workspace, revision) =
+            tokio::join!(self.owned_workspace(caller, workspace_id), async {
+                if frozen_profile {
+                    self.exact_revision(&request.profile).await
+                } else {
+                    self.read_visible_revision(&caller.subject, &request.profile)
+                        .await
+                }
+            });
+        let workspace = workspace?;
         let sandbox = self.parent_sandbox(caller, &workspace).await?;
         let bootstrap = matches!(&request.origin, AgentOrigin::Lifecycle { operation_id }
             if sandbox.accepts_lifecycle_bootstrap(operation_id))
@@ -227,16 +246,10 @@ impl AgentService {
         {
             return Err(AgentServiceError::WorkspaceNotReady);
         }
-        self.connections.check_sandbox(&sandbox).await?;
         if !bootstrap && !sandbox.accepts_creation_admission() {
             return Err(AgentServiceError::SandboxNotReady);
         }
-        let revision = if frozen_profile {
-            self.exact_revision(&request.profile).await?
-        } else {
-            self.read_visible_revision(&caller.subject, &request.profile)
-                .await?
-        };
+        let revision = revision?;
         let now = now_rfc3339();
         let agent_id = AgentId::generate();
         let creation_key = creation_key(&request.origin, &agent_id)?;
@@ -279,7 +292,11 @@ impl AgentService {
                 .map(|result| result.creation().agent.clone())
                 .ok_or(AgentServiceError::ModelFundingUnsupported);
         }
-        let result = if let Some(initiation) = attribution.initiation {
+        let result = if let Some(token) = attribution.lifecycle_token {
+            self.store
+                .admit_claimed_lifecycle_agent(admission, token)
+                .await
+        } else if let Some(initiation) = attribution.initiation {
             self.store
                 .admit_catalogue_agent_with_trigger_initiator(admission, initiation, reuse_existing)
                 .await
@@ -329,31 +346,6 @@ impl AgentService {
             .map_err(store_error)
     }
 
-    pub async fn stop(
-        &self,
-        caller: &Caller,
-        id: &AgentId,
-        reason: AgentStopReason,
-    ) -> Result<Agent, AgentServiceError> {
-        require(caller)?;
-        let agent = self.owned_agent(caller, id).await?;
-        let scheduled = self
-            .store
-            .schedule_agent_stop(AgentStopRequest {
-                target: AgentControlTarget::from(&agent),
-                reason,
-                requested_at: now_rfc3339(),
-            })
-            .await
-            .map(|result| result.into_agent())
-            .map_err(control_error)?;
-        self.runtimes
-            .fence(&scheduled.id, scheduled.work.next_fence)
-            .await
-            .map_err(runtime_error)?;
-        Ok(scheduled)
-    }
-
     pub async fn recover_worktree(
         &self,
         caller: &Caller,
@@ -375,28 +367,17 @@ impl AgentService {
             .map_err(control_error)
     }
 
-    pub async fn delete(&self, caller: &Caller, id: &AgentId) -> Result<Agent, AgentServiceError> {
-        require(caller)?;
-        let agent = self.owned_agent(caller, id).await?;
-        self.store
-            .schedule_agent_delete(AgentDeleteRequest {
-                target: AgentControlTarget::from(&agent),
-                requested_at: now_rfc3339(),
-            })
-            .await
-            .map(|result| result.into_agent())
-            .map_err(control_error)
-    }
-
     async fn read_visible_revision(
         &self,
         consumer: &SubjectId,
         reference: &AgentProfileRef,
     ) -> Result<AgentProfileRevision, AgentServiceError> {
-        let profile = self
-            .profiles
-            .agent_profile(&reference.id)
-            .await
+        let (profile, revision) = tokio::join!(
+            self.profiles.agent_profile(&reference.id),
+            self.profiles
+                .agent_profile_revision(&reference.id, reference.revision),
+        );
+        let profile = profile
             .map_err(profile_error)?
             .ok_or(AgentServiceError::ProfileNotFound)?;
         validate_agent_profile(reference, &profile).map_err(profile_error)?;
@@ -405,7 +386,11 @@ impl AgentService {
         {
             return Err(AgentServiceError::ProfileNotFound);
         }
-        self.exact_revision(reference).await
+        let revision = revision
+            .map_err(profile_error)?
+            .ok_or(AgentServiceError::ProfileNotFound)?;
+        validate_agent_revision(reference, &revision).map_err(profile_error)?;
+        Ok(revision)
     }
 
     async fn exact_revision(

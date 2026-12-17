@@ -2,7 +2,7 @@ use super::*;
 use crate::store::agent_log_integrity::INTEGRITY_FIELD;
 use crate::store::agents::agent_replacement_fields;
 
-pub(super) async fn prepare_history(
+pub(in super::super) async fn prepare_history(
     store: MongoSandboxStore,
     mut agent: Agent,
     count: u64,
@@ -26,9 +26,7 @@ pub(super) async fn prepare_history(
     ];
     kinds.resize(
         count as usize - 4,
-        AgentLogKind::WorkStepCompleted {
-            step: AgentWorkStep::None,
-        },
+        AgentLogKind::AvailableCommandsSet { commands: vec![] },
     );
     kinds.extend([
         AgentLogKind::TurnStarted {

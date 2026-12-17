@@ -6,14 +6,8 @@ const { tmpdir } = require("node:os");
 const { join } = require("node:path");
 const { test } = require("node:test");
 const { setTimeout: delay } = require("node:timers/promises");
-const { bridgePath } = require("./persist_conversations.cjs");
-const { processRpc } = require("./native_tools_fixture.cjs");
+const { bridgePath, processRpc } = require("./native_tools_fixture.cjs");
 const { controlledBinary, control } = require("./native_control_fixture.cjs");
-const { turnSteering } = require("./turn_steering.cjs");
-
-test("steering patch rejects unreviewed provider bytes", () => {
-  assert.throws(() => turnSteering("unknown"), /Unexpected ACP source/);
-});
 
 test("native long-running turn remains cancellable after repeated steering without spawning a new turn", { timeout: 45000 }, async () => {
   const binary = process.env.CMA_CODEX_TEST_BINARY ?? "/usr/local/bin/codex";

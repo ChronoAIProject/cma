@@ -1,5 +1,14 @@
 import { ProtocolError } from '../errors.js';
-import { array, object, optional, positiveInteger, text, type Output } from '../schema.js';
+import {
+  array,
+  boolean,
+  enumeration,
+  object,
+  optional,
+  positiveInteger,
+  text,
+  type Output,
+} from '../schema.js';
 
 const byteLength = (value: string) => new TextEncoder().encode(value).length;
 const hasControls = (value: string, asciiOnly = false) =>
@@ -56,6 +65,7 @@ export function bounds(value: unknown): ProfileAuthoringBounds {
 const service = object({
   id: boundedText(128),
   catalog_id: optional(boundedText(128)),
+  detail_url: optional(boundedText(2048)),
   name: boundedText(256),
   description: optional(description),
 });
@@ -65,6 +75,49 @@ export function services(value: unknown): readonly ProfileAuthoringService[] {
   if (result.length > 1000 || new Set(result.map((entry) => entry.id)).size !== result.length)
     throw new ProtocolError('service catalog exceeds its bound or repeats an identity');
   return result;
+}
+
+const requestableService = object({
+  id: (value) => {
+    const id = text(value);
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(id)) throw new ProtocolError('invalid service slug');
+    return id;
+  },
+  catalog_id: boundedText(128),
+  name: (value) => {
+    const name = boundedText(256)(value);
+    if (/[<>]|\p{Bidi_Control}|\p{Default_Ignorable_Code_Point}/u.test(name))
+      throw new ProtocolError('invalid service display name');
+    return name;
+  },
+});
+
+const requestableCatalog = object({
+  view: enumeration('requestable'),
+  complete: boolean,
+  items: array(requestableService),
+});
+
+export type RequestableService = Output<typeof requestableService>;
+export type RequestableServiceCatalog =
+  | { readonly kind: 'complete'; readonly items: readonly RequestableService[] }
+  | { readonly kind: 'unsupported' };
+
+export function requestableServices(value: unknown): RequestableServiceCatalog {
+  if (Array.isArray(value)) {
+    services(value);
+    return { kind: 'unsupported' };
+  }
+
+  const { complete, items } = requestableCatalog(value);
+  if (
+    !complete ||
+    items.length > 1000 ||
+    new Set(items.map(({ id }) => id)).size !== items.length ||
+    new Set(items.map(({ catalog_id }) => catalog_id)).size !== items.length
+  )
+    throw new ProtocolError('requestable service catalog is incomplete or repeats an identity');
+  return { kind: 'complete', items };
 }
 
 const version = (value: unknown): string => {

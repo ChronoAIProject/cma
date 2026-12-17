@@ -1,5 +1,7 @@
 import { useState } from 'react';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { renderWithQueryClient as render } from '../test/query';
+import { deferred } from '../data/testing/deferred.test-support';
 import userEvent from '@testing-library/user-event';
 import { ApiError } from '@cma/client';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -20,6 +22,56 @@ function fixture() {
     agents: { list: vi.fn(), read: vi.fn() },
   };
 }
+
+it('keeps the open Agent choices selectable while the same Sandbox page refreshes', async () => {
+  const client = fixture();
+  const page = { items: [{ id: 'agt-1', sandboxId: 'sbx-1', name: 'Research' }], next: null };
+  const refresh = deferred<typeof page>();
+  client.agents.list.mockResolvedValueOnce(page).mockReturnValueOnce(refresh.promise);
+  const onChange = vi.fn();
+  const actor = userEvent.setup();
+  const { queryClient } = render(
+    <UsageAgentPicker client={client} sandbox="sbx-1" value="" active onChange={onChange} />,
+  );
+  const toggle = screen.getByRole('button', { name: 'Agent: All Agents in this Sandbox' });
+  await actor.click(toggle);
+  const picker = await screen.findByRole('button', { name: 'Usage Agent' });
+  await actor.click(picker);
+  expect(screen.getByRole('option', { name: 'Research (agt-1)' })).toBeVisible();
+
+  await act(async () => {
+    void queryClient.refetchQueries({ type: 'active' });
+  });
+  await waitFor(() => expect(client.agents.list).toHaveBeenCalledTimes(2));
+  expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  expect(picker).toBeInTheDocument();
+  await actor.click(screen.getByRole('option', { name: 'Research (agt-1)' }));
+  expect(onChange).toHaveBeenCalledExactlyOnceWith('agt-1');
+  await act(async () => refresh.resolve(page));
+});
+
+it('removes Agent choices when the Sandbox page refresh is denied', async () => {
+  const client = fixture();
+  client.agents.list
+    .mockResolvedValueOnce({
+      items: [{ id: 'agt-1', sandboxId: 'sbx-1', name: 'Research' }],
+      next: null,
+    })
+    .mockRejectedValueOnce(new ApiError(403, 'Forbidden'));
+  const actor = userEvent.setup();
+  const { queryClient } = render(
+    <UsageAgentPicker client={client} sandbox="sbx-1" value="" active onChange={vi.fn()} />,
+  );
+  await actor.click(screen.getByRole('button', { name: 'Agent: All Agents in this Sandbox' }));
+  const picker = await screen.findByRole('button', { name: 'Usage Agent' });
+  await actor.click(picker);
+  await act(async () => {
+    await queryClient.refetchQueries({ type: 'active' });
+  });
+  expect(await screen.findByText('Usage access unavailable')).toBeVisible();
+  expect(picker).not.toBeInTheDocument();
+  expect(screen.queryByRole('option', { name: 'Research (agt-1)' })).not.toBeInTheDocument();
+});
 
 it('retains a full title chosen off the first page across pagination and picker remounts', async () => {
   const client = fixture();
@@ -59,7 +111,7 @@ it('retains a full title chosen off the first page across pagination and picker 
     ),
   );
   await userEvent.click(screen.getByRole('button', { name: 'Usage Agent' }));
-  await userEvent.click(screen.getByRole('menuitemradio', { name: `${name} (agt-later)` }));
+  await userEvent.click(screen.getByRole('option', { name: `${name} (agt-later)` }));
   expect(screen.getByRole('button', { name: `Agent: ${name}` })).toHaveTextContent(name);
   rerender(<Subject shown={false} />);
   expect(screen.queryByRole('button', { name: /^Agent:/ })).not.toBeInTheDocument();
@@ -156,9 +208,9 @@ it('shows unnamed and same-name choices distinctly without reading details for a
   render(<UsageAgentPicker client={client} sandbox="sbx-1" value="" active onChange={change} />);
   await userEvent.click(screen.getByRole('button', { name: 'Agent: All Agents in this Sandbox' }));
   await userEvent.click(await screen.findByRole('button', { name: 'Usage Agent' }));
-  expect(screen.getByRole('menuitemradio', { name: 'Research (a)' })).toBeVisible();
-  expect(screen.getByRole('menuitemradio', { name: 'Untitled Agent (c)' })).toBeVisible();
-  await userEvent.click(screen.getByRole('menuitemradio', { name: 'Research (b)' }));
+  expect(screen.getByRole('option', { name: 'Research (a)' })).toBeVisible();
+  expect(screen.getByRole('option', { name: 'Untitled Agent (c)' })).toBeVisible();
+  await userEvent.click(screen.getByRole('option', { name: 'Research (b)' }));
   expect(change).toHaveBeenCalledWith('b');
   expect(client.agents.read).not.toHaveBeenCalled();
 });

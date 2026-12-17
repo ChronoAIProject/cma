@@ -230,10 +230,12 @@ impl Bridge {
             "sessionId": session,
             "prompt": content,
         });
-        let recoverable =
-            prompt_id.is_some() || self.bounded_raw_output || self.json_pools.is_some();
-        let bounded_permissions = self.permission_state.is_some();
-        let terminal_identity = self.ingress.is_none().then(|| prompt_id.clone()).flatten();
+        let bounded_ingress = self.ingress.is_some()
+            || self.bounded_raw_output
+            || self.json_pools.is_some()
+            || self.permission_state.is_some()
+            || updates.bounded();
+        let recoverable = prompt_id.is_some() || bounded_ingress;
         match self.begin_prompt(params, prompt_id).await {
             Ok(waiting) => {
                 let answered_permissions = self.answered.clone();
@@ -252,14 +254,14 @@ impl Bridge {
                         // The runtime still owns this identified prompt when
                         // its API attachment closes. Connection recovery must
                         // observe its original result, never invent a failure.
-                        Err(_) if recoverable || bounded_permissions => None,
+                        Err(_) if recoverable => None,
                         Err(_) => Some(scoped_turn_outcome(
                             Outcome::Failed {
                                 message: "agent stopped answering before the turn finished".into(),
                                 capability: None,
                             },
                             false,
-                            terminal_identity.clone(),
+                            None,
                         )),
                     };
                     if let Some(update) = update {
@@ -271,13 +273,13 @@ impl Bridge {
             Err(error) => {
                 let previous = self.owned_prompt_waiters.fetch_sub(1, Ordering::SeqCst);
                 debug_assert!(previous > 0, "failed prompt releases its waiter");
-                if self.ingress.is_some() {
+                if recoverable || matches!(error, crate::AdapterError::PromptNotWritten(_)) {
                     // Admission or send uncertainty is not a native terminal.
                     // The caller retains the original durable input identity.
                     return Err(error);
                 }
                 updates
-                    .send(scoped_turn_outcome(unknown(), false, terminal_identity))
+                    .send(scoped_turn_outcome(unknown(), false, None))
                     .await;
                 Err(error)
             }
@@ -353,21 +355,22 @@ pub(super) fn turn_outcome_with_policy(
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or(""),
             bounded_error_json,
+            frame.get("result").is_none(),
         );
     }
     let Some(result) = frame.get("result") else {
         return unknown();
     };
     if let Some(failure) = result.pointer("/_meta/jetbrains/air/sessionFailure") {
-        if !failure.is_null()
-            && failure.get("severity").and_then(serde_json::Value::as_str) != Some("warning")
-        {
+        let severity = failure.get("severity").and_then(serde_json::Value::as_str);
+        if !failure.is_null() && severity != Some("warning") {
             return normalize(
                 failure
                     .get("title")
                     .and_then(serde_json::Value::as_str)
                     .unwrap_or(""),
                 bounded_error_json,
+                severity == Some("error"),
             );
         }
     }
@@ -394,7 +397,7 @@ mod tests {
             }}}}
         }});
         assert!(matches!(turn_outcome(frame), Outcome::Failed {message, ..}
-            if message.starts_with("The Agent run failed.")));
+            if message.starts_with("The provider reported an error")));
     }
 
     #[test]

@@ -328,6 +328,8 @@ pub enum BindingConversationState {
 #[serde(deny_unknown_fields)]
 pub struct BindingConversation {
     pub binding_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_transfer: Option<Box<super::ProfileTransferReceipt>>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub borrowed: bool,
     pub generation: u64,
@@ -354,6 +356,7 @@ impl BindingConversation {
         }
         let result = Self {
             binding_id: binding.binding_id.clone(),
+            profile_transfer: None,
             borrowed: binding.existing_agent.is_some(),
             generation: binding.generation,
             conversation_id: if binding.existing_agent.is_some() {
@@ -401,6 +404,9 @@ impl BindingConversation {
         {
             return Err("invalid binding conversation record".into());
         }
+        if let Some(transfer) = &self.profile_transfer {
+            transfer.validate_source(self)?;
+        }
         Ok(())
     }
 }
@@ -436,7 +442,7 @@ impl ProviderBinding {
     }
 
     /// The authenticated binding manager attests the owner kind after verifying
-    /// the creator with NyxID. Persist this evidence with new sandbox admission.
+    /// the creator with the identity service. Persist this evidence with new sandbox admission.
     pub fn sandbox_resource_policy(
         &self,
         sandbox: &crate::sandbox::Sandbox,

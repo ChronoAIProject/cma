@@ -70,12 +70,13 @@ async fn two_slots_bound_history_and_restore_partial_text_after_restart() {
     let mut projection = ReplayProjection::new("resp_1".into());
     projection.native_agent_id = Some("agt_native".into());
     let before = setup.server.memory.rows.lock().unwrap().len();
+    let initial = "initial".repeat(400);
     for sequence in 0..20 {
         apply(
             &setup,
             &mut lease,
             &mut projection,
-            &delta(sequence, "text"),
+            &delta(sequence, if sequence == 0 { &initial } else { "text" }),
         )
         .await;
     }
@@ -93,7 +94,7 @@ async fn two_slots_bound_history_and_restore_partial_text_after_restart() {
         .project(&recovery_frame("resp_1", 20, true), &body, false, "failed")
         .unwrap();
     assert!(
-        matches!(effect, ReplayEffect::Reply(ref message) if message.text.as_deref() == Some("text".repeat(20).as_str()))
+        matches!(effect, ReplayEffect::Reply(ref message) if message.text.as_deref() == Some(format!("{initial}{}", "text".repeat(19)).as_str()))
     );
 }
 #[tokio::test]
@@ -144,7 +145,13 @@ async fn failed_head_publication_preserves_previous_slot_and_no_cursor_advances(
         let setup = Setup::new(supported()).await;
         let mut lease = accepted(&setup).await;
         let mut projection = ReplayProjection::new("resp_1".into());
-        apply(&setup, &mut lease, &mut projection, &delta(0, "first")).await;
+        apply(
+            &setup,
+            &mut lease,
+            &mut projection,
+            &delta(0, &"first".repeat(500)),
+        )
+        .await;
         let body = setup.journal().body(&lease).await.unwrap();
         projection
             .project(&delta(1, "second"), &body, false, "failed")
@@ -182,7 +189,13 @@ async fn encrypted_chunk_tampering_and_wrong_native_or_cursor_are_refused() {
     let setup = Setup::new(supported()).await;
     let mut lease = accepted(&setup).await;
     let mut projection = ReplayProjection::new("resp_1".into());
-    apply(&setup, &mut lease, &mut projection, &delta(0, "private")).await;
+    apply(
+        &setup,
+        &mut lease,
+        &mut projection,
+        &delta(0, &"private".repeat(400)),
+    )
+    .await;
     let id = setup
         .server
         .memory

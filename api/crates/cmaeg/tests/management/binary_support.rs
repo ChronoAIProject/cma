@@ -2,12 +2,88 @@
 //! binary-level management tests.
 use super::*;
 use std::{
-    fs,
+    fs, io,
     path::{Path, PathBuf},
     process::Stdio,
     time::Duration,
 };
-use tokio::process::{Child, Command};
+use tokio::{
+    process::{Child, Command},
+    sync::oneshot,
+    task::JoinHandle,
+};
+
+#[path = "../support/gateway_startup.rs"]
+mod startup;
+
+/// The gateway owns its ephemeral listeners and reports their bound addresses.
+pub(super) struct EphemeralGateway {
+    pub(super) child: Child,
+    logs: JoinHandle<io::Result<()>>,
+    pub(super) base: String,
+    pub(super) log_path: PathBuf,
+}
+
+impl EphemeralGateway {
+    pub(super) async fn start(mut command: Command, log_path: &Path) -> Self {
+        // The stdout collector and the child's stderr share this trace.
+        let log = fs::OpenOptions::new()
+            .create_new(true)
+            .append(true)
+            .open(log_path)
+            .unwrap();
+        let mut child = command
+            .stdout(Stdio::piped())
+            .stderr(Stdio::from(log.try_clone().unwrap()))
+            .spawn()
+            .unwrap();
+        let (report, ready) = oneshot::channel();
+        let logs = tokio::spawn(startup::collect(child.stdout.take().unwrap(), log, report));
+        let addresses = startup::ready_endpoints(&mut child, ready, Duration::from_secs(10))
+            .await
+            .unwrap_or_else(|diagnostic| {
+                logs.abort();
+                panic!("{diagnostic}");
+            });
+        Self {
+            child,
+            logs,
+            base: format!("http://{}", addresses.http),
+            log_path: log_path.to_owned(),
+        }
+    }
+
+    pub(super) async fn kill(&mut self) -> io::Result<()> {
+        self.child.kill().await
+    }
+
+    pub(super) async fn finish_logs(&mut self) -> bool {
+        matches!(
+            tokio::time::timeout(Duration::from_secs(1), &mut self.logs).await,
+            Ok(Ok(Ok(())))
+        )
+    }
+
+    pub(super) async fn shutdown(mut self) {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            assert!(
+                self.child.try_wait().unwrap().is_none(),
+                "gateway exited before shutdown"
+            );
+            self.child.kill().await.unwrap();
+            // Drain the trace before the caller checks for credential leakage.
+            (&mut self.logs).await.unwrap().unwrap();
+        })
+        .await
+        .expect("gateway shutdown did not finish");
+    }
+}
+
+impl Drop for EphemeralGateway {
+    fn drop(&mut self) {
+        self.logs.abort();
+    }
+}
 
 pub(super) struct MountedSecrets {
     pub(super) dir: PathBuf,
@@ -61,7 +137,6 @@ impl MountedSecrets {
             .env_remove("CMAEG_JWKS_TTL_MS")
             .env_remove("CMAEG_INGRESS_MAX_BODY")
             .env_remove("CMAEG_INGRESS_INFLIGHT")
-            .env_remove("CMAEG_ACCEPT_BUDGET_MS")
             .env_remove("CMAEG_TURN_TIMEOUT_MS")
             .env_remove("CMAEG_DRAIN_SECONDS")
             .env_remove("CMAEG_BUSY_RETRY_MAX_MS")

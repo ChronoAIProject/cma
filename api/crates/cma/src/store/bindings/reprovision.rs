@@ -5,10 +5,12 @@ use crate::sandbox::ManagedSandboxCredentials;
 use crate::store::sandbox_mongo::{
     commit_transaction, read_record, record_bson, start_transaction, CommitOutcome,
 };
+use crate::store::transaction_terminal::GuardedTerminal as _;
 use layer2_core::sandbox::binding::{
     BindingPreparationIntent, BindingPreparationReceipt, ProvidedCredential,
 };
 use layer2_core::CoreError;
+use mongodb::bson::Bson;
 use mongodb::ClientSession;
 
 mod children;
@@ -51,7 +53,7 @@ impl MongoBindingCredentials {
                     .ok_or_else(|| unavailable("unacknowledged preparation commit")),
             },
             Err(error) => {
-                let _ = session.abort_transaction().await;
+                let _ = session.abort_guarded().await;
                 // A concurrent exact winner is replayed; never re-inspect a
                 // newer generation or choose another pair of resource IDs.
                 match self.preparation_receipt(intent, credential).await? {
@@ -135,17 +137,15 @@ impl MongoBindingCredentials {
             return Err(conflict());
         }
         self.fence(&binding, session).await?;
-        let sandbox = self
+        let sandbox_row = self
             .store
             .sandboxes
             .find_one(doc! {"_id": binding.sandbox_id.as_str()})
             .session(&mut *session)
             .await
             .map_err(unavailable)?
-            .map(|value| crate::store::sandboxes::read_sandbox(&value))
-            .transpose()
-            .map_err(unavailable)?
             .ok_or_else(conflict)?;
+        let sandbox = crate::store::sandboxes::read_sandbox(&sandbox_row).map_err(unavailable)?;
         let workspace = self
             .store
             .workspaces
@@ -166,19 +166,25 @@ impl MongoBindingCredentials {
         )?;
         // Exact parent writes serialize child admission and out-of-record
         // cleanup reservations. Original aggregates remain byte-identical.
-        for (collection, id, revision) in [
-            (&self.store.sandboxes, sandbox.id.as_str(), sandbox.revision),
+        for (collection, id, revision, version) in [
+            (
+                &self.store.sandboxes,
+                sandbox.id.as_str(),
+                sandbox.revision,
+                Bson::Document(crate::store::work_schema::versions()),
+            ),
             (
                 &self.store.workspaces,
                 workspace.id.as_str(),
                 workspace.revision,
+                Bson::Int64(DOCUMENT_SCHEMA_VERSION),
             ),
         ] {
             let changed = collection
                 .update_one(
                     doc! {
                         "_id":id, "revision":integer(revision).map_err(unavailable)?,
-                        "document_schema_version":DOCUMENT_SCHEMA_VERSION,
+                        "document_schema_version":version,
                         "channel_reuse_cleanup_execution":{"$exists":false},
                         "owned_workspace_cleanup_admission_v1":{"$exists":false},
                     },
@@ -191,7 +197,8 @@ impl MongoBindingCredentials {
                 return Err(conflict());
             }
         }
-        self.require_terminal_children(&binding, session).await?;
+        self.require_terminal_children(&binding, &sandbox_row, session)
+            .await?;
         // This immutable receipt archives the original generation. Its unique
         // index prevents distinct events reserving the same lineage twice.
         self.store

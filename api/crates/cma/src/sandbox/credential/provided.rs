@@ -54,7 +54,7 @@ impl ManagedSandboxCredentials {
             .as_ref()
             .ok_or_else(|| CoreError::InvalidState("missing binding environment".into()))?
             .sandbox
-            .nyxid_services;
+            .service_scopes;
         let mut material =
             Self::provided_material(&binding.sandbox_id, &binding.owner, services, credential)?;
         material.source = binding.credential_source();
@@ -74,6 +74,7 @@ impl ManagedSandboxCredentials {
         services.sort();
         services.dedup();
         let material = CredentialMaterial {
+            github_route: None,
             source: SandboxCredentialSource::Provided {
                 key_sha256: hash.clone(),
             },

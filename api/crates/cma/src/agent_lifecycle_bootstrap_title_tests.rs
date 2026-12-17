@@ -55,12 +55,10 @@ async fn explicit_new_task_rename_fences_a_late_generated_title() {
     );
     let (_, mut agent, _) = f.published().await;
     cancel(task).await;
-    agent.status = layer2_core::sandbox::AgentStatus::Ready;
-    agent.conversation.last_seq = 0;
     let store = crate::store::MongoSandboxStore::open(&f.client, f.db.name())
         .await
         .unwrap();
-    store.create_agent(agent.clone()).await.unwrap();
+    super::super::title_tests::persist_ready_agent(&store, &mut agent).await;
     for kind in [
         AgentLogKind::TurnStarted {
             model: None,

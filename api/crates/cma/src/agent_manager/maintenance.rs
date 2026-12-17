@@ -1,19 +1,31 @@
 use super::*;
-use layer2_core::agent_ownership::{Authority, OwnershipError};
+use layer2_core::agent_ownership::{Authority, BackgroundHandoffError, OwnershipError};
 
 impl AgentManager {
     pub(super) async fn handoff_receiver(
         &self,
         authority: &Arc<Authority>,
-    ) -> Result<bool, OwnershipError> {
-        match self.coordinator.handoff_background(authority).await {
+    ) -> Result<bool, BackgroundHandoffError> {
+        match self
+            .coordinator
+            .handoff_background_classified(authority)
+            .await
+        {
             Ok(completed) => Ok(completed),
             Err(error) if authority.receiver_cancelled() => {
-                tracing::warn!(stage = "cancelled_receiver_cleanup", epoch = authority.token.epoch, error = %error, "Receiver cleanup pending; healthy ownership continues");
+                authority.log_receiver_handoff_failure(
+                    "cancelled_receiver_cleanup",
+                    &error.into_ownership_error(),
+                    "Receiver cleanup pending; healthy ownership continues",
+                );
                 match self.coordinator.forget_cancelled(authority).await {
                     Ok(complete) => Ok(complete),
                     Err(error) => {
-                        tracing::warn!(stage = "cancelled_owner_observation", epoch = authority.token.epoch, error = %error, "Cancelled ownership retained until durable observation succeeds");
+                        authority.log_receiver_handoff_failure(
+                            "cancelled_owner_observation",
+                            &error,
+                            "Cancelled ownership retained until durable observation succeeds",
+                        );
                         Ok(false)
                     }
                 }
@@ -26,6 +38,10 @@ impl AgentManager {
         &self,
         candidates: Vec<Arc<Authority>>,
     ) -> Result<(), OwnershipError> {
+        if self.coordinator.contains_failures() {
+            return self.service_retirements(candidates).await;
+        }
+        self.coordinator.poll_acquisitions().await?;
         self.retire_inactive().await?;
         let completed = self
             .contained
@@ -33,51 +49,51 @@ impl AgentManager {
                 self.handoff_receiver(&authority).await
             })
             .await?;
-        for id in completed {
-            self.handoffs.lock().unwrap().remove(&id);
-            self.retired_since.lock().unwrap().remove(&id);
+        for token in completed {
+            self.containment_times.lock().unwrap().remove(&token);
         }
+        self.recover_unconfirmed_retirements().await?;
+        self.maintain_handoffs(candidates).await
+    }
+
+    async fn maintain_handoffs(
+        &self,
+        candidates: Vec<Arc<Authority>>,
+    ) -> Result<(), OwnershipError> {
         let cancelled = self.coordinator.cancelled_receivers().await;
         for authority in cancelled.into_iter().chain(candidates) {
             if authority.receiver_cancelled() {
                 self.registry.detach_owner(&authority.token);
                 // A failed receiver remains fenced and is retried independently
                 // of healthy owners. Only confirmed revocation releases a lease.
-                if self.handoff_receiver(&authority).await? {
-                    self.handoffs
+                if self
+                    .handoff_receiver(&authority)
+                    .await
+                    .map_err(BackgroundHandoffError::into_ownership_error)?
+                {
+                    self.containment_times
                         .lock()
                         .unwrap()
-                        .remove(&authority.token.agent_id);
-                    self.retired_since
-                        .lock()
-                        .unwrap()
-                        .remove(&authority.token.agent_id);
+                        .remove(&authority.token);
                 }
                 continue;
             }
             if !authority.is_current() {
                 continue;
             }
-            let started = *self
-                .handoffs
-                .lock()
-                .unwrap()
-                .entry(authority.token.agent_id.clone())
-                .or_insert_with(Instant::now);
-            let busy = tokio::time::timeout(
+            let observed = tokio::time::timeout(
                 Duration::from_secs(2),
                 self.store.get_agent(&authority.token.agent_id),
             )
-            .await
-            .ok()
-            .and_then(Result::ok)
-            .flatten()
-            .is_none_or(|agent| {
-                agent.conversation.active_turn.is_some() || agent.work.lease.is_some()
-            });
-            if busy && started.elapsed() < Duration::from_secs(60) {
+            .await;
+            let Ok(Ok(agent)) = observed else {
+                continue;
+            };
+            if !self.cooperative_retirement_eligible(&authority, agent.as_ref()) {
                 continue;
             }
+            self.release_displaced_lease(&authority, agent.as_ref())
+                .await;
             self.registry.detach_owner(&authority.token);
             match self.handoff_receiver(&authority).await {
                 Ok(true) => {}
@@ -88,11 +104,68 @@ impl AgentManager {
                     continue;
                 }
             }
-            self.handoffs
+            self.containment_times
                 .lock()
                 .unwrap()
-                .remove(&authority.token.agent_id);
+                .remove(&authority.token);
+        }
+        Ok(())
+    }
+
+    async fn recover_unconfirmed_retirements(&self) -> Result<(), OwnershipError> {
+        let unconfirmed: Vec<_> = self
+            .coordinator
+            .owned()
+            .await
+            .into_iter()
+            .filter(|authority| {
+                authority.is_retiring()
+                    && !authority.receiver_cancelled()
+                    && !authority.is_current()
+                    && !authority.is_unpublished()
+                    && !self.contained.contains(authority)
+            })
+            .collect();
+        if unconfirmed.is_empty() {
+            return Ok(());
+        }
+        let start = self.unconfirmed_cursor.fetch_add(4, Ordering::Relaxed) % unconfirmed.len();
+        for index in 0..unconfirmed.len().min(4) {
+            let authority = &unconfirmed[(start + index) % unconfirmed.len()];
+            match self
+                .coordinator
+                .forget_unconfirmed_retirement(authority)
+                .await
+            {
+                Ok(true) => {
+                    self.containment_times
+                        .lock()
+                        .unwrap()
+                        .remove(&authority.token);
+                    continue;
+                }
+                Ok(false) | Err(OwnershipError::Unavailable(_)) => {}
+                Err(error) => return Err(error),
+            }
+            self.registry.detach_owner(&authority.token);
+            match self.handoff_receiver(authority).await {
+                Ok(true) => {
+                    self.containment_times
+                        .lock()
+                        .unwrap()
+                        .remove(&authority.token);
+                }
+                Ok(false) => {}
+                Err(error) => {
+                    self.contained
+                        .contain("unconfirmed_retirement", authority, error)?;
+                }
+            }
         }
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "maintenance_tests.rs"]
+mod tests;

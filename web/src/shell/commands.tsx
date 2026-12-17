@@ -21,6 +21,8 @@ import type { NavigationSandbox } from './navigation';
 export interface ShellCommandOptions {
   readonly items: readonly NavigationSandbox[];
   readonly onNavigate: (route: AppRoute) => void;
+  readonly onPrepareNavigate?: (route: AppRoute) => void;
+  readonly onOpenEnvironments: () => void;
   /** Present only when New agent can be used right now. */
   readonly onNewAgent?: () => void;
   readonly canOpenTriggers: boolean;
@@ -37,6 +39,8 @@ export interface ShellCommandOptions {
 export function shellCommands({
   items,
   onNavigate,
+  onPrepareNavigate,
+  onOpenEnvironments,
   onNewAgent,
   canOpenTriggers,
   canOpenOperations,
@@ -52,9 +56,9 @@ export function shellCommands({
       searchTerms: [sandbox.id],
       group: 'Sandboxes',
       label: sandbox.name,
-      meta: sandbox.id,
       hint: sandboxLifecycleLabel(sandbox),
       icon: <IconDataOutline16 />,
+      navigates: true,
       run: () => onNavigate({ kind: 'sandbox', sandboxId: sandbox.id }),
     });
     for (const workspace of children) {
@@ -72,6 +76,7 @@ export function shellCommands({
           ) : (
             <IconFolderOpenOutline16 />
           ),
+        navigates: true,
         run: () => onNavigate({ kind: 'workspace', workspaceId: workspace.id }),
       });
       for (const agent of workspace.agents) {
@@ -86,6 +91,7 @@ export function shellCommands({
             meta: `${workspace.name} · ${sandbox.name}`,
             hint: statusLabel(sandboxChildStatus(sandbox, agent.status)),
             icon: <IconAgentPresetOutline16 />,
+            navigates: true,
             run: () => onNavigate({ kind: 'agent', agentId: agent.id }),
           },
         });
@@ -97,6 +103,8 @@ export function shellCommands({
     group: 'Go to',
     label,
     icon: <IconRightUpOutline16 />,
+    navigates: true,
+    prepare: () => onPrepareNavigate?.(route),
     run: () => onNavigate(route),
   });
   const actions: Command[] = [
@@ -129,7 +137,16 @@ export function shellCommands({
   const destinations: Command[] = [
     go('agent-manager', 'Agent Manager', { kind: 'agent_manager' }),
     go('event-gateway', 'Event Gateway', { kind: 'event_gateway' }),
+    {
+      id: 'go:environments',
+      group: 'Go to',
+      label: 'Environments',
+      preferredQueries: ['environment', 'environments'],
+      icon: <IconRightUpOutline16 />,
+      run: onOpenEnvironments,
+    },
     ...(canOpenTriggers ? [go('triggers', 'Triggers', { kind: 'triggers' })] : []),
+    go('artifacts', 'Artifacts', { kind: 'artifacts' }),
     go('docs', 'Docs', { kind: 'docs' }),
     ...(canOpenOperations ? [go('operations', 'Operations', { kind: 'operations' })] : []),
   ];

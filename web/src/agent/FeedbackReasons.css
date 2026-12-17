@@ -45,7 +45,8 @@
   gap: 8px;
 }
 @media (pointer: coarse), (max-width: 30rem) {
-  .feedback-reasons fieldset label {
+  .feedback-reasons fieldset label,
+  .feedback-reasons__actions .button {
     min-height: 44px;
   }
 }

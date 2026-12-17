@@ -9,6 +9,25 @@ import {
 import { agent, now, transport } from './resource-fixtures.js';
 
 describe('immutable Agent provenance', () => {
+  it('retains sibling inventory rows when a future status appears', async () => {
+    const test = transport();
+    const known = {
+      agent_id: 'agt_known',
+      status: 'ready',
+      created_at: now,
+      updated_at: now,
+      creation_origin: 'manual',
+    };
+    const future = { ...known, agent_id: 'agt_next', status: 'future_agent_state' };
+    test.answer({ items: [known, future] });
+    expect((await test.client.agents.provenanceInventory()).items).toEqual([
+      known,
+      { ...future, status: 'unknown' },
+    ]);
+    test.answer({ items: [known, { ...future, status: null }] });
+    await expect(test.client.agents.provenanceInventory()).rejects.toBeInstanceOf(ProtocolError);
+  });
+
   it('rejects an unsupported task filter before sending a list request', () => {
     const test = transport();
     test.answer({ items: [] });

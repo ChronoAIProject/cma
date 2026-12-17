@@ -59,6 +59,7 @@ impl ExecutionPort for Port {
                 idempotency_key: target.launch.idempotency_key.clone(),
                 input: vec![json!({"role":"user","content":"fixture request"})],
                 metadata: Default::default(),
+                execution_binding: None,
                 event_context: EventContextSnapshot {
                     schema_version: 1,
                     channel_id: plan.identity.channel_id.clone(),

@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::sandbox::{Agent, AgentLogEntry, AgentStatus};
 
-use super::{AgentCommand, AgentInputOrder, CommandLedgerError, CommandReservation};
+use super::{AgentCommand, AgentInputOrder, CommandLedgerError};
 
 const ANSWER_SEQUENCE: &str = "cma.answer_sequence";
 
@@ -87,16 +87,27 @@ pub fn answer_context_for_log(
     }))
 }
 
-pub fn require_answer_context(
-    request: &CommandReservation,
+pub fn admission_predecessor(
+    command: &AgentCommand,
+) -> Result<Option<(u64, Option<AnswerContext>)>, CommandLedgerError> {
+    if let Some(answer) = AnswerContext::from_command(command)? {
+        return Ok(Some((answer.turn_sequence, Some(answer))));
+    }
+    Ok(match command {
+        AgentCommand::Message {
+            order: AgentInputOrder::AfterLatestTurn { turn_sequence },
+            ..
+        } => Some((*turn_sequence, None)),
+        _ => None,
+    })
+}
+
+pub fn require_idle_predecessor(
     agent: &Agent,
     waiting: u64,
-    answer: Option<AnswerContext>,
+    matches_history: bool,
 ) -> Result<(), CommandLedgerError> {
-    let Some(expected) = AnswerContext::from_command(&request.envelope.command)? else {
-        return Ok(());
-    };
-    if answer != Some(expected)
+    if !matches_history
         || waiting != 0
         || agent.status != AgentStatus::Ready
         || agent.conversation.active_turn.is_some()

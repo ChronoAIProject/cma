@@ -1,19 +1,51 @@
 //! Every worker mutation is conditional on its current, unexpired claim.
+use super::super::creation_outcomes::publication::live_claim;
 use super::*;
-use mongodb::bson::Document;
+use mongodb::{
+    bson::Document,
+    options::{ReturnDocument, UpdateModifications},
+};
+
+const LOST_CLAIM: StoreError = StoreError::RevisionConflict {
+    expected: 0,
+    actual: 1,
+};
 
 impl LifecycleLease {
-    fn filter(&self) -> Document {
-        doc! { "_id": &self.id, "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-        "status": "running", "lease_token": &self.token,
-        "$expr": { "$and": [
-            { "$eq": [{ "$type": "$lease_expires_at" }, "date"] },
-            { "$gt": ["$lease_expires_at", "$$NOW"] },
-        ] } }
+    pub(in crate::store) fn filter(&self) -> Document {
+        live_claim(&self.id, &self.token)
+    }
+}
+
+fn retry_fields(delay_ms: i64) -> Document {
+    doc! {
+        "status": "queued",
+        "retry_at": { "$add": ["$$NOW", delay_ms] },
+        "lease_token": Bson::Null,
+        "lease_expires_at": Bson::Null,
+        "op_lease.holder": Bson::Null, "op_lease.member_bound": Bson::Null,
+        "updated_at": "$$NOW",
     }
 }
 
 impl MongoAgentLifecycleStore {
+    async fn finish_claim(
+        &self,
+        lease: &LifecycleLease,
+        update: Document,
+    ) -> Result<(), StoreError> {
+        super::super::creation_outcomes::write_claimed_outcome(
+            &self.operations.clone_with_type(),
+            self.operations.client(),
+            &lease.id,
+            &lease.token,
+            update,
+        )
+        .await?
+        .then_some(())
+        .ok_or(LOST_CLAIM)
+    }
+
     /// Preserve all immutable input and admitted child IDs across transient
     /// dependency failures. Backoff is durable, bounded and claim-fenced.
     pub(crate) async fn retry(
@@ -24,12 +56,33 @@ impl MongoAgentLifecycleStore {
         let delay = Duration::from_secs((5_u64 << attempts.saturating_sub(1).min(4)).min(60));
         self.write(
             lease,
-            vec![doc! { "$set": { "status": "queued",
-            "retry_at": { "$add": ["$$NOW", delay.as_millis() as i64] },
-            "lease_token": Bson::Null, "lease_expires_at": Bson::Null,
-            "updated_at": "$$NOW" } }],
+            vec![doc! { "$set": retry_fields(delay.as_millis() as i64) }],
         )
         .await
+    }
+
+    pub(crate) async fn retry_sandbox_quota(
+        &self,
+        lease: &LifecycleLease,
+        prior_refusals: Option<u32>,
+    ) -> Result<bool, StoreError> {
+        let (delay_ms, refusals) = match prior_refusals {
+            None => (5_000, 1_i64),
+            Some(1) => (10_000, 2_i64),
+            Some(_) => return Ok(false),
+        };
+        let mut filter = lease.filter();
+        filter.insert("sandbox_id", Bson::Null);
+        filter.insert("agent_id", Bson::Null);
+        filter.insert(
+            "sandbox_quota_refusals",
+            prior_refusals.map_or(Bson::Null, |count| Bson::Int64(i64::from(count))),
+        );
+        let mut fields = retry_fields(delay_ms);
+        fields.insert("sandbox_quota_refusals", refusals);
+        self.write_matching(filter, vec![doc! { "$set": fields }])
+            .await?;
+        Ok(true)
     }
 
     async fn write(
@@ -37,18 +90,32 @@ impl MongoAgentLifecycleStore {
         lease: &LifecycleLease,
         update: impl Into<mongodb::options::UpdateModifications>,
     ) -> Result<(), StoreError> {
-        let result = self
-            .operations
-            .update_one(lease.filter(), update)
+        self.write_matching(lease.filter(), update).await
+    }
+
+    async fn write_matching(
+        &self,
+        filter: Document,
+        update: impl Into<UpdateModifications>,
+    ) -> Result<(), StoreError> {
+        self.update_claim(filter, update)
+            .await?
+            .then_some(())
+            .ok_or(LOST_CLAIM)
+    }
+
+    async fn update_claim(
+        &self,
+        filter: Document,
+        update: impl Into<UpdateModifications>,
+    ) -> Result<bool, StoreError> {
+        // The live claim checks custody and expiry at the write, including
+        // when a new worker acquired it while the command was queued.
+        self.operations
+            .update_one(filter, update)
             .await
-            .map_err(driver)?;
-        if result.matched_count != 1 {
-            return Err(StoreError::RevisionConflict {
-                expected: 0,
-                actual: 1,
-            });
-        }
-        Ok(())
+            .map(|result| result.matched_count == 1)
+            .map_err(driver)
     }
 
     pub(crate) async fn renew(&self, lease: &LifecycleLease) -> Result<(), StoreError> {
@@ -80,13 +147,13 @@ impl MongoAgentLifecycleStore {
         };
         let mut filter = lease.filter();
         filter.insert("events.sequence", doc! { "$ne": sequence as i64 });
-        let result = self.operations.update_one(filter, doc! {
+        let applied = self.update_claim(filter, doc! {
             "$set": { "phase": phase, "updated_at": DateTime::now() },
             "$push": { "events": { "$each": [mongodb::bson::serialize_to_bson(&event)
                 .map_err(|error| StoreError::Malformed(error.to_string()))?], "$slice": -MAX_EVENTS } },
-        }).await.map_err(driver)?;
+        }).await?;
         // A replayed gate is harmless, but a lost lease must stop the worker.
-        if result.matched_count == 0 {
+        if !applied {
             self.write(lease, doc! { "$set": { "updated_at": DateTime::now() } })
                 .await?;
         }
@@ -107,8 +174,38 @@ impl MongoAgentLifecycleStore {
             .await
     }
 
-    /// Adjacent observations share one read/write, never a provisioning effect.
-    /// Keep the batch small and retain the same per-phase replay semantics.
+    pub(crate) async fn parent_ready_budget(
+        &self,
+        lease: &LifecycleLease,
+    ) -> Result<Duration, StoreError> {
+        const BUDGET_MS: i64 = 600_000;
+        let deadline = doc! { "$cond": [
+            { "$eq": [{ "$type": "$parent_ready_deadline_at" }, "missing"] },
+            { "$add": ["$$NOW", BUDGET_MS] },
+            "$parent_ready_deadline_at",
+        ] };
+        let update = vec![doc! { "$set": { "parent_ready_deadline_at": deadline } }];
+        let row = self
+            .operations
+            .clone_with_type::<Document>()
+            .find_one_and_update(lease.filter(), update)
+            .return_document(ReturnDocument::After)
+            .projection(doc! { "_id": 0, "parent_ready_deadline_at": 1, "authority_now": "$$NOW" })
+            .await
+            .map_err(driver)?
+            .ok_or(LOST_CLAIM)?;
+        let [Ok(deadline), Ok(now)] = ["parent_ready_deadline_at", "authority_now"]
+            .map(|field| row.get_datetime(field).map(|date| date.timestamp_millis()))
+        else {
+            return Err(StoreError::Malformed(
+                "invalid parent readiness deadline".into(),
+            ));
+        };
+        Ok(Duration::from_millis(
+            deadline.saturating_sub(now).clamp(0, BUDGET_MS) as u64,
+        ))
+    }
+
     pub(crate) async fn record_progress_many(
         &self,
         lease: &LifecycleLease,
@@ -124,10 +221,7 @@ impl MongoAgentLifecycleStore {
             .find_one(lease.filter())
             .await
             .map_err(driver)?
-            .ok_or(StoreError::RevisionConflict {
-                expected: 0,
-                actual: 1,
-            })?;
+            .ok_or(LOST_CLAIM)?;
         let mut sequence = current
             .events
             .iter()
@@ -168,24 +262,11 @@ impl MongoAgentLifecycleStore {
         );
         let events = mongodb::bson::serialize_to_bson(&appended)
             .map_err(|error| StoreError::Malformed(error.to_string()))?;
-        let result = self
-            .operations
-            .update_one(
-                filter,
-                doc! {
-                    "$set": { "phase": &last.phase, "updated_at": DateTime::now() },
-                    "$push": { "events": { "$each": events, "$slice": -MAX_EVENTS } },
-                },
-            )
-            .await
-            .map_err(driver)?;
-        if result.matched_count != 1 {
-            return Err(StoreError::RevisionConflict {
-                expected: 0,
-                actual: 1,
-            });
-        }
-        Ok(())
+        let update = doc! {
+            "$set": { "phase": &last.phase, "updated_at": DateTime::now() },
+            "$push": { "events": { "$each": events, "$slice": -MAX_EVENTS } },
+        };
+        self.write_matching(filter, update).await
     }
 
     pub(crate) async fn mark_sandbox(
@@ -193,11 +274,45 @@ impl MongoAgentLifecycleStore {
         lease: &LifecycleLease,
         sandbox_id: &str,
     ) -> Result<(), StoreError> {
-        self.write(
-            lease,
-            doc! { "$set": { "sandbox_id": sandbox_id, "updated_at": DateTime::now() } },
-        )
-        .await
+        // Ordinary operations can bind once. Canary admission has already
+        // bound its Sandbox, so either kind can only repeat an existing ID.
+        let mut filter = lease.filter();
+        filter.insert("sandbox_id", doc! { "$not": { "$type": "array" } });
+        filter.insert(
+            "$or",
+            [
+                doc! { "sandbox_id": sandbox_id },
+                doc! { "canary_admission": { "$exists": false }, "sandbox_id": Bson::Null },
+            ],
+        );
+        let update = doc! { "$set": {
+            "sandbox_id": sandbox_id, "updated_at": DateTime::now(),
+            "shard_id": i32::from(layer2_core::operation_keys::sandbox_shard_id(sandbox_id)),
+        } };
+        self.write_matching(filter, update).await
+    }
+
+    /// Record the immutable public source and its credential-free mode together.
+    pub(crate) async fn pin_public_repository(
+        &self,
+        lease: &LifecycleLease,
+        pin: &super::PublicRepositoryPin,
+    ) -> Result<(), StoreError> {
+        let mut filter = lease.filter();
+        filter.insert("sandbox_id", Bson::Null);
+        filter.insert("repository_commit", Bson::Null);
+        filter.insert(
+            "input.behavior",
+            doc! {"$in": ["repository_choice", "public_repository"]},
+        );
+        filter.insert("repository_access_pin", Bson::Null);
+        let pin = doc! {"url": &pin.url, "commit": &pin.commit};
+        filter.insert(
+            "public_repository",
+            doc! { "$in": [Bson::Null, Bson::Document(pin.clone())] },
+        );
+        let update = doc! { "$set": {"public_repository": pin, "updated_at": DateTime::now()} };
+        self.write_matching(filter, update).await
     }
 
     /// Pin the original probe result before allocating or building profiles.
@@ -212,23 +327,36 @@ impl MongoAgentLifecycleStore {
             "repository_commit",
             doc! { "$in": [Bson::Null, Bson::String(commit.into())] },
         );
-        let result = self
-            .operations
-            .update_one(
-                filter,
-                doc! {
-                    "$set": { "repository_commit": commit, "updated_at": DateTime::now() },
-                },
-            )
-            .await
-            .map_err(driver)?;
-        if result.matched_count != 1 {
-            return Err(StoreError::RevisionConflict {
-                expected: 0,
-                actual: 1,
-            });
-        }
-        Ok(())
+        let update =
+            doc! { "$set": { "repository_commit": commit, "updated_at": DateTime::now() } };
+        self.write_matching(filter, update).await
+    }
+
+    pub(crate) async fn pin_repository_access(
+        &self,
+        lease: &LifecycleLease,
+        pin: &super::RepositoryAccessPin,
+    ) -> Result<(), StoreError> {
+        let value = mongodb::bson::serialize_to_bson(pin)
+            .map_err(|error| StoreError::Malformed(error.to_string()))?;
+        let mut filter = lease.filter();
+        filter.insert("owner", &pin.owner);
+        filter.insert("sandbox_id", Bson::Null);
+        filter.insert("public_repository", Bson::Null);
+        filter.insert(
+            "repository_access_pin",
+            doc! { "$in": [Bson::Null, value.clone()] },
+        );
+        filter.insert(
+            "repository_commit",
+            doc! { "$in": [Bson::Null, Bson::String(pin.commit.clone())] },
+        );
+        let update = doc! { "$set": {
+            "repository_access_pin": value,
+            "repository_commit": &pin.commit,
+            "updated_at": DateTime::now(),
+        } };
+        self.write_matching(filter, update).await
     }
 
     pub(crate) async fn mark_agent(
@@ -248,11 +376,21 @@ impl MongoAgentLifecycleStore {
         lease: &LifecycleLease,
         agent_id: &str,
     ) -> Result<(), StoreError> {
-        self.write(
+        let receipt = super::super::creation_outcomes::TerminalReceipt::from_outcome(
+            &lease.id,
+            Some(agent_id),
+            None,
+            None,
+            None,
+        )?
+        .into_bson()?;
+        self.finish_claim(
             lease,
             doc! { "$set": { "status": "succeeded", "phase": "agent_startup",
-            "agent_id": agent_id, "lease_token": Bson::Null, "lease_expires_at": Bson::Null,
-            "updated_at": DateTime::now() } },
+            "agent_id": agent_id, "terminal_receipt": receipt,
+            "lease_token": Bson::Null, "lease_expires_at": Bson::Null, "connection": Bson::Null,
+            "updated_at": DateTime::now() },
+            "$unset": { "op_lease.holder": "", "op_lease.member_bound": "" } },
         )
         .await
     }
@@ -262,31 +400,56 @@ impl MongoAgentLifecycleStore {
         lease: &LifecycleLease,
         services: Vec<String>,
         target: serde_json::Value,
+        repository_access: Option<layer1_public::rest::RepositoryAccessRefusal>,
     ) -> Result<(), StoreError> {
-        let connection = AgentLifecycleConnectionRequired { services, target };
+        self.write_connection_wait(
+            lease,
+            AgentLifecycleConnectionRequired {
+                services,
+                target,
+                repository_access,
+                repository_scope_repair: None,
+            },
+        )
+        .await
+    }
+
+    pub(crate) async fn wait_for_repository_access(
+        &self,
+        lease: &LifecycleLease,
+        target: serde_json::Value,
+        reason: layer1_public::rest::RepositoryAccessRefusal,
+        repair: Option<layer1_public::rest::RepositoryScopeRepair>,
+    ) -> Result<(), StoreError> {
+        self.write_connection_wait(
+            lease,
+            AgentLifecycleConnectionRequired {
+                services: vec![crate::trigger::GITHUB_SERVICE.into()],
+                target,
+                repository_access: Some(reason),
+                repository_scope_repair: repair,
+            },
+        )
+        .await
+    }
+
+    async fn write_connection_wait(
+        &self,
+        lease: &LifecycleLease,
+        connection: AgentLifecycleConnectionRequired,
+    ) -> Result<(), StoreError> {
         let value = mongodb::bson::serialize_to_bson(&connection)
             .map_err(|error| StoreError::Malformed(error.to_string()))?;
-        self.write(lease, doc! { "$set": { "status": "waiting_for_connection", "connection": value,
-            "lease_token": Bson::Null, "lease_expires_at": Bson::Null, "updated_at": DateTime::now() } }).await
-    }
-
-    /// Only an authenticated replay of the same owner/request can resume a
-    /// connection wait. Child IDs and the pinned input survive that transition.
-    pub(crate) async fn resume_connection(
-        &self,
-        owner: &SubjectId,
-        id: &str,
-    ) -> Result<(), StoreError> {
-        self.operations.update_one(doc! { "_id": id, "owner": owner.as_str(),
-            "document_schema_version": DOCUMENT_SCHEMA_VERSION, "status": "waiting_for_connection" },
-            doc! { "$set": { "status": "queued", "connection": Bson::Null, "updated_at": DateTime::now() } })
-            .await.map_err(driver)?;
-        Ok(())
-    }
-
-    #[cfg(test)]
-    pub(crate) async fn fail(&self, lease: &LifecycleLease, error: &str) -> Result<(), StoreError> {
-        self.fail_with_metadata(lease, error, None).await
+        self.write(
+            lease,
+            vec![doc! { "$set": { "status": "waiting_for_connection",
+                "connection": { "$literal": value }, "lease_token": Bson::Null,
+                "lease_expires_at": Bson::Null, "updated_at": "$$NOW",
+                "op_lease.holder": Bson::Null, "op_lease.member_bound": Bson::Null,
+                "retry_at": { "$add": ["$$NOW", 30_000_i64] },
+            } }],
+        )
+        .await
     }
 
     pub(crate) async fn fail_with_metadata(
@@ -294,16 +457,10 @@ impl MongoAgentLifecycleStore {
         lease: &LifecycleLease,
         error: &str,
         failure: Option<layer1_public::rest::AgentLifecycleFailure>,
+        code: layer1_public::rest::creation_outcomes::RefusalCode,
     ) -> Result<(), StoreError> {
-        let mut fields = doc! { "status": "failed", "phase": "failed", "error": error,
-        "lease_token": Bson::Null, "lease_expires_at": Bson::Null, "updated_at": DateTime::now() };
-        if let Some(failure) = failure {
-            fields.insert(
-                "failure",
-                mongodb::bson::serialize_to_bson(&failure)
-                    .map_err(|error| StoreError::Malformed(error.to_string()))?,
-            );
-        }
-        self.write(lease, doc! {"$set": fields}).await
+        let update =
+            super::super::creation_outcomes::failure_update(&lease.id, error, failure, code)?;
+        self.finish_claim(lease, update).await
     }
 }

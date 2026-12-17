@@ -1,6 +1,7 @@
 //! Single-writer Mongo claims for automatic agent-title generation.
 
 use crate::store::agent_log_telemetry::ScanCaller;
+use crate::store::transaction_terminal::GuardedTerminal as _;
 use futures_util::TryStreamExt;
 use std::time::SystemTime;
 
@@ -34,6 +35,84 @@ enum ClaimApply {
     Written(AgentTitleClaim),
 }
 
+pub(super) const CLAIM_LINEAGE: &str = "title_claim_lineage";
+
+pub(super) fn title_lineage(
+    agent: &Agent,
+    parent_row: &Document,
+) -> Result<Option<Document>, AgentTitleStoreError> {
+    use layer2_core::sandbox::{AgentStatus, SandboxStatus};
+
+    let parent = super::sandboxes::read_sandbox(parent_row).map_err(map_store_error)?;
+    if agent.status == AgentStatus::Deleted
+        || parent.id != agent.sandbox_id
+        || parent.owner != agent.owner
+        || parent.status != SandboxStatus::Active
+    {
+        return Ok(None);
+    }
+    let Some(parent_generation) = parent
+        .runtime
+        .as_ref()
+        .and_then(|runtime| runtime.provision_generation)
+        .filter(|generation| *generation > 0)
+    else {
+        return Ok(None);
+    };
+    let Some(agent_generation) = agent
+        .conversation
+        .runtime_generation
+        .filter(|generation| *generation > 0)
+    else {
+        return Ok(None);
+    };
+    Ok(Some(doc! {
+        "agent_id": agent.id.as_str(),
+        "sandbox_id": parent.id.as_str(),
+        "owner": agent.owner.as_str(),
+        "workspace_id": agent.workspace_id.as_str(),
+        "worktree_id": agent.worktree_id.as_str(),
+        "conversation_id": agent.conversation.conversation_id.as_deref(),
+        "agent_generation": title_generation(agent_generation)?,
+        "parent_generation": title_generation(parent_generation)?,
+        "parent_fence": title_parent_fence(parent_row)?,
+    }))
+}
+
+fn title_generation(generation: u64) -> Result<i64, AgentTitleStoreError> {
+    signed(generation, "title runtime generation").map_err(|_| AgentTitleStoreError::Corrupt)
+}
+
+fn title_parent_fence(row: &Document) -> Result<Bson, AgentTitleStoreError> {
+    match row.get("op_lease") {
+        None | Some(Bson::Null) => Ok(Bson::Null),
+        Some(Bson::Document(lease)) => match lease.get("op_fence") {
+            Some(Bson::Int32(fence)) if *fence > 0 => Ok(Bson::Int32(*fence)),
+            Some(Bson::Int64(fence)) if *fence > 0 => Ok(Bson::Int64(*fence)),
+            _ => Err(AgentTitleStoreError::Corrupt),
+        },
+        _ => Err(AgentTitleStoreError::Corrupt),
+    }
+}
+
+pub(super) fn title_parent_filter(
+    row: &Document,
+    lineage: &Document,
+) -> Result<Document, AgentTitleStoreError> {
+    let revision = row.get("revision").ok_or(AgentTitleStoreError::Corrupt)?;
+    Ok(doc! {
+        "_id": lineage.get("sandbox_id").ok_or(AgentTitleStoreError::Corrupt)?,
+        "owner": lineage.get("owner").ok_or(AgentTitleStoreError::Corrupt)?,
+        "status": "active",
+        "revision": revision,
+        "record.revision": revision,
+        "record.runtime.provision_generation":
+            lineage.get("parent_generation").ok_or(AgentTitleStoreError::Corrupt)?,
+        "op_lease.op_fence": title_parent_fence(row)?,
+        "channel_reuse_cleanup_execution": {"$exists": false},
+    })
+}
+
 pub(super) async fn acquire_claim(
     store: &MongoSandboxStore,
     request: &AgentTitleClaimRequest,
@@ -63,20 +142,20 @@ pub(super) async fn acquire_claim(
         }
         let claim = match apply_claim(store, request, now, expires_at, &mut session).await {
             Ok(ClaimApply::Settled(claim)) => {
-                let _ = session.abort_transaction().await;
+                let _ = session.abort_guarded().await;
                 return Ok(claim);
             }
             Ok(ClaimApply::Written(claim)) => claim,
             Err(ApplyError::Domain(error)) => {
-                let _ = session.abort_transaction().await;
+                let _ = session.abort_guarded().await;
                 return Err(error);
             }
             Err(ApplyError::Driver(error)) if is_transient(&error) => {
-                let _ = session.abort_transaction().await;
+                let _ = session.abort_guarded().await;
                 continue;
             }
             Err(ApplyError::Driver(_)) => {
-                let _ = session.abort_transaction().await;
+                let _ = session.abort_guarded().await;
                 return Err(AgentTitleStoreError::Unavailable);
             }
         };
@@ -157,6 +236,18 @@ async fn apply_claim(
     if !accepted && !state.retry.eligible(now) {
         return Ok(ClaimApply::Settled(None));
     }
+    let Some(parent) = store
+        .sandboxes
+        .find_one(doc! {"_id":agent.sandbox_id.as_str()})
+        .session(&mut *session)
+        .await
+        .map_err(ApplyError::Driver)?
+    else {
+        return Ok(ClaimApply::Settled(None));
+    };
+    let Some(lineage) = title_lineage(&agent, &parent).map_err(ApplyError::Domain)? else {
+        return Ok(ClaimApply::Settled(None));
+    };
     let exhausted = !accepted
         && (unknown || state.retry.attempts >= layer2_core::sandbox::AGENT_TITLE_MAX_ATTEMPTS);
     let attempts = state.retry.attempts + u32::from(!exhausted && !accepted);
@@ -182,6 +273,7 @@ async fn apply_claim(
         agent.title.clone().map(Bson::String).unwrap_or(Bson::Null),
     );
     let mut fields = claim_fields(&claim, state.stored.is_some());
+    fields.insert(CLAIM_LINEAGE, lineage);
     if store.title_effect_custody
         && state.effect == layer2_core::sandbox::AgentTitleEffectState::Legacy
     {

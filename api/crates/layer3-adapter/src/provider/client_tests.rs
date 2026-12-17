@@ -132,6 +132,72 @@ fn provider_request() -> ProviderSandboxRequest {
     }
 }
 
+#[tokio::test]
+async fn deferred_cleanup_authority_gates_create_and_discovery_across_clones() {
+    let fixture = serve(vec![
+        Reply {
+            status: 202,
+            body: r#"{"id":"runtime-1","status":{"state":"Running"}}"#,
+        },
+        Reply {
+            status: 200,
+            body: r#"{"endpoint":"runtime.example:8080"}"#,
+        },
+    ])
+    .await;
+    let (release, held) = tokio::sync::watch::channel(false);
+    let (started, mut observed) = tokio::sync::watch::channel(false);
+    let kube = kube::Client::new(
+        tower::service_fn(move |request: http::Request<kube::client::Body>| {
+            let started = started.clone();
+            let mut held = held.clone();
+            async move {
+                assert!(request.uri().path().ends_with("/batchsandboxes"));
+                started.send_replace(true);
+                held.wait_for(|released| *released).await.unwrap();
+                Ok::<_, kube::Error>(
+                    http::Response::builder()
+                        .header("content-type", "application/json")
+                        .body(kube::client::Body::from(
+                            br#"{"apiVersion":"sandbox.opensandbox.io/v1alpha1","kind":"BatchSandboxList","metadata":{},"items":[]}"#.to_vec(),
+                        ))
+                        .unwrap(),
+                )
+            }
+        }),
+        "fixture",
+    );
+    let client = SandboxClient::new(&fixture.base_url, "fixture-provider")
+        .with_deferred_cleanup_authority(BatchSandboxReclaimer::namespaced(kube, "fixture"));
+    let discovery = client.clone();
+    let proof = tokio::spawn({
+        let client = client.clone();
+        async move { client.verify_cleanup_authority().await }
+    });
+    observed.wait_for(|started| *started).await.unwrap();
+    assert!(client.create(&provider_request()).await.is_err());
+    assert!(discovery.endpoint("runtime-1", 8080).await.is_err());
+    assert!(fixture.requests.lock().unwrap().is_empty());
+
+    release.send_replace(true);
+    proof.await.unwrap().unwrap();
+    assert_eq!(
+        client.create(&provider_request()).await.unwrap().id,
+        "runtime-1"
+    );
+    assert_eq!(
+        discovery
+            .endpoint("runtime-1", 8080)
+            .await
+            .unwrap()
+            .endpoint,
+        "runtime.example:8080"
+    );
+    let sent = fixture.finish().await;
+    assert!(sent[0].starts_with("POST /v1/sandboxes HTTP/1.1"));
+    assert!(sent[1].starts_with("GET /v1/sandboxes/runtime-1/endpoints/8080?"));
+}
+
 #[test]
 fn provider_rows_ignore_unknown_fields() {
     let sandbox: ProviderSandbox = serde_json::from_str(

@@ -4,6 +4,7 @@ use std::time::Duration;
 use futures_util::StreamExt as _;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
+use tokio::sync::OnceCell;
 
 use super::reclaimer::CapturedSandbox;
 use super::{
@@ -43,10 +44,12 @@ pub struct SandboxClient {
     api_key: Arc<str>,
     http: reqwest::Client,
     reclaimer: Option<BatchSandboxReclaimer>,
+    cleanup_authority: Option<Arc<OnceCell<()>>>,
 }
 
 impl SandboxClient {
     pub(crate) fn finality_reclaimer(&self) -> crate::Result<&BatchSandboxReclaimer> {
+        self.require_cleanup_authority()?;
         self.reclaimer.as_ref().ok_or_else(|| {
             crate::AdapterError::Unsupported("fenced provider finality is not configured".into())
         })
@@ -62,13 +65,49 @@ impl SandboxClient {
                 .build()
                 .expect("provider HTTP client builds"),
             reclaimer: None,
+            cleanup_authority: None,
         }
     }
 
+    #[cfg(test)]
     #[must_use]
-    pub fn with_reclaimer(mut self, reclaimer: BatchSandboxReclaimer) -> Self {
+    pub(super) fn with_reclaimer(mut self, reclaimer: BatchSandboxReclaimer) -> Self {
         self.reclaimer = Some(reclaimer);
+        self.cleanup_authority = None;
         self
+    }
+
+    /// Defer the cleanup authority check to the supervisor of this client.
+    #[must_use]
+    pub fn with_deferred_cleanup_authority(mut self, reclaimer: BatchSandboxReclaimer) -> Self {
+        self.reclaimer = Some(reclaimer);
+        self.cleanup_authority = Some(Arc::new(OnceCell::new()));
+        self
+    }
+
+    pub async fn verify_cleanup_authority(&self) -> Result<(), ProviderError> {
+        let (Some(authority), Some(reclaimer)) = (&self.cleanup_authority, &self.reclaimer) else {
+            return Err(ProviderError::Unreachable(
+                "deferred OpenSandbox cleanup authority is not configured".into(),
+            ));
+        };
+        authority
+            .get_or_try_init(|| reclaimer.preflight_cleanup_authority())
+            .await?;
+        Ok(())
+    }
+
+    fn require_cleanup_authority(&self) -> Result<(), ProviderError> {
+        if self
+            .cleanup_authority
+            .as_ref()
+            .is_some_and(|proof| proof.get().is_none())
+        {
+            return Err(ProviderError::Unreachable(
+                "OpenSandbox cleanup authority verification is pending".into(),
+            ));
+        }
+        Ok(())
     }
 
     pub fn base_url(&self) -> &str {
@@ -92,6 +131,7 @@ impl SandboxClient {
         &self,
         request: &ProviderSandboxRequest,
     ) -> Result<(ProviderSandbox, String), ProviderError> {
+        self.require_cleanup_authority()?;
         request.validate_volumes()?;
         let url = format!("{}/v1/sandboxes", self.base_url);
         let mut wire_request = request.clone();
@@ -111,6 +151,7 @@ impl SandboxClient {
     }
 
     pub async fn get(&self, id: &str) -> Result<ProviderSandbox, ProviderError> {
+        self.require_cleanup_authority()?;
         let url = format!("{}/v1/sandboxes/{id}", self.base_url);
         let response = self
             .http
@@ -123,6 +164,7 @@ impl SandboxClient {
     }
 
     pub async fn endpoint(&self, id: &str, port: u16) -> Result<ProviderEndpoint, ProviderError> {
+        self.require_cleanup_authority()?;
         let url = format!(
             "{}/v1/sandboxes/{id}/endpoints/{port}?use_server_proxy=true",
             self.base_url
@@ -139,6 +181,7 @@ impl SandboxClient {
 
     /// Follow every advertised page or refuse the whole inventory.
     pub async fn list(&self) -> Result<Vec<ProviderSandbox>, ProviderError> {
+        self.require_cleanup_authority()?;
         let mut answer = Vec::new();
         for pages_read in 1..=LIST_PAGE_LIMIT {
             let url = format!(
@@ -196,6 +239,7 @@ impl SandboxClient {
         &self,
         handle: &RuntimeHandle,
     ) -> Result<Option<ProviderDeleteTarget>, ProviderError> {
+        self.require_cleanup_authority()?;
         let Some(reclaimer) = &self.reclaimer else {
             return Ok(Some(ProviderDeleteTarget::Unfenced(handle.clone())));
         };
@@ -212,6 +256,7 @@ impl SandboxClient {
         &self,
         target: ProviderDeleteTarget,
     ) -> Result<(), ProviderError> {
+        self.require_cleanup_authority()?;
         match target {
             ProviderDeleteTarget::Fenced {
                 reclaimer,

@@ -70,26 +70,18 @@ async fn current_activation_refuses_changed_native_identity_parent_intent_and_fe
         |f| f.agent.conversation.conversation_id = Some("replacement".into()),
         |f| f.agent.conversation.runtime_generation = Some(99),
         |f| f.sandbox.runtime.as_mut().unwrap().boot_id = Some("b".repeat(32)),
+        |f| f.agent.work.original_open.as_mut().unwrap().request_sha256 = "0".repeat(64),
+        |f| f.sandbox.status = SandboxStatus::Retiring,
+        |f| f.sandbox.status = SandboxStatus::Rotating,
+        |f| f.agent.work.next_fence -= 1,
         |f| {
             f.agent
-                .work
-                .receipts
-                .iter_mut()
-                .find(|r| r.step == AgentWorkStep::OpenConversation)
-                .unwrap()
-                .request_sha256 = "0".repeat(64)
+                .hydrate_operation_lease(Some(agent_lease(MajorOpKind::StartAgent, NOW)))
         },
-        |f| f.sandbox.status = SandboxStatus::Retiring,
-        |f| f.sandbox.status = SandboxStatus::CredentialRotating,
-        |f| f.agent.work.next_fence -= 1,
-        |f| f.agent.work.step = AgentWorkStep::PublishConnection,
         |f| f.agent.requested_stop_reason = Some(AgentStopReason::Owner),
         |f| {
-            f.agent.work.lease = Some(AgentWorkLease {
-                holder: "other".into(),
-                fence: f.agent.work.next_fence - 1,
-                expires_at: LATER.into(),
-            })
+            f.agent
+                .hydrate_operation_lease(Some(agent_lease(MajorOpKind::Turn, LATER)));
         },
     ];
     for (index, change) in changes.into_iter().enumerate() {

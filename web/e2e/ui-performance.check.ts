@@ -5,6 +5,12 @@ import { LocalUsageMetrics } from './usage-metrics.fixture';
 import { LocalUsageFilterOptions } from './usage-filter-options.fixture';
 import { PerformanceObserver } from './ui-performance-observer';
 
+declare global {
+  interface Window {
+    observedModulePreloads: string[];
+  }
+}
+
 test('Agent inventory first render and usable rows', async ({ page, baseURL }, info) => {
   const boundary = new LocalStartup();
   await boundary.route(page, baseURL!);
@@ -33,12 +39,12 @@ test('Agent inventory first render and usable rows', async ({ page, baseURL }, i
   const observed = new PerformanceObserver(page);
   await observed.delay();
   await page.goto('/agents');
-  await page.getByRole('heading', { name: 'Agents', exact: true }).waitFor();
+  await page.getByRole('heading', { name: 'Personal tasks', exact: true }).waitFor();
   observed.mark('shell');
   await page.getByRole('link', { name: 'Recorded Agent', exact: true }).waitFor();
   observed.mark('content');
   await page.getByRole('button', { name: 'Creation origin' }).click();
-  await page.getByRole('menuitemradio', { name: 'Created manually', exact: true }).waitFor();
+  await page.getByRole('option', { name: 'Created manually', exact: true }).waitFor();
   observed.mark('interactive');
   await page.keyboard.press('Escape');
   await page.waitForTimeout(500);
@@ -210,6 +216,23 @@ test('Agent open, send, active stream and cached return', async ({ page, baseURL
 
 for (const flow of ['operations', 'usage']) {
   test(`${flow} shell, content and filters`, async ({ page, baseURL }, info) => {
+    await page.addInitScript(() => {
+      const selector = 'link[rel="modulepreload"][href]';
+      const hints: string[] = [];
+      window.observedModulePreloads = hints;
+      const observer = new MutationObserver((records) => {
+        for (const record of records) {
+          for (const node of record.addedNodes) {
+            if (!(node instanceof Element)) continue;
+            if (node instanceof HTMLLinkElement && node.matches(selector)) hints.push(node.href);
+            for (const link of node.querySelectorAll<HTMLLinkElement>(selector)) {
+              hints.push(link.href);
+            }
+          }
+        }
+      });
+      observer.observe(document, { childList: true, subtree: true });
+    });
     const boundary = new LocalStartup();
     const metrics = new LocalUsageMetrics();
     await boundary.route(page, baseURL!);
@@ -228,10 +251,22 @@ for (const flow of ['operations', 'usage']) {
     await surface.getByRole('button', { name: 'Research Sandbox', exact: true }).waitFor();
     observed.mark('content');
     await surface.getByRole('button', { name: 'Usage time range' }).click();
-    await page.getByRole('menu').waitFor();
+    await page.getByRole('listbox', { name: 'Usage time range' }).waitFor();
     observed.mark('interactive');
     await page.keyboard.press('Escape');
+    await surface.getByRole('tab', { name: 'Resource usage', exact: true }).click();
+    const plot = surface.getByRole('img', { name: 'CPU allocated core-hours by sandbox' });
+    await expect(plot.locator('svg')).toBeVisible();
+    observed.mark('chart');
     await page.waitForTimeout(500);
+    const entry = await page
+      .locator('script[type="module"][src]')
+      .evaluate((script: HTMLScriptElement) => script.src);
+    const entryHints = await page.evaluate(
+      (entryUrl) => window.observedModulePreloads.filter((url) => url === entryUrl),
+      entry,
+    );
+    expect.soft(entryHints, 'modulepreload links for the running entry module').toEqual([]);
     expect(metrics.creates).toHaveLength(1);
     expect(boundary.errors).toEqual([]);
     expect(boundary.unexpected).toEqual([]);

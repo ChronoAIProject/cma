@@ -1,6 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
+#[cfg(test)]
 use std::path::PathBuf;
 
+#[cfg(test)]
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
@@ -12,13 +14,18 @@ mod codec;
 
 #[path = "mutation_journal_io.rs"]
 mod io;
+#[cfg(test)]
 #[path = "mutation_journal_lookup.rs"]
 mod lookup;
 #[path = "mutation_operation.rs"]
 mod operation;
+#[path = "mutation_process_history.rs"]
+pub(crate) mod process_history;
 #[path = "mutation_journal_validation.rs"]
 mod validation;
 pub(crate) use operation::{ActiveAgent, Operation, Subject};
+#[cfg(test)]
+pub(crate) use validation::{HistoricalAgentHome, HistoricalAgentOpen, HistoricalAgentRemoval};
 
 const JOURNAL_VERSION: u32 = 1;
 pub(super) const MAX_JOURNAL_BYTES: u64 = 1024 * 1024;
@@ -73,6 +80,7 @@ impl Record {
 }
 
 #[derive(Debug)]
+#[cfg(test)]
 pub(crate) enum Begin<T> {
     New(Ticket),
     Started(Ticket),
@@ -82,30 +90,41 @@ pub(crate) enum Begin<T> {
 }
 
 #[derive(Debug, Clone)]
+#[cfg(test)]
 pub(crate) struct Ticket {
     path: PathBuf,
     record: Record,
 }
 
-#[derive(Debug)]
-pub(crate) struct Pending {
-    pub operation: Operation,
-    pub ticket: Ticket,
+#[cfg(test)]
+pub(crate) fn admitted(config: &RuntimeConfig, operation: &Operation) -> Result<bool> {
+    Ok(read_exact(config, operation)?.is_some())
 }
 
-pub(crate) fn admitted(config: &RuntimeConfig, operation: &Operation) -> Result<bool> {
+#[cfg(test)]
+pub(crate) fn find_proof_record(
+    config: &RuntimeConfig,
+    operation_id: &str,
+    scope_subject: &Subject,
+) -> Result<Option<Record>> {
+    lookup::find_for_proof(config, operation_id, scope_subject)
+}
+
+#[cfg(test)]
+fn read_exact(config: &RuntimeConfig, operation: &Operation) -> Result<Option<Record>> {
     validation::validate_operation(operation, config)?;
     let Some(record) = lookup::find(config, operation)? else {
-        return Ok(false);
+        return Ok(None);
     };
     ensure_exact(&record, operation)?;
-    Ok(true)
+    Ok(Some(record))
 }
 
 pub(crate) fn validate_operation(config: &RuntimeConfig, operation: &Operation) -> Result<()> {
     validation::validate_operation(operation, config)
 }
 
+#[cfg(test)]
 pub(crate) fn begin<T: DeserializeOwned>(
     config: &RuntimeConfig,
     operation: &Operation,
@@ -122,6 +141,7 @@ pub(crate) fn begin<T: DeserializeOwned>(
     create_started(config, operation)
 }
 
+#[cfg(test)]
 fn create_started<T: DeserializeOwned>(
     config: &RuntimeConfig,
     operation: &Operation,
@@ -153,23 +173,12 @@ fn create_started<T: DeserializeOwned>(
     }
 }
 
-pub(crate) fn started(config: &RuntimeConfig) -> Result<Vec<Pending>> {
+#[cfg(test)]
+pub(crate) fn started(config: &RuntimeConfig) -> Result<Vec<Operation>> {
     Ok(records(config)?
         .into_iter()
         .filter(|record| record.status == Status::Started)
-        .map(|record| {
-            let operation = record.operation();
-            Pending {
-                ticket: Ticket {
-                    path: io::journal_path(
-                        &crate::mutation_scope::root(config, &record.subject),
-                        &record.operation_id,
-                    ),
-                    record,
-                },
-                operation,
-            }
-        })
+        .map(|record| record.operation())
         .collect())
 }
 
@@ -179,12 +188,14 @@ pub(crate) fn validate_all(config: &RuntimeConfig) -> Result<()> {
 }
 
 pub(crate) fn active_agents(config: &RuntimeConfig) -> Result<Vec<ActiveAgent>> {
-    let records = records(config)?;
+    use layer3_adapter::AgentProcessAction::{Close, Open};
+
+    let records = read_records(config, io::ReadMode::PublishedProcesses)?;
     let closed = records
         .iter()
         .filter(|record| record.status == Status::Completed)
         .filter_map(|record| match &record.subject {
-            Subject::CloseAgent { agent_id } => Some(agent_id.clone()),
+            Subject::CloseAgent { .. } => Some(record.operation_id.clone()),
             _ => None,
         })
         .collect::<BTreeSet<_>>();
@@ -198,20 +209,31 @@ pub(crate) fn active_agents(config: &RuntimeConfig) -> Result<Vec<ActiveAgent>> 
         else {
             continue;
         };
-        if record.status != Status::Failed && !closed.contains(&agent_id) {
-            active.insert(
-                agent_id.clone(),
-                ActiveAgent {
-                    agent_id,
-                    cwd,
-                    home,
-                },
-            );
+        let incarnation = Open
+            .incarnation(&agent_id, &record.operation_id)
+            .ok_or_else(|| corrupt("runtime journal contains an invalid process identity"))?;
+        if record.status != Status::Failed
+            && !closed.contains(&Close.operation_id(&agent_id, incarnation))
+            && active
+                .insert(
+                    agent_id.clone(),
+                    ActiveAgent {
+                        agent_id,
+                        cwd,
+                        home,
+                    },
+                )
+                .is_some()
+        {
+            return Err(corrupt(
+                "runtime journal contains multiple active process incarnations",
+            ));
         }
     }
     Ok(active.into_values().collect())
 }
 
+#[cfg(test)]
 impl Ticket {
     pub(crate) fn complete<T: Serialize>(mut self, receipt: &T) -> Result<()> {
         self.record.status = Status::Completed;
@@ -235,13 +257,6 @@ impl Ticket {
         self.record.receipt = None;
         self.record.failure = Some(stored_failure(error));
         self.persist_atomic()
-    }
-
-    pub(crate) fn supersede(self) -> Result<()> {
-        self.fail(&RuntimeError::rejected(
-            "mutation_authority_superseded",
-            "runtime mutation was superseded by newer resource authority",
-        ))
     }
 
     pub(crate) fn indeterminate(mut self, detail: &str) -> Result<RuntimeError> {
@@ -269,21 +284,21 @@ impl Ticket {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn inventory(config: &RuntimeConfig) -> Result<Vec<Operation>> {
-    read_records(config, false).map(|records| records.iter().map(Record::operation).collect())
+    read_records(config, io::ReadMode::Inventory)
+        .map(|records| records.iter().map(Record::operation).collect())
 }
 
+#[cfg(test)]
 fn records(config: &RuntimeConfig) -> Result<Vec<Record>> {
     crate::mutation_capacity::check_recovery(config)?;
-    read_records(config, true)
+    read_records(config, io::ReadMode::Recover)
 }
 
-fn read_records(config: &RuntimeConfig, apply: bool) -> Result<Vec<Record>> {
+fn read_records(config: &RuntimeConfig, mode: io::ReadMode) -> Result<Vec<Record>> {
     let mut files = Vec::new();
-    let mut budget = crate::mutation_recovery::ScanBudget::new(
-        config,
-        crate::mutation_recovery::journal_limit(config),
-    );
+    let mut budget = crate::mutation_recovery::ScanBudget::new(MAX_JOURNAL_ENTRIES);
     for root in crate::mutation_scope::roots(config)? {
         files.extend(io::scan(&root, &mut budget)?);
     }
@@ -306,9 +321,15 @@ fn read_records(config: &RuntimeConfig, apply: bool) -> Result<Vec<Record>> {
             ));
         }
     }
-    io::reconcile(files, apply).map(|files| files.into_iter().map(|file| file.record).collect())
+    let records: Vec<_> = io::reconcile(files, mode)?
+        .into_iter()
+        .map(|file| file.record)
+        .collect();
+    process_history::validate_records(&records)?;
+    Ok(records)
 }
 
+#[cfg(test)]
 fn resolve_existing<T: DeserializeOwned>(
     path: PathBuf,
     record: Record,
@@ -403,6 +424,7 @@ fn encode_record(record: &Record) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
+#[cfg(test)]
 fn stored_failure(error: &RuntimeError) -> StoredFailure {
     StoredFailure {
         code: error.code.clone(),
@@ -411,6 +433,7 @@ fn stored_failure(error: &RuntimeError) -> StoredFailure {
     }
 }
 
+#[cfg(test)]
 fn stored_error(record: &Record) -> Result<RuntimeError> {
     record
         .failure

@@ -9,7 +9,8 @@ fn request() -> WorkspaceRemovalRequest {
             agent_skill_upgrade: false,
             agent_model_catalog: false,
             agent_browser: false,
-            agent_resource_preparation: false,
+            exact_github_credential_route: false,
+            github_repository_scope: false,
             sandbox_id: "sandbox".into(),
             generation: 2,
             home_identity: "a".repeat(43),
@@ -18,6 +19,7 @@ fn request() -> WorkspaceRemovalRequest {
             credential_ready: true,
             restore_pending: false,
             agent_processes: 2,
+            owner_watermark: None,
         },
         request: WorkspaceRemoveRequest::new(
             "workspace:wks_target:remove:v1",

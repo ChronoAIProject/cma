@@ -29,7 +29,8 @@ impl MediaWorker {
             .ok_or(ExecutionError::Corrupt)?;
         validate_parent(&head, plan, target, &parent)?;
         let expired = head.event_expires_at <= (self.store.0.clock)();
-        let refused = matches!(parent.phase, Phase::Refused { .. })
+        let refused = parent.timed_out
+            || matches!(parent.phase, Phase::Refused { .. })
             || self.store.0.quarantined(plan, target).await?;
         if !expired
             && !refused
@@ -60,7 +61,12 @@ impl MediaWorker {
                 .claim_partition(plan, target, index, &self.worker, partition.clone())
                 .await?;
             let result = self
-                .process_attachment(plan, target, &mut lease, expired, refused)
+                .process_attachment(
+                    plan,
+                    target,
+                    &mut lease,
+                    (expired, refused, parent.timed_out),
+                )
                 .await;
             // Even a failed later stage returns the same token's successfully
             // renewed deadline to the driver; no owner lookup is substituted.
@@ -90,15 +96,14 @@ impl MediaWorker {
         Ok(done)
     }
 
-    async fn process_attachment(
+    pub(super) async fn process_attachment(
         &self,
         plan: &AdmittedPlan,
         target: &StoredTarget,
         lease: &mut MediaLease,
-        expired: bool,
-        refused: bool,
+        (expired, refused, timed_out): (bool, bool, bool),
     ) -> Result<bool, ExecutionError> {
-        if self.unresolved_media(lease).await? {
+        if self.unresolved_media(lease, timed_out).await? {
             return Err(ExecutionError::Uncertain);
         }
         let result = if expired || refused {
@@ -107,6 +112,8 @@ impl MediaWorker {
                     lease,
                     if expired {
                         "event_expired"
+                    } else if timed_out {
+                        "parent_timed_out"
                     } else {
                         "parent_refused"
                     },
@@ -122,13 +129,21 @@ impl MediaWorker {
             Err(ExecutionError::AuthorityChanged | ExecutionError::Expired) => {
                 // Expiry/revocation is not evidence that an already attempted
                 // external send had no effect. Preserve its reconciliation hold.
-                if self.unresolved_media(lease).await? {
+                if self.unresolved_media(lease, true).await? {
                     return Err(ExecutionError::Uncertain);
                 }
+                let timed_out = self
+                    .store
+                    .0
+                    .read::<TargetState>(&target.id)
+                    .await?
+                    .is_some_and(|(state, _)| state.timed_out);
                 self.store
                     .refuse(
                         lease,
-                        if matches!(result, Err(ExecutionError::Expired)) {
+                        if timed_out {
+                            "parent_timed_out"
+                        } else if matches!(result, Err(ExecutionError::Expired)) {
                             "event_expired"
                         } else {
                             "authority_revoked"
@@ -141,8 +156,12 @@ impl MediaWorker {
         }
     }
 
-    async fn unresolved_media(&self, lease: &MediaLease) -> Result<bool, ExecutionError> {
-        if lease.partition.is_none() {
+    async fn unresolved_media(
+        &self,
+        lease: &MediaLease,
+        preserve_unknown: bool,
+    ) -> Result<bool, ExecutionError> {
+        if lease.partition.is_none() && !preserve_unknown {
             return Ok(false);
         }
         for supplement in &lease.state().supplements {

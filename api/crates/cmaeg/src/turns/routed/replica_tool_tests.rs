@@ -6,6 +6,11 @@ use super::{
 use crate::delivery::intents::DeliveryOutcome;
 use std::sync::atomic::Ordering;
 
+#[path = "replica_tool_whatsapp_form_fixture.rs"]
+pub(super) mod whatsapp_form_fixture;
+#[path = "replica_tool_whatsapp_form_tests.rs"]
+mod whatsapp_forms;
+
 #[tokio::test]
 #[ignore = "requires authenticated disposable Mongo replica set"]
 async fn tool_receipt_and_close_reject_captured_authority_after_takeover() {

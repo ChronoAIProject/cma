@@ -55,7 +55,7 @@ impl BatchSandboxReclaimer {
         })?;
         let namespace = config.default_namespace.clone();
         let authority = config.cluster_url.to_string();
-        let client = kube::Client::try_from(config).map_err(|error| {
+        let client = crate::kube_requests::client(config).map_err(|error| {
             ProviderError::Unreachable(format!(
                 "build Kubernetes client for fenced sandbox cleanup: {error}"
             ))
@@ -71,7 +71,7 @@ impl BatchSandboxReclaimer {
             ))
         })?;
         let authority = config.cluster_url.to_string();
-        let client = kube::Client::try_from(config).map_err(|error| {
+        let client = crate::kube_requests::client(config).map_err(|error| {
             ProviderError::Unreachable(format!(
                 "build Kubernetes client for fenced sandbox cleanup: {error}"
             ))

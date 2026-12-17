@@ -1,11 +1,11 @@
+use crate::ids::{AgentId, SandboxId, SubjectId, WorkspaceId, WorktreeId};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-
-use crate::ids::{AgentId, SandboxId, SubjectId, WorkspaceId, WorktreeId};
+mod error;
 mod sandbox_events;
-pub use sandbox_events::SandboxEventStore;
-
 use async_trait::async_trait;
+pub use error::SandboxStoreError;
+pub use sandbox_events::SandboxEventStore;
 
 use super::{
     Agent, AgentLogEntry, AgentLogKind, Sandbox, SandboxEvent, SandboxEventKind, SandboxStatus,
@@ -24,11 +24,13 @@ pub use service_traits::*;
 mod agent;
 pub use agent::AgentStore;
 mod agent_log;
-pub use agent_log::{AgentLogFinalAnswer, AgentLogStore};
+pub use agent_log::{breaks_answer_turn, AgentLogFinalAnswer, AgentLogStore};
 #[cfg(any(test, feature = "test-support"))]
 pub mod agent_log_contract;
 mod agent_response_log;
-pub use agent_response_log::{indexed, AgentResponseLogStore, AgentResponseLogWindow};
+pub use agent_response_log::{
+    indexed, AgentResponseCapture, AgentResponseLogStore, AgentResponseLogWindow,
+};
 mod agent_log_publication;
 pub use agent_log_publication::AgentLogPublicationIdentity;
 mod sandbox_worker;
@@ -36,7 +38,7 @@ pub use sandbox_worker::SandboxWorkerStore;
 mod work_authority;
 mod work_lease;
 mod work_snapshot;
-pub use work_authority::{ClaimedWork, WorkAuthority};
+pub use work_authority::{ClaimedWork, WorkAuthority, WorkAuthorityFailure};
 pub use work_lease::{
     WorkAuthorityProtocol, WorkLeaseGrant, WORK_LEASE_SECONDS, WORK_RENEW_SECONDS,
 };
@@ -45,17 +47,24 @@ mod workspace_worker;
 pub use workspace_worker::{WorkspacePreparationCompletion, WorkspaceWorkerStore};
 
 mod agent_control;
+mod agent_restart;
+pub use agent_restart::{
+    AgentRestartAcceptance, AgentRestartDispatch, AgentRestartRequest, AgentRestartSource,
+    AgentRestartTeardown, AgentRestartTeardownProof, AgentRestartTeardownPublication,
+    AgentRestartWork, AgentRuntimeLineage, AgentStopReceipt,
+};
 mod background_checkpoint;
 pub use agent_control::{
     AgentControlResult, AgentControlStore, AgentControlStoreError, AgentControlTarget,
     AgentDeleteRequest, AgentStopRequest,
 };
 mod agent_reads;
-pub use agent_reads::AgentReadQueryStore;
+pub use agent_reads::{AgentReadQueryStore, AgentRetainedOutputCapture};
 mod reconciliation;
 pub use reconciliation::{
-    apply_sandbox_runtime_loss, precheck_runtime_loss_agents, precheck_sandbox_runtime_loss,
-    retirement_debt_is_local, validate_sandbox_runtime_loss_request, SandboxReconciliationStore,
+    apply_sandbox_runtime_loss, is_native_retirement_sandbox, precheck_runtime_loss_agents,
+    precheck_sandbox_runtime_loss, retirement_debt_is_local, validate_sandbox_runtime_loss_request,
+    ReconciliationHomeReservation, ReconciliationSandbox, SandboxReconciliationStore,
     SandboxRuntimeLossAgentMutation, SandboxRuntimeLossApplication, SandboxRuntimeLossMutation,
     SandboxRuntimeLossOutcome, SandboxRuntimeLossRequest,
 };
@@ -69,7 +78,9 @@ pub use provenance::{
     AgentProvenanceBackfillStore, AgentProvenanceSnapshot, AgentProvenanceStore,
     ProvenanceBackfillOutcome, ProvenanceBackfillProgress,
 };
-pub use provenance_inventory::AgentProvenanceInventoryStore;
+pub use provenance_inventory::{
+    AgentProvenanceInventoryStore, AgentProvenanceOmission, PersonalAgentProvenanceScan,
+};
 mod agent_admission;
 pub use agent_admission::{
     AgentAdmission, AgentAdmissionResult, AgentAdmissionStore, AgentCreation,
@@ -85,7 +96,7 @@ pub use agent_conversation::{
     validate_agent_conversation_admission, AgentConversationMutation, AgentConversationStore,
 };
 pub use agent_message_checkpoint::{AgentMessageCheckpoint, AgentMessageSnapshot};
-pub use agent_reopen::{AgentReopenGuard, ReopenRefusalFence};
+pub use agent_reopen::{AgentReopenGuard, OwnerRestartOutputFence, ReopenRefusalFence};
 mod agent_lifecycle;
 mod agent_skill_result;
 pub use agent_skill_result::{requires_agent_skill_result_guard, AgentSkillResultGuard};
@@ -106,16 +117,19 @@ pub use agent_cleanup_capacity::{
 };
 mod agent_sign_in;
 pub use agent_lifecycle::{
-    apply_agent_connection_recovery, AgentConnectionRecoveryApplication,
-    AgentConnectionRecoveryCandidate, AgentConnectionRecoveryCause, AgentConnectionRecoveryOutcome,
-    AgentConnectionRecoveryRequest, AgentCreateAdmission, AgentRetryObservation, AgentWorkMutation,
-    AgentWorkPublication, AgentWorkPublicationLineage, AgentWorkPublicationParents,
-    AgentWorkerStore, StartupWorkFilter, VersionedWorktree,
+    AgentConnectionRecoveryCandidate, AgentCreateAdmission, AgentRetryObservation,
+    AgentStartupClaim, AgentStartupPublication, AgentStartupReady, AgentWorkDiscovery,
+    AgentWorkMutation, AgentWorkPublication, AgentWorkPublicationLineage,
+    AgentWorkPublicationParents, AgentWorkerStore, PendingAgentWork, StartupWorkFilter,
+    VersionedWorktree,
 };
 pub use agent_sign_in::apply_agent_sign_in;
+mod agent_work_claim;
+pub use agent_work_claim::{AgentWorkClaimDetail, AgentWorkClaimError};
+mod agent_restart_ready;
+pub use agent_restart_ready::owner_restart_ready;
 mod agent_work_evidence_validation;
 mod agent_work_prepared_open_ready;
-mod agent_work_prepared_pair;
 pub use agent_work_prepared_open_ready::{
     validate_prepared_agent_open_ready, PreparedAgentOpenContext,
 };
@@ -123,17 +137,23 @@ mod agent_work_identity;
 mod agent_work_transition_validation;
 mod agent_work_validation;
 mod agent_worktree_validation;
+mod missing_runtime_stop;
+mod retired_cleanup;
 pub use agent_work_evidence_validation::{MAX_AGENT_CLEANUP_DEBT, MAX_AGENT_WORK_RECEIPTS};
-pub use agent_work_prepared_pair::is_prepared_agent_replay_pair;
 pub use agent_work_validation::{
-    retired_sandbox_cleanup_is_absent, retiring_sandbox_process_is_absent,
-    validate_agent_work_mutation, validate_agent_work_mutation_with_sandbox,
-    validate_agent_workspace_binding,
+    missing_runtime_restart_teardown_is_eligible, missing_runtime_stop_is_eligible,
+    retiring_sandbox_process_is_absent, validate_agent_work_mutation,
+    validate_agent_work_mutation_with_sandbox, validate_agent_workspace_binding,
+};
+pub use retired_cleanup::{
+    retired_sandbox_cleanup_is_absent, validate_retired_initial_worktree_cleanup,
+    RetiredCleanupRefusal,
 };
 mod sandbox_admission;
 pub use sandbox_admission::{
-    allocated_sandbox_name, valid_admission_fingerprint, SandboxAdmission, SandboxAdmissionName,
-    SandboxAdmissionReplay, SandboxAdmissionResult, SandboxAdmissionStore, SandboxLimitClass,
+    allocated_sandbox_name, valid_admission_fingerprint, CreationFence, SandboxAdmission,
+    SandboxAdmissionName, SandboxAdmissionReplay, SandboxAdmissionResult, SandboxAdmissionStore,
+    SandboxLimitClass,
 };
 mod lifecycle_command;
 pub use lifecycle_command::*;
@@ -144,6 +164,10 @@ pub use launch_command::*;
 pub mod checkpoint_capture;
 mod lifecycle_execution;
 pub use lifecycle_execution::*;
+mod custom_runtime;
+pub use custom_runtime::*;
+pub mod runtime_activity;
+pub use runtime_activity::*;
 mod maintenance;
 pub use maintenance::*;
 mod quiet_pause;
@@ -153,7 +177,6 @@ mod agent_work_validation_tests;
 mod lifecycle_agent_validation;
 mod lifecycle_event_validation;
 mod lifecycle_execution_validation;
-mod lifecycle_queue_recovery_validation;
 
 pub const MAX_PAGE_SIZE: u16 = 200;
 pub const MAX_AGENT_LOG_BATCH_SIZE: usize = 64;
@@ -188,67 +211,6 @@ pub struct Page<T> {
     pub next: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum SandboxStoreError {
-    #[error("account deletion is in progress")]
-    AccountDeletionInProgress,
-    #[error(transparent)]
-    Budget(crate::budget::BudgetError),
-    #[error("new work is temporarily paused; existing work continues")]
-    AdmissionPaused,
-    #[error("active session capacity is unavailable")]
-    SessionCapacityUnavailable,
-    #[error("record not found")]
-    NotFound,
-    #[error("record already exists")]
-    Duplicate,
-    #[error("record revision changed")]
-    Conflict,
-    #[error("sandbox checkpoint is in progress; input was not admitted")]
-    CheckpointInProgress,
-    #[error("sandbox lifecycle is busy: {status:?} ({reason:?})")]
-    LifecycleBusy {
-        status: SandboxStatus,
-        reason: super::SandboxLifecycleBlocker,
-    },
-    #[error("event sequence would not be gap-free")]
-    SequenceConflict,
-    #[error("agent log capacity exceeded")]
-    AgentLogCapacityExceeded,
-    #[error("sandbox limit reached: {live} of {limit}")]
-    LimitReached { limit: u16, live: u16 },
-    #[error("global sandbox capacity is unavailable")]
-    GlobalCapacityReached,
-    #[error("sandbox is not ready for workspace admission")]
-    SandboxNotReady,
-    #[error("workspace name is already live in the sandbox")]
-    WorkspaceNameConflict,
-    #[error("workspace limit reached: {live} of {limit}")]
-    WorkspaceLimitReached { limit: u8, live: u8 },
-    #[error("workspace still has live agents")]
-    WorkspaceHasLiveAgents,
-    #[error("workspace provisioning origin is already occupied")]
-    WorkspaceOriginConflict,
-    #[error("workspace preparation recovery is not eligible")]
-    WorkspaceRecoveryConflict,
-    #[error("sandbox trigger origin is already bound to another request")]
-    SandboxOriginConflict,
-    #[error("workspace is not ready for agent admission")]
-    WorkspaceNotReady,
-    #[error("agent limit reached: {live} of {limit}")]
-    AgentLimitReached { limit: u8, live: u8 },
-    #[error("agent creation key is already bound to another request")]
-    AgentCreationConflict,
-    #[error("invalid page request")]
-    InvalidPage,
-    #[error("transaction invariant failed: {0}")]
-    InvalidTransaction(&'static str),
-    #[error("sandbox store unavailable: {0}")]
-    Unavailable(String),
-    #[error("stored sandbox data is not usable: {0}")]
-    Corrupt(String),
-}
-
 #[async_trait]
 pub trait WorkspaceStore: Send + Sync {
     async fn create_workspace(&self, workspace: Workspace) -> Result<(), SandboxStoreError>;
@@ -278,7 +240,7 @@ impl WorkspaceAdmissionKind {
     pub const fn allowed_status(self) -> SandboxStatus {
         match self {
             Self::Manual | Self::Trigger | Self::Lifecycle => SandboxStatus::Active,
-            Self::SandboxProfile => SandboxStatus::Installing,
+            Self::SandboxProfile => SandboxStatus::Provisioning,
         }
     }
 }
@@ -309,6 +271,16 @@ pub trait WorkspaceAdmissionStore: Send + Sync {
         admission: WorkspaceAdmission,
     ) -> Result<WorkspaceAdmissionResult, SandboxStoreError> {
         self.admit_workspace(admission).await
+    }
+    async fn admit_claimed_lifecycle_workspace(
+        &self,
+        _admission: WorkspaceAdmission,
+        _operation: &str,
+        _token: &str,
+    ) -> Result<WorkspaceAdmissionResult, SandboxStoreError> {
+        Err(SandboxStoreError::Unavailable(
+            "claimed Workspace admission is unsupported".into(),
+        ))
     }
     /// Explicitly recover only an original never-ready Workspace; all guards are atomic.
     async fn begin_workspace_prepare_recovery(
@@ -343,44 +315,12 @@ pub trait WorktreeStore: Send + Sync {
     ) -> Result<Page<Worktree>, SandboxStoreError>;
 }
 
-#[derive(Debug, Clone)]
-pub struct RepositoryPreparationRuntime {
-    pub binding: super::RuntimeBinding,
-    pub generation: u64,
-    pub key_generation: u64,
-}
-
-#[derive(Debug, Clone)]
-pub enum SandboxTransaction {
-    CreateWorktreeAndAgent {
-        worktree: Box<Worktree>,
-        agent: Box<Agent>,
-        event_at: String,
-        event: SandboxEventKind,
-    },
-    SaveSandboxAndAppend {
-        /// Internal authority for deferred command revival; absent on legacy
-        /// owner/system lifecycle transactions. Never serialized into aggregates.
-        command_revival: Option<Arc<super::agent_io::CommandRevivalAuthorization>>,
-        expected_revision: u64,
-        sandbox: Box<Sandbox>,
-        event_at: String,
-        event: SandboxEventKind,
-    },
-    SaveWorkspaceAndAppend {
-        /// Runtime that returned a terminal initial repository preparation failure.
-        repository_runtime: Option<Box<RepositoryPreparationRuntime>>,
-        expected_revision: u64,
-        workspace: Box<Workspace>,
-        event_at: String,
-        event: SandboxEventKind,
-    },
-}
-
-#[async_trait]
-pub trait SandboxTransactionStore: Send + Sync {
-    async fn commit(&self, transaction: SandboxTransaction) -> Result<(), SandboxStoreError>;
-}
+mod transactions;
+pub use transactions::{
+    operator_retirement_operation_id, DirectRetireWithClaim, RepositoryPreparationRuntime,
+    RetireOutcomeEncoder, SandboxTransaction, SandboxTransactionError, SandboxTransactionOutcome,
+    SandboxTransactionStore,
+};
 
 #[derive(Clone, Default)]
 pub struct InMemorySandboxStore {
@@ -389,8 +329,37 @@ pub struct InMemorySandboxStore {
     #[cfg(test)]
     artifact_body_reads: Arc<std::sync::atomic::AtomicUsize>,
     managed_runtime_version: Option<String>,
+    managed_machine_runtime_version: Option<String>,
+    machine_runtime_update_scope_blocked: bool,
+    #[cfg(test)]
+    desktop_runtime_version: Option<String>,
     state: Arc<Mutex<State>>,
     profiles: crate::profiles::InMemoryProfileStore,
+}
+
+#[derive(Clone)]
+struct WorkspaceEffectState {
+    lease: super::lifecycle::ActiveOpLease,
+    originating_fence: u64,
+    discarded_initialization: Option<(String, u64)>,
+    target: Option<WorkspaceEffectTarget>,
+    agents: Vec<AgentId>,
+    worktrees: Vec<WorktreeId>,
+    directory_removal: Option<WorkspaceDirectoryRemoval>,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct WorkspaceEffectTarget {
+    runtime: String,
+    generation: u64,
+    boot: String,
+    home: String,
+}
+
+#[derive(Clone)]
+struct WorkspaceDirectoryRemoval {
+    home_identity: String,
+    paths: Vec<(String, String)>,
 }
 
 #[derive(Clone, Default)]
@@ -398,7 +367,7 @@ struct State {
     admission_control: crate::admission::AdmissionControl,
     admission_audit: Vec<crate::ActivityRecord>,
     admission_history: Vec<crate::admission::AdmissionChange>,
-    retained_reopen_receipts: HashMap<SandboxId, super::RetainedReopenReceipt>,
+    retained_reopen_receipts: HashMap<SandboxId, Vec<super::RetainedReopenReceipt>>,
     suggestions: HashMap<String, super::suggestions::SuggestionWork>,
     binding_association_index: std::collections::BTreeMap<(SubjectId, AgentId, String), ()>,
     binding_resets: HashMap<String, super::binding::ConversationResetState>,
@@ -420,16 +389,27 @@ struct State {
     agent_commands: HashMap<crate::ids::AgentCommandId, super::agent_io::AdmittedAgentCommand>,
     targeted_controls: HashMap<crate::ids::AgentCommandId, super::agent_io::TargetedControlBinding>,
     queued_input_edits: HashMap<crate::ids::AgentCommandId, super::agent_io::QueuedInputBinding>,
+    queued_interrupts: HashMap<crate::ids::AgentCommandId, super::agent_io::QueuedInterruptBinding>,
     queued_cancellations:
         HashMap<crate::ids::AgentCommandId, super::agent_io::QueuedCancellationBinding>,
     command_authorization_audits:
         std::collections::BTreeMap<String, super::agent_io::CommandAuthorizationAudit>,
     agent_command_keys: HashMap<(String, String), crate::ids::AgentCommandId>,
     agent_command_orders: HashMap<AgentId, super::agent_io::CommandLane>,
+    #[cfg(test)]
+    held_runtime_target: Option<String>,
+    #[cfg(test)]
+    expected_recovery_release: Option<layer3_adapter::ReleasedRuntime>,
+    admitted_runtime_releases: HashMap<SandboxId, layer3_adapter::ReleasedRuntime>,
+    runtime_loss_images: HashMap<SandboxId, (String, String)>,
     sandboxes: HashMap<SandboxId, Sandbox>,
+    sandbox_quotas: HashMap<SubjectId, crate::platform_service::SandboxQuotaOverride>,
     workspaces: HashMap<WorkspaceId, Workspace>,
+    workspace_effects: HashMap<WorkspaceId, WorkspaceEffectState>,
     worktrees: HashMap<WorktreeId, Worktree>,
     agents: HashMap<AgentId, Agent>,
+    agent_startup: HashMap<AgentId, agent_lifecycle::MemoryAgentStartup>,
+    agent_delete_witnesses: HashMap<AgentId, workspace_worker::MemoryAgentDeleteWitness>,
     agent_reuse_bindings: HashMap<(SubjectId, String), (AgentId, String)>,
     sandbox_admissions:
         HashMap<(SubjectId, String, String), (SandboxId, SandboxAdmissionName, String)>,
@@ -442,17 +422,6 @@ struct State {
 }
 
 impl InMemorySandboxStore {
-    #[cfg(test)]
-    pub(crate) fn with_agent_fixture(agent: Agent) -> Self {
-        agent
-            .work
-            .validate_resolved_skills(&agent.profile.content.skills)
-            .expect("valid stored skill material");
-        let store = Self::default();
-        store.lock().agents.insert(agent.id.clone(), agent);
-        store
-    }
-
     #[cfg(test)]
     pub(crate) fn artifact_body_reads(&self) -> usize {
         self.artifact_body_reads

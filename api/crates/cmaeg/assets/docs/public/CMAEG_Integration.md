@@ -13,10 +13,15 @@ for an overview of channel setup, ingress, execution, tools, delivery and recove
 
 ## Addresses and discovery
 
-| Interface | Production address |
+The served guide uses the configured public Event Gateway base for direct links.
+If you see `gateway.example.com` in a source copy, replace that placeholder with
+your gateway's host. For NyxID proxy calls, replace `nyxid.example.com` with your
+NyxID API host.
+
+| Interface | Address |
 | --- | --- |
 | Direct REST base | `https://gateway.example.com/event-gateway/v1` |
-| NyxID REST proxy base | `https://gateway.example.com/api/v1/proxy/s/cmaeg` |
+| NyxID REST proxy base (example) | `https://nyxid.example.com/api/v1/proxy/s/cmaeg` |
 | Native MCP | `https://gateway.example.com/event-gateway/mcp` |
 | OpenAPI | <https://gateway.example.com/event-gateway/openapi.json> |
 | Integration guide | <https://gateway.example.com/event-gateway/docs> |
@@ -46,10 +51,10 @@ Clients reconnect and atomically apply the server's latest activity snapshot;
 no periodic history polling is needed.
 
 
-Existing `https://gateway.example.com` API, webhook and setup URLs continue
-to work. Keep retained callback URLs and signatures unchanged during migration;
-an installed Telegram webhook on the old host is preserved. Newly generated
-channel, setup and media links use the canonical namespace.
+Keep existing API, webhook and setup URLs issued by your deployment during
+migration. Retain callback URLs and signatures, including an installed Telegram
+webhook on the old host. Newly generated channel, setup and media links use the
+canonical namespace.
 
 The NyxID catalog display name is **Agent Event Gateway**, with slug `cmaeg`.
 It is a public, automatically connected service. Refresh `GET /api/v1/keys` in
@@ -93,8 +98,11 @@ capture interval, retention coverage, and no observed gaps. `legacy_partial`,
 coverage. An unreadable row advances the cursor without hiding the gap. Receipts
 already evicted by the recent view cannot be recovered. The history retention
 setting defaults to 7 rolling days; inspect `coverage.retained_from` rather than
-assuming a delayed weekly report is available. Export before the oldest receipt
-expires; the seven-day default cannot cover a combined two-week report.
+assuming a delayed weekly report is available. For a weekly schedule, configure
+enough history retention to cover the seven-day reporting range plus the time
+needed to start and finish the export. For example, eight days of retention
+allows up to one day for that delay. Check coverage on every page because
+receipts can reach the retention cutoff while the export is running.
 
 Each item has `history_event_id`, `activity`, detail coverage flags, and an optional
 `detail_cursor`. For a large summary, `activity` contains the small ingress receipt;
@@ -186,7 +194,8 @@ connection lifetime. Channel deletion or failed revalidation closes the stream.
 
 | Your system | What to implement |
 | --- | --- |
-| A CMA user connecting a messaging channel | Complete an Event Gateway connection, then create a consumer with inline Agent settings. Follow [Create a CMA consumer](#create-a-cma-consumer). |
+| A CMA user connecting a messaging channel | Open **Channels** and follow [Create a channel in CMA](#create-a-channel-in-cma). |
+| A CMA user who has a **Consumers** tab | To create a consumer from a ready connection, follow [Create a CMA consumer](#create-a-cma-consumer). |
 | A backend sending business events to an agent | Create a custom channel, sign CloudEvents, then consume streamed results or a result webhook. |
 | An agent using event reply tools | Connect native MCP with the channel's agent key; use the event reference supplied with the turn. |
 | A new downstream agent execution provider | Implement the binding, conversation, Responses and context endpoints below; arrange operator registration of your provider. |
@@ -197,11 +206,30 @@ JSON field remains `profile`. The gateway validates its common shape, while the
 provider reports which fields it honours or refuses. This API configuration does
 not require a saved CMA Profile revision.
 
+## Create a channel in CMA
+
+1. In CMA, open **Event Gateway**, select **Channels**, then choose
+   **New channel**. Enter a **Channel name**.
+2. Under **Connection**, choose a supported producer. For a messaging platform,
+   use a ready connection you own when the form offers one, or fill in the
+   settings for the selected producer. For a **Custom event** producer, configure
+   its credentials and keep **Each event subject** or choose another supported
+   grouping.
+3. Configure the Agent destination and its service access. Provide the
+   **Provider agent key** and any credentials required by the selected producer.
+4. Under **Access & reply policy**, review who can send messages,
+   **Group incoming messages by**, and where replies go. If **Send final answers
+   automatically** is enabled, make sure the channel has a reply destination.
+5. Check **Review**, then select **Create channel**. If the result is unconfirmed,
+   use **Check original channel** to look up the saved request, then
+   **Retry same request** to confirm its result.
+
 ## Create a CMA consumer
 
-Sign in to CMA with an account that can create consumers. Use the connection
-types and setup actions offered by your Event Gateway. Telegram availability
-depends on the gateway's supported connections and enabled setup capabilities.
+Use this route when your CMA account has a **Consumers** tab in **Event Gateway**.
+If you only see **Channels**, follow the [channel setup steps](#create-a-channel-in-cma).
+Telegram availability depends on the gateway's supported connections and enabled
+setup capabilities.
 
 1. Open **Event Gateway** and complete your channel connection setup. The
    connection must be ready before you can select it for a new consumer.
@@ -219,6 +247,10 @@ depends on the gateway's supported connections and enabled setup capabilities.
    unconfirmed, use **Recover creation** to reconcile the same request. Wait for
    the consumer's setup to complete before testing messages and replies.
 
+For a document created in **Artifacts**, use **Retry creation** while the
+original dialog is open. After leaving the dialog, use **Resume creation** in
+**Artifacts** to reopen the saved request, then use **Retry creation**.
+
 CMA's Profile authoring pages are retired. New consumers use the connection and
 inline settings above. Saved Profile definitions and revisions remain readable
 for compatibility with existing consumers and recovery of historical creation
@@ -230,6 +262,7 @@ Profile revision to follow this guide.
 | Operation | Credential |
 | --- | --- |
 | Create/read/update/delete/recover/test a channel | Creator's NyxID bearer; `profile.metadata.owner.subject` must match the caller |
+| Read a channel's configuration view | Channel owner's creator bearer, with `X-CMAEG-Owner` for an authorized organization owner |
 | Submit a custom event | Configured HMAC signature, or an explicitly configured ingress key |
 | Receive a NyxID relay callback | NyxID's signed callback token and required relay headers |
 | Read context, reply, or typing | Channel's dedicated agent key **and** an unexpired `event_ref` |
@@ -242,6 +275,11 @@ NyxID proxy requests require their own outer NyxID authentication, so an HMAC
 signature alone cannot authenticate to the proxy. A human login bearer does not
 substitute for the channel's agent key on tools. References are opaque; preserve
 them verbatim and do not log them.
+
+Use `getChannelConfigurationView` in the SDK to inspect saved admission by
+source and see whether profile publication is available for future partition
+assignments. Treat unknown relay synchronization and unconfirmed ingress
+effectivity as states that require further evidence.
 
 ## Create a custom event channel
 
@@ -481,7 +519,8 @@ NyxID REST base does not include a `/mcp` endpoint.
 
 Ordinary relay replies can use complete-reply mode after operators coordinate
 an upgraded NyxID deployment and enable `CMAEG_NYXID_COMPLETE_REPLIES`. In that
-mode CMAEG sends the complete escaped logical text once; NyxID performs final
+mode CMAEG sends the complete logical text once (escaped, except that Lark,
+Feishu and Discord text keeps Markdown punctuation literal); NyxID performs final
 ordinary/thread platform splitting. Acks, progress and intentional separate
 replies keep separate requests. Native Telegram and interactive/edit constraints
 retain their existing behavior. The default remains legacy chunking until the
@@ -493,10 +532,14 @@ CommonMark reply/thread/update routes. CMAEG then preserves original source,
 including literal backslashes, and sends ordinary replies, keyboards and media
 captions through those routes without local splitting. Rust embedders select
 `RelayClient::with_commonmark_relay(true)` and match
-`ToolsState.commonmark_relay_enabled` so ordinary Telegram reply tools allow the
+`ToolsState.commonmark_relay.telegram` so ordinary Telegram reply tools allow the
 18 s outer wait. Native and other-platform rendering stay unchanged. The switch
 defaults off and never enables endpoint fallback after uncertain submission;
 see CommonMark rollout (maintainer guidance).
+
+Lark, Feishu and Discord relay text uses the separate, default-off
+`CMAEG_NYXID_COMMONMARK_LARK_FEISHU_DISCORD_ENABLED` switch. Enable it only
+after every serving NyxID replica supports the required routes.
 
 Rust embedders select this mode with `RelayClient::with_complete_replies(true)`
 when composing the delivery engine. Existing `Config` and `DeliveryConfig`
@@ -726,9 +769,8 @@ Exact bodies, canonical digests, error codes and conformance levels are in the
 Channel owners can inspect every channel their NyxID account, or an
 organization they administer, owns at
 <https://gateway.example.com/event-gateway/legacy-console>. This compatibility entry
-redirects to the existing console OAuth authority at
-`https://gateway.example.com/console`; its login, callback and existing tabs
-remain valid. It is read-only apart from
+uses the configured gateway address and retains the existing console OAuth
+authority for login, callback and existing tabs. It is read-only apart from
 source attach and detach; change consumers and routing through the REST API.
 
 1. **Sign in.** Choose "Sign in with NyxID" and approve the console. Use the

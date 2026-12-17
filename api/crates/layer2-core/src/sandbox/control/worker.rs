@@ -58,25 +58,56 @@ impl SandboxControlWorker {
             .map_err(|_| SandboxControlError::Unavailable)?
     }
     async fn run_inner(&self, id: &SandboxCommandId) -> Result<(), SandboxControlError> {
-        let Some(record) = self.store.sandbox_control(id).await? else {
+        let attempt = uuid::Uuid::new_v4().to_string();
+        let Some(record) = self.store.claim_sandbox_control(id, &attempt).await? else {
             return Ok(());
         };
         record.validate()?;
         if !record.queued() {
             return Ok(());
         }
+        let renew = async {
+            loop {
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                self.store.renew_sandbox_control(id, &attempt).await?;
+            }
+        };
+        // Stop renewing before settlement so the heartbeat never races the
+        // transaction replacing this row. Both outcomes require a live claim.
+        let decision = tokio::select! {
+            biased;
+            result = renew => return result,
+            result = self.prepare(&record) => result,
+        };
+        let outcome = match decision {
+            Ok(decision) => self
+                .store
+                .finish_sandbox_control(&record, Some(&attempt), decision)
+                .await
+                .map(|_| ()),
+            Err(error) => Err(error),
+        };
+        if outcome.is_err() {
+            self.store.release_sandbox_control(id, &attempt).await?;
+        }
+        outcome
+    }
+    async fn prepare(
+        &self,
+        record: &SandboxControlRecord,
+    ) -> Result<SandboxControlDecision, SandboxControlError> {
         if record.expired(&crate::now_rfc3339())? {
-            return self
-                .reject(&record, SandboxControlFailure::QueueExpired)
-                .await;
+            return Ok(SandboxControlDecision::Reject(
+                SandboxControlFailure::QueueExpired,
+            ));
         }
         let proof = match self
             .authority
-            .authorize_sandbox_control(&self.access, &record)
+            .authorize_sandbox_control(&self.access, record)
             .await
         {
             Ok(proof) => proof,
-            Err(error) => return self.authority_failure(&record, error).await,
+            Err(error) => return Self::authority_failure(record, error),
         };
         let proof = if record.envelope.command == SandboxControl::Revive {
             let snapshot = proof.current_snapshot().await.map_err(resource_failure)?;
@@ -94,23 +125,23 @@ impl SandboxControlWorker {
             // check failed. Do not expose connection details after access loss.
             let fresh = match self
                 .authority
-                .authorize_sandbox_control(&self.access, &record)
+                .authorize_sandbox_control(&self.access, record)
                 .await
             {
                 Ok(fresh) => fresh.bound_by(&proof).map_err(resource_failure)?,
-                Err(error) => return self.authority_failure(&record, error).await,
+                Err(error) => return Self::authority_failure(record, error),
             };
             match connections {
                 Ok(()) => fresh,
                 Err(SandboxCredentialPrerequisiteError::ConnectionsRequired { .. }) => {
-                    return self
-                        .reject(&record, SandboxControlFailure::ConnectionsRequired)
-                        .await
+                    return Ok(SandboxControlDecision::Reject(
+                        SandboxControlFailure::ConnectionsRequired,
+                    ))
                 }
                 Err(SandboxCredentialPrerequisiteError::SetupRequired) => {
-                    return self
-                        .reject(&record, SandboxControlFailure::CredentialSetupRequired)
-                        .await
+                    return Ok(SandboxControlDecision::Reject(
+                        SandboxControlFailure::CredentialSetupRequired,
+                    ))
                 }
                 Err(SandboxCredentialPrerequisiteError::Unavailable(_)) => {
                     return Err(SandboxControlError::Unavailable)
@@ -119,27 +150,17 @@ impl SandboxControlWorker {
         } else {
             proof
         };
-        self.store.apply_sandbox_control(&record, proof).await?;
-        Ok(())
+        Ok(SandboxControlDecision::Apply(proof))
     }
-    async fn reject(
-        &self,
-        record: &SandboxControlRecord,
-        reason: SandboxControlFailure,
-    ) -> Result<(), SandboxControlError> {
-        self.store.reject_sandbox_control(record, reason).await?;
-        Ok(())
-    }
-    async fn authority_failure(
-        &self,
+    fn authority_failure(
         record: &SandboxControlRecord,
         error: ResourceCommandAuthorizationError,
-    ) -> Result<(), SandboxControlError> {
+    ) -> Result<SandboxControlDecision, SandboxControlError> {
         use ResourceCommandAuthorizationError::{Custody, Resource};
         if record.expired(&crate::now_rfc3339())? {
-            return self
-                .reject(record, SandboxControlFailure::QueueExpired)
-                .await;
+            return Ok(SandboxControlDecision::Reject(
+                SandboxControlFailure::QueueExpired,
+            ));
         }
         match error {
             Resource(ResourceAccessError::AccountDeletionInProgress)
@@ -147,18 +168,16 @@ impl SandboxControlWorker {
             | Resource(ResourceAccessError::Access(
                 AccessError::NotFound | AccessError::Forbidden,
             ))
-            | Resource(ResourceAccessError::Membership(MembershipError::NotMember)) => {
-                self.reject(record, SandboxControlFailure::AuthorityRevoked)
-                    .await
-            }
-            Resource(ResourceAccessError::Store(ResourceAccessStoreError::NotFound)) => {
-                self.reject(record, SandboxControlFailure::TargetChanged)
-                    .await
-            }
+            | Resource(ResourceAccessError::Membership(MembershipError::NotMember)) => Ok(
+                SandboxControlDecision::Reject(SandboxControlFailure::AuthorityRevoked),
+            ),
+            Resource(ResourceAccessError::Store(ResourceAccessStoreError::NotFound)) => Ok(
+                SandboxControlDecision::Reject(SandboxControlFailure::TargetChanged),
+            ),
             Resource(error) => Err(resource_failure(error)),
-            Custody(CommandAuthorizationError::Unavailable) => {
-                Err(SandboxControlError::Unavailable)
-            }
+            Custody(
+                CommandAuthorizationError::Unavailable | CommandAuthorizationError::RenewalRequired,
+            ) => Err(SandboxControlError::Unavailable),
         }
     }
 }

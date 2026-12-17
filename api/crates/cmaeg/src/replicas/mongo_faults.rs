@@ -1,9 +1,54 @@
-//! Deliberate record inconsistencies for the real-Mongo discovery tests.
-use super::Node;
-use crate::replicas::{
-    partition_model::{item_id, Head, Item},
-    store::Write,
+//! Fault injection and observation for authenticated Mongo replica tests.
+use super::{Fixture, Node};
+use crate::{
+    records::mongo,
+    replicas::{
+        partition_model::{item_id, Head, Item},
+        store::Write,
+    },
 };
+use mongodb::bson::doc;
+
+impl Fixture {
+    pub async fn delay_next_find(&self) {
+        self.admin
+            .database("admin")
+            .run_command(doc! {
+                "configureFailPoint": "failCommand",
+                "mode": {"times": 1},
+                "data": {"appName": &self.database, "failCommands": ["find"],
+                    "blockConnection": true, "blockTimeMS": 2500}
+            })
+            .await
+            .unwrap();
+    }
+
+    pub async fn obscure_next_commit(&self) {
+        self.admin
+            .database("admin")
+            .run_command(doc! {
+                "configureFailPoint": "failCommand",
+                "mode": {"times": 2},
+                "data": {"appName": &self.database, "failCommands": ["commitTransaction"],
+                    "writeConcernError": {"code": 64, "errmsg": "synthetic commit uncertainty"},
+                    "errorLabels": ["UnknownTransactionCommitResult"]}
+            })
+            .await
+            .unwrap();
+    }
+
+    pub async fn member_version(&self) -> i64 {
+        self.admin
+            .database(&self.database)
+            .collection::<mongodb::bson::Document>(mongo::INTERACTIONS)
+            .find_one(doc! {"replica.kind": "member"})
+            .await
+            .unwrap()
+            .unwrap()
+            .get_i64("version")
+            .unwrap()
+    }
+}
 
 impl Node {
     pub async fn relocate_head(&self, source: &str, target: &str, retention: Option<i64>) {

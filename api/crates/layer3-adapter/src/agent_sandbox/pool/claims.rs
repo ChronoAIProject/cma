@@ -3,8 +3,10 @@ use kube::{
     ResourceExt,
 };
 
+use super::create_rollback::ClaimRollbackGuard;
+
 use super::{
-    api_error, create, model, rejected, unavailable, AgentSandboxPools, NativePoolClaim,
+    api_error, create_observed, model, rejected, unavailable, AgentSandboxPools, NativePoolClaim,
     NativePoolClaimRequest, Result,
 };
 
@@ -33,7 +35,28 @@ impl AgentSandboxPools {
     /// Only call after storing the request. Name derives from logical Sandbox and
     /// generation, so a changed image/pool cannot allocate a second claim on retry.
     pub async fn claim(&self, request: &NativePoolClaimRequest) -> Result<NativePoolClaim> {
-        let desired = model::claim(&self.config, request)?;
+        self.claim_inner(request, None).await
+    }
+
+    pub(super) async fn claim_named(
+        &self,
+        request: &NativePoolClaimRequest,
+        allocation_key: &str,
+    ) -> Result<NativePoolClaim> {
+        self.claim_inner(request, Some(allocation_key)).await
+    }
+
+    async fn claim_inner(
+        &self,
+        request: &NativePoolClaimRequest,
+        allocation_key: Option<&str>,
+    ) -> Result<NativePoolClaim> {
+        let sandbox_id = &request.home.sandbox_id;
+        let sandbox_id = match allocation_key {
+            Some(key) => super::super::model::allocation_sandbox_id(key, sandbox_id)?,
+            None => sandbox_id,
+        };
+        let desired = model::claim_named(&self.config, request, sandbox_id)?;
         let name = desired.name_any();
         // Speculate only for native homes. Replay must not wait for policy:
         // dropping its pending read is safe because neither branch can write.
@@ -48,15 +71,56 @@ impl AgentSandboxPools {
         } else {
             (observed.await, None)
         };
+        use super::super::allocation_dispatch;
+        use crate::create_allocation::{AllocationResource, ALLOCATION_DISPATCH};
+        let journal = ALLOCATION_DISPATCH.try_with(std::sync::Arc::clone).ok();
+        let post = if journal.is_some() {
+            if allocation_key.is_none() {
+                return Err(rejected("journaled Claim lacks an admitted allocation key"));
+            }
+            let scope = self
+                .create_scope
+                .as_ref()
+                .ok_or_else(|| rejected("journaled Claim lacks its compute provider scope"))?;
+            allocation_dispatch::recorded_post(
+                &request.home.sandbox_id,
+                request.runtime_generation,
+                scope,
+                AllocationResource::Claim,
+                &desired,
+            )?
+        } else {
+            None
+        };
         let actual = match observed.map_err(api_error)? {
-            Some(actual) => actual,
+            Some(actual) => {
+                if let Some((post, journal)) = post.as_ref().zip(journal.as_ref()) {
+                    verify_claim(&actual, &desired)?;
+                    let object = allocation_dispatch::observe(post, &actual)?;
+                    journal.journal.observe_post(post, &object).await?;
+                }
+                actual
+            }
             None => {
+                request.pool.spec.validate()?;
                 if let Some(policy) = policy {
                     policy?;
                 } else {
                     binding.await?;
                 }
-                create(&self.claims, &desired).await?
+                if let Some(post) = post {
+                    // Send the numbered Create POST only once per journal record.
+                    allocation_dispatch::create(
+                        &self.claims,
+                        &desired,
+                        post,
+                        async |desired| allocation_dispatch::send_once(&self.claims, desired).await,
+                        verify_claim,
+                    )
+                    .await?
+                } else {
+                    create_observed(&self.claims, &desired).await?
+                }
             }
         };
         verify_claim(&actual, &desired)?;
@@ -74,7 +138,7 @@ impl AgentSandboxPools {
         &self,
         original: &NativePoolClaim,
     ) -> Result<(NativePoolClaim, DynamicObject)> {
-        let desired = model::claim(&self.config, &original.request)?;
+        let desired = model::claim_for_receipt(&self.config, original)?;
         if original.name != desired.name_any() || !super::super::model::dns_label(&original.uid) {
             return Err(rejected("native claim receipt is invalid"));
         }
@@ -99,7 +163,15 @@ impl AgentSandboxPools {
     /// claim and original owned Pod absence before releasing the adopted home.
     /// A missing claim alone is deliberately not returned as a finality receipt.
     pub async fn delete_claim(&self, original: &NativePoolClaim) -> Result<()> {
-        let desired = model::claim(&self.config, &original.request)?;
+        self.delete_claim_after_confirmation(original, None).await
+    }
+
+    pub(super) async fn delete_claim_after_confirmation(
+        &self,
+        original: &NativePoolClaim,
+        guard: Option<&ClaimRollbackGuard<'_>>,
+    ) -> Result<()> {
+        let desired = model::claim_for_receipt(&self.config, original)?;
         if original.name != desired.name_any() || !super::super::model::dns_label(&original.uid) {
             return Err(rejected("native claim receipt is invalid"));
         }
@@ -135,6 +207,9 @@ impl AgentSandboxPools {
             }),
             ..Default::default()
         };
+        if let Some(guard) = guard {
+            guard.confirm().await?;
+        }
         match self.claims.delete(&original.name, &params).await {
             Ok(_) => Ok(()),
             Err(kube::Error::Api(error)) if error.code == 404 => Ok(()),

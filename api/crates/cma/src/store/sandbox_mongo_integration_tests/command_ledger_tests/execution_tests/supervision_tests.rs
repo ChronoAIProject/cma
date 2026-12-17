@@ -72,7 +72,7 @@ async fn finish(store: &Arc<MongoSandboxStore>, id: &AgentCommandId) -> Admitted
             &agent.id,
             agent.conversation.runtime_generation.unwrap(),
             &mut AgentMessageAssembly::default(),
-            layer3_adapter::ConversationUpdate::TurnEnded(layer3_adapter::PromptResponse::new(
+            &layer3_adapter::ConversationUpdate::TurnEnded(layer3_adapter::PromptResponse::new(
                 layer3_adapter::TurnStopReason::EndTurn,
             )),
             layer2_core::now_rfc3339(),

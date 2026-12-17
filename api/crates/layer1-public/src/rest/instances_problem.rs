@@ -1,4 +1,8 @@
-use axum::{http::StatusCode, response::IntoResponse, response::Response};
+use axum::{
+    http::{header, HeaderValue, StatusCode},
+    response::IntoResponse,
+    response::Response,
+};
 use layer2_core::sandbox::{
     HierarchyReadError, SandboxLifecycleBlocker, SandboxLifecycleCommandError, SandboxServiceError,
     WorkspaceServiceError,
@@ -22,8 +26,10 @@ pub(crate) enum HierarchyProblem {
         resource: &'static str,
         limit: u64,
         live: u64,
+        quota_usage: Option<layer2_core::sandbox::SandboxQuotaUsage>,
     },
     Conflict(&'static str),
+    ConflictDetail(&'static str, &'static str),
     Invalid(&'static str),
     InvalidQuery,
     InvalidPage,
@@ -32,6 +38,7 @@ pub(crate) enum HierarchyProblem {
     Budget(layer2_core::budget::BudgetError),
     SandboxLifecycleUnavailable(&'static str),
     SandboxLifecycleBusy(SandboxLifecycleBlocker),
+    RetirementCleanupInProgress,
 }
 
 impl HierarchyProblem {
@@ -64,16 +71,18 @@ impl HierarchyProblem {
             SandboxServiceError::TrustConfirmationRequired { commands_digest } => {
                 Self::TrustConfirmationRequired(commands_digest)
             }
-            SandboxServiceError::SandboxLimitReached { limit, live } => Self::LimitReached {
+            SandboxServiceError::SandboxLimitReached { limit, live, usage } => Self::LimitReached {
                 resource: "sandbox",
                 limit: u64::from(limit),
                 live: u64::from(live),
+                quota_usage: Some(usage),
             },
             SandboxServiceError::InvalidName => Self::Invalid("invalid_sandbox_name"),
             SandboxServiceError::NameConflict => Self::Conflict("sandbox_name_conflict"),
             SandboxServiceError::SandboxOriginConflict => Self::Conflict("sandbox_origin_conflict"),
             SandboxServiceError::InvalidOrigin => Self::Invalid("invalid_sandbox_origin"),
             SandboxServiceError::InvalidState => Self::Conflict("sandbox_invalid_state"),
+            SandboxServiceError::RetirementCleanupInProgress => Self::RetirementCleanupInProgress,
             SandboxServiceError::InvalidServiceAccess => {
                 Self::Invalid("invalid_sandbox_service_access")
             }
@@ -93,11 +102,16 @@ impl HierarchyProblem {
             WorkspaceServiceError::ProfileNotFound => Self::ProfileNotFound("workspace"),
             WorkspaceServiceError::NotFound => Self::WorkspaceNotFound,
             WorkspaceServiceError::SandboxNotReady => Self::Conflict("sandbox_not_ready"),
+            WorkspaceServiceError::RemovalSandboxPaused => Self::ConflictDetail(
+                "sandbox_not_ready",
+                layer2_core::sandbox::Workspace::PAUSED_REMOVAL_RECOVERY,
+            ),
             WorkspaceServiceError::NameConflict => Self::Conflict("workspace_name_conflict"),
             WorkspaceServiceError::LimitReached { limit, live } => Self::LimitReached {
                 resource: "workspace",
                 limit: u64::from(limit),
                 live: u64::from(live),
+                quota_usage: None,
             },
             WorkspaceServiceError::HasLiveAgents => Self::Conflict("workspace_has_live_agents"),
             WorkspaceServiceError::TrustConfirmationRequired { digest } => {
@@ -172,6 +186,7 @@ impl HierarchyProblem {
 
 impl IntoResponse for HierarchyProblem {
     fn into_response(self) -> Response {
+        let retry = matches!(self, Self::RetirementCleanupInProgress);
         let (status, slug, detail, code, fields) = match self {
             Self::AdmissionPaused => return super::admission_problem::paused(),
             Self::ResourceAccess(error) => {
@@ -229,17 +244,37 @@ impl IntoResponse for HierarchyProblem {
                 resource,
                 limit,
                 live,
+                quota_usage,
             } => (
                 StatusCode::TOO_MANY_REQUESTS,
                 "resource-limit-reached",
                 "The owner has reached the live resource limit.",
                 format!("{resource}_limit_reached"),
-                vec![("limit", limit.into()), ("live", live.into())],
+                [
+                    Some(("limit", limit.into())),
+                    Some(("live", live.into())),
+                    quota_usage.map(|usage| {
+                        (
+                            "quota_usage",
+                            super::sandbox_capacity::quota_usage_json(usage),
+                        )
+                    }),
+                ]
+                .into_iter()
+                .flatten()
+                .collect(),
             ),
             Self::Conflict(code) => (
                 StatusCode::CONFLICT,
                 "resource-conflict",
                 "The operation conflicts with current resource state.",
+                code.to_owned(),
+                vec![],
+            ),
+            Self::ConflictDetail(code, detail) => (
+                StatusCode::CONFLICT,
+                "resource-conflict",
+                detail,
                 code.to_owned(),
                 vec![],
             ),
@@ -292,6 +327,15 @@ impl IntoResponse for HierarchyProblem {
                 "sandbox_lifecycle_busy".to_owned(),
                 vec![("reason", serde_json::json!(reason))],
             ),
+            Self::RetirementCleanupInProgress => (
+                StatusCode::CONFLICT,
+                "sandbox-retirement-cleanup-in-progress",
+                "The Sandbox is completing cleanup. Retry shortly with a new Idempotency-Key.",
+                SandboxServiceError::RetirementCleanupInProgress
+                    .code()
+                    .to_owned(),
+                vec![],
+            ),
         };
         let mut body = problem_document(status, slug, detail, &code);
         if let Some(object) = body.as_object_mut() {
@@ -301,7 +345,13 @@ impl IntoResponse for HierarchyProblem {
                     .map(|(name, value)| (name.to_owned(), value)),
             );
         }
-        problem_response(status, body)
+        let mut response = problem_response(status, body);
+        if retry {
+            response
+                .headers_mut()
+                .insert(header::RETRY_AFTER, HeaderValue::from_static("1"));
+        }
+        response
     }
 }
 
@@ -326,6 +376,19 @@ fn not_found(resource: &'static str) -> ProblemParts {
 #[cfg(test)]
 mod global_admission_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn retirement_cleanup_returns_a_retryable_conflict() {
+        let response = HierarchyProblem::sandbox(SandboxServiceError::RetirementCleanupInProgress)
+            .into_response();
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+        assert_eq!(response.headers()[header::RETRY_AFTER], "1");
+        let body = axum::body::to_bytes(response.into_body(), 4096)
+            .await
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["code"], "sandbox_retirement_cleanup_in_progress");
+    }
 
     #[tokio::test]
     async fn platform_refusals_of_new_resources_share_the_budget_problem() {

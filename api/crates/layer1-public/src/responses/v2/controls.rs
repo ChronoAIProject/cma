@@ -32,9 +32,9 @@ type Auth = Result<AuthenticatedResourceCaller, crate::auth::NotAuthenticated>;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct NoQuery {}
-type QueryResult = Result<Query<NoQuery>, axum::extract::rejection::QueryRejection>;
+pub(super) type QueryResult = Result<Query<NoQuery>, axum::extract::rejection::QueryRejection>;
 
-fn query_error() -> Response {
+pub(super) fn query_error() -> Response {
     response_error::field(
         "query",
         "controls_field_unsupported",
@@ -42,14 +42,35 @@ fn query_error() -> Response {
     )
 }
 
+pub(super) fn decode_body(
+    body: Result<Json<V2ResponseControlRequest>, axum::extract::rejection::JsonRejection>,
+) -> Result<V2ResponseControlRequest, Box<Response>> {
+    match body {
+        Ok(Json(body)) => Ok(body),
+        Err(axum::extract::rejection::JsonRejection::JsonDataError(_)) => {
+            Err(Box::new(response_error::field("body", "invalid_control_request",
+                "Supply only turn_sequence, expected_agent_revision and a supported control command.")))
+        }
+        Err(_) => Err(Box::new(response_error::error(
+            StatusCode::BAD_REQUEST,
+            "invalid_json",
+            "A JSON response control request is required.",
+            Some("body"),
+        ))),
+    }
+}
+
 #[utoipa::path(get, path = "/api/v2/agents/{agent_id}/responses/{response_id}/controls", tag = "response controls v2",
-    params(("agent_id" = String, Path), ("response_id" = String, Path)),
+    params(("agent_id" = String, Path), ("response_id" = String, Path),
+        ("Prefer" = Option<String>, Header, description = "Use cma-send-now to request support for sending queued input now.")),
     responses((status = 200, body = V2ResponseControls), (status = 401, body = serde_json::Value), (status = 403, body = serde_json::Value),
         (status = 404, body = serde_json::Value), (status = 422, body = serde_json::Value), (status = 503, body = serde_json::Value)))]
 pub(super) async fn observe(
     State(state): State<ResponsesV2State>,
     auth: Auth,
+    opening: super::routes::Opening,
     Path((agent_id, response_id)): Path<(String, String)>,
+    headers: HeaderMap,
     query: QueryResult,
 ) -> Response {
     let Ok(auth) = auth else {
@@ -60,17 +81,21 @@ pub(super) async fn observe(
     }
     match state
         .commands
-        .observe_response_controls(
+        .observe_response_controls_with_opening(
             &auth.context,
             auth.credential
                 .as_ref()
                 .map(|credential| credential.value()),
             &AgentId(agent_id),
             &AgentResponseId(response_id),
+            opening.as_deref(),
         )
         .await
     {
-        Ok(value) => Json(V2ResponseControls::from(value)).into_response(),
+        Ok(mut value) => {
+            value.send_now &= super::send_now::requested(&headers);
+            super::send_now::observation(V2ResponseControls::from(value))
+        }
         Err(value) => error::admission(value),
     }
 }
@@ -100,20 +125,9 @@ pub(super) async fn submit(
     if query.is_err() {
         return query_error();
     }
-    let body = match body {
-        Ok(Json(body)) => body,
-        Err(axum::extract::rejection::JsonRejection::JsonDataError(_)) => {
-            return response_error::field("body", "invalid_control_request",
-                "Supply only turn_sequence, expected_agent_revision and a supported control command.");
-        }
-        Err(_) => {
-            return response_error::error(
-                StatusCode::BAD_REQUEST,
-                "invalid_json",
-                "A JSON response control request is required.",
-                Some("body"),
-            )
-        }
+    let body = match decode_body(body) {
+        Ok(body) => body,
+        Err(response) => return *response,
     };
     let submission = match parse::parse(agent_id, response_id, &headers, body) {
         Ok(value) => value,

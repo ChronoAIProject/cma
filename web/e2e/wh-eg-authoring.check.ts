@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { chooseStudioPlatform, fillStudioAgent, nextStudioStep } from './channel-setup.fixture';
 import { LocalStartup } from './agent-startup-fixtures';
 import {
   channelActivityFrame,
@@ -30,7 +31,21 @@ async function fixture(page: Page, baseURL: string) {
     }
     if (path.endsWith('/auth/session')) return route.fulfill({ json: gatewaySession });
     if (path.endsWith('/v1/channel-capabilities'))
-      return route.fulfill({ json: channelCapabilities });
+      return route.fulfill({
+        json: {
+          ...channelCapabilities,
+          relay_authoring: {
+            ...channelCapabilities.relay_authoring,
+            platforms: channelCapabilities.relay_authoring.platforms.map((platform) => ({
+              ...platform,
+              verification_modes: [
+                ...platform.verification_modes,
+                { id: 'native_event', writes_enabled: true },
+              ],
+            })),
+          },
+        },
+      });
     if (path.endsWith('/v1/connections')) return route.fulfill({ json: { items: [] } });
     if (path.endsWith('/activity/stream'))
       return route.fulfill({ contentType: 'text/event-stream', body: channelActivityFrame });
@@ -94,15 +109,15 @@ for (const theme of ['light', 'dark'] as const) {
     await page.setViewportSize({ width: 390, height: 844 });
     await page
       .getByRole('region', { name: 'Delivery map' })
-      .getByRole('button', { name: 'Producer: Telegram (NyxID relay)' })
+      .getByRole('button', { name: 'Producer: Telegram, NyxID relay' })
       .click();
-    const navigation = page.getByRole('navigation', { name: 'Configuration sections' });
+    const navigation = page.getByRole('tablist', { name: 'Channel inspector' });
     await expect(navigation).toBeVisible();
-    for (const button of await navigation.getByRole('button').all()) {
+    for (const button of await navigation.getByRole('tab').all()) {
       await button.focus();
       await expect(button).toBeInViewport();
       await button.click();
-      await expect(button).toHaveAttribute('aria-current', 'location');
+      await expect(button).toHaveAttribute('aria-selected', 'true');
       expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     }
     await page.screenshot({ path: info.outputPath(`navigation-${theme}-390.png`) });
@@ -118,31 +133,32 @@ test('LOCAL authoring retains drafts, warns on reload, validates before sending 
   await page.setViewportSize({ width: 1440, height: 960 });
   await page.goto('/event-gateway');
   await page.getByRole('button', { name: 'New channel', exact: true }).first().click();
-  const choose = async (name: string, value: string) => {
-    await page.getByRole('button', { name, exact: true }).click();
-    await page.getByRole('menuitemradio', { name: value, exact: true }).click();
-  };
   await page.getByLabel('Channel name', { exact: true }).fill('Retained authoring draft');
-  await page.getByLabel('Provider agent key', { exact: true }).fill('synthetic-provider');
+  await chooseStudioPlatform(page, 'Telegram', 'Relay');
   await page.getByLabel('NyxID issuer', { exact: true }).fill('https://relay.example.test');
   await page.getByLabel('Signing key ID', { exact: true }).fill('retained-signing-key');
   await page.getByLabel('NyxID channel key', { exact: true }).fill('synthetic-relay-draft');
-  await expect(page.getByLabel('Enable verified thread following')).toBeDisabled();
-  await choose('Producer 1 connection type', 'Direct Telegram bot');
+  await chooseStudioPlatform(page, 'Telegram', 'Direct');
   const bot = page.getByLabel('Bot ID', { exact: true });
   await bot.fill('not-numeric');
-  await page.getByRole('button', { name: 'Create channel', exact: true }).click();
+  await nextStudioStep(page);
+  await page.getByRole('button', { name: /^Bot ID:/ }).click();
   await expect(bot).toBeFocused();
   await expect(bot).toHaveAttribute('aria-invalid', 'true');
   expect(writes).toEqual([]);
   await bot.fill('12345');
+  await nextStudioStep(page);
+  await fillStudioAgent(page);
+  await expect(page.getByLabel('Enable verified thread following')).toBeDisabled();
   const ack = page.getByLabel('Acknowledgement delay (ms)');
   await ack.fill('999999999999999');
-  await page.getByRole('button', { name: 'Create channel', exact: true }).click();
+  await nextStudioStep(page);
+  await page.getByRole('button', { name: /^Acknowledgement delay/ }).click();
   await expect(ack).toBeFocused();
   expect(writes).toEqual([]);
   await ack.fill('60000');
-  await choose('Producer 1 connection type', 'NyxID messaging connection');
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
+  await chooseStudioPlatform(page, 'Telegram', 'Relay');
   await expect(page.getByLabel('NyxID issuer', { exact: true })).toHaveValue(
     'https://relay.example.test',
   );
@@ -152,6 +168,8 @@ test('LOCAL authoring retains drafts, warns on reload, validates before sending 
   await expect(page.getByLabel('NyxID channel key', { exact: true })).toHaveValue(
     'synthetic-relay-draft',
   );
+  await chooseStudioPlatform(page, 'Telegram', 'Direct');
+  await expect(bot).toHaveValue('12345');
   const dialog = page.waitForEvent('dialog');
   const reloading = page.evaluate(() => window.location.reload());
   const warning = await dialog;
@@ -164,15 +182,16 @@ test('LOCAL authoring retains drafts, warns on reload, validates before sending 
   expect(
     await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage })),
   ).not.toContain('synthetic-relay-draft');
-  await choose('Producer 1 connection type', 'Direct Telegram bot');
   await expect(bot).toHaveValue('12345');
-  const details = page.locator('.channel-node-editor details');
+  const details = page.locator('.studio-wizard details');
   const before = await details.evaluateAll((elements) =>
     elements.map((element) => (element as HTMLDetailsElement).open),
   );
+  await nextStudioStep(page);
+  await fillStudioAgent(page);
+  await nextStudioStep(page);
   await page.getByRole('button', { name: 'Create channel', exact: true }).click();
-  await expect(page.getByRole('alert')).toContainText('Bot ID: Check the selected bot identity.');
-  await page.getByRole('button', { name: 'Review channel fields' }).click();
+  await page.getByRole('button', { name: /Bot ID: Check the selected bot identity/ }).click();
   await expect(bot).toBeFocused();
   expect(
     await details.evaluateAll((elements) =>
@@ -182,7 +201,159 @@ test('LOCAL authoring retains drafts, warns on reload, validates before sending 
   expect(writes).toHaveLength(1);
   expect(JSON.parse(writes[0]!.body).credentials).not.toHaveProperty('channel_key');
   await page.screenshot({ path: info.outputPath('exact-field-review.png'), fullPage: true });
-  await choose('Producer 1 connection type', 'NyxID messaging connection');
+  await chooseStudioPlatform(page, 'Telegram', 'Relay');
   await expect(page.getByRole('alert')).toHaveCount(0);
   expect(writes).toHaveLength(1);
+});
+
+test('LOCAL browser refresh restores the owner’s New channel draft without retaining credentials', async ({
+  page,
+  baseURL,
+}) => {
+  const writes = await fixture(page, baseURL!);
+  await page.goto('/event-gateway');
+  await page.getByRole('button', { name: 'New channel', exact: true }).first().click();
+  const name = page.getByLabel('Channel name', { exact: true });
+  await chooseStudioPlatform(page, 'Telegram', 'Relay');
+  const issuer = page.getByLabel('NyxID issuer', { exact: true });
+  const routeId = page.getByLabel('Route IDs 1', { exact: true });
+  const key = page.getByLabel('Provider agent key', { exact: true });
+  await name.fill('Retain this channel');
+  await issuer.fill('https://relay.example.test');
+  await routeId.fill('draft-route');
+  await page.getByLabel('Signing key ID', { exact: true }).fill('fixture-kid');
+  await nextStudioStep(page);
+  await key.fill('synthetic-provider-reload-value');
+
+  // Accept any unload warning. Reload must restore the draft either way.
+  page.once('dialog', (dialog) => void dialog.accept());
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'New channel', exact: true })).toBeVisible();
+  await expect(name).toHaveValue('Retain this channel');
+  await expect(issuer).toHaveValue('https://relay.example.test');
+  await expect(routeId).toHaveValue('draft-route');
+  await expect(page.getByText(/Draft restored/)).toBeVisible();
+  await expect(page.getByText(/Re-enter credentials/)).toBeVisible();
+  await nextStudioStep(page);
+  await expect(key).toHaveValue('');
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
+  expect(
+    await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage })),
+  ).not.toContain('synthetic-provider-reload-value');
+  expect(writes).toEqual([]);
+
+  const otherTab = await page.context().newPage();
+  try {
+    const newTabWrites = await fixture(otherTab, baseURL!);
+    await otherTab.goto('/event-gateway');
+    await otherTab.getByRole('button', { name: 'New channel', exact: true }).first().click();
+    await expect(otherTab.getByLabel('Channel name', { exact: true })).toHaveValue('');
+    expect(newTabWrites).toEqual([]);
+  } finally {
+    await otherTab.close();
+  }
+
+  await name.fill('Edited after restoration');
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'New channel', exact: true })).toHaveCount(0);
+  const dialogs: string[] = [];
+  page.on('dialog', async (dialog) => {
+    dialogs.push(dialog.type());
+    await dialog.accept();
+  });
+  await page.reload();
+  await expect(page.getByRole('region', { name: 'Channel workspace' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'New channel', exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'New channel', exact: true }).first().click();
+  await expect(name).toHaveValue('');
+  await chooseStudioPlatform(page, 'Telegram', 'Relay');
+  await expect(routeId).toHaveValue('');
+  expect(dialogs).toEqual([]);
+  expect(writes).toEqual([]);
+});
+
+test('LOCAL canceling New channel removes the beforeunload guard and discards the draft (#4783)', async ({
+  page,
+  baseURL,
+}) => {
+  const writes = await fixture(page, baseURL!);
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await page.goto('/event-gateway');
+
+  // Open an existing channel first so Cancel returns to the previous channel detail.
+  await page.getByRole('treeitem', { name: new RegExp(`^${longName}`) }).click();
+  const existingHeading = page.getByRole('heading', { name: longName, exact: true });
+  await expect(existingHeading).toBeVisible();
+
+  const createSection = page.locator('.gateway-detail--create');
+  // 1. Open New channel and edit the draft (name, producer type/fields, credentials).
+  await page.getByRole('button', { name: 'New channel', exact: true }).first().click();
+  await expect(
+    createSection.getByRole('heading', { name: 'New channel', exact: true }),
+  ).toBeVisible();
+  await createSection.getByLabel('Channel name', { exact: true }).fill('Canceled draft channel');
+  await chooseStudioPlatform(page, 'Telegram', 'Direct');
+  await createSection.getByLabel('Bot ID', { exact: true }).fill('987654');
+  await createSection.getByLabel('Telegram bot token', { exact: true }).fill('synthetic-bot-token');
+  await nextStudioStep(page);
+  await createSection
+    .getByLabel('Provider agent key', { exact: true })
+    .fill('synthetic-provider-key');
+
+  // 2. Reload BEFORE Cancel must fire beforeunload; dismissing it keeps the draft intact.
+  const beforeCancelDialog = page.waitForEvent('dialog');
+  const blockedReload = page.evaluate(() => window.location.reload());
+  const warning = await beforeCancelDialog;
+  expect(warning.type()).toBe('beforeunload');
+  await warning.dismiss();
+  await blockedReload;
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(createSection.getByLabel('Channel name', { exact: true })).toHaveValue(
+    'Canceled draft channel',
+  );
+
+  // 3. Click Cancel -> returns to previous channel and discards the unsubmitted draft.
+  await createSection.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(existingHeading).toBeVisible();
+  await expect(createSection).toHaveCount(0);
+  expect(
+    await page.evaluate(() => sessionStorage.getItem('cma:event-gateway:new-channel:v1')),
+  ).toBeNull();
+
+  // 4. Reload AFTER Cancel must complete cleanly with zero dialogs and no restored draft.
+  const unexpectedDialogs: string[] = [];
+  page.on('dialog', (event) => {
+    unexpectedDialogs.push(event.type());
+    void event.dismiss();
+  });
+  await page.reload();
+  await expect(page.getByRole('region', { name: 'Channel workspace' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'New channel', exact: true })).toHaveCount(0);
+  expect(unexpectedDialogs).toEqual([]);
+  expect(
+    await page.evaluate(() => sessionStorage.getItem('cma:event-gateway:new-channel:v1')),
+  ).toBeNull();
+
+  // 5. Reopen starts blank; edit -> Cancel -> Service Switcher to Agent Manager -> reload has zero dialogs.
+  await page.getByRole('button', { name: 'New channel', exact: true }).first().click();
+  await expect(createSection.getByLabel('Channel name', { exact: true })).toHaveValue('');
+  await createSection.getByLabel('Channel name', { exact: true }).fill('Switch after cancel');
+  await chooseStudioPlatform(page, 'Telegram', 'Direct');
+  await createSection.getByLabel('Bot ID', { exact: true }).fill('12345');
+  await nextStudioStep(page);
+  await createSection
+    .getByLabel('Provider agent key', { exact: true })
+    .fill('synthetic-switch-key');
+  await createSection.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(createSection).toHaveCount(0);
+
+  await page
+    .getByRole('navigation', { name: 'Services' })
+    .getByRole('link', { name: 'Agent Manager', exact: true })
+    .click();
+  await expect(page).toHaveURL(/\/agent-manager$/);
+  await page.reload();
+  await expect(page).toHaveURL(/\/agent-manager$/);
+  expect(unexpectedDialogs).toEqual([]);
+  expect(writes).toEqual([]);
 });

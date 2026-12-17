@@ -27,12 +27,17 @@ export interface AgentFileMutation {
   readonly sha256?: string | null;
   readonly deleted?: boolean | null;
 }
+export interface AgentFileRename {
+  readonly path: string;
+  readonly new_path: string;
+}
 export interface AgentFilesClient {
-  environment?(agent: string, options?: ReadOptions): Promise<AgentEnvironment>;
+  environment?(agent: string, options?: ReadOptions, recovery?: boolean): Promise<AgentEnvironment>;
   list(agent: string, path: string, options?: ReadOptions): Promise<readonly AgentFileEntry[]>;
   read(agent: string, path: string, options?: ReadOptions): Promise<AgentFileContent>;
   download(agent: string, path: string, options?: ReadOptions): Promise<Blob>;
   write(agent: string, input: AgentFileWrite, options?: ReadOptions): Promise<AgentFileMutation>;
+  rename?(agent: string, input: AgentFileRename, options?: ReadOptions): Promise<void>;
   remove(agent: string, path: string, recursive: boolean, options?: ReadOptions): Promise<void>;
 }
 export class AgentFileError extends Error {

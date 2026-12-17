@@ -1,0 +1,114 @@
+.profile-revision-panel {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  padding: 20px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 12px;
+  background: var(--dsw-alias-bg-layer-1);
+  overflow-wrap: anywhere;
+}
+
+.profile-revision-panel :is(h2, h3, h4, p, ul) {
+  margin-block: 0 8px;
+}
+
+.profile-revision-panel .button {
+  justify-self: start;
+  max-width: 100%;
+  height: auto;
+  min-height: 40px;
+  white-space: normal;
+  text-align: start;
+}
+
+.profile-revision-form,
+.profile-revision-comparison {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  align-items: start;
+}
+
+.profile-revision-form label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.profile-revision-form .profile-revision-check {
+  display: flex;
+  align-items: baseline;
+}
+
+.profile-revision-form :is(textarea, select) {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 8px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 8px;
+  font: inherit;
+  color: inherit;
+  background: var(--dsw-alias-bg-layer-1);
+}
+
+.profile-revision-form textarea {
+  min-height: 72px;
+  resize: vertical;
+}
+
+.profile-revision-form p[tabindex]:empty {
+  margin: 0;
+  position: absolute;
+}
+
+.profile-revision-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.profile-revision-grid--comparison {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.profile-revision-comparison {
+  padding-top: 16px;
+  border-top: 1px solid var(--dsw-alias-border-l2);
+}
+
+.profile-revision-facts {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+
+.profile-revision-facts div {
+  display: grid;
+  grid-template-columns: minmax(64px, 0.35fr) minmax(0, 1fr);
+  gap: 8px;
+}
+
+.profile-revision-facts dt {
+  color: var(--dsw-alias-label-secondary);
+}
+
+.profile-revision-facts dd {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.profile-revision-change {
+  margin-block: 8px;
+}
+
+@media (max-width: 720px) {
+  .profile-revision-panel {
+    padding: 12px;
+  }
+
+  .profile-revision-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

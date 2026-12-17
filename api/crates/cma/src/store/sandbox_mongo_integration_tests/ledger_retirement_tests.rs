@@ -40,12 +40,12 @@ pub(in crate::store) fn hierarchy() -> (Sandbox, Workspace, Worktree, Agent) {
     sandbox.lifecycle.home = Some(Box::new(home));
     let mut workspace = workspace(&sandbox, "wks_atomic", "project");
     workspace.status = WorkspaceStatus::Ready;
-    workspace.work.step = WorkspaceWorkStep::None;
+    workspace.work.reset_schedule(NOW.into());
     let (mut worktree, mut agent) = worktree_and_agent(&sandbox.id);
     worktree.status = WorktreeStatus::Removed;
     agent.status = AgentStatus::Deleted;
     agent.deleted_at = Some(NOW.into());
-    agent.work.step = AgentWorkStep::None;
+    agent.work.settle(NOW.into());
     (sandbox, workspace, worktree, agent)
 }
 

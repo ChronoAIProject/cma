@@ -8,7 +8,7 @@ import { AgentSurface } from '../agent/AgentSurface';
 import { useAgentController } from '../agent/controller';
 import type { AppRoute } from '../routing/routes';
 import { agentClient } from '../test/agent';
-import { sandboxFixture, workspaceFixture } from '../test/hierarchy';
+import { expandTreeFixtures, sandboxFixture, workspaceFixture } from '../test/hierarchy';
 import { Tree } from './Tree';
 
 afterEach(() => {
@@ -25,25 +25,25 @@ it.each(['minimum', 'maximum', 'changing'] as const)(
       random.mockReturnValueOnce(0).mockReturnValueOnce(0).mockReturnValueOnce(0);
     const transition = (
       status: 'pausing' | 'reviving' | 'active',
-      purpose: 'pause' | 'revive',
+      opKind: 'pause_sandbox' | 'revive_sandbox',
     ): SandboxDetail => ({
       ...sandboxFixture(status),
       lifecycle: {
         pause: { allowed: false, reason: 'work_in_progress' },
         revive: { allowed: false, reason: 'work_in_progress' },
-        operation: { purpose, phase: 'publish_active', startedAt: '2026-10-14T10:09:15Z' },
+        operation: { opId: opKind, opKind, phase: 'executing' },
       },
     });
-    let sandbox = transition('pausing', 'pause');
+    let sandbox = transition('pausing', 'pause_sandbox');
     const runAgent = vi.fn().mockResolvedValue(undefined);
     const readSandbox = vi.fn(async () => sandbox);
     const client = agentClient({ readSandbox, runAgent });
     const readHistory = vi.spyOn(client, 'readAgentTranscript');
-    const observeNext = async () => {
+    const observeNext = async (withinMs: number) => {
       const previous = readSandbox.mock.calls.length;
       for (
         let elapsed = 0;
-        elapsed < 5500 && readSandbox.mock.calls.length === previous;
+        elapsed < withinMs && readSandbox.mock.calls.length === previous;
         elapsed += 100
       )
         await act(() => vi.advanceTimersByTimeAsync(100));
@@ -78,8 +78,7 @@ it.each(['minimum', 'maximum', 'changing'] as const)(
             <AgentSurface
               agentId={route.agentId}
               controller={controller}
-              detailsOpen={false}
-              onDetailsOpenChange={vi.fn()}
+
               onNavigate={navigate}
             />
           ) : null}
@@ -91,6 +90,7 @@ it.each(['minimum', 'maximum', 'changing'] as const)(
         <App current={sandbox} />
       </CmaClientProvider>
     );
+    expandTreeFixtures('lifecycle-viewer', ['group:paused', 'sandbox:sbx_1']);
     const view = render(draw());
     const link = screen.getByRole('link', { name: /Agent one/ });
     expect(link).toHaveAttribute('href', '/agents/agt_1');
@@ -103,15 +103,15 @@ it.each(['minimum', 'maximum', 'changing'] as const)(
     for (const next of [
       sandbox,
       sandboxFixture('paused'),
-      transition('reviving', 'revive'),
-      transition('active', 'revive'),
+      transition('reviving', 'revive_sandbox'),
+      transition('active', 'revive_sandbox'),
     ]) {
-      // Exercise unchanged observations up to the maximum backoff before the
-      // next phase, then require its read within the scheduler's jitter bound.
+      // The last accepted sample owns the deadline until the next observation.
       await act(() => vi.advanceTimersByTimeAsync(15000));
+      const withinMs = sandbox.lifecycle?.operation ? 15000 : 60000;
       sandbox = next;
       view.rerender(draw());
-      await observeNext();
+      await observeNext(withinMs);
       expect(screen.getByRole('link', { name: /Agent one/ })).toHaveAttribute(
         'aria-current',
         'page',
@@ -128,7 +128,7 @@ it.each(['minimum', 'maximum', 'changing'] as const)(
     }
     sandbox = sandboxFixture('active');
     view.rerender(draw());
-    await observeNext();
+    await observeNext(15000);
     expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled();
     expect(readHistory).toHaveBeenCalledOnce();
     expect(runAgent).not.toHaveBeenCalled();

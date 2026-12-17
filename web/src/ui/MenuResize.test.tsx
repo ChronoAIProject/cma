@@ -4,26 +4,20 @@ import { Menu } from './Menu';
 
 afterEach(() => vi.unstubAllGlobals());
 
-it('defers resize placement and cancels it when the menu closes', () => {
-  let resized: ResizeObserverCallback;
-  const disconnect = vi.fn();
+it('updates the measured trigger width and disconnects the observer when the menu closes', () => {
+  const callbacks = new Map<Element, ResizeObserverCallback>();
+  const unobserve = vi.fn();
   vi.stubGlobal(
     'ResizeObserver',
     class {
-      constructor(callback: ResizeObserverCallback) {
-        resized = callback;
+      constructor(private callback: ResizeObserverCallback) {}
+      observe(element: Element) {
+        callbacks.set(element, this.callback);
       }
-      observe() {}
-      disconnect = disconnect;
+      unobserve = unobserve;
+      disconnect() {}
     },
   );
-  let frameId = 0;
-  const frames = new Map<number, FrameRequestCallback>();
-  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
-    frames.set(++frameId, callback);
-    return frameId;
-  });
-  vi.stubGlobal('cancelAnimationFrame', (id: number) => frames.delete(id));
   const props = {
     anchor: <button>Choices</button>,
     items: [{ id: 'all', label: 'Everyone' }],
@@ -32,29 +26,23 @@ it('defers resize placement and cancels it when the menu closes', () => {
     onClose: vi.fn(),
   };
   const view = render(<Menu {...props} open />);
-  const menu = screen.getByRole('menu');
+  const popover = screen.getByRole('menu').closest<HTMLElement>('.react-aria-Popover')!;
   const anchor = screen.getByRole('button', { name: 'Choices' }).parentElement!;
-  let width = 160;
-  anchor.getBoundingClientRect = () => DOMRect.fromRect({ x: 200, y: 100, width, height: 44 });
-  expect(menu.style.minWidth).toBe('0px');
-  act(() => resized([], {} as ResizeObserver));
-  width = 240;
-  act(() => resized([], {} as ResizeObserver));
-  expect(menu.style.minWidth).toBe('0px');
-  expect(frames.size).toBe(1);
-  act(() => {
-    const pending = [...frames.values()];
-    frames.clear();
-    pending.forEach((callback) => callback(0));
-  });
-  expect(menu.style.minWidth).toBe('240px');
-  expect(menu.style.visibility).toBe('visible');
+  anchor.getBoundingClientRect = () => DOMRect.fromRect({ x: 200, y: 100, width: 240, height: 44 });
+  expect(popover).toHaveAttribute('data-match-anchor');
+  expect(popover.style.getPropertyValue('--trigger-width')).toBe('');
+  const entry: ResizeObserverEntry = {
+    target: anchor,
+    contentRect: anchor.getBoundingClientRect(),
+    borderBoxSize: [],
+    contentBoxSize: [],
+    devicePixelContentBoxSize: [],
+  };
+  act(() => callbacks.get(anchor)!([entry], {} as ResizeObserver));
+  expect(popover.style.getPropertyValue('--trigger-width')).toBe('240px');
   expect(screen.getByRole('menuitem', { name: 'Everyone' })).toHaveFocus();
-  act(() => resized([], {} as ResizeObserver));
-  expect(frames.size).toBe(1);
   view.rerender(<Menu {...props} open={false} />);
-  expect(disconnect).toHaveBeenCalledOnce();
-  expect(frames.size).toBe(0);
+  expect(unobserve).toHaveBeenCalledWith(anchor);
+  expect(popover).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Choices' })).toHaveFocus();
-  view.unmount();
 });

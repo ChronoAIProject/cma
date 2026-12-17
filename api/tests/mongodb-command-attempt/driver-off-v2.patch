@@ -1,0 +1,335 @@
+--- a/src/client.rs
++++ b/src/client.rs
+@@ -161,7 +161,7 @@
+     #[cfg(feature = "in-use-encryption")]
+     csfle: tokio::sync::RwLock<Option<csfle::ClientState>>,
+     #[cfg(feature = "opentelemetry")]
+-    tracer: opentelemetry::global::BoxedTracer,
++    tracer: crate::otel::ClientTracer,
+     #[cfg(test)]
+     disable_command_events: AtomicBool,
+ }
+@@ -201,7 +201,7 @@
+         });
+ 
+         #[cfg(feature = "opentelemetry")]
+-        let tracer = options.tracer();
++        let tracer = crate::otel::ClientTracer::new(&options);
+ 
+         let token_bucket = options
+             .adaptive_retries
+@@ -683,8 +683,8 @@
+     }
+ 
+     #[cfg(feature = "opentelemetry")]
+-    pub(crate) fn tracer(&self) -> &opentelemetry::global::BoxedTracer {
+-        &self.inner.tracer
++    pub(crate) fn tracer(&self) -> Option<&opentelemetry::global::BoxedTracer> {
++        self.inner.tracer.get(self.options())
+     }
+ }
+ 
+--- a/src/client/executor.rs
++++ b/src/client/executor.rs
+@@ -316,7 +316,9 @@
+             .execute_operation_with_details_inner(op, session)
+             .with_span(&span)
+             .await;
+-        span.record_error(&result);
++        if let Some(span) = span {
++            span.record_error(&result);
++        }
+ 
+         result
+     }
+@@ -606,7 +608,9 @@
+             let cmd_name = cmd.name.clone();
+             let target_db = cmd.target_db.clone();
+             #[cfg(feature = "opentelemetry")]
+-            let cmd_attrs = crate::otel::CommandAttributes::new(&cmd);
++            let cmd_attrs = self
++                .tracer()
++                .map(|_| crate::otel::CommandAttributes::new(&cmd));
+ 
+             let mut message = Message::try_from(cmd)?;
+             message.request_id = Some(request_id);
+@@ -747,7 +751,9 @@
+                 }
+             };
+             #[cfg(feature = "opentelemetry")]
+-            span.record_command_result::<Op>(&result);
++            if let Some(span) = span {
++                span.record_command_result::<Op>(&result);
++            }
+ 
+             if result
+                 .as_ref()
+--- a/src/client/session.rs
++++ b/src/client/session.rs
+@@ -128,14 +128,14 @@
+     pub(crate) fn start(
+         &mut self,
+         options: Option<TransactionOptions>,
+-        #[cfg(feature = "opentelemetry")] otel_span: crate::otel::TxnSpan,
++        #[cfg(feature = "opentelemetry")] otel_span: Option<crate::otel::TxnSpan>,
+     ) {
+         self.state = TransactionState::Starting;
+         self.options = options;
+         self.recovery_token = None;
+         #[cfg(feature = "opentelemetry")]
+         {
+-            self.otel_span = Some(otel_span);
++            self.otel_span = otel_span;
+         }
+     }
+ 
+--- a/src/otel.rs
++++ b/src/otel.rs
+@@ -2,13 +2,13 @@
+ 
+ use std::{
+     future::Future,
+-    sync::{Arc, LazyLock},
++    sync::{Arc, LazyLock, OnceLock},
+ };
+ 
+ use derive_where::derive_where;
+ 
+ use opentelemetry::{
+-    global::{BoxedTracer, ObjectSafeTracerProvider},
++    global::{BoxedTracer, GlobalTracerProvider, ObjectSafeTracerProvider},
+     trace::{SpanKind, TraceContextExt, Tracer, TracerProvider},
+     Context,
+     KeyValue,
+@@ -59,15 +59,61 @@
+     pub tracer_provider: Option<Arc<dyn ObjectSafeTracerProvider + Send + Sync>>,
+ }
+ 
+-impl ClientOptions {
+-    pub(crate) fn tracer(&self) -> BoxedTracer {
+-        let provider: &dyn ObjectSafeTracerProvider = match self
++#[derive(Debug)]
++pub(crate) enum ClientTracer {
++    Disabled,
++    Enabled(BoxedTracer),
++    Deferred {
++        provider: TracerSource,
++        tracer: OnceLock<Option<BoxedTracer>>,
++    },
++}
++
++impl ClientTracer {
++    pub(crate) fn new(options: &ClientOptions) -> Self {
++        match options.tracing.as_ref().and_then(|t| t.enabled) {
++            Some(false) => Self::Disabled,
++            Some(true) => Self::Enabled(TracerSource::new(options).tracer()),
++            None => Self::Deferred {
++                provider: TracerSource::new(options),
++                tracer: OnceLock::new(),
++            },
++        }
++    }
++
++    pub(crate) fn get(&self, options: &ClientOptions) -> Option<&BoxedTracer> {
++        match self {
++            Self::Disabled => None,
++            Self::Enabled(tracer) => Some(tracer),
++            Self::Deferred { provider, tracer } => tracer
++                .get_or_init(|| options.otel_enabled().then(|| provider.tracer()))
++                .as_ref(),
++        }
++    }
++}
++
++#[derive_where(Debug)]
++pub(crate) enum TracerSource {
++    Configured(#[derive_where(skip)] Arc<dyn ObjectSafeTracerProvider + Send + Sync>),
++    Global(GlobalTracerProvider),
++}
++
++impl TracerSource {
++    fn new(options: &ClientOptions) -> Self {
++        match options
+             .tracing
+             .as_ref()
+             .and_then(|t| t.tracer_provider.as_ref())
+         {
+-            Some(provider) => &**provider,
+-            None => &opentelemetry::global::tracer_provider(),
++            Some(provider) => Self::Configured(provider.clone()),
++            None => Self::Global(opentelemetry::global::tracer_provider()),
++        }
++    }
++
++    fn tracer(&self) -> BoxedTracer {
++        let provider: &dyn ObjectSafeTracerProvider = match self {
++            Self::Configured(provider) => &**provider,
++            Self::Global(provider) => provider,
+         };
+         BoxedTracer::new(
+             provider.boxed_tracer(
+@@ -77,8 +123,10 @@
+             ),
+         )
+     }
+-
+-    fn otel_enabled(&self) -> bool {
++}
++
++impl ClientOptions {
++    pub(crate) fn otel_enabled(&self) -> bool {
+         static ENABLED_ENV: LazyLock<bool> = LazyLock::new(|| {
+             match std::env::var("OTEL_RUST_INSTRUMENTATION_MONGODB_ENABLED").as_deref() {
+                 Ok("1" | "true" | "yes") => true,
+@@ -112,36 +160,27 @@
+         &self,
+         op: &impl Operation,
+         session: Option<&ClientSession>,
+-    ) -> OpSpan {
++    ) -> Option<OpSpan> {
++        let tracer = self.tracer()?;
+         let op = op.otel();
+-        if !self.options().otel_enabled() {
+-            return OpSpan {
+-                context: Context::current(),
+-                enabled: false,
+-            };
+-        }
+         let span_name = format!("{} {}", op.log_name(), op_target(op));
+         let mut attrs = common_attrs(op);
+         attrs.extend([
+             KeyValue::new("db.operation.name", op.log_name().to_owned()),
+             KeyValue::new("db.operation.summary", span_name.clone()),
+         ]);
+-        let builder = self
+-            .tracer()
++        let builder = tracer
+             .span_builder(span_name)
+             .with_kind(SpanKind::Client)
+             .with_attributes(attrs);
+         let context = if let Some(TxnSpan(txn_ctx)) =
+             session.and_then(|s| s.transaction.otel_span.as_ref())
+         {
+-            txn_ctx.with_span(builder.start_with_context(self.tracer(), txn_ctx))
++            txn_ctx.with_span(builder.start_with_context(tracer, txn_ctx))
+         } else {
+-            Context::current_with_span(builder.start(self.tracer()))
++            Context::current_with_span(builder.start(tracer))
+         };
+-        OpSpan {
+-            context,
+-            enabled: true,
+-        }
++        Some(OpSpan { context })
+     }
+ 
+     pub(crate) fn start_command_span(
+@@ -150,15 +189,14 @@
+         conn_info: &ConnectionInfo,
+         stream_desc: &StreamDescription,
+         message: &Message,
+-        cmd_attrs: CommandAttributes,
+-    ) -> CmdSpan {
++        cmd_attrs: Option<CommandAttributes>,
++    ) -> Option<CmdSpan> {
++        let tracer = self.tracer()?;
++        let cmd_attrs = cmd_attrs?;
++        if cmd_attrs.should_redact {
++            return None;
++        }
+         let op = op.otel();
+-        if !self.options().otel_enabled() || cmd_attrs.should_redact {
+-            return CmdSpan {
+-                context: Context::current(),
+-                enabled: false,
+-            };
+-        }
+         let otel_driver_conn_id: i64 = conn_info.id.into();
+         let mut attrs = common_attrs(op);
+         attrs.extend(cmd_attrs.attrs);
+@@ -203,59 +241,46 @@
+         if let Some(cursor_id) = op.cursor_id() {
+             attrs.push(KeyValue::new("db.mongodb.cursor_id", cursor_id));
+         }
+-        let span = self
+-            .tracer()
++        let span = tracer
+             .span_builder(cmd_attrs.name)
+             .with_kind(SpanKind::Client)
+             .with_attributes(attrs)
+-            .start(self.tracer());
+-        CmdSpan {
++            .start(tracer);
++        Some(CmdSpan {
+             context: Context::current_with_span(span),
+-            enabled: true,
+-        }
+-    }
+-
+-    pub(crate) fn start_transaction_span(&self) -> TxnSpan {
+-        if !self.options().otel_enabled() {
+-            return TxnSpan(Context::current());
+-        }
+-        let span = self
+-            .tracer()
++        })
++    }
++
++    pub(crate) fn start_transaction_span(&self) -> Option<TxnSpan> {
++        let tracer = self.tracer()?;
++        let span = tracer
+             .span_builder("transaction")
+             .with_kind(SpanKind::Client)
+             .with_attributes([
+                 KeyValue::new("db.system", "mongodb"),
+                 KeyValue::new("db.system.name", "mongodb"),
+             ])
+-            .start(self.tracer());
+-        TxnSpan(Context::current_with_span(span))
++            .start(tracer);
++        Some(TxnSpan(Context::current_with_span(span)))
+     }
+ }
+ 
+ pub(crate) struct OpSpan {
+     context: Context,
+-    enabled: bool,
+ }
+ 
+ impl OpSpan {
+     pub(crate) fn record_error<T>(&self, result: &Result<T>) {
+-        if !self.enabled {
+-            return;
+-        }
+         record_error(&self.context, result);
+     }
+ }
+ 
+ pub(crate) struct CmdSpan {
+     context: Context,
+-    enabled: bool,
+ }
+ 
+ impl CmdSpan {
+     pub(crate) fn record_command_result<Op: Operation>(&self, result: &Result<Op::O>) {
+-        if !self.enabled {
+-            return;
+-        }
+         if let Ok(out) = result {
+             if let Some(cursor_id) = <Op::Otel as OtelWitness>::output_cursor_id(out) {
+                 let span = self.context.span();
+@@ -426,9 +451,12 @@
+ }
+ 
+ pub(crate) trait FutureExt: Future + Sized {
+-    fn with_span(self, span: &OpSpan) -> impl Future<Output = Self::Output> {
++    async fn with_span(self, span: &Option<OpSpan>) -> Self::Output {
+         use opentelemetry::context::FutureExt;
+-        self.with_context(span.context.clone())
++        match span {
++            Some(span) => self.with_context(span.context.clone()).await,
++            None => self.await,
++        }
+     }
+ }
+ 

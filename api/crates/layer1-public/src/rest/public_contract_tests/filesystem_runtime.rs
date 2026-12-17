@@ -4,7 +4,7 @@ use layer2_core::{
     sandbox::{SandboxHome, SandboxNativePool},
     SandboxId,
 };
-use layer3_adapter::*;
+use layer3_adapter::{wire::v4, *};
 use sha2::{Digest as _, Sha256};
 use std::{collections::BTreeMap, sync::Mutex};
 use tokio::sync::mpsc;
@@ -164,6 +164,7 @@ impl SandboxAdapter for Files {
                 .ok_or_else(missing)?
                 .clone()
         };
+        drop(files);
         if bytes.len() as u64 > request.max_bytes {
             return Err(AdapterError::Rejected(
                 "file_too_large: bounded read".into(),
@@ -200,8 +201,18 @@ impl SandboxAdapter for Files {
             }
         }
         if let Some(Some(previous)) = files.get(&request.path) {
-            if previous != &bytes && request.expected_sha256.as_ref() != Some(&digest(previous)) {
-                return Err(AdapterError::Rejected("file changed".into()));
+            if previous != &bytes {
+                match request.expected_sha256.as_ref() {
+                    None => {
+                        return Err(AdapterError::Rejected(
+                            "file_name_taken: destination already exists".into(),
+                        ))
+                    }
+                    Some(expected) if *expected != digest(previous) => {
+                        return Err(AdapterError::Rejected("file changed".into()));
+                    }
+                    Some(_) => {}
+                }
             }
         } else if request.expected_sha256.is_some() {
             return Err(AdapterError::Rejected("file changed".into()));
@@ -218,6 +229,33 @@ impl SandboxAdapter for Files {
             path: request.path.clone(),
             size_bytes: bytes.len() as u64,
             sha256: digest(&bytes),
+        })
+    }
+    async fn rename_agent_file(
+        &self,
+        handle: &RuntimeHandle,
+        request: &AgentFileRenameRequest,
+    ) -> Result<AgentFileRenameReceipt> {
+        self.check(
+            handle,
+            &request.sandbox_id,
+            request.runtime_generation,
+            &request.boot_id,
+            &request.path,
+            request.owner_access,
+        )?;
+        assert!(request.valid_paths());
+        let mut files = self.entries.lock().unwrap();
+        if files.contains_key(&request.new_path) {
+            return Err(AdapterError::Rejected(
+                "file_name_taken: destination already exists".into(),
+            ));
+        }
+        let content = files.remove(&request.path).ok_or_else(missing)?;
+        files.insert(request.new_path.clone(), content);
+        Ok(AgentFileRenameReceipt {
+            path: request.path.clone(),
+            new_path: request.new_path.clone(),
         })
     }
     async fn delete_agent_file(
@@ -256,80 +294,53 @@ impl SandboxAdapter for Files {
     async fn provision(&self, _spec: &SandboxSpec) -> Result<RuntimeHandle> {
         panic!("unexpected runtime effect")
     }
-    async fn run_install(
+    async fn bootstrap_runtime(
         &self,
         _handle: &RuntimeHandle,
-        _request: &InstallRequest,
-    ) -> Result<InstallReceipt> {
+        _request: &v4::BootstrapRuntimeRequest,
+    ) -> Result<v4::BootstrapRuntimeResponse> {
         panic!("unexpected runtime effect")
     }
-    async fn deliver_credential(
+    async fn rotate_credential(
         &self,
         _handle: &RuntimeHandle,
-        _frame: CredentialFrame,
-    ) -> Result<()> {
+        _request: &v4::RotateCredentialRequest,
+    ) -> Result<v4::RotateCredentialResponse> {
         panic!("unexpected runtime effect")
     }
-    async fn prepare_workspace(
+    async fn initialize_workspace(
         &self,
         _handle: &RuntimeHandle,
-        _request: &WorkspaceRequest,
-    ) -> Result<WorkspaceReceipt> {
-        panic!("unexpected runtime effect")
-    }
-    async fn run_workspace_setup(
-        &self,
-        _handle: &RuntimeHandle,
-        _request: &WorkspaceSetupRequest,
-    ) -> Result<SetupReceipt> {
+        _request: &v4::InitializeWorkspaceRequest,
+    ) -> Result<v4::InitializeWorkspaceResponse> {
         panic!("unexpected runtime effect")
     }
     async fn remove_workspace(
         &self,
         _handle: &RuntimeHandle,
-        _request: &WorkspaceRemoveRequest,
-    ) -> Result<()> {
+        _request: &v4::RemoveWorkspaceRequest,
+    ) -> Result<v4::RemoveWorkspaceResponse> {
         panic!("unexpected runtime effect")
     }
-    async fn add_worktree(
+    async fn prepare_agent_resources(
         &self,
         _handle: &RuntimeHandle,
-        _authority_fence: u64,
-        _request: &WorktreeRequest,
-    ) -> Result<WorktreeReceipt> {
+        _request: &v4::PrepareAgentResourcesRequest,
+    ) -> Result<v4::PrepareAgentResourcesResponse> {
         panic!("unexpected runtime effect")
     }
-    async fn remove_worktree(
+    async fn open_agent_complete(
         &self,
         _handle: &RuntimeHandle,
-        _authority_fence: u64,
-        _request: &WorktreeRef,
-    ) -> Result<()> {
+        _request: &v4::OpenAgentCompleteRequest,
+    ) -> Result<v4::OpenAgentCompleteResponse> {
         panic!("unexpected runtime effect")
     }
-    async fn materialize_agent_home(
+    async fn purge_agent_slot(
         &self,
         _handle: &RuntimeHandle,
-        _authority_fence: u64,
-        _request: &AgentHomeRequest,
-    ) -> Result<()> {
-        panic!("unexpected runtime effect")
-    }
-    async fn remove_agent_home(
-        &self,
-        _handle: &RuntimeHandle,
-        _authority_fence: u64,
-        _request: &AgentHomeRemoveRequest,
-    ) -> Result<()> {
-        panic!("unexpected runtime effect")
-    }
-    async fn open_agent(
-        &self,
-        _handle: &RuntimeHandle,
-        _authority_fence: u64,
-        _request: &AgentOpenRequest,
-        _updates: mpsc::Sender<ConversationUpdate>,
-    ) -> Result<ConversationChannel> {
+        _request: &v4::PurgeAgentSlotRequest,
+    ) -> Result<v4::PurgeAgentSlotResponse> {
         panic!("unexpected runtime effect")
     }
     async fn reconnect_agent(
@@ -342,29 +353,18 @@ impl SandboxAdapter for Files {
     ) -> Result<ConversationChannel> {
         panic!("unexpected runtime effect")
     }
-    async fn close_agent(
+    async fn stop_agent(
         &self,
         _handle: &RuntimeHandle,
-        _authority_fence: u64,
-        _request: &AgentCloseRequest,
-    ) -> Result<()> {
+        _request: &v4::StopAgentRequest,
+    ) -> Result<v4::StopAgentResponse> {
         panic!("unexpected runtime effect")
     }
-    async fn capture_agent(
+    async fn restore_and_reopen_batch(
         &self,
         _handle: &RuntimeHandle,
-        _agent: &AgentSlot,
-    ) -> Result<ConversationSnapshot> {
-        panic!("unexpected runtime effect")
-    }
-    async fn checkpoint(
-        &self,
-        _handle: &RuntimeHandle,
-        _request: &CheckpointRequest,
-    ) -> Result<CheckpointReceipt> {
-        panic!("unexpected runtime effect")
-    }
-    async fn restore(&self, _handle: &RuntimeHandle, _request: &RestoreRequest) -> Result<()> {
+        _request: &v4::RestoreAndReopenBatchRequest,
+    ) -> Result<v4::RestoreAndReopenBatchResponse> {
         panic!("unexpected runtime effect")
     }
     async fn resources(&self, _handle: &RuntimeHandle) -> Result<ResourceReading> {
@@ -395,10 +395,12 @@ pub(super) fn persistent_home() -> SandboxHome {
     let request = NativePoolClaimRequest {
         pool: NativePoolBinding {
             spec: NativePoolSpec {
+                cold_canary: false,
+                generation: 0,
                 image: RuntimeImage {
                     uri: format!("registry.example/runtime@sha256:{}", "a".repeat(64)),
                     labels: std::collections::BTreeMap::from([
-                        (RUNTIME_CONTRACT_LABEL.into(), "3".into()),
+                        (RUNTIME_CONTRACT_LABEL.into(), "4".into()),
                         ("dev.chrono.cma.runtime-bootstrap".into(), "1".into()),
                         ("dev.chrono.cma.home-layout".into(), "2".into()),
                     ]),

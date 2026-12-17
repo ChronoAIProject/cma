@@ -27,6 +27,9 @@ impl RateLimiters {
             Budget::Create => ("create", config.create_per_minute),
             Budget::Input => ("input", config.input_per_minute),
             Budget::Control => ("control", config.control_per_minute),
+            // Recovery lookups have their own counter and the same finite
+            // per-caller ceiling as control submissions.
+            Budget::Recovery => ("recovery", config.control_per_minute),
             Budget::Admission | Budget::Health => unreachable!("admission remains per pod"),
         };
         use sha2::{Digest, Sha256};
@@ -45,10 +48,7 @@ impl RateLimiters {
         let outcome = match store.check(&key, limit.get()).await {
             Ok(None) => Ok(()),
             Ok(Some(delay)) => Err(Refusal::Limited(delay)),
-            Err(error) => {
-                tracing::warn!(%error, "shared request budget unavailable");
-                Err(Refusal::Unavailable)
-            }
+            Err(_) => Err(Refusal::Unavailable),
         };
         if matches!(budget, Budget::Default) {
             lease::record(match &outcome {

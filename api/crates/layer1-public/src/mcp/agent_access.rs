@@ -16,6 +16,8 @@ use layer2_core::sandbox::agent_access_tool::{
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+mod catalog;
+mod computer_recovery;
 mod deliverables;
 mod diagnostics;
 mod dispatch;
@@ -28,13 +30,19 @@ const VERSION: &str = "2025-06-18";
 const BODY_LIMIT: usize = 6 * layer2_core::document_artifacts::MAX_DOCUMENT_BYTES + 16 * 1024;
 const DEADLINE: Duration = Duration::from_secs(15);
 
+pub use computer_recovery::ComputerRecoveryTools;
+
 struct AccessState {
     auth: Arc<dyn AgentAccessToolAuthenticator>,
     admission: Arc<dyn AgentAccessToolAdmission>,
     documents: Option<Arc<layer2_core::document_artifacts::DocumentService>>,
     deliverables: Option<Arc<layer2_core::sandbox::answer_deliverables::AnswerDeliverableService>>,
     public_origin: String,
+    computer_recovery: Option<ComputerRecoveryTools>,
+    initialize_result: Value,
+    tools_list: Value,
     concurrency: tokio::sync::Semaphore,
+    waiters: tokio::sync::Semaphore,
     rate: limits::RateLimit,
 }
 
@@ -65,6 +73,31 @@ pub fn agent_delivery_tools_router(
     deliverables: Option<Arc<layer2_core::sandbox::answer_deliverables::AnswerDeliverableService>>,
     public_origin: &str,
 ) -> Router {
+    agent_platform_tools_router(
+        auth,
+        admission,
+        documents,
+        deliverables,
+        public_origin,
+        None,
+    )
+}
+
+pub fn agent_platform_tools_router(
+    auth: Arc<dyn AgentAccessToolAuthenticator>,
+    admission: Arc<dyn AgentAccessToolAdmission>,
+    documents: Option<Arc<layer2_core::document_artifacts::DocumentService>>,
+    deliverables: Option<Arc<layer2_core::sandbox::answer_deliverables::AnswerDeliverableService>>,
+    public_origin: &str,
+    computer_recovery: Option<ComputerRecoveryTools>,
+) -> Router {
+    let initialize_result = dispatch::initialize_result(documents.is_some());
+    let tools_list = dispatch::tools_list(
+        documents.is_some(),
+        deliverables.is_some(),
+        computer_recovery.is_some(),
+        admission.supports_catalog_lookup(),
+    );
     Router::new()
         .route("/api/v1/agent-tools", post(invoke))
         .layer(axum::middleware::from_fn(headers))
@@ -73,8 +106,12 @@ pub fn agent_delivery_tools_router(
             admission,
             documents,
             deliverables,
+            computer_recovery,
             public_origin: public_origin.trim_end_matches('/').to_owned(),
+            initialize_result,
+            tools_list,
             concurrency: tokio::sync::Semaphore::new(32),
+            waiters: tokio::sync::Semaphore::new(128),
             rate: limits::RateLimit::default(),
         }))
 }
@@ -99,10 +136,18 @@ async fn headers(request: Request, next: axum::middleware::Next) -> Response {
 }
 
 async fn invoke(State(state): State<Arc<AccessState>>, request: Request) -> Response {
-    let Ok(_permit) = state.concurrency.try_acquire() else {
+    let deadline = tokio::time::Instant::now() + DEADLINE;
+    let Ok(waiter) = state.waiters.try_acquire() else {
         return busy();
     };
-    match tokio::time::timeout(DEADLINE, accept(&state, request)).await {
+    // Queue before reading any body. Keep the original processing and memory bounds.
+    let Ok(Ok(_permit)) =
+        tokio::time::timeout(Duration::from_secs(2), state.concurrency.acquire()).await
+    else {
+        return busy();
+    };
+    drop(waiter);
+    match tokio::time::timeout_at(deadline, Box::pin(accept(&state, request))).await {
         Ok(response) => response,
         Err(_) => diagnostics::unavailable(diagnostics::UnavailableReason::AcceptTimeout),
     }
@@ -189,7 +234,17 @@ async fn accept(state: &AccessState, request: Request) -> Response {
     {
         return rpc_error(Value::Null, -32600, "Invalid JSON-RPC request");
     }
-    dispatch::invoke(state, &capability, rpc).await
+    let recovery = rpc.method == "tools/call"
+        && rpc.params.get("name").and_then(Value::as_str) == Some(computer_recovery::NAME);
+    // Keep the dispatcher state out of the request future on both paths.
+    let invocation = Box::pin(dispatch::invoke(state, &capability, rpc));
+    if recovery {
+        return match tokio::time::timeout(Duration::from_secs(10), invocation).await {
+            Ok(response) => response,
+            Err(_) => diagnostics::unavailable(diagnostics::UnavailableReason::AcceptTimeout),
+        };
+    }
+    invocation.await
 }
 
 #[derive(Deserialize)]

@@ -227,13 +227,17 @@ async fn mongo_api_bearer_custody_is_immutable_independent_and_shared_across_rep
     collection
         .update_one(
             doc! { "_id": binary(*original.id.as_bytes()) },
-            doc! { "$set": { "document_schema_version": 2 } },
+            doc! { "$set": { "document_schema_version": 2,
+            "expires_at": DateTime::from_system_time(original.expires_at.unwrap()) } },
         )
         .await
         .unwrap();
+    let reopened = MongoAuthStore::open(&client, &name, "api-bearer-test", &key)
+        .await
+        .unwrap();
     assert!(matches!(
-        MongoAuthStore::open(&client, &name, "api-bearer-test", &key).await,
-        Err(StoreError::Malformed(_))
+        reopened.api_bearer(&original.id).await,
+        Err(StoreError::Malformed(message)) if message.contains("unsupported document schema version")
     ));
     client.database(&name).drop().await.unwrap();
 }

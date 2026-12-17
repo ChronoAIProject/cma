@@ -13,14 +13,14 @@
   max-height: 160px;
   overflow: auto;
 }
-.share-recipient-search__list li {
+.share-recipient-search__list :is(li, [role='option']) {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   min-height: 36px;
 }
-.share-recipient-search__list li > span {
+.share-recipient-search__list :is(li, [role='option']) > span {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;

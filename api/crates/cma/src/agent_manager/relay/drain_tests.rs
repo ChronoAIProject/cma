@@ -1,12 +1,15 @@
 use super::super::*;
+use crate::store::sandbox_maintenance::mongo_integration_tests::{database, fixture};
 use crate::{agent_manager::AgentManager, sandbox::LiveAgentRegistry};
 use layer3_adapter::owner_protocol::{ReceiverRevocation, TransportAuthority};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use tower::ServiceExt;
 
 struct Receiver {
     revoked: Arc<AtomicBool>,
     lifecycle_exited: Arc<AtomicBool>,
+    attempts: AtomicUsize,
+    acknowledgement_delay: Option<Duration>,
 }
 
 struct LifecycleExit(Arc<AtomicBool>);
@@ -26,6 +29,15 @@ impl ReceiverRevocation for Receiver {
             self.lifecycle_exited.load(Ordering::Acquire),
             "receiver revoked before lifecycle join"
         );
+        let attempt = self.attempts.fetch_add(1, Ordering::Relaxed);
+        if let Some(delay) = self.acknowledgement_delay {
+            if attempt == 0 {
+                return Err(layer3_adapter::AdapterError::Unavailable(
+                    "synthetic first revoke transport failure".into(),
+                ));
+            }
+            tokio::time::sleep(delay).await;
+        }
         self.revoked.store(true, Ordering::Release);
         Ok(())
     }
@@ -38,9 +50,10 @@ fn key() -> ring::hmac::Key {
 #[tokio::test]
 #[ignore = "requires disposable Mongo replica set via CHRONO_TEST_MONGODB_URI"]
 async fn authenticated_prestop_drains_actual_managers_before_peer_takeover() {
-    use crate::store::sandbox_maintenance::mongo_integration_tests::database;
     for count in [2, 3] {
         let (mongo, name, durable) = database().await;
+        let (_, agent) = fixture(&durable, "drain").await;
+        durable.fixture_agent_placement(&agent).await;
         let mut managers = Vec::new();
         let mut instances = Vec::new();
         let mut ports = Vec::new();
@@ -101,11 +114,8 @@ async fn authenticated_prestop_drains_actual_managers_before_peer_takeover() {
             });
             managers.push(manager);
         }
-        let id = AgentId("drain-agent".into());
-        let membership = managers[0].coordinator.store.membership().await.unwrap();
-        let preferred = candidates(&id, &membership, None).unwrap()[0]
-            .instance_id
-            .clone();
+        let id = agent.id;
+        let preferred = preferred_member(managers[0].coordinator.store.as_ref(), &id).await;
         let owner = managers
             .iter()
             .position(|manager| manager.coordinator.instance_id == preferred)
@@ -117,12 +127,14 @@ async fn authenticated_prestop_drains_actual_managers_before_peer_takeover() {
             .unwrap()
             .unwrap();
         let revoked = Arc::new(AtomicBool::new(false));
-        authority
-            .register_receiver(Arc::new(Receiver {
-                revoked: revoked.clone(),
-                lifecycle_exited: lifecycle_exits[owner].clone(),
-            }))
-            .unwrap();
+        let receiver = Arc::new(Receiver {
+            revoked: revoked.clone(),
+            lifecycle_exited: lifecycle_exits[owner].clone(),
+            attempts: AtomicUsize::new(0),
+            // Exercise a valid reply beyond the independent store-operation limit.
+            acknowledgement_delay: Some(Duration::from_millis(2_500)),
+        });
+        authority.register_receiver(receiver.clone()).unwrap();
         let waiting = tokio::spawn({
             let authority = authority.clone();
             async move { authority.run(std::future::pending::<()>()).await }
@@ -149,6 +161,7 @@ async fn authenticated_prestop_drains_actual_managers_before_peer_takeover() {
         assert!(managers[owner].is_ready());
         control::drain_local(ports[owner], key()).await.unwrap();
         assert!(revoked.load(Ordering::Acquire));
+        assert_eq!(receiver.attempts.load(Ordering::Relaxed), 2);
         assert!(waiting.await.unwrap().is_err());
         assert_eq!(
             client()
@@ -189,8 +202,9 @@ async fn authenticated_prestop_drains_actual_managers_before_peer_takeover() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "requires disposable Mongo replica set via CHRONO_TEST_MONGODB_URI"]
 async fn prestop_and_main_retain_ownership_until_blocked_lifecycle_has_joined() {
-    use crate::store::sandbox_maintenance::mongo_integration_tests::database;
     let (mongo, name, durable) = database().await;
+    let (_, agent) = fixture(&durable, "blocked").await;
+    durable.fixture_agent_placement(&agent).await;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let address = format!("http://127.0.0.1:{port}");
@@ -226,7 +240,7 @@ async fn prestop_and_main_retain_ownership_until_blocked_lifecycle_has_joined() 
     manager.activate().await.unwrap();
     let authority = manager
         .coordinator
-        .acquire(&AgentId("blocked-agent".into()))
+        .acquire(&agent.id)
         .await
         .unwrap()
         .unwrap();
@@ -242,6 +256,8 @@ async fn prestop_and_main_retain_ownership_until_blocked_lifecycle_has_joined() 
         .register_receiver(Arc::new(Receiver {
             revoked: revoked.clone(),
             lifecycle_exited: exited.clone(),
+            attempts: AtomicUsize::new(0),
+            acknowledgement_delay: None,
         }))
         .unwrap();
     let updates = DurableAgentUpdateRecorder::new(Arc::new(InMemorySandboxStore::default()));
@@ -308,11 +324,19 @@ async fn prestop_and_main_retain_ownership_until_blocked_lifecycle_has_joined() 
     assert!(authority.is_current());
     assert!(!revoked.load(Ordering::Acquire));
     assert!(!exited.load(Ordering::Acquire));
-    let result = control::drain_local(port, key()).await;
-    assert!(
-        result.is_err(),
-        "incomplete drain must not return HTTP success"
-    );
+    // The first terminal drain result is final. Observe both callers waiting
+    // within that episode, then let cancellation complete before its deadline.
+    let prestop = control::drain_local(port, key());
+    tokio::pin!(prestop);
+    tokio::select! {
+        result = &mut prestop => panic!("preStop finished before lifecycle exit: {result:?}"),
+        () = authority.revoked() => (),
+    }
+    let mut shutdown = crate::shutdown::ShutdownCoordinator::new();
+    shutdown.register_lifecycle(lifecycle);
+    let mut main = Box::pin(shutdown.drain_agent_manager(Some(&manager)));
+    assert!(futures_util::poll!(&mut main).is_pending());
+    assert!(futures_util::poll!(&mut prestop).is_pending());
     assert!(!manager.is_ready());
     assert!(!authority.is_current());
     assert!(!revoked.load(Ordering::Acquire));
@@ -328,9 +352,7 @@ async fn prestop_and_main_retain_ownership_until_blocked_lifecycle_has_joined() 
         original
     );
     unblock.send(()).unwrap();
-    let mut shutdown = crate::shutdown::ShutdownCoordinator::new();
-    shutdown.register_lifecycle(lifecycle);
-    shutdown.drain_agent_manager(Some(&manager)).await.unwrap();
+    tokio::try_join!(prestop, main).unwrap();
     assert!(exited.load(Ordering::Acquire));
     assert!(revoked.load(Ordering::Acquire));
     assert!(manager

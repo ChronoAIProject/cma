@@ -1,18 +1,18 @@
 use super::*;
 
 impl AgentReadService {
-    pub(in crate::sandbox) async fn observed_command(
+    // Used inside the combined read so the command result is still private
+    // when the caller acquires the final authorization snapshot.
+    pub(in crate::sandbox) async fn observed_command_unreleased(
         &self,
         authorization: &AgentEventStreamAuthorization,
         id: &crate::ids::AgentResponseId,
-    ) -> Result<Arc<super::super::agent_io::AdmittedAgentCommand>, AgentReadError> {
+    ) -> Result<Arc<super::super::agent_observation::ObservedCommand>, AgentReadError> {
         if authorization.observing.is_none() {
             return Err(AgentReadError::NotFound);
         }
         let service = self.observation.as_ref().ok_or(AgentReadError::NotFound)?;
-        let result = service.command(authorization, id).await;
-        self.validate_event_stream(authorization).await?;
-        result
+        service.command(authorization, id).await
     }
     pub fn shared_observation_enabled(&self) -> bool {
         self.observation.is_some()
@@ -68,21 +68,37 @@ impl AgentReadService {
         tail: bool,
         visit: &mut (dyn FnMut(AgentLogEntry) -> Result<(), SandboxStoreError> + Send),
     ) -> Result<(), SandboxStoreError> {
-        if let Some(service) = &self.observation {
+        if let Some(service) = self
+            .observation
+            .as_ref()
+            .filter(|_| !super::super::agent_observation::durable_read_fallback())
+        {
+            let mut projected = Ok(());
             let page = service
                 .source_page(agent, (after, through, limit, tail), || async {
                     let mut page = Some(Vec::new());
                     let mut bytes = 0;
+                    // A later source failure takes precedence over a private projection error.
+                    let mut project = |entry| {
+                        if projected.is_ok() {
+                            projected = visit(entry);
+                        }
+                    };
                     self.visit_source_page(agent, after, through, limit, tail, &mut |entry| {
-                        bytes += serde_json::to_vec(&entry)
-                            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?
-                            .len();
-                        if bytes > super::super::agent_observation::MAX_PAGE_BYTES {
+                        if let Some(entries) = &mut page {
+                            bytes += serde_json::to_vec(&entry)
+                                .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?
+                                .len();
+                            if bytes <= super::super::agent_observation::MAX_PAGE_BYTES {
+                                entries.push(entry);
+                                return Ok(());
+                            }
+                            for buffered in entries.drain(..) {
+                                project(buffered);
+                            }
                             page = None;
                         }
-                        if let Some(page) = &mut page {
-                            page.push(entry);
-                        }
+                        project(entry);
                         Ok(())
                     })
                     .await?;
@@ -93,15 +109,9 @@ impl AgentReadService {
                 for entry in entries.iter() {
                     visit(entry.clone())?;
                 }
-                return Ok(());
             }
-            // Keep the per-Agent load guard through an oversized reread.
-            return self
-                .visit_source_page(agent, after, through, limit, tail, visit)
-                .await;
+            return projected;
         }
-        // Oversized original payloads stay on the existing separately bounded
-        // visitor path. Never turn them into a cache or subscriber queue exception.
         self.visit_source_page(agent, after, through, limit, tail, visit)
             .await
     }

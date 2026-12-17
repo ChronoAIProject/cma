@@ -1,16 +1,16 @@
 use super::{
-    journal_fixture::Fixture,
+    journal_fixture::{definition, Fixture},
     normalization_tests::{channel, raw},
-    Dispatch, InboxLaunch, InboxReader,
+    Dispatch, GatewayError, InboxLaunch, InboxReader,
 };
-use crate::connections::store::index_id;
-use cmaeg_core::{activity::ActivityKind, seal::ReplyAddress};
+use crate::{connections::store::index_id, ingress::admission::Refusal};
+use cmaeg_core::{activity::ActivityKind, channel::PartitionKey, seal::ReplyAddress};
 use serde_json::json;
 #[tokio::test]
 async fn discord_quote_projection_is_fixed_at_inbox_capture_and_replay_cannot_upgrade_it() {
     for enabled in [false, true] {
         let mut f = Fixture::new().await;
-        f.api.quoted_context = enabled;
+        f.api.legacy_quote_writer = !enabled;
         let journal = f.acquire().await.unwrap();
         let mut event = raw();
         event["id"] = f.message_id().into();
@@ -53,7 +53,7 @@ async fn discord_quote_projection_is_fixed_at_inbox_capture_and_replay_cannot_up
         let original_activity = serde_json::to_vec(&first.request.activity).unwrap();
         journal.release().await.unwrap();
         drop(journal);
-        f.api.quoted_context = !enabled;
+        f.api.legacy_quote_writer = enabled;
         let journal = f.acquire().await.unwrap();
         journal
             .persist_message(&journal.authority, &dispatch)
@@ -75,4 +75,44 @@ async fn discord_quote_projection_is_fixed_at_inbox_capture_and_replay_cannot_up
         };
         assert_eq!(replay.source_bytes, original_bytes);
     }
+}
+
+#[tokio::test]
+async fn replay_of_quoted_message_preserves_missing_thread_evidence_refusal() {
+    let f = Fixture::new().await;
+    let mut original = definition();
+    original.partition.key = PartitionKey::Thread;
+    f.replace(&original);
+    let journal = f.acquire().await.unwrap();
+    let mut data = raw();
+    data["id"] = f.message_id().into();
+    data["type"] = 19.into();
+    data["message_reference"] = json!({"type":0,"message_id":"600","channel_id":"99"});
+    let mut dispatch = Dispatch {
+        name: "MESSAGE_CREATE".into(),
+        sequence: 1,
+        data,
+    };
+    let id = index_id(
+        "discord-native-message-v1",
+        &[&f.record, "77", dispatch.message_id().unwrap()],
+    );
+    let reader = InboxReader::new(f.store.channels.clone(), f.store.keys.clone());
+    let now = (f.store.clock)() / 1000;
+    for sequence in [1, 2] {
+        dispatch.sequence = sequence;
+        journal
+            .persist_message(&journal.authority, &dispatch)
+            .await
+            .unwrap();
+        assert!(matches!(
+            reader.load(&id, channel(), now).await.unwrap(),
+            InboxLaunch::Refused(Refusal::ThreadEvidenceUnavailable)
+        ));
+    }
+    dispatch.data["message_reference"]["message_id"] = "601".into();
+    assert!(matches!(
+        journal.persist_message(&journal.authority, &dispatch).await,
+        Err(GatewayError::Protocol)
+    ));
 }

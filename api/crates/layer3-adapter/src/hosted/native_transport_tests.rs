@@ -8,7 +8,7 @@ use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},
     Mutex as StdMutex,
 };
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio_tungstenite::{
     accept_hdr_async,
     tungstenite::{
@@ -24,6 +24,7 @@ const ERROR_SECRET: &str = "fixture-sensitive-error-body";
 enum Mode {
     Success,
     Persistent,
+    Forward(std::net::SocketAddr),
     ReplaceOnOpen,
     Forbidden,
     Throttled,
@@ -43,11 +44,17 @@ enum Mode {
 
 #[derive(Default)]
 struct State {
+    desktop_readiness: std::sync::Mutex<&'static str>,
     replaced: AtomicBool,
     wrong_owner: AtomicBool,
+    duplicate_owned_pod: AtomicBool,
     restarted: AtomicBool,
+    stop_forwarders: tokio::sync::Notify,
     missing_incarnation: AtomicBool,
     hold_response: AtomicBool,
+    hold_open_response: AtomicBool,
+    retained_evidence: AtomicBool,
+    startup_policy: StdMutex<Option<bool>>,
     hold_next_pod_reply: AtomicBool,
     pod_reply_entered: tokio::sync::Notify,
     pod_reply_release: tokio::sync::Notify,
@@ -60,8 +67,11 @@ struct State {
     reject_next_upgrade: AtomicBool,
     fault: AtomicUsize,
     pod_reads: AtomicUsize,
+    pod_list_reads: AtomicUsize,
+    pod_get_reads: AtomicUsize,
     opened: AtomicUsize,
     active: AtomicUsize,
+    peak_active: AtomicUsize,
     requests: StdMutex<Vec<String>>,
     runtimes: StdMutex<BTreeMap<String, String>>,
 }
@@ -71,7 +81,7 @@ impl Drop for Active {
         self.0.active.fetch_sub(1, Ordering::SeqCst);
     }
 }
-struct Fixture {
+pub(in crate::hosted::provider_transport) struct Fixture {
     transport: Arc<ProviderHostedControlTransport>,
     state: Arc<State>,
     task: tokio::task::JoinHandle<()>,
@@ -82,42 +92,30 @@ impl Drop for Fixture {
     }
 }
 
-fn handle() -> RuntimeHandle {
-    RuntimeHandle::new("agent-sandbox:claimed:sandbox-uid")
-}
-fn object(name: &str) -> Value {
-    json!({"apiVersion":"agents.x-k8s.io/v1beta1","kind":"Sandbox",
-        "metadata":{"name":name,"namespace":"fixture","uid":sandbox_uid(name),"resourceVersion":"7","generation":1,
-            "labels":{"cma/control-plane":"fixture"}},
-        "status":{"conditions":[{"type":"Ready","status":"True","observedGeneration":1}]}})
-}
-fn sandbox_uid(name: &str) -> String {
-    if name == "claimed" {
-        "sandbox-uid".into()
-    } else {
-        format!("{name}-uid")
-    }
-}
-fn name_hash(name: &str) -> String {
-    let hash = name.bytes().fold(2_166_136_261u32, |hash, byte| {
-        (hash ^ u32::from(byte)).wrapping_mul(16_777_619)
-    });
-    format!("{hash:08x}")
-}
-fn pods(state: &State, name: &str) -> Value {
-    json!({"apiVersion":"v1","kind":"PodList","metadata":{"resourceVersion":"8"},"items":[{
-        "metadata":{"name":format!("{name}-pod"),"namespace":"fixture","uid":if state.replaced.load(Ordering::SeqCst) {"replacement-pod"} else {"original-pod"},
-            "labels":{"cma/control-plane":"fixture","agents.x-k8s.io/sandbox-name-hash":name_hash(name)},
-            "ownerReferences":[{"apiVersion":"agents.x-k8s.io/v1beta1","kind":"Sandbox","name":name,
-                "uid":if state.wrong_owner.load(Ordering::SeqCst) {"foreign-owner".to_string()} else {sandbox_uid(name)},"controller":true}]},
-        "status":{"phase":"Running","podIP":"10.0.0.1","conditions":[{"type":"Ready","status":"True"}],
-        "containerStatuses":[{"name":"runtime","image":"runtime","imageID":"sha256:runtime","ready":true,
-            "restartCount":if state.restarted.load(Ordering::SeqCst) {1} else {0},
-            "containerID":if state.missing_incarnation.load(Ordering::SeqCst) {""} else if state.restarted.load(Ordering::SeqCst) {"containerd://replacement"} else {"containerd://original"},
-            "state":{"running":{}}}]}}]})
-}
-
+#[path = "native_transport_discovery_fixture.rs"]
+mod discovery_fixture;
+use discovery_fixture::{handle, name_hash, object, pod, pods, sandbox_uid};
 impl Fixture {
+    pub(in crate::hosted::provider_transport) async fn forward_to(
+        address: std::net::SocketAddr,
+    ) -> (Self, Arc<ProviderHostedControlTransport>, RuntimeEndpoint) {
+        use crate::hosted::HostedControlTransport as _;
+
+        let fixture = Self::start(
+            Mode::Forward(address),
+            NativeRuntimeTransport::KubernetesPortforward,
+        )
+        .await;
+        fixture
+            .transport
+            .bind_native_runtime(&handle(), "sandbox-fixture", &"a".repeat(64))
+            .await
+            .unwrap();
+        let endpoint = fixture.endpoint().await;
+        let transport = fixture.transport.clone();
+        (fixture, transport, endpoint)
+    }
+
     async fn start(mode: Mode, transport_mode: NativeRuntimeTransport) -> Self {
         Self::with_capacity(mode, transport_mode, Default::default()).await
     }
@@ -144,6 +142,7 @@ impl Fixture {
                 template_network_policy: None,
                 template_fs_group_change_policy: None,
                 native_claim_guard_enabled: false,
+                native_resume_placement_enabled: false,
                 runtime_startup_breaker_enabled: false,
                 control_key: "fixture".repeat(8),
             },
@@ -185,6 +184,27 @@ impl Fixture {
     }
     async fn endpoint(&self) -> RuntimeEndpoint {
         self.transport.endpoint(&handle()).await.unwrap()
+    }
+    async fn restart_container(&self) {
+        self.state.restarted.store(true, Ordering::SeqCst);
+        self.state.stop_forwarders.notify_waiters();
+        self.drained().await;
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                let state = self.transport.state.lock().await;
+                if state
+                    .native_http
+                    .values()
+                    .all(|slot| !slot.has_idle_live_connection())
+                {
+                    break;
+                }
+                drop(state);
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("old exec streams must close on container restart");
     }
     async fn drained(&self) {
         tokio::time::timeout(Duration::from_secs(2), async {
@@ -247,19 +267,19 @@ async fn api_request(
         let token = state.runtimes.lock().unwrap()[name].clone();
         assert!(!text.contains(&token));
         if is_exec {
-            assert_eq!(
-                url.query_pairs()
-                    .filter(|(k, _)| k == "command")
-                    .map(|(_, v)| v.into_owned())
-                    .collect::<Vec<_>>(),
-                [
-                    "/usr/bin/python3",
-                    "-I",
-                    "-u",
-                    "-c",
-                    crate::runtime_control_relay::SCRIPT
-                ]
-            );
+            let command: Vec<_> = url
+                .query_pairs()
+                .filter(|(key, _)| key == "command")
+                .map(|(_, value)| value.into_owned())
+                .collect();
+            if matches!(mode, Mode::SilentClose | Mode::ErrorChannel)
+                && state.opened.load(Ordering::SeqCst) != 0
+            {
+                assert_eq!(state.opened.load(Ordering::SeqCst), 1);
+                assert_eq!(command, crate::runtime_control_relay::command());
+            } else {
+                assert_eq!(command, crate::runtime_control_relay::native_command());
+            }
             let fields: std::collections::BTreeMap<_, _> = url.query_pairs().collect();
             assert_eq!(fields.get("container").map(|v| v.as_ref()), Some("runtime"));
             assert_eq!(fields.get("stdin").map(|v| v.as_ref()), Some("true"));
@@ -306,9 +326,13 @@ async fn api_request(
             assert!(preparing.is_some(), "unexpected upgrade failure");
             return;
         };
-        state.active.fetch_add(1, Ordering::SeqCst);
+        let current = state.active.fetch_add(1, Ordering::SeqCst) + 1;
+        state.peak_active.fetch_max(current, Ordering::SeqCst);
         let _active = Active(state.clone());
-        serve_forwarder(ws, mode, is_exec, state, token).await;
+        tokio::select! {
+            _ = state.stop_forwarders.notified() => {}
+            _ = serve_forwarder(ws, mode, is_exec, state.clone(), token) => {}
+        }
     } else {
         if matches!(mode, Mode::StallAfterOpen) && state.opened.load(Ordering::SeqCst) > 0 {
             std::future::pending::<()>().await;
@@ -317,9 +341,20 @@ async fn api_request(
             path.strip_prefix("/apis/agents.x-k8s.io/v1beta1/namespaces/fixture/sandboxes/")
         {
             object(name)
+        } else if let Some(pod_path) = path.strip_prefix("/api/v1/namespaces/fixture/pods/") {
+            state.pod_reads.fetch_add(1, Ordering::SeqCst);
+            state.pod_get_reads.fetch_add(1, Ordering::SeqCst);
+            if state.hold_next_pod_reply.swap(false, Ordering::SeqCst) {
+                state.pod_reply_entered.notify_one();
+                state.pod_reply_release.notified().await;
+            }
+            let pod_name = pod_path.split('?').next().unwrap();
+            let name = pod_name.strip_suffix("-pod").unwrap_or(pod_name);
+            pod(&state, name)
         } else {
             assert!(path.starts_with("/api/v1/namespaces/fixture/pods?"));
             state.pod_reads.fetch_add(1, Ordering::SeqCst);
+            state.pod_list_reads.fetch_add(1, Ordering::SeqCst);
             if state.hold_next_pod_reply.swap(false, Ordering::SeqCst) {
                 state.pod_reply_entered.notify_one();
                 state.pod_reply_release.notified().await;
@@ -364,7 +399,8 @@ async fn serve_forwarder(
         } else {
             b"CMA-EXEC-1\n"
         });
-        if ws.send(Message::Binary(marker)).await.is_err() {
+        // A relay startup failure has no readiness marker on either exec attempt.
+        if !matches!(mode, Mode::ErrorChannel) && ws.send(Message::Binary(marker)).await.is_err() {
             return;
         }
         if matches!(mode, Mode::BufferedExit) {
@@ -398,7 +434,13 @@ async fn serve_forwarder(
         };
         error.extend_from_slice(detail.as_bytes());
         let _ = ws.send(Message::Binary(error)).await;
-        while ws.next().await.is_some_and(|value| value.is_ok()) {}
+        while let Some(Ok(frame)) = ws.next().await {
+            if let Message::Binary(bytes) = frame {
+                if let Some(stdin) = bytes.strip_prefix(&[0]) {
+                    state.runtime_bytes.fetch_add(stdin.len(), Ordering::SeqCst);
+                }
+            }
+        }
         return;
     }
     if matches!(mode, Mode::BufferedHistoryExit) {
@@ -456,39 +498,24 @@ async fn serve_forwarder(
         }
     };
     // Runtime completion still lets the bridge drain its final response bytes.
-    let runtime = serve_runtime(runtime, mode, state.clone(), token);
+    let runtime = async {
+        if let Mode::Forward(address) = mode {
+            let mut upstream = tokio::net::TcpStream::connect(address).await.unwrap();
+            upstream.set_nodelay(true).unwrap();
+            let mut runtime = runtime;
+            match tokio::io::copy_bidirectional(&mut runtime, &mut upstream).await {
+                Ok(_) => (),
+                Err(error) if error.kind() == std::io::ErrorKind::ConnectionReset => (),
+                Err(error) => panic!("runtime tunnel relay failed: {error}"),
+            }
+        } else {
+            serve_runtime(runtime, mode, state.clone(), token).await;
+        }
+    };
     tokio::pin!(bridge, runtime);
     tokio::select! {
         _ = &mut bridge => {},
         _ = &mut runtime => { bridge.await; }
-    }
-}
-
-async fn read_request(stream: &mut (impl AsyncRead + Unpin)) -> Option<String> {
-    let mut request = Vec::new();
-    let mut buffer = [0; 4096];
-    loop {
-        let count = stream.read(&mut buffer).await.ok()?;
-        if count == 0 {
-            return None;
-        }
-        request.extend_from_slice(&buffer[..count]);
-        assert!(request.len() < 64 * 1024);
-        if let Some(end) = request.windows(4).position(|w| w == b"\r\n\r\n") {
-            let head = String::from_utf8_lossy(&request[..end]);
-            let length = head
-                .lines()
-                .find_map(|line| {
-                    line.to_ascii_lowercase()
-                        .strip_prefix("content-length: ")
-                        .map(str::to_owned)
-                })
-                .map(|s| s.parse::<usize>().unwrap())
-                .unwrap_or(0);
-            if request.len() >= end + 4 + length {
-                return String::from_utf8(request).ok();
-            }
-        }
     }
 }
 
@@ -509,6 +536,9 @@ mod desktop_tests;
 
 #[path = "native_transport_cases.rs"]
 mod cases;
+
+#[path = "native_startup_policy_tests.rs"]
+mod startup_policy;
 
 #[path = "native_capacity_tests.rs"]
 mod capacity_tests;

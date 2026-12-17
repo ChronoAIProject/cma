@@ -1,4 +1,6 @@
 use super::*;
+use crate::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+use crate::sandbox::runtime_update_lifecycle_tests::successor;
 
 #[tokio::test]
 async fn terminal_only_recovery_preserves_deleted_rows_and_delivery_history() {
@@ -35,17 +37,24 @@ async fn terminal_only_recovery_preserves_deleted_rows_and_delivery_history() {
             proof: native_proof,
             snapshot: before.clone(),
             target_runtime_version: "image-latest".into(),
+            released_runtime: None,
             automatic: false,
             requested_at: NOW.into(),
         })
         .await
         .unwrap();
-    let Some(crate::sandbox::SandboxLifecycleOperation::ImageRotation { identity, .. }) =
-        admitted.lifecycle.operation
-    else {
-        panic!()
-    };
-    assert!(identity.agents.is_empty());
+    let lease = admitted
+        .in_flight_operation()
+        .expect("numbered update custody");
+    assert_eq!(lease.op_kind, MajorOpKind::UpdateSandboxImage);
+    assert_eq!(lease.phase, OpExecPhase::Executing);
+    assert_eq!(
+        admitted.admitted_runtime_update_target(),
+        Some("image-latest")
+    );
+    let recovery = admitted.lifecycle.unpublished_recovery.as_ref().unwrap();
+    assert_eq!(recovery.operation_id, lease.op_id);
+    assert!(recovery.proof.conversations.is_empty());
     for original in &before.agents {
         assert_eq!(
             store.get_agent(&original.id).await.unwrap().as_ref(),
@@ -102,12 +111,7 @@ async fn explicit_recovery_pins_requested_latest_while_automatic_recovery_keeps_
         let (store, id) = fixture();
         let store = Arc::new(store);
         let before = store.get_sandbox(&id).await.unwrap().unwrap();
-        let latest = if automatic {
-            before.runtime.as_ref().unwrap().runtime_version.clone()
-        } else {
-            "image-latest".into()
-        };
-        let service = SandboxRuntimeUpdateService::new(store.clone(), latest)
+        let service = SandboxRuntimeUpdateService::new(store.clone(), "image-latest".into())
             .with_unpublished_recovery(Arc::new(VerifyOriginalProcesses));
         let after = if automatic {
             service.recover_failed_unpublished(&id).await.unwrap()
@@ -135,7 +139,7 @@ async fn explicit_recovery_pins_requested_latest_while_automatic_recovery_keeps_
 
 #[tokio::test]
 async fn automatic_recovery_does_not_race_an_explicit_upgrade_for_an_obsolete_target() {
-    let (store, id) = fixture();
+    let (store, id) = stalled_reopen_fixture();
     let store = Arc::new(store);
     let before = store.get_sandbox(&id).await.unwrap().unwrap();
     let service = SandboxRuntimeUpdateService::new(store.clone(), "new-deployment-image".into())
@@ -159,10 +163,12 @@ async fn generic_saves_cannot_bypass_recovery_admission_or_quiescence_audit() {
         proof: proof(&snapshot),
         snapshot: snapshot.clone(),
         target_runtime_version: "image-latest".into(),
+        released_runtime: None,
         automatic: false,
         requested_at: NOW.into(),
     };
-    let admitted = crate::sandbox::apply_unpublished_runtime_recovery(&snapshot, &request)
+    let lease = successor(&snapshot.sandbox, MajorOpKind::UpdateSandboxImage);
+    let admitted = crate::sandbox::apply_unpublished_runtime_recovery(&snapshot, &request, lease)
         .unwrap()
         .sandbox;
     assert!(matches!(
@@ -198,11 +204,12 @@ async fn generic_saves_cannot_bypass_recovery_admission_or_quiescence_audit() {
         conversations: proof.conversations.clone(),
         completed_at: NOW.into(),
     };
+    let lease = current.in_flight_operation().unwrap();
     let mut next = current.clone();
     next.complete_unpublished_runtime_quiescence(
         receipt.clone(),
-        "recovery-worker",
-        current.work.lease.as_ref().unwrap().fence,
+        &lease.owner_member,
+        lease.op_fence,
         NOW.into(),
     )
     .unwrap();
@@ -218,6 +225,7 @@ async fn generic_saves_cannot_bypass_recovery_admission_or_quiescence_audit() {
         store
             .commit(SandboxTransaction::SaveSandboxAndAppend {
                 command_revival: None,
+                released_runtime: None,
                 expected_revision: current.revision,
                 sandbox: Box::new(next.clone()),
                 event_at: NOW.into(),
@@ -235,17 +243,13 @@ async fn generic_saves_cannot_bypass_recovery_admission_or_quiescence_audit() {
             agents: vec![],
             agent_scope: SandboxLifecycleAgentScope::Touched,
             appended_at: NOW.into(),
-            events: vec![
-                event,
-                SandboxEventKind::WorkStepCompleted {
-                    step: SandboxWorkStep::RunLifecycleOperation,
-                },
-            ],
+            events: vec![event],
         })
         .await
         .unwrap();
     assert_eq!(store.get_sandbox(&id).await.unwrap().unwrap(), next);
     let revision = next.revision;
-    next.begin_retirement(NOW.into()).unwrap();
+    let retirement = successor(&next, MajorOpKind::RetireSandbox);
+    next.begin_retirement(NOW.into(), retirement).unwrap();
     store.save_sandbox(revision, next).await.unwrap();
 }

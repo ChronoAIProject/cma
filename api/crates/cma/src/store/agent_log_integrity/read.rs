@@ -129,3 +129,15 @@ pub(in crate::store) async fn legacy_proof_for_context(
     let trusted = proof.is_some() && store.bounded_log_enabled(agent_id);
     Ok(trusted)
 }
+
+pub(in crate::store) async fn preview_legacy_proof(
+    store: &MongoSandboxStore,
+    agent: &Agent,
+    row: &Document,
+    session: &mut mongodb::ClientSession,
+    budget: &mut crate::store::agent_log_segments::capture::preview_budget::PreviewBudget,
+) -> Result<(), TransactionLogError> {
+    proof::read_only_summary_budgeted(store, agent, row, session, true, Some(budget))
+        .await
+        .map(|_| ())
+}

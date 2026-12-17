@@ -13,8 +13,11 @@ impl DiscordRest {
         channel: &str,
         original: &str,
         prepared: &PreparedVoice,
+        nonce: Option<&str>,
     ) -> Result<String, RestError> {
-        if ![bot, channel, original].into_iter().all(valid_id) {
+        if ![bot, channel, original].into_iter().all(valid_id)
+            || nonce.is_some_and(|value| value.is_empty() || value.len() > 25)
+        {
             return Err(RestError::Rejected);
         }
         let file = prepared.file();
@@ -22,13 +25,17 @@ impl DiscordRest {
         self.ready(token)?;
         self.verify_bot(token, bot).await?;
         self.ready(token)?;
-        let payload = json!({
+        let mut payload = json!({
             "flags": FLAG,
             "allowed_mentions":{"parse":[],"replied_user":false},
             "message_reference":{"message_id":original,"channel_id":channel,"fail_if_not_exists":true},
             "attachments":[{"id":0,"filename":file.filename,
                 "duration_secs":metadata.duration_secs,"waveform":metadata.waveform}]
         });
+        if let Some(nonce) = nonce {
+            payload["nonce"] = json!(nonce);
+            payload["enforce_nonce"] = json!(true);
+        }
         let file_part = reqwest::multipart::Part::bytes(file.bytes.clone())
             .file_name(file.filename.clone())
             .mime_str(&file.mime)

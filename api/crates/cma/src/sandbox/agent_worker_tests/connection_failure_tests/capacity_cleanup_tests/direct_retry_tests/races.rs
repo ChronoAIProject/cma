@@ -1,28 +1,13 @@
 //! A selection observation cannot authorize changed authority or corrupt history.
 use super::*;
 
-fn with_expected_quarantine(mut captured: Document) -> Document {
-    let field = "agent_log_integrity_quarantine_v1";
-    assert!(!captured.contains_key(field));
-    let agent: Agent =
-        mongodb::bson::deserialize_from_bson(captured.get("record").unwrap().clone()).unwrap();
-    captured.insert(
-        field,
-        doc! {
-            "format": 1_i64,
-            "reason": "integrity_validation_failed",
-            "observed_head": i64::try_from(agent.conversation.last_seq).unwrap(),
-        },
-    );
-    captured
-}
-
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn selected_retry_revalidates_revision_identity_work_lease_head_and_tail() {
     let f = Fixture::new().await;
-    let (current, now) = f.marked_claim().await;
-    let proposal = f.selected(&current, now).await;
+    let proposal = f.marked_claim().await;
+    let current = &proposal.agent;
+    let now = SystemTime::now();
     let db = f.client.database(&f.name);
     let agents = db.collection::<Document>("agents");
     let logs = db.collection::<Document>("agent_log");
@@ -37,7 +22,7 @@ async fn selected_retry_revalidates_revision_identity_work_lease_head_and_tail()
     let tail = logs.find_one(tail_filter.clone()).await.unwrap().unwrap();
     for variant in 0..10 {
         let mut request = proposal.clone();
-        let mut changed = current.clone();
+        let mut changed = (*current).clone();
         match variant {
             0 => {
                 changed.revision += 1;
@@ -50,22 +35,24 @@ async fn selected_retry_revalidates_revision_identity_work_lease_head_and_tail()
                     .await
                     .unwrap();
             }
-            1 => request.holder = "different-worker".into(),
-            2 => request.fence += 1,
+            1 => request.lease.owner_member = "different-worker".into(),
+            2 => request.lease.op_fence += 1,
             3 => request.agent.owner = SubjectId("different-owner".into()),
-            4 => request.agent.work.step = AgentWorkStep::RemoveHome,
+            4 => request.lease.op_kind = MajorOpKind::DeleteAgent,
             5 => {
-                request.appended_at = current.work.lease.as_ref().unwrap().expires_at.clone();
-                request.agent.updated_at = request.appended_at.clone();
-                request.agent.work.ready_at = rfc3339_at(now + Duration::from_secs(19 * 60));
-            }
-            6 => {
-                changed.work.lease.as_mut().unwrap().holder = "new-holder".into();
                 agents
                     .update_one(
                         agent_filter.clone(),
-                        doc! {"$set": {"work_lease_holder": "new-holder",
-                        "record": serialize_to_bson(&changed).unwrap()}},
+                        doc! {"$set": {"op_lease.lease_until_ms": 0_i64}},
+                    )
+                    .await
+                    .unwrap();
+            }
+            6 => {
+                agents
+                    .update_one(
+                        agent_filter.clone(),
+                        doc! {"$set": {"op_lease.owner_member": "new-holder"}},
                     )
                     .await
                     .unwrap();
@@ -74,9 +61,10 @@ async fn selected_retry_revalidates_revision_identity_work_lease_head_and_tail()
                 let mut entry: AgentLogEntry =
                     mongodb::bson::deserialize_from_bson(tail.get("record").unwrap().clone())
                         .unwrap();
-                if let AgentLogKind::WorkStepFailed { failure, .. } = &mut entry.kind {
-                    failure.detail.push('!');
-                }
+                let AgentLogKind::ToolOutputReported { output, .. } = &mut entry.kind else {
+                    panic!("full-history fixture must end in recorded output");
+                };
+                output.text.push('!');
                 logs.update_one(
                     tail_filter.clone(),
                     doc! {"$set": {"record": serialize_to_bson(&entry).unwrap()}},
@@ -114,16 +102,14 @@ async fn selected_retry_revalidates_revision_identity_work_lease_head_and_tail()
             .await
             .unwrap()
             .unwrap();
-        let result = f.h.store.commit_agent_work(request).await;
-        assert!(result.is_err(), "variant {variant}");
-        // Only damaged history persists quarantine. Ordinary authority races
-        // must leave the complete envelope, including metadata, unchanged.
-        let expected = if matches!(variant, 7 | 8) {
-            assert!(matches!(result, Err(SandboxStoreError::Corrupt(_))));
-            with_expected_quarantine(expected)
-        } else {
-            expected
-        };
+        let result = f.retry(&f.scope.harness.store, &request).await;
+        assert_ne!(result, Ok(TransitionOutcome::Applied), "variant {variant}");
+        if matches!(variant, 7 | 8) {
+            assert!(matches!(
+                result,
+                Err(SandboxStoreError::Corrupt(_) | SandboxStoreError::SequenceConflict)
+            ));
+        }
         assert_eq!(
             agents
                 .find_one(agent_filter.clone())
@@ -140,8 +126,11 @@ async fn selected_retry_revalidates_revision_identity_work_lease_head_and_tail()
         logs.delete_many(doc! {"agent_id": current.id.as_str(), "seq": {"$gte": current.conversation.last_seq as i64}}).await.unwrap();
         logs.insert_one(tail.clone()).await.unwrap();
     }
-    f.h.store.commit_agent_work(proposal).await.unwrap();
-    assert_retry(&current, &f.h.stored(&current.id).await, 30);
+    assert_eq!(
+        f.retry(&f.scope.harness.store, &proposal).await.unwrap(),
+        TransitionOutcome::Applied
+    );
+    assert_retry(current, &f.scope.harness.stored(&current.id).await, 60);
     f.cleanup().await;
 }
 
@@ -149,8 +138,9 @@ async fn selected_retry_revalidates_revision_identity_work_lease_head_and_tail()
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn selected_retry_still_checks_gaps_schema_extra_tail_and_physical_limits() {
     let f = Fixture::new().await;
-    let (current, now) = f.marked_claim().await;
-    let proposal = f.selected(&current, now).await;
+    let proposal = f.marked_claim().await;
+    let current = &proposal.agent;
+    let now = SystemTime::now();
     let db = f.client.database(&f.name);
     let agents = db.collection::<Document>("agents");
     let logs = db.collection::<Document>("agent_log");
@@ -219,7 +209,7 @@ async fn selected_retry_still_checks_gaps_schema_extra_tail_and_physical_limits(
             .await
             .unwrap()
             .unwrap();
-        let result = f.h.store.commit_agent_work(proposal.clone()).await;
+        let result = f.retry(&f.scope.harness.store, &proposal).await;
         assert!(result.is_err(), "variant {variant}");
         match variant {
             0 => assert_eq!(result, Err(SandboxStoreError::SequenceConflict)),
@@ -232,7 +222,7 @@ async fn selected_retry_still_checks_gaps_schema_extra_tail_and_physical_limits(
                 .await
                 .unwrap()
                 .unwrap(),
-            with_expected_quarantine(expected),
+            expected,
             "variant {variant}"
         );
         agents
@@ -251,7 +241,10 @@ async fn selected_retry_still_checks_gaps_schema_extra_tail_and_physical_limits(
         .await
         .unwrap();
     }
-    f.h.store.commit_agent_work(proposal).await.unwrap();
-    assert_retry(&current, &f.h.stored(&current.id).await, 30);
+    assert_eq!(
+        f.retry(&f.scope.harness.store, &proposal).await.unwrap(),
+        TransitionOutcome::Applied
+    );
+    assert_retry(current, &f.scope.harness.stored(&current.id).await, 60);
     f.cleanup().await;
 }

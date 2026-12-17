@@ -60,6 +60,7 @@ async fn native_lark_image_replacements_change_counts_preserve_custody_and_confi
                     channel: &f.channel,
                     first_send_done: false,
                     gate: &gate,
+                    wire: None,
                 };
                 let sent = sender.reply(&ctx, &f.event, &message(before)).await.0;
                 let reference = sent
@@ -157,6 +158,7 @@ async fn native_lark_replacement_preflight_gate_and_partial_upload_preserve_orig
             channel: &f.channel,
             first_send_done: false,
             gate: &gate,
+            wire: None,
         };
         let sent = sender.reply(&ctx, &f.event, &message(1)).await.0;
         let reference = sent
@@ -221,6 +223,7 @@ async fn native_lark_image_replacement_unknown_patch_never_reuploads_or_replays(
         channel: &f.channel,
         first_send_done: false,
         gate: &gate,
+        wire: None,
     };
     let sent = sender.reply(&ctx, &f.event, &message(1)).await.0;
     let reference = sent
@@ -253,6 +256,7 @@ async fn native_lark_image_replacement_stops_on_source_or_consumer_revocation_be
             channel: &f.channel,
             first_send_done: false,
             gate: &gate,
+            wire: None,
         };
         let sent = sender.reply(&ctx, &f.event, &message(1)).await.0;
         let reference = sent

@@ -1,5 +1,50 @@
 use super::*;
 
+#[test]
+fn agent_tools_setup_fits_a_two_mib_stack() {
+    // Bound inline storage before polling so a regression can fail without
+    // aborting the test binary on platforms with different poll frame sizes.
+    fn future_size<Input, Output>(_: impl FnOnce(Input) -> Output) -> usize {
+        std::mem::size_of::<Output>()
+    }
+    let handler_size =
+        future_size(|(state, request)| crate::mcp::agent_access::invoke(state, request));
+    assert!(
+        handler_size < 64 * 1024,
+        "Agent Tools handler future is {handler_size} bytes"
+    );
+
+    std::thread::Builder::new()
+        .stack_size(2 * 1024 * 1024)
+        .spawn(|| {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(async {
+                    let stub = Stub::new(false);
+                    let app = stub.router();
+                    let initialize = rpc(
+                        "initialize",
+                        json!({"protocolVersion": VERSION, "capabilities": {}, "clientInfo": {"name": "fixture"}}),
+                    );
+                    let initialized = app.clone().oneshot(request(&stub, &initialize)).await.unwrap();
+                    assert_eq!(initialized.status(), StatusCode::OK);
+                    assert_eq!(body(initialized).await["result"]["protocolVersion"], VERSION);
+
+                    let listed = app.oneshot(request(&stub, &rpc("tools/list", json!({})))).await.unwrap();
+                    assert_eq!(listed.status(), StatusCode::OK);
+                    assert_eq!(
+                        body(listed).await["result"]["tools"][0]["name"],
+                        "agent_key_scope_revision"
+                    );
+                });
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
 #[tokio::test]
 async fn authentication_accepts_only_one_exact_agent_bearer_header() {
     let stub = Stub::new(true);

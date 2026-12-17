@@ -46,11 +46,52 @@ async fn running(
 fn head(agent: &Agent) -> CommandReconcileHead {
     CommandReconcileHead {
         agent_id: agent.id.clone(),
+        sandbox_id: Some(agent.sandbox_id.clone()),
         last_seq: agent.conversation.last_seq,
-        live: agent.status.is_live(),
+        status: agent.status,
+        working_without_approval: agent.status == AgentStatus::Working,
         runtime_generation: agent.conversation.runtime_generation,
         active_turn: agent.conversation.active_turn,
     }
+}
+
+#[tokio::test]
+async fn only_executing_messages_can_coalesce_progress_before_the_next_fold() {
+    let (_, agent, mut command, lease) = running(false).await;
+    let mut next = head(&agent);
+    next.last_seq += 1;
+    command.work.observation.as_mut().unwrap().delivery = AgentOperationDelivery::ExecutionObserved;
+    assert!(command.streaming_progress(&next));
+    assert!(!command.reconciliation_current(&next));
+    for change in 0..6 {
+        let mut changed = next.clone();
+        match change {
+            0 => changed.active_turn = None,
+            1 => changed.active_turn = Some(next.active_turn.unwrap() + 1),
+            2 => changed.runtime_generation = Some(next.runtime_generation.unwrap() + 1),
+            3 => changed.working_without_approval = false,
+            4 => changed.last_seq -= 2,
+            _ => changed.agent_id = crate::AgentId::generate(),
+        }
+        assert!(!command.streaming_progress(&changed));
+    }
+    let mut other = command.clone();
+    other.receipt.envelope.command = AgentCommand::Interrupt;
+    assert!(!other.streaming_progress(&next));
+    let mut claimed = command.clone();
+    claimed.work.lease = Some(lease);
+    assert!(!claimed.streaming_progress(&next));
+    for status in [
+        AgentResponseStatus::WaitingAction,
+        AgentResponseStatus::Cancelled,
+        AgentResponseStatus::Completed,
+    ] {
+        let mut changed = command.clone();
+        changed.status = status;
+        assert!(!changed.streaming_progress(&next));
+    }
+    command.work.observation.as_mut().unwrap().delivery = AgentOperationDelivery::WriteConfirmed;
+    assert!(!command.streaming_progress(&next));
 }
 
 #[tokio::test]
@@ -68,7 +109,7 @@ async fn current_predicate_requires_every_reconciliation_invariant() {
     wrong.last_seq -= 1;
     assert!(!command.reconciliation_current(&wrong));
     let mut wrong = current.clone();
-    wrong.live = false;
+    wrong.status = AgentStatus::Stopped;
     assert!(!command.reconciliation_current(&wrong));
     for generation in [None, Some(current.runtime_generation.unwrap() + 1)] {
         let mut wrong = current.clone();
@@ -133,9 +174,7 @@ async fn generated_current_prefixes_are_fixed_points_of_complete_evidence_foldin
                         agent_id: agent.id.clone(),
                         seq: entries.len() as u64 + 1,
                         appended_at: crate::now_rfc3339(),
-                        kind: AgentLogKind::WorkStepCompleted {
-                            step: AgentWorkStep::None,
-                        },
+                        kind: AgentLogKind::Historical { payload: serde_json::json!({"type": "work_step_completed", "step": "none"}), preparation_failure: None, },
                     });
                 }
                 if suffix % 2 == 1 {

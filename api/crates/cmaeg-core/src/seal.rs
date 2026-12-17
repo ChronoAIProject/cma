@@ -24,6 +24,7 @@ pub mod native_media_edit;
 pub mod pointer;
 pub mod received_reaction;
 pub mod reply_target;
+pub mod sender_stop;
 pub mod thread_ref;
 pub use thread_ref::{ThreadRef, ThreadRefPayload};
 mod telegram_thread_ref;
@@ -38,8 +39,8 @@ pub mod whatsapp_reaction;
 pub use console_login::{open_console_login, seal_console_login, ConsoleLogin, CONSOLE_LOGIN_TTL};
 pub use event_ref::{EventRef, EventRefPayload, ReplyAddress};
 pub use interaction::{
-    open_blob, open_connection, open_consumer_interaction, open_interaction, seal_blob,
-    seal_connection, seal_consumer_interaction, seal_interaction,
+    open_blob, open_connection, open_consumer_interaction, open_interaction, open_retained_channel,
+    seal_blob, seal_connection, seal_consumer_interaction, seal_interaction, seal_retired_channel,
 };
 pub use lineage::{Lineage, RootId};
 pub use media_link::{MediaLinkPayload, MediaLinkRef, MAX_MEDIA_LINK_TTL};
@@ -63,6 +64,7 @@ pub enum TokenKind {
     EventRef,
     MessageRef,
     Blob,
+    RetiredChannel,
     Interaction,
     /// An interaction card owned by a non-default consumer.
     ConsumerInteraction,
@@ -73,6 +75,7 @@ pub enum TokenKind {
     ConnectionSetup,
     MediaLink,
     ConsoleLogin,
+    SenderStop,
 }
 
 impl TokenKind {
@@ -82,6 +85,7 @@ impl TokenKind {
             Self::EventRef => "ev",
             Self::MessageRef => "mr",
             Self::Blob => "bl",
+            Self::RetiredChannel => "rc",
             Self::Interaction => "in",
             Self::ConsumerInteraction => "ic",
             Self::ReplyTarget => "rt",
@@ -91,6 +95,7 @@ impl TokenKind {
             Self::ConnectionSetup => "cs",
             Self::MediaLink => "md",
             Self::ConsoleLogin => "cl",
+            Self::SenderStop => "ss",
         }
     }
 }

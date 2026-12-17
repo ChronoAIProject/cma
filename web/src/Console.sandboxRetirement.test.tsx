@@ -1,15 +1,23 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
+import { TransportError } from '@cma/client';
 import { CmaClientProvider } from './api/context';
 import type { CmaWebClient } from './api/client';
 import type { SandboxDetail } from './api/types';
 import { Console } from './Console';
+import { ToastRegion } from './ui/ToastRegion';
 import { connectionClient, type ConnectionReport } from './connections/client';
 import { agentClient } from './test/agent';
 import { parkedRuntimeUpdateFixture, sandboxFixture } from './test/hierarchy';
 
 afterEach(() => vi.restoreAllMocks());
+
+async function recheckStaleLifecycleOnFocus() {
+  const now = Date.now.bind(Date);
+  vi.spyOn(Date, 'now').mockImplementation(() => now() + 60_001);
+  await act(async () => window.dispatchEvent(new Event('focus')));
+}
 
 function renderOwnedSandbox(client: CmaWebClient) {
   const onNavigate = vi.fn();
@@ -111,7 +119,7 @@ it('lets an owner cancel the Resume connection dialog without navigating or resu
   const dialog = await screen.findByRole('dialog', { name: 'Connect your accounts' });
   expect(check).toHaveBeenCalledTimes(2);
   expect(resume).toBeDisabled();
-  await actor.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+  await actor.click(await within(dialog).findByRole('button', { name: 'Cancel' }));
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   expect(resume).toBeEnabled();
   expect(onNavigate).not.toHaveBeenCalled();
@@ -124,6 +132,12 @@ it.each(['held check', 'open connection dialog'] as const)(
     const check = vi.spyOn(connectionClient, 'check').mockResolvedValue(missingReport);
     let finish!: (report: ConnectionReport) => void;
     check.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+    let finishWizard!: (report: ConnectionReport) => void;
+    if (pending === 'open connection dialog') {
+      check
+        .mockResolvedValueOnce(missingReport)
+        .mockReturnValueOnce(new Promise((resolve) => (finishWizard = resolve)));
+    }
     const sandbox = { ...sandboxFixture('paused'), owner: 'owner' };
     const readSandbox = vi.fn().mockResolvedValue(sandbox);
     const reviveSandbox = vi.fn();
@@ -133,23 +147,29 @@ it.each(['held check', 'open connection dialog'] as const)(
 
     await actor.click(resume);
     expect(check).toHaveBeenCalledTimes(1);
-    const signal = check.mock.calls[0]![2];
+    const readinessSignal = check.mock.calls[0]![2];
     if (pending === 'open connection dialog') {
       await act(async () => finish(missingReport));
       expect(await screen.findByRole('dialog', { name: 'Connect your accounts' })).toBeVisible();
-      expect(check).toHaveBeenCalledTimes(2);
+      await waitFor(() => expect(check).toHaveBeenCalledTimes(3), { timeout: 3500 });
     }
+    const pendingSignal = check.mock.lastCall?.[2];
+    expect(pendingSignal?.aborted).toBe(false);
 
     readSandbox.mockResolvedValue(refusedResume(sandbox));
-    await act(async () => fireEvent(document, new Event('visibilitychange')));
-    expect(await screen.findByText(/Sandbox work is in progress/)).toBeVisible();
+    await recheckStaleLifecycleOnFocus();
+    await waitFor(() => expect(resume).toHaveAccessibleDescription(/Sandbox work is in progress/));
     expect(resume).toBeDisabled();
+    await waitFor(() => expect(pendingSignal?.aborted).toBe(true));
     if (pending === 'held check') await act(async () => finish(readyReport));
+    else {
+      expect(readinessSignal?.aborted).toBe(false);
+      await act(async () => finishWizard(readyReport));
+    }
     expect.soft(reviveSandbox).not.toHaveBeenCalled();
     expect.soft(screen.queryByText('Connect your accounts')).not.toBeInTheDocument();
     expect.soft(screen.queryAllByRole('dialog')).toHaveLength(0);
-    expect.soft(check).toHaveBeenCalledTimes(pending === 'held check' ? 1 : 2);
-    expect.soft(signal?.aborted).toBe(true);
+    expect.soft(check).toHaveBeenCalledTimes(pending === 'held check' ? 1 : 3);
     expect(onNavigate).not.toHaveBeenCalled();
   },
 );
@@ -161,8 +181,8 @@ it('holds an eligible owner Resume after a failed Sandbox refresh', async () => 
   renderOwnedSandbox(agentClient({ readSandbox, reviveSandbox }));
   const resume = await screen.findByRole('button', { name: 'Resume' });
   expect(resume).toBeEnabled();
-  readSandbox.mockRejectedValue(new Error('Sandbox refresh unavailable.'));
-  await act(async () => fireEvent(document, new Event('visibilitychange')));
+  readSandbox.mockRejectedValue(new TransportError('Sandbox refresh unavailable.'));
+  await recheckStaleLifecycleOnFocus();
   await waitFor(() => expect(resume).toBeDisabled());
   fireEvent.click(resume);
   expect(check).not.toHaveBeenCalled();
@@ -176,7 +196,7 @@ it('keeps Resume disabled when the server refuses it for the owner', async () =>
   renderOwnedSandbox(agentClient({ readSandbox: async () => sandbox, reviveSandbox }));
   const resume = await screen.findByRole('button', { name: 'Resume' });
   expect(resume).toBeDisabled();
-  expect(screen.getByText(/Sandbox work is in progress/)).toBeVisible();
+  expect(resume).toHaveAccessibleDescription(/Sandbox work is in progress/);
   fireEvent.click(resume);
   expect(reviveSandbox).not.toHaveBeenCalled();
 });
@@ -212,6 +232,7 @@ it('lets an owner delete a parked update and retains asynchronous cleanup status
         onNavigate={vi.fn()}
         onSignOut={vi.fn()}
       />
+      <ToastRegion />
     </CmaClientProvider>,
   );
   await actor.click(await screen.findByRole('button', { name: 'More actions' }));
@@ -221,12 +242,11 @@ it('lets an owner delete a parked update and retains asynchronous cleanup status
   );
   await actor.click(screen.getByRole('button', { name: 'Request deletion' }));
   await waitFor(() => expect(deleteSandbox).toHaveBeenCalledOnce());
-  expect(
-    await screen.findByText(
-      'Sandbox delete request accepted. Cleanup continues in the background.',
-    ),
-  ).toBeInTheDocument();
-  await actor.click(screen.getByRole('button', { name: /View Sandbox deletion status/ }));
+  expect(await screen.findByRole('list', { name: 'Current notifications' })).toHaveTextContent(
+    'Deleting 1 environment',
+  );
+  await actor.click(screen.getByRole('button', { name: 'Deletion status' }));
+  await actor.click(screen.getByRole('button', { name: /View deletion status for Sandbox/ }));
   expect(await screen.findByRole('dialog', { name: 'Deleting Sandbox' })).toBeInTheDocument();
   expect(screen.queryByRole('dialog', { name: 'Sandbox deleted' })).not.toBeInTheDocument();
   expect(updateSandboxRuntime).not.toHaveBeenCalled();
@@ -247,9 +267,9 @@ it('submits Delete after an owner Resume is accepted but conversation reopening 
         pause: { allowed: false, reason: 'work_in_progress' },
         revive: { allowed: false, reason: 'not_paused' },
         operation: {
-          purpose: 'revive',
-          phase: 'conversation_reopen',
-          startedAt: '2026-11-18T00:00:00Z',
+          opId: 'revive-fixture',
+          opKind: 'revive_sandbox',
+          phase: 'executing',
         },
         result: {
           state: 'recoverable_pending',
@@ -263,6 +283,7 @@ it('submits Delete after an owner Resume is accepted but conversation reopening 
         },
       },
     };
+    return sandbox.revision;
   });
   const deleteSandbox = vi.fn(async () => {
     sandbox = sandboxFixture('retiring');
@@ -282,12 +303,15 @@ it('submits Delete after an owner Resume is accepted but conversation reopening 
         onNavigate={vi.fn()}
         onSignOut={vi.fn()}
       />
+      <ToastRegion />
     </CmaClientProvider>,
   );
   const resume = await screen.findByRole('button', { name: 'Resume' });
   await waitFor(() => expect(resume).toBeEnabled());
   await actor.click(resume);
-  await screen.findByText('Resume request accepted.');
+  expect(await screen.findByRole('list', { name: 'Current notifications' })).toHaveTextContent(
+    'Resume request accepted.',
+  );
   expect(reviveSandbox).toHaveBeenCalledOnce();
   expect(screen.getByRole('button', { name: 'Resume' })).toBeDisabled();
   await actor.click(screen.getByRole('button', { name: 'More actions' }));

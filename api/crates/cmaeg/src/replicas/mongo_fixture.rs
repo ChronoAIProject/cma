@@ -29,8 +29,8 @@ use std::sync::Arc;
 mod faults;
 
 pub(crate) struct Fixture {
-    admin: Client,
-    database: String,
+    pub(super) admin: Client,
+    pub(super) database: String,
     uri: String,
     password: String,
     keys: Arc<MasterKeyRing>,
@@ -39,6 +39,7 @@ pub(crate) struct Node {
     pub partitions: Partitions,
     pub worker: Option<Worker>,
     pub control: Control,
+    pub readiness: Readiness,
     counter: Option<Arc<CommandCounter>>,
 }
 impl Node {
@@ -49,6 +50,9 @@ impl Node {
         work_id: &str,
     ) -> Result<super::partition::PartitionLease, super::Error> {
         self.partitions.claim_work(plan, target, work_id).await
+    }
+    pub fn records(&self) -> RecordClient {
+        self.partitions.store.records.clone()
     }
     pub fn journal(&self) -> crate::turns::routed::Journal {
         crate::turns::routed::Journal::new(
@@ -79,8 +83,17 @@ impl Fixture {
         db.run_command(doc! {"grantRolesToUser":"runtime","roles":[{"role":"cma_eg_media_continuations_runtime","db":&self.database}]}).await.unwrap();
     }
 
+    pub async fn enable_whatsapp_flows(&self) {
+        let db = self.admin.database(&self.database);
+        db.run_command(mongo::whatsapp_flows_role(&self.database, false))
+            .await
+            .unwrap();
+        mongo::migrate_whatsapp_flows(&db).await.unwrap();
+        db.run_command(doc! {"grantRolesToUser":"runtime","roles":[{"role":"cma_eg_whatsapp_forms_runtime","db":&self.database}]}).await.unwrap();
+    }
+
     pub async fn new() -> Self {
-        let uri = std::env::var("CMA_IM_TEST_MONGODB_URI")
+        let uri = std::env::var("CMA_AUTHENTICATED_TEST_MONGODB_URI")
             .unwrap_or_else(|_| panic!("authenticated disposable Mongo required"));
         let admin = Client::with_uri_str(&uri)
             .await
@@ -123,7 +136,7 @@ impl Fixture {
     async fn client(&self, user: &str) -> Client {
         self.client_with_handler(user, None).await
     }
-    async fn client_with_handler(
+    pub(super) async fn client_with_handler(
         &self,
         user: &str,
         handler: Option<EventHandler<CommandEvent>>,
@@ -139,15 +152,26 @@ impl Fixture {
                 .build(),
         );
         options.max_pool_size = Some(4);
+        options.app_name = Some(self.database.clone());
         options.command_event_handler = handler;
         Client::with_options(options)
             .unwrap_or_else(|_| panic!("fixture client configuration failed"))
     }
     pub async fn records(&self, base: &str) -> RecordClient {
+        self.records_with_tracking(base, None).await
+    }
+    pub async fn records_with_tracking(
+        &self,
+        base: &str,
+        tracking: Option<crate::worker_credentials::WorkerCredentials>,
+    ) -> RecordClient {
         let client = self.client("runtime").await;
-        let mongo = MongoRecords::open(client.database(&self.database))
+        let mut mongo = MongoRecords::open(client.database(&self.database))
             .await
             .unwrap();
+        if let Some(tracking) = tracking {
+            mongo.set_worker_tracking(tracking);
+        }
         RecordClient::new(base, uuid::Uuid::new_v4().to_string())
             .unwrap()
             .with_database(mongo)
@@ -186,7 +210,7 @@ impl Fixture {
         let (membership, worker) = Membership::join(
             store.clone(),
             "https://replica-fixture.invalid",
-            readiness,
+            readiness.clone(),
             format!("http://127.0.0.1:{port}"),
             control.clone(),
         )
@@ -196,6 +220,7 @@ impl Fixture {
             partitions: Partitions::new(store, membership),
             worker: Some(worker),
             control,
+            readiness,
             counter,
         }
     }

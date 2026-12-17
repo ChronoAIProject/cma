@@ -1,0 +1,76 @@
+[
+  {
+    "id": "sbx_lifecycle",
+    "lifecycle": {
+      "next_authority": 4,
+      "checkpoint_capture": {
+        "authority": {
+          "operation_id": "sandbox-lifecycle-v1:sbx_lifecycle:3",
+          "generation": 3,
+          "requested_at": "2026-09-05T00:30:01Z",
+          "writer_resume_token": "generated-by-test",
+          "writer_resume_generation": 0
+        },
+        "runtime": {
+          "boot_id": "fixture-boot",
+          "runtime_id": "runtime-old",
+          "runtime_version": "image-v1",
+          "provision_generation": 1,
+          "bound_at": "2026-09-05T00:00:00Z"
+        },
+        "checkpoint_epoch": 9,
+        "phase": "capture",
+        "work": {
+          "step": {
+            "kind": "run_lifecycle_operation"
+          },
+          "ready_at": "2026-09-05T00:31:00Z",
+          "next_fence": 5,
+          "attempts": 1,
+          "lease": {
+            "holder": "original-holder",
+            "fence": 4,
+            "expires_at": "2026-09-05T00:35:00Z"
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "sbx_lifecycle",
+    "lifecycle": {
+      "next_authority": 5,
+      "checkpoint_capture": {
+        "authority": {
+          "operation_id": "sandbox-lifecycle-v1:sbx_lifecycle:4",
+          "generation": 4,
+          "requested_at": "2026-09-05T00:30:01Z",
+          "writer_resume_token": "generated-by-test",
+          "writer_resume_generation": 2
+        },
+        "runtime": {
+          "boot_id": "fixture-boot",
+          "runtime_id": "runtime-old",
+          "runtime_version": "image-v1",
+          "provision_generation": 1,
+          "bound_at": "2026-09-05T00:00:00Z"
+        },
+        "checkpoint_epoch": 9,
+        "phase": "resume_writers",
+        "work": {
+          "step": {
+            "kind": "run_lifecycle_operation"
+          },
+          "ready_at": "2026-09-05T00:31:00Z",
+          "next_fence": 8,
+          "attempts": 1,
+          "lease": {
+            "holder": "original-holder",
+            "fence": 7,
+            "expires_at": "2026-09-05T00:35:00Z"
+          }
+        }
+      }
+    }
+  }
+]

@@ -20,6 +20,207 @@ async fn advance(duration: Duration) {
 }
 
 #[tokio::test(start_paused = true)]
+async fn idle_discovery_wakes_for_admission_and_falls_back_for_a_remote_commit() {
+    for notify in [true, false] {
+        let probe = Arc::new(Probe::default());
+        let wake = Arc::new(Notify::new());
+        let (shutdown, signal) = watch::channel(false);
+        let scheduler = probe
+            .scheduler(2)
+            .with_idle_discovery_pacing(Some(wake.clone()))
+            .spawn(signal);
+        settle().await;
+        let command = probe.put("cmd_after_empty", Behavior::Complete);
+        if notify {
+            wake.notify_one();
+        } else {
+            advance(Duration::from_secs(4)).await;
+            assert_eq!(probe.discovery_calls.lock().unwrap().len(), 1);
+            assert_eq!(probe.count(&command), 0);
+            tokio::time::advance(Duration::from_secs(1)).await;
+        }
+        settle().await;
+        assert_eq!(probe.count(&command), 1);
+        shutdown.send(true).unwrap();
+        scheduler.await.unwrap();
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn terminal_wake_rechecks_only_the_matching_agents_queued_command() {
+    let probe = Arc::new(Probe::default());
+    let first = probe.put("cmd_first", Behavior::Deferred(Duration::from_secs(15)));
+    let second = probe.put("cmd_second", Behavior::Deferred(Duration::from_secs(15)));
+    let first_agent = AgentId("agt_first".into());
+    let second_agent = AgentId("agt_second".into());
+    probe.turn_waits.lock().unwrap().extend([
+        (first.clone(), first_agent.clone()),
+        (second.clone(), second_agent),
+    ]);
+    let (wake, _) = broadcast::channel(8);
+    let (shutdown, signal) = watch::channel(false);
+    let scheduler = probe
+        .scheduler(2)
+        .with_turn_terminal_wake(wake.clone())
+        .spawn(signal);
+    settle().await;
+    assert_eq!(probe.count(&first), 1);
+    assert_eq!(probe.count(&second), 1);
+
+    wake.send(first_agent).unwrap();
+    settle().await;
+    advance(POLL_INTERVAL).await;
+    assert_eq!(probe.count(&first), 2);
+    assert_eq!(probe.count(&second), 1);
+
+    shutdown.send(true).unwrap();
+    scheduler.await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn one_attachment_publication_does_not_reclaim_a_hundred_waiting_appends() {
+    let probe = Arc::new(Probe::default());
+    let fallback = Duration::from_secs(5);
+    let ids = (0..100)
+        .map(|n| {
+            let id = probe.put(&format!("cmd_{n:03}"), Behavior::Deferred(fallback));
+            let agent = AgentId(format!("agt_{n:03}"));
+            probe.turn_waits.lock().unwrap().insert(id.clone(), agent);
+            id
+        })
+        .collect::<Vec<_>>();
+    let (wake, _) = broadcast::channel(128);
+    let (shutdown, signal) = watch::channel(false);
+    let scheduler = probe
+        .scheduler(8)
+        .with_turn_terminal_wake(wake.clone())
+        .spawn(signal);
+    settle().await;
+    for _ in 0..12 {
+        advance(POLL_INTERVAL).await;
+    }
+    assert!(ids.iter().all(|id| probe.count(id) == 1));
+    probe
+        .jobs
+        .lock()
+        .unwrap()
+        .insert(ids[12].clone(), Behavior::Complete);
+    wake.send(AgentId("agt_012".into())).unwrap();
+    settle().await;
+    for _ in 0..2 {
+        advance(POLL_INTERVAL).await;
+    }
+    assert_eq!(probe.count(&ids[12]), 2);
+    assert_eq!(probe.calls.lock().unwrap().len(), 101);
+    // Missing publication notices must not suppress the fallback.
+    for _ in 0..12 {
+        advance(POLL_INTERVAL).await;
+    }
+    assert!(ids.iter().all(|id| probe.count(id) == 2));
+    shutdown.send(true).unwrap();
+    scheduler.await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn cancel_wake_scans_before_the_periodic_tick_and_coalesces_at_fifty_ms() {
+    let probe = Arc::new(Probe::default());
+    let wake = Arc::new(Notify::new());
+    let (shutdown, signal) = watch::channel(false);
+    let scheduler = probe
+        .paced()
+        .with_cancel_wake(Some(wake.clone()))
+        .spawn(signal);
+    settle().await;
+    assert_eq!(probe.discovery_calls.lock().unwrap().len(), 1);
+    advance(Duration::from_millis(10)).await;
+
+    let committed = Instant::now();
+    let first = probe.put("cmd_interrupt_first", Behavior::Complete);
+    wake.notify_one();
+    advance(Duration::from_millis(1)).await;
+    assert_eq!(probe.count(&first), 1);
+    let first_wake_scan = probe.discovery_calls.lock().unwrap()[1];
+    assert!(first_wake_scan.duration_since(committed) < POLL_INTERVAL);
+
+    let second = probe.put("cmd_interrupt_second", Behavior::Complete);
+    for _ in 0..32 {
+        wake.notify_one();
+    }
+    advance(CANCEL_WAKE_SPACING - Duration::from_millis(2)).await;
+    assert_eq!(probe.discovery_calls.lock().unwrap().len(), 2);
+    assert_eq!(probe.count(&second), 0);
+    advance(Duration::from_millis(2)).await;
+    assert_eq!(probe.count(&second), 1);
+    let second_wake_scan = probe.discovery_calls.lock().unwrap()[2];
+    assert!(second_wake_scan.duration_since(first_wake_scan) >= CANCEL_WAKE_SPACING);
+    advance(CANCEL_WAKE_SPACING).await;
+    assert_eq!(probe.discovery_calls.lock().unwrap().len(), 3);
+    shutdown.send(true).unwrap();
+    scheduler.await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn admitted_wake_is_not_throttled_by_cancel_wake_spacing() {
+    let probe = Arc::new(Probe::default());
+    let cancel_wake = Arc::new(Notify::new());
+    let admitted = Arc::new(Notify::new());
+    let (shutdown, signal) = watch::channel(false);
+    let scheduler = probe
+        .paced()
+        .with_cancel_wake(Some(cancel_wake.clone()))
+        .with_idle_discovery_pacing(Some(admitted.clone()))
+        .spawn(signal);
+    settle().await;
+    let first = probe.put("cmd_cancel", Behavior::Complete);
+    cancel_wake.notify_one();
+    advance(Duration::from_millis(1)).await;
+    assert_eq!(probe.count(&first), 1);
+
+    let fresh = probe.put("cmd_admitted", Behavior::Complete);
+    admitted.notify_one();
+    advance(Duration::from_millis(1)).await;
+    assert_eq!(
+        probe.count(&fresh),
+        1,
+        "fresh admitted wake must scan immediately without waiting for cancel spacing"
+    );
+    shutdown.send(true).unwrap();
+    scheduler.await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn cancel_wake_waits_for_capacity_and_shutdown_drops_pending_discovery() {
+    let probe = Arc::new(Probe::default());
+    let release = Arc::new(Notify::new());
+    let first = probe.put("cmd_existing", Behavior::Wait(release.clone()));
+    let wake = Arc::new(Notify::new());
+    let (shutdown, signal) = watch::channel(false);
+    let scheduler = probe
+        .scheduler(1)
+        .with_cancel_wake(Some(wake.clone()))
+        .spawn(signal);
+    settle().await;
+    assert_eq!(probe.count(&first), 1);
+
+    let waiting = probe.put("cmd_interrupt_waiting", Behavior::Complete);
+    wake.notify_one();
+    advance(CANCEL_WAKE_SPACING).await;
+    assert_eq!(probe.discovery_calls.lock().unwrap().len(), 1);
+    assert_eq!(probe.count(&waiting), 0);
+    release.notify_one();
+    settle().await;
+    assert_eq!(probe.count(&waiting), 1);
+    assert_eq!(probe.peak.load(Ordering::SeqCst), 1);
+
+    let late = probe.put("cmd_interrupt_shutdown", Behavior::Complete);
+    wake.notify_one();
+    shutdown.send(true).unwrap();
+    scheduler.await.unwrap();
+    assert_eq!(probe.count(&late), 0);
+    assert_eq!(probe.discovery_calls.lock().unwrap().len(), 2);
+}
+
+#[tokio::test(start_paused = true)]
 async fn first_fold_is_required_then_unchanged_work_waits_for_the_audit() {
     let probe = Arc::new(Probe::default());
     let id = probe.dispatched("cmd_a", true, Behavior::Deferred(Duration::from_secs(1)));

@@ -26,15 +26,18 @@ impl PlatformSettingsStore for ConflictingSettings {
         let mut settings = PlatformSettings::default();
         settings.triggers.orchestration_paused = self.0;
         Ok(StoredPlatformSettings {
+            changes: Default::default(),
             revision: 0,
             settings,
         })
     }
 
-    async fn replace(
+    async fn replace_audited(
         &self,
         expected: u64,
         _: &PlatformSettings,
+        _: &layer2_core::PlatformSettingChanges,
+        _: &layer2_core::ActivityRecord,
     ) -> Result<StoredPlatformSettings, StoreError> {
         Err(StoreError::RevisionConflict {
             expected,
@@ -71,6 +74,7 @@ impl SandboxRetirement for ConflictingRetirement {
         &self,
         _: &SandboxId,
         _: String,
+        _: Option<u64>,
     ) -> Result<SandboxRetirementResult, OperatorError> {
         Err(OperatorError::InvalidState(
             "contract retirement revision changed".into(),

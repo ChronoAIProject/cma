@@ -62,6 +62,40 @@ pub(super) fn tool(
     Ok(())
 }
 
+pub(super) fn tool_points(
+    tool: &AgentToolOutputState,
+    rows: &[AgentLogEntry],
+) -> Result<(), AgentReadError> {
+    use crate::sandbox::AgentLogKind;
+    if !rows.first().is_some_and(|row| {
+        matches!(&row.kind, AgentLogKind::ToolCallStarted { call_id, .. } if call_id == &tool.call_id)
+    }) {
+        return Err(corrupt("tool start differs from its certified reference"));
+    }
+    for row in rows {
+        let call = match &row.kind {
+            AgentLogKind::ToolCallStarted { call_id, .. }
+            | AgentLogKind::ToolCallUpdated { call_id, .. }
+            | AgentLogKind::ToolOutputReported { call_id, .. } => call_id,
+            _ => return Err(corrupt("tool point has an incompatible kind")),
+        };
+        if call != &tool.call_id {
+            return Err(corrupt("tool point belongs to another call"));
+        }
+        if tool.terminal_sequence == Some(row.seq)
+            && !matches!(&row.kind,
+                AgentLogKind::ToolCallStarted { status, .. }
+                | AgentLogKind::ToolCallUpdated { status, .. }
+                if matches!(status.as_str(), "completed" | "failed"))
+        {
+            return Err(corrupt(
+                "tool terminal differs from its certified reference",
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn change(
     value: &AgentOutputChange,
     index: &crate::sandbox::agent_output_index::AgentTurnOutputIndex,
@@ -81,18 +115,8 @@ pub(super) fn change(
     }
     let mut expected = value.before;
     match (&value.tool, value.message_ordinal) {
-        (None, Some(message))
-            if message == expected.messages && value.item_ordinal == expected.items =>
-        {
-            expected.messages += 1;
-            expected.items += 1;
-            let nonempty = value
-                .after
-                .nonempty_messages
-                .checked_sub(expected.nonempty_messages)
-                .filter(|n| *n <= 1)
-                .ok_or_else(|| corrupt("invalid message counter change"))?;
-            expected.nonempty_messages += nonempty;
+        (None, Some(_)) if value.valid_message_change() => {
+            return Ok(());
         }
         (Some(t), None) => {
             tool(t, &t.call_id, index)?;
@@ -107,7 +131,7 @@ pub(super) fn change(
                 ));
             }
             if t.start_sequence == value.source_sequence {
-                if value.item_ordinal != expected.items {
+                if value.item_ordinal != expected.items || expected.text.is_open() {
                     return Err(corrupt("invalid tool item ordinal"));
                 }
                 expected.items += 1;

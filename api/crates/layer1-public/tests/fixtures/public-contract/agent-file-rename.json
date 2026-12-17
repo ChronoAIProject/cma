@@ -1,0 +1,230 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "filesystem-rename-success",
+      "operation": "POST /api/v1/agents/{id}/files/rename",
+      "scenario": "filesystem_owner",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/agents/agt_shared_read/files/rename",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "path": "cma/hello world.txt",
+          "new_path": "cma/notes-old.txt"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/json",
+          "x-content-type-options": "nosniff"
+        },
+        "body": {
+          "path": "cma/hello world.txt",
+          "new_path": "cma/notes-old.txt"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "filesystem-rename-writer",
+      "operation": "POST /api/v1/agents/{id}/files/rename",
+      "scenario": "filesystem_writer",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/agents/agt_shared_read/files/rename",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "path": "cma/hello world.txt",
+          "new_path": "cma/notes-old.txt"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/json",
+          "x-content-type-options": "nosniff"
+        },
+        "body": {
+          "path": "cma/hello world.txt",
+          "new_path": "cma/notes-old.txt"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "filesystem-rename-conflict",
+      "operation": "POST /api/v1/agents/{id}/files/rename",
+      "scenario": "filesystem_owner",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/agents/agt_shared_read/files/rename",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "path": "cma/hello world.txt",
+          "new_path": "cma/.hidden"
+        }
+      },
+      "response": {
+        "status": 409,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json",
+          "x-content-type-options": "nosniff"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/file_name_taken",
+          "title": "file_name_taken",
+          "status": 409,
+          "detail": "A file or folder already has that name. Choose a different name.",
+          "code": "file_name_taken"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "filesystem-rename-disabled",
+      "operation": "POST /api/v1/agents/{id}/files/rename",
+      "scenario": "filesystem_rename_disabled",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/agents/agt_shared_read/files/rename",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "path": "cma/hello world.txt",
+          "new_path": "cma/notes-old.txt"
+        }
+      },
+      "response": {
+        "status": 409,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json",
+          "x-content-type-options": "nosniff"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/file_rename_disabled",
+          "title": "file_rename_disabled",
+          "status": 409,
+          "detail": "File rename is not enabled.",
+          "code": "file_rename_disabled"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "filesystem-rename-invalid",
+      "operation": "POST /api/v1/agents/{id}/files/rename",
+      "scenario": "filesystem_owner",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/agents/agt_shared_read/files/rename",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "path": "cma/hello world.txt",
+          "new_path": "../notes-old.txt"
+        }
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json",
+          "x-content-type-options": "nosniff"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/invalid_file_request",
+          "title": "invalid_file_request",
+          "status": 400,
+          "detail": "File path or content is invalid.",
+          "code": "invalid_file_request"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "filesystem-rename-viewer",
+      "operation": "POST /api/v1/agents/{id}/files/rename",
+      "scenario": "filesystem_viewer",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/agents/agt_shared_read/files/rename",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "path": "cma/hello world.txt",
+          "new_path": "cma/notes-old.txt"
+        }
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json",
+          "x-content-type-options": "nosniff"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/resource_forbidden",
+          "title": "resource_forbidden",
+          "status": 403,
+          "detail": "Current authority does not permit this operation.",
+          "code": "resource_forbidden"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "filesystem-rename-foreign",
+      "operation": "POST /api/v1/agents/{id}/files/rename",
+      "scenario": "filesystem_foreign",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/agents/agt_shared_read/files/rename",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "path": "cma/hello world.txt",
+          "new_path": "cma/notes-old.txt"
+        }
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json",
+          "x-content-type-options": "nosniff"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/resource_not_found",
+          "title": "resource_not_found",
+          "status": 404,
+          "detail": "Resource not found.",
+          "code": "resource_not_found"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    }
+  ]
+}

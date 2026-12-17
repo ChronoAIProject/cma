@@ -1,16 +1,13 @@
 //! Preserve each runtime and home provider through creation and recovery.
 use super::*;
 use crate::ingress_budget::{AdmittedError, AdmittedOperation, IngressOwnershipPolicy, OwnedWork};
-
 #[path = "runtime_routing_backend_ingress.rs"]
 mod ingress;
-
-/// Persistence port for the provider chosen before a runtime creation request.
-#[async_trait::async_trait]
-pub trait RuntimeRoutingStore: Send + Sync {
-    async fn select(&self, sandbox: &str, generation: u64, default_new: bool) -> Result<bool>;
-}
-
+#[path = "runtime_routing_provider.rs"]
+mod provider;
+#[path = "runtime_routing_selection.rs"]
+mod selection;
+pub use provider::RuntimeRoutingStore;
 /// New allocations use the selected provider. Existing runtime handles retain
 /// their provider during rollout and rollback; inventory includes both owners.
 pub struct RuntimeBackends {
@@ -20,60 +17,34 @@ pub struct RuntimeBackends {
     pub routing: Arc<dyn RuntimeRoutingStore>,
     pub home_routes: Option<Arc<crate::RoutedHomeVolumes>>,
 }
-
-impl RuntimeBackends {
-    fn require_home_routes(&self, home: &crate::HomeVolumeRequest) -> Result<()> {
-        if self.home_routes.is_none() && home.scope.is_some() {
-            return Err(AdapterError::Rejected(
-                "recorded home storage authority is not configured".into(),
-            ));
-        }
-        Ok(())
-    }
-    fn select(&self, agent_sandbox: bool) -> Result<&dyn HostedBackend> {
-        let backend = if agent_sandbox {
-            &self.agent_sandbox
-        } else {
-            &self.opensandbox
-        };
-        backend.as_deref().ok_or_else(|| {
-            AdapterError::Unavailable("recorded runtime provider is not configured".into())
-        })
-    }
-    async fn allocation_provider(&self, request: &ProviderSandboxRequest) -> Result<bool> {
-        let identity = crate::hosted::deployment::provider_request_identity(request)?;
-        self.routing
-            .select(
-                &identity.sandbox_id,
-                identity.generation,
-                self.allocate_agent_sandbox,
-            )
-            .await
-    }
-    fn for_handle(&self, handle: &RuntimeHandle) -> Result<&dyn HostedBackend> {
-        self.select(handle.0.starts_with("agent-sandbox:"))
-    }
-}
-
-#[async_trait::async_trait]
-impl HostedBackend for RuntimeBackends {
+super::super::adapter::routing_hosted_backend! {
     fn startup_binding_headroom(&self, handles: &[RuntimeHandle]) -> Option<usize> {
-        // Count the whole batch against every selected owner; never sum capacities.
-        let mut headroom = usize::MAX;
-        for native in [false, true] {
-            if handles
-                .iter()
-                .any(|handle| handle.0.starts_with("agent-sandbox:") == native)
-            {
-                headroom = headroom.min(
-                    self.select(native)
-                        .ok()?
-                        .startup_binding_headroom(handles)?,
-                );
-            }
-        }
-        Some(headroom)
+        self.batch_startup_binding_headroom(handles)
     }
+    async fn read_sandbox_owner_watermark(
+        &self,
+        handle: &RuntimeHandle,
+        receiver: &crate::wire::v4::RuntimeIdentity,
+    ) -> crate::Result<crate::owner_protocol::SandboxOwnerWatermark> {
+        self.for_handle(handle)?.read_sandbox_owner_watermark(handle, receiver).await
+    }
+
+    async fn challenge_sandbox_owner(
+        &self,
+        handle: &RuntimeHandle,
+        owner: &crate::owner_protocol::SandboxTransportOwner,
+    ) -> crate::Result<crate::owner_protocol::SandboxOwnerChallenge> {
+        self.for_handle(handle)?.challenge_sandbox_owner(handle, owner).await
+    }
+
+    async fn confirm_sandbox_owner(
+        &self,
+        handle: &RuntimeHandle,
+        confirmation: &crate::owner_protocol::SandboxOwnerConfirmation,
+    ) -> crate::Result<crate::owner_protocol::SandboxOwnerAcknowledgement> {
+        self.for_handle(handle)?.confirm_sandbox_owner(handle, confirmation).await
+    }
+
     fn desktop_ownership(
         &self,
         handle: &RuntimeHandle,
@@ -89,6 +60,46 @@ impl HostedBackend for RuntimeBackends {
             .capacity_recovery_transport(handle)
     }
 
+    fn stale_turn_producer(
+        &self,
+        handle: &RuntimeHandle,
+    ) -> Option<&dyn crate::stale_turn::StaleTurnProducer> {
+        self.for_handle(handle).ok()?.stale_turn_producer(handle)
+    }
+
+    async fn hydrate_retained_runtime(
+        &self,
+        handle: &RuntimeHandle,
+        request: &ProviderSandboxRequest,
+        home: &HomeVolumeAttachment,
+        boot_id: Option<&str>,
+    ) -> Result<crate::hosted::NativeRuntimeHydration> {
+        self.verify_retained_home_route(handle, &home.request)?;
+        self.for_handle(handle)?.hydrate_retained_runtime(handle, request, home, boot_id).await
+    }
+
+    async fn publish_retained_runtime(
+        &self,
+        handle: &RuntimeHandle,
+        home: &HomeVolumeAttachment,
+        hydration: &crate::hosted::NativeRuntimeHydration,
+        authority: &dyn crate::RetainedRuntimeAuthority,
+        publish: &mut (dyn FnMut() + Send),
+    ) -> Result<()> {
+        self.verify_retained_home_route(handle, &home.request)?;
+        self.for_handle(handle)?.publish_retained_runtime(handle, home, hydration, authority, publish).await
+    }
+
+    async fn read_file_with_binding(
+        &self,
+        handle: &RuntimeHandle,
+        home: &crate::HomeVolumeAttachment,
+        request: &crate::AgentFileReadRequest,
+    ) -> Result<Option<crate::AgentFileReadReceipt>> {
+        self.for_handle(handle)?
+            .read_file_with_binding(handle, home, request)
+            .await
+    }
     async fn open_desktop(&self, handle: &RuntimeHandle) -> Result<crate::DesktopConnectionHandle> {
         self.for_handle(handle)?.open_desktop(handle).await
     }
@@ -156,36 +167,14 @@ impl HostedBackend for RuntimeBackends {
         request: &ProviderSandboxRequest,
         home: &crate::HomeVolumeRequest,
     ) -> Result<crate::HomeVolumeRequest> {
-        self.require_home_routes(home)?;
-        let selected = self.allocation_provider(request).await?;
-        self.select(selected)?;
-        match &self.home_routes {
-            Some(routes) => routes.reserve_for(selected, home),
-            None => Ok(home.clone()),
-        }
+        self.reserve_routed_home(request, home).await
     }
     async fn verify_home_route(
         &self,
         request: &ProviderSandboxRequest,
         home: &crate::HomeVolumeRequest,
     ) -> Result<()> {
-        self.require_home_routes(home)?;
-        let Some(routes) = &self.home_routes else {
-            return Ok(());
-        };
-        let native = routes.is_native(home)?;
-        let identity = crate::hosted::deployment::provider_request_identity(request)?;
-        let selected = self
-            .routing
-            .select(&identity.sandbox_id, identity.generation, native)
-            .await?;
-        if native != selected && !(home.scope.is_none() && routes.shares_legacy_authority()) {
-            return Err(AdapterError::Rejected(
-                "runtime provider conflicts with its recorded home authority".into(),
-            ));
-        }
-        self.select(selected)?;
-        Ok(())
+        self.verify_allocation_home_route(request, home).await
     }
     fn native_pools(&self) -> Option<&dyn crate::agent_sandbox::NativePoolControl> {
         self.agent_sandbox
@@ -197,32 +186,13 @@ impl HostedBackend for RuntimeBackends {
         handle: &RuntimeHandle,
         home: &crate::HomeVolumeRequest,
     ) -> Result<()> {
-        self.require_home_routes(home)?;
-        if let Some(routes) = &self.home_routes {
-            if routes.is_native(home)? != handle.0.starts_with("agent-sandbox:")
-                && !(home.scope.is_none() && routes.shares_legacy_authority())
-            {
-                return Err(AdapterError::Rejected(
-                    "retained runtime conflicts with its recorded home authority".into(),
-                ));
-            }
-        }
-        self.for_handle(handle)?;
-        Ok(())
+        self.check_retained_home_route(handle, home)
     }
     fn native_pools_for_home(
         &self,
         home: &crate::HomeVolumeRequest,
     ) -> Result<Option<&dyn crate::agent_sandbox::NativePoolControl>> {
-        self.require_home_routes(home)?;
-        if let Some(routes) = &self.home_routes {
-            if !(routes.is_native(home)?
-                || home.scope.is_none() && routes.shares_legacy_authority())
-            {
-                return Ok(None);
-            }
-        }
-        Ok(self.native_pools())
+        self.routed_native_pools_for_home(home)
     }
     async fn select_native_pool(
         &self,
@@ -236,22 +206,21 @@ impl HostedBackend for RuntimeBackends {
             .select_native_pool(request, image, home)
             .await
     }
+    async fn select_native_canary_pool(
+        &self,
+        request: &ProviderSandboxRequest,
+        image: &crate::RuntimeImage,
+        home: &crate::HomeVolumeRequest,
+    ) -> Result<crate::agent_sandbox::NativePoolBinding> {
+        self.select_routed_canary_pool(request, image, home).await
+    }
+
     async fn validate_funding(
         &self,
         request: &ProviderSandboxRequest,
         existing: Option<&RuntimeHandle>,
     ) -> Result<()> {
-        if request.funded_until.is_none() {
-            return Ok(());
-        }
-        if let Some(handle) = existing {
-            return self
-                .for_handle(handle)?
-                .validate_funding(request, Some(handle))
-                .await;
-        }
-        let selected = self.allocation_provider(request).await?;
-        self.select(selected)?.validate_funding(request, None).await
+        self.validate_routed_funding(request, existing).await
     }
     async fn set_runtime_deadline(
         &self,
@@ -265,17 +234,26 @@ impl HostedBackend for RuntimeBackends {
     }
 
     async fn provision(&self, request: ProviderSandboxRequest) -> Result<RuntimeHandle> {
-        let selected = self.allocation_provider(&request).await?;
-        self.select(selected)?.provision(request).await
+        self.allocation_backend(&request).await?.provision(request).await
     }
     async fn provision_with_home(
         &self,
         request: ProviderSandboxRequest,
         home: &HomeVolumeAttachment,
     ) -> Result<RuntimeHandle> {
-        let selected = self.allocation_provider(&request).await?;
-        self.select(selected)?
+        self.allocation_backend(&request).await?
             .provision_with_home(request, home)
+            .await
+    }
+    async fn probe_retirement_receiver(
+        &self,
+        handle: &RuntimeHandle,
+        request: &ProviderSandboxRequest,
+        home: &crate::HomeVolumeAttachment,
+        owner: &crate::owner_protocol::TransportOwner,
+    ) -> Result<crate::RetirementReceiverProbe> {
+        self.retirement_backend(handle, home)?
+            .probe_retirement_receiver(handle, request, home, owner)
             .await
     }
     async fn challenge_retirement_receiver(
@@ -285,21 +263,19 @@ impl HostedBackend for RuntimeBackends {
         home: &crate::HomeVolumeAttachment,
         receiver: &crate::receiver_failure::RetirementReceiver,
     ) -> Result<bool> {
-        self.verify_retained_home_route(handle, &home.request)?;
-        self.for_handle(handle)?
+        self.retirement_backend(handle, home)?
             .challenge_retirement_receiver(handle, request, home, receiver)
             .await
     }
-    async fn retire_unreachable(
+    async fn retire_verified(
         &self,
         handle: &RuntimeHandle,
         request: &ProviderSandboxRequest,
         home: &crate::HomeVolumeAttachment,
-        receiver: &crate::RetirementPod,
+        receiver: Option<&crate::RetirementPod>,
     ) -> Result<()> {
-        self.verify_retained_home_route(handle, &home.request)?;
-        self.for_handle(handle)?
-            .retire_unreachable(handle, request, home, receiver)
+        self.retirement_backend(handle, home)?
+            .retire_verified(handle, request, home, receiver)
             .await
     }
     async fn verify_retired(
@@ -307,48 +283,15 @@ impl HostedBackend for RuntimeBackends {
         handle: &RuntimeHandle,
         home: &crate::HomeVolumeAttachment,
     ) -> Result<()> {
-        self.verify_retained_home_route(handle, &home.request)?;
-        self.for_handle(handle)?.verify_retired(handle, home).await
+        self.retirement_backend(handle, home)?
+            .verify_retired(handle, home)
+            .await
     }
     async fn teardown_retained(&self, handle: &RuntimeHandle) -> Result<()> {
         self.for_handle(handle)?.teardown_retained(handle).await
     }
-    async fn suspend(
-        &self,
-        handle: &RuntimeHandle,
-        request: &ProviderSandboxRequest,
-    ) -> Result<()> {
-        self.for_handle(handle)?.suspend(handle, request).await
-    }
-    async fn verify_suspended(
-        &self,
-        handle: &RuntimeHandle,
-        request: &ProviderSandboxRequest,
-    ) -> Result<()> {
-        self.for_handle(handle)?
-            .verify_suspended(handle, request)
-            .await
-    }
-    async fn resume(
-        &self,
-        handle: &RuntimeHandle,
-        previous: &ProviderSandboxRequest,
-        next: &ProviderSandboxRequest,
-    ) -> Result<()> {
-        self.for_handle(handle)?
-            .resume(handle, previous, next)
-            .await
-    }
-    async fn resume_with_home(
-        &self,
-        handle: &RuntimeHandle,
-        previous: &ProviderSandboxRequest,
-        next: &ProviderSandboxRequest,
-        home: &HomeVolumeAttachment,
-    ) -> Result<()> {
-        self.for_handle(handle)?
-            .resume_with_home(handle, previous, next, home)
-            .await
+    fn retained_startup_policy(&self) -> Option<&dyn crate::hosted::HostedRetainedStartupPolicy> {
+        Some(self)
     }
     async fn upgrade_with_home(
         &self,
@@ -372,6 +315,25 @@ impl HostedBackend for RuntimeBackends {
             .provision_receipted(request, op, digest)
             .await
     }
+    async fn supports_journaled_create(&self, request: &ProviderSandboxRequest) -> Result<bool> {
+        let identity = crate::hosted::provider_request_identity(request)?;
+        let Some(provider) = self.routing.preview(
+            &identity.sandbox_id, identity.generation, self.allocate_agent_sandbox,
+        ).await? else {
+            return Ok(false);
+        };
+        self.select(provider)?.supports_journaled_create(request).await
+    }
+    async fn finalize_create_allocation(
+        &self,
+        rollback: &crate::create_allocation::CreateAllocationRollback,
+        journal: &dyn crate::create_allocation::AllocationRollbackJournal,
+    ) -> Result<Option<crate::create_allocation::CreateAllocationFinality>> {
+        let Some(backend) = &self.agent_sandbox else {
+            return Ok(None);
+        };
+        backend.finalize_create_allocation(rollback, journal).await
+    }
     async fn finalize_runtime(
         &self,
         original: &RuntimeProvisionReceipt,
@@ -388,15 +350,12 @@ impl HostedBackend for RuntimeBackends {
         self.for_handle(handle)?.runtime_termination(handle).await
     }
 
+    async fn runtime_exists_for_sandbox(&self, sandbox_id: &str) -> Result<bool> {
+        self.runtime_exists_in_any_provider(sandbox_id).await
+    }
+
     async fn inventory(&self) -> Result<Vec<RuntimeObservation>> {
-        let mut all = Vec::new();
-        for backend in [&self.agent_sandbox, &self.opensandbox]
-            .into_iter()
-            .flatten()
-        {
-            all.extend(backend.inventory().await?);
-        }
-        Ok(all)
+        self.inventory_all_providers().await
     }
     async fn adopt(
         &self,
@@ -442,6 +401,16 @@ impl HostedBackend for RuntimeBackends {
             .reclaim(observation)
             .await
     }
+    async fn exchange_mutation(
+        &self,
+        handle: &RuntimeHandle,
+        request: &crate::hosted::HostedMutation,
+    ) -> crate::Result<crate::hosted::HostedMutationReceipt> {
+        self.for_handle(handle)?
+            .exchange_mutation(handle, request)
+            .await
+    }
+
     async fn exchange(
         &self,
         handle: &RuntimeHandle,
@@ -468,25 +437,27 @@ impl HostedBackend for RuntimeBackends {
             .export_agent_history(handle, agent)
             .await
     }
-    async fn verify_checkpoint_hold(
+    #[allow(clippy::too_many_arguments)]
+    async fn attach_agent(
         &self,
         handle: &RuntimeHandle,
-        request: &CheckpointHoldRequest,
-    ) -> Result<ResponseFrame> {
-        self.for_handle(handle)?
-            .verify_checkpoint_hold(handle, request)
-            .await
-    }
-    async fn open_agent(
-        &self,
-        handle: &RuntimeHandle,
-        launch: FencedRequest<AgentLaunch>,
-        resume: Option<String>,
+        slot: &crate::AgentSlot,
+        authority_fence: u64,
+        conversation_id: &str,
+        cwd: &str,
         settings: HostedAgentOpenSettings,
         updates: mpsc::Sender<ConversationUpdate>,
-    ) -> Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
+    ) -> crate::Result<ConversationChannel> {
         self.for_handle(handle)?
-            .open_agent(handle, launch, resume, settings, updates)
+            .attach_agent(
+                handle,
+                slot,
+                authority_fence,
+                conversation_id,
+                cwd,
+                settings,
+                updates,
+            )
             .await
     }
     async fn teardown(&self, handle: &RuntimeHandle) -> Result<()> {
@@ -497,3 +468,6 @@ impl HostedBackend for RuntimeBackends {
 #[cfg(test)]
 #[path = "runtime_routing_backend_ingress_tests.rs"]
 mod ingress_tests;
+
+#[path = "retained_startup_policy_routing.rs"]
+mod retained_policy;

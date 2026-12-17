@@ -131,7 +131,12 @@ async fn an_unbudgeted_owners_turns_and_requests_meet_the_stop() {
             .unwrap(),
     );
     budget_someone_else(&store).await;
-    crate::sandbox::assert_metered_title_refusal(store.clone(), scope.clone()).await;
+    crate::sandbox::assert_metered_auxiliary_refusal(
+        store.clone(),
+        scope.clone(),
+        BudgetError::Unavailable,
+    )
+    .await;
     assert_eq!(
         store.reserve_request(&scope, &request).await,
         Err(BudgetError::Unavailable)
@@ -151,7 +156,7 @@ async fn an_unbudgeted_owners_turns_and_requests_meet_the_stop() {
             &agent.id,
             working.conversation.runtime_generation.unwrap(),
             &mut AgentMessageAssembly::default(),
-            layer3_adapter::ConversationUpdate::TurnEnded(layer3_adapter::PromptResponse::new(
+            &layer3_adapter::ConversationUpdate::TurnEnded(layer3_adapter::PromptResponse::new(
                 layer3_adapter::TurnStopReason::EndTurn,
             )),
             layer2_core::now_rfc3339(),

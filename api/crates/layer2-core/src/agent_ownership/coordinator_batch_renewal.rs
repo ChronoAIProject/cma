@@ -1,85 +1,179 @@
-use super::super::{RenewalBatch, HEARTBEAT_INTERVAL_MS, MAX_RENEWAL_BATCH};
+use super::super::{
+    heartbeat_retry::{TransientEpisode, FINAL_HEARTBEAT_WINDOW, HEARTBEAT_RETRY_BUDGET},
+    RenewalBatch, DEFAULT_LEASE_MS,
+};
 use super::heartbeat::RenewalHeartbeat;
 use super::renewal::renewal_obsolete;
 use super::*;
 use futures_util::stream::FuturesUnordered;
 
-enum ChunkCompletion {
-    Finished,
-    RenewIndividually,
+#[derive(PartialEq, Eq)]
+enum BatchOutcome {
+    Settled,
+    PartialMatchAborted,
+    Unconfirmed,
 }
 
 impl OwnershipCoordinator {
-    pub(super) async fn renew_in_batches(
+    pub(super) async fn renew_all(
         &self,
         owned: &[Arc<Authority>],
-        heartbeat: &mut RenewalHeartbeat,
-    ) -> Result<bool, OwnershipError> {
-        let mut ordered: Vec<_> = owned
-            .iter()
-            .filter(|owner| !renewal_obsolete(owner))
-            .collect();
-        ordered.sort_by_key(|owner| owner.established_deadline());
-        for chunk in ordered.chunks(MAX_RENEWAL_BATCH) {
-            if !self.refresh_due_heartbeat(heartbeat).await? {
-                return Ok(false);
-            }
-            let mut active = Vec::with_capacity(chunk.len());
-            for &owner in chunk {
-                if let Some(until) = self.live_renewal_deadline(owner, "owner_dispatch_deadline")? {
-                    active.push((owner, until));
-                }
-            }
-            if active.is_empty() {
-                continue;
-            }
-            let owners: Vec<_> = active.iter().map(|(owner, _)| *owner).collect();
-            let earliest = active.iter().map(|(_, until)| *until).min().unwrap();
-            let result = self.renew_chunk(&owners, earliest, heartbeat).await?;
-            if matches!(result, ChunkCompletion::RenewIndividually) {
-                for owner in owners {
-                    if !self.refresh_due_heartbeat(heartbeat).await? {
-                        return Ok(false);
-                    }
-                    tokio::select! {
-                        biased;
-                        _ = tokio::time::sleep_until(heartbeat.member_deadline) => {
-                            return Err(self.maintenance_error("member_batch_deadline", None, OwnershipError::Stale));
-                        }
-                        result = self.renew_owned(owner, heartbeat.started, heartbeat.membership.now_ms) => result?,
-                    }
-                }
-            }
-        }
-        Ok(true)
-    }
-
-    async fn refresh_due_heartbeat(
-        &self,
-        heartbeat: &mut RenewalHeartbeat,
-    ) -> Result<bool, OwnershipError> {
-        if heartbeat.started.elapsed() < Duration::from_millis(HEARTBEAT_INTERVAL_MS) {
-            return Ok(true);
-        }
-        let Some(sample) = self.refresh_membership().await? else {
-            return Ok(false);
+        heartbeat: &RenewalHeartbeat,
+        episode: Option<TransientEpisode>,
+    ) -> Result<(), OwnershipError> {
+        let mut owners = Vec::with_capacity(owned.len());
+        let member_until = if self.contains_failures() {
+            heartbeat.member_deadline - HEARTBEAT_RETRY_BUDGET
+        } else {
+            heartbeat.member_deadline
         };
-        *heartbeat = sample;
-        Ok(true)
+        let now = Instant::now();
+        let store_until = now + Duration::from_millis(STORE_DEADLINE_MS);
+        let mut until = member_until.min(store_until);
+        // Check every token on every heartbeat, but leave half the lease for
+        // a fenced renewal. A delayed or recovered heartbeat renews immediately.
+        let renew_by = now + Duration::from_millis(DEFAULT_LEASE_MS / 2);
+        let mut observe_only = self.contains_failures()
+            && episode.is_none()
+            && heartbeat.member_deadline >= store_until + FINAL_HEARTBEAT_WINDOW
+            && self.store.supports_batch_observation()
+            && heartbeat.membership.members.iter().any(|member| {
+                member.instance_id == self.instance_id
+                    && member.max_owned_agents as usize >= owned.len()
+            });
+        for owner in owned {
+            if self.contains_failures() {
+                if let Some(error) = owner
+                    .settlement_error()
+                    .filter(|_| !renewal_obsolete(owner))
+                {
+                    return Err(error);
+                }
+                if !owner.is_current()
+                    && episode.is_some_and(|episode| owner.retire_retry_expiry(episode))
+                {
+                    continue;
+                }
+            }
+            if let Some(owner_until) =
+                self.live_renewal_deadline(owner, "owner_dispatch_deadline")?
+            {
+                owners.push(owner);
+                until = until.min(owner_until);
+                observe_only &= owner_until > renew_by;
+            }
+        }
+
+        #[cfg(feature = "qualification-hooks")]
+        if let Some(hook) = self.qualification_renewal.get() {
+            if let Some(index) = owners.iter().position(|owner| hook.selected(owner)) {
+                // Fault qualification controls a single synthetic receiver.
+                let selected = owners.remove(index);
+                let observed = self.renew_owned_with_episode(
+                    selected,
+                    heartbeat.started,
+                    heartbeat.membership.now_ms,
+                    episode,
+                );
+                let ordinary = self.maintain_batch(owners, until, heartbeat, false);
+                tokio::try_join!(observed, ordinary)?;
+                return Ok(());
+            }
+        }
+
+        self.maintain_batch(owners, until, heartbeat, observe_only)
+            .await
     }
 
-    async fn renew_chunk(
+    async fn maintain_batch(
+        &self,
+        owners: Vec<&Arc<Authority>>,
+        until: Instant,
+        heartbeat: &RenewalHeartbeat,
+        observe_only: bool,
+    ) -> Result<(), OwnershipError> {
+        if owners.is_empty() {
+            return Ok(());
+        }
+        let unconfirmed = if observe_only {
+            false
+        } else {
+            match self.renew_batch(&owners, until, heartbeat).await? {
+                BatchOutcome::Settled => return Ok(()),
+                BatchOutcome::PartialMatchAborted => false,
+                BatchOutcome::Unconfirmed => true,
+            }
+        };
+        if Instant::now() >= until {
+            return self.cancel_unconfirmed(&owners, "renewal_call_timeout");
+        }
+
+        let tokens: Vec<_> = owners.iter().map(|owner| owner.token.clone()).collect();
+        let observed =
+            match tokio::time::timeout_at(until, self.store.observe_renewal_batch(&tokens)).await {
+                Ok(Ok(observed)) if Instant::now() < until => observed,
+                Ok(Err(error)) if !matches!(error, OwnershipError::Unavailable(_)) => {
+                    return Err(error)
+                }
+                _ => {
+                    return self.cancel_unconfirmed(&owners, "renewal_readback_unavailable");
+                }
+            };
+        let by_agent: BTreeMap<_, _> = observed
+            .iter()
+            .map(|lease| (&lease.token.agent_id, lease))
+            .collect();
+        let mut survivors = Vec::new();
+        let mut retry_until = until;
+        for owner in owners {
+            let observed_until = by_agent
+                .get(&owner.token.agent_id)
+                .filter(|lease| lease.token == owner.token)
+                .and_then(|lease| heartbeat.lease_deadline(lease).ok());
+            if observed_until.is_none() {
+                self.contain_unavailable_renewal(owner, "renewal_readback_stale")?;
+            } else if let Some(deadline) =
+                self.live_renewal_deadline(owner, "owner_dispatch_deadline")?
+            {
+                if unconfirmed {
+                    // A read can confirm the existing grant, never extend it or
+                    // authorize another write after an ambiguous acknowledgement.
+                    if observed_until < Some(deadline) {
+                        self.contain_unavailable_renewal(owner, "renewal_readback_stale")?;
+                    }
+                } else if !observe_only {
+                    survivors.push(owner);
+                    retry_until = retry_until.min(deadline);
+                }
+            }
+        }
+        if !survivors.is_empty() {
+            match self.renew_batch(&survivors, retry_until, heartbeat).await? {
+                BatchOutcome::Settled => {}
+                BatchOutcome::PartialMatchAborted => {
+                    self.cancel_unconfirmed(&survivors, "renewal_partial_match_repeated")?
+                }
+                BatchOutcome::Unconfirmed => {
+                    self.cancel_unconfirmed(&survivors, "renewal_store_unavailable")?
+                }
+            }
+        }
+        Ok(())
+    }
+
+    async fn renew_batch(
         &self,
         owners: &[&Arc<Authority>],
-        earliest: Instant,
+        until: Instant,
         heartbeat: &RenewalHeartbeat,
-    ) -> Result<ChunkCompletion, OwnershipError> {
+    ) -> Result<BatchOutcome, OwnershipError> {
         let started = Instant::now();
-        let until = earliest
-            .min(heartbeat.member_deadline)
-            .min(started + Duration::from_millis(STORE_DEADLINE_MS));
+        if started >= until {
+            self.cancel_unconfirmed(owners, "renewal_call_timeout")?;
+            return Ok(BatchOutcome::Settled);
+        }
         let tokens: Vec<_> = owners.iter().map(|owner| owner.token.clone()).collect();
-        let call = tokio::time::timeout_at(until, self.store.renew_batch(&tokens));
+        let call = tokio::time::timeout_at(until, self.store.renew_batch_until(&tokens, until));
         tokio::pin!(call);
         let mut revocations: FuturesUnordered<_> = owners
             .iter()
@@ -110,13 +204,11 @@ impl OwnershipCoordinator {
             count = owners.len(),
             outcome,
             elapsed_ms = started.elapsed().as_millis() as u64,
-            lease_remaining_ms = earliest
-                .saturating_duration_since(Instant::now())
-                .as_millis() as u64,
-            "Agent ownership renewal chunk completed"
+            lease_remaining_ms = until.saturating_duration_since(Instant::now()).as_millis() as u64,
+            "Agent ownership renewal batch completed"
         );
 
-        if !self.is_ready() {
+        if !self.is_ready() && !self.unexpired_planned_stop() {
             return Err(self.maintenance_error(
                 "member_batch_deadline",
                 None,
@@ -125,12 +217,22 @@ impl OwnershipCoordinator {
         }
         match result {
             Ok(Ok(RenewalBatch::Committed(leases))) => {
-                self.apply_chunk(owners, &leases, heartbeat)?;
-                Ok(ChunkCompletion::Finished)
+                self.apply_batch(owners, &leases, heartbeat)?;
+                Ok(BatchOutcome::Settled)
             }
-            Ok(Ok(RenewalBatch::PartialMatchAborted)) => Ok(ChunkCompletion::RenewIndividually),
+            Ok(Ok(RenewalBatch::PartialMatchAborted)) if !self.is_ready() => {
+                Err(self.maintenance_error("member_batch_deadline", None, OwnershipError::Stale))
+            }
+            Ok(Ok(RenewalBatch::PartialMatchAborted)) => Ok(BatchOutcome::PartialMatchAborted),
             Ok(Err(error)) if !matches!(error, OwnershipError::Unavailable(_)) => {
                 Err(self.maintenance_error("owner_batch_store", None, error))
+            }
+            Ok(Err(OwnershipError::Unavailable(_)))
+                if self.contains_failures()
+                    && self.store.supports_batch_observation()
+                    && Instant::now() < until =>
+            {
+                Ok(BatchOutcome::Unconfirmed)
             }
             failure => {
                 let reason = if failure.is_err() {
@@ -138,15 +240,24 @@ impl OwnershipCoordinator {
                 } else {
                     "renewal_store_unavailable"
                 };
-                for owner in owners {
-                    self.contain_unavailable_renewal(owner, reason)?;
-                }
-                Ok(ChunkCompletion::Finished)
+                self.cancel_unconfirmed(owners, reason)?;
+                Ok(BatchOutcome::Settled)
             }
         }
     }
 
-    fn apply_chunk(
+    fn cancel_unconfirmed(
+        &self,
+        owners: &[&Arc<Authority>],
+        reason: &'static str,
+    ) -> Result<(), OwnershipError> {
+        for owner in owners {
+            self.contain_unavailable_renewal(owner, reason)?;
+        }
+        Ok(())
+    }
+
+    fn apply_batch(
         &self,
         owners: &[&Arc<Authority>],
         leases: &[OwnershipLease],
@@ -170,12 +281,9 @@ impl OwnershipCoordinator {
         for owner in owners {
             let lease = by_agent.get(&owner.token.agent_id).ok_or_else(invalid)?;
             require_same_token(&owner.token, lease).map_err(|_| invalid())?;
-            deadline(
-                heartbeat.started,
-                heartbeat.membership.now_ms,
-                lease.expires_at_ms,
-            )
-            .map_err(|error| self.maintenance_error("owner_store_deadline", Some(owner), error))?;
+            heartbeat.lease_deadline(lease).map_err(|error| {
+                self.maintenance_error("owner_store_deadline", Some(owner), error)
+            })?;
         }
         for owner in owners {
             self.apply_renewal(
@@ -184,6 +292,228 @@ impl OwnershipCoordinator {
                 heartbeat.membership.now_ms,
                 by_agent[&owner.token.agent_id],
             )?;
+        }
+        Ok(())
+    }
+}
+
+use crate::sandbox::lifecycle::{ActiveOpLease, OpExecPhase};
+
+/// Collection owning a lifecycle operation lease.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum LifecycleResource {
+    Sandbox,
+    Workspace,
+    Agent,
+    Outbox,
+}
+
+/// The exact row already claimed by the current member.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LifecycleLeaseClaim {
+    pub resource: LifecycleResource,
+    pub resource_id: String,
+    pub status: String,
+    pub lease: ActiveOpLease,
+}
+
+impl LifecycleLeaseClaim {
+    fn follows_into_rollback(&self, previous: &Self) -> bool {
+        if previous.lease.phase != OpExecPhase::Executing
+            || self.lease.lease_until_ms < previous.lease.lease_until_ms
+        {
+            return false;
+        }
+        let mut expected = previous.clone();
+        expected.lease.phase = OpExecPhase::FencingRollback;
+        expected.lease.lease_until_ms = self.lease.lease_until_ms;
+        *self == expected
+    }
+}
+
+/// Hold this registration while the owning worker can use the lease. Each
+/// update carries a durable confirmation for the originally registered claim.
+pub struct TrackedLifecycleLease {
+    confirmed: tokio::sync::watch::Sender<Option<LifecycleLeaseClaim>>,
+}
+
+impl TrackedLifecycleLease {
+    /// A withdrawn entry has no remaining work authority.
+    pub fn subscribe(&self) -> tokio::sync::watch::Receiver<Option<LifecycleLeaseClaim>> {
+        self.confirmed.subscribe()
+    }
+}
+
+pub(super) struct LifecycleRegistration {
+    watch: std::sync::Weak<TrackedLifecycleLease>,
+    // A missed renewal withdraws authority while the previous claim still
+    // determines which newly proved registrations may replace this watch.
+    last_confirmed: LifecycleLeaseClaim,
+}
+
+pub(super) type LifecycleClaims =
+    std::sync::Mutex<BTreeMap<(LifecycleResource, String), LifecycleRegistration>>;
+
+impl OwnershipCoordinator {
+    /// Register a durably confirmed claim. Confirmed R1 may replace its
+    /// Executing watch at the same fence, including during an in-flight sweep.
+    pub fn track_lifecycle_lease(
+        &self,
+        claim: LifecycleLeaseClaim,
+    ) -> Result<Arc<TrackedLifecycleLease>, OwnershipError> {
+        if claim.lease.owner_member != self.instance_id || !self.is_ready() {
+            return Err(OwnershipError::Stale);
+        }
+        let key = (claim.resource, claim.resource_id.clone());
+        let mut active = self.lifecycle_claims.lock().unwrap();
+        if let Some(registration) = active.get(&key) {
+            if let Some(entry) = registration.watch.upgrade() {
+                if entry.confirmed.borrow().as_ref() == Some(&claim) {
+                    return Ok(entry);
+                }
+                let previous = &registration.last_confirmed;
+                if previous.lease.op_fence > claim.lease.op_fence
+                    || (previous.lease.op_fence == claim.lease.op_fence
+                        && !claim.follows_into_rollback(previous))
+                {
+                    return Err(OwnershipError::Stale);
+                }
+                entry.confirmed.send_replace(None);
+            }
+        }
+        let entry = Arc::new(TrackedLifecycleLease {
+            confirmed: tokio::sync::watch::channel(Some(claim.clone())).0,
+        });
+        active.insert(
+            key,
+            LifecycleRegistration {
+                watch: Arc::downgrade(&entry),
+                last_confirmed: claim,
+            },
+        );
+        Ok(entry)
+    }
+
+    /// Renew only operations still registered by their workers. The store
+    /// returns the exact leases it confirmed, including the original deadline.
+    pub async fn renew_tracked_lifecycle_leases(&self) -> Result<(), OwnershipError> {
+        self.renew_tracked_lifecycle_leases_inner(None).await
+    }
+
+    /// Renew only registered operations whose remaining lease TTL is at or
+    /// below `renew_below_remaining` (or when wall-clock skew exceeds the
+    /// lease duration, fail-safe to renewing). Avoids immediate write-lock
+    /// contention on freshly admitted 5s operations while preserving first-tick
+    /// renewal for operations claimed with <=3s remaining.
+    pub async fn renew_due_lifecycle_leases(
+        &self,
+        renew_below_remaining: Duration,
+    ) -> Result<(), OwnershipError> {
+        self.renew_tracked_lifecycle_leases_inner(Some(renew_below_remaining))
+            .await
+    }
+
+    async fn renew_tracked_lifecycle_leases_inner(
+        &self,
+        renew_below_remaining: Option<Duration>,
+    ) -> Result<(), OwnershipError> {
+        if !self.is_ready() {
+            return Err(OwnershipError::Stale);
+        }
+        let wall_now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()
+            .and_then(|d| i64::try_from(d.as_millis()).ok());
+        let max_fresh_remaining_ms = ActiveOpLease::LEASE_DURATION.as_millis() as i64 + 500;
+        let threshold_ms = renew_below_remaining.and_then(|d| i64::try_from(d.as_millis()).ok());
+        let captured: Vec<_> = {
+            let mut active = self.lifecycle_claims.lock().unwrap();
+            active.retain(|_, registration| registration.watch.strong_count() > 0);
+            active
+                .values()
+                .filter_map(|registration| registration.watch.upgrade())
+                .filter_map(|entry| {
+                    let claim = entry.confirmed.borrow().clone()?;
+                    if let (Some(now_ms), Some(threshold)) = (wall_now_ms, threshold_ms) {
+                        let remaining = claim.lease.lease_until_ms.saturating_sub(now_ms);
+                        if remaining > threshold && remaining <= max_fresh_remaining_ms {
+                            return None;
+                        }
+                    }
+                    Some((entry, claim))
+                })
+                .collect()
+        };
+        if captured.is_empty() {
+            return Ok(());
+        }
+        let claims: Vec<_> = captured.iter().map(|(_, claim)| claim.clone()).collect();
+        let cutoff = *self.member_deadline.lock().unwrap();
+        let confirmed = tokio::time::timeout_at(
+            cutoff,
+            self.store
+                .renew_lifecycle_leases(&self.instance_id, &claims),
+        )
+        .await
+        .map_err(|_| deadline_exceeded())??;
+        let submitted = claims
+            .iter()
+            .map(|claim| ((claim.resource, claim.resource_id.as_str()), claim))
+            .collect::<BTreeMap<_, _>>();
+        let mut accepted = BTreeMap::new();
+        for renewed in &confirmed {
+            let key = (renewed.resource, renewed.resource_id.as_str());
+            let claim = submitted.get(&key).ok_or_else(|| {
+                OwnershipError::Invalid("lifecycle renewal returned an unsubmitted resource".into())
+            })?;
+            let mut expected = claim.lease.clone();
+            expected.lease_until_ms = renewed.lease.lease_until_ms;
+            let max_step = ActiveOpLease::LEASE_DURATION.as_millis() as i64 - 1;
+            let latest_expiry = match claim.lease.phase {
+                OpExecPhase::Executing => claim
+                    .lease
+                    .deadline_at_ms
+                    .saturating_add(max_step)
+                    .min(claim.lease.lease_until_ms.saturating_add(max_step))
+                    .max(claim.lease.lease_until_ms),
+                OpExecPhase::FencingRollback => claim.lease.lease_until_ms.saturating_add(max_step),
+            };
+            if renewed.status != claim.status
+                || expected != renewed.lease
+                || expected.lease_until_ms < claim.lease.lease_until_ms
+                || expected.lease_until_ms > latest_expiry
+                || accepted.insert(key, renewed).is_some()
+            {
+                return Err(OwnershipError::Invalid(
+                    "lifecycle renewal returned a different claim".into(),
+                ));
+            }
+        }
+
+        let current = self.member_deadline.lock().unwrap();
+        if *current <= Instant::now() || self.is_draining() || *self.failed.borrow() {
+            return Err(OwnershipError::Stale);
+        }
+        let mut active = self.lifecycle_claims.lock().unwrap();
+        for (entry, claim) in captured {
+            let key = (claim.resource, claim.resource_id.clone());
+            let Some(registration) = active
+                .get_mut(&key)
+                .filter(|registration| registration.watch.ptr_eq(&Arc::downgrade(&entry)))
+            else {
+                continue;
+            };
+            let renewed = accepted.get(&(claim.resource, claim.resource_id.as_str()));
+            entry.confirmed.send_if_modified(|current| {
+                if current.as_ref() != Some(&claim) {
+                    return false;
+                }
+                *current = renewed.map(|&renewed| {
+                    registration.last_confirmed = renewed.clone();
+                    renewed.clone()
+                });
+                true
+            });
         }
         Ok(())
     }

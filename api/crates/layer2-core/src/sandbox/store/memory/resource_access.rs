@@ -6,6 +6,13 @@ use crate::sandbox::store::InMemorySandboxStore;
 
 #[async_trait::async_trait]
 impl ResourceAccessStore for InMemorySandboxStore {
+    async fn resource_access_observation_snapshot(
+        &self,
+        target: &ResourceTarget,
+    ) -> Result<ResourceAccessSnapshot, ResourceAccessStoreError> {
+        self.resource_access_snapshot(target).await
+    }
+
     async fn organization_sandboxes(
         &self,
         organization: &crate::SubjectId,
@@ -149,11 +156,13 @@ pub(super) fn snapshot(
     state: &super::super::State,
     target: &ResourceTarget,
 ) -> Result<ResourceAccessSnapshot, ResourceAccessStoreError> {
+    use super::agent_lifecycle::startup::observation;
+
     let absent = ResourceAccessStoreError::NotFound;
     let corrupt = ResourceAccessStoreError::Corrupt;
     let agent = match target {
         ResourceTarget::Agent { agent_id } => {
-            Some(state.agents.get(agent_id).cloned().ok_or(absent.clone())?)
+            Some(observation::get_agent(state, agent_id).ok_or(absent.clone())?)
         }
         _ => None,
     };

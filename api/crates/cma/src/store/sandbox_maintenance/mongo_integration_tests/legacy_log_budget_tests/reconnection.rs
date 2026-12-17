@@ -1,0 +1,124 @@
+use super::certification::automatic;
+use super::*;
+use crate::store::sandbox_mongo::{commit_transaction, CommitOutcome};
+use layer2_core::sandbox::store::WorktreeStore;
+use layer2_core::sandbox::{InactivityPauseRefusal, Worktree, WorktreeStatus};
+
+const RECOVERY_AT: &str = "2026-09-05T00:27:00Z";
+const REPEATED_AT: &str = "2026-09-05T00:28:00Z";
+
+pub(super) fn retained_connection_publication() -> AgentLogKind {
+    AgentLogKind::Historical {
+        payload: serde_json::json!({"type": "work_step_completed", "step": "publish_connection"}),
+        preparation_failure: None,
+    }
+}
+
+async fn record_historical_reconnection(
+    store: &MongoSandboxStore,
+    agent: &Agent,
+    at: &str,
+) -> Agent {
+    let mut session = store.client.start_session().await.unwrap();
+    start_transaction(&mut session).await.unwrap();
+    let entry = crate::store::agent_log::append_in_transaction(
+        store,
+        &mut session,
+        &agent.id,
+        at.into(),
+        retained_connection_publication(),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(
+        commit_transaction(&mut session).await,
+        CommitOutcome::Committed
+    ));
+    let mut next = agent.clone();
+    next.conversation.last_seq += 1;
+    assert_eq!(entry.seq, next.conversation.last_seq);
+    let entries = store
+        .agent_log(&agent.id, agent.conversation.last_seq, 2)
+        .await
+        .unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].seq, next.conversation.last_seq);
+    assert_eq!(entries[0].appended_at, at);
+    assert_eq!(entries[0].kind, retained_connection_publication());
+    assert_eq!(
+        store.get_agent(&agent.id).await.unwrap(),
+        Some(next.clone())
+    );
+    next
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn quiet_connection_recovery_keeps_the_material_clock_and_exact_log_head() {
+    let f = TestStore::open().await;
+    for (id, rows, recent_work) in [
+        ("sbx_quiet_recovery", 3, false),
+        ("sbx_certified_recovery", 257, false),
+        ("sbx_recent_work_recovery", 3, true),
+    ] {
+        let sandbox = active_sandbox(id);
+        f.store.create_sandbox(sandbox.clone()).await.unwrap();
+        let mut agent = ready_agent(&sandbox, &format!("agt_{id}"));
+        agent.conversation.last_seq = rows;
+        let mut history = small_history(&agent, rows);
+        if recent_work {
+            history.last_mut().unwrap().appended_at = RECOVERY_AT.into();
+        }
+        seed_legacy(&f.store, &agent, &history).await;
+        let workspace = super::super::runtime_update_integration_tests::workspace(&sandbox);
+        f.store.create_workspace(workspace).await.unwrap();
+        f.store
+            .create_worktree(Worktree {
+                id: agent.worktree_id.clone(),
+                workspace_id: agent.workspace_id.clone(),
+                sandbox_id: agent.sandbox_id.clone(),
+                owner: agent.owner.clone(),
+                name: "wt-1".into(),
+                path: "/home/cma/update/.worktrees/wt-1".into(),
+                branch: "cma/wt-1".into(),
+                base_commit: "a".repeat(40),
+                status: WorktreeStatus::Ready,
+                agent_id: Some(agent.id.clone()),
+                revision: 1,
+            })
+            .await
+            .unwrap();
+
+        let recovered = record_historical_reconnection(&f.store, &agent, RECOVERY_AT).await;
+        let recovered = record_historical_reconnection(&f.store, &recovered, REPEATED_AT).await;
+        let request = f.request(&sandbox);
+        if rows > MAX_LEGACY_ROWS as u64 {
+            for _ in 0..3 {
+                assert_eq!(
+                    automatic(&f, &sandbox).await,
+                    SandboxMaintenanceOutcome::NotEligible
+                );
+            }
+        }
+        let preview = f
+            .store
+            .preview_inactivity_pause_with_reason(request.clone())
+            .await
+            .unwrap();
+        assert_eq!(
+            preview.refusal,
+            recent_work.then_some(InactivityPauseRefusal::RecentAgentActivity)
+        );
+        assert_unchanged(&f.store, &sandbox).await;
+        assert_eq!(
+            automatic(&f, &sandbox).await,
+            if recent_work {
+                SandboxMaintenanceOutcome::NotEligible
+            } else {
+                SandboxMaintenanceOutcome::Scheduled
+            }
+        );
+        assert_eq!(f.store.get_agent(&agent.id).await.unwrap(), Some(recovered));
+    }
+    f.cleanup().await;
+}

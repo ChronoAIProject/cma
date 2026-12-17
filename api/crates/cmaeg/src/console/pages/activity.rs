@@ -227,6 +227,7 @@ pub(crate) fn step_label(step: DeliveryStep) -> &'static str {
         DeliveryStep::Heartbeat => "heartbeat",
         DeliveryStep::Answer => "answer",
         DeliveryStep::ToolReply => "tool reply",
+        DeliveryStep::SideMessage => "progress notice",
         DeliveryStep::Failure => "failure notice",
         DeliveryStep::DefaultReply => "default reply",
     }

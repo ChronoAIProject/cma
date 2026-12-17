@@ -9,21 +9,36 @@ use layer2_core::sandbox::{
     Agent, AgentLogKind, AgentTitleOutcome, AgentTitleService, AgentTitleSource, AgentTitleStore,
 };
 
+pub(super) async fn persist_ready_agent(
+    store: &crate::store::MongoSandboxStore,
+    agent: &mut Agent,
+) {
+    use layer2_core::sandbox::store::SandboxStore;
+
+    // The independent log needs the same live parent and generation evidence
+    // that a production title claim checks before accepting a writer.
+    let (mut parent, _) = crate::sandbox::scheduled_title_fixture();
+    parent.id = agent.sandbox_id.clone();
+    parent.owner = agent.owner.clone();
+    agent.conversation.runtime_generation = parent.runtime.as_ref().unwrap().provision_generation;
+    agent.conversation.last_seq = 0;
+    agent.status = layer2_core::sandbox::AgentStatus::Ready;
+    store.create_sandbox(parent).await.unwrap();
+    store.create_agent(agent.clone()).await.unwrap();
+}
+
 pub(super) async fn assert_persisted_title(
     client: &mongodb::Client,
     db: &mongodb::Database,
     mut agent: Agent,
     mode: Option<&str>,
 ) {
-    // Start an independent log for this persistence probe, retaining the admitted title.
-    agent.conversation.last_seq = 0;
-    agent.status = layer2_core::sandbox::AgentStatus::Ready;
     let store = Arc::new(
         crate::store::MongoSandboxStore::open(client, db.name())
             .await
             .unwrap(),
     );
-    store.create_agent(agent.clone()).await.unwrap();
+    persist_ready_agent(&store, &mut agent).await;
     let initial = store.agent_title(&agent.id).await.unwrap();
     if mode == Some("automatic") {
         assert!(initial.is_none());
@@ -189,6 +204,7 @@ async fn contextual_title_modes_preserve_exact_admission_and_persist_title_autho
                 .unwrap()
                 .is_none());
             let input = ProvisionInput {
+                creation_fence: None,
                 behavior: record.input.behavior,
                 first_message: validation::admitted_first_message(&record.input),
                 request: record.input.request.clone(),
@@ -201,6 +217,8 @@ async fn contextual_title_modes_preserve_exact_admission_and_persist_title_autho
                 existing_sandbox_id: None,
                 existing_agent_id: None,
                 actor: record.input.actor.clone(),
+                canary_profiles: None,
+                repository_access_pin: None,
             };
             let provision = service.provision(&owner.caller, input);
             tokio::pin!(provision);

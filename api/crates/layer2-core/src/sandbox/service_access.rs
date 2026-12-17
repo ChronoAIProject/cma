@@ -2,10 +2,7 @@ use std::collections::BTreeSet;
 
 use crate::{seconds_from_rfc3339, ServiceId, SubjectId};
 
-use super::{
-    Sandbox, SandboxEventKind, SandboxModelError, SandboxServiceGrant, SandboxStatus,
-    SandboxWorkStep,
-};
+use super::{Sandbox, SandboxEventKind, SandboxModelError, SandboxServiceGrant, SandboxStatus};
 
 const MAX_ADDITIONAL_SERVICES: usize = 32;
 
@@ -122,9 +119,6 @@ impl Sandbox {
     pub(super) fn service_access_is_settled(&self) -> bool {
         self.status == SandboxStatus::Paused
             && self.runtime.is_none()
-            && self.work.step == SandboxWorkStep::None
-            && self.work.lease.is_none()
-            && self.lifecycle.operation.is_none()
             && self.lifecycle.checkpoint_capture.is_none()
             && self.credential.pending.is_none()
     }
@@ -137,9 +131,10 @@ impl Sandbox {
     ) -> Result<(), SandboxModelError> {
         if let SandboxEventKind::ServiceAccessRevised { scope } = event {
             let mut expected = self.clone();
-            let actual = expected.revise_live_service_access(
+            let actual = expected.revise_live_service_access_with_connection(
                 &scope.authorized_by,
                 &scope.services,
+                scope.connection.clone(),
                 at.into(),
             )?;
             return if &actual == scope.as_ref() && &expected == next {

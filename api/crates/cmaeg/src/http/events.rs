@@ -79,9 +79,18 @@ pub fn router(state: CustomIngressState) -> Router {
     request_body(description="Structured CloudEvent or binary-mode JSON data. Source configuration selects HMAC or bearer authentication.", content(
         (cmaeg_core::cloudevent::CloudEvent="application/cloudevents+json"),
         (serde_json::Value="application/json"))),
-    responses((status=202, body=EventAccepted, description="Provider accepted or acceptance budget elapsed"), (status=200, content_type="text/event-stream", description="Live deltas, messages, and terminal outcome"),
+    responses((status=202, body=EventAccepted, description="Durable admission committed; provider execution continues asynchronously"), (status=200, content_type="text/event-stream", description="Live deltas, messages, and terminal outcome"),
         (status="default", body=cmaeg_core::problem::Problem, content_type="application/problem+json")))]
 pub async fn receive_event(
+    State(state): State<CustomIngressState>,
+    Path(channel_id): Path<String>,
+    request: Request,
+) -> Response {
+    receive_event_with::<super::admission::Durable>(State(state), Path(channel_id), request).await
+}
+
+#[doc(hidden)]
+pub async fn receive_event_with<A: super::admission::Admission>(
     State(state): State<CustomIngressState>,
     Path(channel_id): Path<String>,
     request: Request,
@@ -121,7 +130,7 @@ pub async fn receive_event(
         waiter,
         mut accepted,
         report,
-    } = match prepare_event(
+    } = match prepare_event::<A>(
         &state,
         &channel_id,
         stream,
@@ -134,10 +143,8 @@ pub async fn receive_event(
         Ok(prepared) => prepared,
         Err(response) => return response,
     };
-    let outcome = state
-        .ingress
-        .launch_verified(turn, routed_source, permit)
-        .await;
+    let (outcome, permit) = A::launch(&state.ingress, turn, routed_source, permit).await;
+    drop(permit);
     if let LaunchOutcome::Admitted {
         conversation_id, ..
     } = &outcome
@@ -180,9 +187,9 @@ pub async fn receive_event(
     }
 }
 /// An authenticated event ready to launch, with bounded optional durable bytes.
-struct PreparedEvent {
+struct PreparedEvent<Captured> {
     turn: LaunchRequest,
-    routed_source: Option<crate::ingress::routed::VerifiedIngress>,
+    routed_source: Option<Captured>,
     waiter: Option<Waiter>,
     accepted: EventAccepted,
     report: EventReport,
@@ -237,14 +244,14 @@ impl EventReport {
 /// Headers and the parsed CloudEvent are dropped when this returns. Selected
 /// durable ingress retains bounded authenticated wire bytes through commit;
 /// legacy ingress releases its body before acceptance waits.
-async fn prepare_event(
+async fn prepare_event<A: super::admission::Admission>(
     state: &CustomIngressState,
     channel_id: &str,
     stream: bool,
     media_responses: bool,
     request: Request,
     timing: IngressTiming,
-) -> Result<PreparedEvent, Response> {
+) -> Result<PreparedEvent<A::Captured>, Response> {
     let (parts, body) = request.into_parts();
     let media = webhook::single(&parts.headers, "content-type")
         .and_then(|value| value.split(';').next())
@@ -432,9 +439,7 @@ async fn prepare_event(
         event_id: turn.activity.event_id.clone(),
         conversation_id: turn.conversation_id.clone(),
     };
-    let routed_source = state
-        .ingress
-        .capture_routed(&turn, &body, attributes_signed);
+    let routed_source = A::capture(&state.ingress, &turn, &body, attributes_signed);
     Ok(PreparedEvent {
         routed_source,
         turn,

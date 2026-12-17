@@ -84,26 +84,31 @@ async fn backend_free_http_uses_durable_owner_reads_without_resuming_pending_wor
     drop(store);
 
     let owner_config = config(&name, mongo_uri.as_str(), Some("owner"));
-    let (owner, owner_refresh) = crate::composition::backend_free::compose(&owner_config)
+    let (owner, owner_refresh, owner_policy_refresh) =
+        crate::composition::backend_free::compose(&owner_config)
+            .await
+            .unwrap();
+    let (foreign, foreign_refresh, foreign_policy_refresh) =
+        crate::composition::backend_free::compose(&config(
+            &name,
+            mongo_uri.as_str(),
+            Some("other-owner"),
+        ))
         .await
         .unwrap();
-    let (foreign, foreign_refresh) = crate::composition::backend_free::compose(&config(
-        &name,
-        mongo_uri.as_str(),
-        Some("other-owner"),
-    ))
-    .await
-    .unwrap();
     let identity = Identity::start().await;
     let mut provider = config(&name, mongo_uri.as_str(), None);
     if let crate::auth::AuthMode::Provider { base_url, .. } = &mut provider.authentication.auth_mode
     {
         *base_url = identity.origin.clone();
     }
-    let (unauthenticated, unauthenticated_refresh) =
+    let (unauthenticated, unauthenticated_refresh, provider_policy_refresh) =
         crate::composition::backend_free::compose(&provider)
             .await
             .unwrap();
+    assert!(owner_policy_refresh.is_none());
+    assert!(foreign_policy_refresh.is_none());
+    assert!(provider_policy_refresh.is_none());
     assert_actor_callback_is_refused(&unauthenticated, &provider, &client, &name).await;
     for id in [&agent_id, &segmented_agent_id] {
         legacy_responses::assert_refusals(&owner, &foreign, &unauthenticated, id).await;

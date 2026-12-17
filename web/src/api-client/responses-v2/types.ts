@@ -172,6 +172,7 @@ export const v2Capabilities = object({
 });
 export type V2Capabilities = Output<typeof v2Capabilities>;
 export interface V2ResponseInput {
+  readonly after_turn_sequence?: number;
   readonly answer_context?: AnswerContext;
   readonly event_context?: V2EventContext;
   readonly input:

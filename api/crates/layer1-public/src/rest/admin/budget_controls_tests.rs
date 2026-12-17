@@ -1,6 +1,66 @@
 use super::*;
 
 #[tokio::test]
+async fn owner_timezone_catalogue_is_authorized_and_response_only() {
+    let off = budget_fixture(true);
+    let response = response_json(send(&off.app, Method::GET, PATH, None, ADMIN).await).await;
+    assert!(response.get("owner_day_timezones").is_none());
+
+    let store = Arc::new(MemorySettings::default());
+    let fixture = budget_fixture_with_catalogue(true, false, true, Arc::clone(&store));
+    let forbidden = send(&fixture.app, Method::GET, PATH, None, []).await;
+    assert_eq!(forbidden.status(), StatusCode::FORBIDDEN);
+    let mut response =
+        response_json(send(&fixture.app, Method::GET, PATH, None, ADMIN).await).await;
+    let catalogue = response["owner_day_timezones"].as_array().unwrap().clone();
+    assert!(catalogue.contains(&json!("Etc/Unknown")));
+
+    let mut policy = scoped_policy();
+    policy["default_policy"] = policy["owners"][0]["policy"].clone();
+    policy["default_policy"]["day_timezone"] = json!("eTc/UnKnOwN");
+    policy["owners"][0]["policy"]["day_timezone"] = json!("asia/SINGAPORE");
+    policy["default_policy"]["turn_limit"] = json!(100);
+    policy["owners"][0]["policy"]["turn_limit"] = json!(100);
+    for (revision, cap) in [(0, 100), (1, 80)] {
+        policy["default_policy"]["turn_limit"] = json!(cap);
+        policy["owners"][0]["policy"]["turn_limit"] = json!(cap);
+        response["settings"]["model_budget"] = policy.clone();
+        let saved = send(
+            &fixture.app,
+            Method::PUT,
+            PATH,
+            Some(json!({"expected_revision": revision, "settings": response["settings"]})),
+            ADMIN,
+        )
+        .await;
+        assert_eq!(saved.status(), StatusCode::OK);
+        response = response_json(saved).await;
+        assert_eq!(response["settings"]["model_budget"], policy);
+        assert_eq!(response["owner_day_timezones"], json!(catalogue));
+        assert!(response["settings"].get("owner_day_timezones").is_none());
+    }
+    for path in [
+        "/default_policy/day_timezone",
+        "/owners/0/policy/day_timezone",
+    ] {
+        let mut invalid = policy.clone();
+        *invalid.pointer_mut(path).unwrap() = json!("US/Pacific-New");
+        let refusal = send(
+            &fixture.app,
+            Method::PATCH,
+            PATH,
+            Some(json!({"expected_revision": 2, "model_budget": invalid})),
+            ADMIN,
+        )
+        .await;
+        assert_eq!(refusal.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    let current = response_json(send(&fixture.app, Method::GET, PATH, None, ADMIN).await).await;
+    assert_eq!(current["revision"], 2);
+    assert_eq!(current["settings"]["model_budget"], policy);
+}
+
+#[tokio::test]
 async fn every_spend_control_roundtrips_with_revision_checks_and_confidential_audit() {
     let fixture = budget_fixture(true);
     let mut settings = scoped_policy();

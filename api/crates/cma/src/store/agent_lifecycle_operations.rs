@@ -14,27 +14,36 @@ use layer1_public::rest::{
 };
 use layer2_core::{now_rfc3339, Capability, StoreError, SubjectId};
 use mongodb::{
-    bson::{doc, spec::BinarySubtype, Binary, Bson, DateTime},
+    bson::{doc, Bson, DateTime},
     error::{Error, ErrorKind, WriteFailure},
     options::{IndexOptions, ReturnDocument},
     Collection, Database, IndexModel,
 };
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
 use super::{durability::majority_collection, schema, schema::DOCUMENT_SCHEMA_VERSION};
 
 mod admission;
+pub(crate) mod canary_admission;
+pub(crate) mod canary_key;
+mod custody;
+mod startup;
+mod winner;
+pub(crate) use canary_admission::CanaryProfiles;
+pub(super) use custody::seal_child_admission;
+pub(crate) use custody::LifecycleTakeover;
 #[cfg(test)]
 mod operator_stop_tests;
+pub(super) mod released;
+pub(super) use admission::pending_filter;
 pub(crate) use admission::LifecycleCreateError;
 
 pub(crate) const COLLECTION: &str = "agent_lifecycle_operations";
 const OWNER_KEY_INDEX: &str = "agent_lifecycle_owner_key";
-// Renewable claims are fenced by a fresh token on every acquisition. A
+// Renewable claims advance a durable fence on every acquisition. A
 // crashed worker becomes eligible for periodic discovery after this bound.
-const LEASE: Duration = Duration::from_secs(90);
-pub(crate) const HEARTBEAT: Duration = Duration::from_secs(20);
+const LEASE: Duration = Duration::from_secs(5);
+pub(crate) const HEARTBEAT: Duration = Duration::from_secs(1);
 pub(crate) const DISCOVERY_BATCH: usize = 16;
 const MAX_EVENTS: i32 = 32;
 
@@ -44,6 +53,30 @@ pub(crate) enum LifecycleBehavior {
     #[default]
     Legacy,
     PromptRepository,
+    /// This admission cannot allocate before verifying the GitHub connection.
+    ManagedRepository,
+    /// Generic URL-only source admission. The durable pin chooses the source mode.
+    RepositoryChoice,
+    PublicRepository,
+}
+
+impl LifecycleBehavior {
+    pub(crate) fn uses_repository_profile(self) -> bool {
+        matches!(
+            self,
+            Self::PromptRepository
+                | Self::ManagedRepository
+                | Self::RepositoryChoice
+                | Self::PublicRepository
+        )
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PublicRepositoryPin {
+    pub url: String,
+    pub commit: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -73,25 +106,29 @@ pub(crate) struct LifecycleInput {
     pub actor: Option<layer2_core::resource_access::ResourceActor>,
 }
 
-impl LifecycleInput {
-    pub(crate) fn captured_limits(&self) -> layer2_core::sandbox::SandboxLimits {
-        // Capacity was introduced with expandable inline Sandboxes. Historical
-        // admissions must recreate their original immutable one-slot profile.
-        let maximum = if self.capacity.is_some() { 16 } else { 1 };
-        layer2_core::sandbox::SandboxLimits {
-            max_workspaces: maximum,
-            max_agents_per_workspace: maximum,
+pub(crate) struct LifecycleAdmission {
+    input: LifecycleInput,
+    parent: Option<layer2_core::SandboxId>,
+    pub(crate) selection: Option<super::warm_pools_v2::selection::SelectedPool>,
+}
+
+impl From<LifecycleInput> for LifecycleAdmission {
+    fn from(input: LifecycleInput) -> Self {
+        Self {
+            input,
+            parent: None,
+            selection: None,
         }
     }
+}
 
-    pub(crate) fn captured_capacity(
-        &self,
-        bounds: layer2_core::profiles::ProfileCapacityBounds,
-    ) -> layer3_adapter::SandboxCapacity {
-        self.capacity.unwrap_or(layer3_adapter::SandboxCapacity {
-            cpu_millis: bounds.min_cpu_millis,
-            memory_mib: bounds.min_memory_mib,
-        })
+impl From<(LifecycleInput, Option<layer2_core::SandboxId>)> for LifecycleAdmission {
+    fn from((input, parent): (LifecycleInput, Option<layer2_core::SandboxId>)) -> Self {
+        Self {
+            input,
+            parent,
+            selection: None,
+        }
     }
 }
 
@@ -110,31 +147,79 @@ pub(crate) struct LifecycleRecord {
     pub id: String,
     pub owner: String,
     pub key: String,
-    pub fingerprint: Binary,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ingress_scope: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    payload_sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    terminal_receipt: Option<super::creation_outcomes::TerminalReceipt>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub creation_wire: Option<CreationWire>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub creation_fence: Option<layer2_core::sandbox::store::CreationFence>,
     pub input: LifecycleInput,
+    /// Present when the operation's resolved image passed the durable lane fence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub released_lane: Option<layer2_core::released_runtime::ReleasedLane>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    canary_admission: Option<canary_admission::CanaryAdmission>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    fresh_machine_origin: Option<super::fresh_machine_origin::Admission>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    canary_manifest_digest: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    canary_redemption_key: Option<canary_admission::CanaryRedemptionKey>,
     pub status: String,
     pub phase: String,
     pub events: Vec<LifecycleEvent>,
     #[serde(default)]
     pub sandbox_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shard_id: Option<u16>,
     pub agent_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repository_commit: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repository_access_pin: Option<RepositoryAccessPin>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub public_repository: Option<PublicRepositoryPin>,
     pub error: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure: Option<layer1_public::rest::AgentLifecycleFailure>,
     #[serde(default)]
     pub connection: Option<AgentLifecycleConnectionRequired>,
     pub lease_expires_at: Option<DateTime>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    op_lease: Option<mongodb::bson::Document>,
     #[serde(default)]
     pub lease_token: Option<String>,
     #[serde(default)]
     pub attempts: u32,
+    /// Confirmed pre-allocation quota refusals that scheduled another attempt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sandbox_quota_refusals: Option<u32>,
     #[serde(default)]
     pub retry_at: Option<DateTime>,
     pub created_at: DateTime,
     pub updated_at: DateTime,
     pub document_schema_version: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RepositoryAccessPin {
+    pub(crate) owner: String,
+    pub(crate) repository: String,
+    pub(crate) commit: String,
+    pub(crate) runtime_image: String,
+    pub(crate) connection: layer2_core::sandbox::InitialServiceConnection,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CreationWire {
+    pub(crate) deployment: String,
+    pub(crate) digest: String,
 }
 
 #[derive(Debug, Clone)]
@@ -151,142 +236,61 @@ pub(crate) struct LifecycleLease {
 
 #[derive(Clone)]
 pub(crate) struct MongoAgentLifecycleStore {
+    pub(super) creation_writer_epoch: Option<String>,
+    pub(super) creation_terminal_settlement_enabled: bool,
+    pub(crate) fresh_machine_image_origin_enabled: bool,
     operations: Collection<LifecycleRecord>,
     admission_settings: Collection<mongodb::bson::Document>,
+    pub(crate) global_sandbox_limit: u16,
+    pub(super) released_lanes: Option<super::released_runtimes::MongoReleasedRuntimes>,
 }
 
 impl MongoAgentLifecycleStore {
+    #[cfg(test)]
     pub(crate) async fn open(database: &Database) -> Result<Self, StoreError> {
-        schema::initialize_collections(database, &[COLLECTION]).await?;
+        Self::prepare_schema(database).await?;
+        Ok(Self::handles(database))
+    }
+
+    pub(super) fn handles(database: &mongodb::Database) -> Self {
         let operations = majority_collection(database, COLLECTION);
-        operations
-            .create_index(
-                IndexModel::builder()
-                    .keys(doc! { "owner": 1, "key": 1 })
-                    .options(
-                        IndexOptions::builder()
-                            .name(OWNER_KEY_INDEX.to_owned())
-                            .unique(true)
-                            .build(),
-                    )
-                    .build(),
-            )
-            .await
-            .map_err(|error| {
-                StoreError::Unavailable(format!("lifecycle operation index: {error}"))
-            })?;
-        operations
-            .create_index(
-                IndexModel::builder()
-                    .keys(doc! { "status": 1, "lease_expires_at": 1, "created_at": 1 })
-                    .build(),
-            )
-            .await
-            .map_err(driver)?;
-        operations
-            .create_index(
-                IndexModel::builder()
-                    .keys(doc! { "status": 1, "retry_at": 1, "created_at": 1 })
-                    .build(),
-            )
-            .await
-            .map_err(driver)?;
-        Ok(Self {
+        Self {
+            creation_writer_epoch: None,
+            creation_terminal_settlement_enabled: false,
+            fresh_machine_image_origin_enabled: false,
             operations,
             admission_settings: majority_collection(database, super::settings::SETTINGS),
-        })
-    }
-
-    pub(crate) async fn create(
-        &self,
-        owner: &SubjectId,
-        key: &str,
-        input: LifecycleInput,
-    ) -> Result<CreateResult, LifecycleCreateError> {
-        let bytes = serde_json::to_vec(&input.request)
-            .map_err(|error| StoreError::Malformed(format!("encode lifecycle input: {error}")))?;
-        let fingerprint = Binary {
-            subtype: BinarySubtype::Generic,
-            bytes: Sha256::digest(&bytes).to_vec(),
-        };
-        if let Some(existing) = self
-            .operations
-            .find_one(doc! { "owner": owner.as_str(), "key": key })
-            .await
-            .map_err(driver)?
-        {
-            schema::require_current(existing.document_schema_version)?;
-            if !same_request(&existing.input.request, &input.request)? {
-                return Err(StoreError::RevisionConflict {
-                    expected: 0,
-                    actual: 1,
-                }
-                .into());
-            }
-            return Ok(CreateResult::Existing(Box::new(existing)));
+            global_sandbox_limit: 0,
+            released_lanes: None,
         }
-        let now = DateTime::now();
-        let record = LifecycleRecord {
-            id: uuid::Uuid::new_v4().simple().to_string(),
-            owner: owner.to_string(),
-            key: key.to_owned(),
-            fingerprint,
-            input,
-            status: "queued".into(),
-            phase: "queued".into(),
-            events: Vec::new(),
-            sandbox_id: None,
-            agent_id: None,
-            repository_commit: None,
-            error: None,
-            failure: None,
-            connection: None,
-            lease_expires_at: None,
-            lease_token: None,
-            attempts: 0,
-            retry_at: None,
-            created_at: now,
-            updated_at: now,
-            document_schema_version: DOCUMENT_SCHEMA_VERSION,
-        };
-        self.finish_create(record).await
     }
 
-    /// Claim queued work or an expired worker, including legacy records whose
-    /// phase-ready event incorrectly overwrote the global running status.
-    pub(crate) async fn claim(&self, id: &str) -> Result<Option<LifecycleRecord>, StoreError> {
-        let filter = doc! {
-            "_id": id,
-            "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-            "$or": [
-                { "status": "queued", "$expr": due_or_unset("retry_at") },
-                { "status": { "$in": ["running", "ready"] }, "$expr": due_or_unset("lease_expires_at") },
-            ],
-        };
-        // Resolve both eligibility and the granted duration where the CAS runs.
-        // A delayed request must never acquire using its sender's old clock.
-        let update = vec![doc! {
-            "$set": {
-                "status": "running",
-                "updated_at": "$$NOW",
-                "lease_expires_at": { "$add": ["$$NOW", LEASE.as_millis() as i64] },
-                "lease_token": uuid::Uuid::new_v4().to_string(),
-                "retry_at": Bson::Null,
-                "attempts": { "$add": ["$attempts", 1_i64] },
-            },
-        }];
+    pub(crate) fn database(&self) -> Database {
         self.operations
-            .find_one_and_update(filter, update)
-            .return_document(ReturnDocument::After)
-            .await
-            .map_err(driver)
+            .client()
+            .database(&self.operations.namespace().db)
     }
 
     pub(crate) async fn pending(&self) -> Result<Vec<String>, StoreError> {
-        let now = DateTime::from_system_time(SystemTime::now());
+        self.discover(pending_filter(
+            DateTime::from_system_time(SystemTime::now()),
+        ))
+        .await
+    }
+
+    pub(crate) async fn pending_connection_waits(&self) -> Result<Vec<String>, StoreError> {
+        self.discover(
+            doc! { "status": "waiting_for_connection", "$expr": due_or_unset("retry_at"),
+                "document_schema_version": DOCUMENT_SCHEMA_VERSION,
+            },
+        )
+        .await
+    }
+
+    async fn discover(&self, filter: mongodb::bson::Document) -> Result<Vec<String>, StoreError> {
         let mut cursor = self
             .operations
-            .find(pending_filter(now))
+            .find(filter)
             .sort(doc! { "created_at": 1, "_id": 1 })
             .limit(DISCOVERY_BATCH as i64)
             .await
@@ -306,21 +310,7 @@ impl MongoAgentLifecycleStore {
         key: &str,
         request: &AgentLifecycleCreateRequest,
     ) -> Result<Option<LifecycleRecord>, StoreError> {
-        let existing = self
-            .operations
-            .find_one(doc! { "owner": owner.as_str(), "key": key })
-            .await
-            .map_err(driver)?;
-        if let Some(record) = &existing {
-            schema::require_current(record.document_schema_version)?;
-            if !same_request(&record.input.request, request)? {
-                return Err(StoreError::RevisionConflict {
-                    expected: 0,
-                    actual: 1,
-                });
-            }
-        }
-        Ok(existing)
+        self.lookup_ingress(owner, key, request).await
     }
 
     pub(crate) async fn read_for_owner(
@@ -329,7 +319,7 @@ impl MongoAgentLifecycleStore {
         id: &str,
     ) -> Result<Option<LifecycleRecord>, StoreError> {
         self.operations
-            .find_one(doc! { "_id": id })
+            .find_one(doc! { "_id": id, "owner": owner.as_str() })
             .await
             .map_err(driver)
             .and_then(|record| {
@@ -340,7 +330,6 @@ impl MongoAgentLifecycleStore {
                     })
                     .transpose()
             })
-            .map(|record| record.filter(|record| record.owner == owner.as_str()))
     }
 }
 
@@ -355,24 +344,16 @@ mod lease_tests;
 #[path = "agent_lifecycle_progress_tests.rs"]
 mod progress_tests;
 
-fn same_request(
-    left: &AgentLifecycleCreateRequest,
-    right: &AgentLifecycleCreateRequest,
-) -> Result<bool, StoreError> {
-    let encode = |value| {
-        serde_json::to_value(value)
-            .map_err(|error| StoreError::Malformed(format!("encode lifecycle input: {error}")))
-    };
-    Ok(encode(left)? == encode(right)?)
-}
-
 impl LifecycleRecord {
     pub(crate) fn lease(&self) -> Result<LifecycleLease, StoreError> {
+        let token = self
+            .lease_token
+            .as_deref()
+            .filter(|token| self.matches_token(token))
+            .ok_or_else(|| StoreError::Malformed("claimed lifecycle has invalid custody".into()))?;
         Ok(LifecycleLease {
             id: self.id.clone(),
-            token: self.lease_token.clone().ok_or_else(|| {
-                StoreError::Malformed("claimed lifecycle has no lease token".into())
-            })?,
+            token: token.to_owned(),
         })
     }
 
@@ -380,6 +361,7 @@ impl LifecycleRecord {
         AgentLifecycleOperationView {
             callback_url: None,
             id: self.id.clone(),
+            accepted_at: self.created_at.try_to_rfc3339_string().ok(),
             status: self.status.clone(),
             phase: self.phase.clone(),
             agent_id: self.agent_id.clone(),
@@ -402,6 +384,7 @@ impl LifecycleRecord {
 }
 
 fn driver(error: Error) -> StoreError {
+    crate::startup::observe_mongo_request_error(&error);
     StoreError::Unavailable(format!("Agent lifecycle operation store: {error}"))
 }
 
@@ -423,22 +406,4 @@ fn due_or_unset(field: &str) -> mongodb::bson::Document {
             { "$lte": [&path, "$$NOW"] },
         ] },
     ] }
-}
-
-/// Shared discovery boundary; future retries and live leases are not due work.
-pub(super) fn pending_filter(now: DateTime) -> mongodb::bson::Document {
-    doc! {
-        "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-        "$or": [
-            { "status": "queued", "$or": [
-                { "retry_at": Bson::Null },
-                { "retry_at": { "$lte": now } },
-            ] },
-            { "status": { "$in": ["running", "ready"] }, "$or": [
-                { "lease_expires_at": { "$exists": false } },
-                { "lease_expires_at": Bson::Null },
-                { "lease_expires_at": { "$lte": now } },
-            ] },
-        ],
-    }
 }

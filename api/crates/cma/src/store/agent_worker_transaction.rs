@@ -1,14 +1,13 @@
 //! Atomic Mongo publication for one fenced agent work step.
 
 use crate::store::agent_log_telemetry::ScanCaller;
+use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::store::{
     agent_cleanup_capacity_retry, validate_agent_cleanup_capacity_log_with_retry,
     validate_agent_work_mutation, validate_agent_work_mutation_with_sandbox, AgentWorkMutation,
     AgentWorkPublication, AgentWorkPublicationParents, SandboxStoreError,
 };
-use layer2_core::sandbox::{
-    Agent, AgentLogEntry, AgentStatus, AgentWorkStep, Sandbox, SandboxEvent, Worktree,
-};
+use layer2_core::sandbox::{Agent, AgentLogEntry, AgentStatus, Sandbox, SandboxEvent, Worktree};
 use mongodb::bson::{doc, Bson, Document};
 
 use super::agent_log::scan_complete_log_with_session;
@@ -24,28 +23,37 @@ use super::sandbox_mongo::{
 use super::worktrees::{read_worktree, worktree_replacement_fields};
 
 mod contention;
+mod owner_stop;
 pub(super) mod pending_adoption;
+pub(super) mod restart_ready;
 #[cfg(test)]
 pub(crate) use pending_adoption::test_hooks as adoption_probe;
 mod persistence;
+use persistence::{binds_workspace, numbered_publication, publishes_stop};
 mod rebuild_parents;
 use persistence::{advance_agent, advance_worktree};
-mod prepared_replay;
-#[cfg(test)]
-mod prepared_replay_tests;
+pub(super) mod prepared_replay;
 mod publication_history;
 mod publication_log;
 mod publication_transaction;
-pub(super) use publication_transaction::commit_connection as commit_agent_connection_work;
 pub(in crate::store) mod retry_audit;
-mod segmented;
+pub(super) use publication_transaction::commit_connection as commit_agent_connection_work;
+use publication_transaction::{PreparedPublication, PublicationGuards};
+pub(super) mod prepared_open_ready;
+pub(super) use prepared_open_ready::{pin_startup_hierarchy, startup_hierarchy};
+pub(super) use publication_transaction::publish_startup_ready;
+pub(super) use rebuild_parents::{fence_startup_receiver, startup_custody};
+pub(super) mod segmented;
 mod sign_in;
 mod skill_result;
 #[cfg(test)]
 pub(crate) mod skill_result_test_support;
+pub(crate) mod startup_open;
+pub(crate) mod startup_transaction;
 use super::agent_log_segments::transaction_scope::TransactionScope;
 use publication_log::{final_agent_and_logs, insert_logs};
-mod prepared_open_ready;
+#[cfg(test)]
+pub(crate) mod prepared_open_fixture;
 #[cfg(test)]
 mod prepared_open_ready_tests;
 
@@ -56,6 +64,7 @@ pub(super) struct PublicationReceipt {
     pub(super) worktree: Option<Worktree>,
     pub(super) logs: Vec<AgentLogEntry>,
     pub(super) event: Option<SandboxEvent>,
+    pub(super) retirement_woken: bool,
     pub(super) sign_in_sandbox: Option<Sandbox>,
 }
 
@@ -66,15 +75,6 @@ enum ApplyError {
     StaleProposal,
     StagePending(Box<pending_adoption::Source>),
     PendingReplayed,
-}
-
-#[derive(Default)]
-struct PublicationGuards<'a> {
-    rebuild_parents: Option<&'a AgentWorkPublicationParents>,
-    skill_result: Option<&'a layer2_core::sandbox::store::AgentSkillResultGuard>,
-    adoption: Option<&'a pending_adoption::Prepared>,
-    adoption_not_selected: bool,
-    observed_connection: Option<AgentWorkPublicationParents>,
 }
 
 impl From<TransactionEventError> for ApplyError {
@@ -126,47 +126,17 @@ pub(super) async fn commit_prepared_agent_open_ready(
     store: &MongoSandboxStore,
     mutation: AgentWorkMutation,
     observed: layer2_core::sandbox::store::PreparedAgentOpenContext,
+    proof: &layer2_core::sandbox::store::AgentStartupReady,
 ) -> Result<bool, SandboxStoreError> {
-    publication_transaction::commit(store, mutation, Some(&observed), None, None).await
+    publication_transaction::commit(store, mutation, Some((&observed, proof)), None, None).await
 }
 
-#[cfg(test)]
-async fn apply_publication(
-    store: &MongoSandboxStore,
-    mutation: &AgentWorkMutation,
-    scope: TransactionScope<'_>,
-) -> Result<PublicationReceipt, ApplyError> {
-    apply_publication_observed(
-        store,
-        mutation,
-        None,
-        None,
-        &mut publication_history::AttemptHistory::default(),
-        PublicationGuards::default(),
-        scope,
-    )
-    .await
-}
-
-pub(super) async fn commit_repeated_failure(
-    store: &MongoSandboxStore,
-    retry: &layer2_core::sandbox::store::AgentRepeatedFailure,
-) -> Result<(), SandboxStoreError> {
-    publication_transaction::commit(
-        store,
-        retry.mutation.clone(),
-        None,
-        Some(&retry.marker),
-        None,
-    )
-    .await
-    .map(|_| ())
-}
+pub(super) use publication_transaction::commit_repeated_failure;
 
 async fn apply_publication_observed(
     store: &MongoSandboxStore,
     mutation: &AgentWorkMutation,
-    observed: Option<&layer2_core::sandbox::store::PreparedAgentOpenContext>,
+    observed: Option<PreparedPublication<'_>>,
     repeated_marker: Option<&AgentLogEntry>,
     history_cache: &mut publication_history::AttemptHistory,
     guards: PublicationGuards<'_>,
@@ -178,11 +148,31 @@ async fn apply_publication_observed(
         .map_err(ApplyError::Driver)?
         .ok_or(ApplyError::Domain(SandboxStoreError::NotFound))?;
     let current = read_agent(&current_row).map_err(ApplyError::Domain)?;
+    let current_worktree = scope
+        .find_one(
+            &store.worktrees,
+            doc! { "_id": current.worktree_id.as_str() },
+        )
+        .await
+        .map_err(ApplyError::Driver)?
+        .as_ref()
+        .map(read_worktree)
+        .transpose()
+        .map_err(ApplyError::Domain)?
+        .ok_or(ApplyError::Domain(SandboxStoreError::NotFound))?;
     if let Some(parents) = guards.rebuild_parents {
         if current.revision != mutation.expected_agent_revision {
             return Err(ApplyError::StaleProposal);
         }
-        rebuild_parents::fence(store, &current, mutation, parents, &mut scope).await?;
+        rebuild_parents::fence(
+            store,
+            &current,
+            &current_worktree,
+            mutation,
+            parents,
+            &mut scope,
+        )
+        .await?;
     }
     skill_result::fence(store, &current, mutation, guards.skill_result, &mut scope).await?;
     let format =
@@ -211,10 +201,15 @@ async fn apply_publication_observed(
                 prepared,
                 &mut scope,
             )
-            .await?,
+            .await
+            .map_err(|error| contention::phase(mutation, "segmented_adoption", error))?,
         )
     } else if format.is_some() {
-        Some(segmented::publish(store, &current_row, &current, mutation, &mut scope).await?)
+        Some(
+            segmented::publish(store, &current_row, &current, mutation, &mut scope)
+                .await
+                .map_err(|error| contention::phase(mutation, "segmented_publication", error))?,
+        )
     } else {
         None
     };
@@ -232,33 +227,29 @@ async fn apply_publication_observed(
     {
         return Err(ApplyError::Domain(SandboxStoreError::Conflict));
     }
+    #[cfg(test)]
+    if numbered_publication(&current, mutation, MajorOpKind::StopAgent) {
+        use pending_adoption::test_hooks::{self, Boundary};
+        test_hooks::stop(
+            &store.agents.namespace().db,
+            Boundary::BeforeInteractionFenceAuthority,
+        )
+        .await;
+    }
     store
         .fence_agent_effect_transaction(&mutation.agent.id, session)
         .await
-        .map_err(|error| match error {
-            crate::store::agent_ownership::FenceError::Domain(error) => ApplyError::Domain(error),
-            crate::store::agent_ownership::FenceError::Driver(error) => ApplyError::Driver(error),
-        })?;
+        .map_err(|error| contention::ownership_error(mutation, error))
+        .map_err(|error| contention::phase(mutation, "manager_authority", error))?;
     // Decide eligibility in the publication's own snapshot. The same consumed
     // preparation revision is fenced below; no independent preflight can turn
     // a different snapshot into an unnecessary ordinary startup fallback.
     let prepared_revision = match observed {
-        Some(observed) => {
+        Some((observed, _)) => {
             Some(prepared_open_ready::proof_revision(store, &current, observed, session).await?)
         }
         None => None,
     };
-    let current_worktree = store
-        .worktrees
-        .find_one(doc! { "_id": current.worktree_id.as_str() })
-        .session(&mut *session)
-        .await
-        .map_err(ApplyError::Driver)?
-        .as_ref()
-        .map(read_worktree)
-        .transpose()
-        .map_err(ApplyError::Domain)?
-        .ok_or(ApplyError::Domain(SandboxStoreError::NotFound))?;
     let history = if segmented.is_none() {
         Some(
             Box::pin(publication_history::read(
@@ -268,7 +259,8 @@ async fn apply_publication_observed(
                 mutation,
                 publication_history::Selection {
                     ordinary: observed.is_none(),
-                    repeated: repeated_marker.is_some(),
+                    repeated_marker,
+                    reconciles_connection: guards.observed_connection.is_some(),
                 },
                 history_cache,
                 session,
@@ -287,59 +279,18 @@ async fn apply_publication_observed(
         .or_else(|| history.as_ref().and_then(|h| h.last.as_ref()));
     validate_agent_cleanup_capacity_log_with_retry(&current, mutation, last_log, repeated_marker)
         .map_err(ApplyError::Domain)?;
-    if current.work.step == AgentWorkStep::WaitForWorkspace
-        && mutation.agent.work.step == AgentWorkStep::AddWorktree
-    {
-        let sandbox = store
-            .sandboxes
-            .find_one(doc! {"_id": current.sandbox_id.as_str()})
-            .session(&mut *session)
-            .await
-            .map_err(ApplyError::Driver)?
-            .as_ref()
-            .map(super::sandboxes::read_sandbox)
-            .transpose()
-            .map_err(ApplyError::Domain)?
-            .ok_or(ApplyError::Domain(SandboxStoreError::NotFound))?;
-        let workspace = store
-            .workspaces
-            .find_one(doc! {"_id": current.workspace_id.as_str()})
-            .session(&mut *session)
-            .await
-            .map_err(ApplyError::Driver)?
-            .as_ref()
-            .map(super::workspaces::read_workspace)
-            .transpose()
-            .map_err(ApplyError::Domain)?
-            .ok_or(ApplyError::Domain(SandboxStoreError::NotFound))?;
-        layer2_core::sandbox::store::validate_agent_workspace_binding(
-            &current, mutation, &sandbox, &workspace,
-        )
-        .map_err(ApplyError::Domain)?;
-        for (collection, id, revision) in [
-            (&store.sandboxes, sandbox.id.as_str(), sandbox.revision),
-            (&store.workspaces, workspace.id.as_str(), workspace.revision),
-        ] {
-            let written = collection.update_one(crate::store::work_schema::for_collection(collection, doc! {"_id": id,
-                "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-                "revision": signed(revision, "bootstrap parent revision").map_err(|_| ApplyError::Domain(SandboxStoreError::Conflict))?,
-                "owned_workspace_cleanup_admission_v1": {"$exists": false},
-                "channel_reuse_cleanup_execution": {"$exists": false}}),
-                doc! {"$inc": {"agent_bootstrap_binding_fence": 1_i64}})
-                .session(&mut *session).await.map_err(ApplyError::Driver)?;
-            if written.matched_count != 1 {
-                return Err(ApplyError::Domain(SandboxStoreError::Conflict));
-            }
-        }
+    if binds_workspace(&current, &current_worktree, mutation) {
+        rebuild_parents::fence_workspace_binding(store, &current, mutation, session).await?;
     }
-    if let Some(observed) = observed {
+    if let Some((observed, proof)) = observed {
         layer2_core::sandbox::store::validate_prepared_agent_open_ready(
             &current,
             &current_worktree,
             entry_count,
             mutation,
+            proof,
         )
-        .map_err(ApplyError::Domain)?;
+        .map_err(|error| contention::validation_error(&current, mutation, error))?;
         prepared_open_ready::fence(
             store,
             &current,
@@ -349,63 +300,44 @@ async fn apply_publication_observed(
             session,
         )
         .await?;
-    } else if (current.status == AgentStatus::Paused
-        && current.work.step == AgentWorkStep::CloseProcess
-        && mutation.agent.work.step == AgentWorkStep::PublishStopped
-        || matches!(current.status, AgentStatus::Stopped | AgentStatus::Failed)
-            && matches!(
-                current.work.step,
-                AgentWorkStep::EnsureProcessClosed
-                    | AgentWorkStep::RemoveHome
-                    | AgentWorkStep::RemoveWorktree
-            ))
+    } else if (publishes_stop(&current, mutation)
+        || (numbered_publication(&current, mutation, MajorOpKind::DeleteAgent)
+            && current.status == AgentStatus::Deleting
+            && mutation.agent.status == AgentStatus::Deleted))
         && mutation.agent.work.receipts == current.work.receipts
     {
-        let sandbox = store
-            .sandboxes
-            .find_one(doc! { "_id": current.sandbox_id.as_str() })
-            .session(&mut *session)
-            .await
-            .map_err(ApplyError::Driver)?
-            .as_ref()
-            .map(super::sandboxes::read_sandbox)
-            .transpose()
-            .map_err(ApplyError::Domain)?
-            .ok_or(ApplyError::Domain(SandboxStoreError::NotFound))?;
-        validate_agent_work_mutation_with_sandbox(
+        persistence::fence_retired_sandbox(
+            store,
             &current,
             &current_worktree,
             entry_count,
             mutation,
-            &sandbox,
+            session,
         )
-        .map_err(ApplyError::Domain)?;
-        // Serialize the no-runtime proof with any concurrent parent publication.
-        let written = store
-            .sandboxes
-            .update_one(
-                crate::store::work_schema::query(doc! {
-                    "_id": sandbox.id.as_str(),
-                    "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-                    "revision": signed(sandbox.revision, "retiring sandbox revision")
-                        .map_err(|_| ApplyError::Domain(SandboxStoreError::Conflict))?,
-                }),
-                doc! { "$inc": { "runtime_writer_claim_fence": 1_i64 } },
-            )
-            .session(&mut *session)
-            .await
-            .map_err(ApplyError::Driver)?;
-        if written.matched_count != 1 {
-            return Err(ApplyError::Domain(SandboxStoreError::Conflict));
-        }
+        .await?;
     } else {
         validate_agent_work_mutation(&current, &current_worktree, entry_count, mutation)
-            .map_err(ApplyError::Domain)?;
+            .map_err(|error| contention::validation_error(&current, mutation, error))?;
     }
 
+    owner_stop::settle(
+        store,
+        &current_row,
+        &current,
+        mutation,
+        guards.rebuild_parents,
+        session,
+    )
+    .await?;
     let sign_in_sandbox = sign_in::apply(store, &current, mutation, session).await?;
-    prepared_replay::fence(store, &current, &current_worktree, mutation, session).await?;
-    let (final_agent, logs) = final_agent_and_logs(&current, mutation)?;
+    let (mut final_agent, mut logs) = final_agent_and_logs(&current, mutation)?;
+    super::agent_conversation_store::checkpoint::finish_published_text(
+        &current_row,
+        &current,
+        &mut final_agent,
+        &mut logs,
+    )
+    .map_err(ApplyError::Domain)?;
 
     if let Some(history) = &history {
         let complete_log = &history.summary;
@@ -421,7 +353,7 @@ async fn apply_publication_observed(
                 .await?
             }
         };
-        history.audited(&current);
+        history.audited();
         let next_semantic = prior_semantic
             .after_append(&logs, &final_agent)
             .map_err(ApplyError::Domain)?;
@@ -463,8 +395,46 @@ async fn apply_publication_observed(
         .await?;
         insert_logs(store, &integrity.documents, session).await?;
     }
+    if observed.is_some() {
+        prepared_open_ready::settle_startup_lease(store, &current, session).await?;
+    }
+    if matches!(
+        mutation.agent_logs.first(),
+        Some(layer2_core::sandbox::AgentLogKind::TurnInterrupted { .. })
+    ) {
+        super::agent_commands::reconcile::settle_interrupted_first_message(
+            store, &current, &logs, session,
+        )
+        .await
+        .map_err(|error| match error {
+            super::agent_commands::ApplyError::Driver(error) => ApplyError::Driver(error),
+            super::agent_commands::ApplyError::Domain(_) => {
+                ApplyError::Domain(SandboxStoreError::Conflict)
+            }
+        })?;
+    }
+    if let Some(update) = super::connection_recovery_activity::completed_update(
+        &current_row,
+        &current,
+        &final_agent,
+        last_log.or_else(|| history.as_ref()?.entries.last()),
+        &logs,
+    )
+    .map_err(ApplyError::Domain)?
+    {
+        publication_log::write_recovery_activity(store, &final_agent, update, session).await?;
+    }
+    restart_ready::finish(
+        store,
+        (&current_row, &current, &final_agent),
+        guards.rebuild_parents,
+        session,
+    )
+    .await?;
     if let Some(versioned) = mutation.worktree.as_ref() {
-        advance_worktree(store, &current_worktree, &versioned.worktree, session).await?;
+        advance_worktree(store, &current_worktree, &versioned.worktree, session)
+            .await
+            .map_err(|error| contention::phase(mutation, "worktree_write", error))?;
     }
     let event = match mutation.sandbox_event.as_ref() {
         Some(kind) => Some(
@@ -482,6 +452,10 @@ async fn apply_publication_observed(
     if let (Some(adoption), Some(event)) = (guards.adoption, &event) {
         adoption.bind_sandbox_event(store, event, session).await?;
     }
+    // The retired StopAgents wake registration was removed from the assembly.
+    // Keep the receipt field for the publication transaction's compatibility
+    // path while no longer calling the deleted module.
+    let retirement_woken = false;
     Ok(PublicationReceipt {
         segmented,
         agent: final_agent,
@@ -491,6 +465,7 @@ async fn apply_publication_observed(
             .map(|versioned| versioned.worktree.clone()),
         logs,
         event,
+        retirement_woken,
         sign_in_sandbox,
     })
 }

@@ -28,8 +28,8 @@ impl RuntimeStatusRequest {
     }
 }
 
+/// Supervisors may advertise additional observations. Only known fields convey capabilities.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct RuntimeStatus {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub agent_browser: bool,
@@ -48,9 +48,11 @@ pub struct RuntimeStatus {
     /// Managed model selection can resolve current catalogue aliases.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub agent_model_catalog: bool,
-    /// One ordered request can acknowledge both fenced Agent resource operations.
+    /// The identified supervisor can install a generation-bound GitHub route.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub agent_resource_preparation: bool,
+    pub exact_github_credential_route: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub github_repository_scope: bool,
     pub sandbox_id: String,
     pub generation: u64,
     pub home_identity: String,
@@ -60,9 +62,32 @@ pub struct RuntimeStatus {
     pub credential_ready: bool,
     pub restore_pending: bool,
     pub agent_processes: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_watermark: Option<crate::owner_protocol::SandboxOwnerWatermark>,
 }
 
 impl RuntimeStatus {
+    /// Pin the exact boot and home before authorizing a slot mutation.
+    pub fn ready_process_identity(&self) -> Result<crate::wire::v4::RuntimeIdentity> {
+        let runtime = RuntimeStatusRequest {
+            sandbox_id: self.sandbox_id.clone(),
+            generation: self.generation,
+            home_identity: self.home_identity.clone(),
+        };
+        self.validate_for(&runtime)?;
+        if !self.installation_ready || !self.credential_ready || self.restore_pending {
+            return Err(AdapterError::Unavailable(
+                "agent_process_restart_runtime_unready".into(),
+            ));
+        }
+        Ok(crate::wire::v4::RuntimeIdentity {
+            sandbox_id: runtime.sandbox_id,
+            generation: runtime.generation,
+            home_identity: runtime.home_identity,
+            boot_id: self.boot_id.clone(),
+        })
+    }
+
     pub fn validate_for(&self, request: &RuntimeStatusRequest) -> Result<()> {
         request.validate()?;
         if self.sandbox_id != request.sandbox_id
@@ -98,34 +123,126 @@ mod compatibility_tests {
     use super::*;
 
     #[test]
-    fn retained_runtime_without_catalogue_capability_stays_readable() {
-        let original = serde_json::json!({
+    fn process_identity_requires_ready_credentials_and_exact_boot() {
+        let requested = RuntimeStatusRequest {
+            sandbox_id: "sandbox".into(),
+            generation: 7,
+            home_identity: "a".repeat(43),
+        };
+        let mut status: RuntimeStatus = serde_json::from_value(serde_json::json!({
+            "sandbox_id": "sandbox", "generation": 7,
+            "home_identity": "a".repeat(43), "boot_id": "b".repeat(32),
+            "installation_ready": true, "credential_ready": false,
+            "restore_pending": false, "agent_processes": 0
+        }))
+        .unwrap();
+        assert!(matches!(
+            status.ready_process_identity(),
+            Err(AdapterError::Unavailable(_))
+        ));
+        status.credential_ready = true;
+        let identity = crate::wire::v4::RuntimeIdentity {
+            sandbox_id: requested.sandbox_id,
+            generation: requested.generation,
+            home_identity: requested.home_identity,
+            boot_id: "b".repeat(32),
+        };
+        assert_eq!(status.ready_process_identity().unwrap(), identity);
+        status.boot_id.clear();
+        assert!(matches!(
+            status.ready_process_identity(),
+            Err(AdapterError::Rejected(_))
+        ));
+    }
+
+    fn original_status() -> serde_json::Value {
+        serde_json::json!({
             "sandbox_id": "sandbox", "generation": 1,
             "home_identity": "a".repeat(43), "boot_id": "a".repeat(32),
             "installation_ready": true, "credential_ready": true,
             "restore_pending": false, "agent_processes": 0
-        });
+        })
+    }
+
+    #[test]
+    fn retained_runtime_without_catalogue_capability_stays_readable() {
+        let original = original_status();
         let status: RuntimeStatus = serde_json::from_value(original.clone()).unwrap();
         assert!(!status.agent_filesystem);
         assert!(!status.agent_model_catalog);
         assert!(!status.agent_skill_install);
         assert!(!status.agent_skill_upgrade);
         assert!(!status.agent_browser);
-        assert!(!status.agent_resource_preparation);
+        assert!(!status.exact_github_credential_route);
         assert_eq!(serde_json::to_value(status).unwrap(), original);
     }
 
     #[test]
-    fn browser_and_resource_preparation_capabilities_are_independent() {
+    fn unknown_status_fields_grant_no_capabilities_or_ownership() {
+        let original = original_status();
+        let mut extended = original.clone();
+        extended["agent_resource_preparation"] = true.into();
+        extended["agent_process_restart"] = true.into();
+        extended["future_observation"] =
+            serde_json::json!({"agent_filesystem": true, "owner": true});
+        let status: RuntimeStatus = serde_json::from_value(extended).unwrap();
+        assert_eq!(serde_json::to_value(status).unwrap(), original);
+    }
+
+    #[test]
+    fn extended_status_still_requires_known_identity_and_strict_owner_evidence() {
+        let mut extended = original_status();
+        extended["future_observation"] = true.into();
+        for (field, value) in [
+            ("generation", serde_json::json!("1")),
+            ("agent_browser", serde_json::json!(1)),
+            ("owner_watermark", serde_json::json!({"owner": true})),
+        ] {
+            let mut invalid = extended.clone();
+            invalid[field] = value;
+            assert!(
+                serde_json::from_value::<RuntimeStatus>(invalid).is_err(),
+                "{field}"
+            );
+        }
+        let mut missing = extended.clone();
+        missing.as_object_mut().unwrap().remove("home_identity");
+        assert!(serde_json::from_value::<RuntimeStatus>(missing).is_err());
+        let status: RuntimeStatus = serde_json::from_value(extended).unwrap();
+        let mut receiver = status.ready_process_identity().unwrap();
+        let mut watermark =
+            serde_json::json!({"receiver": receiver, "record": {"state": "absent"}});
+        receiver.generation += 1;
+        let request = RuntimeStatusRequest {
+            sandbox_id: receiver.sandbox_id.clone(),
+            generation: receiver.generation,
+            home_identity: receiver.home_identity.clone(),
+        };
+        assert!(status.validate_for(&request).is_err());
+        let mut with_owner = original_status();
+        with_owner["owner_watermark"] = watermark.clone();
+        let status: RuntimeStatus = serde_json::from_value(with_owner.clone()).unwrap();
+        assert!(status
+            .owner_watermark
+            .unwrap()
+            .validate_receiver(&receiver)
+            .is_err());
+        watermark["record"]["unrecognized_authority"] = true.into();
+        with_owner["owner_watermark"] = watermark;
+        assert!(serde_json::from_value::<RuntimeStatus>(with_owner).is_err());
+    }
+
+    #[test]
+    fn browser_and_filesystem_capabilities_are_independent() {
         for browser in [false, true] {
-            for preparation in [false, true] {
+            for filesystem in [false, true] {
                 let original = serde_json::json!({
                     "sandbox_id": "sandbox", "generation": 1,
                     "home_identity": "a".repeat(43), "boot_id": "a".repeat(32),
                     "installation_ready": true, "credential_ready": true,
                     "restore_pending": false, "agent_processes": 0,
                     "agent_browser": browser,
-                    "agent_resource_preparation": preparation
+                    "agent_filesystem": filesystem
                 });
                 let status: RuntimeStatus = serde_json::from_value(original).unwrap();
                 status
@@ -138,8 +255,37 @@ mod compatibility_tests {
                 let restored: RuntimeStatus =
                     serde_json::from_value(serde_json::to_value(status).unwrap()).unwrap();
                 assert_eq!(restored.agent_browser, browser);
-                assert_eq!(restored.agent_resource_preparation, preparation);
+                assert_eq!(restored.agent_filesystem, filesystem);
             }
         }
     }
+}
+
+/// One direct resource reading from the sandbox supervisor.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ResourceReading {
+    pub uptime_ms: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cpu_usage_usec: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cpu_millis_limit: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub memory_bytes_used: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub memory_bytes_limit: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub memory_bytes_peak: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stall_permille: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ceiling_hits: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub allocation_failures: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kills: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub received_bytes: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sent_bytes: Option<u64>,
 }

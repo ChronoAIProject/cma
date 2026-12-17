@@ -16,7 +16,7 @@ pub(crate) struct DefaultProfileConfig {
 }
 
 impl DefaultProfileConfig {
-    pub(super) fn from_lookup(
+    pub(crate) fn from_lookup(
         lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
     ) -> Result<Self, String> {
         let cpu = value_or(lookup, "CHRONO_SANDBOX_CPU", DEFAULT_SANDBOX_CPU)?;

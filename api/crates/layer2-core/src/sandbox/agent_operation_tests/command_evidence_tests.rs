@@ -18,6 +18,135 @@ mod budget_recovery_tests;
 #[path = "certified_evidence_tests.rs"]
 mod certified_evidence_tests;
 
+#[tokio::test]
+async fn ended_interrupt_requires_its_exact_terminal_and_expired_dispatch() {
+    use crate::sandbox::store::AgentConversationMutation;
+    use layer3_adapter::{ConversationInput, ConversationInputSender};
+    use std::sync::Arc;
+    for ambiguous in [false, true] {
+        let (store, agent, parent) = fixture(AgentStatus::Ready).await;
+        let original = admit(
+            &store,
+            &agent,
+            &parent,
+            "turn",
+            AgentCommand::message("one"),
+        )
+        .await;
+        let (sender, _) = recording_sender(Ok(()));
+        let service = AgentOperationService::new(
+            store.clone(),
+            TestRuntimeRegistry::new(full_capabilities(), sender),
+        );
+        let original_work = claimed(&store, &agent).await;
+        Box::pin(service.execute_claimed_command(&owner(), &original_work))
+            .await
+            .unwrap();
+        store
+            .reconcile_command(&original.receipt.envelope.command_id)
+            .await
+            .unwrap();
+        let working = store.get_agent(&agent.id).await.unwrap().unwrap();
+        admit(&store, &working, &parent, "stop", AgentCommand::Interrupt).await;
+        let command = claimed(&store, &agent).await;
+        let entered = Arc::new(tokio::sync::Notify::new());
+        let arrived = entered.clone();
+        let sender = ConversationInputSender::spawn(1, move |input| {
+            assert!(matches!(input, ConversationInput::Cancel));
+            arrived.notify_one();
+            async move {
+                if !ambiguous {
+                    std::future::pending::<()>().await;
+                }
+                Err(AdapterError::Rejected("unconfirmed stop".into()))
+            }
+        });
+        let service = AgentOperationService::new(
+            store.clone(),
+            TestRuntimeRegistry::new(full_capabilities(), sender),
+        );
+        {
+            let caller = owner();
+            let send = Box::pin(service.execute_claimed_command(&caller, &command));
+            if ambiguous {
+                assert!(matches!(
+                    send.await,
+                    Err(AgentOperationError::DeliveryAmbiguous { .. })
+                ));
+            } else {
+                tokio::select! {
+                    () = entered.notified() => {}
+                    result = send => panic!("{result:?}"),
+                }
+            }
+        }
+        let pending = store
+            .get_command(&command.receipt.envelope.command_id)
+            .await
+            .unwrap()
+            .unwrap();
+        let expiry = &pending.work.lease.as_ref().unwrap().expires_at;
+        let current = store.get_agent(&agent.id).await.unwrap().unwrap();
+        assert!(AgentConversationMutation::ended_interrupt(&current, expiry.clone()).is_none());
+        end(store.clone(), &agent, TurnStopReason::EndTurn).await;
+        let ready = store.get_agent(&agent.id).await.unwrap().unwrap();
+        let mut evidence = CommandEvidence::new(&pending).unwrap();
+        for row in store.agent_log(&agent.id, 0, 50).await.unwrap() {
+            evidence.observe(&row).unwrap();
+        }
+        assert!(evidence
+            .verified_ended_interrupt(&pending, &ready, &crate::now_rfc3339())
+            .is_none());
+        assert!(evidence
+            .verified_ended_interrupt(&pending, &ready, expiry)
+            .is_some());
+        assert!(evidence
+            .verified_missed_interrupt(&pending, &ready)
+            .is_none());
+        let mut unleased = pending.clone();
+        unleased.work.lease = None;
+        assert!(evidence
+            .verified_ended_interrupt(&unleased, &ready, expiry)
+            .is_none());
+        let mut confirmed = pending.clone();
+        confirmed.work.observation = Some(CommandObservation {
+            event_cursor: ready.conversation.last_seq,
+            delivery: AgentOperationDelivery::WriteConfirmed,
+        });
+        assert!(evidence
+            .verified_ended_interrupt(&confirmed, &ready, expiry)
+            .is_none());
+        let mut different = ready.clone();
+        different.conversation.operation.as_mut().unwrap().sequence += 1;
+        assert!(evidence
+            .verified_ended_interrupt(&pending, &different, expiry)
+            .is_none());
+        let mut different = ready.clone();
+        different.conversation.runtime_generation = Some(4);
+        assert!(evidence
+            .verified_ended_interrupt(&pending, &different, expiry)
+            .is_none());
+        let mut newer = ready.clone();
+        newer.conversation.active_turn = Some(newer.conversation.last_seq + 1);
+        assert!(evidence
+            .verified_ended_interrupt(&pending, &newer, expiry)
+            .is_none());
+        let proposal = AgentConversationMutation::ended_interrupt(&ready, expiry.clone()).unwrap();
+        assert!(proposal.retires_ended_interrupt());
+        let closed = proposal.agent.conversation.operation.unwrap();
+        assert_eq!(closed.state, AgentOperationDelivery::RuntimeLost);
+        assert!(closed.write_confirmed_at.is_none() && closed.execution_observed_at.is_none());
+        assert_eq!(
+            store
+                .reconcile_command(&original.receipt.envelope.command_id)
+                .await
+                .unwrap()
+                .status,
+            AgentResponseStatus::Completed
+        );
+    }
+}
+
 async fn claimed(store: &InMemorySandboxStore, agent: &Agent) -> AdmittedAgentCommand {
     store
         .claim_next_command(request(agent, "worker", &crate::now_rfc3339()))
@@ -32,7 +161,7 @@ async fn end(store: std::sync::Arc<InMemorySandboxStore>, agent: &Agent, reason:
             &agent.id,
             3,
             &mut AgentMessageAssembly::default(),
-            ConversationUpdate::TurnEnded(PromptResponse::new(reason)),
+            &ConversationUpdate::TurnEnded(PromptResponse::new(reason)),
             crate::now_rfc3339(),
         )
         .await
@@ -230,7 +359,7 @@ async fn approval_wait_and_control_completion_are_recovered_independently() {
                 &agent.id,
                 3,
                 &mut AgentMessageAssembly::default(),
-                ConversationUpdate::Asked(PermissionRequest {
+                &ConversationUpdate::Asked(PermissionRequest {
                     id: approval_id.into(),
                     locator: None,
                     request: RequestPermissionRequest::new(

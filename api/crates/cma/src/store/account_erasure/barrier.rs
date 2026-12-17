@@ -18,7 +18,7 @@ const CATALOGUES: &[&str] = &[
     "trigger_definition_revisions",
 ];
 
-pub(super) fn validate(options: Options) -> Result<TransactionDrainQualification, Error> {
+pub(super) fn validate(options: Options<'_>) -> Result<TransactionDrainQualification, Error> {
     if options.transaction_drain_minimum_secs > MAX_DRAIN_SECONDS {
         return Err(invalid_drain(
             "CHRONO_ACCOUNT_ERASURE_TRANSACTION_DRAIN_SECONDS",
@@ -53,7 +53,7 @@ pub(super) async fn ready(
     db: &Database,
     targets: &[Target<'_>],
     cursor: &mut Cursor,
-    options: Options,
+    options: Options<'_>,
     batch: &mut Batch,
 ) -> Result<bool, Error> {
     let qualification = validate(options)?;
@@ -80,6 +80,9 @@ pub(super) async fn ready(
             .and_then(|value| now.timestamp_millis().checked_add(value))
             .ok_or_else(|| Error::Store("transaction drain deadline is out of range".into()))?;
         cursor.drain_until = Some(DateTime::from_millis(millis));
+        cursor.drain_started = Some(now);
+        cursor.drain_seconds = Some(seconds);
+        cursor.drain_reached = None;
     }
     let server = db.run_command(doc! {"hello":1}).await?;
     let now = server
@@ -96,6 +99,7 @@ pub(super) async fn ready(
         batch.has_more = true;
         return Ok(false);
     }
+    cursor.drain_reached = Some(*now);
     cursor.drain_complete = true;
     Ok(true)
 }

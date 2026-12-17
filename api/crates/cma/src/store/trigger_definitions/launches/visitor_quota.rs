@@ -14,15 +14,15 @@ use std::time::{Duration, UNIX_EPOCH};
 pub(super) const COLLECTION: &str = "visitor_launch_days";
 
 pub(super) async fn ensure_indexes(data: &LaunchCollections) -> Result<(), StoreError> {
-    data.visitor_days
-        .create_index(
-            IndexModel::builder()
-                .keys(doc! { "expires_at": 1 })
-                .options(IndexOptions::builder().expire_after(Duration::ZERO).build())
-                .build(),
-        )
-        .await
-        .map_err(|error| StoreError::Unavailable(format!("visitor quota index: {error}")))?;
+    crate::store::schema::startup_indexes(
+        &data.visitor_days,
+        [IndexModel::builder()
+            .keys(doc! { "expires_at": 1 })
+            .options(IndexOptions::builder().expire_after(Duration::ZERO).build())
+            .build()],
+    )
+    .await
+    .map_err(|error| StoreError::Unavailable(format!("visitor quota index: {error}")))?;
     Ok(())
 }
 

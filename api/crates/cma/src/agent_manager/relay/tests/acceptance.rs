@@ -16,7 +16,10 @@ impl public_access::PublicAuthorization for Probe {
     async fn authorize(
         &self,
         request: public_access::PublicRequest<'_>,
-    ) -> Result<(), public_access::PublicRefusal> {
+    ) -> Result<
+        Option<layer2_core::sandbox::agent_filesystem::FileWriteTarget>,
+        public_access::PublicRefusal,
+    > {
         self.authorizations.fetch_add(1, Ordering::SeqCst);
         if self.allowed.load(Ordering::SeqCst)
             && request.context.caller.subject.as_str() == "synthetic-caller"
@@ -25,7 +28,7 @@ impl public_access::PublicAuthorization for Probe {
                 .get("authorization")
                 .is_some_and(|value| value == "Bearer synthetic-authorized")
         {
-            Ok(())
+            Ok(None)
         } else {
             Err(StatusCode::FORBIDDEN.into())
         }
@@ -259,4 +262,189 @@ async fn receiver_rejects_tampered_and_replayed_peer_proofs() {
     }
     assert_eq!(probes[owner].effects.load(Ordering::SeqCst), 1);
     assert_eq!(probes[peer].effects.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn audited_reads_reserve_exactly_the_body_once_on_each_hop() {
+    let (store, instances) = cluster_fixture::audited_cluster(2, Default::default()).await;
+    let id = AgentId("agt-file-read-pressure".into());
+    let (owner, _authority) = acquire(&store, &instances, &id).await;
+    let peer = &instances[1 - owner];
+    let url = format!(
+        "{}/api/v1/agents/{id}/files/content?path=a&max_bytes=1",
+        peer.address
+    );
+    let api = client();
+    let read = || api.get(&url).bearer_auth("synthetic-authorized");
+    let pressure: Vec<_> = instances
+        .iter()
+        .map(|instance| {
+            instance
+                .relay
+                .body_budget
+                .clone()
+                .try_acquire_many_owned((MAX_BUFFERED_BODY_BYTES - 2) as u32)
+                .unwrap()
+        })
+        .collect();
+    let response = read().body("{}").send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let reply = response.json::<Value>().await.unwrap();
+    assert_eq!(reply["bytes"], 2);
+    assert_eq!(reply["instance"], instances[owner].coordinator.instance_id);
+    let refused = read().body("abc").send().await.unwrap();
+    assert_eq!(refused.status(), StatusCode::TOO_MANY_REQUESTS);
+    let replies = futures_util::future::join_all((0..2).map(|_| read().send())).await;
+    for response in replies {
+        let response = response.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.json::<Value>().await.unwrap()["bytes"], 0);
+    }
+    drop(pressure);
+    for instance in &instances {
+        assert_eq!(
+            instance.relay.body_budget.available_permits(),
+            MAX_BUFFERED_BODY_BYTES
+        );
+    }
+}
+
+#[tokio::test]
+async fn audited_cancel_handoff_preserves_ordinary_and_control_capacity() {
+    let config = crate::config::RelayCapacityConfig {
+        ordinary_limit: 1,
+        control_limit: 1,
+        ..Default::default()
+    };
+    let (store, instances) = cluster_fixture::audited_cluster(2, config).await;
+    let id = AgentId("agt-cancel-isolated".into());
+    let (owner, _authority) = acquire(&store, &instances, &id).await;
+    let _pressure: Vec<_> = instances
+        .iter()
+        .map(|instance| {
+            (
+                instance.relay.acquire(capacity::Class::Ordinary).unwrap(),
+                instance
+                    .relay
+                    .body_budget
+                    .clone()
+                    .try_acquire_many_owned(MAX_BUFFERED_BODY_BYTES as u32)
+                    .unwrap(),
+            )
+        })
+        .collect();
+    let peer = &instances[1 - owner];
+    let api = client();
+    let request = || {
+        api.post(format!(
+            "{}/api/v2/agents/{id}/responses/resp_fixture/queued-cancellation",
+            peer.address
+        ))
+        .bearer_auth("synthetic-authorized")
+        .body("{}")
+    };
+    // Both hops have room for precisely this request. The signed receiver
+    // must reuse the verified reservation, not charge the same body twice.
+    let pressure: Vec<_> = instances
+        .iter()
+        .map(|instance| {
+            instance
+                .relay
+                .control_body_budget
+                .clone()
+                .try_acquire_many_owned((MAX_BUFFERED_BODY_BYTES - 2) as u32)
+                .unwrap()
+        })
+        .collect();
+    // A short burst at the authenticated source should wait without occupying
+    // the owner or buffering another copy of the cancellation body.
+    let occupied = peer.relay.acquire(capacity::Class::Control).unwrap();
+    let release = async {
+        while peer.relay.available_control_waiters() != 0 {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(
+            instances[owner]
+                .relay
+                .available_slots(capacity::Class::Control),
+            1
+        );
+        assert_eq!(peer.relay.control_body_budget.available_permits(), 0);
+        drop(occupied);
+    };
+    let (response, ()) = tokio::time::timeout(Duration::from_secs(2), async {
+        tokio::join!(request().send(), release)
+    })
+    .await
+    .unwrap();
+    let mut response = response.unwrap();
+    assert_eq!(peer.relay.available_control_waiters(), 1);
+    drop(pressure);
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.chunk().await.unwrap().unwrap().as_ref(),
+        b"control entered"
+    );
+    assert!(instances
+        .iter()
+        .all(|instance| instance.relay.available_slots(capacity::Class::Control) == 0));
+    assert_eq!(
+        request().send().await.unwrap().status(),
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    drop(response);
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while instances
+            .iter()
+            .any(|instance| instance.relay.available_slots(capacity::Class::Control) != 1)
+        {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(instances
+        .iter()
+        .all(|instance| instance.relay.available_test_ordinary_slots() == 0));
+
+    let source_body = peer
+        .relay
+        .control_body_budget
+        .clone()
+        .try_acquire_many_owned(MAX_BUFFERED_BODY_BYTES as u32)
+        .unwrap();
+    let refused = request().send().await.unwrap();
+    assert_eq!(refused.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(refused.headers()["retry-after"], "1");
+    assert_eq!(
+        refused.json::<Value>().await.unwrap()["code"],
+        "relay_capacity_exhausted"
+    );
+    let local = api
+        .post(format!(
+            "{}/api/v2/agents/{id}/responses/resp_unclaimed/queued-cancellation",
+            peer.address
+        ))
+        .bearer_auth("synthetic-authorized")
+        .body("{}")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(local.status(), StatusCode::NO_CONTENT);
+    drop(source_body);
+    let receiver_body = instances[owner]
+        .relay
+        .control_body_budget
+        .clone()
+        .try_acquire_many_owned(MAX_BUFFERED_BODY_BYTES as u32)
+        .unwrap();
+    let refused = request().send().await.unwrap();
+    assert_eq!(refused.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(refused.headers()["retry-after"], "1");
+    assert_eq!(
+        refused.json::<Value>().await.unwrap()["code"],
+        "relay_capacity_exhausted"
+    );
+    drop(receiver_body);
+    assert_eq!(request().send().await.unwrap().status(), StatusCode::OK);
 }

@@ -4,6 +4,12 @@
 //! Mongo, returns an operation id, and lets a leased worker drive the
 //! user-facing provisioning stages. The record is reclaimed on process restart.
 
+#[path = "agent_lifecycle_submission.rs"]
+mod submission;
+pub(crate) use submission::payload_digest;
+#[cfg(test)]
+pub(crate) use submission::{read_operation, replay_case, test_post, ReplayCase};
+
 use async_trait::async_trait;
 use layer1_public::rest::{
     AgentLifecycleCreateReceipt, AgentLifecycleCreateRequest, AgentLifecycleOperationReadError,
@@ -39,6 +45,7 @@ use crate::store::{
 pub(crate) mod guidance;
 #[path = "agent_lifecycle_profiles.rs"]
 mod profiles;
+pub(crate) use profiles::inline_profile_key;
 
 #[path = "agent_lifecycle_bootstrap.rs"]
 mod bootstrap;
@@ -46,13 +53,23 @@ mod bootstrap;
 mod existing_sandbox;
 #[path = "agent_lifecycle_progress.rs"]
 mod progress;
+pub(crate) use progress::{preparation_diagnostic, TerminalReceipt};
+#[path = "agent_lifecycle_custody.rs"]
+mod custody;
 #[path = "agent_lifecycle_tasks.rs"]
 mod tasks;
 #[path = "agent_lifecycle_worker.rs"]
 mod worker;
 pub(crate) use tasks::{DrainTimeout as LifecycleDrainTimeout, TaskScope as LifecycleDrain};
+#[cfg(test)]
+pub(crate) use worker::settle_connected_fixture;
 #[path = "agent_lifecycle_workspace.rs"]
 mod workspace;
+
+#[cfg(test)]
+pub(crate) use workspace::tests::fixture::{
+    creation_test_router, reserve_phase_c_workspace_for_test,
+};
 
 #[path = "agent_lifecycle_admission.rs"]
 mod admission;
@@ -61,9 +78,10 @@ mod desktop;
 #[path = "agent_lifecycle_image.rs"]
 mod image;
 mod repository_preflight;
+pub(crate) mod runtime_canary;
 #[path = "agent_lifecycle_policy.rs"]
 mod task_policy;
-pub(crate) use image::{ImageManagerResolver, ImageResolver};
+pub(crate) use image::{valid_immutable_image, ImageResolver, RetiredImageResolver};
 #[path = "agent_lifecycle_validation.rs"]
 pub(crate) mod validation;
 use validation::{
@@ -71,7 +89,10 @@ use validation::{
     workspace_error,
 };
 
+pub(crate) use profiles::canary_sandbox_content;
+#[cfg(test)]
 pub(crate) use profiles::prepared_default_agent_profile;
+pub(crate) use profiles::prepared_default_agent_profile_for;
 
 pub(crate) struct InlineAgentLifecycle {
     sandbox: Arc<SandboxService>,
@@ -91,13 +112,47 @@ pub(crate) struct InlineAgentLifecycle {
     desktop: Option<Arc<layer2_core::sandbox::desktop_creation::DesktopCreationService>>,
     self_ref: OnceLock<Weak<Self>>,
     task_experience: OnceLock<Arc<layer2_core::sandbox::task_experience::TaskExperiencePolicy>>,
+    session_guidance: OnceLock<&'static str>,
     failure_metadata_enabled: OnceLock<bool>,
     repository_preflight: OnceLock<Arc<dyn repository_preflight::RepositoryReadiness>>,
+    managed_repository_preflight: OnceLock<bool>,
+    managed_repository_broker: OnceLock<Arc<crate::trigger::CmaServiceConnectionBroker>>,
+    managed_repository_runtime_images: OnceLock<(String, Vec<String>)>,
+    public_repository_images: OnceLock<std::collections::BTreeSet<String>>,
+    public_repository_writer: OnceLock<bool>,
+    #[cfg(test)]
+    public_repository_probe: OnceLock<Arc<dyn repository_preflight::PublicRepositoryReadiness>>,
     worker_slots: Arc<tokio::sync::Semaphore>,
+    creation_wake: Arc<tokio::sync::Notify>,
+    takeover_wake: Arc<tokio::sync::Notify>,
+    custody: OnceLock<custody::LifecycleRouting>,
     tasks: LifecycleDrain,
 }
 
+impl LifecycleInput {
+    pub(crate) fn captured_limits(&self) -> layer2_core::sandbox::SandboxLimits {
+        // Capacity was introduced with expandable inline Sandboxes. Historical
+        // admissions must recreate their original immutable one-slot profile.
+        let maximum = if self.capacity.is_some() { 16 } else { 1 };
+        layer2_core::sandbox::SandboxLimits {
+            max_workspaces: maximum,
+            max_agents_per_workspace: maximum,
+        }
+    }
+
+    pub(crate) fn captured_capacity(
+        &self,
+        bounds: layer2_core::profiles::ProfileCapacityBounds,
+    ) -> layer3_adapter::SandboxCapacity {
+        self.capacity.unwrap_or(layer3_adapter::SandboxCapacity {
+            cpu_millis: bounds.min_cpu_millis,
+            memory_mib: bounds.min_memory_mib,
+        })
+    }
+}
+
 struct ProvisionInput {
+    creation_fence: Option<layer2_core::sandbox::store::CreationFence>,
     behavior: LifecycleBehavior,
     first_message: Option<String>,
     request: AgentLifecycleCreateRequest,
@@ -110,6 +165,8 @@ struct ProvisionInput {
     existing_sandbox_id: Option<String>,
     existing_agent_id: Option<String>,
     actor: Option<layer2_core::resource_access::ResourceActor>,
+    canary_profiles: Option<crate::store::CanaryProfiles>,
+    repository_access_pin: Option<crate::store::RepositoryAccessPin>,
 }
 
 impl InlineAgentLifecycle {
@@ -147,13 +204,39 @@ impl InlineAgentLifecycle {
             desktop,
             self_ref: OnceLock::new(),
             task_experience: OnceLock::new(),
+            session_guidance: OnceLock::new(),
             failure_metadata_enabled: OnceLock::new(),
             repository_preflight: OnceLock::new(),
+            managed_repository_preflight: OnceLock::new(),
+            managed_repository_broker: OnceLock::new(),
+            managed_repository_runtime_images: OnceLock::new(),
+            public_repository_images: OnceLock::new(),
+            public_repository_writer: OnceLock::new(),
+            #[cfg(test)]
+            public_repository_probe: OnceLock::new(),
             worker_slots: Arc::new(tokio::sync::Semaphore::new(crate::store::DISCOVERY_BATCH)),
+            creation_wake: Arc::new(tokio::sync::Notify::new()),
+            takeover_wake: Arc::new(tokio::sync::Notify::new()),
+            custody: OnceLock::new(),
             tasks: LifecycleDrain::new(crate::store::DISCOVERY_BATCH + 1),
         });
         let _ = instance.self_ref.set(Arc::downgrade(&instance));
         instance
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_session_guidance(self: Arc<Self>, v4: bool, v5: bool) -> Arc<Self> {
+        self.with_admission_guidance(guidance::admission_instructions(v4, v5))
+    }
+
+    pub(crate) fn with_admission_guidance(
+        self: Arc<Self>,
+        instructions: &'static str,
+    ) -> Arc<Self> {
+        self.session_guidance
+            .set(instructions)
+            .expect("session guidance writer is configured once before use");
+        self
     }
 
     async fn provision(
@@ -168,6 +251,7 @@ impl InlineAgentLifecycle {
             return self.provision_in_workspace(caller, &input).await;
         }
         let ProvisionInput {
+            creation_fence,
             behavior,
             first_message,
             request,
@@ -180,10 +264,13 @@ impl InlineAgentLifecycle {
             existing_sandbox_id,
             existing_agent_id,
             actor,
+            canary_profiles,
+            repository_access_pin,
         } = input;
         let profile_started = tokio::time::Instant::now();
+        let profiles = self.lifecycle_profiles(&caller.subject, &lease);
         let profile_result = profiles::create_profiles(
-            self.profiles.as_ref(),
+            profiles.as_ref(),
             caller,
             &request,
             runtime_image,
@@ -192,6 +279,7 @@ impl InlineAgentLifecycle {
             limits,
             behavior,
             sandbox_availability,
+            &lease.id,
         )
         .await;
         tracing::info!(
@@ -202,6 +290,17 @@ impl InlineAgentLifecycle {
             "inline Agent lifecycle preparation phase completed"
         );
         let (agent_revision, workspace_profile, sandbox_profile) = profile_result?;
+        if let Some(expected) = canary_profiles {
+            if expected.agent.id != agent_revision.profile_id
+                || expected.agent.revision != agent_revision.revision
+                || expected.workspace != workspace_profile
+                || expected.sandbox != sandbox_profile
+            {
+                return Err(AgentLifecycleProvisioningError::Conflict(
+                    "The canary profiles do not match the admitted operation.".into(),
+                ));
+            }
+        }
         self.progress(
             &lease,
             "sandbox_ready",
@@ -213,12 +312,14 @@ impl InlineAgentLifecycle {
             SandboxId(id)
         } else {
             let admission_started = tokio::time::Instant::now();
-            let admission_result = validation::create_sandbox(
+            let admission_result = admission::create_sandbox_with_fence(
                 self.sandbox.as_ref(),
                 caller,
                 sandbox_profile.clone(),
                 &request.name,
-                &lease.id,
+                &lease,
+                creation_fence,
+                repository_access_pin.map(|pin| pin.connection),
             )
             .await;
             tracing::info!(
@@ -236,18 +337,18 @@ impl InlineAgentLifecycle {
                 .map_err(|_| AgentLifecycleProvisioningError::Unavailable)?;
             sandbox.id
         };
-        let has_prepared_hierarchy = match &self.native_prepared {
-            Some(store) => store
-                .consumed_native_prepared_for_sandbox(&sandbox_id)
-                .await
-                .map_err(|_| AgentLifecycleProvisioningError::Unavailable)?
-                .is_some(),
-            None => false,
+        let early_admission = if behavior.uses_repository_profile() {
+            match &self.native_prepared {
+                Some(store) => store
+                    .consumed_native_prepared_for_sandbox(&sandbox_id)
+                    .await
+                    .map_err(|_| AgentLifecycleProvisioningError::Unavailable)?
+                    .is_none(),
+                None => true,
+            }
+        } else {
+            false
         };
-        // Prepared sessions are adopted only after owner credentials and parent readiness.
-        // WaitForWorkspace remains effect-free for ordinary cold admission.
-        let early_admission =
-            behavior == LifecycleBehavior::PromptRepository && !has_prepared_hierarchy;
         let workspace_id = if early_admission {
             self.reserve_bootstrap_workspace(
                 caller,
@@ -255,24 +356,26 @@ impl InlineAgentLifecycle {
                 &sandbox_profile,
                 &workspace_profile,
                 &lease.id,
+                self.child_admission_token(&lease),
             )
             .await?
         } else {
             self.wait_for_agent_workspace(caller, &sandbox_id, &lease, None)
                 .await?
         };
-        let agent_id = if let Some(id) = existing_agent_id {
+        let (agent_id, agent_already_ready) = if let Some(id) = existing_agent_id {
             let agent = self
                 .agents
                 .read(caller, &AgentId(id))
                 .await
                 .map_err(agent_error)?;
             bootstrap::validate_recorded_agent(&agent, &sandbox_id, &workspace_id, &lease.id)?;
-            agent.id
+            let ready = desktop::agent_status_ready(agent.status);
+            (agent.id, ready)
         } else {
             let agent = self
                 .agents
-                .create_for_lifecycle_with_preparation(
+                .create_lifecycle_agent(
                     caller,
                     actor.as_ref(),
                     &workspace_id,
@@ -291,6 +394,7 @@ impl InlineAgentLifecycle {
                         purpose: validation::first_message_purpose(&request),
                         desktop: request.desktop,
                     },
+                    self.child_admission_token(&lease),
                 )
                 .await
                 .map_err(|error| match error {
@@ -306,9 +410,11 @@ impl InlineAgentLifecycle {
                 .mark_agent(&lease, agent.id.as_str())
                 .await
                 .map_err(|_| AgentLifecycleProvisioningError::Unavailable)?;
-            agent.id
+            let ready = desktop::agent_status_ready(agent.status);
+            (agent.id, ready)
         };
         // The exact Starting Agent is durable before waiting for runtime I/O.
+        // Its worker confirms the current receiver epoch before startup effects.
         // Readiness and startup effects still use the original workspace and
         // the real resolved base commit; early input is only durably queued.
         if early_admission {
@@ -327,137 +433,31 @@ impl InlineAgentLifecycle {
             ("agent_startup", "running", "Starting your Agent"),
         )
         .await?;
-        self.wait_for_prepared_agent(caller, &agent_id, &lease, request.desktop)
-            .await?;
+        self.wait_for_prepared_agent_status(
+            caller,
+            &agent_id,
+            &lease,
+            request.desktop,
+            !early_admission && agent_already_ready,
+        )
+        .await?;
         self.progress(&lease, "agent_startup", "ready", "Your Agent is ready")
             .await?;
         Ok(agent_id.to_string())
     }
 }
 
-#[async_trait]
-impl AgentLifecycleProvisioner for InlineAgentLifecycle {
-    async fn desktop_capability(
-        &self,
-        caller: &Caller,
-        context: Option<&CallerContext>,
-        scope: layer1_public::rest::DesktopCreationScope,
-    ) -> Result<
-        layer2_core::sandbox::desktop_creation::DesktopCapability,
-        AgentLifecycleProvisioningError,
-    > {
-        self.read_desktop_capability(caller, context, scope).await
+#[cfg(test)]
+impl InlineAgentLifecycle {
+    pub(crate) async fn hold_worker_slots(&self) -> tokio::sync::OwnedSemaphorePermit {
+        self.worker_slots
+            .clone()
+            .acquire_many_owned(crate::store::DISCOVERY_BATCH as u32)
+            .await
+            .unwrap()
     }
 
-    async fn create(
-        &self,
-        caller: &Caller,
-        context: Option<&CallerContext>,
-        delegated_credential: Option<&str>,
-        request: AgentLifecycleCreateRequest,
-        idempotency_key: &str,
-    ) -> Result<AgentLifecycleCreateReceipt, AgentLifecycleProvisioningError> {
-        if self.tasks.is_closed() {
-            return Err(AgentLifecycleProvisioningError::Unavailable);
-        }
-        validate_request(&request)?;
-        caller
-            .authorization
-            .allows(Capability::UseOwnSandboxes)
-            .then_some(())
-            .ok_or(AgentLifecycleProvisioningError::Forbidden)?;
-        if request.workspace_id.is_none()
-            && request.sandbox_id.is_none()
-            && !caller.authorization.allows(Capability::CreateSandbox)
-        {
-            return Err(AgentLifecycleProvisioningError::Forbidden);
-        }
-        let _authority = self.authority(caller, context)?;
-        // Machine allocation remains cohort-gated when an old operation is replayed.
-        // Recheck before resume_connection/spawn_worker can resume provisioning.
-        if request.machine_included {
-            self.require_task_experience(caller, &request)?;
-        }
-        if let Some(receipt) = self
-            .replay_receipt(caller, &request, idempotency_key)
-            .await?
-        {
-            return Ok(receipt);
-        }
-        self.require_task_experience(caller, &request)?;
-        if request.sandbox_id.is_some() {
-            self.contextual_sandbox(caller, context.map(|context| &context.actor), &request)
-                .await?;
-        }
-        if request.workspace_id.is_some() {
-            self.contextual_workspace(caller, context.map(|context| &context.actor), &request)
-                .await?;
-        }
-        let profile = request.profile.clone().unwrap_or_default();
-        agent_content(&guidance::profile_with_instructions(
-            profile.clone(),
-            Some(guidance::managed_v3()),
-        ))?;
-        services(&profile.permissions)?;
-        if request.machine_included && request.image.is_some() {
-            return Err(AgentLifecycleProvisioningError::Invalid(
-                "Machine Included selects the deployment desktop image and cannot be combined with an explicit image".into(),
-            ));
-        }
-        if let Some(receipt) = self
-            .check_capacity(caller, &request, idempotency_key)
-            .await?
-        {
-            return Ok(receipt);
-        }
-        // Resolve the delegated Image Manager reference before persisting the
-        // operation. The durable worker then needs no secret after admission.
-        let resolved_image = match &request.image {
-            Some(image) => Some(
-                self.image_resolver
-                    .resolve(delegated_credential, image)
-                    .await?,
-            ),
-            None if request.machine_included => self
-                .released_machine_image()
-                .ok_or_else(|| {
-                    AgentLifecycleProvisioningError::Invalid(
-                        "Machine Included is not available in this deployment".into(),
-                    )
-                })
-                .map(Some)?,
-            None => None,
-        };
-        let resolved_image = self
-            .resolve_desktop_image(caller, context, &request, resolved_image)
-            .await?;
-        let input = LifecycleInput {
-            behavior: LifecycleBehavior::PromptRepository,
-            managed_agent_instructions: Some(guidance::managed_v3().into()),
-            setup_message: Some(validation::setup_message(&request)),
-            request,
-            resolved_image,
-            capacity: Some(self.capacity),
-            sandbox_availability: layer2_core::profiles::SandboxProfileAvailability {
-                always_keep_alive: true,
-                ..Default::default()
-            },
-            capabilities: caller.authorization.iter().collect(),
-            actor: context.map(|context| context.actor.clone()),
-        };
-        let operation = self
-            .operations
-            .create(&caller.subject, idempotency_key, input)
-            .await
-            .map_err(validation::creation_error)?;
-        let operation_id = match operation {
-            CreateResult::Created(id) => id,
-            CreateResult::Existing(record) => record.id.clone(),
-        };
-        self.spawn_worker(operation_id.clone());
-        Ok(AgentLifecycleCreateReceipt {
-            id: operation_id,
-            status: "provisioning".into(),
-        })
+    pub(crate) async fn recover_lifecycle_for_test(&self, id: &str) {
+        self.run_worker(id).await.unwrap();
     }
 }

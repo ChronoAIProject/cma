@@ -15,6 +15,8 @@ mod admission;
 mod api_bearer;
 #[path = "nyxid_proxy_command_tests.rs"]
 mod nyxid_proxy;
+#[path = "queued_revival_tests.rs"]
+mod queued_revival;
 #[path = "sandbox_controls_tests.rs"]
 mod sandbox_controls;
 

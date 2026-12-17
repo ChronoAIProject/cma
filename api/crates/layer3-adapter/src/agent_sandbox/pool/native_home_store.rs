@@ -1,11 +1,11 @@
 //! Native homes are created/deleted by CRDs; legacy receipts retain their original store.
 use super::{
     api_error, rejected, unavailable, AgentSandboxConfig, AgentSandboxPools, NativePoolCleanup,
-    NativePoolHomeOrigin, Result,
+    NativePoolHomeOrigin, PoolReflectorCache, Result,
 };
 use crate::{
-    provider::PersistentHomeVolumes, HomeVolumeAttachment, HomeVolumePolicy, HomeVolumeReceipt,
-    HomeVolumeRequest, HomeVolumeScope, HomeVolumeStore,
+    provider::PersistentHomeVolumes, AdapterError, HomeVolumeAttachment, HomeVolumePolicy,
+    HomeVolumeReceipt, HomeVolumeRequest, HomeVolumeScope, HomeVolumeStore,
 };
 use kube::Client;
 
@@ -13,6 +13,7 @@ use kube::Client;
 pub struct NativeHomeVolumes {
     pub(super) pools: AgentSandboxPools,
     pub(super) legacy: PersistentHomeVolumes,
+    client: Client,
     scope: HomeVolumeScope,
 }
 impl NativeHomeVolumes {
@@ -29,20 +30,33 @@ impl NativeHomeVolumes {
                 &config.deployment,
                 api_authority,
             )?,
-            pools: AgentSandboxPools::new(client, config),
+            pools: AgentSandboxPools::new(client.clone(), config),
+            client,
             scope,
         })
+    }
+    pub fn with_zero_list_mode(mut self, enabled: bool) -> Self {
+        self.pools.set_zero_list_mode(enabled);
+        self
+    }
+    pub fn with_reflector_cache(mut self, reflector: std::sync::Arc<PoolReflectorCache>) -> Self {
+        self.pools.set_reflector_cache(reflector);
+        self
     }
     pub async fn preflight(&self, policy: &HomeVolumePolicy) -> Result<()> {
         policy.validate()?;
         if !policy.is_native_vct() {
             return self.legacy.preflight(policy).await;
         }
-        self.pools
-            .volumes
-            .list(&kube::api::ListParams::default().limit(1))
+        self.client.apiserver_version().await.map_err(api_error)?;
+        let core = self
+            .client
+            .list_api_group_resources("agents.x-k8s.io/v1beta1")
             .await
             .map_err(api_error)?;
+        if !core.resources.iter().any(|r| r.name == "sandboxes") {
+            return Err(unavailable("agents.x-k8s.io/v1beta1 sandboxes CRD missing"));
+        }
         Ok(())
     }
     pub(super) fn native(&self, request: &HomeVolumeRequest) -> Result<bool> {
@@ -69,6 +83,11 @@ impl NativeHomeVolumes {
             &self.pools.config.deployment,
             &origin.claim.request.home,
         )?;
+        let member_name = origin
+            .claim
+            .sandbox_name
+            .as_deref()
+            .ok_or_else(|| rejected("native Sandbox identity missing"))?;
         if self
             .pools
             .claims
@@ -79,13 +98,7 @@ impl NativeHomeVolumes {
             || self
                 .pools
                 .members
-                .get_opt(
-                    origin
-                        .claim
-                        .sandbox_name
-                        .as_deref()
-                        .ok_or_else(|| rejected("native Sandbox identity missing"))?,
-                )
+                .get_opt(member_name)
                 .await
                 .map_err(api_error)?
                 .is_some()
@@ -102,7 +115,7 @@ impl NativeHomeVolumes {
             ));
         }
         self.pools
-            .cleanup_pods_absent(&NativePoolCleanup {
+            .observe_cleanup_pods(&NativePoolCleanup {
                 request: origin.claim.request.clone(),
                 claim: Some(origin.claim.clone()),
                 members: vec![super::NativePoolMember {
@@ -111,11 +124,36 @@ impl NativeHomeVolumes {
                     pvc_uid: Some(origin.pvc_uid.clone()),
                 }],
             })
-            .await
+            .await?
+            .require_absence()
     }
 }
 #[async_trait::async_trait]
 impl HomeVolumeStore for NativeHomeVolumes {
+    async fn confirm_allocation_absent(&self, home: &HomeVolumeAttachment) -> Result<()> {
+        home.validate_for(&home.request.sandbox_id)?;
+        if !self.native(&home.request)? {
+            return Err(rejected("allocation absence requires a native home"));
+        }
+        let origin = home
+            .receipt
+            .native_authority
+            .as_deref()
+            .ok_or_else(|| rejected("native home authority missing"))?;
+        self.absent(origin).await?;
+        let name = origin
+            .claim
+            .sandbox_name
+            .as_deref()
+            .ok_or_else(|| rejected("native Sandbox identity missing"))?;
+        if !self.pools.cleanup_members(&origin.claim).await?.is_empty() {
+            return Err(unavailable("native allocation still has a Sandbox"));
+        }
+        self.pools
+            .prove_retirement_volumes_absent(name, &origin.sandbox_uid, home)
+            .await
+    }
+
     fn allocation_scope(&self) -> Option<HomeVolumeScope> {
         Some(self.scope.clone())
     }
@@ -123,6 +161,11 @@ impl HomeVolumeStore for NativeHomeVolumes {
         scope == &self.scope || self.legacy.accepts_scope(scope)
     }
     async fn inventory(&self) -> Result<Vec<HomeVolumeAttachment>> {
+        if self.pools.zero_list_enabled() {
+            return Err(unavailable(
+                "native Home inventory LIST is disabled under Warm Pool v2 zero-LIST mode",
+            ));
+        }
         let mut cursor = super::home_inventory::Cursor::new(self.clone());
         loop {
             if let Some(items) = crate::InventoryCursor::advance(&mut cursor).await? {
@@ -152,7 +195,7 @@ impl HomeVolumeStore for NativeHomeVolumes {
             .as_deref()
             .ok_or_else(|| rejected("native home authority missing"))?;
         if self.pools.recover_known_native_vct(origin).await?.as_ref() != Some(home) {
-            return Err(rejected("native home identity changed or disappeared"));
+            return Err(rejected(AdapterError::NATIVE_HOME_IDENTITY_REFUSAL));
         }
         Ok(())
     }
@@ -181,6 +224,13 @@ impl HomeVolumeStore for NativeHomeVolumes {
                     .ok_or_else(|| rejected("native home authority missing"))?,
             )
             .await
+        } else if self.pools.zero_list_enabled() {
+            // Native VCT homes without a recorded receipt carry no durable Claim,
+            // Sandbox or PVC identity to verify by named GETs. Never issue a
+            // collection SandboxClaim LIST or claim false finality; keep pending.
+            Err(unavailable(
+                "native home removal without recorded authority remains pending",
+            ))
         } else {
             // Unbound allocation cleanup is carried by a durable NativePoolCleanup
             // plan. Refuse success if any matching admission remains observable.
@@ -197,6 +247,19 @@ impl HomeVolumeStore for NativeHomeVolumes {
             }
         }
     }
+    async fn plan_dispatch<'a>(
+        &'a self,
+        request: &'a HomeVolumeRequest,
+        operation: &'a str,
+    ) -> Result<crate::HomePreparation<'a>> {
+        if self.native(request)? {
+            return Err(rejected(
+                "native controller creation has no direct Home POST",
+            ));
+        }
+        self.legacy.plan_dispatch(request, operation).await
+    }
+
     async fn prepare_receipted(
         &self,
         request: &HomeVolumeRequest,

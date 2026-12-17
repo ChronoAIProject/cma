@@ -29,6 +29,12 @@ async function setup(
   command.mockResolvedValue(surface === 'sandbox' ? sandboxFixture() : PUBLIC_RECORD);
   const completed = vi.fn();
   let authenticatedSubject = PUBLIC_USER.id;
+  vi.mocked(connectionClient.check).mockImplementation(async () => ({
+    owner: authenticatedSubject,
+    ready: true,
+    checked_at: PUBLIC_RECORD.created_at,
+    services: [],
+  }));
   const provider: AuthProvider = {
     current: async () => ({
       status: 'authenticated',
@@ -59,7 +65,10 @@ async function setup(
       <AuthContextProvider provider={provider}>
         {surface === 'sandbox' ? (
           <NewSandboxCard
-            client={agentClient({ createSandbox: command })}
+            client={agentClient({
+              createSandbox: command,
+              readCreateAccount: async () => subject,
+            })}
             catalog={creationClient()}
             initial={{ ...CREATION_SANDBOX, requiresConfirmation: false }}
             onCreated={completed}
@@ -67,7 +76,7 @@ async function setup(
           />
         ) : surface === 'landing' ? (
           <PublicJourney
-            client={{ requests: { ...client.requests, createOrResume: command } }}
+            client={{ requests: { ...client.requests, createOrResumeBound: command } }}
             route={{
               kind: 'public_trigger',
               publicId: 'public-example',
@@ -91,7 +100,7 @@ async function setup(
   if (surface === 'review' && screen.queryByRole('checkbox'))
     await actor.click(screen.getByRole('checkbox'));
   if (surface === 'sandbox')
-    fireEvent.change(screen.getByLabelText('Name (optional)'), {
+    fireEvent.change(await screen.findByLabelText('Name (optional)'), {
       target: { value: 'Keep my draft' },
     });
   const name =
@@ -136,7 +145,14 @@ for (const surface of ['sandbox', 'landing', 'review'] as const) {
     const login = new URL(test.popup.location.href, window.location.origin);
     expect(login.pathname).toBe('/auth/login');
     expect([...login.searchParams]).toEqual([
-      ['return_to', surface === 'sandbox' ? '/' : '/t/public-example'],
+      [
+        'return_to',
+        surface === 'sandbox'
+          ? '/'
+          : surface === 'landing'
+            ? '/t/public-example/plc_readme'
+            : '/t/public-example',
+      ],
     ]);
     expect(test.command).toHaveBeenCalledOnce();
     await test.actor.click(screen.getByRole('button', { name: 'Check signed-in account' }));

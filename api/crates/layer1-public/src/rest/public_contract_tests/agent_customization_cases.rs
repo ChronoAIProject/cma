@@ -6,7 +6,7 @@ use layer2_core::{
     profiles::{SkillRef, SkillSource},
     sandbox::{
         store::{AgentWorkMutation, AgentWorkerStore},
-        AgentLogKind, AgentOperationService, AgentSkillInstallStatus, AgentStatus, AgentWorkStep,
+        AgentLogKind, AgentOperationService, AgentSkillInstallStatus, AgentStatus,
         ResolvedAgentSkill, Sandbox, SandboxCredentialPrerequisite,
         SandboxCredentialPrerequisiteError,
     },
@@ -43,6 +43,19 @@ struct RuntimeSupport(bool, bool, bool);
 
 #[async_trait]
 impl AgentModelRuntimeSupport for RuntimeSupport {
+    async fn observe(
+        &self,
+        sandbox: &Sandbox,
+    ) -> Result<crate::rest::ModelRuntimeStatus, layer2_core::sandbox::RuntimeCapacityError> {
+        Ok(
+            if AgentModelRuntimeSupport::checked_supported(self, sandbox).await? {
+                crate::rest::ModelRuntimeStatus::Supported
+            } else {
+                crate::rest::ModelRuntimeStatus::Unsupported
+            },
+        )
+    }
+
     async fn checked_supported(
         &self,
         _: &Sandbox,
@@ -295,7 +308,7 @@ async fn settle_skill(fixture: &agents::Fixture, mode: &str, version: &str) {
                 skill_id: "research".into(),
                 status: item.status,
             });
-            next.work.schedule(AgentWorkStep::None, stamp.clone());
+            next.work.settle(stamp.clone());
         }
         next.updated_at = stamp.clone();
         next.revision += 1;

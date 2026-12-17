@@ -34,6 +34,72 @@ async fn wait_for_request(fixture: &Fixture, prefix: &str) {
 }
 
 #[tokio::test]
+async fn acknowledged_sandbox_control_keeps_the_warm_connection_for_renewal() {
+    use crate::owner_protocol::{
+        SandboxOwnerConfirmation, SandboxTransportOwner, OWNER_PROTOCOL_VERSION,
+    };
+    let fixture = fixture().await;
+    let owner = SandboxTransportOwner {
+        protocol: OWNER_PROTOCOL_VERSION,
+        runtime: crate::wire::v4::RuntimeIdentity {
+            sandbox_id: "sandbox-one".into(),
+            generation: 1,
+            home_identity: "a".repeat(43),
+            boot_id: "boot-one".into(),
+        },
+        instance_id: "member-one".into(),
+        epoch: 7,
+    };
+    let confirm = || async {
+        let challenge = fixture
+            .transport
+            .challenge_sandbox_owner(&handle(), &owner)
+            .await
+            .unwrap();
+        fixture
+            .transport
+            .confirm_sandbox_owner(
+                &handle(),
+                &SandboxOwnerConfirmation {
+                    owner: owner.clone(),
+                    nonce: challenge.nonce,
+                },
+            )
+            .await
+            .unwrap()
+    };
+    let acknowledgement = confirm().await;
+    assert_eq!(fixture.state.opened.load(Ordering::SeqCst), 1);
+    fixture.state.hold_response.store(true, Ordering::SeqCst);
+    let control = tokio::spawn({
+        let transport = fixture.transport.clone();
+        async move {
+            crate::hosted::with_acknowledged_sandbox_owner(
+                &handle(),
+                &acknowledgement,
+                transport.exchange(&handle(), RequestFrame::Resources),
+            )
+            .await
+        }
+    });
+    wait_for_request(&fixture, "POST /runtime/control ").await;
+    let before = fixture.state.opened.load(Ordering::SeqCst);
+    let renewed = confirm().await;
+    let after = fixture.state.opened.load(Ordering::SeqCst);
+    assert!(!control.is_finished());
+    fixture.state.hold_response.store(false, Ordering::SeqCst);
+    control.await.unwrap().unwrap();
+    fixture.transport.retire(&handle()).await.unwrap();
+    fixture.drained().await;
+    assert_eq!(renewed.owner, owner);
+    assert_eq!(
+        (before, after),
+        (2, 2),
+        "renewal should reuse the acknowledged connection"
+    );
+}
+
+#[tokio::test]
 async fn long_native_control_does_not_starve_periodic_receiver_negotiation() {
     let fixture = fixture().await;
     let endpoint = fixture.endpoint().await;
@@ -62,6 +128,11 @@ async fn long_native_control_does_not_starve_periodic_receiver_negotiation() {
         }
     });
     wait_for_request(&fixture, "POST /runtime/control ").await;
+    assert_eq!(
+        fixture.state.opened.load(Ordering::SeqCst),
+        2,
+        "control must open its own stream instead of stealing the warm ownership lane"
+    );
     let confirmations_before = fixture.state.ownership_confirmations.load(Ordering::SeqCst);
     let pod_reads_before = fixture.state.pod_reads.load(Ordering::SeqCst);
     // Exceed both the three-second periodic interval and negotiation timeout.
@@ -71,6 +142,11 @@ async fn long_native_control_does_not_starve_periodic_receiver_negotiation() {
     let confirmations_after = fixture.state.ownership_confirmations.load(Ordering::SeqCst);
     let pod_reads_after = fixture.state.pod_reads.load(Ordering::SeqCst);
     let pool_entries = fixture.transport.state.lock().await.native_http.len();
+    assert_eq!(
+        fixture.state.opened.load(Ordering::SeqCst),
+        2,
+        "renewals must keep reusing the warm ownership stream while control is held"
+    );
     assert!(
         !control.is_finished(),
         "ordinary control must still hold its response"
@@ -497,16 +573,7 @@ async fn fresh_ownership_endpoint_fences_control_installed_during_discovery() {
     let fixture = fixture().await;
     let old_endpoint = fixture.endpoint().await;
     let authority = TestAuthority::new(7);
-    let initial = scope(
-        authority.clone(),
-        fixture.transport.receiver_lease(&old_endpoint),
-    )
-    .await
-    .unwrap()
-    .unwrap();
-    drop(initial);
-    // Only OwnershipP1 exists. endpoint() observes no Control hint and must
-    // read Kubernetes. Hold that actual read while ControlP1 is installed.
+    // Start without a borrowable lane. Hold discovery while ControlP1 is installed.
     fixture
         .state
         .hold_next_pod_reply
@@ -574,4 +641,45 @@ async fn fresh_ownership_endpoint_fences_control_installed_during_discovery() {
         1,
         "old Control must never be replayed onto the replacement"
     );
+}
+
+#[tokio::test]
+async fn ownership_borrows_idle_status_stream_without_losing_it_to_control() {
+    let fixture = fixture().await;
+    let status = RequestFrame::RuntimeStatus(crate::RuntimeStatusRequest {
+        sandbox_id: "sandbox-one".into(),
+        generation: 1,
+        home_identity: "a".repeat(43),
+    });
+    fixture.transport.exchange(&handle(), status).await.unwrap();
+    assert_eq!(fixture.state.opened.load(Ordering::SeqCst), 1);
+
+    let endpoint = fixture.endpoint().await;
+    let authority = TestAuthority::new(7);
+    let lease = scope(authority, fixture.transport.receiver_lease(&endpoint))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        fixture.state.opened.load(Ordering::SeqCst),
+        1,
+        "ownership should adopt the idle status stream"
+    );
+    assert_eq!(fixture.transport.state.lock().await.native_http.len(), 1);
+
+    fixture
+        .transport
+        .exchange(&handle(), RequestFrame::Resources)
+        .await
+        .unwrap();
+    assert_eq!(
+        fixture.state.opened.load(Ordering::SeqCst),
+        2,
+        "control must not steal the warm ownership stream"
+    );
+    assert_eq!(fixture.transport.state.lock().await.native_http.len(), 2);
+
+    drop(lease);
+    fixture.transport.retire(&handle()).await.unwrap();
+    fixture.drained().await;
 }

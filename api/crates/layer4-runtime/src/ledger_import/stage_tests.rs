@@ -19,6 +19,76 @@ fn database(output: &Path) -> Connection {
 }
 
 #[tokio::test]
+async fn numbered_open_with_missing_or_moved_predecessor_keeps_import_held() {
+    use crate::mutation_journal::Operation;
+    use crate::mutation_journal::{HistoricalAgentOpen, HistoricalAgentRemoval};
+    use layer3_adapter::AgentProcessAction::{Close, Open};
+
+    for previous_workspace in [None, Some("different-workspace")] {
+        let fixture = fixture();
+        let config = &fixture.config;
+        let agent = AgentSlot::new("agent");
+        let opened = |incarnation, workspace| {
+            let cwd = crate::worktree::expected_path(&config.home, workspace, agent.as_str())
+                .to_string_lossy()
+                .into_owned();
+            let home = config
+                .agent_home(agent.as_str())
+                .to_string_lossy()
+                .into_owned();
+            let operation = Operation {
+                operation_id: Open.operation_id(agent.as_str(), incarnation),
+                request_sha256: "a".repeat(64),
+                payload_sha256: "b".repeat(64),
+                subject: Subject::OpenAgent {
+                    agent_id: agent.as_str().into(),
+                    cwd: cwd.clone(),
+                    home: home.clone(),
+                },
+            };
+            Record::started(config, &operation)
+                .unwrap()
+                .completed(&HistoricalAgentOpen {
+                    operation_id: operation.operation_id,
+                    request_sha256: operation.request_sha256,
+                    agent_id: agent.clone(),
+                    cwd,
+                    home,
+                    conversation_id: None,
+                })
+                .unwrap()
+        };
+        journal(config, &opened(2, "workspace"));
+        if let Some(workspace) = previous_workspace {
+            journal(config, &opened(1, workspace));
+            let request = AgentCloseRequest::new(Close.operation_id(agent.as_str(), 1), agent);
+            let record = Record::started(config, &Operation::close_agent(&request))
+                .unwrap()
+                .completed(&HistoricalAgentRemoval {
+                    operation_id: request.operation_id,
+                    request_sha256: request.request_sha256,
+                    agent_id: request.agent_id,
+                })
+                .unwrap();
+            journal(config, &record);
+        }
+        assert_eq!(
+            crate::mutation_journal::active_agents(config)
+                .unwrap_err()
+                .code,
+            "agent_process_history_invalid"
+        );
+        let (plan, digest) = plan(&fixture);
+        let output = fixture.root.join("staged");
+        let error = stage::create(config.clone(), &plan, &digest, &output)
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, "agent_process_history_invalid");
+        assert!(!output.join("ready.json").exists());
+    }
+}
+
+#[tokio::test]
 async fn imported_terminal_bytes_and_unsigned_authority_survive_with_a_durable_hold() {
     let fixture = fixture();
     for fence in 1..=4097 {
@@ -138,32 +208,46 @@ async fn interrupted_staging_is_always_held_without_a_ready_artifact() {
 }
 
 #[tokio::test]
-async fn reservations_must_fit_before_a_staged_import_becomes_ready() {
+async fn sqlite_allocation_failure_keeps_the_import_unpublished() {
     let fixture = fixture();
     authority(&fixture.config, 1, &add());
+    // Fill enough real pages to hit the VFS limit independently of any former
+    // byte reservations for pending outcomes.
+    for index in 0..64 {
+        let request = layer3_adapter::WorktreeRequest::new(
+            format!("worktree:workspace:slot-{index}:add:v1"),
+            "workspace",
+            format!("slot-{index}"),
+            "a".repeat(40),
+        );
+        authority(
+            &fixture.config,
+            1,
+            &crate::mutation_journal::Operation::add_worktree(&request),
+        );
+    }
     let (plan, digest) = plan(&fixture);
     let output = fixture.root.join("full");
-    let result = stage::create_checked(
-        fixture.config.clone(),
-        &plan,
-        &digest,
-        &output,
-        1024,
-        |_| Ok(()),
-    )
+    let result = stage::create_checked(fixture.config.clone(), &plan, &digest, &output, 24, |_| {
+        Ok(())
+    })
     .await;
-    assert_eq!(result.unwrap_err().code, "mutation_ledger_capacity");
+    assert_eq!(result.unwrap_err().code, "mutation_ledger_storage_hold");
     assert!(!output.join("ready.json").exists());
     let db = database(&output);
-    let (held, reserved): (String, i64) = db
+    let held: String = db
+        .query_row("SELECT admission FROM metadata", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(held, "import_held");
+    let (recorded, actual): (i64, i64) = db
         .query_row(
-            "SELECT admission,reserved FROM metadata,accounting",
+            "SELECT authority,(SELECT count(*) FROM authority) FROM accounting",
             [],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .unwrap();
-    assert_eq!(held, "import_held");
-    assert!(reserved > 4 * 1024 * 1024); // Outcome and future cleanup were retained.
+    assert_eq!(recorded, actual);
+    assert!(actual < 65);
     assert!(!fixture
         .config
         .state_root
@@ -209,7 +293,7 @@ async fn journal_only_records_and_historical_processes_keep_v1_close_semantics()
                 &config,
                 &Record::started(&config, &close)
                     .unwrap()
-                    .completed(&layer3_adapter::wire::AgentCloseReceipt {
+                    .completed(&crate::mutation_journal::HistoricalAgentRemoval {
                         operation_id: close.operation_id.clone(),
                         request_sha256: close.request_sha256.clone(),
                         agent_id: AgentSlot::new("agent"),

@@ -8,9 +8,6 @@ use cmaeg_core::thread_lifecycle::{TopicAction, TopicLifecycleCapabilities};
 
 pub struct TelegramTopics {
     api: Arc<TelegramClient>,
-    general_enabled: bool,
-    lifecycle_enabled: bool,
-    creation_enabled: bool,
     slots: Semaphore,
     budget: std::time::Duration,
 }
@@ -18,27 +15,9 @@ impl TelegramTopics {
     pub fn new(api: Arc<TelegramClient>) -> Self {
         Self {
             api,
-            general_enabled: false,
-            lifecycle_enabled: true,
-            creation_enabled: false,
             slots: Semaphore::new(8),
             budget: budget::TOTAL,
         }
-    }
-    pub fn with_lifecycle(mut self, enabled: bool) -> Self {
-        self.lifecycle_enabled = enabled;
-        self
-    }
-    pub fn with_creation(mut self, enabled: bool) -> Self {
-        self.creation_enabled = enabled;
-        self
-    }
-    pub(crate) fn creation_enabled(&self) -> bool {
-        self.creation_enabled
-    }
-    pub fn with_general_topics(mut self, enabled: bool) -> Self {
-        self.general_enabled = enabled;
-        self
     }
 }
 impl ToolsState {
@@ -52,9 +31,7 @@ impl ToolsState {
         caller: AgentCaller,
         event: &EventRefPayload,
     ) -> Result<(Arc<ResolvedChannel>, authority::Authority), Problem> {
-        if !self.topic_client()?.lifecycle_enabled {
-            return Err(authority::denied());
-        }
+        self.topic_client()?;
         let current = self
             .resolver
             .resolve_current(event.channel_id.as_str())
@@ -73,9 +50,6 @@ impl ToolsState {
         channel: &ResolvedChannel,
     ) -> Option<TopicLifecycleCapabilities> {
         let client = self.telegram_topics.as_deref()?;
-        if !client.lifecycle_enabled {
-            return None;
-        }
         let ReplyAddress::Telegram {
             bot_id,
             thread_id,
@@ -85,7 +59,7 @@ impl ToolsState {
         else {
             return None;
         };
-        if !thread_id.as_deref().map_or(client.general_enabled, crate::telegram::topics::valid_topic)
+        if !thread_id.as_deref().is_none_or(crate::telegram::topics::valid_topic)
             || !crate::telegram::topics::valid_chat(chat_id)
             || !channel.definition.sources.iter().any(|s| matches!(s, Source::Telegram { bot_id: configured, topic_lifecycle: true, .. } if configured == bot_id))
         { return None; }

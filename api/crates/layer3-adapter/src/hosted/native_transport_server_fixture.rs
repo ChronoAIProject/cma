@@ -1,4 +1,46 @@
 use super::*;
+use crate::wire::v4::{
+    OpenAgentCompleteRequest, OpenAgentCompleteResponse, OPEN_AGENT_COMPLETE_PATH,
+};
+use tokio::io::AsyncRead;
+
+fn is_open_complete(request: &str) -> bool {
+    request
+        .lines()
+        .next()
+        .and_then(|line| line.split_whitespace().nth(1))
+        == Some(OPEN_AGENT_COMPLETE_PATH)
+}
+
+fn open_complete_receipt(request: &str) -> OpenAgentCompleteResponse {
+    use crate::wire::v4::{OpenAgentCompleteReceipt, PreparedAgentResources};
+    let (_, body) = request.split_once("\r\n\r\n").unwrap();
+    let request: OpenAgentCompleteRequest = serde_json::from_str(body).unwrap();
+    let plan = request.request.resources;
+    let slot = plan.agent_id.as_str();
+    let branch = format!("cma/{}-{}", plan.worktree.name, request.request.rt_op_id);
+    FencedReceipt::new(
+        request.authority_fence,
+        OpenAgentCompleteReceipt {
+            rt_op_id: request.request.rt_op_id,
+            conversation_id: crate::ConversationId::new(format!("conversation-{slot}")),
+            resources: PreparedAgentResources {
+                worktree_path: format!(
+                    "/home/{}/.worktrees/{}",
+                    plan.worktree.workspace, plan.worktree.name
+                ),
+                branch,
+                base_commit: if super::super::super::super::reply::valid_git_commit(&plan.base) {
+                    plan.base
+                } else {
+                    "b".repeat(40)
+                },
+                home: format!("/home/.cma/agents/{slot}/home"),
+                agent_id: plan.agent_id,
+            },
+        },
+    )
+}
 
 pub(super) async fn serve_runtime(
     mut stream: impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
@@ -25,10 +67,16 @@ pub(super) async fn serve_runtime(
             state.hold_ownership_response.load(Ordering::SeqCst)
         } else {
             state.hold_response.load(Ordering::SeqCst)
+                || (is_open_complete(&request) && state.hold_open_response.load(Ordering::SeqCst))
         } {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
-        match state.fault.swap(0, Ordering::SeqCst) {
+        let fault = if ownership_request && matches!(state.fault.load(Ordering::SeqCst), 1 | 7) {
+            0
+        } else {
+            state.fault.swap(0, Ordering::SeqCst)
+        };
+        match fault {
             1 => return,
             2 => {
                 let _ = stream
@@ -57,7 +105,7 @@ pub(super) async fn serve_runtime(
             6 => {
                 let body =
                     serde_json::to_string(&ResponseFrame::Failure(crate::wire::WireFailure {
-                        operation: crate::wire::WireOperation::Install,
+                        operation: crate::wire::WireOperation::RuntimeStatus,
                         code: "mismatched".into(),
                         detail: "wrong operation".into(),
                         retryable: false,
@@ -75,13 +123,10 @@ pub(super) async fn serve_runtime(
                 continue;
             }
             7 => {
-                let mut response: ResponseFrame =
-                    serde_json::from_str(&persistent_response(&request)).unwrap();
-                let ResponseFrame::OpenAgent(ref mut receipt) = response else {
-                    panic!("invalid Open receipt fixture requires an actual Open");
-                };
+                assert!(is_open_complete(&request), "fault 7 requires OpenComplete");
+                let mut receipt = open_complete_receipt(&request);
                 receipt.authority_fence += 1;
-                let body = serde_json::to_string(&response).unwrap();
+                let body = serde_json::to_string(&receipt).unwrap();
                 let _ = stream
                     .write_all(
                         format!(
@@ -93,6 +138,45 @@ pub(super) async fn serve_runtime(
                     .await;
                 continue;
             }
+            8 => {
+                let _ = stream
+                    .write_all(
+                        b"HTTP/1.1 503 Service Unavailable\r\nx-cma-desktop-state: failed\r\nContent-Length: 0\r\n\r\n",
+                    )
+                    .await;
+                return;
+            }
+            9 => {
+                let _ = stream
+                    .write_all(
+                        b"HTTP/1.1 503 Service Unavailable\r\nRetry-After: 1\r\nContent-Length: 0\r\n\r\n",
+                    )
+                    .await;
+                return;
+            }
+            10 => {
+                let _ = stream
+                    .write_all(
+                        b"HTTP/1.1 503 Service Unavailable\r\nx-cma-desktop-state: failed\r\nx-cma-desktop-state: failed\r\nContent-Length: 0\r\n\r\n",
+                    )
+                    .await;
+                return;
+            }
+            11 => {
+                let _ = stream
+                    .write_all(
+                        b"HTTP/1.1 404 Not Found\r\nx-cma-desktop-state: failed\r\nContent-Length: 0\r\n\r\n",
+                    )
+                    .await;
+                return;
+            }
+            12 => {
+                assert!(request.starts_with("POST /runtime/desktop/ownership/challenge "));
+                let _ = stream
+                    .write_all(b"HTTP/1.1 503 Service Unavailable\r\nx-cma-desktop-state: starting\r\nRetry-After: 1\r\nContent-Length: 0\r\n\r\n")
+                    .await;
+                return;
+            }
             fault
                 if fault >= 1000
                     && ownership_failures::respond(&mut stream, &request, &state, fault).await =>
@@ -100,6 +184,17 @@ pub(super) async fn serve_runtime(
                 return;
             }
             _ => {}
+        }
+        if request.starts_with("GET /readyz ") {
+            let body = *state.desktop_readiness.lock().unwrap();
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            );
+            if stream.write_all(response.as_bytes()).await.is_err() {
+                return;
+            }
+            continue;
         }
         match mode {
             Mode::LostResponse => return,
@@ -163,7 +258,22 @@ pub(super) async fn serve_runtime(
                 }
             }
         } else {
-            let body = if request.starts_with("POST /runtime/control ") {
+            let mut content_type = "application/json";
+            let body = if is_open_complete(&request) {
+                serde_json::to_string(&open_complete_receipt(&request)).unwrap()
+            } else if request.starts_with("POST /runtime/agents/agent-1/purge ") {
+                use crate::wire::v4::{PurgeAgentSlotReceipt, PurgeAgentSlotRequest};
+                let (_, body) = request.split_once("\r\n\r\n").unwrap();
+                let purge: PurgeAgentSlotRequest = serde_json::from_str(body).unwrap();
+                serde_json::to_string(&FencedReceipt::new(
+                    purge.authority_fence,
+                    PurgeAgentSlotReceipt {
+                        rt_op_id: purge.request.rt_op_id,
+                        slot: purge.request.slot,
+                    },
+                ))
+                .unwrap()
+            } else if request.starts_with("POST /runtime/control ") {
                 if matches!(mode, Mode::WireError) {
                     serde_json::to_string(&ResponseFrame::Failure(crate::wire::WireFailure {
                         operation: crate::wire::WireOperation::Resources,
@@ -173,7 +283,31 @@ pub(super) async fn serve_runtime(
                     }))
                     .unwrap()
                 } else if matches!(mode, Mode::Persistent) {
-                    persistent_response(&request)
+                    let response = persistent_response(&request);
+                    let policy = *state.startup_policy.lock().unwrap();
+                    let policy_accept = format!(
+                        "accept: {}",
+                        crate::RUNTIME_STARTUP_POLICY_STATUS_MEDIA_TYPE
+                    );
+                    if let Some(enabled) = policy.filter(|_| {
+                        request
+                            .lines()
+                            .any(|line| line.eq_ignore_ascii_case(&policy_accept))
+                    }) {
+                        let ResponseFrame::RuntimeStatus(runtime) =
+                            serde_json::from_str(&response).unwrap()
+                        else {
+                            panic!("expected runtime status")
+                        };
+                        content_type = crate::RUNTIME_STARTUP_POLICY_STATUS_MEDIA_TYPE;
+                        serde_json::to_string(&crate::RuntimeStartupPolicyObservation {
+                            runtime,
+                            legacy_journal_recovery_enabled: enabled,
+                        })
+                        .unwrap()
+                    } else {
+                        response
+                    }
                 } else {
                     serde_json::to_string(&ResponseFrame::Resources(ResourceReading::default()))
                         .unwrap()
@@ -191,7 +325,21 @@ pub(super) async fn serve_runtime(
             } else if ownership_request {
                 use crate::owner_protocol::*;
                 let body = request.split_once("\r\n\r\n").unwrap().1;
-                if request.lines().next().unwrap().contains("/challenge ") {
+                if request.starts_with("POST /runtime/manager-ownership/challenge ") {
+                    serde_json::to_string(&SandboxOwnerChallenge {
+                        owner: serde_json::from_str(body).unwrap(),
+                        nonce: uuid::Uuid::new_v4().to_string(),
+                        valid_for_ms: SANDBOX_RECEIVER_LEASE_MS,
+                    })
+                    .unwrap()
+                } else if request.starts_with("POST /runtime/manager-ownership/confirm ") {
+                    let confirmation: SandboxOwnerConfirmation =
+                        serde_json::from_str(body).unwrap();
+                    serde_json::to_string(&SandboxOwnerAcknowledgement {
+                        owner: confirmation.owner,
+                    })
+                    .unwrap()
+                } else if request.lines().next().unwrap().contains("/challenge ") {
                     let _: TransportOwner = serde_json::from_str(body).unwrap();
                     serde_json::to_string(&OwnerChallenge {
                         protocol: OWNER_PROTOCOL_VERSION,
@@ -241,13 +389,13 @@ pub(super) async fn serve_runtime(
                 assert!(request.starts_with("GET /runtime/agents/agent-a/history "));
                 "{\"history\":[]}".into()
             };
-            let connection = if matches!(mode, Mode::Persistent) {
-                "keep-alive"
-            } else {
-                "close"
-            };
-            if stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: {connection}\r\n\r\n{body}", body.len()).as_bytes()).await.is_err() { return; }
-            if matches!(mode, Mode::Persistent) {
+            let keep_alive = matches!(mode, Mode::Persistent)
+                && !request
+                    .to_ascii_lowercase()
+                    .contains("\r\nconnection: close\r\n");
+            let connection = if keep_alive { "keep-alive" } else { "close" };
+            if stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: {connection}\r\n\r\n{body}", body.len()).as_bytes()).await.is_err() { return; }
+            if keep_alive {
                 continue;
             }
         }
@@ -255,33 +403,102 @@ pub(super) async fn serve_runtime(
     }
 }
 
+pub(super) async fn read_request(stream: &mut (impl AsyncRead + Unpin)) -> Option<String> {
+    let mut request = Vec::new();
+    let mut buffer = [0; 4096];
+    loop {
+        let count = stream.read(&mut buffer).await.ok()?;
+        if count == 0 {
+            return None;
+        }
+        request.extend_from_slice(&buffer[..count]);
+        assert!(request.len() < 64 * 1024);
+        if let Some(end) = request.windows(4).position(|w| w == b"\r\n\r\n") {
+            let head = String::from_utf8_lossy(&request[..end]);
+            let length = head
+                .lines()
+                .find_map(|line| {
+                    line.to_ascii_lowercase()
+                        .strip_prefix("content-length: ")
+                        .map(str::to_owned)
+                })
+                .map(|s| s.parse::<usize>().unwrap())
+                .unwrap_or(0);
+            if request.len() >= end + 4 + length {
+                return String::from_utf8(request).ok();
+            }
+        }
+    }
+}
+
 fn persistent_response(request: &str) -> String {
+    use crate::wire::v4::{ControlRequest, ControlResponse, StopAgentReceipt};
     let (_, body) = request.split_once("\r\n\r\n").unwrap();
+    if let Ok(ControlRequest::StopAgent(request)) = serde_json::from_str(body) {
+        return serde_json::to_string(&ControlResponse::StopAgent(FencedReceipt::new(
+            request.authority_fence,
+            StopAgentReceipt {
+                rt_op_id: request.request.rt_op_id,
+                slot: request.request.slot,
+                live_processes: 0,
+            },
+        )))
+        .unwrap();
+    }
     let response = match serde_json::from_str::<RequestFrame>(body).unwrap() {
-        RequestFrame::OpenAgent(request) => {
-            let launch = request.request;
-            ResponseFrame::OpenAgent(FencedReceipt::new(request.authority_fence, AgentOpenReceipt {
-                operation_id: launch.operation_id,
-                request_sha256: launch.request_sha256,
-                agent_id: launch.agent_id,
-                cwd: launch.cwd,
-                home: launch.home,
-                conversation_id: None,
-            }))
-        },
-        RequestFrame::Install(request) => ResponseFrame::Install(crate::InstallReceipt {
-            operation_id: request.operation_id,
-            request_sha256: request.request_sha256,
-            commands: vec![],
-        }),
         RequestFrame::RuntimeStatus(request) => ResponseFrame::RuntimeStatus(serde_json::from_value(json!({
             "sandbox_id":request.sandbox_id,"generation":request.generation,"home_identity":request.home_identity,
             "boot_id":"a".repeat(32),"installation_ready":true,"credential_ready":false,"restore_pending":false,"agent_processes":0
         })).unwrap()),
+        RequestFrame::ReadAgentFile(request) => {
+            use sha2::{Digest as _, Sha256};
+            assert!(request.home_identity.is_some());
+            ResponseFrame::ReadAgentFile(crate::AgentFileReadReceipt {
+                path: request.path,
+                size_bytes: 3,
+                sha256: format!("{:x}", Sha256::digest(b"CMA")),
+                content_base64: "Q01B".into(),
+            })
+        }
         RequestFrame::Resources => ResponseFrame::Resources(ResourceReading::default()),
         _ => panic!("unexpected persistent fixture operation"),
     };
     serde_json::to_string(&response).unwrap()
+}
+
+pub(super) async fn serve_response(listener: &tokio::net::TcpListener, reply: &serde_json::Value) {
+    serve_response_with_status(listener, "200 OK", reply).await;
+}
+
+pub(super) async fn serve_response_with_status(
+    listener: &tokio::net::TcpListener,
+    status: &str,
+    reply: &serde_json::Value,
+) {
+    let (mut stream, _) = listener.accept().await.unwrap();
+    read_request(&mut stream).await.unwrap();
+    let body = serde_json::to_vec(reply).unwrap();
+    let headers = format!(
+        "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    stream.write_all(headers.as_bytes()).await.unwrap();
+    stream.write_all(&body).await.unwrap();
+    stream.shutdown().await.unwrap();
+}
+
+pub(super) async fn assert_acknowledged_cursor(
+    received: &mut tokio::sync::mpsc::Receiver<crate::ConversationUpdate>,
+    stream: uuid::Uuid,
+    cursor: u64,
+) {
+    let crate::ConversationUpdate::RuntimeOutput { receipt, .. } = received.recv().await.unwrap()
+    else {
+        panic!("expected retained output");
+    };
+    assert_eq!(receipt.source.stream_id, stream.to_string());
+    assert_eq!(receipt.source.cursor, cursor);
+    receipt.acknowledge().await.unwrap();
 }
 
 #[path = "provider_ownership_native_tests.rs"]

@@ -1,4 +1,5 @@
 use super::*;
+use crate::sandbox::lifecycle::MajorOpKind;
 use crate::sandbox::AgentStatus;
 use crate::sandbox::{
     RetainedReopenError as E, RetainedReopenProof, RetainedReopenService, RetainedReopenSnapshot,
@@ -12,7 +13,15 @@ use std::sync::{
 fn fixture() -> (Arc<InMemorySandboxStore>, crate::Caller, SandboxId) {
     let request = crate::sandbox::retained_reopen_tests::fixture();
     let store = Arc::new(InMemorySandboxStore::default());
-    let parent = request.snapshot.retained.sandbox;
+    let (caller, id) = insert(&store, request.snapshot);
+    (store, caller, id)
+}
+
+fn insert(
+    store: &InMemorySandboxStore,
+    snapshot: RetainedReopenSnapshot,
+) -> (crate::Caller, SandboxId) {
+    let parent = snapshot.retained.sandbox;
     let caller = crate::Caller {
         subject: parent.owner.clone(),
         authorization: crate::Authorization::new([crate::Capability::UseOwnSandboxes]),
@@ -21,7 +30,7 @@ fn fixture() -> (Arc<InMemorySandboxStore>, crate::Caller, SandboxId) {
     {
         let mut state = store.lock();
         state.sandboxes.insert(id.clone(), parent);
-        for mut agent in request.snapshot.retained.agents {
+        for mut agent in snapshot.retained.agents {
             let logs = [
                 AgentLogKind::Created {
                     workspace_id: agent.workspace_id.clone(),
@@ -51,14 +60,14 @@ fn fixture() -> (Arc<InMemorySandboxStore>, crate::Caller, SandboxId) {
             );
             state.agents.insert(agent.id.clone(), agent);
         }
-        for workspace in request.snapshot.retained.workspaces {
+        for workspace in snapshot.retained.workspaces {
             state.workspaces.insert(workspace.id.clone(), workspace);
         }
-        for tree in request.snapshot.worktrees {
+        for tree in snapshot.worktrees {
             state.worktrees.insert(tree.id.clone(), tree);
         }
     }
-    (store, caller, id)
+    (caller, id)
 }
 
 struct Verifier {
@@ -226,13 +235,22 @@ async fn exactly_one_admission_and_original_receipt_survive_progress_and_disabli
     checked.snapshot = before.clone();
     checked.proof = proof(&before);
     checked.requested_at = crate::now_rfc3339();
-    crate::sandbox::apply_retained_reopen(&before, &checked)
+    let lease = retained_reopen::revive_lease(&before.retained.sandbox).unwrap();
+    crate::sandbox::apply_retained_reopen(&before, &checked, lease)
         .expect("fixture transition must qualify");
     let accepted = enabled
         .request(&caller, &id, 7, "same-key", true)
         .await
         .unwrap();
     assert_eq!(accepted.revision, 8);
+    let parent = store.get_sandbox(&id).await.unwrap().unwrap();
+    let persisted = parent.in_flight_operation().unwrap();
+    before
+        .retained
+        .sandbox
+        .validate_operation_successor(persisted, MajorOpKind::ReviveSandbox)
+        .unwrap();
+    assert_eq!(persisted.op_id, accepted.operation_id);
     assert_eq!(store.lock().sandbox_events[&id].len(), 1);
     assert_eq!(
         store.lock().agents.values().next(),
@@ -256,7 +274,7 @@ async fn exactly_one_admission_and_original_receipt_survive_progress_and_disabli
         disabled
             .request(&caller, &id, 7, "different-key", true)
             .await,
-        Err(E::Conflict)
+        Err(E::StaleRequest)
     ));
     assert!(matches!(
         disabled.request(&caller, &id, 9, "same-key", true).await,
@@ -326,3 +344,6 @@ async fn cancelled_and_timed_out_proof_never_admits_and_releases_the_permit() {
     assert!(store.lock().retained_reopen_receipts.is_empty());
     assert!(store.lock().sandbox_events.is_empty());
 }
+
+#[path = "retained_recovery_concurrency_tests.rs"]
+mod concurrency;

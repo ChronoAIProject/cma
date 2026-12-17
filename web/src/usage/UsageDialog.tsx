@@ -1,9 +1,18 @@
+import { useCallback, useContext, useId, useRef, useState } from 'react';
+import type { SandboxStanding } from '@cma/client';
+import { matchesEligibleStanding, SandboxFundingContext } from '../data/sandboxStanding';
+import { SandboxFundingNotice } from './SandboxFundingNotice';
+import { FundingReturn } from './FundingReturn';
+import { AsyncStatus } from '../ui/AsyncStatus';
 import type { UsageClient } from './client';
 import { Modal } from '../ui/Modal';
+import { focusTarget } from '../ui/focus';
+import { Button } from '../ui/Button';
 import { MetricsDashboard } from './metrics/MetricsDashboard';
-import { useMeasuredUsage } from './metrics/useMeasuredUsage';
-import { useUsageSelection } from './metrics/selection';
+import { useMeasuredUsage } from '../data/usage';
+import { useUsageSelection } from '../state/usageSelection';
 import { UsageAgentPicker } from './UsageAgentPicker';
+import { AccountLimits } from './AccountLimits';
 import { anonymousReportOwner, type UsageReportOwner } from './metrics/reportOwner';
 
 export function UsageDialog({
@@ -12,19 +21,75 @@ export function UsageDialog({
   onClose,
   principal = anonymousReportOwner,
   appearanceNotice = false,
+  billingReturn = false,
+  consumeBillingReturn,
+  openPersonalSandboxes,
 }: {
   readonly client?: UsageClient;
   readonly open: boolean;
   readonly onClose: () => void;
   readonly principal?: UsageReportOwner;
   readonly appearanceNotice?: boolean;
+  readonly billingReturn?: boolean;
+  readonly consumeBillingReturn?: () => void;
+  readonly openPersonalSandboxes?: (standing: SandboxStanding) => void;
 }) {
+  const funding = useContext(SandboxFundingContext);
+  const billingHeading = useRef<HTMLHeadingElement>(null);
+  const billingHeadingId = useId();
+  const billingVisible = open && funding?.enabled === true;
+  const [returned, setReturned] = useState<SandboxStanding>();
+  if (!billingVisible && returned) setReturned(undefined);
+  const consume = useCallback(
+    (standing: SandboxStanding | undefined) => {
+      setReturned(standing);
+      consumeBillingReturn?.();
+    },
+    [consumeBillingReturn],
+  );
+  const currentStanding = funding?.hasCurrentLease
+    ? (funding.standing ?? funding.previous)
+    : undefined;
+  const returnedEligible =
+    !billingReturn && returned !== undefined && matchesEligibleStanding(returned, currentStanding);
   const measured = useMeasuredUsage(client?.readMeasuredUsage, open);
-  const [selection, onSelection] = useUsageSelection(false);
+  const [selection, onSelection] = useUsageSelection(false, principal.principal);
   return (
-    <Modal keepMounted open={open} title="Your usage" onClose={onClose} placement="usage-dialog">
-      <p className="usage-section-description">Usage only, not a bill</p>
-      {appearanceNotice && <p role="status">Appearance is now in your account menu.</p>}
+    <Modal
+      keepMounted
+      open={open}
+      title="Your usage"
+      onClose={onClose}
+      placement="usage-dialog"
+      recoverFocusOnContentChange={billingVisible}
+    >
+      {funding && (
+        <FundingReturn
+          requested={open && billingReturn && funding.hasCurrentLease}
+          consume={consume}
+          recheck={funding.recheck}
+        />
+      )}
+      {billingVisible && (
+        <Button
+          variant="outline"
+          size="sm"
+          data-initial-focus="true"
+          onClick={() => focusTarget(billingHeading.current)}
+        >
+          Billing managed by NyxID
+        </Button>
+      )}
+      {client?.accountQuotas ? (
+        <AccountLimits key={principal.cacheKey} api={client.accountQuotas} active={open} />
+      ) : (
+        <p className="usage-section-description">Usage only, not a bill</p>
+      )}
+      {appearanceNotice && (
+        <AsyncStatus as="p" live="polite">
+          Appearance is now in your account menu.
+        </AsyncStatus>
+      )}
       {client ? (
         <MetricsDashboard
           api={client.usageMetrics}
@@ -35,20 +100,45 @@ export function UsageDialog({
           active={open}
           selection={selection}
           onSelection={onSelection}
-          agentPicker={(draft, update) => (
+          agentPicker={(draft, update, authorized, reportScope) => (
             <UsageAgentPicker
               client={client}
               sandbox={draft.sandbox}
               value={draft.agent}
               active={open}
+              authorized={authorized}
+              reportScope={reportScope}
               onChange={(agent) => update({ ...draft, agent })}
             />
           )}
         />
       ) : (
-        <p role="status">
+        <AsyncStatus as="p" live="polite">
           Usage reporting is unavailable. Try again when the service is connected.
-        </p>
+        </AsyncStatus>
+      )}
+      {billingVisible && (
+        <section aria-labelledby={billingHeadingId}>
+          <h3 id={billingHeadingId} ref={billingHeading} tabIndex={-1}>
+            Billing
+          </h3>
+          <SandboxFundingNotice
+            usage
+            funding={funding}
+            returned={!billingReturn && returned?.funding_state === 'restricted'}
+            returning={billingReturn && funding.hasCurrentLease}
+          />
+          {returnedEligible && openPersonalSandboxes && (
+            <div>
+              <AsyncStatus as="p" live="polite">
+                Billing status updated. Open your Sandboxes to resume when you’re ready.
+              </AsyncStatus>
+              <Button variant="outline" size="sm" onClick={() => openPersonalSandboxes(returned)}>
+                Open your Sandboxes
+              </Button>
+            </div>
+          )}
+        </section>
       )}
     </Modal>
   );

@@ -2,6 +2,168 @@ use super::*;
 use crate::mutation_journal::{Record, Status};
 use std::collections::BTreeMap;
 
+fn terminal_skill_history(config: &RuntimeConfig) -> Vec<(String, Vec<u8>)> {
+    use layer3_adapter::{
+        AgentSkill, AgentSkillInstallReceipt, AgentSkillInstallRequest, AgentSlot,
+    };
+    use std::fs::{File, FileTimes};
+    use std::time::{Duration, SystemTime};
+
+    let mut records = Vec::new();
+    // The IDs sort in the opposite order to completion. Every record belongs
+    // to the same slot, even though each installed skill is distinct.
+    for index in (0..258).rev() {
+        let request = AgentSkillInstallRequest::new(
+            AgentSlot::new("agent"),
+            AgentSkill {
+                id: format!("skill-{index:03}"),
+                name: None,
+                version: Some("1.0".into()),
+                archive_sha256: format!("{index:064x}"),
+                source_url: "https://example.com/archive".into(),
+            },
+        );
+        let operation = crate::mutation_journal::Operation::install_agent_skill(&request);
+        let started = Record::started(config, &operation).unwrap();
+        let record = if index % 2 == 0 {
+            started
+                .completed(&AgentSkillInstallReceipt::from_request(&request))
+                .unwrap()
+        } else {
+            started
+                .failed(
+                    &RuntimeError::rejected("effect_failed", "effect failed"),
+                    false,
+                )
+                .unwrap()
+        };
+        let path = semantic::journal(config, &record);
+        File::open(&path)
+            .unwrap()
+            .set_times(
+                FileTimes::new()
+                    .set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(1_000 - index)),
+            )
+            .unwrap();
+        records.push((operation.operation_id, std::fs::read(path).unwrap()));
+    }
+    records
+}
+
+#[tokio::test]
+async fn v4_import_keeps_pending_and_tombstones_when_trimming_terminals() {
+    use crate::mutation_journal::Operation;
+    use layer3_adapter::{AgentCloseRequest, AgentSlot};
+    use rusqlite::{Connection, OpenFlags};
+    use sha2::{Digest, Sha256};
+
+    let fixture = semantic::fixture();
+    let config = &fixture.config;
+    let terminals = terminal_skill_history(config);
+    let mut older = config.clone();
+    older.generation -= 1;
+    let close = Operation::close_agent(&AgentCloseRequest::new(
+        "agent:agent:close:v1",
+        AgentSlot::new("agent"),
+    ));
+    let started = Record::started(config, &close).unwrap();
+    let uncertain = Record::started(&older, &close)
+        .unwrap()
+        .failed(
+            &RuntimeError::rejected("agent_close_outcome_unknown", "unknown"),
+            true,
+        )
+        .unwrap();
+    let started = std::fs::read(semantic::journal(config, &started)).unwrap();
+    let uncertain = std::fs::read(semantic::journal(&older, &uncertain)).unwrap();
+    let removal = semantic::remove();
+    let tombstone = std::fs::read(semantic::authority(config, u64::MAX, &removal)).unwrap();
+    let path = fixture.root.join("plan");
+    let manifest = plan::create(config, &path).unwrap();
+    let digest = manifest["plan_sha256"].as_str().unwrap();
+    let predecessor = snapshot(&path);
+    let open = |output: &Path| {
+        Connection::open_with_flags(
+            output.join("database/ledger.sqlite3"),
+            OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .unwrap()
+    };
+    let interrupted = fixture.root.join("interrupted-import");
+    let failed = stage::create_checked(
+        config.clone(),
+        &path,
+        digest,
+        &interrupted,
+        stage::PAGES,
+        |at| {
+            if matches!(at, stage::Boundary::Verified) {
+                Err(invalid())
+            } else {
+                Ok(())
+            }
+        },
+    )
+    .await;
+    assert!(failed.is_err());
+    assert!(!interrupted.join("ready.json").exists());
+    assert_eq!(
+        open(&interrupted)
+            .query_row("SELECT admission FROM metadata", [], |row| row
+                .get::<_, String>(0))
+            .unwrap(),
+        "import_held"
+    );
+
+    let output = fixture.root.join("complete-import");
+    let summary = stage::create(config.clone(), &path, digest, &output)
+        .await
+        .unwrap();
+    assert_eq!(summary["operations"], 259);
+    let ready = std::fs::read(output.join("ready.json")).unwrap();
+    assert_eq!(
+        summary["ready_sha256"],
+        format!("{:x}", Sha256::digest(ready))
+    );
+    let db = open(&output);
+    let mut retained = db.prepare("SELECT operation_id,record FROM operations WHERE status IN (2,3) ORDER BY operation_id DESC").unwrap();
+    let rows = retained
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?))
+        })
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap();
+    assert_eq!(rows, terminals[2..]);
+    for (scope, status, bytes) in [
+        (config.generation, 1, started),
+        (older.generation, 4, uncertain),
+    ] {
+        let row = db
+            .query_row(
+                "SELECT status,record FROM operations WHERE scope=? AND operation_id=?",
+                rusqlite::params![scope.to_be_bytes().as_slice(), close.operation_id],
+                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, Vec<u8>>(1)?)),
+            )
+            .unwrap();
+        assert_eq!(row, (status, bytes));
+    }
+    let authority = db
+        .query_row("SELECT high_water,last_absent FROM authority", [], |row| {
+            Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, Vec<u8>>(1)?))
+        })
+        .unwrap();
+    assert_eq!(authority, (u64::MAX.to_be_bytes().to_vec(), tombstone));
+    drop(retained);
+    drop(db);
+    let published = snapshot(&output);
+    assert!(stage::create(config.clone(), &path, digest, &output)
+        .await
+        .is_err());
+    assert_eq!(published, snapshot(&output));
+    assert_eq!(predecessor, snapshot(&path));
+}
+
 fn snapshot(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     fn visit(root: &Path, path: &Path, rows: &mut BTreeMap<PathBuf, Vec<u8>>) {
         for entry in std::fs::read_dir(path).unwrap() {

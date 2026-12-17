@@ -8,9 +8,16 @@ use utoipa::{IntoParams, ToSchema};
 pub struct HistoryQuery {
     pub from: Option<String>,
     pub until: Option<String>,
+    #[param(minimum = 1, maximum = 200, default = 100)]
     pub limit: Option<u16>,
     pub cursor: Option<String>,
 }
+impl HistoryQuery {
+    pub const MIN_LIMIT: u16 = 1;
+    pub const MAX_LIMIT: u16 = 200;
+    pub const DEFAULT_LIMIT: u16 = 100;
+}
+
 #[derive(Clone, Default, Deserialize, IntoParams)]
 #[serde(deny_unknown_fields)]
 #[into_params(parameter_in=Query)]

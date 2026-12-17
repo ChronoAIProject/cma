@@ -1,16 +1,6 @@
-/*
- * The composer — the shared style contracts
- *
- * One rounded box holds the draft and, along its bottom edge, every control
- * that acts on it. The box grows upward with a long draft and pushes the
- * conversation rather than covering it, so nothing the owner is reading is
- * hidden by what they are typing.
- */
-
 .agent-composer {
   grid-row: 4;
-  /* The conversation's reading axis (Agent.css), so the box lines up with the history. */
-  padding: 8px max(24px, calc((100% - 768px) / 2)) 16px;
+  padding: 8px var(--agent-reading-gutter) 16px;
   background: var(--dsw-alias-bg-base);
 }
 
@@ -28,6 +18,21 @@
   min-width: 0;
 }
 
+[data-active-conversation] .agent-composer,
+[data-active-conversation] .agent-composer__form {
+  display: flex;
+  flex-direction: column;
+  min-block-size: 0;
+}
+
+[data-active-conversation] .agent-composer__box {
+  flex: none;
+}
+
+[data-active-conversation] .agent-composer__controls {
+  flex-shrink: 0;
+}
+
 /*
  * The floating-card ground: white in light, layer 2 in dark — the composer
  * reads as a raised surface on both, as the menu card does.
@@ -38,13 +43,20 @@
   min-width: 0;
   background: var(--dsw-specific-menu);
   border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: 16px;
-  box-shadow: var(--dsw-shadow-lv1);
-  transition: border-color var(--ds-transition-duration-fast) var(--ds-ease-in-out);
+  border-radius: 18px;
+  box-shadow: var(--dsw-shadow-lv1), var(--dsw-shadow-lv3);
+  transition:
+    border-color var(--ds-transition-duration-fast) var(--ds-ease-in-out),
+    outline-color var(--ds-transition-duration-fast) var(--ds-ease-in-out);
 }
 
 .agent-composer__box:focus-within {
-  border-color: var(--dsw-alias-state-business-primary);
+  border-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 55%, var(--dsw-alias-border-l2));
+  outline: 3px solid color-mix(in srgb, var(--dsw-alias-brand-primary) 12%, transparent);
+}
+
+.agent-composer__box:has(textarea:focus-visible) {
+  border-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 58%, var(--dsw-alias-border-l2));
 }
 
 .agent-composer textarea {
@@ -52,90 +64,68 @@
   box-sizing: border-box;
   width: 100%;
   min-width: 0;
-  height: 40px;
-  min-height: 40px;
-  max-height: min(336px, 40dvh);
-  padding: 8px 16px;
+  flex: none;
+  overscroll-behavior: contain;
+  padding: 12px var(--space-4) 6px;
   overflow-y: auto;
   resize: none;
   color: var(--dsw-alias-label-primary);
   caret-color: var(--dsw-alias-state-business-primary);
   font-family: var(--dsw-font-family);
-  font-size: 16px;
+  font-size: 15px;
   line-height: 24px;
   background: transparent;
   border: 0;
 }
 
-[data-details-inline] .agent-composer textarea {
-  max-height: min(160px, 20dvh);
+.agent-composer textarea:focus-visible {
+  outline: none;
+  box-shadow: none;
 }
 
-.agent-composer textarea:focus-visible {
-  box-shadow: none;
+@media (forced-colors: active) {
+  .agent-composer__box:has(textarea:focus-visible) {
+    outline: 2px solid Highlight;
+  }
 }
 
 .agent-composer textarea::placeholder {
   color: var(--dsw-alias-label-caption);
 }
 
-/*
- * Grid areas rather than source order, so a narrow row can wrap into two
- * lines while Send stays at the far end. Absent controls leave their auto
- * track empty.
- */
 .agent-composer__controls {
-  display: grid;
-  grid-template-columns: auto auto minmax(0, 1fr) auto;
-  grid-template-areas:
-    'attach steering settings send'
-    'settings-panel settings-panel settings-panel settings-panel'
-    'status status status status';
+  display: flex;
   align-items: center;
-  column-gap: 4px;
   min-width: 0;
-  padding: 0 8px 8px;
+  height: 44px;
+  gap: 4px;
+  padding: 0 10px 8px;
 }
 
-.agent-composer__attach {
-  grid-area: attach;
-  display: inline-flex;
-}
-
-/* The settings place their own pieces in this grid (ComposerSettings.css). */
-.agent-composer__settings {
-  display: contents;
-}
-
-.agent-composer__steering {
-  grid-area: steering;
+.agent-composer__attach,
+.agent-composer__steering,
+.agent-composer__actions {
+  flex: none;
 }
 
 .agent-composer__actions {
-  grid-area: send;
   display: flex;
   align-items: center;
   gap: 4px;
+  min-width: 0;
 }
 
 .agent-composer .agent-composer__submit {
-  position: relative;
-  width: 32px;
-  height: 32px;
+  flex: none;
+  width: 34px;
+  height: 34px;
   border-radius: 50%;
-}
-
-/* The 28px circle answers a 32px square (§15, §29) without growing the composer row. */
-.agent-composer .agent-composer__submit::after {
-  position: absolute;
-  inset: -2px;
-  content: '';
 }
 
 /* Nothing to send yet: a neutral circle, not a faded accent. */
 .agent-composer .agent-composer__submit:disabled {
-  color: var(--dsw-alias-label-dimmed);
-  background: var(--dsw-alias-bg-layer-3);
+  color: var(--dsw-alias-label-tertiary);
+  background: var(--dsw-alias-bg-layer-2);
   box-shadow: none;
   opacity: 1;
 }
@@ -200,48 +190,54 @@
 }
 
 /* Use the space left by the sidebar, not only the browser viewport. */
-@container agent-conversation (max-width: 48rem) {
-  .agent-composer {
-    padding-inline: 24px;
-  }
-}
-
 @container agent-conversation (max-width: 30rem) {
   .agent-composer {
-    padding: 8px 14px 10px;
-  }
-
-  /* Icons carry the chips here; their names stay their accessible names. */
-  .agent-composer__steering .composer-chip__label {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
+    padding-block: 6px calc(10px + env(safe-area-inset-bottom));
   }
 
   .agent-composer__controls {
-    grid-template-areas:
-      'settings settings settings settings'
-      'attach steering . send'
-      'settings-panel settings-panel settings-panel settings-panel'
-      'status status status status';
+    padding-inline: 6px;
+    gap: 2px;
+  }
+}
+
+@container agent-conversation (max-width: 39rem) {
+  .agent-settings__permission .composer-chip__label,
+  .agent-settings__permission .composer-chip__caret,
+  .agent-composer__steering .composer-chip__label,
+  .agent-composer__steering .composer-chip__caret {
+    display: none;
+  }
+}
+
+@container agent-conversation (max-width: 25rem) {
+  .agent-composer__controls {
+    gap: 0;
+  }
+}
+
+@container agent-conversation (max-width: 19rem) {
+  .agent-composer__controls {
+    height: 88px;
+    padding: 0;
+    flex-wrap: wrap;
+    overflow-x: auto;
+    overscroll-behavior-inline: contain;
   }
 }
 
 @media (max-width: 30rem) {
-  .agent-composer .agent-composer__submit,
+  .agent-composer .agent-composer__submit {
+    min-width: 44px;
+    height: 44px;
+    background-clip: content-box;
+    border: 2px solid transparent;
+    padding: 0;
+  }
+
   .composer-chip {
     min-width: 44px;
     height: 44px;
-  }
-
-  .agent-composer .agent-composer__submit:not(.agent-composer__submit--stop) {
-    width: 44px;
-  }
-
-  .composer-chip {
     justify-content: center;
   }
 }
@@ -253,8 +249,24 @@
   }
 }
 
+@container agent-conversation (max-width: 22rem) {
+  .agent-composer__controls[data-steering] :is(.composer-chip, .agent-composer__attach button) {
+    min-width: 36px;
+    width: 36px;
+    padding-inline: 0;
+  }
+}
+
+.agent-composer__status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0 8px;
+}
+
 .agent-composer__stop-hint {
+  padding: 2px 8px;
+  overflow-wrap: anywhere;
   color: var(--dsw-alias-workspace-secondary);
   font-size: 12px;
-  white-space: nowrap;
 }

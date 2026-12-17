@@ -1,3 +1,4 @@
+use crate::store::transaction_terminal::GuardedTerminal as _;
 use std::{collections::BTreeSet, time::Duration};
 
 use layer2_core::{
@@ -60,7 +61,9 @@ impl StaleTurnStore {
         {
             return Err(SandboxStoreError::Conflict);
         }
+        let (_, event) = terminal_event(proof).map_err(store_error)?;
         if self.confirm(proof, None, budget).await? {
+            log_confirmation(proof, event.seq, "existing_receipt");
             return Ok(());
         }
         let _writer = self.store.agent_writes.lock(&token.agent_id).await;
@@ -80,7 +83,7 @@ impl StaleTurnStore {
         let applied = Box::pin(self.apply(proof, &mut scope, budget)).await;
         let session = scope.release();
         if let Err(error) = applied {
-            if let Err(error) = session.abort_transaction().await {
+            if let Err(error) = session.abort_guarded().await {
                 tracing::warn!(%error, "stale-turn transaction abort unconfirmed");
             }
             return Err(if budget.remaining() == 0 {
@@ -91,6 +94,7 @@ impl StaleTurnStore {
         }
         match commit_transaction(session).await {
             CommitOutcome::Committed => {
+                log_confirmation(proof, event.seq, "committed");
                 crate::telemetry::work::published(
                     &proof.checkpoint().outcome.appended,
                     "committed",
@@ -108,6 +112,7 @@ impl StaleTurnStore {
                     false
                 };
                 if confirmed || self.confirm(proof, None, budget).await? {
+                    log_confirmation(proof, event.seq, "reconciled");
                     crate::telemetry::work::published(
                         &proof.checkpoint().outcome.appended,
                         "reconciled",
@@ -161,15 +166,20 @@ impl StaleTurnStore {
         if locked.matched_count != 1 {
             return Err(CONFLICT);
         }
+        if let Some(stop) = proof.interrupt() {
+            let row = read_scoped(scope, &self.store.agent_commands, stop.as_str(), budget)
+                .await?
+                .ok_or(CONFLICT)?;
+            if !crate::store::agent_commands::targeted_control::matches_requested_stop(
+                &row, agent, command, stop,
+            ) {
+                return Err(CONFLICT);
+            }
+        }
         let pending = scope
             .find_projected(
                 &self.store.agent_commands,
-                doc! {
-                    "agent_id": agent.id.as_str(),
-                    "_id": {"$ne": id.as_str()},
-                    "status": {"$in": ["queued", "in_progress", "waiting_action"]},
-                    "record.receipt.envelope.command.type": {"$ne": "message"},
-                },
+                super::evidence::other_controls(&agent.id, proof.interrupt()),
                 doc! {"_id": 0, "found": {"$literal": true}},
             )
             .await
@@ -247,9 +257,15 @@ impl StaleTurnStore {
         };
         let receipt = mongodb::bson::serialize_to_document(&receipt).map_err(|_| CONFLICT)?;
         // Ledger transitions $set their own fields and preserve this sidecar.
+        // The same transaction settles the targeted cancellation and advances
+        // its original response exactly once before attaching this receipt.
+        let revision = command
+            .revision
+            .checked_add(u64::from(proof.interrupt().is_some()))
+            .ok_or(CONFLICT)?;
         let updated = scope.update_one(&self.store.agent_commands, doc! {
             "_id": id.as_str(),
-            "revision": signed(command.revision, "stale-turn command revision").map_err(|_| CONFLICT)?,
+            "revision": signed(revision, "stale-turn command revision").map_err(|_| CONFLICT)?,
             RECEIPT: {"$exists": false},
             "channel_history_seal": {"$exists": false},
         }, doc! {"$set": {RECEIPT: receipt}}).await.map_err(ApplyError::Driver)?;
@@ -422,6 +438,15 @@ impl StaleTurnStore {
     }
 }
 
+fn log_confirmation(proof: &StaleTurnSettlement, terminal_seq: u64, confirmation: &'static str) {
+    tracing::info!(
+        command_id = %proof.command().receipt.envelope.command_id,
+        terminal_seq,
+        confirmation,
+        "Stale turn publication confirmed"
+    );
+}
+
 async fn read_scoped(
     scope: &mut TransactionScope<'_>,
     collection: &Collection<Document>,
@@ -456,10 +481,14 @@ fn terminal_event(proof: &StaleTurnSettlement) -> Result<(u64, &AgentLogEntry), 
         .outcome
         .appended
         .iter()
-        .find(|event| {
-            matches!(
-                &event.kind, AgentLogKind::TurnFailed {turn_sequence, ..} if *turn_sequence == turn
-            )
+        .find(|event| match &event.kind {
+            AgentLogKind::TurnFailed { turn_sequence, .. } => {
+                proof.interrupt().is_none() && *turn_sequence == turn
+            }
+            AgentLogKind::TurnInterrupted { turn_sequence } => {
+                proof.interrupt().is_some() && *turn_sequence == turn
+            }
+            _ => false,
         })
         .map(|event| (turn, event))
         .ok_or(CONFLICT)

@@ -1,3 +1,4 @@
+use super::super::workspace_admission_tests::admit_provisioning_sandbox;
 use super::*;
 use crate::store::admission_wake_test_support::CommitGate;
 use futures_util::FutureExt;
@@ -17,12 +18,17 @@ async fn parent_readiness_wake_follows_durable_commit_and_never_failed_publicati
         tokio::pin!(ready_a, ready_b);
         ready_a.as_mut().enable();
         ready_b.as_mut().enable();
-        let mut parent = sandbox("sbx_parent_ready");
-        if !workspace_ready {
-            parent.status = SandboxStatus::Installing;
-            parent.work = SandboxWorkState::new(SandboxWorkStep::Activate, NOW.into());
-        }
-        store.create_sandbox(parent.clone()).await.unwrap();
+        let parent = if workspace_ready {
+            let parent = sandbox("sbx_parent_ready");
+            store.create_sandbox(parent.clone()).await.unwrap();
+            parent
+        } else {
+            let mut parent = provisioning_sandbox("sbx_parent_ready");
+            parent.origin = SandboxOrigin::Lifecycle {
+                operation_id: "fixture-parent-provision".into(),
+            };
+            admit_provisioning_sandbox(&store, parent).await
+        };
         let child = workspace(&parent, "wks_parent_ready", "project");
         store.create_workspace(child.clone()).await.unwrap();
         let transaction = if workspace_ready {
@@ -31,7 +37,7 @@ async fn parent_readiness_wake_follows_durable_commit_and_never_failed_publicati
             next.resolved_commit = Some(commit.clone());
             next.status = WorkspaceStatus::Ready;
             next.ready_at = Some(MINUTE.into());
-            next.work = WorkspaceWorkState::new(WorkspaceWorkStep::None, MINUTE.into());
+            next.work = WorkspaceWorkState::new(MINUTE.into());
             next.revision += 1;
             SandboxTransaction::SaveWorkspaceAndAppend {
                 repository_runtime: None,
@@ -46,19 +52,18 @@ async fn parent_readiness_wake_follows_durable_commit_and_never_failed_publicati
         } else {
             let mut next = parent.clone();
             next.status = SandboxStatus::Active;
-            next.work = SandboxWorkState::new(
-                SandboxWorkStep::WaitForCredentialRotation,
-                TWO_MINUTES.into(),
-            );
+            next.credential = sandbox(parent.id.as_str()).credential;
+            next.work = SandboxWorkState::settled(MINUTE.into());
             next.updated_at = MINUTE.into();
             next.revision += 1;
             SandboxTransaction::SaveSandboxAndAppend {
                 command_revival: None,
+                released_runtime: None,
                 expected_revision: parent.revision,
                 sandbox: Box::new(next),
                 event_at: MINUTE.into(),
                 event: SandboxEventKind::StatusChanged {
-                    from: SandboxStatus::Installing,
+                    from: SandboxStatus::Provisioning,
                     to: SandboxStatus::Active,
                 },
             }
@@ -116,7 +121,10 @@ async fn parent_readiness_wake_follows_durable_commit_and_never_failed_publicati
         } else {
             let active = store.get_sandbox(&parent.id).await.unwrap().unwrap();
             assert_eq!(active.status, SandboxStatus::Active);
-            assert_eq!(active.work.ready_at, TWO_MINUTES);
+            assert!(active.credential.delivered);
+            assert_eq!(active.updated_at, MINUTE);
+            assert!(active.in_flight_operation().is_none());
+            assert_eq!(active.work, SandboxWorkState::settled(MINUTE.into()));
         }
         // A stale retry must not emit another readiness hint.
         assert!(store.commit(transaction).await.is_err());

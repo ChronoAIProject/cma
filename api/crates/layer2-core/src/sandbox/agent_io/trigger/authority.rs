@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use crate::resource_access::{ResourceOwner, ResourcePolicyFence};
 use crate::sandbox::{Agent, AgentOperationError, AgentOperationStore, Sandbox, SandboxStatus};
+
 use crate::trigger_domain::Launch;
 
 use super::super::{AdmittedAgentCommand, CommandLedgerError};
@@ -20,14 +21,30 @@ pub struct TriggerExecutionProof {
 impl TriggerExecutionProof {
     pub fn checked(
         binding: TriggerFirstMessageBinding,
-        launch: &Launch,
+        launch: Option<&Launch>,
         command: &AdmittedAgentCommand,
         agent: Agent,
         parent: Sandbox,
         owner: ResourceOwner,
         policy: ResourcePolicyFence,
     ) -> Result<Self, CommandLedgerError> {
-        binding.require_launch(launch)?;
+        match launch {
+            Some(launch) => binding.require_launch(launch)?,
+            None if binding.is_onboarding() => {}
+            None => return Err(CommandLedgerError::Corrupt),
+        }
+        Self::checked_local(binding, command, agent, parent, owner, policy)
+    }
+
+    /// Validate the original binding and command held in one in-memory store snapshot.
+    pub(in crate::sandbox) fn checked_local(
+        binding: TriggerFirstMessageBinding,
+        command: &AdmittedAgentCommand,
+        agent: Agent,
+        parent: Sandbox,
+        owner: ResourceOwner,
+        policy: ResourcePolicyFence,
+    ) -> Result<Self, CommandLedgerError> {
         binding.require_command(command)?;
         binding.require_agent(&agent)?;
         binding.require_parent(&parent, &owner)?;
@@ -39,10 +56,7 @@ impl TriggerExecutionProof {
             != Some(&binding)
             || !agent.status.is_live()
             || agent.requested_stop_reason.is_some()
-            || !matches!(
-                parent.status,
-                SandboxStatus::Active | SandboxStatus::CredentialRotating
-            )
+            || parent.status != SandboxStatus::Active
             || parent.lifecycle.checkpoint_capture.is_some()
             || policy.sandbox_id != parent.id
             || policy.sandbox_created_at != parent.created_at

@@ -11,7 +11,11 @@ async fn personal_agent_list_public_parity_and_complete_command_budget() {
         let f = fixture::Fixture::new(201, distinct).await;
         for limit in [20, 200] {
             let path = format!("/api/v1/agents?limit={limit}");
+            f.meter.take();
             let legacy = request(&f.app(false, false), &path).await;
+            let stats = f.meter.take();
+            assert!(stats.count() <= 10, "default Agent list: {stats:?}");
+            assert_eq!(stats.commands.get("agents/aggregate"), Some(&1));
             assert_eq!(legacy.0, StatusCode::OK, "{legacy:?}");
             assert_eq!(legacy.1["items"].as_array().unwrap().len(), limit);
             assert_eq!(legacy.1["next"], format!("agt_list_{:04}", limit - 1));
@@ -62,7 +66,11 @@ async fn personal_agent_provenance_inventory_preserves_rows_within_complete_budg
         let new = f.app(true, false);
         for limit in [20, 200] {
             let path = format!("/api/v1/agents/provenance?limit={limit}");
+            f.meter.take();
             let expected = request(&old, &path).await;
+            let stats = f.meter.take();
+            assert!(stats.count() <= 10, "default Agent provenance: {stats:?}");
+            assert_eq!(stats.commands.get("agents/aggregate"), Some(&3));
             assert_eq!(expected.0, StatusCode::OK, "{expected:?}");
             assert_eq!(expected.1["items"].as_array().unwrap().len(), limit);
             assert_eq!(expected.1["next"], format!("agt_list_{:04}", limit - 1));
@@ -187,7 +195,7 @@ async fn personal_agent_list_refuses_missing_stale_or_malformed_authority_like_l
         assert_eq!(request(&new, path).await, expected);
         collection.replace_one(filter, original).await.unwrap();
     }
-    for collection in [&f.store.worktrees, &f.store.workspaces, &f.store.sandboxes] {
+    for collection in [&f.store.worktrees, &f.store.workspaces] {
         let original = collection
             .find_one(doc! {})
             .sort(doc! {"_id":1})
@@ -246,7 +254,7 @@ async fn personal_agent_list_refuses_missing_stale_or_malformed_authority_like_l
         .unwrap();
     for field in ["sandbox_id", "selector_kind", "selector_id", "revoked"] {
         let mut values = Document::new();
-        values.insert(field, vec![share.get(field).unwrap().clone()]);
+        values.insert(field, vec![Bson::Null, share.get(field).unwrap().clone()]);
         f.store
             .resource_shares
             .update_one(doc! {}, doc! {"$set":values})

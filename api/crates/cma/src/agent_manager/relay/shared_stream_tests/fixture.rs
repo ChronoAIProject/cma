@@ -291,40 +291,31 @@ pub(super) async fn seed_named(
         .unwrap();
     agent.conversation.last_seq = 2;
     let now = layer2_core::now_rfc3339();
-    store
-        .create_workspace(Workspace {
-            id: agent.workspace_id.clone(),
-            sandbox_id: sandbox.id.clone(),
-            owner: sandbox.owner,
-            origin: WorkspaceOrigin::Manual,
-            profile: WorkspaceProfileSnapshot {
-                id: WorkspaceProfileId("wkp_stream".into()),
-                revision: 1,
-                digest: "d".repeat(64),
-                content: WorkspaceProfileContent {
-                    location: WorkspaceLocation::Directory {
-                        name: "stream".into(),
-                    },
-                    name: "stream".into(),
-                    setup_commands: vec![],
-                    agent_profiles: vec![],
-                },
+    let mut workspace = crate::auth::test_resources::workspace(
+        agent.workspace_id.as_str(),
+        sandbox.id.as_str(),
+        sandbox.owner.as_str(),
+    );
+    workspace.profile = WorkspaceProfileSnapshot {
+        id: WorkspaceProfileId("wkp_stream".into()),
+        revision: 1,
+        digest: "d".repeat(64),
+        content: WorkspaceProfileContent {
+            location: WorkspaceLocation::Directory {
+                name: "stream".into(),
             },
             name: "stream".into(),
-            path: "/home/cma/stream".into(),
-            source: WorkspaceSource::Empty,
-            resolved_commit: None,
-            status: WorkspaceStatus::Ready,
-            work: WorkspaceWorkState::new(WorkspaceWorkStep::None, now.clone()),
-            next_worktree_number: 2,
-            created_at: now.clone(),
-            ready_at: Some(now),
-            failed: None,
-            removed_at: None,
-            revision: 1,
-        })
-        .await
-        .unwrap();
+            setup_commands: vec![],
+            agent_profiles: vec![],
+        },
+    };
+    workspace.name = "stream".into();
+    workspace.path = "/home/cma/stream".into();
+    workspace.resolved_commit = None;
+    workspace.next_worktree_number = 2;
+    workspace.created_at = now.clone();
+    workspace.ready_at = Some(now.clone());
+    store.create_workspace(workspace).await.unwrap();
     store
         .create_worktree(Worktree {
             id: agent.worktree_id.clone(),

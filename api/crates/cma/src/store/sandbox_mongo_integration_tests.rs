@@ -15,8 +15,7 @@ use layer2_core::profiles::{
     WorkspaceProfileRef, WorkspaceProfileSnapshot,
 };
 use layer2_core::sandbox::store::{
-    AgentAdmission, AgentAdmissionResult, AgentAdmissionStore, AgentConnectionRecoveryCause,
-    AgentConnectionRecoveryOutcome, AgentConnectionRecoveryRequest, AgentControlResult,
+    AgentAdmission, AgentAdmissionResult, AgentAdmissionStore, AgentControlResult,
     AgentControlStore, AgentControlStoreError, AgentControlTarget, AgentConversationMutation,
     AgentConversationStore, AgentDeleteRequest, AgentLogStore, AgentStopRequest, AgentStore,
     AgentWorkMutation, AgentWorkerStore, PageRequest, SandboxAdmission, SandboxAdmissionName,
@@ -27,12 +26,11 @@ use layer2_core::sandbox::store::{
 };
 use layer2_core::sandbox::{
     Agent, AgentLogEntry, AgentLogKind, AgentOrigin, AgentStatus, AgentStopReason,
-    AgentWorkReceipt, AgentWorkState, AgentWorkStep, ConversationState, CreateWorkspace, Sandbox,
+    AgentWorkReceipt, AgentWorkState, ConversationState, CreateWorkspace, Sandbox,
     SandboxCredentialAuthority, SandboxCredentialState, SandboxEvent, SandboxEventKind,
     SandboxLimits, SandboxOrigin, SandboxSignInState, SandboxStatus, SandboxWorkState,
-    SandboxWorkStep, TypedFailure, Workspace, WorkspaceOrigin, WorkspaceService,
-    WorkspaceServiceError, WorkspaceSource, WorkspaceStatus, WorkspaceWorkState, WorkspaceWorkStep,
-    Worktree, WorktreeStatus,
+    TypedFailure, Workspace, WorkspaceOrigin, WorkspaceService, WorkspaceServiceError,
+    WorkspaceSource, WorkspaceStatus, WorkspaceWorkState, Worktree, WorktreeStatus,
 };
 use layer2_core::{Authorization, Caller, Capability};
 use mongodb::bson::{doc, Bson, Document};
@@ -51,7 +49,6 @@ use super::agent_control_receipt::{
     read_control_receipts, ControlOperation, ControlRequest, DELETE_RECEIPT_FIELD,
     STOP_RECEIPT_FIELD,
 };
-use super::agent_control_store::{plan_delete, plan_stop};
 use super::agent_control_transaction::{
     control_snapshot_matches, reconciliation_error, same_agent_incarnation,
 };
@@ -86,7 +83,9 @@ mod conversation_fixtures;
 mod ledger_census_tests;
 pub(in crate::store) mod ledger_retirement_tests;
 mod live_sandbox_pages;
+pub(super) mod native_home_fixture;
 mod read_telemetry_tests;
+mod released_runtime_revival_tests;
 pub(in crate::store) mod resource_access_tests;
 mod visible_inventory;
 use conversation_fixtures::*;
@@ -101,15 +100,18 @@ struct CommandTrace {
 }
 
 mod common_fixtures;
-pub(super) use common_fixtures::sandbox;
 use common_fixtures::*;
+pub(super) use common_fixtures::{
+    encryption_key, publish_fixture_workspace_ready, ready_conversation_fixture, ready_workspace,
+    sandbox,
+};
 
 mod agent_capacity_recovery_tests;
 mod agent_log_read_tests;
 mod agent_segment_tests;
 mod agent_title_tests;
 pub(super) mod agent_transaction_tests;
-mod agent_worker_tests;
+pub(in crate::store) mod agent_worker_tests;
 mod checkpoint_capture_tests;
 mod execution_tests;
 mod launch_command_tests;
@@ -124,8 +126,7 @@ mod service_access_tests;
 mod skill_material_tests;
 mod task_title_tests;
 pub(in crate::store) mod transaction_reconciliation_tests;
-mod warm_hierarchy_tests;
-mod workspace_admission_tests;
+pub(in crate::store) mod workspace_admission_tests;
 mod workspace_lifecycle_tests;
 
 // Historical payload timestamps stay fixed; acquisition needs a live deadline.

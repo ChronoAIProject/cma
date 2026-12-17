@@ -1,4 +1,5 @@
-import { useRef, type KeyboardEvent, type PointerEvent } from 'react';
+import { focusTarget } from '../ui/focus';
+import { useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 
 export interface SliderStop<Value extends string> {
   readonly value: Value;
@@ -28,12 +29,14 @@ export function EffortSlider<Value extends string>({
   readonly onChange: (value: Value) => void;
 }) {
   const track = useRef<HTMLDivElement>(null);
+  const [preview, setPreview] = useState<number>();
   const index = Math.max(
     0,
     stops.findIndex((stop) => stop.value === value),
   );
   const last = stops.length - 1;
-  const percent = last <= 0 ? 0 : (index / last) * 100;
+  const shown = preview ?? index;
+  const percent = last <= 0 ? 0 : (shown / last) * 100;
 
   const choose = (next: number) => {
     const clamped = Math.min(last, Math.max(0, next));
@@ -45,7 +48,7 @@ export function EffortSlider<Value extends string>({
     const box = track.current?.getBoundingClientRect();
     if (box === undefined || box.width <= 0 || last <= 0) return;
     const ratio = (event.clientX - box.left) / box.width;
-    choose(Math.round(ratio * last));
+    setPreview(Math.max(0, Math.min(last, Math.round(ratio * last))));
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -75,8 +78,8 @@ export function EffortSlider<Value extends string>({
       aria-label={label}
       aria-valuemin={0}
       aria-valuemax={last}
-      aria-valuenow={index}
-      aria-valuetext={stops[index]?.label}
+      aria-valuenow={shown}
+      aria-valuetext={stops[shown]?.label}
       aria-disabled={disabled || undefined}
       aria-orientation="horizontal"
       data-autofocus=""
@@ -84,13 +87,19 @@ export function EffortSlider<Value extends string>({
       onPointerDown={(event) => {
         if (disabled || event.button !== 0) return;
         event.currentTarget.setPointerCapture?.(event.pointerId);
-        event.currentTarget.focus({ preventScroll: true });
+        focusTarget(event.currentTarget, { preventScroll: true });
         fromPointer(event);
       }}
       onPointerMove={(event) => {
         if (disabled || !event.currentTarget.hasPointerCapture?.(event.pointerId)) return;
         fromPointer(event);
       }}
+      onPointerUp={() => {
+        if (preview !== undefined && !disabled) choose(preview);
+        setPreview(undefined);
+      }}
+      onLostPointerCapture={() => setPreview(undefined)}
+      onPointerCancel={() => setPreview(undefined)}
     >
       <span className="effort-slider__rail" aria-hidden="true">
         <span className="effort-slider__fill" style={{ width: `${String(percent)}%` }} />
@@ -98,7 +107,7 @@ export function EffortSlider<Value extends string>({
           <span
             key={stop.value}
             className="effort-slider__stop"
-            data-reached={at <= index ? '' : undefined}
+            data-reached={at <= shown ? '' : undefined}
             style={{ left: `${String(last <= 0 ? 0 : (at / last) * 100)}%` }}
           />
         ))}

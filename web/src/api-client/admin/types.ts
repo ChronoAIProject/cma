@@ -121,17 +121,67 @@ const activityOutcome = tagged(
   },
   'status',
 );
+export const activityChannel = enumeration('web', 'api', 'cli', 'sdk', 'service', 'unknown');
+export type ActivityChannel = Output<typeof activityChannel>;
+export type ActivityResult = 'succeeded' | 'refused' | 'failed';
 const activityFields = {
   id: text,
   at: text,
+  /** Stored timestamp used for filtering and ordering. Older servers omit it. */
+  recorded_at: optional(text),
   actor: nullable(text),
   actor_name: optional(nullable(text)),
+  actor_reference: optional(text),
   target_name: optional(nullable(text)),
   action: activityAction,
   target: nullable(activityTarget),
   outcome: activityOutcome,
+  channel: optional(activityChannel),
+  request_id: optional(text),
+  route: optional(text),
+  method: optional(text),
+  credential_kind: optional(text),
+  actor_scope: optional(text),
+  http_status: optional(integer),
 };
 export const activitySummary = object(activityFields);
 export type ActivitySummary = Output<typeof activitySummary>;
 export const activityRecord = object({ ...activityFields, detail: dictionary(text) });
 export type ActivityRecord = Output<typeof activityRecord>;
+
+// Only the fields provided by the request view enter the owner activity cache.
+export const activityRequest = object({
+  id: text,
+  actor: text,
+  at: text,
+  recorded_at: optional(text),
+  method: text,
+  route: text,
+  http_status: optional(nullable(integer)),
+  duration_ms: optional(nullable(integer)),
+  channel: optional(activityChannel),
+  action: activityAction,
+  outcome: object({
+    status: enumeration('succeeded', 'refused', 'failed'),
+    code: optional(text),
+  }),
+});
+export type ActivityRequest = Output<typeof activityRequest>;
+
+const activityCoverage = object({
+  status: enumeration('unknown', 'partial'),
+  scope: enumeration('request_audit'),
+  retention_days: positiveInteger,
+  policy_retained_from: text,
+  effective_retention_verified: boolean,
+  gaps: array(text),
+});
+export type ActivityCoverage = Output<typeof activityCoverage>;
+
+export function activityPage<T>(parse: Parser<T>) {
+  return object({
+    items: array(parse),
+    next: nullable(text),
+    coverage: optional(activityCoverage),
+  });
+}

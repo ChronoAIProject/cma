@@ -14,5 +14,5 @@ export type PlatformDefaults = Output<typeof defaults>;
 
 /** Current deployment choices, projected without private platform settings. */
 export function readDefaults(config: ResolvedConfig, options: OperationOptions = {}) {
-  return read(config, '/api/v1/defaults', defaults, options);
+  return read(config, '/api/v1/defaults', defaults, { ...options, cache: 'no-store' });
 }

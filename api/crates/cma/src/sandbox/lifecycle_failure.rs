@@ -1,10 +1,15 @@
 //! Private, bounded diagnostic projection; never format the compatibility error.
 
-use layer2_core::{agent_ownership::OwnershipError, sandbox::store::SandboxStoreError, AgentId};
+use layer2_core::{
+    agent_ownership::OwnershipError,
+    operation_keys::DeterministicKeyTree,
+    sandbox::store::{AgentWorkClaimDetail, AgentWorkClaimError, SandboxStoreError},
+    AgentId,
+};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::sync::{
-    atomic::{AtomicU8, Ordering},
+    atomic::{AtomicU64, AtomicU8, Ordering},
     Arc,
 };
 use tokio::time::Instant;
@@ -42,11 +47,31 @@ closed_codes!(CauseClass {
 });
 closed_codes!(DetailCode {
     NotApplicable => "not_applicable", Suppressed => "unstructured_detail_suppressed",
-    DiscoveryDeadline => "discovery_deadline", OwnershipDeadline => "ownership_deadline",
-    ReceiverRevocationUnconfirmed => "receiver_revocation_unconfirmed"
+    DiscoveryDeadline => "discovery_deadline",
+    OwnedAgentDiscoveryDeadline => "owned_agent_discovery_deadline",
+    OwnershipDeadline => "ownership_deadline",
+    ReceiverRevocationUnconfirmed => "receiver_revocation_unconfirmed",
+    ClaimRetryExhausted => "claim_retry_exhausted", ClaimReadFailed => "claim_read_failed",
+    WorkspaceWaitParentFenceExhausted => "workspace_wait_parent_fence_exhausted",
+    ClaimDriverFailed => "claim_driver_failed",
+    ClaimPublicationCustodyFailed => "claim_publication_custody_failed",
+    StartupWriteConflict => "startup_mongo_write_conflict",
+    StartupTransientAbort => "startup_mongo_transient_abort",
+    StartupUnknownCommit => "startup_mongo_unknown_commit",
+    StartupDeadline => "startup_store_deadline"
 });
 
 pub(super) const DISCOVERY_DEADLINE: &str = "discovery deadline";
+pub(crate) const OWNED_AGENT_DISCOVERY_DEADLINE: &str =
+    "ownership hint discovery exceeded its deadline";
+
+tokio::task_local! {
+    pub(super) static DISCOVERY_BATCH: Uuid;
+}
+
+pub(crate) fn discovery_batch_id() -> Option<Uuid> {
+    DISCOVERY_BATCH.try_with(|id| *id).ok()
+}
 
 /// Metadata is retained by the scheduler outside the spawned result as well.
 /// Only the continuation counter is shared, and only within this task attempt.
@@ -57,17 +82,44 @@ pub(super) struct LifecycleAttempt {
     agent_hash: Option<String>,
     started: Instant,
     continuation: Arc<AtomicU8>,
+    workspace_wait_revision: Option<u64>,
 }
 
 impl LifecycleAttempt {
     pub(super) fn new(phase: Phase, agent: Option<&AgentId>) -> Self {
+        static NEXT_ATTEMPT: AtomicU64 = AtomicU64::new(1);
+        let sequence = NEXT_ATTEMPT.fetch_add(1, Ordering::Relaxed);
+        let local_id = (u128::from(std::process::id()) << 64) | u128::from(sequence);
+        Self::with_identity(phase, agent, Uuid::from_u128(local_id))
+    }
+
+    pub(super) fn admitted(keys: &DeterministicKeyTree, attempt: u32) -> Self {
+        Self::with_identity(
+            Phase::Execution,
+            None,
+            diagnostic_id(keys, &format!("diagnostic.execution.{attempt}")),
+        )
+    }
+
+    fn with_identity(phase: Phase, agent: Option<&AgentId>, id: Uuid) -> Self {
         Self {
             phase,
-            id: Uuid::new_v4(),
-            agent_hash: agent.map(|id| format!("{:x}", Sha256::digest(id.as_str().as_bytes()))),
+            id,
+            agent_hash: agent.map(agent_hash),
             started: Instant::now(),
             continuation: Arc::new(AtomicU8::new(0)),
+            workspace_wait_revision: None,
         }
+    }
+
+    pub(super) fn with_workspace_wait_revision(mut self, revision: u64) -> Self {
+        self.workspace_wait_revision = Some(revision);
+        self
+    }
+
+    pub(super) fn workspace_wait_revision(&self) -> Option<u64> {
+        self.workspace_wait_revision
+            .filter(|_| self.continuation.load(Ordering::Relaxed) == 0)
     }
 
     pub(super) fn continuation(&self, index: u8) {
@@ -76,6 +128,22 @@ impl LifecycleAttempt {
 
     pub(super) fn phase(&self) -> &'static str {
         self.phase.as_str()
+    }
+
+    pub(super) fn id(&self) -> Uuid {
+        self.id
+    }
+
+    pub(super) fn elapsed_ms(&self) -> u64 {
+        self.started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64
+    }
+
+    pub(super) fn correlation(&self) -> (Uuid, Option<&str>, u8) {
+        (
+            self.id,
+            self.agent_hash.as_deref(),
+            self.continuation.load(Ordering::Relaxed),
+        )
     }
 
     fn observe(
@@ -96,20 +164,30 @@ impl LifecycleAttempt {
             detail_suppressed: detail_code == DetailCode::Suppressed,
             attempt_id: self.id,
             agent_hash: self.agent_hash.clone(),
-            elapsed_ms: self.started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64,
+            elapsed_ms: self.elapsed_ms(),
             continuation_index: self.continuation.load(Ordering::Relaxed),
         }
     }
 
     pub(super) fn store(&self, origin: Origin, error: SandboxStoreError) -> LifecycleTaskFailure {
+        use crate::store::agent_worker_transaction::startup_transaction;
         let (cause, detail) = match &error {
             SandboxStoreError::Conflict => (CauseClass::StoreConflict, DetailCode::NotApplicable),
+            SandboxStoreError::TransactionCleanupCapacityExhausted => {
+                (CauseClass::StoreUnavailable, DetailCode::NotApplicable)
+            }
             SandboxStoreError::Unavailable(text) => (
                 CauseClass::StoreUnavailable,
-                if origin == Origin::Discovery && text == DISCOVERY_DEADLINE {
-                    DetailCode::DiscoveryDeadline
-                } else {
-                    DetailCode::Suppressed
+                match (origin, text.as_str()) {
+                    (Origin::Discovery, DISCOVERY_DEADLINE) => DetailCode::DiscoveryDeadline,
+                    (Origin::Discovery, OWNED_AGENT_DISCOVERY_DEADLINE) => {
+                        DetailCode::OwnedAgentDiscoveryDeadline
+                    }
+                    (_, startup_transaction::WRITE_CONFLICT) => DetailCode::StartupWriteConflict,
+                    (_, startup_transaction::TRANSIENT_ABORT) => DetailCode::StartupTransientAbort,
+                    (_, startup_transaction::UNKNOWN_COMMIT) => DetailCode::StartupUnknownCommit,
+                    (_, startup_transaction::DEADLINE) => DetailCode::StartupDeadline,
+                    _ => DetailCode::Suppressed,
                 },
             ),
             SandboxStoreError::Corrupt(_) => {
@@ -123,6 +201,39 @@ impl LifecycleAttempt {
         LifecycleTaskFailure {
             compatibility_error: error,
             observation: self.observe(origin, cause, detail),
+            workspace_wait_retry_revision: None,
+        }
+    }
+
+    pub(super) fn claim(&self, error: AgentWorkClaimError) -> LifecycleTaskFailure {
+        let mut workspace_wait_retry_revision = None;
+        let detail = match (&error.store_error, error.detail) {
+            (
+                SandboxStoreError::Unavailable(_),
+                Some(AgentWorkClaimDetail::WorkspaceWaitParentFenceExhausted { revision }),
+            ) => {
+                workspace_wait_retry_revision =
+                    self.workspace_wait_revision.is_none().then_some(revision);
+                DetailCode::WorkspaceWaitParentFenceExhausted
+            }
+            (SandboxStoreError::Unavailable(_), Some(AgentWorkClaimDetail::RetryExhausted)) => {
+                DetailCode::ClaimRetryExhausted
+            }
+            (SandboxStoreError::Unavailable(_), Some(AgentWorkClaimDetail::Read)) => {
+                DetailCode::ClaimReadFailed
+            }
+            (SandboxStoreError::Unavailable(_), Some(AgentWorkClaimDetail::Driver)) => {
+                DetailCode::ClaimDriverFailed
+            }
+            (SandboxStoreError::Unavailable(_), Some(AgentWorkClaimDetail::PublicationCustody)) => {
+                DetailCode::ClaimPublicationCustodyFailed
+            }
+            _ => return self.store(Origin::Claim, error.store_error),
+        };
+        LifecycleTaskFailure {
+            compatibility_error: error.store_error,
+            observation: self.observe(Origin::Claim, CauseClass::StoreUnavailable, detail),
+            workspace_wait_retry_revision,
         }
     }
 
@@ -152,6 +263,7 @@ impl LifecycleAttempt {
         LifecycleTaskFailure {
             compatibility_error: SandboxStoreError::Conflict,
             observation: self.observe(origin, cause, detail),
+            workspace_wait_retry_revision: None,
         }
     }
 
@@ -170,6 +282,16 @@ impl LifecycleAttempt {
             },
         )
     }
+}
+
+pub(super) fn diagnostic_id(keys: &DeterministicKeyTree, action: &str) -> Uuid {
+    let key = keys.supervisor_operation_key(action);
+    // Keep the existing diagnostic wire type. The key has 64 ASCII hex digits.
+    Uuid::parse_str(&key.as_str()[..32]).expect("derived key contains fixed hexadecimal digits")
+}
+
+pub(super) fn agent_hash(id: &AgentId) -> String {
+    format!("{:x}", Sha256::digest(id.as_str().as_bytes()))
 }
 
 /// Only generated correlations, closed codes and bounded numeric fields can
@@ -192,6 +314,7 @@ pub(super) struct FailureObservation {
 pub(super) struct LifecycleTaskFailure {
     compatibility_error: SandboxStoreError,
     pub observation: FailureObservation,
+    pub(super) workspace_wait_retry_revision: Option<u64>,
 }
 
 impl LifecycleTaskFailure {

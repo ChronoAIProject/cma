@@ -55,6 +55,10 @@ pub(super) fn waiter_owner(event: &EventRefPayload) -> Option<&str> {
 }
 
 impl RoutedDelivery {
+    pub(crate) fn stream_relay_enabled(&self) -> bool {
+        self.stream_relay.is_some()
+    }
+
     pub(crate) fn with_stream_relay(mut self) -> Result<Self, ExecutionError> {
         if self.journal.partitions.is_none() {
             return Err(ExecutionError::Unsupported);

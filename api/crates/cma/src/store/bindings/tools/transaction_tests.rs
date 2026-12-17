@@ -1,5 +1,6 @@
 use super::*;
 use crate::store::sandbox_mongo::{is_transient, start_transaction, TRANSACTION_ATTEMPTS};
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::{AgentStore, SandboxStore};
 use layer2_core::sandbox::{SandboxHome, SandboxStatus};
 use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt};
@@ -116,10 +117,21 @@ async fn contended(confirm: bool, completion: Completion) {
             .unwrap()
             .unwrap();
         let previous = parent.clone();
+        let mut retirement = None;
         match completion {
-            Completion::Revoke => parent
-                .begin_retirement(super::super::mongo_tests::NOW.into())
-                .unwrap(),
+            Completion::Revoke => {
+                let at = super::super::mongo_tests::NOW;
+                let lease = ActiveOpLease::successor(
+                    parent.operation_lease(),
+                    "binding-retirement".into(),
+                    MajorOpKind::RetireSandbox,
+                    "binding-fixture".into(),
+                    i64::try_from(layer2_core::seconds_from_rfc3339(at).unwrap()).unwrap() * 1000,
+                )
+                .unwrap();
+                parent.begin_retirement(at.into(), lease.clone()).unwrap();
+                retirement = Some(lease);
+            }
             Completion::ReplaceBoot => {
                 let runtime = parent.runtime.as_mut().unwrap();
                 runtime.runtime_id = "replacement-provider-runtime".into();
@@ -133,7 +145,14 @@ async fn contended(confirm: bool, completion: Completion) {
         previous
             .validate_runtime_generation_successor(&parent)
             .unwrap();
-        doc! {"$set": crate::store::sandboxes::sandbox_replacement_fields(&parent).unwrap()}
+        let mut fields = crate::store::sandboxes::sandbox_replacement_fields(&parent).unwrap();
+        if let Some(lease) = retirement {
+            fields.insert(
+                "op_lease",
+                mongodb::bson::serialize_to_document(&lease).unwrap(),
+            );
+        }
+        doc! {"$set": fields}
     } else {
         // The exact same document/fence written by durable reopen output.
         doc! {"$inc": {"agent_conversation_reopen_fence": 1_i64}}

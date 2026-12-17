@@ -1,0 +1,38 @@
+.sectionRegion {
+  min-width: 0;
+}
+
+.sectionHeader,
+.sectionHeading,
+.sectionActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  min-width: 0;
+}
+
+.sectionHeader {
+  justify-content: space-between;
+  gap: 12px;
+  margin-block-end: 10px;
+}
+
+.sectionHeading,
+.sectionActions {
+  gap: 8px;
+}
+
+.sectionTitle {
+  font-family: var(--dsw-font-family);
+  font-size: 15px;
+  line-height: 1.35;
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary);
+  overflow-wrap: anywhere;
+}
+
+.sectionDescription {
+  font: var(--dsw-font-xs-13);
+  color: var(--dsw-alias-label-secondary);
+  overflow-wrap: anywhere;
+}

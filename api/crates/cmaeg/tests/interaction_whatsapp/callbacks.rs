@@ -1,7 +1,7 @@
 //! Signed NyxID callbacks traverse real verification, ACL and encrypted CAS.
 use super::{
     fake_cma::FakeCma,
-    relay_support::{now, Envelope},
+    relay_support::{admission as http, now, Envelope},
     support::App,
 };
 use axum::{
@@ -11,7 +11,6 @@ use axum::{
 };
 use cmaeg::{
     auth::AgentCaller,
-    http,
     interactions::{Destination, InteractionStore, PreparedCard},
     records::RecordClient,
 };

@@ -43,10 +43,7 @@ impl SelectedTool {
 fn selected(state: &ToolsState) -> Vec<SelectedTool> {
     let mut selected = tools::selected(state.media.is_some());
     selected.extend(super::form_preparation::selected(state));
-    let effects = state
-        .native_media_edits
-        .as_ref()
-        .is_some_and(|c| c.telegram_issuance || c.discord_issuance)
+    let effects = state.native_media_edits.is_some()
         || state
             .whatsapp_reactions
             .as_ref()
@@ -73,10 +70,6 @@ fn selected(state: &ToolsState) -> Vec<SelectedTool> {
     selected.extend(super::threads::selected(
         state.discord_threads.is_some(),
         state.telegram_topics.is_some(),
-        state
-            .telegram_topics
-            .as_ref()
-            .is_some_and(|client| client.creation_enabled()),
     ));
     selected.extend(super::history::selected(
         state.discord_conversation_history.is_some()

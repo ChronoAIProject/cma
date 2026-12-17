@@ -73,8 +73,7 @@ fn failure(f: &Fixture) -> AgentLogEntry {
         agent_id: f.agent.id.clone(),
         seq: f.agent.conversation.last_seq,
         appended_at: f.agent.updated_at.clone(),
-        kind: AgentLogKind::WorkStepFailed {
-            step: AgentWorkStep::PublishConnection,
+        kind: AgentLogKind::LifecycleCapacityExhausted {
             failure: f.agent.failure.clone().unwrap(),
         },
     }

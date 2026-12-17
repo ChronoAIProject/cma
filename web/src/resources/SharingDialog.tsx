@@ -1,9 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import type { ResourceViewsClient } from './client';
 import { CommandKeys } from '../api/client';
 import { useAuthenticatedSubject } from '../auth/context';
 import { Modal } from '../ui/Modal';
-import { useAuthorizedRead } from './useAuthorizedRead';
+import { useEffectiveResourceAccess } from '../data/resourceAccess';
 import { ShareScopeEditor } from './ShareScopeEditor';
 import type { ShareTarget } from './sharing';
 import './Sharing.css';
@@ -20,21 +20,11 @@ export function useSharingAllowed(
   target: Pick<ShareTarget, 'kind' | 'id'>,
 ): boolean {
   const { kind, id } = target;
-  const read = useMemo(
-    () =>
-      client === undefined
-        ? undefined
-        : async (signal: AbortSignal) => {
-            const access = await client.resourceAccess.effective(kind, id, { signal });
-            return {
-              value: access.capabilities.includes('manage_sharing'),
-              revalidateAt: access.revalidate_at,
-            };
-          },
-    [client, kind, id],
+  const authority = useEffectiveResourceAccess(client, kind, id);
+  return (
+    authority.state.status === 'ready' &&
+    authority.state.value.capabilities.includes('manage_sharing')
   );
-  const authority = useAuthorizedRead(read);
-  return authority.state.status === 'ready' && authority.state.value;
 }
 
 /**

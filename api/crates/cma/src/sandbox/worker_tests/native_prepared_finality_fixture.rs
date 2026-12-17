@@ -1,0 +1,108 @@
+//! Deterministic provider observations for a prepared Create's original
+//! Claim: hold it alive, answer for another authority, or prove it gone.
+use layer3_adapter::agent_sandbox::{NativePoolCleanup, NativePoolMember};
+use layer3_adapter::create_allocation::{
+    CreateAllocationFinality, CreateAllocationRollback, PreparedClaimRollbackJournal,
+};
+use std::sync::Mutex;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in crate::sandbox::worker_tests) enum PreparedFinality {
+    /// The exact Claim stays alive: no checkpoint, no finality.
+    #[default]
+    Withheld,
+    /// A finality answer for a different write fence.
+    Mismatched,
+    /// Checkpoint the exact Claim and member, then prove compute gone.
+    Final,
+}
+
+/// One provider request: the mode that answered it, the exact request and
+/// admitted member, and whether any finality returned matches that request.
+#[derive(Clone, Debug)]
+pub(in crate::sandbox::worker_tests) struct PreparedRequest {
+    pub(in crate::sandbox::worker_tests) mode: PreparedFinality,
+    pub(in crate::sandbox::worker_tests) rollback: CreateAllocationRollback,
+    pub(in crate::sandbox::worker_tests) member: NativePoolMember,
+    pub(in crate::sandbox::worker_tests) answered_matching: Option<bool>,
+}
+
+#[derive(Default)]
+pub(in crate::sandbox::worker_tests) struct PreparedClaimFixture {
+    pub(in crate::sandbox::worker_tests) mode: Mutex<PreparedFinality>,
+    /// Every provider request, to prove the exact claimed runtime was targeted.
+    pub(in crate::sandbox::worker_tests) requests: Mutex<Vec<PreparedRequest>>,
+}
+
+impl PreparedClaimFixture {
+    pub(in crate::sandbox::worker_tests) fn set(&self, mode: PreparedFinality) {
+        *self.mode.lock().unwrap() = mode;
+    }
+
+    pub(in crate::sandbox::worker_tests) fn requests(&self) -> Vec<PreparedRequest> {
+        self.requests.lock().unwrap().clone()
+    }
+
+    pub(super) async fn finalize(
+        &self,
+        rollback: &CreateAllocationRollback,
+        member: &NativePoolMember,
+        journal: &dyn PreparedClaimRollbackJournal,
+    ) -> layer3_adapter::Result<Option<CreateAllocationFinality>> {
+        let mode = *self.mode.lock().unwrap();
+        let answer = self.answer(mode, rollback, member, journal).await;
+        self.requests.lock().unwrap().push(PreparedRequest {
+            mode,
+            rollback: rollback.clone(),
+            member: member.clone(),
+            answered_matching: answer
+                .as_ref()
+                .ok()
+                .and_then(Option::as_ref)
+                .map(|finality| finality.matches(rollback)),
+        });
+        answer
+    }
+
+    async fn answer(
+        &self,
+        mode: PreparedFinality,
+        rollback: &CreateAllocationRollback,
+        member: &NativePoolMember,
+        journal: &dyn PreparedClaimRollbackJournal,
+    ) -> layer3_adapter::Result<Option<CreateAllocationFinality>> {
+        let target = rollback.native_claim.as_deref().unwrap();
+        let checkpoint = NativePoolCleanup {
+            request: target.request.clone(),
+            claim: target.recorded.clone(),
+            members: vec![member.clone()],
+        };
+        match mode {
+            PreparedFinality::Withheld => Ok(None),
+            PreparedFinality::Mismatched => {
+                let mut other = rollback.clone();
+                other.write_fence += 1;
+                Ok(Some(CreateAllocationFinality::fixture_claim_absent(
+                    other, checkpoint,
+                )))
+            }
+            PreparedFinality::Final => {
+                let prior = journal.prepared_cleanup(rollback).await?;
+                if prior.as_ref() != Some(&checkpoint) {
+                    journal
+                        .checkpoint_prepared_cleanup(rollback, prior.as_ref(), &checkpoint)
+                        .await?;
+                    return Ok(None);
+                }
+                // Compute is gone; custody is reconfirmed after the final read.
+                if journal.prepared_cleanup(rollback).await?.as_ref() != Some(&checkpoint) {
+                    return Ok(None);
+                }
+                Ok(Some(CreateAllocationFinality::fixture_claim_absent(
+                    rollback.clone(),
+                    checkpoint,
+                )))
+            }
+        }
+    }
+}

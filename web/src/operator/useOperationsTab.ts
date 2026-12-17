@@ -1,30 +1,62 @@
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
+import { needsNavigationConfirmation, requestNavigation } from '../routing/navigationGuard';
+import { settingsItem, settingsSection, settingsSectionHref } from './settingsSections';
 
 function subscribe(listener: () => void) {
-  window.addEventListener('popstate', listener);
+  const onTraversal = () => {
+    if (!needsNavigationConfirmation({ url: window.location.href, state: window.history.state }))
+      listener();
+  };
+  window.addEventListener('popstate', onTraversal);
+  window.addEventListener('hashchange', onTraversal);
+  window.addEventListener('cma:navigate', listener);
   window.addEventListener('cma:operations-tab', listener);
   return () => {
-    window.removeEventListener('popstate', listener);
+    window.removeEventListener('popstate', onTraversal);
+    window.removeEventListener('hashchange', onTraversal);
+    window.removeEventListener('cma:navigate', listener);
     window.removeEventListener('cma:operations-tab', listener);
   };
 }
-export function useOperationsTab() {
-  const search = useSyncExternalStore(subscribe, () => window.location.search);
-  const raw = new URLSearchParams(search).get('tab');
-  const selected = raw === 'usage' ? 'sandboxes' : (raw ?? 'sandboxes');
+
+function replaceLocation(url: string) {
+  const state = window.history.state;
+  window.history.replaceState(state, '', url);
+  window.dispatchEvent(new Event('cma:operations-tab'));
+}
+
+export function useOperationsTab(activityOnly = false) {
+  const href = useSyncExternalStore(subscribe, () => window.location.href);
+  const url = new URL(href);
+  const raw = url.searchParams.get('tab');
+  const oldSettings = raw === 'warm_pools' || raw === 'effective_config';
+  const selected = activityOnly
+    ? 'activity'
+    : oldSettings
+      ? 'settings'
+      : raw === 'usage'
+        ? 'sandboxes'
+        : (raw ?? 'sandboxes');
+  const section = settingsSection(url);
+  const item = settingsItem(url);
   const setSelected = useCallback((value: string) => {
-    const query = new URLSearchParams(window.location.search);
-    if (value === 'sandboxes') query.delete('tab');
-    else query.set('tab', value);
-    window.history.replaceState(
-      window.history.state,
-      '',
-      window.location.pathname + (query.size ? `?${query}` : '') + window.location.hash,
-    );
-    window.dispatchEvent(new Event('cma:operations-tab'));
+    const next = new URL(window.location.href);
+    if (value === 'sandboxes') next.searchParams.delete('tab');
+    else next.searchParams.set('tab', value);
+    if (value !== 'settings') {
+      next.searchParams.delete('section');
+      next.searchParams.delete('item');
+      if (next.hash.startsWith('#setting-')) next.hash = '';
+    }
+    const target = next.pathname + next.search + next.hash;
+    requestNavigation({ url: target, state: window.history.state }, () => replaceLocation(target));
   }, []);
   useEffect(() => {
-    if (raw === 'usage') setSelected('sandboxes');
-  }, [raw, setSelected]);
-  return [selected, setSelected] as const;
+    if (window.location.href !== href) return;
+    if (activityOnly) {
+      if (raw !== 'activity') setSelected('activity');
+    } else if (raw === 'usage') setSelected('sandboxes');
+    else if (oldSettings) replaceLocation(settingsSectionHref(section));
+  }, [activityOnly, href, raw, oldSettings, section, setSelected]);
+  return [selected, setSelected, section, item] as const;
 }

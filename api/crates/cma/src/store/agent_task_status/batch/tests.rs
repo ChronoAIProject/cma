@@ -49,6 +49,116 @@ async fn log(store: &MongoSandboxStore, agent: &Agent, seq: u64, kind: AgentLogK
         .unwrap();
 }
 
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn workspace_reuses_batched_active_starts_and_reads_only_unresolved_turns() {
+    let (client, name, trace) = observed().await;
+    let (store, target) = fixture(&client, &name).await;
+    let original = store
+        .resource_access_snapshot(&target)
+        .await
+        .unwrap()
+        .lineage
+        .agent
+        .unwrap();
+    let mut agents = Vec::new();
+    for (index, status, additional_start, model) in [
+        (0, AgentStatus::Working, Some(5), None),
+        (1, AgentStatus::WaitingApproval, None, None),
+        (2, AgentStatus::Working, Some(4), None),
+        (3, AgentStatus::Working, None, Some("x".repeat(4096))),
+    ] {
+        let mut agent = original.clone();
+        agent.id = AgentId(format!("agt_start_{index}"));
+        agent.creation_key = format!("start_{index}");
+        agent.worktree_id = WorktreeId(format!("wkt_start_{index}"));
+        agent.status = status;
+        agent.conversation.active_turn = Some(3);
+        agent.conversation.last_seq = 4;
+        agent.validate_conversation().unwrap();
+        store
+            .agents
+            .insert_one(agent_document(&agent).unwrap())
+            .await
+            .unwrap();
+        log(
+            &store,
+            &agent,
+            3,
+            AgentLogKind::TurnStarted {
+                turn_sequence: 3,
+                model,
+                origin_key: None,
+            },
+        )
+        .await;
+        if let Some(seq) = additional_start {
+            let mut later = agent.clone();
+            later.created_at = "2026-12-01T12:00:00Z".into();
+            log(
+                &store,
+                &later,
+                seq,
+                AgentLogKind::TurnStarted {
+                    turn_sequence: if seq > agent.conversation.last_seq {
+                        3
+                    } else {
+                        4
+                    },
+                    model: None,
+                    origin_key: None,
+                },
+            )
+            .await;
+        }
+        agents.push(agent);
+    }
+
+    let mut session = client.start_session().await.unwrap();
+    start_transaction(&mut session).await.unwrap();
+    trace.lock().unwrap().clear();
+    let expected = super::super::active_starts(&store, &agents, &mut session)
+        .await
+        .unwrap();
+    assert_eq!(*trace.lock().unwrap(), ["find"; 4]);
+    assert_eq!(expected.len(), agents.len());
+    assert!(expected.values().all(|at| at == &original.created_at));
+    session.abort_transaction().await.unwrap();
+
+    trace.lock().unwrap().clear();
+    let workspace = store
+        .read_workspace_hierarchy(&original.workspace_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(workspace.task_started_at, expected);
+    assert_eq!(
+        *trace.lock().unwrap(),
+        [
+            "find",
+            "find",
+            "find",
+            "aggregate",
+            "find",
+            "find",
+            "abortTransaction"
+        ]
+    );
+    store
+        .agent_log
+        .update_one(
+            doc! {"agent_id": agents[0].id.as_str(), "seq": 3_i64},
+            doc! {"$set": {"record.kind.model": 1}},
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        store.read_workspace_hierarchy(&original.workspace_id).await,
+        Err(SandboxStoreError::Corrupt(_))
+    ));
+    client.database(&name).drop().await.unwrap();
+}
+
 async fn examined(client: &Client, name: &str, agent: &Agent) -> i64 {
     client
         .database(name)
@@ -151,9 +261,12 @@ async fn task_status_batch_matches_sequential_evidence_and_bounds_round_trips() 
     start_transaction(&mut session).await.unwrap();
     trace.lock().unwrap().clear();
     let started = std::time::Instant::now();
-    let actual = read_many_with_turns(&store, &agents, &mut session)
+    let actual: HashMap<_, _> = read_batch(&store, &agents, &mut session, false)
         .await
-        .unwrap();
+        .unwrap()
+        .into_iter()
+        .map(|(id, evidence)| (id, evidence.observation))
+        .collect();
     let after_ms = started.elapsed().as_secs_f64() * 1000.0;
     let after = trace.lock().unwrap().clone();
     assert_eq!(actual, expected);
@@ -268,5 +381,101 @@ async fn task_status_batch_retains_corruption_large_record_and_snapshot_contract
     );
     assert!(trace.lock().unwrap().is_empty());
     session.abort_transaction().await.unwrap();
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn workspace_paused_activity_does_not_scan_status_history() {
+    let (client, name, _) = observed().await;
+    let (store, target) = fixture(&client, &name).await;
+    let mut agent = store
+        .resource_access_snapshot(&target)
+        .await
+        .unwrap()
+        .lineage
+        .agent
+        .unwrap();
+    agent.status = AgentStatus::Paused;
+    for new_turns in [100, 900] {
+        let mut entries = Vec::new();
+        for _ in 0..new_turns {
+            let start = agent.conversation.last_seq + 1;
+            entries.extend([
+                (
+                    start,
+                    AgentLogKind::TurnStarted {
+                        turn_sequence: start,
+                        model: None,
+                        origin_key: None,
+                    },
+                ),
+                (
+                    start + 1,
+                    AgentLogKind::TurnCompleted {
+                        turn_sequence: start,
+                    },
+                ),
+            ]);
+            agent.conversation.last_seq += 2;
+        }
+        let logs = entries.into_iter().map(|(seq, kind)| {
+            log_document(&AgentLogEntry {
+                agent_id: agent.id.clone(),
+                seq,
+                appended_at: agent.created_at.clone(),
+                kind,
+            })
+            .unwrap()
+        });
+        store.agent_log.insert_many(logs).await.unwrap();
+        store
+            .agents
+            .replace_one(
+                doc! {"_id": agent.id.as_str()},
+                agent_document(&agent).unwrap(),
+            )
+            .await
+            .unwrap();
+        let workspace = store
+            .read_workspace_hierarchy(&agent.workspace_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(workspace.task_statuses[&agent.id], AgentTaskStatus::Paused);
+        assert_eq!(workspace.task_activity_at[&agent.id], agent.created_at);
+
+        let explain = client.database(&name).run_command(doc! {
+            "explain": {"aggregate": "agents", "pipeline": pipeline(&[&agent], true), "cursor": {}},
+            "verbosity": "executionStats",
+        }).await.unwrap();
+        let mut status_lookups = 0;
+        for stage in explain
+            .get_array("stages")
+            .unwrap()
+            .iter()
+            .filter_map(Bson::as_document)
+        {
+            let Ok(lookup) = stage.get_document("$lookup") else {
+                continue;
+            };
+            let alias = lookup.get_str("as").unwrap();
+            if matches!(alias, "latest" | "gap" | "pending") {
+                status_lookups += 1;
+                for counter in ["totalDocsExamined", "totalKeysExamined"] {
+                    let count = stage
+                        .get(counter)
+                        .and_then(|value| value.as_i64().or_else(|| value.as_i32().map(i64::from)))
+                        .unwrap();
+                    assert!(
+                        count <= 1,
+                        "{alias} {counter}={count} at head {}",
+                        agent.conversation.last_seq
+                    );
+                }
+            }
+        }
+        assert_eq!(status_lookups, 3, "{explain:?}");
+    }
     client.database(&name).drop().await.unwrap();
 }

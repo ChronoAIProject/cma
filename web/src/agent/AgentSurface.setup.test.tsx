@@ -1,5 +1,5 @@
 import '../test/connectedAccounts';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { CmaClientProvider } from '../api/context';
 import { AGENT_DETAIL, AGENT_TRANSCRIPT, agentClient } from '../test/agent';
@@ -22,7 +22,7 @@ const permissions = {
 };
 
 function surface(
-  status: SandboxStatus = 'installing',
+  status: SandboxStatus = 'provisioning',
   overrides: {
     parent?: Partial<SandboxDetail>;
     stale?: boolean;
@@ -62,8 +62,7 @@ function surface(
     controller: controls,
     accessUncertain: overrides.accessUncertain,
     permissions: { ...permissions, deleteSandbox: overrides.deleteSandbox ?? true },
-    detailsOpen: false,
-    onDetailsOpenChange: vi.fn(),
+
     onNavigate,
     onAgentAction,
   };
@@ -75,13 +74,12 @@ function surface(
   return { ...render(draw()), props, draw, onNavigate, onAgentAction, controls };
 }
 
-it.each(['provisioning', 'installing'] as const)(
+it.each(['provisioning'] as const)(
   'offers only navigation from the %s panel and header while activity is loading',
   (status) => {
     const { onNavigate, onAgentAction, controls } = surface(status);
-    const panel = screen.getByRole('region', { name: 'Cancel Agent setup' });
-    expect(panel).toHaveTextContent('This removes the environment and all Agents inside it.');
-    fireEvent.click(within(panel).getByRole('button', { name: 'Review environment' }));
+    expect(screen.queryByText(/removes the environment and all Agents/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'View cancellation options' }));
     expect(onNavigate).toHaveBeenCalledExactlyOnceWith({ kind: 'sandbox', sandboxId: 'sbx_1' });
     fireEvent.click(screen.getByRole('button', { name: 'More Agent actions' }));
     expect(screen.getByRole('menuitem', { name: /^Stop agent/ })).toHaveAttribute(
@@ -112,8 +110,10 @@ it.each([
   { parent: { owner: undefined } },
   { parent: { id: 'sbx_other' } },
 ])('does not offer a setup deletion path without verified access: %j', (overrides) => {
-  surface('installing', overrides);
-  expect(screen.queryByRole('button', { name: 'Review environment' })).not.toBeInTheDocument();
+  surface('provisioning', overrides);
+  expect(
+    screen.queryByRole('button', { name: 'View cancellation options' }),
+  ).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'More Agent actions' }));
   expect(screen.queryByRole('menuitem', { name: /^Review environment/ })).not.toBeInTheDocument();
 });
@@ -122,7 +122,9 @@ it.each(['active', 'paused', 'reviving', 'retiring', 'retired'] as const)(
   'does not describe %s as cancellable setup',
   (status) => {
     surface(status);
-    expect(screen.queryByRole('region', { name: 'Cancel Agent setup' })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'View cancellation options' }),
+    ).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'More Agent actions' }));
     expect(screen.queryByRole('menuitem', { name: /^Review environment/ })).not.toBeInTheDocument();
   },
@@ -130,10 +132,12 @@ it.each(['active', 'paused', 'reviving', 'retiring', 'retired'] as const)(
 
 it('drops the previous parent action when the selected Agent changes before its detail arrives', () => {
   const view = surface();
-  expect(screen.getByRole('button', { name: 'Review environment' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'View cancellation options' })).toBeInTheDocument();
   view.props.agentId = 'agt_next';
   view.rerender(view.draw());
-  expect(screen.queryByRole('button', { name: 'Review environment' })).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole('button', { name: 'View cancellation options' }),
+  ).not.toBeInTheDocument();
   expect(view.onNavigate).not.toHaveBeenCalled();
 });
 
@@ -144,7 +148,9 @@ it('withdraws the setup shortcut when permission is lost with the menu open', ()
   view.props.permissions.deleteSandbox = false;
   view.rerender(view.draw());
   expect(screen.queryByRole('menuitem', { name: /^Review environment/ })).not.toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: 'Review environment' })).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole('button', { name: 'View cancellation options' }),
+  ).not.toBeInTheDocument();
   expect(view.onNavigate).not.toHaveBeenCalled();
   expect(view.onAgentAction).not.toHaveBeenCalled();
 });

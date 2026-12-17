@@ -1,71 +1,82 @@
-import { useAgentDetailRefresh, useAgentReload } from './detailRefresh';
-import {
-  useHistoryPublication,
-  useHistoryRetry,
-  retainCurrentMetadata,
-} from './historyPublication';
-import { controlBaselineReady, responseControlAvailability } from './controlReadiness';
-import { observeRead } from './transport/readObserver';
-import { retrySchedule } from './transport/readRetry';
+import { useAgentDetailRefresh } from './detailRefresh';
+import { useOpenAgent } from './historyPublication';
+import * as controlReadiness from './controlReadiness';
 import { useAgentTitle } from './useAgentTitle';
 import { usePreparationProgress } from './preparationProgress';
 import { queueObservationRevision } from './queueObservationRevision';
-import { ReadinessWake } from './readinessWait';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { agentReadRetryAt, errorMessage, retainHistoryOnFailure } from './controllerError';
-import { loadAgent, transientReadFailure, type AgentLoadLineage } from './loadAgent';
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
+import { useControllerMode } from './controllerMode';
+import { agentReadRetryAt, errorMessage, isAgentAccessIssue } from './controllerError';
 export { loadAgent, type ReadyAgent } from './loadAgent';
-import type { CmaWebClient } from '../api/client';
-import { CommandKeys } from '../api/client';
-import type { AgentLiveEvent } from '../api/types';
-import { useSandboxInput } from './sandboxInput';
+import { CommandKeys, type CmaWebClient } from '../api/client';
+import type { AgentDetail, AgentLiveEvent } from '../api/types';
+import { accessCheckedInputAvailability, useSandboxInput } from './sandboxInput';
 import { ConversationHydration } from './transport/hydration';
 import { useRetainedAgentState } from './retainedState';
-import { reopenAgent } from './reopenAgent';
+import {
+  observeApprovalProjection,
+  approvalProjectionView,
+} from './transport/approvalProjectionObserver';
 import { followV2Agent } from './transport/replay';
+import { discardOpeningReads } from './transport/openingReads';
+import { noteTerminalProjection } from './transport/terminalTiming';
 import { useAgentActions } from './actions';
-import { IdentityChangedError, isIdentityChanged } from './transport/identity';
-import { useControlStatus } from './transport/controlStatus';
+import { lifecycleCommands, sameStopResponse } from './lifecycleCommands';
+import { useAgentActionError, useAgentIdentityChange } from './actionError';
+import { useStopObservation } from './transport/useStopObservation';
+import { useFirstReplyStop } from './transport/firstReplyStop';
+import { completedInterruptTarget, confirmOrdinaryInput } from './transport/interruption';
 import { useQueuedInputs } from './transport/queuedInputsStatus';
 import { usePresentedAgent, usePresentedRetainedInputs } from './presentation';
 import { useAgentSummary } from './useAgentSummary';
+import { usePageFocused } from '../data/pageFocus';
+import { useReadRuntime } from '../data/readScheduler';
 import type { AgentCommand, AgentController, AgentControllerOptions } from './controllerTypes';
 export type { AgentCommand, AgentController } from './controllerTypes';
 export type { AgentResourceState, ApprovalDecision } from './controllerTypes';
-
 export function useAgentController(
   client: CmaWebClient,
   agentId: string | undefined,
   options: AgentControllerOptions = {},
 ): AgentController {
-  const suspended = options.suspended === true;
-  const {
-    agentId: lineageAgentId,
-    workspaceId: lineageWorkspaceId,
-    sandboxId: lineageSandboxId,
-  } = options.authorizedLineage ?? {};
-  const lineage = useMemo(
-    () =>
-      !suspended &&
-      options.viewerId !== undefined &&
-      lineageAgentId === agentId &&
-      lineageAgentId !== undefined &&
-      lineageWorkspaceId !== undefined &&
-      lineageSandboxId !== undefined
-        ? { agentId: lineageAgentId, workspaceId: lineageWorkspaceId, sandboxId: lineageSandboxId }
-        : undefined,
-    [agentId, suspended, options.viewerId, lineageAgentId, lineageWorkspaceId, lineageSandboxId],
-  );
+  const { suspended, lineage, retained } = useControllerMode(client, agentId, options);
+  const runtime = useReadRuntime();
   const [revision, setRevision] = useState(0);
   const [replayRevision, setReplayRevision] = useState(0);
-  const [requestRevision, setRequestRevision] = useState(0);
-  const [readinessWake] = useState(() => new ReadinessWake());
-  const [state, setState, stateRef] = useRetainedAgentState(client, options.viewerId, agentId);
-  const loaded = useRef<
-    | { client: CmaWebClient; agentId?: string; revision: number; lineage?: AgentLoadLineage }
-    | undefined
-  >(undefined);
-  const { inputAvailability, resourceAvailability, progressObservation } = useSandboxInput(
+  const [queueReconnectRevision, setQueueReconnectRevision] = useState(0);
+  const [, setRequestRevision] = useState(0);
+  const preparationHint = useRef<(() => void) | undefined>(undefined);
+  const [pending, setPending] = useState<AgentCommand>();
+  const [actionError, setActionError, recoverInputError] = useAgentActionError();
+  const actionAbortRef = useRef<AbortController | undefined>(undefined);
+  const actionKindRef = useRef<AgentCommand | undefined>(undefined);
+  const settleStop = useCallback(
+    (retired: boolean) => {
+      if (actionKindRef.current === 'interrupt') {
+        actionAbortRef.current?.abort();
+        actionAbortRef.current = undefined;
+        actionKindRef.current = undefined;
+        setPending(undefined);
+      }
+      if (retired && actionKindRef.current === undefined)
+        setActionError((current) => (isAgentAccessIssue(current) ? current : undefined));
+    },
+    [setActionError],
+  );
+  const [state, setState, stateRef] = useRetainedAgentState(
+    client,
+    options.viewerId,
+    agentId,
+    settleStop,
+  );
+  const {
+    inputAvailability,
+    resourceAvailability,
+    progressObservation,
+    verifyInput,
+    observeTerminal,
+    refreshParent,
+  } = useSandboxInput(
     client,
     suspended ? undefined : agentId,
     state.status === 'ready' && state.detail.id === agentId
@@ -84,41 +95,47 @@ export function useAgentController(
         ? state.v2 !== undefined
         : lineage !== undefined),
   );
-  const activeTurn =
-    state.status === 'ready' &&
-    state.detail.id === agentId &&
-    state.conversation.activeRunId !== undefined;
-  const [pending, setPending] = useState<AgentCommand>();
-  const [actionError, setActionError] = useState<string>();
+  const conversation =
+    state.status === 'ready' && state.detail.id === agentId ? state.conversation : undefined;
+  // Another tab can resume a Machine without arming this tab's paused-send observation.
+  const onMachineResume = useEffectEvent((detail: AgentDetail) => {
+    const parent = progressObservation?.sandbox;
+    if (
+      !suspended &&
+      detail.desktop &&
+      detail.id === agentId &&
+      options.viewerId !== undefined &&
+      resourceAvailability.state === 'paused' &&
+      progressObservation?.stale === false &&
+      parent?.id === detail.sandbox.id &&
+      parent.owner === options.viewerId
+    )
+      refreshParent();
+  });
+  const terminal = conversation?.lastClosedResponse;
+  useLayoutEffect(() => observeTerminal(terminal), [observeTerminal, terminal]);
+  const activeTurn = conversation?.activeRunId !== undefined;
+  const responseTarget = activeTurn ? conversation?.responseBinding : undefined;
   const [streamError, setStreamError] = useState<string>();
   const [keys] = useState(() => new CommandKeys());
-  const actionAbortRef = useRef<AbortController | undefined>(undefined);
-  const actionKindRef = useRef<AgentCommand | undefined>(undefined);
   const replayAbortRef = useRef<AbortController | undefined>(undefined);
   const liveCursor = useRef(0);
   const hydration = useRef(new ConversationHydration());
-  const onIdentityChange = useCallback(
-    (error: unknown) => {
-      if (!isIdentityChanged(error)) return false;
-      actionAbortRef.current?.abort();
-      replayAbortRef.current?.abort();
-      setPending(undefined);
-      setActionError(undefined);
-      setStreamError(undefined);
-      setState({ status: 'error', message: new IdentityChangedError().message });
-      return true;
-    },
-    [setState],
+  const onIdentityChange = useAgentIdentityChange(
+    actionAbortRef,
+    replayAbortRef,
+    setPending,
+    setActionError,
+    setStreamError,
+    setState,
   );
   const hierarchyChanged = useRef(options.onHierarchyChange);
   useEffect(() => {
     hierarchyChanged.current = options.onHierarchyChange;
   }, [options.onHierarchyChange]);
-
   const summary = options.summary;
   const detail = state.status === 'ready' ? state.detail : undefined;
   useAgentSummary(agentId, detail, summary, setState);
-
   const applyLive = useCallback(
     (event: AgentLiveEvent) => {
       if (agentId === undefined) return;
@@ -136,15 +153,15 @@ export function useAgentController(
     },
     [agentId, setState],
   );
-
-  const reload = useAgentReload(
-    agentId,
-    stateRef,
-    setState,
-    setRevision,
-    setActionError,
-    setStreamError,
-  );
+  const reload = useCallback(() => {
+    if (agentReadRetryAt(stateRef.current) > Date.now()) return;
+    // An explicit retry requires fresh history even when navigation warmed the Agent.
+    if (agentId !== undefined) discardOpeningReads(client, agentId);
+    setActionError(undefined);
+    setStreamError(undefined);
+    setState(agentId === undefined ? { status: 'idle' } : { status: 'loading' });
+    setRevision((value) => value + 1);
+  }, [client, agentId, setState, stateRef, setActionError]);
   const { refreshDetail, metadataVersion } = useAgentDetailRefresh({
     client,
     agentId,
@@ -158,147 +175,50 @@ export function useAgentController(
     reload,
     onIdentityChange,
   });
-  const publishHistory = useHistoryPublication(agentId, setState, hydration, liveCursor);
-  useEffect(() => {
-    if (suspended) return;
-    let failures = 0;
-    const observer = observeRead(
-      async (lifetimeSignal) => {
-        const metadataAtStart = metadataVersion.current;
-        const operation = new AbortController();
-        const signal = AbortSignal.any([lifetimeSignal, operation.signal]);
-        setActionError(undefined);
-        setStreamError(undefined);
-        setPending(undefined);
-        if (agentId === undefined) {
-          loaded.current = undefined;
-          setState({ status: 'idle' });
-          return;
-        }
-        if (
-          loaded.current?.client === client &&
-          loaded.current.agentId === agentId &&
-          loaded.current.revision === revision &&
-          loaded.current.lineage === lineage &&
-          stateRef.current.status === 'ready'
-        )
-          return;
-        const retained = stateRef.current;
-        const reopen =
-          retained.status === 'ready' && !retained.historyLoading && !retained.historyUnavailable;
-        loaded.current = { client, agentId, revision, lineage };
-        hydration.current.reset(reopen ? retained.conversation : undefined);
-        if (!reopen && retained.status !== 'ready') setState({ status: 'loading' });
-        else if (reopen) liveCursor.current = retained.conversation.cursor;
-        return (
-          reopen
-            ? reopenAgent(client, retained, signal, lineage)
-            : loadAgent(
-                client,
-                agentId,
-                signal,
-                true,
-                (ready) => {
-                  if (!signal.aborted)
-                    publishHistory(ready, false, metadataVersion.current !== metadataAtStart);
-                },
-                lineage,
-                (ready) => {
-                  if (!signal.aborted)
-                    publishHistory(ready, true, metadataVersion.current !== metadataAtStart);
-                },
-              )
-        )
-          .then((ready) => {
-            if (signal.aborted) return;
-            setState((current) => {
-              const conversation =
-                reopen && current.status === 'ready'
-                  ? current.conversation
-                  : hydration.current.merge(ready.conversation, agentId, !ready.historyUnavailable);
-              liveCursor.current = conversation.cursor;
-              return {
-                status: 'ready',
-                ...(metadataVersion.current === metadataAtStart
-                  ? ready
-                  : retainCurrentMetadata(ready, current)),
-                conversation,
-              };
-            });
-            return undefined;
-          })
-          .catch((error: unknown) => {
-            if (!lifetimeSignal.aborted) {
-              operation.abort();
-              const schedule = transientReadFailure(error)
-                ? retrySchedule(error, ++failures)
-                : undefined;
-              const retained = retainHistoryOnFailure(error, stateRef.current, agentId);
-              if (retained !== undefined) {
-                setState({
-                  ...retained,
-                  ...(schedule ? { historyRetryAt: Date.now() + schedule.next } : {}),
-                });
-                return;
-              }
-              actionAbortRef.current?.abort();
-              replayAbortRef.current?.abort();
-              hydration.current.reset();
-              setState({
-                status: 'error',
-                message: errorMessage(error),
-                ...(schedule ? { retryAt: Date.now() + schedule.next } : {}),
-              });
-              return schedule;
-            }
-          });
-      },
-      { initialDelay: Math.max(0, agentReadRetryAt(stateRef.current) - Date.now()) },
-    );
-    return () => observer.dispose();
-  }, [
+  useOpenAgent({
     agentId,
+    viewerId: options.viewerId,
     client,
     lineage,
-    publishHistory,
     revision,
+    setActionError,
+    setPending,
     setState,
+    setStreamError,
     stateRef,
     suspended,
     metadataVersion,
-  ]);
-
+    hydration,
+    liveCursorRef: liveCursor,
+    actionAbortRef,
+    replayAbortRef,
+  });
   const historyUnavailable =
     state.status === 'ready' && state.detail.id === agentId && state.historyUnavailable === true;
   const historyLoading =
     state.status === 'ready' && state.detail.id === agentId && state.historyLoading === true;
   const historyIncomplete = historyLoading || historyUnavailable;
-  const controlReady = controlBaselineReady(state, agentId, suspended);
-  const v2 =
-    !suspended && state.status === 'ready' && state.detail.id === agentId ? state.v2 : undefined;
-  useHistoryRetry({
-    agentId,
-    client,
-    suspended,
-    historyUnavailable,
-    publishHistory,
-    setState,
+  const controlReady = controlReadiness.controlBaselineReady(state, agentId, suspended);
+  const selectedV2 = state.status === 'ready' && state.detail.id === agentId ? state.v2 : undefined;
+  const v2 = suspended ? undefined : selectedV2;
+  const legacyVisible = usePageFocused();
+  const { controlStatus, stop } = useStopObservation(
+    v2,
+    responseTarget,
     stateRef,
-    actionAbortRef,
-    replayAbortRef,
-    hydration,
-    metadataVersion,
-  });
+    onIdentityChange,
+    reload,
+    pending,
+  );
   const replayEnabled =
     !suspended &&
     agentId !== undefined &&
     state.status === 'ready' &&
     state.detail.id === agentId &&
-    (v2 === undefined
-      ? state.replayReady === true || !historyIncomplete
+    (state.v2 === undefined
+      ? legacyVisible && (state.replayReady === true || !historyIncomplete)
       : state.conversation.agentCursor !== undefined) &&
-    (v2 !== undefined || (pending !== 'send' && pending !== 'approval'));
-
+    (state.v2 !== undefined || (pending !== 'send' && pending !== 'approval'));
   const provisioning =
     !suspended &&
     state.status === 'ready' &&
@@ -307,7 +227,7 @@ export function useAgentController(
     (state.detail.status === 'starting' ||
       (state.detail.firstMessage !== undefined &&
         !['completed', 'failed', 'recovery_required'].includes(state.detail.firstMessage.state)));
-  usePreparationProgress({
+  const setupAuthority = usePreparationProgress({
     agentId,
     client,
     pending,
@@ -318,7 +238,8 @@ export function useAgentController(
     liveCursor,
     hierarchyChanged,
     onIdentityChange,
-    wake: readinessWake,
+    hintRef: preparationHint,
+    authority: options,
   });
   useEffect(() => {
     if (!replayEnabled || agentId === undefined) return;
@@ -350,7 +271,7 @@ export function useAgentController(
                 frame.type === 'cma.agent.event' &&
                 frame.data.kind?.type === 'conversation_available'
               )
-                readinessWake.hint();
+                preparationHint.current?.();
               const current = stateRef.current;
               if (current.status !== 'ready' || current.detail.id !== agentId)
                 throw new Error('The Agent view no longer accepts live updates.');
@@ -360,10 +281,24 @@ export function useAgentController(
                 agentId,
                 current.historyLoading === true || current.historyUnavailable === true,
               );
+              if (
+                frame.type === 'cma.agent.event' &&
+                frame.data.kind?.type === 'status_changed' &&
+                frame.data.kind.from === 'paused' &&
+                (frame.data.kind.to === 'ready' || frame.data.kind.to === 'working') &&
+                conversation.cursor > current.conversation.cursor &&
+                Date.parse(frame.data.appended_at) > Date.parse(current.detail.updatedAt)
+              )
+                onMachineResume(current.detail);
+              noteTerminalProjection(current.conversation, conversation, frame, controller.signal);
               liveCursor.current = conversation.cursor;
               setState({ ...current, conversation });
             },
             setStreamError,
+            observeApprovalProjection(v2, agentId, controller.signal, stateRef, setState),
+            stop,
+            (signal) => v2.authorizeReplay(runtime, options.authEpoch ?? 0, signal),
+            () => setQueueReconnectRevision((revision) => revision + 1),
           );
     void replay.catch((error: unknown) => {
       if (controller.signal.aborted || onIdentityChange(error)) return;
@@ -383,9 +318,10 @@ export function useAgentController(
     setState,
     stateRef,
     onIdentityChange,
-    readinessWake,
+    stop,
+    runtime,
+    options.authEpoch,
   ]);
-
   useLayoutEffect(() => {
     return () => {
       const controller = actionAbortRef.current;
@@ -397,13 +333,14 @@ export function useAgentController(
     };
   }, [agentId, client, options.viewerId, suspended]);
   const applyAgentTitle = useAgentTitle(agentId, setState);
-  const { run, command, recoverPending } = useAgentActions({
+  const { run, command, recoverPending, initialSend } = useAgentActions({
     agentId: suspended ? undefined : agentId,
     client,
     historyIncomplete: historyIncomplete || suspended,
     commandsBlocked: !controlReady,
     activeTurn,
     inputAvailability,
+    verifyInput,
     actionAbortRef,
     actionKindRef,
     replayAbortRef,
@@ -421,53 +358,62 @@ export function useAgentController(
     onIdentityChange,
     options,
   });
-  const presented = usePresentedAgent(state, summary);
+  const presented = usePresentedAgent(approvalProjectionView(state), summary);
   const legacy = client.agentTransport?.legacySession(
     suspended ? undefined : agentId,
     options.viewerId,
   );
-  const retainedInputs = usePresentedRetainedInputs(v2, legacy, pending, onIdentityChange);
-  const controlNotice = useControlStatus(v2, onIdentityChange);
-  const queuedInputs = useQueuedInputs(
+  const retainedInputs = usePresentedRetainedInputs(
     v2,
+    legacy,
+    pending,
+    onIdentityChange,
+    recoverInputError,
+  );
+  const responseControls = useFirstReplyStop(
+    state,
+    controlReadiness.responseControlAvailability(state, agentId, suspended),
+  );
+  const queuedInputs = useQueuedInputs(
+    selectedV2,
     controlReady,
     activeTurn,
     state.status === 'ready' ? queueObservationRevision(state.conversation) : '',
     onIdentityChange,
-    requestRevision,
+    selectedV2?.admittedInputCount,
+    conversation?.messages,
+    responseTarget,
+    queueReconnectRevision,
   );
-  const interruptTurn = (strict: boolean) =>
-    command(
-      'interrupt',
-      (id, key, signal) => client.interruptAgent(id, { idempotencyKey: key, signal }),
-      strict,
-    );
+  const lifecycle = lifecycleCommands(client, command);
   return {
+    retained,
     ...retainedInputs,
     queuedInputs: v2 === undefined ? undefined : queuedInputs,
-    controlNotice,
+    ...controlStatus,
     controlBaselineReady: controlReady,
-    responseControls: responseControlAvailability(state, agentId, suspended),
-    controlsUnavailable:
-      suspended ||
-      (v2 !== undefined &&
-        state.status === 'ready' &&
-        state.conversation.responseBinding === undefined),
+    responseControls,
+    controlsUnavailable: controlReadiness.controlsUnavailable(state, v2 !== undefined, suspended),
     recoverPending: v2 === undefined && legacy === undefined ? undefined : recoverPending,
     state: presented,
-    inputAvailability: suspended
-      ? {
-          allowed: false,
-          notice:
-            'Checking Agent access. Your conversation and draft are retained; actions are unavailable until access is verified.',
-        }
-      : inputAvailability,
+    inputAvailability: accessCheckedInputAvailability(inputAvailability, suspended),
     resourceAvailability: suspended
       ? { state: 'unavailable', notice: 'Agent access is being checked. Live resources are held.' }
       : resourceAvailability,
     progressObservation,
+    setupAuthority,
     pending,
+    initialSendPending: pending === 'send' && initialSend === 'send',
+    stopRequest:
+      (pending === 'send' || pending === 'interrupt') &&
+      typeof initialSend === 'object' &&
+      initialSend.responseId === responseTarget?.responseId &&
+      initialSend.commandId === responseTarget.commandId &&
+      initialSend.turnSequence === responseTarget.turnSequence
+        ? 'stopping'
+        : controlStatus.stopRequest,
     actionError: actionError ?? streamError,
+    streamError,
     reload,
     refreshDetail,
     applyAgentTitle,
@@ -485,16 +431,26 @@ export function useAgentController(
     interruptWithMessage:
       v2 === undefined
         ? undefined
-        : (content, onAccepted, onReceiptObserved, onRefused, onOrdinaryInput) =>
-            run(content, onAccepted, onReceiptObserved, onRefused, 'interrupt', onOrdinaryInput),
+        : async (content, onAccepted, onReceiptObserved, onRefused, onOrdinaryInput) => {
+            if (!sameStopResponse(state, stateRef.current)) {
+              if (!completedInterruptTarget(state, stateRef.current)) return onRefused?.();
+              return run(content, onAccepted, onReceiptObserved, onRefused, 'send', {
+                confirm: () => confirmOrdinaryInput(state, stateRef.current, onOrdinaryInput),
+              });
+            }
+            await run(content, onAccepted, onReceiptObserved, onRefused, 'interrupt', {
+              notify: onOrdinaryInput,
+            });
+          },
     approve: (approvalId, decision) => run({ id: approvalId, decision }),
-    interruptForControl: () => interruptTurn(true),
-    interrupt: () => interruptTurn(false),
-    stop: () =>
-      command('stop', (id, key, signal) => client.stopAgent(id, { idempotencyKey: key, signal })),
-    delete: () =>
-      command('delete', (id, key, signal) =>
-        client.deleteAgent(id, { idempotencyKey: key, signal }),
-      ),
+    ...lifecycle,
+    interrupt: async () => {
+      if (sameStopResponse(state, stateRef.current)) await lifecycle.interrupt();
+    },
+    interruptForControl: async () => {
+      if (!sameStopResponse(state, stateRef.current))
+        throw new Error('This response is no longer active.');
+      await lifecycle.interruptForControl();
+    },
   };
 }

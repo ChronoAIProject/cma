@@ -1,5 +1,8 @@
 //! Prove desktop leases expired from the same snapshot used for pause admission.
-use layer2_core::{sandbox::has_open_desktop_session, seconds_from_rfc3339, SandboxId};
+use layer2_core::{
+    sandbox::{has_open_desktop_session, InactivityPauseRefusal as Refusal},
+    seconds_from_rfc3339, SandboxId,
+};
 use layer3_adapter::DesktopOwnership;
 use mongodb::{
     bson::{doc, Bson, Document},
@@ -19,11 +22,22 @@ pub(in crate::store::sandbox_maintenance) async fn clear(
     observed_at: &str,
     session: &mut ClientSession,
 ) -> Result<bool, ApplyError> {
+    Ok(refusal(store, sandbox, observed_at, session)
+        .await?
+        .is_none())
+}
+
+pub(in crate::store::sandbox_maintenance) async fn refusal(
+    store: &MongoSandboxStore,
+    sandbox: &SandboxId,
+    observed_at: &str,
+    session: &mut ClientSession,
+) -> Result<Option<Refusal>, ApplyError> {
     let Some(observed_at_ms) = stamp_ms(observed_at) else {
-        return Ok(blocked("invalid_observation"));
+        return Ok(blocked("invalid_observation", Refusal::InvalidActivityTime));
     };
     if has_open_desktop_session(sandbox) {
-        return Ok(blocked("local_session"));
+        return Ok(blocked("local_session", Refusal::OpenSession));
     }
     // An expiry predicate could omit corrupt rows. Bound the complete metadata
     // set instead, with the extra row proving when the limit was exceeded.
@@ -32,12 +46,7 @@ pub(in crate::store::sandbox_maintenance) async fn clear(
         .find(doc! {"sandbox_id": sandbox.as_str()})
         .hint(Hint::Name(EXPIRY_INDEX.into()))
         .limit(MAX_LEASE_ROWS + 1)
-        .projection(doc! {
-            "sandbox_id": 1, "document_schema_version": 1, "lease_expires_at": 1,
-            "issued_at_ms": 1, "expires_at_ms": 1, "epoch": 1, "runtime_id": 1, "boot_id": 1,
-            "database_now": "$$NOW",
-            "stored_field_count": {"$size": {"$objectToArray": "$$ROOT"}},
-        })
+        .projection(projection())
         .session(&mut *session)
         .await
         .map_err(ApplyError::Driver)?;
@@ -49,19 +58,37 @@ pub(in crate::store::sandbox_maintenance) async fn clear(
     {
         seen += 1;
         if seen > MAX_LEASE_ROWS {
-            return Ok(blocked("lease_bound"));
+            return Ok(blocked("lease_bound", Refusal::SessionEvidenceUnclear));
         }
         let row = rows.deserialize_current().map_err(ApplyError::Driver)?;
         match expired(&row, sandbox, observed_at_ms) {
             Some(true) => {}
-            Some(false) => return Ok(blocked("live_lease")),
-            None => return Ok(blocked("indeterminate_lease")),
+            Some(false) => return Ok(blocked("live_lease", Refusal::OpenSession)),
+            None => {
+                return Ok(blocked(
+                    "indeterminate_lease",
+                    Refusal::SessionEvidenceUnclear,
+                ))
+            }
         }
     }
-    Ok(true)
+    Ok(None)
 }
 
-fn expired(row: &Document, sandbox: &SandboxId, observed_at_ms: i64) -> Option<bool> {
+pub(in crate::store::sandbox_maintenance) fn projection() -> Document {
+    doc! {
+        "sandbox_id": 1, "document_schema_version": 1, "lease_expires_at": 1,
+        "issued_at_ms": 1, "expires_at_ms": 1, "epoch": 1, "runtime_id": 1, "boot_id": 1,
+        "database_now": "$$NOW",
+        "stored_field_count": {"$size": {"$objectToArray": "$$ROOT"}},
+    }
+}
+
+pub(in crate::store::sandbox_maintenance) fn expired(
+    row: &Document,
+    sandbox: &SandboxId,
+    observed_at_ms: i64,
+) -> Option<bool> {
     // Mongo's equality predicate can also match an array containing the parent ID.
     if row.get_str("sandbox_id").ok()? != sandbox.as_str() {
         return None;
@@ -92,8 +119,9 @@ fn expired(row: &Document, sandbox: &SandboxId, observed_at_ms: i64) -> Option<b
     ]
     .into_iter()
     .any(|field| row.contains_key(field));
+    let database_now = row.get_datetime("database_now").ok()?.timestamp_millis();
     if !exclusive {
-        return Some(expiry <= observed_at_ms);
+        return Some(expiry <= observed_at_ms.min(database_now));
     }
     if !versioned {
         return None;
@@ -112,7 +140,6 @@ fn expired(row: &Document, sandbox: &SandboxId, observed_at_ms: i64) -> Option<b
         expires_at_ms: row.get_i64("expires_at_ms").ok()?,
     };
     authority.validate().ok()?;
-    let database_now = row.get_datetime("database_now").ok()?.timestamp_millis();
     if expiry != authority.expires_at_ms || authority.issued_at_ms > database_now {
         return None;
     }
@@ -126,9 +153,9 @@ fn stamp_ms(stamp: &str) -> Option<i64> {
         .checked_mul(1000)
 }
 
-fn blocked(reason: &'static str) -> bool {
+fn blocked(reason: &'static str, refusal: Refusal) -> Option<Refusal> {
     tracing::debug!(parent: None, reason, "desktop session evidence prevents inactivity pause");
-    false
+    Some(refusal)
 }
 
 #[cfg(test)]

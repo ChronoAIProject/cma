@@ -4,8 +4,8 @@ use axum::{extract::FromRequest, extract::Request, Json};
 use layer2_core::profiles::{AgentProfileRef, SandboxProfileRef, WorkspaceProfileRef};
 use layer2_core::{
     platform::UsageReportingSettings, AgentProfileId, InactivitySettings, MarketplaceSettings,
-    PlatformDefaults, PlatformLimits, PlatformSettings, PlatformSettingsService, RetentionSettings,
-    SandboxProfileId, StoredPlatformSettings, TriggerSettings, WorkspaceProfileId,
+    PlatformDefaults, PlatformLimits, PlatformSettings, RetentionSettings, SandboxProfileId,
+    TriggerSettings, WorkspaceProfileId,
 };
 use serde::{de::DeserializeOwned, Deserialize, Deserializer, Serialize};
 use utoipa::ToSchema;
@@ -49,7 +49,9 @@ pub(crate) struct RetentionSettingsBody {
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct PlatformLimitsBody {
+    #[schema(minimum = 0, maximum = 65535)]
     max_sandboxes_per_user: u32,
+    #[schema(minimum = 0, maximum = 65535)]
     visitor_max_sandboxes: u32,
     visitor_max_launches_per_day: u32,
 }
@@ -85,6 +87,8 @@ impl From<UsageReportingSettingsBody> for UsageReportingSettings {
 #[serde(deny_unknown_fields)]
 pub(crate) struct PlatformSettingsBody {
     #[serde(default, deserialize_with = "super::budget::present")]
+    concurrency: Option<super::ConcurrencyBody>,
+    #[serde(default, deserialize_with = "super::budget::present")]
     model_budget: Option<BudgetSettingsBody>,
     #[serde(default)]
     usage_reporting: UsageReportingSettingsBody,
@@ -99,6 +103,7 @@ pub(crate) struct PlatformSettingsBody {
 impl From<PlatformSettingsBody> for PlatformSettings {
     fn from(value: PlatformSettingsBody) -> Self {
         Self {
+            concurrency: value.concurrency.map(Into::into).unwrap_or_default(),
             model_budget: value.model_budget.map(Into::into).unwrap_or_default(),
             usage_reporting: value.usage_reporting.into(),
             defaults: value.defaults.into(),
@@ -113,6 +118,16 @@ impl From<PlatformSettingsBody> for PlatformSettings {
 }
 
 impl PlatformSettingsBody {
+    pub(super) fn has_concurrency(&self) -> bool {
+        self.concurrency.is_some()
+    }
+
+    pub(super) fn has_agent_open_limit(&self) -> bool {
+        self.concurrency
+            .as_ref()
+            .is_some_and(|limits| limits.agent_open_concurrency.is_some())
+    }
+
     pub(super) fn has_model_budget(&self) -> bool {
         self.model_budget.is_some()
     }
@@ -121,6 +136,7 @@ impl PlatformSettingsBody {
 impl From<PlatformSettings> for PlatformSettingsBody {
     fn from(value: PlatformSettings) -> Self {
         Self {
+            concurrency: Some(value.concurrency.into()),
             model_budget: Some(value.model_budget.into()),
             usage_reporting: UsageReportingSettingsBody {
                 measured_visible: value.usage_reporting.measured_visible,
@@ -228,27 +244,6 @@ impl From<MarketplaceSettingsBody> for MarketplaceSettings {
     }
 }
 
-#[derive(Debug, Serialize, ToSchema)]
-pub(crate) struct SettingsView {
-    revision: u64,
-    settings: PlatformSettingsBody,
-    model_budget_writes_available: bool,
-    model_request_budget_writes_available: bool,
-    platform_spend_writes_available: bool,
-}
-
-impl SettingsView {
-    pub(crate) fn new(value: StoredPlatformSettings, service: &PlatformSettingsService) -> Self {
-        Self {
-            revision: value.revision,
-            settings: value.settings.into(),
-            model_budget_writes_available: service.model_budget_writes_enabled(),
-            model_request_budget_writes_available: service.model_request_budget_writes_enabled(),
-            platform_spend_writes_available: service.platform_spend_writes_enabled(),
-        }
-    }
-}
-
 #[derive(Debug, Default)]
 enum PatchField<T> {
     #[default]
@@ -276,6 +271,9 @@ pub(crate) struct ReplaceRequest {
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct PatchRequest {
+    #[serde(default)]
+    #[schema(required = false, value_type = super::ConcurrencyBody)]
+    concurrency: PatchField<super::ConcurrencyBody>,
     #[serde(default)]
     #[schema(required = false, value_type = BudgetSettingsBody)]
     model_budget: PatchField<BudgetSettingsBody>,
@@ -305,10 +303,15 @@ pub(crate) struct PatchRequest {
 
 impl PatchRequest {
     pub(super) fn apply(
-        self,
+        mut self,
         mut settings: PlatformSettings,
-    ) -> Result<(u64, PlatformSettings), Failure> {
-        let mut changed = false;
+    ) -> Result<PlatformSettings, Failure> {
+        if let PatchField::Value(limits) = &mut self.concurrency {
+            limits
+                .agent_open_concurrency
+                .get_or_insert(settings.concurrency.agent_open_concurrency);
+        }
+        let mut changed = apply(self.concurrency, &mut settings.concurrency, "concurrency")?;
         changed |= apply(
             self.model_budget,
             &mut settings.model_budget,
@@ -328,7 +331,7 @@ impl PatchRequest {
         if !changed {
             return Err(Failure::Invalid(None));
         }
-        Ok((self.expected_revision, settings))
+        Ok(settings)
     }
 }
 
@@ -385,7 +388,13 @@ const MODEL_BUDGET: &[FieldSpec] = &[
     leaf("owners"),
     leaf("default_policy"),
 ];
+const CONCURRENCY: &[FieldSpec] = &[
+    leaf("ordinary_relay_requests"),
+    leaf("file_preview_concurrency"),
+    leaf("agent_open_concurrency"),
+];
 const PLATFORM: &[FieldSpec] = &[
+    branch("concurrency", CONCURRENCY),
     branch("model_budget", MODEL_BUDGET),
     branch("usage_reporting", USAGE_REPORTING),
     branch("defaults", DEFAULTS),
@@ -397,6 +406,7 @@ const PLATFORM: &[FieldSpec] = &[
 ];
 const REPLACE: &[FieldSpec] = &[leaf("expected_revision"), branch("settings", PLATFORM)];
 const PATCH: &[FieldSpec] = &[
+    branch("concurrency", CONCURRENCY),
     branch("model_budget", MODEL_BUDGET),
     branch("usage_reporting", USAGE_REPORTING),
     leaf("expected_revision"),

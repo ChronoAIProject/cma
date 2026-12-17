@@ -1,13 +1,11 @@
 use super::*;
 use crate::profiles::{WorkspaceLocation, WorkspaceProfileContent, WorkspaceProfileSnapshot};
-use crate::sandbox::{
-    WorkspaceOrigin, WorkspaceSource, WorkspaceStatus, WorkspaceWorkState, WorkspaceWorkStep,
-};
+use crate::sandbox::{WorkspaceOrigin, WorkspaceSource, WorkspaceStatus, WorkspaceWorkState};
 use std::sync::atomic::AtomicUsize;
 
 fn authority() -> WorkAuthority {
     let now = "2026-11-14T00:00:00Z";
-    let mut work = WorkspaceWorkState::new(WorkspaceWorkStep::Prepare, now.into());
+    let mut work = WorkspaceWorkState::new(now.into());
     work.claim("original".into(), now, "2026-11-14T00:00:15Z".into())
         .unwrap();
     WorkAuthority::new(
@@ -147,6 +145,31 @@ async fn renewal_uncertainty_drops_pending_work_within_bounded_call() {
     assert_eq!(result, Err(SandboxStoreError::Conflict));
     assert_eq!(start.elapsed(), Duration::from_secs(6));
     assert!(dropped.load(Ordering::SeqCst));
+}
+
+#[tokio::test(start_paused = true)]
+async fn renewal_can_wait_for_a_lock_held_by_the_work() {
+    let row = tokio::sync::Mutex::new(());
+    let calls = AtomicUsize::new(0);
+    let start = Instant::now();
+    let result = authority()
+        .run(
+            async {
+                let _locked = row.lock().await;
+                tokio::time::sleep(Duration::from_secs(4)).await;
+                Ok(42)
+            },
+            || async {
+                if calls.fetch_add(1, Ordering::SeqCst) != 0 {
+                    let _locked = row.lock().await;
+                }
+                grant()
+            },
+        )
+        .await;
+    assert_eq!(result, Ok(42));
+    assert_eq!(start.elapsed(), Duration::from_secs(4));
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
 }
 
 #[tokio::test(start_paused = true)]

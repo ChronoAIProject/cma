@@ -4,12 +4,15 @@ use axum::body::{to_bytes, Body};
 use futures_util::{FutureExt, StreamExt};
 use layer2_core::sandbox::agent_io::*;
 use layer2_core::sandbox::AgentLogEntry;
-use mongodb::{bson::doc, Client};
+use mongodb::{bson::doc, Client, Database};
 use tower::ServiceExt;
 
+use crate::sandbox::agent_worker_tests::first_message_contention_tests::scoped_startup::Fixture;
 use crate::store::MongoSandboxStore;
 
+mod interrupt_recovery;
 mod proof;
+mod streaming_cancel;
 
 const INPUTS: [(Route, &str, &str); 3] = [
     (Route::Responses, "mongo-legacy-first", "sdk-raw-with-tools"),
@@ -57,11 +60,13 @@ fn receipt_headers(response: &Response, command: &AdmittedAgentCommand) {
     );
 }
 
-async fn exercise(client: &Client, name: &str, uri: &str) {
-    let store = Arc::new(MongoSandboxStore::open(client, name).await.unwrap());
-    let harness = Harness::with_store(store, Arc::new(EmptyAgentSkillResolver), 1).await;
-    let agent = harness.admit("mongo-public-agent", vec![]).await;
-    let agent = harness.drive_ready(&agent.id).await;
+async fn exercise(
+    harness: Harness<MongoSandboxStore>,
+    agent: Agent,
+    database: &Database,
+    uri: &str,
+) {
+    let authority = layer2_core::agent_ownership::execution_authority().unwrap();
     let probe = runtime_tests::RuntimeProbe::gated();
     let (router, worker) =
         conversation_router_with_probe(&harness, Some(probe.clone()), "mongo-public-first-worker")
@@ -75,8 +80,13 @@ async fn exercise(client: &Client, name: &str, uri: &str) {
     for (index, (route, key, input)) in INPUTS.iter().copied().enumerate() {
         let request = request(route, &agent.id, key, input);
         let handler = router.clone();
+        let authority = authority.clone();
         pending.push(tokio::spawn(async move {
-            handler.oneshot(request).await.unwrap()
+            authority
+                .run(handler.oneshot(request))
+                .await
+                .unwrap()
+                .unwrap()
         }));
         original = commands(&harness.store, index + 1).await;
         assert_eq!(original[index].receipt.agent_order, index as u64 + 1);
@@ -93,6 +103,8 @@ async fn exercise(client: &Client, name: &str, uri: &str) {
         assert!(command.work.dispatch.is_none());
     }
     proof::reject_changed_inputs(&router, &agent.id).await;
+    assert_eq!(commands(&harness.store, original.len()).await, original);
+    assert!(probe.inputs().is_empty());
     // A duplicate queued v2 request recovers the same persisted receipt before
     // any command worker has been run, without consuming another queue order.
     let (route, key, input) = INPUTS[2];
@@ -137,7 +149,10 @@ async fn exercise(client: &Client, name: &str, uri: &str) {
     // this does not simulate process death or a deployed runtime reconnect.
     let reopened_client = Client::with_uri_str(uri).await.unwrap();
     let reopened_store = Arc::new(
-        MongoSandboxStore::open(&reopened_client, name)
+        MongoSandboxStore::open(&reopened_client, database.name())
+            .await
+            .unwrap()
+            .enable_agent_ownership(authority.token.instance_id.clone())
             .await
             .unwrap(),
     );
@@ -224,8 +239,7 @@ async fn exercise(client: &Client, name: &str, uri: &str) {
         logs
     );
     assert_eq!(
-        client
-            .database(name)
+        database
             .collection::<mongodb::bson::Document>("agent_commands")
             .count_documents(doc! {})
             .await
@@ -239,11 +253,38 @@ async fn exercise(client: &Client, name: &str, uri: &str) {
 async fn public_protocol_fifo_and_retries_survive_mongo_service_and_worker_replacement() {
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("test Mongo replica URI");
     let client = Client::with_uri_str(&uri).await.unwrap();
-    let name = format!("cma_851_public_{}", AgentId::generate());
-    let result = std::panic::AssertUnwindSafe(exercise(&client, &name, &uri))
-        .catch_unwind()
-        .await;
-    client.database(&name).drop().await.unwrap();
+    let fixture = Fixture::new(client).await;
+    let database = fixture.database.clone();
+    let coordinator = fixture.coordinator.clone();
+    let run = async {
+        let admitted = fixture.admit("mongo-public-agent", None).await;
+        fixture.run_startup(&admitted.id).await;
+        let agent = fixture.stored(&admitted.id).await;
+        assert_eq!(agent.status, AgentStatus::Ready);
+        let authority = fixture.authority(&agent).await;
+        authority
+            .run(exercise(fixture.harness, agent, &database, &uri))
+            .await
+            .unwrap();
+    };
+    let result = std::panic::AssertUnwindSafe(async {
+        // Only the command worker is replaced. Its serving member still renews ownership.
+        tokio::select! {
+            () = run => (),
+            _ = async {
+                let mut tick = tokio::time::interval(Duration::from_millis(
+                    layer2_core::agent_ownership::HEARTBEAT_INTERVAL_MS,
+                ));
+                loop {
+                    tick.tick().await;
+                    coordinator.maintain().await.unwrap();
+                }
+            } => unreachable!("ownership maintenance runs alongside the command workers"),
+        }
+    })
+    .catch_unwind()
+    .await;
+    database.drop().await.unwrap();
     if let Err(error) = result {
         std::panic::resume_unwind(error);
     }

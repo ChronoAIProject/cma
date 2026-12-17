@@ -10,7 +10,7 @@
     "cargo_root": "cma",
     "broad_copy": "cargo-production",
     "component": "api",
-    "dockerfile_sha256": "6b623e34d3052c6063599a1a69cea34801a896ac6badbcc0c1cca313859107f0",
+    "dockerfile_sha256": "0cbdf9cfbea529985a4e1627c014633cb0b13b25487782ad8c34013258de5c58",
     "broad_copy_exclusions": [
       "tests/**",
       "benches/**",
@@ -35,7 +35,7 @@
     "cargo_root": "cmaeg",
     "broad_copy": "cargo-production",
     "component": "cmaeg",
-    "dockerfile_sha256": "b2b2b43c37ba1d70967d51f8649e8d1d952c0b5cedf2c686e00623443d699341",
+    "dockerfile_sha256": "361de49fe413f07e3b2f2b73fa33e7eb09ee7c0afd73e298a88b71ede8fd6824",
     "broad_copy_exclusions": [
       "tests/**",
       "benches/**",
@@ -62,7 +62,7 @@
     "cargo_root": "layer4-runtime",
     "broad_copy": "cargo-production",
     "component": "runtime",
-    "dockerfile_sha256": "e41d8645160d5c4c79426f4adc164212e3c4d1797d04b32e7c9d00a9ad5ee17e",
+    "dockerfile_sha256": "28ab6dd9c1b7b0e72241e0414a1876e6be5c0b38b6594f4b8a6ad26e4b0e057f",
     "broad_copy_exclusions": [
       "tests/**",
       "benches/**",
@@ -79,7 +79,7 @@
   "cma-runtime-omarchy": {
     "dockerfile": "api/crates/layer4-runtime/Dockerfile",
     "context": ".",
-    "target": "omarchy",
+    "target": "supervised-omarchy",
     "platforms": [
       "linux/amd64"
     ],
@@ -90,7 +90,7 @@
     "cargo_root": "layer4-runtime",
     "broad_copy": "cargo-production",
     "component": "runtime-omarchy",
-    "dockerfile_sha256": "e41d8645160d5c4c79426f4adc164212e3c4d1797d04b32e7c9d00a9ad5ee17e",
+    "dockerfile_sha256": "28ab6dd9c1b7b0e72241e0414a1876e6be5c0b38b6594f4b8a6ad26e4b0e057f",
     "broad_copy_exclusions": [
       "tests/**",
       "benches/**",
@@ -116,7 +116,7 @@
     "cargo_root": null,
     "broad_copy": "vite-production",
     "component": "web",
-    "dockerfile_sha256": "fe2655cb56817c79d81597fa9df71f0b7f86e7c53486f12e1ba91501192141ca",
+    "dockerfile_sha256": "e5d14b49624bce8165eaf48a2a586b20ec49de354711129ae1511d0eac31d5ce",
     "broad_copy_exclusions": [
       "e2e/**",
       "**/tests/**",

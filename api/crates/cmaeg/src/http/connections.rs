@@ -22,6 +22,7 @@ pub fn router(service: ConnectionService) -> Router {
     let router = Router::new()
         .route("/v1/channel-capabilities", get(capabilities))
         .route("/v1/channel-connections", post(create).get(list))
+        .route("/v1/channel-connection-census", get(census))
         .route(
             "/v1/channel-connections/{connection_ref}",
             get(read).delete(cancel),
@@ -57,16 +58,23 @@ pub async fn capabilities(State(service): State<ConnectionService>, _creator: Cr
         Json(CapabilityView {
             agent_tools: Some(crate::mcp::catalog::view(&service.tools)),
             source_features: {
-                let mut features = if service.management.native_bot_mentions_writes_enabled {
-                    vec!["native_bot_mentions_v1".into()]
-                } else {
-                    Vec::new()
-                };
+                let mut features = vec![
+                    "channel_configuration_view_v1".into(),
+                    "native_bot_mentions_v1".into(),
+                ];
                 if service.management.github.get().is_some() {
                     features.push("github_native_receipts_v1".into());
                 }
                 if let Some(capability) = service.management.providers.turn_trace_capability() {
                     features.push(capability.into());
+                }
+                if service
+                    .tools
+                    .routed_replies
+                    .as_ref()
+                    .is_some_and(|routed| routed.accepted_answer_receipts_enabled())
+                {
+                    features.push("accepted_answer_delivery_receipts_v1".into());
                 }
                 features
             },
@@ -133,6 +141,15 @@ pub async fn list(
         Ok((items, next_after)) => {
             no_store(Json(ConnectionPage { items, next_after }).into_response())
         }
+        Err(e) => failure(e),
+    }
+}
+/// Count every connection and channel record of the selected owner, in any
+/// state, for erasure verification. A partial read is an error.
+#[utoipa::path(get,path="/v1/channel-connection-census",operation_id="getChannelConnectionCensus",tag="connections",security(("creatorBearer"=[])),params(("X-CMAEG-Owner"=Option<String>,Header)),responses((status=200,body=crate::connections::OwnerCensus),(status="default",body=cmaeg_core::problem::Problem,content_type="application/problem+json")))]
+pub async fn census(State(service): State<ConnectionService>, creator: Creator) -> Response {
+    match service.owner_census(&creator).await {
+        Ok(census) => no_store(Json(census).into_response()),
         Err(e) => failure(e),
     }
 }

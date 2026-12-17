@@ -2,6 +2,14 @@
 use layer3_adapter::agent_capacity_recovery::ConfirmedAgentState;
 use layer3_adapter::{PromptIdentity, PromptResponse, RequestPermissionRequest};
 use serde_json::Value;
+use std::collections::HashMap;
+
+const MAX_TRACKED_PROMPTS: usize = 1024;
+
+enum Admission {
+    Accepted,
+    Declined,
+}
 
 #[derive(Default)]
 pub(in crate::bridge) struct NativeObservation {
@@ -10,8 +18,12 @@ pub(in crate::bridge) struct NativeObservation {
     pub conversation_id: Option<String>,
     pub native_state: Option<ConfirmedAgentState>,
     pending_open: Option<(Value, Option<String>)>,
+    pending_close: Option<Value>,
     uncertain: bool,
     approval: Option<(Value, Vec<String>)>,
+    // The output stream owns this evidence across attachments. Never evict a
+    // prompt and later treat its absence as permission to decline it.
+    admissions: HashMap<PromptIdentity, Admission>,
 }
 
 impl NativeObservation {
@@ -25,21 +37,64 @@ impl NativeObservation {
         self.conversation_id = None;
         self.native_state = None;
         self.pending_open = None;
+        self.pending_close = None;
         self.approval = None;
     }
 
-    pub fn input(&mut self, frame: &[u8]) {
+    pub fn decline_unwritten(&mut self, prompt: PromptIdentity) -> bool {
+        match self.admissions.get(&prompt) {
+            Some(Admission::Declined) => true,
+            Some(Admission::Accepted) => false,
+            None if self.uncertain || self.admissions.len() >= MAX_TRACKED_PROMPTS => false,
+            None => {
+                self.admissions.insert(prompt, Admission::Declined);
+                true
+            }
+        }
+    }
+
+    pub fn input(&mut self, frame: &[u8]) -> bool {
         self.revision = self.revision.saturating_add(1);
         let Ok(value) = serde_json::from_slice::<Value>(frame) else {
             self.invalidate();
-            return;
+            return !self
+                .admissions
+                .values()
+                .any(|v| matches!(v, Admission::Declined));
         };
+        if value.is_array() {
+            self.invalidate();
+            return !self
+                .admissions
+                .values()
+                .any(|v| matches!(v, Admission::Declined));
+        }
+        if value["method"] == "session/prompt" {
+            if let Some(prompt) = value
+                .get("id")
+                .and_then(Value::as_str)
+                .and_then(PromptIdentity::parse)
+            {
+                if matches!(self.admissions.get(&prompt), Some(Admission::Declined)) {
+                    return false;
+                }
+                if self.admissions.len() < MAX_TRACKED_PROMPTS {
+                    self.admissions.insert(prompt, Admission::Accepted);
+                }
+            }
+        }
+        self.observe_input(value);
+        true
+    }
+
+    fn observe_input(&mut self, value: Value) {
         match value.get("method").and_then(Value::as_str) {
-            Some("session/load" | "session/new") => {
+            Some(method @ ("session/load" | "session/resume" | "session/new")) => {
                 // Loading does not prove that an existing or uncertain prompt
                 // stopped. Once correlation is lost, a later load cannot erase it.
                 if self.uncertain
                     || self.pending_open.is_some()
+                    || self.pending_close.is_some()
                     || matches!(
                         self.native_state,
                         Some(
@@ -56,7 +111,7 @@ impl NativeObservation {
                     self.invalidate();
                     return;
                 };
-                let session = if value["method"] == "session/load" {
+                let session = if method != "session/new" {
                     let Some(session) = session(&value) else {
                         self.invalidate();
                         return;
@@ -88,7 +143,38 @@ impl NativeObservation {
                     self.invalidate();
                 }
             }
-            Some("session/close" | "session/cancel") => self.invalidate(),
+            Some("session/close") => {
+                if !self.uncertain
+                    && self.pending_open.is_none()
+                    && self.pending_close.is_none()
+                    && self.native_state == Some(ConfirmedAgentState::Idle)
+                    && session(&value) == self.conversation_id.as_deref()
+                {
+                    if let Some(id) = value.get("id").filter(|id| valid_call(id)) {
+                        self.clear();
+                        self.pending_close = Some(id.clone());
+                        return;
+                    }
+                }
+                self.invalidate();
+            }
+            Some("session/cancel") => {
+                // A notification requests cancellation. Only the matching
+                // prompt result below confirms that the task has ended.
+                if value.get("id").is_some()
+                    || session(&value).is_none()
+                    || session(&value) != self.conversation_id.as_deref()
+                    || !matches!(
+                        self.native_state,
+                        Some(
+                            ConfirmedAgentState::Working { .. }
+                                | ConfirmedAgentState::WaitingApproval { .. }
+                        )
+                    )
+                {
+                    self.invalidate();
+                }
+            }
             None => self.answer_permission(&value),
             _ => {}
         }
@@ -133,6 +219,19 @@ impl NativeObservation {
                 self.native_state = Some(ConfirmedAgentState::Idle);
                 self.conversation_id = Some(confirmed);
             } else {
+                self.invalidate();
+            }
+            return;
+        }
+        if self
+            .pending_close
+            .as_ref()
+            .is_some_and(|id| value.get("id") == Some(id))
+        {
+            self.pending_close = None;
+            if value.get("error").is_some()
+                || value.get("result").is_none_or(|result| !result.is_object())
+            {
                 self.invalidate();
             }
             return;
@@ -247,7 +346,11 @@ fn session(value: &Value) -> Option<&str> {
     value
         .pointer("/params/sessionId")
         .and_then(Value::as_str)
-        .filter(|id| !id.is_empty())
+        .filter(|id| valid_conversation_id(id))
+}
+
+pub(super) fn valid_conversation_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 1_024 && !id.chars().any(char::is_control)
 }
 
 #[cfg(test)]

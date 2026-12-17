@@ -252,6 +252,7 @@ impl InteractionStore {
         let mut card = Card {
             native_telegram_media: None,
             native_whatsapp_flow: None,
+            whatsapp_flow_reply_pending: false,
             native_whatsapp,
             native_lark: None,
             lark_delete: None,

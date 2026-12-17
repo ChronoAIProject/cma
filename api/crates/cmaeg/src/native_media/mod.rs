@@ -15,7 +15,6 @@ use tokio::sync::Semaphore;
 pub struct Client {
     pub(crate) telegram: Arc<TelegramClient>,
     pub(crate) discord: DiscordRest,
-    pub telegram_issuance: bool,
     pub discord_issuance: bool,
     capacity: Semaphore,
 }
@@ -23,13 +22,11 @@ impl Client {
     pub fn new(
         telegram: Arc<TelegramClient>,
         discord: DiscordRest,
-        telegram_issuance: bool,
         discord_issuance: bool,
     ) -> Self {
         Self {
             telegram,
             discord,
-            telegram_issuance,
             discord_issuance,
             capacity: Semaphore::new(16),
         }

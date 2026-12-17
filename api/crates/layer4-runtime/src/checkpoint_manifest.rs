@@ -136,6 +136,7 @@ pub(crate) fn collect(root: &Path, exclusions: &[String]) -> Result<Manifest> {
     })
 }
 
+#[cfg(test)]
 pub(crate) fn validate(manifest: &Manifest, root: &Path, payload_bytes: u64) -> Result<()> {
     if manifest.version != FORMAT_VERSION || manifest.entries.len() > MAX_ENTRIES {
         return Err(invalid(
@@ -184,6 +185,7 @@ pub(crate) fn validate(manifest: &Manifest, root: &Path, payload_bytes: u64) -> 
     Ok(())
 }
 
+#[cfg(test)]
 fn validate_entry(
     entry: &ManifestEntry,
     root: &Path,
@@ -234,7 +236,8 @@ fn validate_entry(
 }
 
 fn validate_exclusions(exclusions: &[String]) -> Result<Vec<PathBuf>> {
-    let mut paths = exclusions
+    let effective = layer3_adapter::codex::checkpoint_archive_exclusions(exclusions);
+    let mut paths = effective
         .iter()
         .map(|path| safe_relative(path, "checkpoint exclusion"))
         .collect::<Result<Vec<_>>>()?;
@@ -328,6 +331,7 @@ pub(crate) fn sha256_file(path: &Path) -> Result<String> {
     Ok(hex(&digest.finalize()))
 }
 
+#[cfg(test)]
 pub(crate) fn require_sha256(value: &str) -> Result<()> {
     if value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         Ok(())

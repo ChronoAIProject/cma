@@ -9,7 +9,8 @@ fn status() -> RuntimeStatus {
         agent_skill_install: false,
         agent_skill_upgrade: false,
         agent_model_catalog: false,
-        agent_resource_preparation: false,
+        exact_github_credential_route: false,
+        github_repository_scope: false,
         sandbox_id: "sandbox".into(),
         generation: 3,
         home_identity: "a".repeat(43),
@@ -18,6 +19,7 @@ fn status() -> RuntimeStatus {
         credential_ready: true,
         restore_pending: false,
         agent_processes: 1,
+        owner_watermark: None,
     }
 }
 

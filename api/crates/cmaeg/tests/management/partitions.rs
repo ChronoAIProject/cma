@@ -36,12 +36,46 @@ async fn partition_inspection_is_owner_authorized_read_only_and_reports_deleted_
     assert_eq!(body["mapping"]["agent_id"], "agt_deleted");
     assert_eq!(body["mapping"]["agent_status"], "deleted");
     assert_eq!(
+        body["reset_advice"],
+        json!({"eligible":false,"reason":"partition_reset_eligibility_unknown"})
+    );
+    assert_eq!(
         body["mapping"]["binding_id"],
         channel["provider"]["binding_id"]
     );
     assert_eq!(provider.log().len(), before + 1);
     assert_eq!(provider.log().last().unwrap().method, "GET");
     assert!(!body.to_string().contains("nyx_agent_secret"));
+    for (upstream, projected) in [
+        (
+            json!({"eligible":true,"reason":null}),
+            json!({"eligible":true,"reason":null}),
+        ),
+        (
+            json!({"eligible":false,"reason":"partition_reset_cleanup_pending"}),
+            json!({"eligible":false,"reason":"partition_reset_cleanup_pending"}),
+        ),
+        (
+            json!({"eligible":true,"reason":"partition_reset_disabled"}),
+            json!({"eligible":false,"reason":"partition_reset_eligibility_unknown"}),
+        ),
+    ] {
+        *provider.reset_controls().advice.lock().unwrap() = Some(upstream);
+        let view: serde_json::Value = client
+            .get(&url)
+            .bearer_auth("token-alice")
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(view["mapping"]["agent_status"], "deleted");
+        assert!(view["mapping"].get("reset_advice").is_none());
+        assert_eq!(view["reset_advice"], projected);
+    }
     let missing = client
         .get(format!("{base}/v1/channels/{id}/partition"))
         .bearer_auth("token-alice")

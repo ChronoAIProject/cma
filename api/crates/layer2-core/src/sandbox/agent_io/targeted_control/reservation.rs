@@ -3,12 +3,21 @@ use crate::sandbox::{store::SandboxMutationGuard, Agent, AgentLogEntry, AgentLog
 use super::super::{AdmittedAgentCommand, AgentCommand, CommandLedgerError, CommandReservation};
 use super::{AdmittedTargetedControl, TargetedControlBinding, TargetedResponse};
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ControlRevisionPolicy {
+    #[default]
+    Exact,
+    PublicCancel,
+    PairedInterrupt,
+}
+
 #[derive(Debug, Clone)]
 pub struct TargetedControlReservation {
     pub command: CommandReservation,
     pub target: TargetedResponse,
     /// Fresh internal authorization observation, independent of original intent.
     pub observed_agent_revision: u64,
+    pub revision_policy: ControlRevisionPolicy,
     pub agent_created_at: String,
     /// Request-local retry scheduling budget shared by inspection and admission.
     /// This does not alter credential authority, fingerprints or persisted receipts.
@@ -44,6 +53,16 @@ impl TargetedControlReservation {
         agent: &Agent,
         parent: &Sandbox,
     ) -> Result<(), CommandLedgerError> {
+        self.validate_current_with_output_advance(agent, parent, false)
+    }
+
+    /// The caller must prove any output advance from the authorization snapshot.
+    pub fn validate_current_with_output_advance(
+        &self,
+        agent: &Agent,
+        parent: &Sandbox,
+        observed_output_advanced: bool,
+    ) -> Result<(), CommandLedgerError> {
         self.command.require_current_authority()?;
         let owner = match &self.command.envelope.owner {
             super::super::AgentOwner::Person { subject }
@@ -57,7 +76,10 @@ impl TargetedControlReservation {
         {
             return Err(CommandLedgerError::NotFound);
         }
-        if self.observed_agent_revision != agent.revision
+        if (self.observed_agent_revision != agent.revision
+            && !(self.permits_observed_output_advance()
+                && observed_output_advanced
+                && self.observed_agent_revision < agent.revision))
             || self.command.parent != SandboxMutationGuard::capture(parent)
         {
             return Err(CommandLedgerError::Conflict);
@@ -120,10 +142,33 @@ impl TargetedControlReservation {
         Ok(())
     }
 
+    pub fn permits_cancel_output_advance(&self) -> bool {
+        self.revision_policy != ControlRevisionPolicy::Exact
+            && matches!(self.command.envelope.command, AgentCommand::Interrupt)
+    }
+
+    /// A newer observation already rules out fresh strict admission. Pure
+    /// output may still race a fenced refusal or recovery of the original key.
+    pub fn permits_observed_output_advance(&self) -> bool {
+        matches!(self.command.envelope.command, AgentCommand::Interrupt)
+            && (self.revision_policy != ControlRevisionPolicy::Exact
+                || self.observed_agent_revision > self.command.expected_agent_revision)
+    }
+
     pub fn validate_target(
         &self,
         agent: &Agent,
         response: &AdmittedAgentCommand,
+    ) -> Result<(), CommandLedgerError> {
+        self.validate_target_with_output_advance(agent, response, false)
+    }
+
+    /// The caller must prove any output advance from the submitted revision.
+    pub fn validate_target_with_output_advance(
+        &self,
+        agent: &Agent,
+        response: &AdmittedAgentCommand,
+        output_advanced: bool,
     ) -> Result<(), CommandLedgerError> {
         self.validate_source(agent, response)?;
         if response.status.is_terminal()
@@ -131,7 +176,11 @@ impl TargetedControlReservation {
         {
             return Err(CommandLedgerError::NotAdmissible);
         }
-        if self.command.expected_agent_revision != agent.revision {
+        if self.command.expected_agent_revision != agent.revision
+            && !(self.permits_cancel_output_advance()
+                && output_advanced
+                && self.command.expected_agent_revision < agent.revision)
+        {
             return Err(CommandLedgerError::Conflict);
         }
         Ok(())
@@ -155,17 +204,25 @@ impl TargetedControlReservation {
         record: AdmittedAgentCommand,
         response: &AdmittedAgentCommand,
     ) -> Result<AdmittedTargetedControl, CommandLedgerError> {
-        let binding = TargetedControlBinding {
+        let binding = self.binding_for(&record.receipt.envelope.command_id, response)?;
+        binding.validate_response(&record, response)?;
+        Ok(AdmittedTargetedControl { record, binding })
+    }
+
+    pub fn binding_for(
+        &self,
+        command_id: &crate::ids::AgentCommandId,
+        response: &AdmittedAgentCommand,
+    ) -> Result<TargetedControlBinding, CommandLedgerError> {
+        Ok(TargetedControlBinding {
             schema_version: 1,
-            command_id: record.receipt.envelope.command_id.clone(),
+            command_id: command_id.clone(),
             request_fingerprint: self.fingerprint()?,
             response_id: self.target.response_id.clone(),
             response_command_id: response.receipt.envelope.command_id.clone(),
             turn_sequence: self.target.turn_sequence,
             expected_agent_revision: self.command.expected_agent_revision,
             agent_created_at: self.agent_created_at.clone(),
-        };
-        binding.validate_response(&record, response)?;
-        Ok(AdmittedTargetedControl { record, binding })
+        })
     }
 }

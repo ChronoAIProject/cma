@@ -1,0 +1,46 @@
+.servicePickerField {
+  display: grid;
+  gap: 8px;
+  min-inline-size: 0;
+}
+.servicePickerField > label,
+.help {
+  font: var(--dsw-font-xs-13);
+  color: var(--dsw-alias-label-secondary);
+}
+.help {
+  margin: 0;
+  min-block-size: 1.25rem;
+  overflow-wrap: anywhere;
+}
+.services {
+  max-block-size: 20rem;
+  margin: 0;
+  padding: 0 10px;
+  overflow: auto;
+  scrollbar-gutter: stable;
+  list-style: none;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 8px;
+}
+.services > li + li {
+  border-top: 1px solid var(--dsw-alias-border-l2);
+}
+.optionalServices {
+  block-size: 6rem;
+}
+.services label {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-block-size: 44px;
+  padding-block: 8px;
+}
+.services label > span {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+.services small {
+  display: block;
+  color: var(--dsw-alias-label-secondary);
+}

@@ -60,6 +60,10 @@ pub(super) fn from_lookup(
         // pools reconstruct the old policy rather than inheriting this default.
         template_fs_group_change_policy: Some(NativeFsGroupChangePolicy::OnRootMismatch),
         native_claim_guard_enabled: claim_guard_from_lookup(lookup)?,
+        native_resume_placement_enabled: super::features::flag(
+            lookup,
+            "CHRONO_SANDBOX_NATIVE_RESUME_PLACEMENT_ENABLED",
+        )?,
         runtime_startup_breaker_enabled: startup_breaker_from_lookup(lookup)?,
         control_key,
     };
@@ -162,59 +166,5 @@ mod startup_breaker_tests {
             assert!(super::startup_breaker_from_lookup(&mut |_| Ok(Some(input.into()))).is_err());
         }
         assert!(super::startup_breaker_from_lookup(&mut |_| Err("lookup failure".into())).is_err());
-    }
-}
-
-pub(super) fn legacy_receiver_image(
-    lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
-) -> Result<Option<layer3_adapter::hosted::LegacyReceiverImage>, String> {
-    #[derive(serde::Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct ReviewedImage {
-        manifest: String,
-        config_digest: String,
-        source_revision: String,
-    }
-
-    let Some(raw) = lookup("CHRONO_LEGACY_RECEIVER_IMAGE_PROOF")? else {
-        return Ok(None);
-    };
-    let invalid = || {
-        "CHRONO_LEGACY_RECEIVER_IMAGE_PROOF must contain the reviewed manifest, config_digest and source_revision".to_owned()
-    };
-    if raw.len() > 4096 {
-        return Err(invalid());
-    }
-    let proof: ReviewedImage = serde_json::from_str(&raw).map_err(|_| invalid())?;
-    layer3_adapter::hosted::LegacyReceiverImage::from_reviewed_mapping(
-        proof.manifest,
-        proof.config_digest,
-        &proof.source_revision,
-    )
-    .map(Some)
-    .map_err(|_| invalid())
-}
-
-#[cfg(test)]
-mod legacy_receiver_tests {
-    #[test]
-    fn legacy_receiver_image_is_default_off_and_validates_private_input() {
-        assert!(super::legacy_receiver_image(&mut |key| {
-            assert_eq!(key, "CHRONO_LEGACY_RECEIVER_IMAGE_PROOF");
-            Ok(None)
-        })
-        .unwrap()
-        .is_none());
-        assert!(super::legacy_receiver_image(&mut |_| Ok(Some("{}".into()))).is_err());
-        let proof = serde_json::json!({
-            "manifest": format!("ghcr.io/fixture/runtime@sha256:{}", "1".repeat(64)),
-            "config_digest": format!("sha256:{}", "2".repeat(64)),
-            "source_revision": "bc8cd8bf0f585446a37d3bd50a8e3df2d6d06e6e",
-        });
-        assert!(
-            super::legacy_receiver_image(&mut |_| Ok(Some(proof.to_string())))
-                .unwrap()
-                .is_some()
-        );
     }
 }

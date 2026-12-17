@@ -13,7 +13,7 @@ async function fullTooltip(tooltip: Locator) {
     await tooltip.evaluate((element) => {
       const box = element.getBoundingClientRect();
       return (
-        element.parentElement === document.body &&
+        element.closest('.usage-owner-allocation__scroll') === null &&
         box.top >= 0 &&
         box.bottom <= innerHeight &&
         box.left >= 0 &&
@@ -54,15 +54,15 @@ for (const theme of ['light', 'dark']) {
     await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
     await page.goto('/operations?tab=sandboxes');
     await page.getByRole('button', { name: 'Allocation chart grouping', exact: true }).click();
-    await page.getByRole('menuitemradio', { name: 'By owner', exact: true }).click();
+    await page.getByRole('option', { name: 'By owner', exact: true }).click();
     const chart = page.getByRole('region', { name: 'Allocation comparison chart' });
     const scroll = page.getByRole('region', { name: 'Scrollable owner allocations' });
     const labels = scroll.getByRole('list', { name: 'Owner allocation values' });
     await expect(chart.getByText('10 of 20,001 owners · largest allocation first')).toBeVisible();
     const creates = metrics.creates.length;
     const select = async (name: string) => {
-      await chart.getByRole('button', { name: 'Owners shown' }).click();
-      await page.getByRole('menuitemradio', { name, exact: true }).click();
+      await chart.getByRole('button', { name: 'Owners shown' }).press('Enter');
+      await page.getByRole('option', { name, exact: true }).press('Enter');
     };
     await chart.scrollIntoViewIfNeeded();
     await expect(scroll.locator('.recharts-bar-rectangle').first()).toBeVisible();
@@ -129,15 +129,31 @@ for (const theme of ['light', 'dark']) {
     for (const date of ['2026-01-01', '2026-02-01']) {
       const name = scroll.getByTitle(`Boundary Alex · Joined ${date}`, { exact: true });
       await expect(name).toBeVisible();
-      await name.focus();
+      await name.hover();
       await fullTooltip(
         page.getByRole('tooltip').filter({ hasText: `Boundary Alex · Joined ${date}` }),
       );
     }
     await page.screenshot({ path: info.outputPath(`cross-page-duplicates-${theme}.png`) });
+    await page.mouse.move(0, 0);
+    // Keep the predecessor and both targets inside the scroll window before Tab.
+    await scroll.evaluate((element) => element.scrollTo(0, 198 * 48));
+    await expect(scroll.getByTitle('Owner 00198', { exact: true })).toBeInViewport({ ratio: 1 });
+    await scroll.getByTitle('Owner 00198', { exact: true }).focus();
+    for (const date of ['2026-01-01', '2026-02-01']) {
+      const label = `Boundary Alex · Joined ${date}`;
+      await page.keyboard.press('Tab');
+      await expect(scroll.getByTitle(label, { exact: true })).toBeFocused();
+      await fullTooltip(page.getByRole('tooltip').filter({ hasText: label }));
+    }
     // The eighth visible row after scrolling sits directly above the fixed axis.
     await scroll.evaluate((element) => element.scrollTo(0, 200 * 48));
-    await scroll.getByTitle(longName, { exact: true }).focus();
+    await scroll.getByTitle(longName, { exact: true }).hover();
+    await fullTooltip(page.getByRole('tooltip').filter({ hasText: longName }));
+    await page.mouse.move(0, 0);
+    await scroll.getByTitle('Owner 00206', { exact: true }).focus();
+    await page.keyboard.press('Tab');
+    await expect(scroll.getByTitle(longName, { exact: true })).toBeFocused();
     await fullTooltip(page.getByRole('tooltip').filter({ hasText: longName }));
     await page.screenshot({ path: info.outputPath(`bottom-row-focus-${theme}.png`) });
     expect(metrics.creates).toHaveLength(creates);

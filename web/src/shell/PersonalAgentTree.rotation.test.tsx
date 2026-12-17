@@ -6,13 +6,14 @@ import { navigationFixture } from '../test/hierarchy';
 import { AGENT_DETAIL } from '../test/agent';
 import { Tree, type TreeProps } from './Tree';
 
+const updateStartedAt = '2026-09-06T00:10:00Z';
 const update: SandboxRuntimeUpdate = {
   currentVersion: 'runtime-before',
   latestVersion: 'runtime-after',
   updateAvailable: true,
   state: 'failed',
   canUpdate: false,
-  schedule: { timezone: 'Asia/Singapore', localTime: '02:00' },
+  startedAt: updateStartedAt,
   preservesHome: true,
 };
 
@@ -20,15 +21,18 @@ function items(
   agent: Partial<AgentSummary> = {},
   sandbox: Partial<SandboxDetail> = {},
 ): TreeProps['items'] {
-  return navigationFixture('rotating').map((item) => ({
+  return navigationFixture('active').map((item) => ({
     sandbox: {
       ...item.sandbox,
       lifecycle: {
         ...item.sandbox.lifecycle!,
-        operation: {
-          purpose: 'image_rotation',
-          phase: 'conversation_reopen',
-          startedAt: '2026-09-06T00:10:00Z',
+        result: {
+          state: 'failed',
+          code: 'runtime_update_parked',
+          operationId: 'update-operation',
+          startedAt: updateStartedAt,
+          continuing: false,
+          actions: ['observe', 'retire'],
         },
       },
       runtimeUpdate: update,
@@ -72,7 +76,7 @@ function tree(overrides: Partial<TreeProps> = {}) {
 afterEach(() => vi.useRealTimers());
 
 describe('Agent navigation during environment updates', () => {
-  it('retains the loaded outcome through active, rotating, and stale navigation observations', () => {
+  it('retains the loaded outcome through active, parked, and stale navigation observations', () => {
     const currentTask = { agent: AGENT_DETAIL, status: 'failed' as const };
     const activeItems = items(
       { status: 'working' },
@@ -104,8 +108,11 @@ describe('Agent navigation during environment updates', () => {
       const onNavigate = vi.fn();
       const onAction = vi.fn();
       const { container } = render(tree({ items: items({ status }), onNavigate, onAction }));
-      const group = screen.getByRole('group', { name: 'Needs attention' });
-      const row = within(group).getByRole('treeitem');
+      expect(screen.queryByRole('group', { name: 'Needs attention' })).not.toBeInTheDocument();
+      expect(screen.getByText('1 update failed · Fix')).toBeVisible();
+      const row = within(
+        screen.getByRole('list', { name: 'Environments with failed updates' }),
+      ).getByRole('treeitem');
       expect(row).toHaveTextContent('Runtime update failed');
       expect(row).toHaveAccessibleName(/Runtime update failed/);
       if (status === 'ready') expect(row).toHaveTextContent('Turn ended');
@@ -116,7 +123,7 @@ describe('Agent navigation during environment updates', () => {
       expect(container.querySelector('[data-pose="preparing"]')).toBeNull();
       const actor = userEvent.setup();
       await actor.click(screen.getByRole('button', { name: 'Options for Agent one' }));
-      expect(screen.getByRole('menuitem', { name: /^Delete/ })).toHaveAttribute(
+      expect(screen.getByRole('menuitem', { name: /^Delete(?: |$)/ })).toHaveAttribute(
         'aria-disabled',
         'true',
       );
@@ -126,12 +133,71 @@ describe('Agent navigation during environment updates', () => {
     },
   );
 
+  it('filters parked updates by Needs attention and genuinely starting Agents by Preparing', async () => {
+    const starting = navigationFixture('provisioning', 'starting').map((item) => ({
+      ...item,
+      workspaces: item.workspaces.map((workspace) => ({
+        ...workspace,
+        agents: workspace.agents.map((agent) => ({
+          ...agent,
+          id: 'agt_starting',
+          title: 'Starting Agent',
+        })),
+      })),
+    }));
+    const mixed = [...items({ status: 'working' }), ...starting];
+    const { rerender } = render(tree({ items: mixed, statusFilter: 'all' }));
+    expect(screen.getByText('1 update failed · Fix').closest('details')).not.toHaveAttribute(
+      'open',
+    );
+    await userEvent.click(screen.getByText('1 update failed · Fix'));
+    expect(
+      screen.getByRole('treeitem', { name: /Agent one.*Runtime update failed/ }),
+    ).toBeVisible();
+    expect(screen.getByRole('treeitem', { name: /Starting Agent.*Preparing/ })).toBeVisible();
+
+    await userEvent.click(screen.getByText('1 update failed · Fix'));
+    rerender(tree({ items: mixed, statusFilter: 'needs_attention' }));
+    const failedAgent = screen.getByRole('treeitem');
+    expect(failedAgent).toHaveAccessibleName(/Agent one.*Runtime update failed/);
+    expect(failedAgent).toBeVisible();
+
+    rerender(tree({ items: mixed, statusFilter: 'starting' }));
+    expect(screen.getByRole('treeitem')).toHaveAccessibleName(/Starting Agent.*Preparing/);
+  });
+
+  it('reveals a different selected Agent after the failed environment disclosure is closed', async () => {
+    const user = userEvent.setup();
+    const twoAgents = items({ id: 'agt_one' }).map((item) => ({
+      ...item,
+      workspaces: item.workspaces.map((workspace) => ({
+        ...workspace,
+        agents: [
+          workspace.agents[0]!,
+          { ...workspace.agents[0]!, id: 'agt_two', title: 'Agent two' },
+        ],
+      })),
+    }));
+    const draw = (agentId: string) => tree({ items: twoAgents, route: { kind: 'agent', agentId } });
+    const view = render(draw('agt_one'));
+    const selectedAgent = (name: string) => screen.getByText(name).closest('[role="treeitem"]');
+    expect(selectedAgent('Agent one')).toHaveAttribute('aria-selected', 'true');
+    expect(selectedAgent('Agent one')).toBeVisible();
+
+    await user.click(screen.getByText('1 update failed · Fix'));
+    expect(selectedAgent('Agent one')).not.toBeVisible();
+
+    view.rerender(draw('agt_two'));
+    expect(selectedAgent('Agent two')).toHaveAttribute('aria-selected', 'true');
+    expect(selectedAgent('Agent two')).toBeVisible();
+  });
+
   it.each(['failed', 'stopped'] as const)(
     'keeps historical %s outcomes and their date group',
     (taskStatus) => {
       render(tree({ items: items({ taskStatus }) }));
       const row = within(screen.getByRole('group', { name: 'Earlier' })).getByRole('treeitem');
-      expect(row).toHaveTextContent(taskStatus === 'failed' ? 'Failed' : 'Stopped');
+      expect(row).toHaveTextContent(taskStatus === 'failed' ? 'Failed' : 'Turn ended');
       expect(row).toHaveTextContent('Runtime update failed');
       expect(screen.queryByRole('group', { name: 'Active' })).not.toBeInTheDocument();
     },
@@ -141,12 +207,28 @@ describe('Agent navigation during environment updates', () => {
     'does not infer failure from update state %s',
     (state) => {
       render(
-        tree({ items: items({}, { runtimeUpdate: state ? { ...update, state } : undefined }) }),
+        tree({
+          items: items(
+            {},
+            {
+              status: 'rotating',
+              lifecycle: {
+                ...navigationFixture('rotating')[0]!.sandbox.lifecycle!,
+                operation: {
+                  opId: 'current-update',
+                  opKind: 'update_sandbox_image',
+                  phase: 'executing',
+                },
+              },
+              runtimeUpdate: state ? { ...update, state } : undefined,
+            },
+          ),
+        }),
       );
       const row = within(screen.getByRole('group', { name: 'Updating environment' })).getByRole(
         'treeitem',
       );
-      expect(row).toHaveTextContent('Updating runtime');
+      expect(row).toHaveTextContent('Updating environment');
       expect(row).toHaveTextContent('Turn ended');
       expect(screen.queryByText('Runtime update failed')).not.toBeInTheDocument();
     },
@@ -188,9 +270,10 @@ describe('Agent navigation during environment updates', () => {
       );
       expect(screen.queryByRole('treeitem')).not.toBeInTheDocument();
       expect(screen.queryByRole('group', { name: 'Needs attention' })).not.toBeInTheDocument();
-      if (state === 'retired')
-        expect(screen.queryByText(/Deletion progress/)).not.toBeInTheDocument();
-      else expect(screen.getByText(/Deletion progress/)).toBeInTheDocument();
+      if (state === 'retired') expect(screen.queryByText(/Cleaning up/)).not.toBeInTheDocument();
+      else if (state === 'accepted')
+        expect(screen.getByText('1 deletion needs checking')).toBeInTheDocument();
+      else expect(screen.getByText(/Cleaning up/)).toBeInTheDocument();
     },
   );
 

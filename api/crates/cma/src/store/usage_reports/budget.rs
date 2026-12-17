@@ -2,9 +2,14 @@
 //! Multi-query projection wall time is diagnostic only. Never inspect commands.
 use super::allocation_deadline::REPORTING_HOLD_DEADLINE;
 use super::*;
-use mongodb::event::{cmap::CmapEvent, EventHandler};
+use mongodb::{
+    event::{cmap::CmapEvent, EventHandler},
+    options::ClientOptions,
+};
 use std::{
+    cell::Cell,
     collections::HashMap,
+    future::Future,
     sync::{
         atomic::{AtomicU64, Ordering},
         Mutex,
@@ -160,8 +165,24 @@ pub(super) fn observe(options: &mut ClientOptions, circuit: Arc<AtomicU64>) {
         }
     }));
 }
+tokio::task_local! {
+    static REPORT_PRESSURE: Cell<bool>;
+}
+
+// Only a rejection within this generation is recoverable. A concurrent
+// checkout must not turn a hard row or byte limit into a retry.
+pub(crate) async fn track_report_pressure<T>(work: impl Future<Output = T>) -> (T, bool) {
+    REPORT_PRESSURE
+        .scope(Cell::new(false), async {
+            let result = work.await;
+            (result, REPORT_PRESSURE.with(Cell::get))
+        })
+        .await
+}
+
 pub(super) fn check(circuit: &AtomicU64, at: u64) -> Result<()> {
     if circuit.load(Ordering::Relaxed) > at {
+        let _ = REPORT_PRESSURE.try_with(|flag| flag.set(true));
         metrics::counter!("cma_mongo_circuit_rejections_total", "pool" => "reporting").increment(1);
         Err(MetricsError::Busy)
     } else {

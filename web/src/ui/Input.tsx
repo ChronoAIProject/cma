@@ -1,4 +1,6 @@
-import type { InputHTMLAttributes, ReactNode } from 'react';
+import type { ComponentPropsWithRef, ReactNode } from 'react';
+import { Input as AriaInput } from 'react-aria-components/Input';
+import styles from './Input.module.css';
 import './Input.css';
 
 /**
@@ -14,7 +16,7 @@ import './Input.css';
  * search box growable.
  */
 
-interface InputProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 'className'> {
+interface InputProps extends Omit<ComponentPropsWithRef<'input'>, 'className'> {
   /** A leading 16px glyph, drawn inside the field. */
   readonly icon?: ReactNode;
   /**
@@ -37,4 +39,10 @@ export function Input({ icon, placement, ...rest }: InputProps) {
       <input className="input__control" {...rest} />
     </span>
   );
+}
+
+export function SearchInput(
+  props: Omit<ComponentPropsWithRef<typeof AriaInput>, 'className' | 'type'>,
+) {
+  return <AriaInput {...props} type="search" className={styles.search} />;
 }

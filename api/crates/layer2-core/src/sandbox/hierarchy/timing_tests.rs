@@ -26,6 +26,7 @@ async fn timings_are_opt_in_allowlisted_and_preserve_errors_and_cancellation() {
     let subscriber = tracing_subscriber::fmt()
         .without_time()
         .with_ansi(false)
+        .with_max_level(tracing::Level::DEBUG)
         .with_writer(output.clone())
         .finish();
     let _guard = tracing::subscriber::set_default(subscriber);

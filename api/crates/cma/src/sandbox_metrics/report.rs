@@ -1,11 +1,24 @@
 use super::projection::{add_summary, Accumulator};
 use super::report_trace::{report_hash, ReportTrace, Stage};
 use super::*;
-use crate::store::usage_reports::{chart_documents, now, ReportLease};
+use crate::store::usage_reports::{chart_documents, now, track_report_pressure, ReportLease};
 use layer2_core::sandbox_metrics::*;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 impl MetricsWorkers {
+    pub(super) async fn retire_reports(&self) {
+        loop {
+            let delay = match self.store.prune_cache(now()).await {
+                Ok(()) => 2,
+                Err(error) => {
+                    tracing::warn!(%error, "sandbox report retirement deferred");
+                    10
+                }
+            };
+            tokio::time::sleep(Duration::from_secs(delay)).await;
+        }
+    }
+
     pub(super) async fn reports(&self, slot: u8) {
         let slot = format!("report:{slot}");
         let mut work = self.store.report_work();
@@ -22,10 +35,10 @@ impl MetricsWorkers {
             match self.store.claim_report(&slot, &holder).await {
                 Ok(Some(lease)) => {
                     let start = std::time::Instant::now();
-                    let generation = tokio::time::timeout(
+                    let (generation, pressure) = track_report_pressure(tokio::time::timeout(
                         Duration::from_secs(self.store.budgets.report_seconds),
                         self.generate(&lease),
-                    )
+                    ))
                     .await;
                     let failure_class = match &generation {
                         Err(_) => "deadline",
@@ -34,12 +47,30 @@ impl MetricsWorkers {
                         Ok(Err(MetricsError::Busy)) => "budget",
                         Ok(Err(MetricsError::Expired)) => "expired",
                         Ok(Err(MetricsError::Forbidden | MetricsError::NotFound)) => "authority",
-                        Ok(Err(MetricsError::ViewDisabled)) => "disabled",
+                        Ok(Err(MetricsError::ViewDisabled | MetricsError::ReceiptsDisabled)) => {
+                            "disabled"
+                        }
                         Ok(Err(MetricsError::Invalid(_))) => "invalid",
                     };
                     let result = generation.unwrap_or(Err(MetricsError::Unavailable));
                     let generation_ms = start.elapsed().as_millis() as u64;
                     let digest = report_hash(&lease.report.report_id);
+                    if pressure && matches!(result, Err(MetricsError::Busy)) {
+                        match self.store.defer_for_pressure(&lease).await {
+                            Ok(true) => {
+                                tracing::info!(report_hash = %digest, generation_ms,
+                                    "sandbox report deferred after pool pressure");
+                                continue;
+                            }
+                            Err(error) => {
+                                // The write may already have committed. Let the fenced
+                                // lease expire instead of publishing an ambiguous failure.
+                                tracing::warn!(%error, "sandbox report deferral unconfirmed");
+                                continue;
+                            }
+                            Ok(false) => {}
+                        }
+                    }
                     if let Err(error) = &result {
                         tracing::warn!(error=%error, "sandbox report generation failed");
                     }
@@ -98,6 +129,8 @@ impl MetricsWorkers {
         lease: &ReportLease,
         trace: &mut ReportTrace,
     ) -> Result<Report> {
+        let overall_deadline =
+            std::time::Instant::now() + Duration::from_secs(self.store.budgets.report_seconds);
         let mut report = lease.report.clone();
         let mut snapshot = trace.stage(Stage::Inventory, self.store.snapshot()).await?;
         if self.enabled {
@@ -119,6 +152,13 @@ impl MetricsWorkers {
         let mut watermark = Sha256::new();
         let mut after = None;
         let mut source_complete = self.enabled;
+        let mut totals = self.store.projections_allowed(&report).then(|| {
+            cma_am_reporting::TotalProjection::new(
+                &report.report_id,
+                lease.generation,
+                &lease.holder,
+            )
+        });
         loop {
             let page = trace
                 .stage(
@@ -323,6 +363,9 @@ impl MetricsWorkers {
                     .remove(item.state.sandbox_id.as_str())
                     .ok_or(MetricsError::Unavailable)?;
                 let row = a.row(item, live.get(item.state.sandbox_id.as_str()), &report);
+                if let Some(totals) = &mut totals {
+                    totals.add_member(&report, &row.sandbox_id, &a.buckets, &a.expectations)?;
+                }
                 let mut charts = Vec::new();
                 for metric in [Metric::Cpu, Metric::Memory, Metric::Disk] {
                     charts.extend(chart_documents(
@@ -335,19 +378,25 @@ impl MetricsWorkers {
                     )?);
                 }
                 add_summary(&mut summary, &row, &mut aggregate, &a);
-                pending_rows.push(row);
+                let status_sort =
+                    crate::store::usage_reports::lifecycle::ReportStatusClass::from_inventory(item)
+                        .sort_key();
+                pending_rows.push((row, status_sort));
                 pending_charts.extend(charts);
                 if pending_rows.len() == 100 {
                     trace
                         .stage(
                             Stage::Write,
-                            self.store.write_prepared_report_chunk(
+                            self.store.write_classified_report_chunk(
                                 lease,
                                 &pending_rows,
                                 std::mem::take(&mut pending_charts),
                             ),
                         )
                         .await?;
+                    if let Some(totals) = &mut totals {
+                        totals.acknowledge_source(pending_rows.len())?;
+                    }
                     pending_rows.clear();
                 }
             }
@@ -355,13 +404,16 @@ impl MetricsWorkers {
                 trace
                     .stage(
                         Stage::Write,
-                        self.store.write_prepared_report_chunk(
+                        self.store.write_classified_report_chunk(
                             lease,
                             &pending_rows,
                             pending_charts,
                         ),
                     )
                     .await?;
+                if let Some(totals) = &mut totals {
+                    totals.acknowledge_source(pending_rows.len())?;
+                }
             }
         }
         summary.measured = Some(aggregate.measured(report.as_of, summary.running_count > 0));
@@ -413,6 +465,13 @@ impl MetricsWorkers {
             memory_covered=aggregate.totals[1].covered_seconds,disk_covered=aggregate.totals[2].covered_seconds,
             "sandbox report coverage");
         report.summary = Some(summary);
+        trace
+            .stage(
+                Stage::Write,
+                self.store
+                    .prepare_aggregate_projections(lease, &report, totals, overall_deadline),
+            )
+            .await?;
         trace
             .stage(Stage::Authority, self.store.reauthorize(&report))
             .await?;

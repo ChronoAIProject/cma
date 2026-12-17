@@ -1,440 +1,500 @@
+use super::cleanup_scheduling_tests::{admit_stopped, ScopedDeleteFixture};
 use super::*;
-use layer2_core::sandbox::store::WorkspaceAdmissionStore;
-use layer2_core::sandbox::{SandboxCheckpointConversation, SandboxCheckpointRef};
-use layer3_adapter::{CheckpointReceipt, ConversationSnapshot, WriterState};
-use sha2::{Digest, Sha256};
-mod public_api;
+use crate::sandbox::agent_worker::ScheduleOutcome;
+use crate::sandbox::native_retire::{RetirementPublication, RetirementReceipt};
+use layer2_core::agent_ownership::AgentPlacementTarget;
+use layer2_core::sandbox::lifecycle::MajorOpKind;
+use layer2_core::sandbox::store::{AgentControlResult, AgentControlStoreError};
+use layer2_core::sandbox::{
+    plan_agent_worktree_recovery, AgentCleanupDebt, AgentWorktreeRecoveryContext, TypedFailure,
+};
+use layer2_core::{Authorization, Caller, Capability};
+use layer3_adapter::WorktreeRequest;
 
-async fn completed_retirement(harness: &Harness, remove_runtime: bool) {
-    let mut parent = harness
-        .store
-        .get_sandbox(&harness.workspace.sandbox_id)
+mod paused_stop;
+mod public_api;
+mod stopped_worktree;
+
+async fn assert_preparing_physical_stop_refused(
+    fixture: &ScopedDeleteFixture,
+    source: &Harness,
+    scope: &layer2_core::agent_ownership::WorkScope<'_>,
+    candidate: &layer2_core::agent_ownership::ScopedCandidate<AgentId>,
+) {
+    use layer2_core::sandbox::store::{
+        AgentWorkPublicationLineage, AgentWorkPublicationParents, SandboxStoreError,
+    };
+    use mongodb::bson::{doc, Document};
+    let store = &fixture.harness.store;
+    let agent = fixture.harness.stored(&candidate.id).await;
+    let workspaces = fixture.database.collection::<Document>("workspaces");
+    assert_eq!(workspaces.update_one(doc! {"_id": agent.workspace_id.as_str()}, doc! {"$set": {"status": "preparing", "record.status": "preparing", "work_pending": true}}).await.unwrap().matched_count, 1);
+    let lease = store
+        .claim_before_local_settlement_for_test(candidate, scope.member_instance_id)
+        .await;
+    let claimed = fixture.harness.stored(&candidate.id).await;
+    assert_eq!(claimed.operation_lease(), Some(&lease));
+    let parent = store
+        .get_sandbox(&claimed.sandbox_id)
         .await
         .unwrap()
         .unwrap();
-    let expected = parent.revision;
-    let stamp = rfc3339_at(harness.now + Duration::from_secs(10));
-    if remove_runtime {
-        harness.adapter.teardown(&harness.runtime).await.unwrap();
-    }
-    parent.begin_retirement(stamp.clone()).unwrap();
-    harness
+    let workspace = store
+        .get_workspace(&claimed.workspace_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let tree = store
+        .get_worktree(&claimed.worktree_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(workspace.status, WorkspaceStatus::Preparing);
+    let before = fixture.row(&claimed.id).await;
+    let history = store.agent_log(&claimed.id, 0, 32).await.unwrap();
+    let (_, ack) = public_api::bootstrap_stop_ack(source, &claimed.id, &workspace.id, &lease).await;
+    assert_eq!(
+        store
+            .settle_scoped_owner_stop(
+                &claimed,
+                &lease,
+                &ack,
+                &AgentWorkPublicationParents {
+                    sandbox_revision: parent.revision,
+                    workspace_revision: workspace.revision,
+                    worktree_revision: tree.revision,
+                    lineage: AgentWorkPublicationLineage::Authorized,
+                },
+                layer2_core::now_rfc3339()
+            )
+            .await,
+        Err(SandboxStoreError::Conflict)
+    );
+    assert_eq!(fixture.row(&claimed.id).await, before);
+    assert_eq!(store.agent_log(&claimed.id, 0, 32).await.unwrap(), history);
+    assert_eq!(fixture.harness.stored(&claimed.id).await, claimed);
+}
+
+use paused_stop::{
+    park_parent, publish_retirement, release_original_home, seal_retirement, stop_lease,
+    stop_request,
+};
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn retired_sandbox_deletes_an_agent_stopped_during_first_worktree_creation() {
+    let fixture = ScopedDeleteFixture::new().await;
+    let harness = &fixture.harness;
+    let origin = AgentOrigin::Lifecycle {
+        operation_id: "interrupted-startup".into(),
+    };
+    let creation_key = format!(
+        "lifecycle:{}",
+        layer2_core::profiles::content_digest(&origin).unwrap()
+    );
+    let admission = harness
         .store
-        .save_sandbox(expected, parent.clone())
+        .admit_agent(AgentAdmission {
+            binding: None,
+            created_by: None,
+            owner: harness.workspace.owner.clone(),
+            workspace_id: harness.workspace.id.clone(),
+            agent_id: AgentId::generate(),
+            worktree_id: WorktreeId::generate(),
+            profile: agent_profile(Vec::new()),
+            capabilities: RuntimeCapabilities::new([RuntimeCapability::Conversation]),
+            title: None,
+            first_message: None,
+            origin,
+            creation_key,
+            event_at: rfc3339_at(harness.now),
+        })
         .await
         .unwrap();
-    let expected = parent.revision;
-    parent.runtime = None;
-    parent.credential.delivered = false;
-    parent.credential.current = None;
-    parent
-        .transition(SandboxStatus::Retired, stamp.clone(), None)
+    let starting = &admission.creation().agent;
+    let startup = fixture.lease(&starting.id).await;
+    assert_eq!(startup.op_kind, MajorOpKind::StartAgent);
+    let tree = harness
+        .store
+        .get_worktree(&starting.worktree_id)
+        .await
+        .unwrap()
         .unwrap();
-    parent
-        .work
-        .schedule(layer2_core::sandbox::SandboxWorkStep::WaitForPurge, stamp);
-    assert_eq!(parent.validate(), Ok(()));
-    harness.store.save_sandbox(expected, parent).await.unwrap();
+    assert_eq!(tree.status, WorktreeStatus::Creating);
+    let stopping = harness
+        .store
+        .schedule_agent_stop(stop_request(starting, AgentStopReason::Owner))
+        .await
+        .unwrap()
+        .into_agent();
+    assert!(stop_lease(&stopping).op_fence > startup.op_fence);
+    let candidate = fixture.candidate(&starting.id).await;
+    assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Completed);
+    let stopped = harness.stored(&starting.id).await;
+    assert_eq!(stopped.status, AgentStatus::Stopped);
+    assert_eq!(stopped.stop_reason, Some(AgentStopReason::Owner));
+    assert!(stopped.operation_lease().is_none());
+    assert!(stopped.has_no_runtime_effects());
+
+    park_parent(harness, &stopped, false).await;
+    let before_seal = harness.backend.requests().await;
+    let receipt = seal_retirement(&harness.store, &stopped).await;
+    assert_eq!(harness.backend.requests().await, before_seal);
+    assert_retirement_pending(&fixture, &receipt, true).await;
+    finish_retirement(&fixture, &receipt).await;
+
+    let deleted = harness.stored(&stopped.id).await;
+    assert_eq!(deleted.status, AgentStatus::Deleted);
+    assert!(deleted.operation_lease().is_none());
+    assert_eq!(deleted.work.original_open, stopped.work.original_open);
+    assert_eq!(deleted.work.receipts, stopped.work.receipts);
+    assert_eq!(deleted.conversation.conversation_id, None);
+    assert_worktree_removed(&fixture, &tree.id).await;
+    fixture.database.drop().await.unwrap();
 }
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn retired_sandbox_agent_delete_removes_records_without_recreating_runtime_or_fabricating_receipts(
 ) {
     for (remove_runtime, retained_turn) in [(true, false), (true, true), (false, true)] {
-        let harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
-        let admitted = harness.admit("retired-delete", Vec::new()).await;
-        let ready = harness.drive_ready(&admitted.id).await;
-        harness
-            .store
-            .schedule_agent_stop(layer2_core::sandbox::store::AgentStopRequest {
-                target: AgentControlTarget::from(&ready),
-                reason: AgentStopReason::Owner,
-                requested_at: rfc3339_at(harness.now + Duration::from_secs(5)),
-            })
-            .await
-            .unwrap();
-        for _ in 0..3 {
-            assert!(harness
-                .worker
-                .run_one(&ready.id, harness.now + Duration::from_secs(5))
-                .await
-                .unwrap());
+        let fixture = ScopedDeleteFixture::new().await;
+        let harness = &fixture.harness;
+        let mut stopped = admit_stopped(&fixture, "retired-delete").await;
+        let retained_turn_sequence = if retained_turn {
+            let turn = retain_retirement_history(&fixture, &stopped).await;
+            stopped = harness.stored(&stopped.id).await;
+            assert_eq!(stopped.conversation.active_turn, Some(turn));
+            Some(turn)
+        } else {
+            None
+        };
+        let before = harness.store.agent_log(&stopped.id, 0, 40).await.unwrap();
+        park_parent(harness, &stopped, false).await;
+        if remove_runtime {
+            harness.adapter.teardown(&harness.runtime).await.unwrap();
         }
-        let mut stopped = harness.stored(&ready.id).await;
-        assert_eq!(stopped.status, AgentStatus::Stopped);
-        if retained_turn {
-            let revision = stopped.revision;
-            stopped.conversation.active_turn = Some(9);
-            stopped.revision += 1;
-            harness
-                .store
-                .save_agent(revision, stopped.clone())
-                .await
-                .unwrap();
-        }
-        completed_retirement(&harness, remove_runtime).await;
-        let before = harness.backend.requests().await.len();
-        harness
-            .store
-            .schedule_agent_delete(AgentDeleteRequest {
-                target: AgentControlTarget::from(&stopped),
-                requested_at: rfc3339_at(harness.now + Duration::from_secs(11)),
-            })
-            .await
-            .unwrap();
-        for _ in 0..4 {
-            harness
-                .worker
-                .run_one(&ready.id, harness.now + Duration::from_secs(11))
-                .await
-                .unwrap();
-        }
-        let deleted = harness.stored(&ready.id).await;
-        assert_eq!(
-            deleted.status,
-            if remove_runtime {
-                AgentStatus::Deleted
-            } else {
-                AgentStatus::Stopped
-            }
-        );
+        let requests = harness.backend.requests().await;
+        let receipt = seal_retirement(&harness.store, &stopped).await;
+        assert_retirement_pending(&fixture, &receipt, !remove_runtime).await;
+        let deleted = harness.stored(&stopped.id).await;
+        assert_eq!(deleted.status, AgentStatus::Deleted);
+        assert_eq!(deleted.work.original_open, stopped.work.original_open);
         assert_eq!(deleted.work.receipts, stopped.work.receipts);
-        assert_eq!(
-            deleted.conversation.active_turn,
-            stopped.conversation.active_turn
-        );
         assert_eq!(
             deleted.conversation.conversation_id,
             stopped.conversation.conversation_id
         );
-        assert_eq!(harness.backend.requests().await.len(), before);
-        let worktree = harness
-            .store
-            .get_worktree(&ready.worktree_id)
-            .await
-            .unwrap()
-            .unwrap();
+        assert_eq!(deleted.conversation.active_turn, None);
+        let after = harness.store.agent_log(&stopped.id, 0, 40).await.unwrap();
+        assert!(after.starts_with(&before));
+        let interrupted = after[before.len()..]
+            .iter()
+            .filter_map(|entry| match entry.kind {
+                AgentLogKind::TurnInterrupted { turn_sequence } => Some(turn_sequence),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
         assert_eq!(
-            worktree.status,
-            if remove_runtime {
-                WorktreeStatus::Removed
-            } else {
-                WorktreeStatus::Ready
-            }
+            interrupted,
+            retained_turn_sequence.into_iter().collect::<Vec<_>>()
         );
+        let replay = harness
+            .store
+            .schedule_agent_delete(AgentDeleteRequest {
+                target: AgentControlTarget::from(&deleted),
+                requested_at: layer2_core::now_rfc3339(),
+            })
+            .await
+            .unwrap();
+        assert!(matches!(replay, AgentControlResult::Existing(agent) if agent == deleted));
+        assert_eq!(
+            harness.store.agent_log(&stopped.id, 0, 40).await.unwrap(),
+            after
+        );
+        assert_eq!(harness.backend.requests().await, requests);
+        assert_worktree_removed(&fixture, &deleted.worktree_id).await;
+        if remove_runtime {
+            release_original_home(harness, &receipt).await;
+            assert!(matches!(
+                publish_retirement(&harness.store, &receipt).await,
+                RetirementPublication::Retired { .. }
+            ));
+        }
+        fixture.database.drop().await.unwrap();
     }
 }
 
-#[tokio::test]
-async fn retired_sandbox_workspace_removal_requires_provider_absence_and_finishes_pending_work() {
-    use crate::sandbox::workspace_worker::{
-        WorkspaceWorker, WorkspaceWorkerConfig, WorkspaceWorkerDependencies,
-    };
-    for remove_runtime in [true, false] {
-        let harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
-        completed_retirement(&harness, remove_runtime).await;
-        harness
-            .store
-            .begin_workspace_removal(
-                &harness.workspace.id,
-                &harness.workspace.owner,
-                rfc3339_at(harness.now + Duration::from_secs(11)),
-            )
-            .await
-            .unwrap();
-        let before = harness.backend.requests().await.len();
-        let worker = WorkspaceWorker::new(
-            WorkspaceWorkerDependencies {
-                store: harness.store.clone(),
-                adapter: harness.adapter.clone(),
+async fn retain_retirement_history(fixture: &ScopedDeleteFixture, stopped: &Agent) -> u64 {
+    use layer2_core::sandbox::AgentLogEntry;
+    use mongodb::bson::{doc, serialize_to_document, Document};
+
+    // Model a historical Stop that retained an unfinished turn and its exact history.
+    let turn = stopped.conversation.last_seq + 1;
+    let history = fixture.database.collection::<Document>("agent_log");
+    for (seq, kind) in [
+        (
+            turn,
+            AgentLogKind::TurnStarted {
+                model: None,
+                turn_sequence: turn,
+                origin_key: None,
             },
-            WorkspaceWorkerConfig::new("retired-cleanup", DEPLOYMENT_ID),
-        );
-        worker
-            .run_one(&harness.workspace.id, harness.now + Duration::from_secs(11))
-            .await
-            .unwrap();
-        let workspace = harness
-            .store
-            .get_workspace(&harness.workspace.id)
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(
-            workspace.status,
-            if remove_runtime {
-                WorkspaceStatus::Removed
-            } else {
-                WorkspaceStatus::Removing
-            }
-        );
-        assert_eq!(harness.backend.requests().await.len(), before);
-    }
-}
-
-async fn retire_paused_parent(harness: &Harness, ready: &Agent, remove_runtime: bool) {
-    retire_paused_parent_with_pending_stop(harness, ready, remove_runtime, None).await;
-}
-
-async fn retire_paused_parent_with_pending_stop(
-    harness: &Harness,
-    ready: &Agent,
-    remove_runtime: bool,
-    reason: Option<AgentStopReason>,
-) {
-    let stamp = rfc3339_at(harness.now + Duration::from_secs(5));
-    let mut paused = ready.clone();
-    paused
-        .transition(AgentStatus::Paused, stamp.clone(), None)
-        .unwrap();
-    harness
-        .store
-        .save_agent(ready.revision, paused)
-        .await
-        .unwrap();
-    if let Some(reason) = reason {
-        let paused = harness.stored(&ready.id).await;
-        harness
-            .store
-            .schedule_agent_stop(layer2_core::sandbox::store::AgentStopRequest {
-                target: AgentControlTarget::from(&paused),
-                reason,
-                requested_at: stamp.clone(),
+        ),
+        (
+            turn + 1,
+            AgentLogKind::OwnerMessage {
+                content: "Retained retirement test turn".into(),
+            },
+        ),
+    ] {
+        let entry = AgentLogEntry {
+            agent_id: stopped.id.clone(),
+            seq,
+            appended_at: stopped.stopped_at.clone().unwrap(),
+            kind,
+        };
+        history
+            .insert_one(doc! {
+                "_id": format!("{}:{seq:020}", stopped.id), "document_schema_version": 1_i64,
+                "agent_id": stopped.id.as_str(), "seq": i64::try_from(seq).unwrap(),
+                "record": serialize_to_document(&entry).unwrap(),
             })
             .await
             .unwrap();
     }
-    if remove_runtime {
-        harness.adapter.teardown(&harness.runtime).await.unwrap();
-    }
-    let mut sandbox = harness
-        .store
-        .get_sandbox(&ready.sandbox_id)
-        .await
-        .unwrap()
-        .unwrap();
-    let revision = sandbox.revision;
-    let archive = b"retained conversation".to_vec();
-    let conversation_id = ready.conversation.conversation_id.clone().unwrap();
-    let conversation = SandboxCheckpointConversation::new(
-        ready.id.clone(),
-        conversation_id.clone(),
-        ConversationSnapshot {
-            conversation_id,
-            archive_sha256: format!("{:x}", Sha256::digest(&archive)),
-            archive,
-        },
-    )
-    .unwrap();
-    sandbox.lifecycle.checkpoints.latest = Some(
-        SandboxCheckpointRef::seal(
-            &CheckpointReceipt {
-                epoch: 1,
-                object_reference: "checkpoint/paused".into(),
-                sha256: "a".repeat(64),
-                writers: WriterState::Resumed,
-            },
-            &[conversation],
-            stamp.clone(),
-        )
-        .unwrap(),
-    );
-    sandbox.runtime = None;
-    sandbox.status = SandboxStatus::Paused;
-    sandbox.begin_retirement(stamp).unwrap();
-    harness.store.save_sandbox(revision, sandbox).await.unwrap();
+    let end = i64::try_from(turn + 1).unwrap();
+    let revision = i64::try_from(stopped.revision + 1).unwrap();
+    assert_eq!(fixture.database.collection::<Document>("agents").update_one(
+        doc! {"_id": stopped.id.as_str(), "revision": i64::try_from(stopped.revision).unwrap()},
+        doc! {"$set": {"revision": revision, "record.revision": revision,
+            "last_seq": end, "record.conversation.last_seq": end,
+            "record.conversation.active_turn": i64::try_from(turn).unwrap()},
+            "$unset": {"agent_log_integrity_v1": "", "agent_message_checkpoint": ""}},
+    ).await.unwrap().matched_count, 1);
+    turn
 }
 
 #[tokio::test]
-async fn owner_stop_before_retirement_survives_worker_restart_and_preserves_original_reason() {
-    use crate::sandbox::worker::LiveAgentStopper;
-    let harness = Harness::with_generation(Arc::new(EmptyAgentSkillResolver), 4).await;
-    let admitted = harness.admit("pending-owner-stop", Vec::new()).await;
-    let ready = harness.drive_ready(&admitted.id).await;
-    retire_paused_parent_with_pending_stop(&harness, &ready, true, Some(AgentStopReason::Owner))
-        .await;
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn retired_home_settles_failed_worktree_debt_only_after_observing_runtime_absence() {
+    for (remove_runtime, release_home, changed) in [
+        (true, true, None),
+        (false, true, None),
+        (true, false, None),
+        (true, true, Some("operation")),
+        (true, true, Some("digest")),
+    ] {
+        let fixture = ScopedDeleteFixture::new().await;
+        let harness = &fixture.harness;
+        let mut failed = harness.admit("retired-first-worktree", Vec::new()).await;
+        let mut tree = harness
+            .store
+            .get_worktree(&failed.worktree_id)
+            .await
+            .unwrap()
+            .unwrap();
+        let request = WorktreeRequest::new(
+            format!("worktree:{}:{}:add:v1", harness.workspace.name, tree.name),
+            harness.workspace.name.clone(),
+            tree.name.clone(),
+            tree.base_commit.clone(),
+        );
+        let agent_revision = failed.revision;
+        let tree_revision = tree.revision;
+        let at = layer2_core::now_rfc3339();
+        failed.work.settle(at.clone());
+        failed
+            .fail(
+                TypedFailure {
+                    class: "agent_runtime_rejected".into(),
+                    detail: "runtime_mutation_outcome_unknown: synthetic Worktree refusal".into(),
+                },
+                at.clone(),
+            )
+            .unwrap();
+        let mut debt = AgentCleanupDebt::worktree(request.operation_id, request.request_sha256);
+        match changed {
+            Some("operation") => debt.operation_id = "worktree:project:wt-2:add:v1".into(),
+            Some("digest") => debt.request_sha256 = "b".repeat(64),
+            None => {}
+            _ => unreachable!(),
+        }
+        failed.work.cleanup_debt.push(debt.clone());
+        tree.transition(WorktreeStatus::Failed).unwrap();
+        harness
+            .store
+            .save_worktree(tree_revision, tree.clone())
+            .await
+            .unwrap();
+        let authority = fixture
+            .coordinator
+            .acquire_target(&AgentPlacementTarget {
+                agent_id: failed.id.clone(),
+                sandbox_id: failed.sandbox_id.clone(),
+            })
+            .await
+            .unwrap()
+            .unwrap();
+        authority
+            .run(harness.store.save_agent(agent_revision, failed.clone()))
+            .await
+            .unwrap()
+            .unwrap();
+        let workspace = harness
+            .store
+            .get_workspace(&failed.workspace_id)
+            .await
+            .unwrap()
+            .unwrap();
+        let sandbox = harness
+            .store
+            .get_sandbox(&failed.sandbox_id)
+            .await
+            .unwrap()
+            .unwrap();
+        let caller = Caller::new(
+            failed.owner.clone(),
+            Authorization::new([Capability::UseOwnSandboxes]),
+        );
+        let recovery = plan_agent_worktree_recovery(
+            AgentWorktreeRecoveryContext {
+                agent: &failed,
+                worktree: &tree,
+                workspace: &workspace,
+                sandbox: &sandbox,
+                caller: &caller,
+                live_agents: 0,
+            },
+            "first-worktree-recovery",
+            &WorktreeId::generate(),
+            at,
+        );
+        if changed.is_some() {
+            assert!(matches!(
+                recovery,
+                Err(AgentControlStoreError::WorktreeRecoveryConflict)
+            ));
+        } else {
+            let planned = recovery.unwrap().expect("exact Worktree debt");
+            let evidence = &planned
+                .agent
+                .work
+                .worktree_recoveries
+                .last()
+                .unwrap()
+                .original_cleanup_debt;
+            assert_eq!(evidence.operation_id, debt.operation_id);
+            assert_eq!(evidence.request_sha256, debt.request_sha256);
+        }
+        park_parent(harness, &failed, false).await;
+        if remove_runtime {
+            harness.adapter.teardown(&harness.runtime).await.unwrap();
+        }
+        let before = harness.backend.requests().await;
+        let receipt = seal_retirement(&harness.store, &failed).await;
+        assert_retirement_pending(&fixture, &receipt, !remove_runtime).await;
+        let deleted = harness.stored(&failed.id).await;
+        assert_eq!(deleted.status, AgentStatus::Deleted);
+        assert_eq!(deleted.work.cleanup_debt, failed.work.cleanup_debt);
+        assert_eq!(deleted.work.receipts, failed.work.receipts);
+        assert_worktree_removed(&fixture, &tree.id).await;
+        if remove_runtime && release_home {
+            release_original_home(harness, &receipt).await;
+            assert!(matches!(
+                publish_retirement(&harness.store, &receipt).await,
+                RetirementPublication::Retired { .. }
+            ));
+        }
+        assert_eq!(harness.backend.requests().await, before);
+        fixture.database.drop().await.unwrap();
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn retired_sandbox_workspace_removal_requires_provider_absence_and_finishes_pending_work() {
+    for remove_runtime in [true, false] {
+        let fixture = ScopedDeleteFixture::new().await;
+        let harness = &fixture.harness;
+        let stopped = admit_stopped(&fixture, "retired-workspace").await;
+        park_parent(harness, &stopped, false).await;
+        if remove_runtime {
+            harness.adapter.teardown(&harness.runtime).await.unwrap();
+        }
+        let before = harness.backend.requests().await;
+        let receipt = seal_retirement(&harness.store, &stopped).await;
+        assert_retirement_pending(&fixture, &receipt, !remove_runtime).await;
+        let workspace = harness
+            .store
+            .get_workspace(&stopped.workspace_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(workspace.status, WorkspaceStatus::Removed);
+        assert!(workspace.removed_at.is_some());
+        assert_worktree_removed(&fixture, &stopped.worktree_id).await;
+        if remove_runtime {
+            release_original_home(harness, &receipt).await;
+            assert!(matches!(
+                publish_retirement(&harness.store, &receipt).await,
+                RetirementPublication::Retired { .. }
+            ));
+        }
+        assert_eq!(harness.backend.requests().await, before);
+        fixture.database.drop().await.unwrap();
+    }
+}
+
+async fn assert_retirement_pending(
+    fixture: &ScopedDeleteFixture,
+    receipt: &RetirementReceipt,
+    runtime_present: bool,
+) {
+    let harness = &fixture.harness;
+    let inventory = harness.adapter.runtime_inventory().await.unwrap();
+    assert_eq!(
+        inventory
+            .iter()
+            .any(|runtime| runtime.sandbox_id == receipt.sandbox_id.as_str()),
+        runtime_present,
+    );
+    assert_eq!(
+        publish_retirement(&harness.store, receipt).await,
+        RetirementPublication::Pending,
+    );
     let parent = harness
         .store
-        .get_sandbox(&ready.sandbox_id)
+        .get_sandbox(&receipt.sandbox_id)
         .await
         .unwrap()
         .unwrap();
-    let stopper = crate::sandbox::live_agent_stopper::DurableLiveAgentStopper::new(
-        harness.store.clone(),
-        harness.registry.clone(),
-    );
-    for _ in 0..2 {
-        assert!(stopper
-            .stop_live_agents(&parent, None, "retirement")
-            .await
-            .is_err());
-        assert_eq!(
-            harness.stored(&ready.id).await.requested_stop_reason,
-            Some(AgentStopReason::Owner)
-        );
-    }
-    let now = harness.now + Duration::from_secs(6);
-    assert!(harness.worker.run_one(&ready.id, now).await.unwrap());
-    assert_eq!(
-        harness.stored(&ready.id).await.work.step,
-        AgentWorkStep::CloseProcess
-    );
-    let before = harness.backend.requests().await.len();
-    let registry = Arc::new(LiveAgentRegistry::default());
-    let worker = AgentWorker::new(
-        AgentWorkerDependencies {
-            store: harness.store.clone(),
-            adapter: harness.adapter.clone(),
-            skills: Arc::new(EmptyAgentSkillResolver),
-            registry: registry.clone(),
-            updates: harness.updates.clone(),
-            operations: AgentOperationService::new(harness.store.clone(), registry),
-        },
-        AgentWorkerConfig::new("replacement-worker", DEPLOYMENT_ID),
-    );
-    for _ in 0..2 {
-        assert!(worker.run_one(&ready.id, now).await.unwrap());
-    }
-    let stopped = harness.stored(&ready.id).await;
-    assert_eq!(stopped.status, AgentStatus::Stopped);
-    assert_eq!(stopped.stop_reason, Some(AgentStopReason::Owner));
-    assert_eq!(
-        stopped.conversation.conversation_id,
-        ready.conversation.conversation_id
-    );
-    assert_eq!(stopped.work.receipts, ready.work.receipts);
-    assert_eq!(harness.backend.requests().await.len(), before);
-    assert!(harness
-        .adapter
-        .runtime_inventory()
-        .await
-        .unwrap()
-        .is_empty());
-    stopper
-        .stop_live_agents(&parent, None, "retirement")
-        .await
-        .unwrap();
+    assert_eq!(parent.status, SandboxStatus::Retiring);
+    assert!(parent.purge_after.is_none());
 }
 
-#[tokio::test]
-async fn retirement_after_pause_stops_agent_without_adopting_or_recreating_runtime() {
-    let harness = Harness::with_generation(Arc::new(EmptyAgentSkillResolver), 4).await;
-    let admitted = harness.admit("paused-retirement", Vec::new()).await;
-    let ready = harness.drive_ready(&admitted.id).await;
-    retire_paused_parent(&harness, &ready, true).await;
-    let paused = harness.stored(&ready.id).await;
-    let receipt_count = paused.work.receipts.len();
-    let before_requests = harness.backend.requests().await.len();
-    harness
-        .store
-        .schedule_agent_stop(layer2_core::sandbox::store::AgentStopRequest {
-            target: AgentControlTarget::from(&paused),
-            reason: AgentStopReason::SandboxRetired,
-            requested_at: rfc3339_at(harness.now + Duration::from_secs(6)),
-        })
-        .await
-        .unwrap();
-    for _ in 0..3 {
-        assert!(harness
-            .worker
-            .run_one(&ready.id, harness.now + Duration::from_secs(6))
-            .await
-            .unwrap());
-    }
-    let stopped = harness.stored(&ready.id).await;
-    assert_eq!(stopped.status, AgentStatus::Stopped);
-    assert_eq!(stopped.stop_reason, Some(AgentStopReason::SandboxRetired));
-    assert_eq!(stopped.work.step, AgentWorkStep::None);
-    assert_eq!(stopped.work.receipts.len(), receipt_count);
-    assert_eq!(
-        stopped.conversation.conversation_id,
-        ready.conversation.conversation_id
-    );
-    assert_eq!(
-        stopped.conversation.runtime_generation,
-        ready.conversation.runtime_generation
-    );
-    assert_eq!(harness.backend.requests().await.len(), before_requests);
-    assert!(harness
-        .adapter
-        .runtime_inventory()
-        .await
-        .unwrap()
-        .is_empty());
-    assert!(harness.registry.resolve(&Harness::target(&ready)).is_none());
-    let logs = harness.store.agent_log(&ready.id, 0, 40).await.unwrap();
-    assert!(
-        matches!(logs.last().map(|entry| &entry.kind), Some(AgentLogKind::Stopped { reason }) if reason == "sandbox_retired")
-    );
+async fn finish_retirement(fixture: &ScopedDeleteFixture, receipt: &RetirementReceipt) {
+    let harness = &fixture.harness;
+    harness.adapter.teardown(&harness.runtime).await.unwrap();
+    let after_teardown = harness.backend.requests().await;
+    release_original_home(harness, receipt).await;
+    assert!(matches!(
+        publish_retirement(&harness.store, receipt).await,
+        RetirementPublication::Retired { .. }
+    ));
+    assert_eq!(harness.backend.requests().await, after_teardown);
 }
 
-#[tokio::test]
-async fn retiring_agent_without_checkpoint_provenance_keeps_cleanup_pending() {
-    let harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
-    let admitted = harness.admit("unproven-retirement", Vec::new()).await;
-    let ready = harness.drive_ready(&admitted.id).await;
-    retire_paused_parent(&harness, &ready, true).await;
-    let mut sandbox = harness
-        .store
-        .get_sandbox(&ready.sandbox_id)
-        .await
-        .unwrap()
-        .unwrap();
-    let revision = sandbox.revision;
-    sandbox.lifecycle.checkpoints.latest = None;
-    sandbox.revision += 1;
-    harness.store.save_sandbox(revision, sandbox).await.unwrap();
-    let paused = harness.stored(&ready.id).await;
-    harness
-        .store
-        .schedule_agent_stop(layer2_core::sandbox::store::AgentStopRequest {
-            target: AgentControlTarget::from(&paused),
-            reason: AgentStopReason::SandboxRetired,
-            requested_at: rfc3339_at(harness.now + Duration::from_secs(6)),
-        })
-        .await
-        .unwrap();
-    for _ in 0..2 {
-        assert!(harness
-            .worker
-            .run_one(&ready.id, harness.now + Duration::from_secs(6))
+async fn assert_worktree_removed(fixture: &ScopedDeleteFixture, id: &WorktreeId) {
+    assert_eq!(
+        fixture
+            .harness
+            .store
+            .get_worktree(id)
             .await
-            .unwrap());
-    }
-    let pending = harness.stored(&ready.id).await;
-    assert_eq!(pending.status, AgentStatus::Paused);
-    assert_eq!(pending.work.step, AgentWorkStep::CloseProcess);
-    assert_eq!(pending.work.attempts, 1);
-    assert_eq!(pending.work.receipts, ready.work.receipts);
-}
-
-#[tokio::test]
-async fn retiring_agent_does_not_treat_a_missing_binding_as_provider_runtime_absence() {
-    let harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
-    let admitted = harness.admit("runtime-still-present", Vec::new()).await;
-    let ready = harness.drive_ready(&admitted.id).await;
-    retire_paused_parent(&harness, &ready, false).await;
-    let paused = harness.stored(&ready.id).await;
-    harness
-        .store
-        .schedule_agent_stop(layer2_core::sandbox::store::AgentStopRequest {
-            target: AgentControlTarget::from(&paused),
-            reason: AgentStopReason::SandboxRetired,
-            requested_at: rfc3339_at(harness.now + Duration::from_secs(6)),
-        })
-        .await
-        .unwrap();
-    for _ in 0..2 {
-        assert!(harness
-            .worker
-            .run_one(&ready.id, harness.now + Duration::from_secs(6))
-            .await
-            .unwrap());
-    }
-    let pending = harness.stored(&ready.id).await;
-    assert_eq!(pending.status, AgentStatus::Paused);
-    assert_eq!(pending.work.step, AgentWorkStep::CloseProcess);
-    assert_eq!(pending.work.attempts, 1);
-    assert_eq!(pending.work.receipts, ready.work.receipts);
-    assert_eq!(harness.adapter.runtime_inventory().await.unwrap().len(), 1);
+            .unwrap()
+            .unwrap()
+            .status,
+        WorktreeStatus::Removed,
+    );
 }

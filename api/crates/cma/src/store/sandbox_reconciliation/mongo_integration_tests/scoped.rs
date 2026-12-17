@@ -1,5 +1,6 @@
 //! Public runtime-loss root after real gated adoption, with legacy siblings.
 use super::*;
+use crate::store::agent_log_integrity::{AppendCapacity, TransactionLogError};
 use crate::store::agent_log_segments::{self as segments, publication, writer_gate as gate};
 use crate::store::sandbox_mongo::{commit_transaction, CommitOutcome};
 use layer2_core::sandbox::{store::AgentLogPublicationIdentity, AgentLogEntry};
@@ -101,6 +102,67 @@ pub(super) async fn admit(store: &MongoSandboxStore, agent: &Agent, revision: i6
         2
     );
     store.get_agent(&agent.id).await.unwrap().unwrap()
+}
+
+pub(super) async fn save_retirement_preimage(
+    store: &MongoSandboxStore,
+    current: &Agent,
+    next: Agent,
+    segmented: bool,
+) -> Result<(), SandboxStoreError> {
+    use segments::{
+        transaction_scope::TransactionScope,
+        writer_commit::{self, AggregateUpdate, PublicationInput},
+    };
+
+    if !segmented {
+        return store.save_agent(current.revision, next).await;
+    }
+    let operation = publication::PublicationIdentity {
+        key: format!("retirement-preimage:{}", current.id),
+        fingerprint: publication::request_digest(&(current, &next))?,
+        appended_at: next.updated_at.clone(),
+    };
+    let fields = agent_replacement_fields(&next)?;
+    let result_digest = publication::result_digest(&next)?;
+    let mut session = store.client.start_session().await.unwrap();
+    let mut scope = TransactionScope::start(&mut session).await.unwrap();
+    let written = writer_commit::publish_existing(
+        store,
+        &mut scope,
+        PublicationInput {
+            operation: &operation,
+            current,
+            next: &next,
+            logs: &[],
+            capacity: AppendCapacity::Normal,
+            result_digest,
+        },
+        AggregateUpdate {
+            filter: doc! {},
+            fields,
+        },
+    )
+    .await;
+    let session = scope.release();
+    match written {
+        Ok(_) => {
+            assert!(matches!(
+                commit_transaction(session).await,
+                CommitOutcome::Committed
+            ));
+            Ok(())
+        }
+        Err(error) => {
+            session.abort_transaction().await.unwrap();
+            match error {
+                TransactionLogError::Domain(error) => Err(error),
+                TransactionLogError::Driver(error) => {
+                    panic!("publish retirement preimage: {error}")
+                }
+            }
+        }
+    }
 }
 
 async fn row(store: &MongoSandboxStore, agent: &Agent) -> Document {

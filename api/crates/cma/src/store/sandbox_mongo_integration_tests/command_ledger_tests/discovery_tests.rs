@@ -3,7 +3,7 @@ use super::*;
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn discovery_pages_nonterminal_records_by_id_and_checks_hidden_lookahead() {
+async fn discovery_pages_by_id_and_advances_past_unreadable_lookahead() {
     let (client, name) = database("command_discovery").await;
     let (store, agent, parent) = fixture(&name, &client).await;
     let mut ids = Vec::new();
@@ -57,12 +57,24 @@ async fn discovery_pages_nonterminal_records_by_id_and_checks_hidden_lookahead()
         )
         .await
         .unwrap();
-    assert_eq!(
-        store
-            .command_work_page(&PageRequest::new(1, None).unwrap())
-            .await,
-        Err(CommandLedgerError::Corrupt)
-    );
+    let first = store
+        .command_work_page(&PageRequest::new(1, None).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(first.items[0].receipt.envelope.command_id, ids[0]);
+    assert_eq!(first.next.as_deref(), Some(ids[0].as_str()));
+    let skipped = store
+        .command_work_page(&PageRequest::new(1, first.next).unwrap())
+        .await
+        .unwrap();
+    assert!(skipped.items.is_empty());
+    assert_eq!(skipped.next.as_deref(), Some(ids[1].as_str()));
+    let last = store
+        .command_work_page(&PageRequest::new(1, skipped.next).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(last.items[0].receipt.envelope.command_id, ids[2]);
+    assert!(last.next.is_none());
     client.database(&name).drop().await.unwrap();
 }
 

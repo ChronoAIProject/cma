@@ -156,8 +156,7 @@ export function WherePicker({
         )}
       </Presence>
       {current === undefined ? null : <LifecycleProgress client={client} sandbox={current} />}
-      {current !== undefined &&
-      ['provisioning', 'installing', 'failed'].includes(current.status) ? (
+      {current !== undefined && ['provisioning', 'failed'].includes(current.status) ? (
         <ProvisioningProgress
           title="Sandbox preparation"
           steps={sandboxProgress(current, events)}

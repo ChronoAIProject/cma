@@ -22,14 +22,19 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-function show(client: CmaWebClient = agentClient(), onAction = vi.fn(), onNavigate = vi.fn()) {
+function show(
+  client: CmaWebClient = agentClient(),
+  onAction = vi.fn(),
+  onNavigate = vi.fn(),
+  busy = false,
+) {
   return render(
     <OwnerWorkspacePage
       client={client}
       workspaceId="wsp_1"
       revision={0}
       permissions={permissions}
-      busy={false}
+      busy={busy}
       onAction={onAction}
       onNavigate={onNavigate}
     />,
@@ -65,9 +70,12 @@ it('places the Workspace in its Sandbox and states its facts', async () => {
 
 it('pairs each Agent with its Worktree', async () => {
   show();
-  const table = await screen.findByRole('table');
+  const list = await screen.findByRole('region', { name: 'Agent list' });
+  expect(list).toHaveAttribute('tabindex', '0');
+  const table = within(list).getByRole('table', { name: 'Agent list' });
   const [, row] = within(table).getAllByRole('row');
-  expect(within(row!).getByRole('link', { name: 'Agent one' })).toHaveAttribute(
+  const agent = within(row!).getByRole('rowheader', { name: 'Agent one' });
+  expect(within(agent).getByRole('link', { name: 'Agent one' })).toHaveAttribute(
     'href',
     '/agents/agt_1',
   );
@@ -82,12 +90,12 @@ it('starts an Agent in this Workspace and deletes it from More actions', async (
   openMore();
   fireEvent.click(screen.getByRole('menuitem', { name: 'Delete workspace' }));
   expect(onAction.mock.calls).toEqual([
-    [{ kind: 'new_agent', workspaceId: 'wsp_1' }],
+    [{ kind: 'new_agent', workspaceId: 'wsp_1', workspaceLabel: 'chrono-bot' }],
     [{ kind: 'remove_workspace', workspaceId: 'wsp_1' }],
   ]);
 });
 
-it('holds owner actions with their reasons while the Sandbox is paused', async () => {
+it('allows deleting a ready Workspace while the Sandbox is paused and holds creation with its reason', async () => {
   const onAction = vi.fn();
   show(agentClient({ readSandbox: async () => sandboxFixture('paused') }), onAction);
   const create = await screen.findByRole('button', { name: 'New agent in this Workspace' });
@@ -100,12 +108,123 @@ it('holds owner actions with their reasons while the Sandbox is paused', async (
     screen.getByText('Paused', { selector: '.page-header__badge .badge__word' }),
   ).toBeVisible();
   openMore();
-  const remove = screen.getByRole('menuitem', { name: /^Delete workspace/ });
-  expect(remove).toHaveAttribute('aria-disabled', 'true');
-  expect(remove).toHaveTextContent('Agents and Workspaces can start when the Sandbox is active.');
+  const remove = screen.getByRole('menuitem', { name: 'Delete workspace' });
+  expect(remove).toHaveAttribute('aria-disabled', 'false');
+  expect(remove).not.toHaveTextContent(
+    'Agents and Workspaces can start when the Sandbox is active.',
+  );
   fireEvent.click(remove);
-  expect(onAction).not.toHaveBeenCalled();
+  expect(onAction).toHaveBeenCalledExactlyOnceWith({
+    kind: 'remove_workspace',
+    workspaceId: 'wsp_1',
+  });
 });
+
+it.each([
+  [
+    'a rotating Sandbox',
+    sandboxFixture('rotating'),
+    workspaceFixture(),
+    false,
+    'Wait for the Sandbox runtime update to finish.',
+  ],
+  [
+    'a Sandbox capturing a checkpoint',
+    {
+      ...sandboxFixture('active'),
+      lifecycle: {
+        ...sandboxFixture('active').lifecycle!,
+        pause: { allowed: false, reason: 'checkpoint_in_progress' as const },
+      },
+    },
+    workspaceFixture(),
+    false,
+    'Wait for the Sandbox to finish saving.',
+  ],
+  [
+    'a paused Sandbox starting resume',
+    {
+      ...sandboxFixture('paused'),
+      lifecycle: {
+        ...sandboxFixture('paused').lifecycle!,
+        operation: {
+          opId: 'revive-observed',
+          opKind: 'revive_sandbox',
+          phase: 'executing',
+        },
+      },
+    },
+    workspaceFixture(),
+    false,
+    'Wait for the current Sandbox operation to finish.',
+  ],
+  [
+    'a pausing Sandbox',
+    sandboxFixture('pausing'),
+    workspaceFixture(),
+    false,
+    'Wait for the current Sandbox operation to finish.',
+  ],
+  [
+    'a retiring Sandbox',
+    sandboxFixture('retiring'),
+    workspaceFixture(),
+    false,
+    'The Sandbox is being deleted.',
+  ],
+  [
+    'a retired Sandbox',
+    sandboxFixture('retired'),
+    workspaceFixture(),
+    false,
+    'The Sandbox has been deleted.',
+  ],
+  [
+    'a Workspace already removing',
+    sandboxFixture('paused'),
+    { ...workspaceFixture(), status: 'removing' as const },
+    false,
+    'Deletion is already in progress.',
+  ],
+  [
+    'a Workspace already removed',
+    sandboxFixture('paused'),
+    { ...workspaceFixture(), status: 'removed' as const },
+    false,
+    'This Workspace has been deleted.',
+  ],
+  [
+    'another pending Sandbox action',
+    sandboxFixture('paused'),
+    workspaceFixture(),
+    true,
+    'Wait for the current Sandbox operation to finish.',
+  ],
+] as const)(
+  'disables Delete workspace with an action-specific reason for %s',
+  async (_label, sandbox, workspace, busy, reason) => {
+    const onAction = vi.fn();
+    show(
+      agentClient({
+        readSandbox: async () => sandbox,
+        readWorkspace: async () => workspace,
+      }),
+      onAction,
+      vi.fn(),
+      busy,
+    );
+    await screen.findByRole('heading', { level: 1, name: 'chrono-bot' });
+    openMore();
+    const remove = screen.getByRole('menuitem', { name: /^Delete workspace/ });
+    expect(remove).toHaveAttribute('aria-disabled', 'true');
+    expect(remove).toHaveTextContent(reason);
+    expect(remove).not.toHaveTextContent(
+      'Agents and Workspaces can start when the Sandbox is active.',
+    );
+    fireEvent.click(remove);
+    expect(onAction).not.toHaveBeenCalled();
+  },
+);
 
 it('describes an empty-directory Workspace without inventing a source', async () => {
   show(
@@ -161,22 +280,70 @@ it('keeps content through a transient failure and gives way only to a refusal', 
   const readWorkspace = vi
     .fn()
     .mockResolvedValueOnce(workspaceFixture())
-    .mockRejectedValueOnce(new Error('offline'))
+    .mockRejectedValueOnce(new TypeError('offline'))
     .mockRejectedValueOnce(new ApiError(404, 'Workspace not found'));
-  show(agentClient({ readWorkspace }));
+  const client = agentClient({ readWorkspace });
+  const draw = (revision: number) => (
+    <OwnerWorkspacePage
+      client={client}
+      workspaceId="wsp_1"
+      revision={revision}
+      permissions={permissions}
+      busy={false}
+      onAction={vi.fn()}
+      onNavigate={vi.fn()}
+    />
+  );
+  const view = render(draw(0));
   await act(async () => {});
   expect(screen.getByRole('heading', { level: 1, name: 'chrono-bot' })).toBeInTheDocument();
   await act(() => vi.advanceTimersByTimeAsync(5000));
+  expect(readWorkspace).toHaveBeenCalledOnce();
+  view.rerender(draw(1));
+  await act(async () => {});
+  expect(readWorkspace).toHaveBeenCalledTimes(2);
   expect(screen.getByRole('alert')).toHaveTextContent('Reconnecting');
   expect(screen.getByRole('heading', { level: 1, name: 'chrono-bot' })).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'New agent in this Workspace' })).toBeDisabled();
+  openMore();
+  const remove = screen.getByRole('menuitem', { name: /^Delete workspace/ });
+  expect(remove).toHaveAttribute('aria-disabled', 'true');
+  expect(remove).toHaveTextContent('Checking the current Sandbox status.');
   await act(() => vi.advanceTimersByTimeAsync(5000));
   expect(screen.getByRole('heading', { name: 'Workspace unavailable' })).toBeInTheDocument();
   expect(readWorkspace).toHaveBeenCalledTimes(3);
 });
 
 it('refuses a Workspace read that names another resource', async () => {
-  show(agentClient({ readWorkspace: async () => ({ ...workspaceFixture(), id: 'wsp_other' }) }));
+  const readSandbox = vi.fn(async () => sandboxFixture());
+  show(
+    agentClient({
+      readWorkspace: async () => ({ ...workspaceFixture(), id: 'wsp_other' }),
+      readSandbox,
+    }),
+  );
   expect(await screen.findByRole('heading', { name: 'Workspace unavailable' })).toBeInTheDocument();
-  expect(screen.getByText('Workspace projection referred to another resource.')).toBeVisible();
+  expect(
+    screen.getByText('We couldn’t verify this workspace. Open it again from Environments.'),
+  ).toBeVisible();
+  expect(screen.queryByRole('heading', { name: 'chrono-bot' })).not.toBeInTheDocument();
+  expect(readSandbox).not.toHaveBeenCalled();
+});
+
+it('rechecks a refused Sandbox parent when the user retries the Workspace', async () => {
+  const readSandbox = vi
+    .fn<CmaWebClient['readSandbox']>()
+    .mockRejectedValueOnce(new ApiError(403, 'Synthetic refusal'))
+    .mockResolvedValue(sandboxFixture());
+  const readWorkspace = vi
+    .fn<CmaWebClient['readWorkspace']>()
+    .mockResolvedValue(workspaceFixture());
+  show(agentClient({ readWorkspace, readSandbox }));
+  expect(await screen.findByRole('heading', { name: 'Workspace unavailable' })).toBeVisible();
+  expect(readSandbox.mock.calls.map(([id]) => id)).toEqual(['sbx_1']);
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  expect(await screen.findByRole('heading', { name: 'chrono-bot' })).toBeVisible();
+  expect(readWorkspace.mock.calls.map(([id]) => id)).toEqual(['wsp_1', 'wsp_1']);
+  expect(readSandbox.mock.calls.map(([id]) => id)).toEqual(['sbx_1', 'sbx_1']);
+  expect(screen.getByRole('link', { name: 'Atlas' })).toHaveAttribute('href', '/sandboxes/sbx_1');
 });

@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import './runtime-image-evidence-compat.test.mjs';
+import './runtime-image-probe-modules.test.mjs';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, mkdirSync, writeFileSync, symlinkSync, chmodSync, lstatSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, mkdirSync, writeFileSync, symlinkSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { assertAgentShellPath, assertCheckpointHoldReceipt, assertPublicHomeSeed, checks as legacyChecks, diagnosticStages, installedCodexVersion, installRequest, localToolRunner, runtimeToolVersions, sha256, waitForWriterProgress } from './runtime-image-probe.mjs';
-import { campaign, checks, combineProofs, pins, profilePins, safeFailureStage, source, validateEvidence, validateImage } from './runtime-image-evidence.mjs';
-import { assignmentDigest, assertAssignmentReceipt, assignRuntime, assertRuntimeStatus, assertInstallReceipt, assertInstallReplay, bootstrapChecks, bootstrapStages, statusRequest, waitingEnvironment } from './runtime-bootstrap-probe.mjs';
+import { assertAgentShellPath, checks as imageChecks, diagnosticStages, installedCodexVersion, localToolRunner, runtimeToolVersions } from './runtime-image-probe.mjs';
+import { sha256 } from './runtime-home-probe.mjs';
+import { campaign, checks, combineProofs, evidenceSchema, evidenceScope, runtimeVersions, pins, probeModules, profilePins, safeFailureStage, source, validateEvidence, validateImage } from './runtime-image-evidence.mjs';
+import { assignmentDigest, assertAssignmentReceipt, assignRuntime, assertReadiness, validateLedgerStatus, bootstrapChecks, bootstrapStages, statusRequest, waitingEnvironment } from './runtime-bootstrap-probe.mjs';
 
 const commit = 'c'.repeat(40);
 const expected = pins(readFileSync(new URL('../../api/crates/layer4-runtime/Dockerfile', import.meta.url), 'utf8'));
@@ -16,72 +18,44 @@ const image = {
   Config: { User: '10001:10001', Labels: {
     'org.opencontainers.image.revision': commit,
     'org.opencontainers.image.source': source,
-    'dev.chrono.cma.runtime-contract': '3',
+    'org.opencontainers.image.version': 'test-build',
+    'dev.chrono.cma.runtime-contract': '4',
     'dev.chrono.cma.runtime-bootstrap': '1',
     'dev.chrono.cma.home-layout': '2',
   } },
 };
-const proof = { checks, artifacts: {
+const contract = {
+  negotiated: '4', buildInfo: { version: 'test-build', source_sha: commit },
+  initialBoot: 'a'.repeat(32), replayBoot: 'b'.repeat(32), homeSha256: '1'.repeat(64),
+  operationSha256: '2'.repeat(64), payloadSha256: '3'.repeat(64), receiptSha256: '4'.repeat(64),
+  originatingFence: 1, authorityFence: 2, staleFence: 1, terminalOutcome: 'completed',
+  v3Refused: true, archiveRouteAbsent: true,
+};
+const slot = { slotSha256: 'b'.repeat(64), bootId: 'c'.repeat(32), fence: 4,
+  operationSha256: 'd'.repeat(64), outcome: 'purged' };
+const proof = { checks, contract, slot, artifacts: {
   runtime: '2'.repeat(64), launcher: expected.CODEX_LAUNCHER_SHA256,
-  native: expected.CODEX_NATIVE_SHA256_AMD64, acp: expected.CODEX_ACP_SHA256,
+  native: expected.CODEX_NATIVE_SHA256_AMD64, acp: expected.CODEX_ACP_SHA256 ?? '4'.repeat(64),
   codexVersion: `codex-cli ${expected.CODEX_VERSION}`, acpVersion: expected.CODEX_ACP_VERSION,
   gh: '3'.repeat(64), ghVersion: expected.GH_VERSION,
   psVersion: '4.0.4', jqVersion: '1.7',
+  codeModeHost: expected.CODEX_FORK_CODE_MODE_SHA256_AMD64,
+  bwrap: expected.CODEX_FORK_BWRAP_SHA256_AMD64,
+  rg: expected.CODEX_FORK_RG_SHA256_AMD64,
 } };
-const record = () => structuredClone({ schema: 'cma-runtime-image-v2', scope: 'local-contract-3-no-provider-or-model', commit, image, sourceReference: null, result: 'pass', cleanup: { containers: 0, volumes: 0 }, proof });
-
-test('public seed requires materialized NyxID aliases and preserves their exact content', () => {
-  const root = mkdtempSync(join(tmpdir(), 'cma-public-seed-test-'));
-  const source = join(root, 'image-home');
-  const seed = join(root, 'public-seed');
-  const skill = join(source, '.codex', 'skills', 'nyxid');
-  try {
-    mkdirSync(join(skill, 'references'), { recursive: true });
-    mkdirSync(join(skill, 'scripts'));
-    writeFileSync(join(skill, 'references', 'post-install.md'), 'public install instructions');
-    writeFileSync(join(skill, 'scripts', 'inspect.sh'), 'public executable script', { mode: 0o755 });
-    symlinkSync('references/post-install.md', join(skill, 'POST_INSTALL.md'));
-    symlinkSync('scripts', join(skill, 'tools'));
-    assert.throws(() => assertPublicHomeSeed(source), /public home seed must contain only ordinary entries/);
-    execFileSync('cp', ['-aL', source, seed], { stdio: ['ignore', 'pipe', 'pipe'] });
-    assertPublicHomeSeed(seed);
-    assert.ok(lstatSync(join(skill, 'POST_INSTALL.md')).isSymbolicLink());
-    assert.ok(lstatSync(join(skill, 'tools')).isSymbolicLink());
-    const copied = join(seed, '.codex', 'skills', 'nyxid');
-    // GNU cp may preserve alias hardlinks; replace one entry to simulate drift.
-    rmSync(join(copied, 'POST_INSTALL.md'));
-    writeFileSync(join(copied, 'POST_INSTALL.md'), 'changed instructions');
-    assert.throws(() => assertPublicHomeSeed(seed));
-    writeFileSync(join(copied, 'POST_INSTALL.md'), readFileSync(join(skill, 'references', 'post-install.md')));
-    rmSync(join(copied, 'tools', 'inspect.sh'));
-    writeFileSync(join(copied, 'tools', 'inspect.sh'), readFileSync(join(skill, 'scripts', 'inspect.sh')), { mode: 0o644 });
-    assert.throws(() => assertPublicHomeSeed(seed));
-  } finally { rmSync(root, { recursive: true, force: true }); }
-});
-
-test('writer progress waits for scheduling and refuses stopped or truncated counters', async () => {
-  let value = '1';
-  const started = performance.now();
-  const writer = setTimeout(() => { value = '2'; }, 250);
-  try {
-    assert.equal(await waitForWriterProgress(() => value), '2');
-    assert.ok(performance.now() - started >= 200);
-  } finally { clearTimeout(writer); }
-  for (const frozen of ['1', '', 'invalid']) {
-    await assert.rejects(waitForWriterProgress(() => frozen, { timeoutMs: 30, intervalMs: 5 }),
-      /background writer did not advance/);
-  }
-  const observations = ['1', '', '1', '2'];
-  assert.equal(await waitForWriterProgress(() => observations.shift(), { intervalMs: 1 }), '2');
-});
+const record = () => structuredClone({ schema: evidenceSchema, scope: evidenceScope, declaredVersions: runtimeVersions(), candidate: { kind: 'image-config', digest: image.Id }, commit, image, sourceReference: null, result: 'pass', cleanup: { containers: 0, volumes: 0 }, proof });
 
 test('closed runtime evidence requires every real probe and exact cleanup', () => {
   validateEvidence(record(), commit, image.Id, expected);
   for (const mutate of [
     (v) => { v.result = 'skipped'; }, (v) => { v.proof = null; },
     (v) => { v.proof.checks.pop(); }, (v) => { v.proof.checks = []; },
-    (v) => { v.proof.checks = legacyChecks; },
+    (v) => { v.proof.checks = imageChecks; },
     (v) => { v.proof.artifacts.native = '0'.repeat(64); },
+    (v) => { v.schema = 'cma-runtime-image-v2'; },
+    (v) => { delete v.proof.artifacts.codeModeHost; },
+    (v) => { v.proof.artifacts.bwrap = '0'.repeat(64); },
+    (v) => { v.proof.artifacts.rg = '0'.repeat(64); },
     (v) => { v.proof.artifacts.runtime = ''; },
     (v) => { v.proof.artifacts.gh = ''; },
     (v) => { v.proof.artifacts.ghVersion = '0.0.0'; },
@@ -145,6 +119,7 @@ test('published OCI root identity is bound to the opaque local execution image I
   const reference = `ghcr.io/chronoaiproject/cma-runtime@sha256:${'9'.repeat(64)}`;
   const value = record();
   value.sourceReference = reference;
+  value.candidate = { kind: 'oci-manifest', digest: reference.split('@')[1] };
   value.image.RepoDigests = [reference];
   validateEvidence(value, commit, image.Id, expected, reference);
   value.image.RepoDigests = [image.Id];
@@ -156,7 +131,8 @@ test('published OCI root identity is bound to the opaque local execution image I
 test('image admission refuses another architecture, user or runtime contract', () => {
   for (const mutate of [
     (v) => { v.Architecture = 'arm64'; }, (v) => { v.Config.User = 'root'; },
-    (v) => { v.Config.Labels['dev.chrono.cma.runtime-contract'] = '2'; },
+    (v) => { v.Config.Labels['dev.chrono.cma.runtime-contract'] = '3'; },
+    (v) => { delete v.Config.Labels['dev.chrono.cma.runtime-contract']; },
     (v) => { v.Config.Labels['dev.chrono.cma.runtime-bootstrap'] = '0'; },
     (v) => { delete v.Config.Labels['dev.chrono.cma.runtime-bootstrap']; },
     (v) => { v.Config.Labels['dev.chrono.cma.home-layout'] = '1'; },
@@ -166,12 +142,6 @@ test('image admission refuses another architecture, user or runtime contract', (
     mutate(changed);
     assert.throws(() => validateImage(changed, commit));
   }
-});
-
-test('install digest is deterministic and binds the exact command bytes', () => {
-  assert.deepEqual(installRequest(['true']), installRequest(['true']));
-  assert.notEqual(installRequest(['true']).request_sha256, installRequest(['true ']).request_sha256);
-  assert.notEqual(installRequest(['a', 'bc']).request_sha256, installRequest(['ab', 'c']).request_sha256);
 });
 
 test('probe failure diagnostics emit only known static stages', () => {
@@ -261,9 +231,18 @@ test('assignment is sent only through stdin and waiting process environment excl
 test('restart status requires installed state, changed boot and exact clean runtime identity', () => {
   const request = assignment();
   request.environment.CHRONO_RUNTIME_GENERATION = '2';
-  const status = { ...statusRequest(request), boot_id: '2'.repeat(32), installation_ready: true,
+  const { t, ...identity } = statusRequest(request);
+  assert.equal(t, 'runtime_status');
+  const status = { ...identity, boot_id: '2'.repeat(32), installation_ready: true,
     credential_ready: false, restore_pending: false, agent_processes: 0, agent_skill_install: true, agent_model_catalog: true };
-  assert.equal(assertRuntimeStatus(status, request, true, '1'.repeat(32)), status.boot_id);
+  const ledger = { format: 'indexed', counters: { store_id: '00000000-0000-0000-0000-000000000001',
+    revision: 1, receipt_scopes: 1, operations: 1, terminal: 1, max_terminal_per_scope: 1,
+    admitted: 0, started: 0, indeterminate: 0, authority: 1, logical_processes: 0,
+    allocated_bytes: 4096, maximum_bytes: 4096 } };
+  const envelope = { runtime_contract: '4', runtime: status, ledger };
+  const restart = value => validateLedgerStatus(value, identity, '1'.repeat(32),
+    { installed: true, credentialed: false });
+  assert.equal(restart(envelope).boot_id, status.boot_id);
   for (const mutate of [
     (v) => { v.installation_ready = false; }, (v) => { v.boot_id = '1'.repeat(32); },
     (v) => { v.boot_id = 'invalid'; }, (v) => { v.sandbox_id = 'other'; },
@@ -275,42 +254,31 @@ test('restart status requires installed state, changed boot and exact clean runt
   ]) {
     const changed = structuredClone(status);
     mutate(changed);
-    assert.throws(() => assertRuntimeStatus(changed, request, true, '1'.repeat(32)));
+    assert.throws(() => restart({ ...envelope, runtime: changed }));
   }
-  assert.throws(() => assertRuntimeStatus(status, request, false));
+  assert.throws(() => restart({ ...envelope, runtime_contract: '3' }));
+  assert.throws(() => restart({ ...envelope, ledger: { ...ledger,
+    counters: { ...ledger.counters, operations: 2 } } }));
+  for (const flag of ['agent_resource_preparation', 'agent_process_restart']) {
+    assert.throws(() => restart({ ...envelope, runtime: { ...status, [flag]: true } }));
+  }
+  assertReadiness({ status: 'ready', phase: 'installed', boot_id: status.boot_id }, 'installed');
+  assertReadiness({ status: 'ready', phase: 'provisioned', boot_id: status.boot_id }, 'provisioned');
+  assert.throws(() => assertReadiness({ status: 'ready', phase: 'provisioned', boot_id: status.boot_id }, 'installed'));
+  assert.throws(() => assertReadiness({ status: 'ready', phase: 'installed', boot_id: status.boot_id }, 'provisioned'));
 });
 
-test('installation proof refuses failed commands, receipt drift and rerun marker', () => {
-  const request = installRequest(['true']);
-  const receipt = { t: 'install', operation_id: request.operation_id, request_sha256: request.request_sha256,
-    commands: [{ index: 0, exit_code: 0, stdout_sha256: sha256(''), stderr_sha256: sha256('') }] };
-  assertInstallReceipt(receipt, request);
-  assertInstallReplay(structuredClone(receipt), receipt, 'installed\n');
-  for (const mutate of [
-    (v) => { v.t = 'failure'; }, (v) => { v.operation_id = 'other'; },
-    (v) => { v.request_sha256 = '0'.repeat(64); }, (v) => { v.commands = []; },
-    (v) => { v.commands[0].index = 1; }, (v) => { v.commands[0].exit_code = 1; },
-    (v) => { v.commands[0].stdout_sha256 = 'raw output'; }, (v) => { v.extra = true; },
-  ]) {
-    const changed = structuredClone(receipt);
-    mutate(changed);
-    assert.throws(() => assertInstallReceipt(changed, request));
-    assert.throws(() => assertInstallReplay(changed, receipt, 'installed\n'));
-  }
-  for (const marker of ['', 'installed', 'installed\ninstalled\n']) {
-    assert.throws(() => assertInstallReplay(receipt, receipt, marker));
-  }
-});
-
-test('combined image evidence requires bootstrap and restart proof from the same executable', () => {
-  const legacy = { ...proof, checks: legacyChecks };
-  const bootstrap = { checks: bootstrapChecks, runtime: proof.artifacts.runtime };
-  assert.deepEqual(combineProofs(legacy, bootstrap, expected), proof);
+test('combined evidence requires all bootstrap checks from the same executable', () => {
+  const imageProof = { checks: imageChecks, artifacts: proof.artifacts, slot };
+  const bootstrap = { checks: bootstrapChecks, runtime: proof.artifacts.runtime, contract };
+  assert.deepEqual(combineProofs(imageProof, bootstrap, expected), proof);
   for (const check of bootstrapChecks) {
-    assert.throws(() => combineProofs(legacy, { ...bootstrap, checks: bootstrapChecks.filter((value) => value !== check) }, expected));
+    assert.throws(() => combineProofs(imageProof, {
+      ...bootstrap, checks: bootstrapChecks.filter(value => value !== check),
+    }, expected));
   }
-  assert.throws(() => combineProofs(legacy, { ...bootstrap, runtime: '9'.repeat(64) }, expected));
-  assert.throws(() => combineProofs(legacy, { ...bootstrap, raw: 'unreviewed data' }, expected));
+  assert.throws(() => combineProofs(imageProof, { ...bootstrap, runtime: '9'.repeat(64) }, expected));
+  assert.throws(() => combineProofs(imageProof, { ...bootstrap, raw: 'unreviewed data' }, expected));
   assert.throws(() => combineProofs(proof, bootstrap, expected));
 });
 
@@ -381,24 +349,27 @@ test('Agent shell probe requires exact inherited paths, both shell modes, and em
   }));
 });
 
-test('checkpoint diagnostics distinguish refusal, receipt and writer stages without returning runtime values', () => {
-  const hold = { t: 'checkpoint_for_teardown', writer_resume_token: 'a'.repeat(64) };
-  const receipt = { ...hold, checkpoint: { writers: 'held' } };
-  const stages = [];
-  assertCheckpointHoldReceipt(receipt, hold, (stage) => stages.push(stage));
-  assert.deepEqual(stages, ['checkpoint-receipt-type', 'checkpoint-receipt-writers', 'checkpoint-receipt-token']);
-  for (const [value, expectedStage] of [
-    [{ t: 'failure', code: 'writer_fence_failed', detail: 'SECRET' }, 'checkpoint-refused-writer-fence-failed'],
-    [{ t: 'failure', code: 'checkpoint_io_failed', detail: 'SECRET' }, 'checkpoint-refused-checkpoint-io-failed'],
-    [{ t: 'failure', code: 'checkpoint_symlink_escape', detail: 'checkpoint symlink .codex/tmp/arg0/sensitive-path/apply_patch escapes the sandbox home' }, 'checkpoint-refused-codex-temporary-symlink-escape'],
-    [{ t: 'failure', code: 'SECRET', detail: 'SECRET' }, 'checkpoint-receipt-type'],
-    [{ ...receipt, checkpoint: { writers: 'resumed' } }, 'checkpoint-receipt-writers'],
-    [{ ...receipt, writer_resume_token: 'SECRET' }, 'checkpoint-receipt-token'],
+test('release evidence binds declared and negotiated contract to the exact build and replay', () => {
+  for (const mutate of [
+    v => { v.declaredVersions.runtime_contract = '3'; },
+    v => { v.proof.contract.negotiated = '3'; },
+    v => { v.declaredVersions.bootstrap = '2'; },
+    v => { v.declaredVersions.home_layout = '3'; },
+    v => { v.proof.contract.buildInfo.source_sha = 'a'.repeat(40); },
+    v => { v.proof.contract.buildInfo.version = 'other-build'; },
+    v => { v.proof.contract.replayBoot = v.proof.contract.initialBoot; },
+    v => { v.proof.contract.operationSha256 = 'raw'; },
+    v => { v.proof.contract.authorityFence = 1; },
+    v => { v.proof.contract.terminalOutcome = 'unresolved'; },
+    v => { v.proof.contract.v3Refused = false; },
+    v => { v.proof.contract.archiveRouteAbsent = false; },
+    v => { v.proof.slot.fence = 2; },
+    v => { delete v.proof.slot.slotSha256; },
+    v => { v.candidate.digest = 'sha256:' + '4'.repeat(64); },
   ]) {
-    let actualStage;
-    assert.throws(() => assertCheckpointHoldReceipt(value, hold, (stage) => { actualStage = stage; }));
-    assert.equal(actualStage, expectedStage);
-    assert.ok(diagnosticStages.includes(actualStage));
+    const changed = record();
+    mutate(changed);
+    assert.throws(() => validateEvidence(changed, commit, image.Id, expected));
   }
 });
 
@@ -420,17 +391,19 @@ test('campaign pins the execution ID and refuses either probe, incomplete restar
         return 'a'.repeat(64);
       }
       if (args[0] === 'start') return name;
+      if (args[0] === 'run') {
+        assert.ok(args.includes('none') && !args.includes('--pid'));
+        assert.deepEqual(args.slice(-4), ['--entrypoint', 'node', image.Id, '/opt/runtime-image-probe.mjs']);
+        if (failure === 'probe') throw Error('probe failed');
+        return JSON.stringify({ checks: imageChecks, artifacts: proof.artifacts, slot });
+      }
       if (args[0] === 'exec') {
         assert.equal(args[1], name);
         assert.equal(args[2], 'node');
-        if (args[3] === '/opt/runtime-image-probe.mjs') {
-          if (failure === 'probe') throw Error('probe failed');
-          return JSON.stringify({ ...proof, checks: legacyChecks });
-        }
         assert.equal(args[3], '/opt/runtime-bootstrap-probe.mjs');
         if (failure === 'bootstrap') throw Error('bootstrap failed');
         return JSON.stringify({ checks: failure === 'missing-restart' ? bootstrapChecks.slice(0, -1) : bootstrapChecks,
-          runtime: failure === 'runtime-mismatch' ? '9'.repeat(64) : proof.artifacts.runtime });
+          runtime: failure === 'runtime-mismatch' ? '9'.repeat(64) : proof.artifacts.runtime, contract });
       }
       if (args[0] === 'ps') { if (failure === 'inventory') throw Error('inventory unavailable'); return container ? 'a'.repeat(12) : ''; }
       if (args[0] === 'rm') { if (failure === 'cleanup') throw Error('delete ambiguous'); container = false; return ''; }
@@ -443,49 +416,49 @@ test('campaign pins the execution ID and refuses either probe, incomplete restar
       if (failure) assert.throws(() => campaign('runtime:test', commit, output, command));
       else campaign('runtime:test', commit, output, command);
       const evidence = JSON.parse(readFileSync(output, 'utf8'));
-      assert.equal(evidence.schema, 'cma-runtime-image-v2');
+      assert.equal(evidence.schema, evidenceSchema);
       assert.equal(evidence.result, failure ? 'fail' : 'pass');
       assert.ok(calls.find((args) => args[0] === 'ps'));
       if (['probe', 'bootstrap', 'missing-restart', 'runtime-mismatch'].includes(failure)) assert.deepEqual(evidence.cleanup, { containers: 0, volumes: 0 });
       if (failure === 'cleanup' || failure === 'inventory') assert.equal(evidence.cleanup, null);
-      if (!failure) assert.equal(calls.filter((args) => args[0] === 'exec').length, 2);
+      if (!failure) assert.ok(calls.some((args) => args[0] === 'run'));
     } finally { rmSync(directory, { recursive: true }); }
   }
 });
 
-test('Omarchy profile uses only the desktop Codex pins and CI Omarchy probes; the default profile is unchanged', () => {
+test('Omarchy profile uses the same native producer and its distinct image probes', () => {
   const dockerfile = readFileSync(new URL('../../api/crates/layer4-runtime/Dockerfile', import.meta.url), 'utf8');
   const desktop = profilePins(dockerfile, 'omarchy');
   assert.deepEqual(profilePins(dockerfile), expected);
-  for (const key of ['CODEX_ACP_VERSION', 'CODEX_ACP_SHA256', 'GH_VERSION']) assert.equal(desktop[key], expected[key]);
+  for (const key of ['CODEX_ACP_VERSION', 'GH_VERSION']) assert.equal(desktop[key], expected[key]);
   for (const key of ['CODEX_VERSION', 'CODEX_NATIVE_SHA256_AMD64', 'CODEX_LAUNCHER_SHA256']) {
     assert.equal(desktop[key], dockerfile.match(new RegExp(`^ARG DESKTOP_${key}=(\\S+)$`, 'm'))[1]);
-    assert.notEqual(desktop[key], expected[key]);
+    assert.equal(desktop[key], expected[key]);
   }
   assert.throws(() => profilePins(dockerfile, 'desktop'));
-  const desktopProof = { checks: legacyChecks, artifacts: { ...proof.artifacts, launcher: desktop.CODEX_LAUNCHER_SHA256,
+  const desktopProof = { checks: imageChecks, slot, artifacts: { ...proof.artifacts, launcher: desktop.CODEX_LAUNCHER_SHA256,
     native: desktop.CODEX_NATIVE_SHA256_AMD64, codexVersion: `codex-cli ${desktop.CODEX_VERSION}` } };
   for (const profile of ['default', 'omarchy', 'omarchy-wrong-pins', 'omarchy-gpgdir']) {
     const omarchy = profile.startsWith('omarchy');
     const directory = mkdtempSync(join(tmpdir(), 'cma-runtime-evidence-profile-'));
     const calls = [];
-    let name, created, prepared;
+    let name, created;
     const command = (args) => {
       calls.push(args);
       if (args[0] === 'image') return JSON.stringify([image]);
       if (args[0] === 'volume' && args[1] === 'create') { name = args.at(-1); return name; }
-      if (args[0] === 'create') {
+      if (args[0] === 'run') {
         created = args;
-        const probe = args.find((value) => value.endsWith('target=/opt/runtime-image-probe.mjs,readonly'));
-        prepared = probe.slice('type=bind,source='.length, probe.indexOf(',target='));
-        assert.equal(readFileSync(prepared, 'utf8').includes("from './omarchy-codex-aliases.mjs'"), omarchy);
-        return 'a'.repeat(64);
+        assert.ok(args.includes('--read-only'));
+        for (const name of probeModules) assert.ok(args.some(value => value.endsWith(`/.github/scripts/${name},target=/opt/${name},readonly`)));
+        assert.ok(args.some(value => /^CHRONO_RUNTIME_CONTROL_TOKEN=[a-f0-9]{64}$/.test(value)));
+        assert.ok(args.some(value => /^CHRONO_RUNTIME_HOME_IDENTITY=[A-Za-z0-9_-]{43}$/.test(value)));
+        return JSON.stringify(profile === 'omarchy-wrong-pins'
+          ? { ...desktopProof, artifacts: { ...desktopProof.artifacts, native: '0'.repeat(64) } }
+          : omarchy ? desktopProof : { checks: imageChecks, artifacts: proof.artifacts, slot });
       }
-      if (args[0] === 'start') return name;
-      if (args[0] === 'exec' && args.includes('/opt/runtime-image-probe.mjs')) {
-        return JSON.stringify(omarchy && profile !== 'omarchy-wrong-pins' ? desktopProof : { ...proof, checks: legacyChecks });
-      }
-      if (args[0] === 'exec' && args.includes('/opt/runtime-bootstrap-probe.mjs')) return JSON.stringify({ checks: bootstrapChecks, runtime: proof.artifacts.runtime });
+      if (args[0] === 'create' || args[0] === 'start') return name;
+      if (args[0] === 'exec' && args.includes('/opt/runtime-bootstrap-probe.mjs')) return JSON.stringify({ checks: bootstrapChecks, runtime: proof.artifacts.runtime, contract });
       if (args[0] === 'exec' && args.includes('/usr/local/bin/pacman-conf')) {
         assert.deepEqual(args.slice(1, 4), ['--user', '0', name]);
         return profile === 'omarchy-gpgdir' ? '/home/cma/.gnupg\n' : '/etc/pacman.d/gnupg\n';
@@ -500,19 +473,21 @@ test('Omarchy profile uses only the desktop Codex pins and CI Omarchy probes; th
       if (profile === 'default' || profile === 'omarchy') run(); else assert.throws(run);
       const evidence = JSON.parse(readFileSync(output, 'utf8'));
       assert.equal(evidence.result, ['default', 'omarchy'].includes(profile) ? 'pass' : 'fail');
-      assert.equal(evidence.schema, 'cma-runtime-image-v2');
-      const extras = ['omarchy-codex-aliases.mjs', 'omarchy-keyring-probe.py', 'omarchy-chromium-config-probe.py'];
+      assert.equal(evidence.schema, evidenceSchema);
+      assert.ok(created.some((value, index) => value === '--env' && created[index + 1] === 'TMPDIR=/var/lib/cma-transfer'));
+      assert.ok(created.some((value, index) => value === '--tmpfs'
+        && created[index + 1] === '/var/lib/cma-transfer:rw,nosuid,nodev,size=536870912,uid=10001,gid=10001,mode=700'));
+      assert.ok(created.some((value) => value.endsWith('target=/opt/omarchy-codex-aliases.mjs,readonly')));
+      const extras = ['omarchy-keyring-probe.py', 'omarchy-chromium-config-probe.py'];
       for (const file of extras) assert.equal(created.some((value) => value.endsWith(`target=/opt/${file},readonly`)), omarchy);
-      const execs = calls.filter((args) => args[0] === 'exec').map((args) => args.at(-1));
+      const execs = calls.filter((args) => ['run', 'exec'].includes(args[0])).map((args) => args.at(-1));
       assert.deepEqual(execs, profile === 'default'
         ? ['/opt/runtime-image-probe.mjs', '/opt/runtime-bootstrap-probe.mjs']
         : profile === 'omarchy-gpgdir'
           ? ['/opt/runtime-image-probe.mjs', '/opt/omarchy-keyring-probe.py', 'GPGDir']
           : profile === 'omarchy-wrong-pins'
-            ? ['/opt/runtime-image-probe.mjs', '/opt/omarchy-keyring-probe.py', 'GPGDir']
+            ? ['/opt/runtime-image-probe.mjs']
             : ['/opt/runtime-image-probe.mjs', '/opt/omarchy-keyring-probe.py', 'GPGDir', '/opt/runtime-bootstrap-probe.mjs', '/opt/omarchy-chromium-config-probe.py']);
-      if (omarchy) assert.equal(existsSync(prepared), false);
-      else assert.equal(prepared, new URL('./runtime-image-probe.mjs', import.meta.url).pathname);
     } finally { rmSync(directory, { recursive: true }); }
   }
   assert.throws(() => campaign('runtime:test', commit, join(tmpdir(), 'unused.json'), () => { throw Error('no Docker'); }, 'desktop'));

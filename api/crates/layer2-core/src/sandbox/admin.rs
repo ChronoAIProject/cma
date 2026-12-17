@@ -12,6 +12,7 @@ use crate::{
     Caller, Capability, DetailKey, SandboxId, SubjectId, WorkspaceId, WorktreeId,
 };
 
+use super::reviewed_retirement::ReviewedRetirementStore;
 use super::store::{
     Page, PageRequest, SandboxStore, SandboxStoreError, SandboxTransaction, SandboxTransactionStore,
 };
@@ -121,6 +122,7 @@ pub struct SandboxAdminView {
 
 #[async_trait]
 pub trait SandboxAdminStore: Send + Sync {
+    async fn sandbox_overview(&self) -> Result<SandboxOverview, SandboxStoreError>;
     async fn list_admin_sandboxes(
         &self,
         query: &SandboxAdminQuery,
@@ -151,6 +153,7 @@ pub trait SandboxRetirement: Send + Sync {
         &self,
         id: &SandboxId,
         requested_at: String,
+        expected_revision: Option<u64>,
     ) -> Result<SandboxRetirementResult, OperatorError>;
 }
 
@@ -177,6 +180,7 @@ impl SandboxRetirement for StoredSandboxRetirement {
         &self,
         id: &SandboxId,
         requested_at: String,
+        expected_revision: Option<u64>,
     ) -> Result<SandboxRetirementResult, OperatorError> {
         let mut sandbox = self
             .store
@@ -184,23 +188,43 @@ impl SandboxRetirement for StoredSandboxRetirement {
             .await
             .map_err(OperatorError::from_sandbox_store)?
             .ok_or(OperatorError::NotFound)?;
-        if matches!(
-            sandbox.status,
-            SandboxStatus::Retiring | SandboxStatus::Retired
-        ) {
+        if expected_revision.is_some_and(|revision| revision != sandbox.revision) {
+            return Err(OperatorError::InvalidState(
+                "sandbox retirement revision changed".into(),
+            ));
+        }
+        let resume = expected_revision.is_some() && sandbox.retirement_can_resume();
+        if !resume
+            && matches!(
+                sandbox.status,
+                SandboxStatus::Retiring | SandboxStatus::Retired
+            )
+        {
             return Ok(SandboxRetirementResult {
                 sandbox,
                 changed: false,
             });
         }
+        if !resume {
+            let sandbox = self
+                .store
+                .admit_operator_retirement(&sandbox, &requested_at)
+                .await
+                .map_err(OperatorError::from_sandbox_store)?;
+            return Ok(SandboxRetirementResult {
+                sandbox,
+                changed: true,
+            });
+        }
         let expected_revision = sandbox.revision;
         let previous = sandbox.status;
         sandbox
-            .begin_retirement(requested_at.clone())
+            .resume_retirement(requested_at.clone())
             .map_err(|error| OperatorError::InvalidState(error.to_string()))?;
         self.store
             .commit(SandboxTransaction::SaveSandboxAndAppend {
                 command_revival: None,
+                released_runtime: None,
                 expected_revision,
                 sandbox: Box::new(sandbox.clone()),
                 event_at: requested_at,
@@ -236,13 +260,22 @@ pub enum OperatorError {
 
 mod always_on;
 mod errors;
+mod overview;
+pub use overview::SandboxOverview;
+mod reviewed_retirement;
 
 pub struct SandboxOperatorService {
     sandboxes: Arc<dyn SandboxAdminStore>,
     profiles: Arc<dyn ProfileAdminStore>,
     retirement: Arc<dyn SandboxRetirement>,
+    reviewed_retirement: Option<ReviewedRetirementAccess>,
     maintenance: Option<Arc<dyn super::SandboxMaintenanceStore>>,
     activity: Arc<ActivityService>,
+}
+
+struct ReviewedRetirementAccess {
+    store: Arc<dyn ReviewedRetirementStore>,
+    admit: bool,
 }
 
 impl SandboxOperatorService {
@@ -256,6 +289,7 @@ impl SandboxOperatorService {
             sandboxes,
             profiles,
             retirement,
+            reviewed_retirement: None,
             maintenance: None,
             activity,
         }
@@ -364,9 +398,13 @@ impl SandboxOperatorService {
         &self,
         caller: &Caller,
         id: &SandboxId,
+        expected_revision: Option<u64>,
     ) -> Result<SandboxRetirementResult, OperatorError> {
         require(caller, Capability::ControlAnySandbox)?;
-        let result = self.retirement.retire(id, now_rfc3339()).await?;
+        let result = self
+            .retirement
+            .retire(id, now_rfc3339(), expected_revision)
+            .await?;
         let mut record = activity(caller, ActivityAction::Delete, &sandbox_target(id));
         record
             .detail

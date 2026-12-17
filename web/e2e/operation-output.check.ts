@@ -74,10 +74,10 @@ test('native operations survive real public history, complete scrollback and aut
       });
     });
     await page.goto('/agents/agt_contract');
-    await page.getByRole('button', { name: 'Show Agent computer', exact: true }).click();
+    await page.getByRole('button', { name: 'Terminal output', exact: true }).click();
     const computer = page.getByRole('complementary', { name: 'Agent computer', exact: true });
     await computer.getByRole('tab', { name: 'Operations' }).click();
-    const output = computer.locator('#computer-page-activity');
+    const output = computer.locator('[data-tab-panel="activity"]');
     for (const number of [1, 2, 3, 4])
       await expect(output.getByText(`native-replay-${number}`, { exact: true })).toBeVisible();
     await expect(output.getByRole('slider')).toHaveCount(0);
@@ -101,7 +101,7 @@ test('native operations survive real public history, complete scrollback and aut
     await expect(selected).not.toHaveAttribute('data-highlighted', { timeout: 2500 });
     await page.screenshot({ path: info.outputPath('native-operation-output-desktop.png') });
     await page.reload();
-    await page.getByRole('button', { name: 'Show Agent computer', exact: true }).click();
+    await page.getByRole('button', { name: 'Terminal output', exact: true }).click();
     await computer.getByRole('tab', { name: 'Operations' }).click();
     for (const number of [1, 2, 3, 4])
       await expect(output.getByText(`native-replay-${number}`, { exact: true })).toBeVisible();

@@ -9,7 +9,7 @@ import { AgentSurface } from './AgentSurface';
 import { controller } from './AgentSurface.fixture';
 import '../test/connectedAccounts';
 
-it.each(['active', 'delivery', 'previous'] as const)(
+it.each(['active', 'publication', 'previous'] as const)(
   'opens model discovery from %s evidence before initial Agent success without remounting the composer',
   async (evidence) => {
     const models = vi.fn(async () => [
@@ -28,7 +28,7 @@ it.each(['active', 'delivery', 'previous'] as const)(
       ...AGENT_DETAIL,
       status: 'starting' as const,
       readyAt: undefined,
-      sandbox: { ...AGENT_DETAIL.sandbox, status: 'installing' as const },
+      sandbox: { ...AGENT_DETAIL.sandbox, status: 'provisioning' as const },
     };
     const draw = (credentialDelivered: boolean) => {
       const detail =
@@ -36,13 +36,13 @@ it.each(['active', 'delivery', 'previous'] as const)(
           ? { ...starting, status: 'failed' as const, readyAt: AGENT_DETAIL.readyAt }
           : starting;
       const sandboxEvents =
-        credentialDelivered && evidence === 'delivery'
+        credentialDelivered && evidence === 'publication'
           ? [
               {
                 sandboxId: starting.sandbox.id,
                 seq: 1,
                 appendedAt: '2026-11-03T00:00:00Z',
-                kind: { type: 'work_step_completed', step: { kind: 'deliver_initial_credential' } },
+                kind: { type: 'status_changed', from: 'provisioning', to: 'active' },
               },
             ]
           : [];
@@ -65,24 +65,24 @@ it.each(['active', 'delivery', 'previous'] as const)(
                   sandbox: {
                     ...sandboxFixture(),
                     id: starting.sandbox.id,
-                    status: credentialDelivered && evidence === 'active' ? 'active' : 'installing',
+                    status:
+                      credentialDelivered && evidence === 'active' ? 'active' : 'provisioning',
                   },
                 },
               },
             )}
-            detailsOpen={false}
-            onDetailsOpenChange={vi.fn()}
+
             onNavigate={vi.fn()}
           />
         </CmaClientProvider>
       );
     };
     const view = render(draw(false));
-    await screen.findByRole('button', { name: /^Agent settings:/ });
+    await screen.findByRole('button', { name: /^Model and reasoning effort:/ });
     expect(models).not.toHaveBeenCalled();
     const editor = screen.getByRole('textbox', { name: 'Message' });
     fireEvent.change(editor, { target: { value: 'Keep the next message' } });
-    fireEvent.click(screen.getByRole('button', { name: /^Agent settings:/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Model and reasoning effort:/ }));
     expect(models).not.toHaveBeenCalled();
     view.rerender(draw(true));
     await waitFor(() => expect(models).toHaveBeenCalledTimes(1));
@@ -120,8 +120,7 @@ it.each([false, true])(
           workspace: workspaceFixture(),
           conversation,
         })}
-        detailsOpen={false}
-        onDetailsOpenChange={() => {}}
+
         onNavigate={() => {}}
       />
     );
@@ -140,6 +139,57 @@ it.each([false, true])(
     expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('Retain next draft');
   },
 );
+
+it('keeps settings disabled while the initial message is queued and makes the draft available after startup', async () => {
+  const client = agentClient({
+    readAgentSettings: async () => ({
+      model: 'gpt-6',
+      reasoning_effort: 'high',
+      permission_mode: 'autonomous',
+    }),
+    updateAgentSettings: vi.fn(),
+  });
+  const draw = (starting: boolean) => (
+    <CmaClientProvider client={client}>
+      <AgentSurface
+        agentId="agt_1"
+        controller={controller({
+          status: 'ready',
+          detail: starting
+            ? {
+                ...AGENT_DETAIL,
+                status: 'starting',
+                readyAt: undefined,
+                firstMessage: { state: 'queued', queuedAt: AGENT_DETAIL.createdAt },
+              }
+            : AGENT_DETAIL,
+          workspace: workspaceFixture(),
+          conversation: conversationFromTranscript({
+            ...AGENT_TRANSCRIPT,
+            throughSeq: 0,
+            turns: [],
+          }),
+        })}
+
+        onNavigate={vi.fn()}
+      />
+    </CmaClientProvider>
+  );
+  const actor = userEvent.setup();
+  const view = render(draw(true));
+  await actor.click(await screen.findByRole('button', { name: 'Permission mode' }));
+  await actor.click(screen.getByRole('menuitemradio', { name: 'Guarded' }));
+  const apply = screen.getByRole('button', { name: 'Apply settings' });
+  const reason = 'Settings can be applied after the Agent finishes starting.';
+  expect(apply).toBeDisabled();
+  expect(screen.getByText(reason)).toBeVisible();
+  expect(screen.queryByText('Settings can be changed after the current turn finishes.')).toBeNull();
+  expect(client.updateAgentSettings).not.toHaveBeenCalled();
+  view.rerender(draw(false));
+  expect(apply).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Permission mode' })).toHaveTextContent('Guarded');
+  expect(screen.queryByText(reason)).toBeNull();
+});
 
 it('places settings inside the composer box and preserves draft and busy-turn apply rules', async () => {
   const defaults = {
@@ -163,16 +213,14 @@ it('places settings inside the composer box and preserves draft and busy-turn ap
           workspace: workspaceFixture(),
           conversation: conversationFromTranscript(AGENT_TRANSCRIPT),
         })}
-        detailsOpen={false}
-        onDetailsOpenChange={vi.fn()}
+
         onNavigate={vi.fn()}
       />
     </CmaClientProvider>
   );
   const view = render(draw(true));
-  fireEvent.click(await screen.findByRole('button', { name: /^Agent settings:/ }));
-  const chip = screen.getByRole('button', { name: /^Model and reasoning effort/ });
-  await waitFor(() => expect(chip).toHaveTextContent('GPT-6 High'));
+  const chip = await screen.findByRole('button', { name: /^Model and reasoning effort/ });
+  expect(chip).toHaveTextContent('gpt-6 High');
   const form = screen.getByRole('form', { name: 'Message Agent' });
   // Settings sit inside the composer box, in the row of controls under the draft.
   const controls = form.querySelector('.agent-composer__box > .agent-composer__controls');
@@ -189,12 +237,17 @@ it('places settings inside the composer box and preserves draft and busy-turn ap
   const slider = screen.getByRole('slider', { name: 'Reasoning effort' });
   await actor.keyboard('{ArrowLeft}');
   expect(slider).toHaveAttribute('aria-valuetext', 'Medium');
-  expect(screen.getByRole('button', { name: 'Apply settings' })).toBeDisabled();
-  expect(controls).toContainElement(screen.getByRole('button', { name: 'Apply settings' }));
+  expect(screen.queryByRole('button', { name: 'Apply settings' })).toBeNull();
+  expect(
+    screen.getByText('Settings can be changed after the current turn finishes.'),
+  ).toBeVisible();
+  expect(form).toContainElement(
+    screen.getByText('Settings can be changed after the current turn finishes.'),
+  );
   expect(update).not.toHaveBeenCalled();
   view.rerender(draw(false));
   expect(chip).toHaveTextContent('GPT-6 Medium');
-  await actor.click(screen.getByRole('button', { name: 'Apply settings' }));
+  await waitFor(() => expect(update).toHaveBeenCalledOnce());
   expect(update).toHaveBeenCalledWith(
     'agt_1',
     { ...defaults, reasoning_effort: 'medium' },

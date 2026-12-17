@@ -1,7 +1,7 @@
-import { observeRead } from './transport/readObserver';
-import { retrySchedule } from './transport/readRetry';
 import { useEffect, useRef, useState } from 'react';
 import type { CmaWebClient } from '../api/client';
+import { useScheduledRead } from '../data/readScheduler';
+import { resourceScopeId, useResourceAuthority } from '../data/resourceQuery';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
 import { STOP_RESPONSE_GUIDANCE } from './stopAgentCopy';
@@ -25,10 +25,22 @@ export function StopAgentDialog({
   const [confirmed, setConfirmed] = useState(false);
   const [accepted, setAccepted] = useState(false);
   const [sending, setSending] = useState(false);
-  const [complete, setComplete] = useState(false);
   const [commandError, setCommandError] = useState<string>();
-  const [readError, setReadError] = useState<string>();
   const [revision, setRevision] = useState(0);
+  const authority = useResourceAuthority();
+  const identity = [
+    authority.subject ?? null,
+    authority.epoch,
+    'manager',
+    'agent',
+    agentId,
+    'stop-progress',
+    resourceScopeId(client),
+    requestKey,
+  ] as const;
+  const scope = JSON.stringify(identity);
+  const [completedScope, setCompletedScope] = useState<string>();
+  const complete = completedScope === scope;
   const command = useRef<Promise<void> | undefined>(undefined);
   const callbacks = useRef({ onChanged, onStopped });
   useEffect(() => {
@@ -58,37 +70,33 @@ export function StopAgentDialog({
       active = false;
     };
   }, [agentId, client, confirmed, requestKey, revision]);
+  const { observation, refresh } = useScheduledRead({
+    identity,
+    resourceClass: 'operation',
+    activity: 'pending',
+    enabled: confirmed && !complete && authority.enabled,
+    read: async (signal) => {
+      const detail = await client.readAgent(agentId, { signal });
+      if (detail.id !== agentId)
+        throw new Error('Agent identity changed while checking stop progress.');
+      return { value: detail.status };
+    },
+  });
+  const status = observation.kind === 'ready' ? observation.result.value : undefined;
+  if (!complete && status === 'stopped') setCompletedScope(scope);
+  const announced = useRef<string>(undefined);
   useEffect(() => {
-    if (!confirmed || complete) return;
-    let failures = 0;
-    const observer = observeRead(async (signal) => {
-      try {
-        const detail = await client.readAgent(agentId, { signal: signal });
-        if (signal.aborted) return;
-        if (detail.id !== agentId)
-          throw new Error('Agent identity changed while checking stop progress.');
-        if (detail.status === 'stopped') {
-          callbacks.current.onStopped();
-          setComplete(true);
-          setReadError(undefined);
-          callbacks.current.onChanged();
-          return;
-        }
-        setReadError(
-          detail.status === 'failed' || detail.status === 'deleted'
-            ? 'The Agent is unavailable. Stopping has not been confirmed.'
-            : undefined,
-        );
-        failures = 0;
-      } catch (error) {
-        if (signal.aborted) return;
-        setReadError('Stop status could not be refreshed. Completion is not yet confirmed.');
-        return retrySchedule(error, ++failures);
-      }
-      return { next: 1000, cooldown: 1000 };
-    });
-    return () => observer.dispose();
-  }, [agentId, client, complete, confirmed, revision]);
+    if (!complete || announced.current === scope) return;
+    announced.current = scope;
+    callbacks.current.onStopped();
+    callbacks.current.onChanged();
+  }, [complete, scope]);
+  const readError =
+    observation.kind === 'error'
+      ? 'We couldn’t confirm that the Agent stopped. Check its status again.'
+      : status === 'failed' || status === 'deleted'
+        ? 'The Agent is unavailable. Stopping has not been confirmed.'
+        : undefined;
   if (!confirmed)
     return (
       <Modal
@@ -111,9 +119,8 @@ export function StopAgentDialog({
         }
       >
         <p>
-          Stopping this Agent closes it permanently and ends its active work. It cannot be
-          restarted. Its conversation history and Worktree are retained. Delete remains a separate
-          action.
+          Stopping this Agent ends its active work. Its conversation history and Worktree are
+          retained. Delete remains a separate action.
         </p>
         <p>{STOP_RESPONSE_GUIDANCE}</p>
       </Modal>
@@ -138,6 +145,7 @@ export function StopAgentDialog({
                 setSending(true);
                 setCommandError(undefined);
                 setRevision((value) => value + 1);
+                refresh('user');
               }}
             >
               Retry stop request

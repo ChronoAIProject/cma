@@ -1,4 +1,5 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { renderWithQueryClient as render } from '../../test/query';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError } from '@cma/client';
 import { UsageAllocationOverview } from './UsageAllocationOverview';
@@ -36,7 +37,9 @@ for (const projected of [0, 7200]) {
       expect(card('Reported allocation').getAllByRole('definition')[0]).toHaveTextContent(
         '41.5 core-h',
       );
-      expect(card('Known gaps').getAllByRole('definition')[0]).toHaveTextContent(missing);
+      expect(card('Known gaps across Sandboxes').getAllByRole('definition')[0]).toHaveTextContent(
+        missing,
+      );
       expect(card('Projected tail').getAllByRole('definition')[0]).toHaveTextContent(
         projected ? '2.0 h' : '0.0 h',
       );
@@ -59,7 +62,7 @@ for (const projected of [0, 7200]) {
 it('keeps absent allocation unavailable instead of manufacturing a zero or verified history', () => {
   render(<UsageAllocationOverview value={null} />);
   expect(screen.getByRole('heading')).toHaveTextContent('History coverage unavailable');
-  for (const label of ['Reported allocation', 'Known gaps', 'Projected tail'])
+  for (const label of ['Reported allocation', 'Known gaps across Sandboxes', 'Projected tail'])
     expect(card(label).getAllByRole('definition')[0]).toHaveTextContent(/^Unavailable$/);
   expect(screen.queryByText(/0\.0|None confirmed|Coverage verified/)).not.toBeInTheDocument();
 });
@@ -108,6 +111,7 @@ for (const admin of [false, true]) {
       const api = metricsClient(admin);
       render(dashboard(api, admin, measured));
       await screen.findByRole('button', { name: 'Research Sandbox' });
+      if (!admin) fireEvent.click(screen.getByRole('tab', { name: 'Resource usage' }));
       const overview = screen.queryByRole('region', { name: 'Allocation and history overview' });
       expect(Boolean(overview)).toBe(!admin);
       if (!admin) {
@@ -117,14 +121,20 @@ for (const admin of [false, true]) {
         );
       }
       expect(screen.getByRole('region', { name: 'Allocated resource-hours' })).toBeInTheDocument();
+      if (!admin) fireEvent.click(screen.getByRole('tab', { name: 'Sandboxes' }));
       expect(
         screen.getByRole('table', {
-          name: measured ? 'Sandboxes and measured usage' : 'Sandboxes and allocated usage',
+          name: !admin
+            ? 'Sandbox inventory'
+            : measured
+              ? 'Sandboxes and measured usage'
+              : 'Sandboxes and allocated usage',
         }),
       ).toBeInTheDocument();
+      if (!admin) fireEvent.click(screen.getByRole('tab', { name: 'Resource usage' }));
       expect(api.create).toHaveBeenCalledTimes(1);
       expect(api.sandboxes).toHaveBeenCalledTimes(1);
-      expect(api.series).toHaveBeenCalledTimes(measured ? (admin ? 3 : 1) : 0);
+      await waitFor(() => expect(api.series).toHaveBeenCalledTimes(measured ? (admin ? 3 : 1) : 0));
       if (measured) {
         const disk = screen.getByRole('region', { name: 'Home PVC disk' });
         expect(within(disk).getByText('Unavailable')).toBeVisible();
@@ -145,6 +155,7 @@ it('does not show zero cards while loading, then keeps the old totals during an 
   expect(screen.getByRole('status')).toHaveTextContent('Loading usage report');
   expect(screen.queryByText('Reported allocation', { selector: 'dt' })).not.toBeInTheDocument();
   await act(async () => resolve(reportFixture()));
+  fireEvent.click(screen.getByRole('tab', { name: 'Resource usage' }));
   expect(card('Reported allocation').getAllByRole('definition')[0]).toHaveTextContent('24 core-h');
   api.create.mockReturnValueOnce(
     new Promise((done) => {
@@ -152,7 +163,7 @@ it('does not show zero cards while loading, then keeps the old totals during an 
     }),
   );
   fireEvent.click(screen.getByRole('button', { name: 'Refresh usage' }));
-  expect(screen.getByText(/As of.*refreshing/)).toBeVisible();
+  expect(screen.getByText(/As of.*refreshing/i)).toBeVisible();
   expect(card('Reported allocation').getAllByRole('definition')[0]).toHaveTextContent('24 core-h');
   const report = reportFixture(false, 'refreshed-report');
   await act(async () =>
@@ -185,6 +196,7 @@ it.each([403, 429, 503])('keeps error %s out of the allocation cards', async (st
 it('removes the previous account totals before a late refresh resolves', async () => {
   const api = metricsClient();
   const view = render(dashboard(api));
+  fireEvent.click(await screen.findByRole('tab', { name: 'Resource usage' }));
   await screen.findByText('Reported allocation', { selector: 'dt' });
   let resolve!: (value: ReturnType<typeof reportFixture>) => void;
   api.create.mockReturnValueOnce(

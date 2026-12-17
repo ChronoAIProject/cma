@@ -2,17 +2,56 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { FileExplorer } from './FileExplorer';
-import { AgentFiles } from './AgentFiles';
-import { CmaClientProvider } from '../../api/context';
-import { unavailableClient } from '../../api/client';
-import { fileBase64, type AgentFileEntry, type AgentFilesClient } from '../../api/agentFiles';
+import { FileSaveProvider } from '../../data/agentFiles/save';
+import { FileNavigationMemory } from './useFileNavigation';
+import { homeFilePath } from '../fileChanges';
+import {
+  AgentFileError,
+  fileBase64,
+  type AgentFileEntry,
+  type AgentFilesClient,
+} from '../../api/agentFiles';
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+});
 const directory = 'cma/project/.worktrees/wt-fixture';
 const name = '笔记 with spaces.md';
 const path = `${directory}/${name}`;
 const encode = (text: string) => fileBase64(new TextEncoder().encode(text));
 const entry: AgentFileEntry = { path, name, kind: 'file', size_bytes: 0, hidden: false };
+
+it('shows and copies only the current path after switching HTML previews', async () => {
+  vi.stubEnv('VITE_HTML_PREVIEW_ENABLED', 'true');
+  const user = userEvent.setup();
+  const clipboard = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
+  const files = filesFixture();
+  const entries = ['clean.html', 'empty.html', 'filtered.html'].map((name) => ({
+    ...entry,
+    name,
+    path: `${directory}/${name}`,
+  }));
+  vi.mocked(files.list).mockResolvedValue(entries);
+  render(
+    <FileExplorer
+      client={files}
+      agentId="agent-one"
+      initialDirectory={directory}
+      readOnly
+      onClose={vi.fn()}
+    />,
+  );
+
+  for (const { name, path } of entries) {
+    await user.click(await screen.findByRole('button', { name }));
+    await screen.findByTitle(`Static HTML preview of ${name}`);
+    expect(screen.getByLabelText('Selected file')).toHaveTextContent(`/home/${path}`);
+    await user.click(screen.getByRole('button', { name: 'Copy path' }));
+    expect(clipboard).toHaveBeenLastCalledWith(`/home/${path}`);
+  }
+});
+
 function filesFixture() {
   let content = '';
   let exists = false;
@@ -20,14 +59,14 @@ function filesFixture() {
     list: vi.fn(async (_id, root) => (root === directory && exists ? [entry] : [])),
     read: vi.fn(async (_id, file) => ({
       path: file,
-      size_bytes: content.length,
+      size_bytes: atob(content).length,
       sha256: 'a'.repeat(64),
       content_base64: content,
     })),
     write: vi.fn(async (_id, input) => {
       exists = true;
       content = input.content_base64;
-      return { path: input.path, sha256: 'a'.repeat(64), size_bytes: content.length };
+      return { path: input.path, sha256: 'a'.repeat(64), size_bytes: atob(content).length };
     }),
     download: vi.fn(),
     remove: vi.fn(),
@@ -40,13 +79,15 @@ it('uses the same nested path for creation, listing, preview, save and copy', as
   const clipboard = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
   const files = filesFixture();
   render(
-    <FileExplorer
-      client={files}
-      agentId="agent-one"
-      initialDirectory={directory}
-      readOnly={false}
-      onClose={vi.fn()}
-    />,
+    <FileSaveProvider client={files}>
+      <FileExplorer
+        client={files}
+        agentId="agent-one"
+        initialDirectory={directory}
+        readOnly={false}
+        onClose={vi.fn()}
+      />
+    </FileSaveProvider>,
   );
   expect(screen.getByLabelText('Sandbox root')).toHaveTextContent('/home/');
   for (const label of ['Working directory', 'Tree root', 'Current directory'])
@@ -120,7 +161,9 @@ it.each(['denied', 'missing'] as const)(
     await user.click(await screen.findByRole('button', { name }));
     await user.click(screen.getByRole('button', { name: 'Copy path' }));
     expect(
-      await screen.findByText('Could not copy. Select the full path above and copy it manually.'),
+      await within(screen.getByRole('region', { name: 'File preview' })).findByText(
+        'Could not copy. Select the full path above and copy it manually.',
+      ),
     ).toBeVisible();
     expect(within(screen.getByLabelText('Selected file')).getByText(`/home/${path}`)).toBeVisible();
     expect(files.write).not.toHaveBeenCalled();
@@ -133,12 +176,15 @@ it.each([undefined, '', '/outside', '/home/../outside'])(
   async (workingDirectory) => {
     const files = filesFixture();
     render(
-      <CmaClientProvider client={{ ...unavailableClient, files }}>
-        <AgentFiles agentId="agent-one" active workingDirectory={workingDirectory} />
-      </CmaClientProvider>,
+      <FileExplorer
+        client={files}
+        agentId="agent-one"
+        initialDirectory={homeFilePath(workingDirectory ?? '')}
+        readOnly={false}
+        onClose={vi.fn()}
+      />,
     );
     expect(screen.getByLabelText('Working directory')).toHaveTextContent('Unknown');
-    await userEvent.click(screen.getByRole('button', { name: 'Browse files' }));
     await waitFor(() =>
       expect(files.list).toHaveBeenCalledWith('agent-one', '', expect.any(Object)),
     );
@@ -185,12 +231,15 @@ it('ignores a late old-Agent listing when switching to another working directory
     });
   });
   const view = (agentId: string, workingDirectory: string) => (
-    <CmaClientProvider client={{ ...unavailableClient, files }}>
-      <AgentFiles agentId={agentId} active workingDirectory={workingDirectory} />
-    </CmaClientProvider>
+    <FileExplorer
+      client={files}
+      agentId={agentId}
+      initialDirectory={homeFilePath(workingDirectory)}
+      readOnly={false}
+      onClose={vi.fn()}
+    />
   );
   const { rerender } = render(view('agent-one', `/home/${directory}`));
-  await userEvent.click(screen.getByRole('button', { name: 'Browse files' }));
   await waitFor(() => expect(files.list).toHaveBeenCalledOnce());
   rerender(view('agent-two', '/home/cma/second'));
   await waitFor(() =>
@@ -201,3 +250,62 @@ it('ignores a late old-Agent listing when switching to another working directory
   expect(screen.queryByRole('button', { name })).toBeNull();
   expect(screen.getByLabelText('Current directory')).toHaveTextContent('/home/cma/second');
 });
+
+it.each([true, false])(
+  'retains the last successful directory across access rechecks (readOnly=%s)',
+  async (readOnly) => {
+    const files = filesFixture();
+    const memory = new FileNavigationMemory();
+    const folder = (name: string): AgentFileEntry => ({
+      path: name,
+      name,
+      kind: 'directory',
+      size_bytes: 0,
+      hidden: false,
+    });
+    let finishOld!: (entries: readonly AgentFileEntry[]) => void;
+    vi.mocked(files.list).mockImplementation(async (_id, path) => {
+      if (!path) return [folder('old'), folder('cma'), folder('denied')];
+      if (path === 'old')
+        return new Promise((resolve) => {
+          finishOld = resolve;
+        });
+      if (path === 'denied') throw new AgentFileError('Access denied. Check access again.', 403);
+      return [];
+    });
+    const onAccessChanged = vi.fn();
+    const view = (active = true) => (
+      <FileExplorer
+        client={files}
+        agentId="agent-one"
+        readOnly={readOnly}
+        navigationMemory={memory}
+        onClose={vi.fn()}
+        active={active}
+        onAccessChanged={onAccessChanged}
+      />
+    );
+    const user = userEvent.setup();
+    const first = render(view());
+    await user.click(await screen.findByRole('button', { name: 'old' }));
+    await user.click(screen.getByRole('button', { name: 'cma' }));
+    await waitFor(() =>
+      expect(screen.getByLabelText('Current directory')).toHaveTextContent('/home/cma'),
+    );
+    await act(async () => finishOld([]));
+    expect(screen.getByLabelText('Current directory')).toHaveTextContent('/home/cma');
+    await user.click(screen.getByRole('button', { name: 'denied' }));
+    expect(await screen.findByText('Access denied. Check access again.')).toBeVisible();
+    expect(screen.getByLabelText('Current directory')).toHaveTextContent('/home/cma');
+    expect(memory.read()).toBe('cma');
+    expect(onAccessChanged).toHaveBeenCalledOnce();
+    first.unmount();
+    const reopened = render(view(false));
+    expect(screen.getByText('Checking file access. Your unsaved changes are kept.')).toBeVisible();
+    reopened.rerender(view());
+    await waitFor(() =>
+      expect(files.list).toHaveBeenLastCalledWith('agent-one', 'cma', expect.any(Object)),
+    );
+    expect(screen.getByLabelText('Current directory')).toHaveTextContent('/home/cma');
+  },
+);

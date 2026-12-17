@@ -50,7 +50,7 @@ impl Capabilities {
         let client = state.native_media_edits.as_ref()?;
         let discord = match event.reply {
             ReplyAddress::Discord { .. } if client.discord_issuance => true,
-            ReplyAddress::Telegram { .. } if client.telegram_issuance => false,
+            ReplyAddress::Telegram { .. } => false,
             _ => return None,
         };
         authority::custody(channel, event, activity)?;

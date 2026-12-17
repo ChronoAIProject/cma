@@ -132,7 +132,9 @@ pub fn adapter_outcome<T>(result: &crate::Result<T>) -> Outcome {
             | AdapterError::Unavailable(_)
             | AdapterError::InputAuthorityUnavailable(_),
         ) => Outcome::Unavailable,
-        Err(AdapterError::AtCapacity(_)) => Outcome::Capacity,
+        Err(AdapterError::AtCapacity(_) | AdapterError::TransactionCleanupCapacityExhausted) => {
+            Outcome::Capacity
+        }
         Err(AdapterError::OperationIdentityConflict(_)) => Outcome::Conflict,
         Err(_) => Outcome::Refused,
     }

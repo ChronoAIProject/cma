@@ -134,12 +134,45 @@ impl ToolsState {
             ));
         }
         let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
-        let result = tokio::time::timeout_at(deadline, async {
-            let forms = self
-                .native_whatsapp_forms
-                .as_ref()
-                .ok_or_else(unavailable)?;
-            let (channel, event) = self.form_authority(caller, reference).await?;
+        let timeout = || {
+            Problem::new(
+                ProblemCode::ProviderUnavailable,
+                503,
+                "whatsapp_form_commit_unconfirmed_read_status",
+            )
+        };
+        let forms = self
+            .native_whatsapp_forms
+            .as_ref()
+            .ok_or_else(unavailable)?;
+        let (channel, event) =
+            tokio::time::timeout_at(deadline, self.form_authority(caller, reference))
+                .await
+                .map_err(|_| timeout())??;
+        if let Some(routed) = &self.routed_replies {
+            if let Some(receipt) = routed
+                .reply_core(
+                    caller,
+                    &event,
+                    message.clone(),
+                    false,
+                    Some(key),
+                    None,
+                    Some((selector, Some(forms), deadline)),
+                )
+                .await
+                .map_err(|error| match error {
+                    crate::turns::routed::FormReplyError::Form(error) => problem(error),
+                    crate::turns::routed::FormReplyError::Timeout => timeout(),
+                    crate::turns::routed::FormReplyError::Routed(error) => {
+                        super::routed_reply_error(error)
+                    }
+                })?
+            {
+                return Ok(receipt);
+            }
+        }
+        tokio::time::timeout_at(deadline, async {
             let receipt = forms
                 .commit(&channel, &event, &message, selector, key, deadline)
                 .await
@@ -155,14 +188,8 @@ impl ToolsState {
             }
             Ok(receipt)
         })
-        .await;
-        result.map_err(|_| {
-            Problem::new(
-                ProblemCode::ProviderUnavailable,
-                503,
-                "whatsapp_form_commit_unconfirmed_read_status",
-            )
-        })?
+        .await
+        .map_err(|_| timeout())?
     }
 }
 fn unavailable() -> Problem {

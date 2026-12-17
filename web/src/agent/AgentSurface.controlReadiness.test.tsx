@@ -44,8 +44,7 @@ it.each(['loading', 'unavailable'] as const)(
       <AgentSurface
         agentId="agt_1"
         controller={controls}
-        detailsOpen={false}
-        onDetailsOpenChange={vi.fn()}
+
         onNavigate={vi.fn()}
       />,
     );
@@ -56,7 +55,9 @@ it.each(['loading', 'unavailable'] as const)(
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Stop response' }));
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Remove queued message 1' }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Remove queued message 1' }));
+    });
     expect(controls.approve).toHaveBeenCalledExactlyOnceWith('live', 'allow');
     expect(controls.interrupt).toHaveBeenCalledOnce();
     expect(queuedInputs.remove).toHaveBeenCalledExactlyOnceWith(row);
@@ -64,8 +65,7 @@ it.each(['loading', 'unavailable'] as const)(
       <AgentSurface
         agentId="agt_1"
         controller={{ ...controls, controlBaselineReady: false }}
-        detailsOpen={false}
-        onDetailsOpenChange={vi.fn()}
+
         onNavigate={vi.fn()}
       />,
     );

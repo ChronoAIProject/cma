@@ -196,14 +196,14 @@ impl ReportingStore {
             if let Some(cached) = cached {
                 let bucket = DayBucket::read(&cached)?;
                 if bucket.validate_source(state)?
-                    && bucket.total.range.to >= range.to
+                    && bucket.total().range.to >= range.to
                     && bucket.boundary_prepared(state)
                 {
                     result.reused += 1;
                     continue;
                 }
-                if bucket.revision > state.revision
-                    || bucket.last_observed_at > state.last_observed_at
+                if bucket.revision() > state.revision
+                    || bucket.last_observed_at() > state.last_observed_at
                 {
                     return Err(MetricsError::Unavailable);
                 }
@@ -234,7 +234,15 @@ impl ReportingStore {
             })
             .collect::<Result<Vec<_>>>()?;
         result.written = buckets.len();
-        let next = progress.next(lease.lane, lease.at, last, more);
+        let next = if progress.after.is_none() && states.is_empty() {
+            Progress {
+                after: None,
+                pass_complete: true,
+                ..progress.clone()
+            }
+        } else {
+            progress.next(lease.lane, lease.at, last, more)
+        };
         result.pass_complete = next.pass_complete;
         self.publish_allocation_buckets(lease, &buckets, &next)
             .await?;

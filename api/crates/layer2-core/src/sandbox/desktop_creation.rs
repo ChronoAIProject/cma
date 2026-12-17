@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{collections::BTreeSet, sync::Arc};
 
 use layer3_adapter::{
     AgentSlot, BrowserOperation, BrowserRequest, BrowserState, RuntimeHandle, SandboxAdapter,
@@ -6,7 +6,7 @@ use layer3_adapter::{
 };
 use serde::{Deserialize, Serialize};
 
-use super::{Agent, Sandbox, SandboxStatus};
+use super::{Agent, Sandbox};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -32,7 +32,7 @@ impl DesktopCapability {
         Self {
             state: DesktopAvailability::Unsupported,
             reason: reason.into(),
-            runtime_contract: 3,
+            runtime_contract: 4,
             min_memory_mib: 2048,
             min_cpu_millis: 1000,
             runtime_image: None,
@@ -48,6 +48,8 @@ pub struct DesktopCreationService {
     adapter: Arc<dyn SandboxAdapter>,
     released: Arc<dyn layer3_adapter::ReleasedRuntimeSource>,
     verified_image: Option<String>,
+    retained_images: BTreeSet<String>,
+    runtime_hydrator: Option<Arc<dyn super::RetainedRuntimeHydrator>>,
 }
 
 impl DesktopCreationService {
@@ -72,7 +74,32 @@ impl DesktopCreationService {
         released: Arc<dyn layer3_adapter::ReleasedRuntimeSource>,
         verified_image: Option<String>,
     ) -> Result<Arc<Self>, &'static str> {
-        if verified_image.as_ref().is_some_and(|image| {
+        Self::with_runtime_hydrator(adapter, released, verified_image, None)
+    }
+
+    pub fn with_runtime_hydrator(
+        adapter: Arc<dyn SandboxAdapter>,
+        released: Arc<dyn layer3_adapter::ReleasedRuntimeSource>,
+        verified_image: Option<String>,
+        runtime_hydrator: Option<Arc<dyn super::RetainedRuntimeHydrator>>,
+    ) -> Result<Arc<Self>, &'static str> {
+        Self::with_retained_images(
+            adapter,
+            released,
+            verified_image,
+            BTreeSet::new(),
+            runtime_hydrator,
+        )
+    }
+
+    pub fn with_retained_images(
+        adapter: Arc<dyn SandboxAdapter>,
+        released: Arc<dyn layer3_adapter::ReleasedRuntimeSource>,
+        verified_image: Option<String>,
+        retained_images: BTreeSet<String>,
+        runtime_hydrator: Option<Arc<dyn super::RetainedRuntimeHydrator>>,
+    ) -> Result<Arc<Self>, &'static str> {
+        if verified_image.iter().chain(&retained_images).any(|image| {
             image.rsplit_once("@sha256:").is_none_or(|(name, digest)| {
                 name.is_empty()
                     || digest.len() != 64
@@ -87,6 +114,8 @@ impl DesktopCreationService {
             adapter,
             released,
             verified_image,
+            retained_images,
+            runtime_hydrator,
         }))
     }
 
@@ -96,9 +125,35 @@ impl DesktopCreationService {
         capacity: SandboxCapacity,
         parent: Option<&Sandbox>,
     ) -> DesktopCapability {
+        self.capability_for_verified(
+            self.verified_image.as_deref(),
+            selected_image,
+            capacity,
+            parent,
+        )
+        .await
+    }
+
+    /// Check a fresh desktop canary using its separately verified catalog image.
+    pub async fn canary_capability(
+        &self,
+        verified_image: &str,
+        capacity: SandboxCapacity,
+    ) -> DesktopCapability {
+        self.capability_for_verified(Some(verified_image), Some(verified_image), capacity, None)
+            .await
+    }
+
+    async fn capability_for_verified(
+        &self,
+        verified_image: Option<&str>,
+        selected_image: Option<&str>,
+        capacity: SandboxCapacity,
+        parent: Option<&Sandbox>,
+    ) -> DesktopCapability {
         let mut result =
             DesktopCapability::unavailable("This deployment has no verified desktop runtime.");
-        let Some(verified) = self.verified_image.as_deref() else {
+        let Some(verified) = verified_image else {
             return result;
         };
         if self.adapter.browser().is_none() {
@@ -111,19 +166,15 @@ impl DesktopCreationService {
             return result;
         }
         let default_image = self.released.snapshot().agent;
-        let image = parent
-            .and_then(|sandbox| {
-                sandbox
-                    .runtime
-                    .as_ref()
-                    .map(|runtime| runtime.runtime_version.as_str())
-            })
-            .or(selected_image)
-            .unwrap_or(&default_image);
-        if image != verified {
+        let Some(image) = qualified_image(
+            verified,
+            &self.retained_images,
+            parent,
+            selected_image.unwrap_or(&default_image),
+        ) else {
             result.reason = "This image is not verified for desktop creation. Existing Sandboxes require an explicit upgrade; they will not restart automatically.".into();
             return result;
-        }
+        };
         let capacity = parent
             .map(|sandbox| SandboxCapacity {
                 cpu_millis: sandbox.profile.content.cpu_millis,
@@ -137,19 +188,24 @@ impl DesktopCreationService {
             return result;
         }
         if let Some(sandbox) = parent {
-            if sandbox.status != SandboxStatus::Active || sandbox.lifecycle.operation.is_some() {
+            if !sandbox.status.accepts_work() {
                 result.reason = "The selected Sandbox must already be active. Desktop creation will not restart it.".into();
                 return result;
             }
             let Some(binding) = &sandbox.runtime else {
                 return result;
             };
-            match self
-                .adapter
-                .runtime_status(&RuntimeHandle(binding.runtime_id.clone()))
-                .await
-            {
-                Ok(status)
+            let status = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                if let Some(hydrator) = &self.runtime_hydrator {
+                    hydrator.hydrate(sandbox, binding).await?;
+                }
+                self.adapter
+                    .runtime_status(&RuntimeHandle(binding.runtime_id.clone()))
+                    .await
+            })
+            .await;
+            match status {
+                Ok(Ok(status))
                     if status.sandbox_id == sandbox.id.as_str()
                         && Some(status.generation) == binding.provision_generation
                         && Some(status.boot_id.as_str()) == binding.boot_id.as_deref()
@@ -175,6 +231,20 @@ impl DesktopCreationService {
     }
 }
 
+fn qualified_image<'a>(
+    primary: &str,
+    retained: &BTreeSet<String>,
+    parent: Option<&'a Sandbox>,
+    selected: &'a str,
+) -> Option<&'a str> {
+    // Only the parent's runtime binding can qualify a retained image.
+    let bound = parent
+        .and_then(|sandbox| sandbox.runtime.as_ref())
+        .map(|runtime| runtime.runtime_version.as_str());
+    let image = bound.unwrap_or(selected);
+    (image == primary || bound.is_some_and(|value| retained.contains(value))).then_some(image)
+}
+
 pub async fn prepare_desktop(
     adapter: &dyn SandboxAdapter,
     agent: &Agent,
@@ -190,10 +260,7 @@ pub async fn prepare_desktop(
     }
     let unavailable =
         "Desktop preparation is unavailable. The original Agent and task are retained for retry.";
-    if sandbox.status != SandboxStatus::Active
-        || sandbox.lifecycle.operation.is_some()
-        || agent.sandbox_id != sandbox.id
-    {
+    if !sandbox.status.accepts_work() || agent.sandbox_id != sandbox.id {
         return Err(unavailable);
     }
     let binding = sandbox.runtime.as_ref().ok_or(unavailable)?;
@@ -224,4 +291,32 @@ pub async fn prepare_desktop(
         return Err(unavailable);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retained_desktop_qualification_requires_the_exact_parent_binding() {
+        let current = format!("registry.example/runtime@sha256:{}", "a".repeat(64));
+        let old = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
+        let retained = BTreeSet::from([old.clone()]);
+        let mut parent = crate::sandbox::lifecycle_test_support::sandbox();
+        parent.runtime.as_mut().unwrap().runtime_version = old.clone();
+        assert!(qualified_image(&current, &BTreeSet::new(), Some(&parent), &current).is_none());
+        assert_eq!(
+            qualified_image(&current, &retained, Some(&parent), &current),
+            Some(old.as_str())
+        );
+        assert!(qualified_image(&current, &retained, None, &old).is_none());
+        assert_eq!(
+            qualified_image(&current, &retained, None, &current),
+            Some(current.as_str())
+        );
+        parent.runtime.as_mut().unwrap().runtime_version = old.replace("runtime", "different");
+        assert!(qualified_image(&current, &retained, Some(&parent), &current).is_none());
+        parent.runtime = None;
+        assert!(qualified_image(&current, &retained, Some(&parent), &old).is_none());
+    }
 }

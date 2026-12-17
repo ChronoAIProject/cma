@@ -1,3 +1,6 @@
+import { raceWithAbortSignal } from '@cma/client';
+import { useConcurrentCommands } from '../data/command';
+import { useQuerySession } from '../data/queryIdentity';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AgentDraft } from './draft';
 import {
@@ -6,6 +9,30 @@ import {
   type DraftAttachment,
   type UploadAttachment,
 } from './attachments';
+
+function mergePickedFiles(
+  items: readonly DraftAttachment[],
+  picked: readonly { readonly key: string; readonly file: File }[],
+): readonly DraftAttachment[] {
+  const next = [...items];
+  for (const { key, file } of picked) {
+    const index = next.findIndex(
+      (item) =>
+        item.status === 'reselect' &&
+        item.description.name === file.name &&
+        item.description.size === file.size &&
+        item.description.mediaType === file.type,
+    );
+    const original = next[index];
+    if (original === undefined) {
+      next.push({ key, file, status: 'queued' });
+    } else {
+      // An interrupted request may have stored the file before losing its receipt.
+      next[index] = { key: original.key, file, status: 'queued' };
+    }
+  }
+  return next;
+}
 
 /** Two uploads at a time; each retry keeps the same logical upload identity. */
 export function useComposerAttachments(
@@ -17,7 +44,9 @@ export function useComposerAttachments(
   const items = draft?.attachments ?? local;
   const setItems = draft?.setAttachments ?? setLocal;
   const [notice, setNotice] = useState<{ readonly message: string }>();
-  const active = useRef(new Map<string, AbortController>());
+  const startUpload = useConcurrentCommands();
+  const { ready: canUpload } = useQuerySession();
+  const active = useRef(new Map<string, { cancel: () => void }>());
 
   useEffect(() => {
     if (notice === undefined) return;
@@ -30,7 +59,7 @@ export function useComposerAttachments(
   useEffect(() => {
     const pending = active.current;
     return () => {
-      for (const controller of pending.values()) controller.abort();
+      for (const controller of pending.values()) controller.cancel();
       pending.clear();
     };
   }, []);
@@ -41,7 +70,7 @@ export function useComposerAttachments(
       if (!item || item.status === 'ready' || item.status === 'error') active.current.delete(key);
     }
     if (!enabled || upload === undefined) {
-      for (const controller of active.current.values()) controller.abort();
+      for (const controller of active.current.values()) controller.cancel();
       active.current.clear();
       return;
     }
@@ -59,14 +88,17 @@ export function useComposerAttachments(
       );
       return;
     }
+    if (!canUpload) return;
     const next = items
       .filter((item) => item.status === 'queued' && !active.current.has(item.key))
       .slice(0, Math.max(0, 2 - active.current.size));
     for (const item of next) {
       if (item.file === undefined) continue;
       const file = item.file;
-      const controller = new AbortController();
-      active.current.set(item.key, controller);
+      const request = startUpload((signal) =>
+        raceWithAbortSignal(signal, () => upload(file, { idempotencyKey: item.key, signal })),
+      );
+      active.current.set(item.key, request);
       setItems((current) =>
         current.map((entry) =>
           entry.key === item.key && entry.file !== undefined
@@ -74,34 +106,37 @@ export function useComposerAttachments(
             : entry,
         ),
       );
-      void Promise.resolve()
-        .then(() => upload(file, { idempotencyKey: item.key, signal: controller.signal }))
-        .then(
-          (uploaded) => {
-            if (controller.signal.aborted) return;
-            setItems((current) =>
-              current.map((entry) =>
-                entry.key === item.key ? { ...entry, status: 'ready', uploaded } : entry,
-              ),
-            );
-          },
-          (reason: unknown) => {
-            if (controller.signal.aborted) return;
-            setItems((current) =>
-              current.map((entry) =>
-                entry.key === item.key && entry.file !== undefined
-                  ? {
-                      ...entry,
-                      status: 'error',
-                      error: reason instanceof Error ? reason.message : 'Upload failed. Try again.',
-                    }
-                  : entry,
-              ),
-            );
-          },
-        );
+      void request.result.then(
+        (uploaded) => {
+          if (active.current.get(item.key) !== request || request.signal.aborted) return;
+          setItems((current) =>
+            current.map((entry) =>
+              entry.key === item.key ? { ...entry, status: 'ready', uploaded } : entry,
+            ),
+          );
+        },
+        (reason: unknown) => {
+          if (active.current.get(item.key) !== request) return;
+          const error = request.signal.aborted
+            ? 'Upload interrupted. Retry to continue.'
+            : reason instanceof Error
+              ? reason.message
+              : 'Upload failed. Try again.';
+          setItems((current) =>
+            current.map((entry) =>
+              entry.key === item.key && entry.file !== undefined
+                ? {
+                    ...entry,
+                    status: 'error',
+                    error,
+                  }
+                : entry,
+            ),
+          );
+        },
+      );
     }
-  }, [enabled, items, setItems, upload]);
+  }, [canUpload, enabled, items, setItems, startUpload, upload]);
 
   const add = useCallback(
     (files: readonly File[]) => {
@@ -110,8 +145,15 @@ export function useComposerAttachments(
         setNotice({ message: 'Attachments are available when this sandbox is ready.' });
         return;
       }
-      if (items.length + files.length > attachmentLimit) {
-        setNotice({ message: `Attach up to ${String(attachmentLimit)} files per message.` });
+      const limitNotice = { message: `Attach up to ${String(attachmentLimit)} files per message.` };
+      if (files.length > attachmentLimit) {
+        setNotice(limitNotice);
+        return;
+      }
+      const picked = files.map((file) => ({ key: crypto.randomUUID(), file }));
+      const next = mergePickedFiles(items, picked);
+      if (next.length > attachmentLimit) {
+        setNotice(limitNotice);
         return;
       }
       if (files.some((file) => file.size > attachmentSizeLimit)) {
@@ -119,19 +161,15 @@ export function useComposerAttachments(
         return;
       }
       setNotice(undefined);
-      const added = files.map((file) => ({
-        key: crypto.randomUUID(),
-        file,
-        status: 'queued' as const,
-      }));
-      setItems((current) =>
-        current.length + added.length <= attachmentLimit ? [...current, ...added] : current,
-      );
+      setItems((current) => {
+        const updated = current === items ? next : mergePickedFiles(current, picked);
+        return updated.length <= attachmentLimit ? updated : current;
+      });
     },
-    [enabled, items.length, setItems, upload],
+    [enabled, items, setItems, upload],
   );
   const remove = (key: string) => {
-    active.current.get(key)?.abort();
+    active.current.get(key)?.cancel();
     active.current.delete(key);
     setItems((current) => current.filter((item) => item.key !== key));
   };

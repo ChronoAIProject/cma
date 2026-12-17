@@ -120,6 +120,7 @@ fn problem(error: SandboxControlServiceError) -> Response {
         Budget(reason) | Store(SandboxControlError::Budget(reason)) => (StatusCode::PAYMENT_REQUIRED, reason.code(), reason.guidance()),
         Access(error) => return private(ResourceProblem(error).into_response()),
         Authority(CommandAuthorizationError::Revoked) => (StatusCode::FORBIDDEN, "command_authority_required", "Current credential custody does not authorize durable command execution."),
+        Authority(CommandAuthorizationError::RenewalRequired) => (StatusCode::UNAUTHORIZED, "session_renewal_required", "Refresh your sign-in, then retry with the same idempotency key."),
         Store(SandboxControlError::Invalid) => (StatusCode::BAD_REQUEST, "invalid_sandbox_command", "A Sandbox command and a positive expected revision are required."),
         Store(SandboxControlError::NotFound) => (StatusCode::NOT_FOUND, "sandbox_command_not_found", "Sandbox command not found."),
         Store(SandboxControlError::IdempotencyConflict) => (StatusCode::CONFLICT, "idempotency_key_reused", "This idempotency key names a different Sandbox command request."),

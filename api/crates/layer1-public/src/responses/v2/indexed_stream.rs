@@ -1,9 +1,10 @@
 use super::*;
 use crate::responses::v2::projection::indexed as projection;
-use layer2_core::sandbox::store::indexed::OUTPUT_PAGE_BYTES;
+use layer2_core::sandbox::store::indexed::{OUTPUT_PAGE_BYTES, OUTPUT_PAGE_CHANGES};
 use layer2_core::sandbox::{
     agent_io::AgentResponseReading, AgentOutputObservation, AgentReadError,
 };
+use serde_json::json;
 
 pub(in crate::responses::v2) struct Page {
     pub events: Vec<Value>,
@@ -27,7 +28,7 @@ pub(in crate::responses::v2) async fn read(
         .metadata()
         .index
         .as_ref()
-        .map(|i| projection::event_count(&i.totals))
+        .map(|i| projection::event_count(&i.totals, source.includes_tool_output()))
         .transpose()?
         .unwrap_or(0);
     let terminal_sequence = opening_count + output_count;
@@ -55,7 +56,7 @@ pub(in crate::responses::v2) async fn read(
     }
     if next < terminal_sequence {
         let from = projection::seek(source, next - opening_count).await?;
-        let changes = source.changes(from, 1).await?;
+        let changes = source.changes(from, OUTPUT_PAGE_CHANGES).await?;
         let mut bytes = 0_usize;
         for change in changes {
             for event in projection::change_events(source, &change).await? {

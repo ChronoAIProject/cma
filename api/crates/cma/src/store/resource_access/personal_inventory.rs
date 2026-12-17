@@ -1,10 +1,14 @@
 //! One fresh snapshot fences every selected Agent before release.
 use layer2_core::resource_access::{
-    ResourceAccessSnapshot, ResourceAccessStoreError, ResourceTarget, MAX_ACTIVE_RESOURCE_SHARES,
+    PersonalAgentOrphanFence, ResourceAccessSnapshot, ResourceAccessStoreError, ResourceTarget,
+    MAX_ACTIVE_RESOURCE_SHARES,
 };
-use layer2_core::sandbox::store::MAX_PAGE_SIZE;
+use layer2_core::sandbox::store::{AgentProvenanceOmission, MAX_PAGE_SIZE};
 use layer2_core::sandbox::Agent;
-use mongodb::bson::{doc, Document};
+use mongodb::{
+    bson::{doc, Document},
+    Client, Collection,
+};
 use std::{
     collections::{BTreeMap, BTreeSet},
     time::Duration,
@@ -15,7 +19,9 @@ use crate::store::sandbox_mongo::MongoSandboxStore;
 
 mod decode;
 pub(super) mod parents;
+pub(in crate::store) mod provenance;
 pub(in crate::store) mod query;
+pub(super) mod sandbox_fence;
 
 impl MongoSandboxStore {
     pub(crate) fn with_resource_list_batch_reads(mut self, enabled: bool) -> Self {
@@ -81,12 +87,13 @@ pub(super) async fn fence_targets(
         .find(doc! {"_id":{"$in":&unique_ids}})
         .sort(doc! {"_id":1})
         .limit(unique_ids.len() as i64 + 1)
+        .batch_size(unique_ids.len() as u32 + 2)
         .max_time(Duration::from_secs(3))
         .session(&mut session)
         .await?;
     let mut agents = Vec::with_capacity(unique_ids.len());
     while cursor.advance(&mut session).await? {
-        let agent = crate::store::agents::read_agent(&cursor.deserialize_current()?)
+        let agent = crate::store::agent_reads::read_list_agent(cursor.current().as_bytes())
             .map_err(|_| ResourceAccessStoreError::Corrupt)?;
         agents.push(agent);
     }
@@ -147,6 +154,76 @@ async fn read(
     .await
 }
 
+pub(in crate::store) async fn orphan_fence(
+    client: &Client,
+    collections: super::snapshot_lineage::LineageCollections<'_>,
+    shares: &str,
+    agents: &[Agent],
+) -> Result<PersonalAgentOrphanFence, ResourceAccessStoreError> {
+    if agents.len() > usize::from(MAX_PAGE_SIZE)
+        || agents.windows(2).any(|pair| pair[0].id >= pair[1].id)
+    {
+        return Err(ResourceAccessStoreError::Invalid);
+    }
+    let mut session = client
+        .start_session()
+        .snapshot(true)
+        .await
+        .map_err(|_| ResourceAccessStoreError::Unavailable)?;
+    let mut orphaned = Vec::new();
+    let agents_collection = collections.agents;
+    let pipeline = query::plan_from(collections, shares, agents, false);
+    let complete = read_sources(
+        agents_collection,
+        agents,
+        &mut session,
+        false,
+        pipeline,
+        |_, _| Err(ResourceAccessStoreError::Corrupt),
+        Some(&mut orphaned),
+    )
+    .await
+    .map_err(error)?;
+    Ok(PersonalAgentOrphanFence {
+        complete,
+        orphaned: orphaned.into_iter().map(|row| row.agent).collect(),
+    })
+}
+
+pub(super) async fn confirm_agent_projection_orphan(
+    store: &MongoSandboxStore,
+    agent: &Agent,
+) -> Result<bool, ResourceAccessStoreError> {
+    async fn confirm(store: &MongoSandboxStore, agent: &Agent) -> Result<bool, ReadError> {
+        let mut session = store.client.start_session().snapshot(true).await?;
+        let current = crate::store::snapshot_collection::collection(&store.agents, true)
+            .find_one(doc! {"_id":agent.id.as_str(), "owner":agent.owner.as_str()})
+            .max_time(Duration::from_secs(3))
+            .session(&mut session)
+            .await?
+            .ok_or(ResourceAccessStoreError::Conflict)?;
+        let current = crate::store::agents::read_agent(&current)
+            .map_err(|_| ResourceAccessStoreError::Corrupt)?;
+        if &current != agent {
+            return Err(ResourceAccessStoreError::Conflict.into());
+        }
+        let agents = std::slice::from_ref(&current);
+        let mut orphaned = Vec::new();
+        let complete = read_sources(
+            &store.agents,
+            agents,
+            &mut session,
+            true,
+            query::plan(store, agents, true),
+            |_, _| Err(ResourceAccessStoreError::Corrupt),
+            Some(&mut orphaned),
+        )
+        .await?;
+        Ok(complete.is_empty() && orphaned.len() == 1 && orphaned[0].agent == *agent)
+    }
+    confirm(store, agent).await.map_err(error)
+}
+
 #[tracing::instrument(
     level = "debug",
     target = "cma.agent_inventory",
@@ -160,7 +237,18 @@ pub(in crate::store) async fn read_with_sources(
     extra: Vec<Document>,
     consume: impl FnMut(&str, Document) -> Result<(), ResourceAccessStoreError>,
 ) -> Result<Vec<ResourceAccessSnapshot>, ReadError> {
-    read_sources(store, agents, session, false, extra, consume).await
+    let mut pipeline = query::plan(store, agents, false);
+    pipeline.extend(extra);
+    read_sources(
+        &store.agents,
+        agents,
+        session,
+        false,
+        pipeline,
+        consume,
+        None,
+    )
+    .await
 }
 
 /// Reuse only Agents decoded from a prior query in the supplied snapshot.
@@ -178,7 +266,29 @@ pub(in crate::store) async fn read_captured_sources(
     extra: Vec<Document>,
     consume: impl FnMut(&str, Document) -> Result<(), ResourceAccessStoreError>,
 ) -> Result<Vec<ResourceAccessSnapshot>, ReadError> {
-    read_sources(store, agents, session, true, extra, consume).await
+    capture_sources(store, agents, session, extra, consume, None).await
+}
+
+async fn capture_sources(
+    store: &MongoSandboxStore,
+    agents: &[Agent],
+    session: &mut mongodb::ClientSession,
+    extra: Vec<Document>,
+    consume: impl FnMut(&str, Document) -> Result<(), ResourceAccessStoreError>,
+    omitted: Option<&mut Vec<AgentProvenanceOmission>>,
+) -> Result<Vec<ResourceAccessSnapshot>, ReadError> {
+    let mut pipeline = query::plan(store, agents, true);
+    pipeline.extend(extra);
+    read_sources(
+        &store.agents,
+        agents,
+        session,
+        true,
+        pipeline,
+        consume,
+        omitted,
+    )
+    .await
 }
 
 #[tracing::instrument(
@@ -188,17 +298,16 @@ pub(in crate::store) async fn read_captured_sources(
     skip_all
 )]
 async fn read_sources(
-    store: &MongoSandboxStore,
+    agents_collection: &Collection<Document>,
     agents: &[Agent],
     session: &mut mongodb::ClientSession,
     captured: bool,
-    extra: Vec<Document>,
+    pipeline: Vec<Document>,
     mut consume: impl FnMut(&str, Document) -> Result<(), ResourceAccessStoreError>,
+    orphaned: Option<&mut Vec<AgentProvenanceOmission>>,
 ) -> Result<Vec<ResourceAccessSnapshot>, ReadError> {
     let max_rows = agents.len();
-    let collection = crate::store::snapshot_collection::collection(&store.agents, true);
-    let mut pipeline = query::plan(store, agents, captured);
-    pipeline.extend(extra);
+    let collection = crate::store::snapshot_collection::collection(agents_collection, true);
     let mut cursor = collection
         .aggregate(pipeline)
         // A full small-record page fits in the initial reply. Mongo still
@@ -217,35 +326,25 @@ async fn read_sources(
     } else {
         decode::Sources::default()
     };
-    let mut kind = None;
+    let mut kind: Option<String> = None;
     let mut telemetry = crate::store::mongo_read_telemetry::Read::find(collection.name());
-    let mut insert = |kind: String, document| match decode::Kind::parse(&kind) {
-        Ok(kind) => sources.insert(kind, document, max_rows),
-        Err(_) => consume(&kind, document),
-    };
-    while let Some(mut document) = telemetry.next_in_session(&mut cursor, session).await? {
+    while cursor.advance(session).await? {
+        let document = cursor.current();
+        telemetry.document(document.as_bytes().len());
         if let Some(source_kind) = kind.take() {
-            insert(source_kind, document)?;
+            sources.insert(&source_kind, document, max_rows, &mut consume)?;
         } else {
-            let value = document.remove("value");
-            if document.len() != 1 {
-                return Err(ResourceAccessStoreError::Corrupt.into());
-            }
-            let source_kind = document
-                .get_str("personal_inventory_source")
-                .map_err(|_| ResourceAccessStoreError::Corrupt)?
-                .to_owned();
+            let (source_kind, value) = decode::frame(document)?;
             match value {
-                Some(mongodb::bson::Bson::Document(source)) => insert(source_kind, source)?,
-                None => kind = Some(source_kind),
-                _ => return Err(ResourceAccessStoreError::Corrupt.into()),
+                Some(source) => sources.insert(source_kind, source, max_rows, &mut consume)?,
+                None => kind = Some(source_kind.to_owned()),
             }
         }
     }
     if kind.is_some() {
         return Err(ResourceAccessStoreError::Corrupt.into());
     }
-    let result = sources.page()?;
+    let result = sources.page(orphaned)?;
     telemetry.complete();
     Ok(result)
 }

@@ -149,7 +149,7 @@ const server = createServer(async (request, response) => {
     'scrot ' + screenshot,
     'python3 /opt/probes/omarchy-active-title.py',
   ].join('\n');
-  const bridge = processRpc(process.execPath, ['/usr/local/lib/node_modules/@agentclientprotocol/codex-acp/dist/index.js'], {
+  const bridge = processRpc('/usr/local/bin/codex-acp', [], {
     cwd: directory, env: { PATH: process.env.PATH, DISPLAY: ':99', CODEX_HOME: home, CODEX_PATH: '/usr/local/bin/codex' },
   }, frame => {
     const update = frame.params?.update;

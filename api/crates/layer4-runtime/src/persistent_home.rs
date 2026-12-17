@@ -1,11 +1,11 @@
-//! Durable ownership and archive completion for a mounted Sandbox home.
+//! Durable authority and installation evidence for a mounted Sandbox home.
 
-use layer3_adapter::{RestoreRequest, RuntimeStatusRequest};
+use layer3_adapter::RuntimeStatusRequest;
 use serde::{Deserialize, Serialize};
 
 use crate::config::RuntimeConfig;
 use crate::failure::{Result, RuntimeError};
-use crate::install_state::{InstallRecord, RecoveryState};
+use crate::install_state::InstallRecord;
 
 #[path = "persistent_home_io.rs"]
 mod io;
@@ -86,20 +86,6 @@ impl Binding {
         Ok(())
     }
 
-    pub(crate) fn restore_completed(&self, state: &RecoveryState) -> Result<bool> {
-        match (state, &self.restore) {
-            (RecoveryState::Inherited(receipt), Some(marker))
-                if receipt.restore_request_sha256 == marker.request_sha256 =>
-            {
-                Ok(marker.completed)
-            }
-            (_, None) => Ok(false),
-            _ => Err(invalid(
-                "home restore marker disagrees with installation authority",
-            )),
-        }
-    }
-
     pub(crate) fn installation_ready(&self, record: Option<&InstallRecord>) -> Result<bool> {
         match (record, &self.restore) {
             (Some(InstallRecord::Completed { .. }), None) => Ok(true),
@@ -173,53 +159,6 @@ pub(crate) fn verify_initial(config: &RuntimeConfig) -> Result<()> {
         return Err(invalid("home is not an initial un-restored binding"));
     }
     Ok(())
-}
-
-/// Return true for an already completed exact restore. Never overwrite newer home contents.
-pub(crate) fn begin_restore(config: &RuntimeConfig, request: &RestoreRequest) -> Result<bool> {
-    let Some(mut binding) = verify(config)? else {
-        return Ok(false);
-    };
-    let Some(InstallRecord::Inherited { receipt, .. }) = crate::install_state::inspect(config)?
-    else {
-        return Err(invalid(
-            "persistent archive restore requires inherited installation authority",
-        ));
-    };
-    let digest = request.computed_sha256();
-    if !request.has_valid_reference() || receipt.restore_request_sha256 != digest {
-        return Err(invalid(
-            "archive restore does not match the persistent home authority",
-        ));
-    }
-    if let Some(marker) = binding.restore {
-        return if marker.request_sha256 == digest {
-            Ok(marker.completed)
-        } else {
-            Err(invalid("persistent home has another restore identity"))
-        };
-    }
-    binding.restore = Some(RestoreMarker {
-        request_sha256: digest,
-        completed: false,
-    });
-    io::publish(config, &binding, false)?;
-    Ok(false)
-}
-
-pub(crate) fn complete_restore(config: &RuntimeConfig, request: &RestoreRequest) -> Result<()> {
-    let Some(mut binding) = verify(config)? else {
-        return Ok(());
-    };
-    let marker = binding
-        .restore
-        .as_mut()
-        .ok_or_else(|| invalid("restore was not durably started"))?;
-    if marker.request_sha256 != request.computed_sha256() {
-        return Err(invalid("restore completion names another archive"));
-    }
-    marker.completed = true;
-    io::publish(config, &binding, false)
 }
 
 fn invalid(detail: &str) -> RuntimeError {

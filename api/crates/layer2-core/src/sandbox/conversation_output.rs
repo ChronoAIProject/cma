@@ -5,25 +5,55 @@ use crate::sandbox::store::{
     AgentReopenGuard, SandboxStoreError,
 };
 use crate::sandbox::{Agent, AgentConversationError, AgentUpdateOutcome};
+use layer3_adapter::{ConversationUpdate, SessionUpdate};
 use sha2::{Digest, Sha256};
+
+/// A fresh process loads the retained conversation before the owner can send
+/// another turn. Commit those transport receipts without replaying the history
+/// into the Agent log. Live turn evidence still requires a published attachment.
+pub(super) fn owner_restart_effect(
+    update: Option<&ConversationUpdate>,
+) -> Result<Option<&ConversationUpdate>, AgentConversationError> {
+    match update {
+        None | Some(ConversationUpdate::Metadata(_)) => Ok(update),
+        Some(ConversationUpdate::Said(
+            SessionUpdate::UserMessageChunk(_)
+            | SessionUpdate::AgentThoughtChunk(_)
+            | SessionUpdate::Plan(_)
+            | SessionUpdate::UsageUpdate(_)
+            | SessionUpdate::SessionInfoUpdate(_)
+            | SessionUpdate::AvailableCommandsUpdate(_)
+            | SessionUpdate::ConfigOptionUpdate(_)
+            | SessionUpdate::CurrentModeUpdate(_),
+        ))
+        | Some(ConversationUpdate::Usage(_)) => Ok(None),
+        Some(ConversationUpdate::WithoutPromptEvidence(update))
+            if matches!(
+                update.effect(),
+                ConversationUpdate::Said(
+                    SessionUpdate::AgentMessageChunk(_)
+                        | SessionUpdate::ToolCall(_)
+                        | SessionUpdate::ToolCallUpdate(_)
+                )
+            ) =>
+        {
+            Ok(None)
+        }
+        _ => Err(AgentConversationError::ReopenOutputDiscontinuity),
+    }
+}
 
 pub(super) fn update_parts(
     update: &layer3_adapter::ConversationUpdate,
 ) -> (
     Option<&layer3_adapter::RuntimeOutputSource>,
     Option<&layer3_adapter::ConversationUpdate>,
-    bool,
 ) {
-    use layer3_adapter::ConversationUpdate;
-    let retained_effect = matches!(update, ConversationUpdate::RetainedEffect(_));
-    match update.effect() {
-        ConversationUpdate::RuntimeOutput { receipt, update } => (
-            Some(&receipt.source),
-            update.as_deref().map(ConversationUpdate::effect),
-            update.as_ref().is_some_and(|update| update.is_shared()),
-        ),
-        update => (None, Some(update), retained_effect),
-    }
+    let delivery = update.delivery();
+    (
+        delivery.receipt.map(|receipt| &receipt.source),
+        delivery.effect,
+    )
 }
 
 impl DurableAgentUpdateRecorder {
@@ -116,12 +146,17 @@ pub(super) fn output_replayed(
                 && Some(checkpoint.runtime_generation) == current.conversation.runtime_generation
         })
         .and_then(|checkpoint| checkpoint.output.as_ref());
-    output_position_replayed(source, current, previous, verified)
+    output_position_replayed(
+        source,
+        current.conversation.conversation_id.as_deref(),
+        previous,
+        verified,
+    )
 }
 
 pub(super) fn output_position_replayed(
     source: &layer3_adapter::RuntimeOutputSource,
-    current: &Agent,
+    conversation_id: Option<&str>,
     previous: Option<&layer3_adapter::RuntimeOutputSource>,
     verified: impl FnOnce() -> bool,
 ) -> Result<bool, AgentConversationError> {
@@ -130,7 +165,7 @@ pub(super) fn output_position_replayed(
             "runtime output receipt is not contiguous with its conversation".into(),
         )
     };
-    if current.conversation.conversation_id.as_deref() != Some(&source.native_conversation_id)
+    if conversation_id != Some(&source.native_conversation_id)
         || uuid::Uuid::parse_str(&source.stream_id).is_err()
         || source.native_conversation_id.len() > 4096
         || source.cursor == 0
@@ -164,13 +199,85 @@ pub(super) fn output_position_replayed(
     }
 }
 
+impl DurableAgentUpdateRecorder {
+    /// A terminal prompt can retire only the queue item named by its immutable TurnStarted event.
+    pub(super) async fn prune_completed_queued_message(
+        &self,
+        current: &Agent,
+        next: &mut Agent,
+        logs: &[crate::sandbox::AgentLogKind],
+    ) -> Result<(), AgentConversationError> {
+        use crate::sandbox::{
+            AgentLogKind, AgentOperationDelivery, AgentOperationIntent, QueuedMessageState,
+        };
+        let Some(turn) = current.conversation.active_turn else {
+            return Ok(());
+        };
+        let Some(operation) = next.conversation.operation.as_ref() else {
+            return Ok(());
+        };
+        let AgentOperationIntent::SendMessage { payload_sha256 } = &operation.intent else {
+            return Ok(());
+        };
+        if operation.turn_sequence != turn
+            || operation.state != AgentOperationDelivery::ExecutionObserved
+            || !logs.contains(&AgentLogKind::TurnCompleted {
+                turn_sequence: turn,
+            })
+            || !next
+                .conversation
+                .queued_messages
+                .iter()
+                .any(|message| message.state == QueuedMessageState::Delivered)
+        {
+            return Ok(());
+        }
+        let Some(entry) = self
+            .store
+            .agent_log_entry(&current.id, turn)
+            .await
+            .map_err(store_error)?
+        else {
+            return Ok(());
+        };
+        let AgentLogKind::TurnStarted {
+            turn_sequence,
+            origin_key: Some(origin),
+            ..
+        } = entry.kind
+        else {
+            return Ok(());
+        };
+        if entry.agent_id != current.id
+            || entry.seq != turn
+            || turn_sequence != turn
+            || entry.appended_at != operation.dispatch_fenced_at
+        {
+            return Ok(());
+        }
+        let Some(sequence) =
+            crate::sandbox::queued_message::queued_message_origin_sequence(&origin)
+        else {
+            return Ok(());
+        };
+        next.conversation.queued_messages.retain(|message| {
+            !(message.sequence == sequence
+                && message.state == QueuedMessageState::Delivered
+                && &message.payload_sha256 == payload_sha256
+                && message.dispatch_fenced_at.as_deref()
+                    == Some(operation.dispatch_fenced_at.as_str()))
+        });
+        Ok(())
+    }
+}
+
 pub(super) fn is_identity_terminal_for_current(
     current: &Agent,
     update: Option<&layer3_adapter::ConversationUpdate>,
 ) -> bool {
     let Some(update) = update else { return false };
-    let update = match update {
-        layer3_adapter::ConversationUpdate::WithoutPromptEvidence(update) => update.as_ref(),
+    let update = match update.effect() {
+        layer3_adapter::ConversationUpdate::WithoutPromptEvidence(update) => update.effect(),
         update => update,
     };
     let prompt_id = match update {

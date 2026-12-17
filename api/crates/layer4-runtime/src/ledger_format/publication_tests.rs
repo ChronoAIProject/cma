@@ -36,13 +36,13 @@ async fn fresh_intent_completes_each_publication_boundary_and_reopens_the_same_s
     ] {
         let fixture = interrupted(step).await;
         let intent = fixture.config.state_root.join(publication::INTENT);
-        let descriptor_path = if intent.exists() {
-            intent.clone()
+        let descriptor = if intent.exists() {
+            publication::FreshIntent::read(&fixture.config)
+                .unwrap()
+                .target
         } else {
-            fixture.config.state_root.join(MANIFEST)
+            Descriptor::load(&fixture.config).unwrap()
         };
-        let bytes = std::fs::read(descriptor_path).unwrap();
-        let descriptor = Descriptor::decode(&fixture.config, &bytes).unwrap();
         let ledger = fixture.open().await.unwrap().unwrap();
         assert_eq!(ledger.store_id().await.unwrap(), descriptor.store, "{step}");
         assert!(!intent.exists(), "{step}");
@@ -64,8 +64,9 @@ async fn second_interruption_during_proven_publication_preserves_recovery() {
         "intent-consumed",
     ] {
         let fixture = interrupted("intent").await;
-        let bytes = std::fs::read(fixture.config.state_root.join(publication::INTENT)).unwrap();
-        let descriptor = Descriptor::decode(&fixture.config, &bytes).unwrap();
+        let descriptor = publication::FreshIntent::read(&fixture.config)
+            .unwrap()
+            .target;
         set_failure(&fixture.config, step);
         assert!(fixture.open().await.is_err(), "{step}");
         set_failure(&fixture.config, "");
@@ -91,10 +92,10 @@ async fn fresh_proof_rejects_schema_identity_and_every_effect_table_without_rewr
         "UPDATE accounting SET terminal=1",
         "INSERT INTO authority VALUES (x'0000000000000001','resource',x'0000000000000001',x'01',NULL,NULL)",
         "INSERT INTO scope_budget VALUES (x'0000000000000001',0,0)",
-        "INSERT INTO cleanup_budget VALUES (x'0000000000000001','resource',1)",
+        "INSERT INTO mutation_scopes(scope,current_fence) VALUES ('slot',x'0000000000000001')",
         "INSERT INTO operations VALUES (x'0000000000000001','operation',x'01',0,1,NULL)",
         "INSERT INTO logical_processes VALUES (x'0000000000000001','agent','/cwd','/home')",
-        "DROP TABLE cleanup_budget",
+        "DROP TABLE mutation_receipts",
         "DROP INDEX outstanding",
         "CREATE TRIGGER unexpected AFTER UPDATE ON accounting BEGIN SELECT 1; END",
     ];
@@ -157,14 +158,13 @@ async fn malformed_foreign_or_unsafe_intent_and_unknown_artifacts_remain_held() 
         match kind {
             "partial-intent" => std::fs::write(&intent, b"{\"version\":").unwrap(),
             "foreign-store" | "foreign-home" | "future-generation" => {
-                let mut descriptor =
-                    Descriptor::decode(&fixture.config, &std::fs::read(&intent).unwrap()).unwrap();
+                let mut modified = publication::FreshIntent::read(&fixture.config).unwrap();
                 match kind {
-                    "foreign-store" => descriptor.store = uuid::Uuid::new_v4().to_string(),
-                    "foreign-home" => descriptor.home = "b".repeat(43),
-                    _ => descriptor.born = 2,
+                    "foreign-store" => modified.target.store = uuid::Uuid::new_v4().to_string(),
+                    "foreign-home" => modified.target.home = "b".repeat(43),
+                    _ => modified.target.born = 2,
                 }
-                std::fs::write(&intent, descriptor.bytes().unwrap()).unwrap();
+                std::fs::write(&intent, modified.bytes().unwrap()).unwrap();
             }
             "mode" => {
                 std::fs::set_permissions(&intent, std::fs::Permissions::from_mode(0o640)).unwrap()
@@ -222,15 +222,12 @@ async fn actual_supervisor_consumes_intent_before_accepting_installation() {
     .await
     .unwrap();
     assert!(!fixture.config.state_root.join(publication::INTENT).exists());
-    let response = supervisor
-        .dispatch(layer3_adapter::wire::RequestFrame::Install(
-            layer3_adapter::InstallRequest::new("recovered-fresh-install", vec![]),
-        ))
-        .await;
-    assert!(
-        matches!(response, layer3_adapter::wire::ResponseFrame::Install(_)),
-        "{response:?}"
-    );
+    let (status, body) = bootstrap(&fixture, &supervisor).await;
+    assert_eq!(status, 200, "{body}");
+    let reply: layer3_adapter::wire::v4::BootstrapRuntimeResponse =
+        serde_json::from_value(body).unwrap();
+    assert_eq!(reply.authority_fence, 1);
+    assert_eq!(reply.receipt.rt_op_id, "b".repeat(64));
 }
 
 pub(super) fn replace_path(config: &RuntimeConfig, phase: &str) {
@@ -306,4 +303,168 @@ async fn replaced_verified_database_never_publishes_or_consumes_its_proof() {
             phase == "committed"
         );
     }
+}
+
+pub(super) fn make_historical_schema(database: &rusqlite::Connection) {
+    database
+        .execute_batch(
+            "PRAGMA auto_vacuum=NONE; VACUUM;
+         DROP TABLE mutation_receipts; DROP TABLE mutation_origins; DROP TABLE mutation_scopes;
+         CREATE TABLE cleanup_budget (
+    scope BLOB NOT NULL CHECK(length(scope) = 8),
+    resource TEXT NOT NULL CHECK(length(resource) BETWEEN 1 AND 65536),
+    available INTEGER NOT NULL CHECK(available IN (0,1)),
+    PRIMARY KEY(scope, resource)
+) STRICT, WITHOUT ROWID;
+         PRAGMA user_version=2;",
+        )
+        .unwrap();
+}
+
+#[tokio::test]
+async fn v4_ring_migration_keeps_authority_after_interrupted_conversion() {
+    for step in [
+        "conversion-copied",
+        "conversion-upgraded",
+        "conversion-intent",
+        "conversion-predecessor",
+        "conversion-target",
+        "conversion-temporary",
+        "conversion-committed",
+        "conversion-consumed",
+    ] {
+        let fixture = Fixture::new();
+        let ledger = fixture.open().await.unwrap().unwrap();
+        let operation = operation();
+        ledger
+            .admit(u64::MAX, vec![operation.clone()])
+            .await
+            .unwrap();
+        let started = ledger.begin(operation.clone()).await.unwrap().record;
+        let store_id = ledger.store_id().await.unwrap();
+        close(ledger).await;
+
+        let root = &fixture.config.state_root;
+        let source = Descriptor::load(&fixture.config).unwrap().historical();
+        for marker in source
+            .base_markers()
+            .into_iter()
+            .chain([root.join(MANIFEST)])
+        {
+            std::fs::write(marker, source.bytes().unwrap()).unwrap();
+        }
+        let original_database = root.join(DATABASE).join("ledger.sqlite3");
+        let database = rusqlite::Connection::open(&original_database).unwrap();
+        let read_fence = |db: &rusqlite::Connection| -> Vec<u8> {
+            db.query_row("SELECT high_water FROM authority", [], |row| row.get(0))
+                .unwrap()
+        };
+        assert_eq!(read_fence(&database), u64::MAX.to_be_bytes());
+        make_historical_schema(&database);
+        database
+            .execute_batch(
+                "CREATE TABLE free_pages (payload BLOB);
+             INSERT INTO free_pages VALUES (zeroblob(524288)); DROP TABLE free_pages;",
+            )
+            .unwrap();
+        database.close().unwrap();
+        let source_bytes = std::fs::read(&original_database).unwrap();
+
+        set_failure(&fixture.config, step);
+        assert!(fixture.open().await.is_err(), "{step}");
+        set_failure(&fixture.config, "");
+        let retained = root.join(publication::PREDECESSOR).join("ledger.sqlite3");
+        let recoverable = if retained.exists() {
+            &retained
+        } else {
+            &original_database
+        };
+        assert_eq!(std::fs::read(recoverable).unwrap(), source_bytes, "{step}");
+        if step == "conversion-temporary" {
+            let temporary = root.join(".mutation-ledger-ring.current.tmp");
+            let bytes = std::fs::read(&temporary).unwrap();
+            std::fs::write(&temporary, &bytes[..bytes.len() / 2]).unwrap();
+        }
+
+        let ledger = fixture.open().await.unwrap().unwrap();
+        assert_eq!(ledger.store_id().await.unwrap(), store_id, "{step}");
+        let resumed = ledger.begin(operation).await.unwrap().record;
+        assert_eq!(
+            resumed.operation().operation_id,
+            started.operation().operation_id,
+            "{step}"
+        );
+        assert_eq!(
+            resumed.operation().request_sha256,
+            started.operation().request_sha256,
+            "{step}"
+        );
+        assert_eq!(
+            serde_json::to_value(resumed).unwrap()["status"],
+            "started",
+            "{step}"
+        );
+        close(ledger).await;
+        let database = rusqlite::Connection::open(&original_database).unwrap();
+        crate::ledger_storage::require_incremental(&database).unwrap();
+        assert_eq!(read_fence(&database), u64::MAX.to_be_bytes(), "{step}");
+        assert!(
+            std::fs::metadata(&original_database).unwrap().len() < source_bytes.len() as u64,
+            "{step}"
+        );
+        assert_eq!(std::fs::read(retained).unwrap(), source_bytes, "{step}");
+        assert!(
+            !root.join(publication::CONVERSION_INTENT).exists(),
+            "{step}"
+        );
+    }
+}
+
+pub(super) async fn bootstrap(
+    fixture: &Fixture,
+    supervisor: &Arc<crate::supervisor::Supervisor>,
+) -> (axum::http::StatusCode, serde_json::Value) {
+    use axum::{body::Body, http::Request};
+    use serde_json::json;
+    use tower::ServiceExt;
+
+    let token = "1".repeat(64);
+    let auth = crate::control_auth::ControlAuth::from_token(token.clone()).unwrap();
+    let router = crate::link::router(Arc::clone(supervisor)).layer(
+        axum::middleware::from_fn_with_state(auth, crate::control_auth::authenticate),
+    );
+    let request = json!({
+        "authority_fence": 1,
+        "provenance": {
+            "originating_fence": 1,
+            "runtime": {
+                "sandbox_id": fixture.config.sandbox_id,
+                "generation": fixture.config.generation,
+                "home_identity": fixture.config.home_identity,
+                "boot_id": supervisor.boot_id(),
+            },
+        },
+        "request": {
+            "rt_op_id": "b".repeat(64),
+            "credential": {"value": "fixture-only", "custody_generation": 1},
+            "install": {"commands": [], "timeout_s": 5, "total_timeout_s": 10, "output_limit": 1024},
+            "default_workspace": {
+                "workspace_id": "default-workspace", "name": "default-project",
+                "source": {"type": "init"}, "clone_depth": 1,
+            },
+        },
+    });
+    let response = router
+        .oneshot(
+            Request::post(layer3_adapter::wire::v4::BOOTSTRAP_RUNTIME_PATH)
+                .header("content-type", "application/json")
+                .header("x-cma-runtime-token", token)
+                .body(Body::from(serde_json::to_vec(&request).unwrap()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let (parts, body) = response.into_parts();
+    let bytes = axum::body::to_bytes(body, 1024 * 1024).await.unwrap();
+    (parts.status, serde_json::from_slice(&bytes).unwrap())
 }

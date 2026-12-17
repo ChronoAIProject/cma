@@ -14,6 +14,8 @@ use tower::ServiceExt;
 
 #[path = "availability_tests.rs"]
 mod availability_tests;
+#[path = "catalog_tests.rs"]
+mod catalog_tests;
 #[path = "deliverable_error_tests.rs"]
 mod deliverable_error_tests;
 #[path = "deliverable_tests.rs"]
@@ -28,6 +30,8 @@ struct Stub {
     confirmed: AtomicBool,
     setup: AtomicUsize,
     calls: AtomicUsize,
+    catalog: AtomicBool,
+    searches: AtomicUsize,
     proposals: Mutex<Vec<(AgentAccessRequester, AgentAccessProposal)>>,
     failure: Mutex<Option<AgentAccessError>>,
     returned: Mutex<Option<AgentAccessRequest>>,
@@ -42,6 +46,8 @@ impl Stub {
             confirmed: AtomicBool::new(confirmed),
             setup: AtomicUsize::new(0),
             calls: AtomicUsize::new(0),
+            catalog: AtomicBool::new(false),
+            searches: AtomicUsize::new(0),
             proposals: Mutex::new(vec![]),
             failure: Mutex::new(None),
             returned: Mutex::new(None),
@@ -72,6 +78,28 @@ impl AgentAccessToolAuthenticator for Stub {
 }
 #[async_trait::async_trait]
 impl AgentAccessToolAdmission for Stub {
+    fn supports_catalog_lookup(&self) -> bool {
+        self.catalog.load(Ordering::SeqCst)
+    }
+
+    async fn search_catalog(
+        &self,
+        identity: AgentAccessRequester,
+        lookup: layer2_core::sandbox::agent_access_catalog::CatalogLookup,
+    ) -> Result<layer2_core::sandbox::agent_access_catalog::CatalogSearch, AgentAccessError> {
+        use layer2_core::sandbox::agent_access_catalog::{RequestableCatalog, RequestableService};
+
+        assert_eq!(identity, requester());
+        self.searches.fetch_add(1, Ordering::SeqCst);
+        RequestableCatalog::new(vec![RequestableService {
+            catalog_id: "catalog-notes".into(),
+            slug: "notes".into(),
+            name: "Notes".into(),
+            approval_fingerprint: "a".repeat(64),
+        }])?
+        .lookup(&lookup, &[])
+    }
+
     async fn request(
         &self,
         identity: AgentAccessRequester,
@@ -94,7 +122,9 @@ impl AgentAccessToolAdmission for Stub {
             status: AgentAccessStatus::Pending,
             services: proposal.services,
             reason: proposal.reason,
+            conversation_sequence: None,
             error: None,
+            github_approval: None,
         })
     }
 }
@@ -185,6 +215,8 @@ async fn pending_capability_discovers_tools_but_cannot_request_access() {
         ["description"]
         .as_str()
         .unwrap();
+    let delta_guidance = "Request only the missing service slugs. The owner's approval must retain all required and currently granted services.";
+    assert_eq!(service_guidance.matches(delta_guidance).count(), 1);
     assert!(service_guidance.contains("request api-github for that access"));
     assert!(service_guidance.contains("granting api-github-pat does not configure this gh route"));
     assert!(service_guidance.contains("does not authenticate native git clone/fetch/push"));
@@ -337,10 +369,12 @@ async fn failed_attempt_returns_explicit_fresh_retry_without_claiming_owner_cons
         id: failed_id.clone(),
         agent_id: requester().agent_id,
         status: AgentAccessStatus::Failed,
+        conversation_sequence: Some(3),
         services: vec!["api-github".into()],
         reason: "Read owner repository".into(),
         retry_of: None,
         error: Some("access_update_cannot_continue".into()),
+        github_approval: None,
     });
     let response = body(
         stub.router()
@@ -353,6 +387,7 @@ async fn failed_attempt_returns_explicit_fresh_retry_without_claiming_owner_cons
     assert_eq!(response["result"]["isError"], true);
     assert_eq!(value["request_id"], failed_id);
     assert_eq!(value["status"], "failed");
+    assert!(value.get("conversation_sequence").is_none());
     assert_eq!(value["error"], "access_update_cannot_continue");
     assert_eq!(value["requires_owner_approval"], true);
     let mut next: AgentAccessProposal =
@@ -402,10 +437,12 @@ fn legacy_proposals_keep_their_digest_and_terminal_denial_has_no_retry_instructi
         id: format!("aar_{}", "b".repeat(64)),
         agent_id: requester().agent_id,
         status: AgentAccessStatus::Denied,
+        conversation_sequence: None,
         services: vec!["api-github".into()],
         reason: "Read owner repository".into(),
         retry_of: None,
         error: None,
+        github_approval: None,
     };
     for status in [
         AgentAccessStatus::Denied,

@@ -85,6 +85,7 @@ pub(in crate::store) struct Pins {
     references: BTreeSet<Pin>,
     required: BTreeSet<Pin>,
     guards: Vec<(&'static str, Document)>,
+    lifecycle: Option<(crate::store::profile_mongo::ProfileLifecycleClaim, String)>,
 }
 
 impl Pins {
@@ -147,6 +148,14 @@ impl Pins {
     pub(in crate::store) fn guard(&mut self, collection: &'static str, filter: Document) {
         self.guards.push((collection, filter));
     }
+    pub(in crate::store) fn guard_lifecycle(
+        &mut self,
+        claim: crate::store::profile_mongo::ProfileLifecycleClaim,
+        owner: String,
+    ) {
+        self.lifecycle = Some((claim, owner));
+    }
+
     pub(super) async fn admit(
         &mut self,
         db: &Database,
@@ -190,6 +199,9 @@ impl Pins {
                     return Ok(false);
                 }
             }
+        }
+        if let Some((claim, owner)) = &self.lifecycle {
+            claim.seal(db, Some(owner), session).await?;
         }
         Ok(true)
     }

@@ -1,6 +1,8 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
-import { SourceFields } from './SourceFields';
+import { channelCapabilities } from '../../../build/fixtures/eventGateway';
+import { RelayCapabilitiesContext } from '../RelayCapabilities';
+import { SourceFields } from '../studio/ConnectionPanel';
 import type { Fields } from './model';
 
 function source(platform: string, verification: Fields): Fields {
@@ -22,10 +24,28 @@ function selectPlatform(value: Fields, platform: string): Fields {
   const onChange = vi.fn();
   render(<SourceFields value={value} onChange={onChange} />);
   fireEvent.click(screen.getByRole('button', { name: 'Messaging platform' }));
-  fireEvent.click(screen.getByRole('menuitemradio', { name: platform }));
+  fireEvent.click(screen.getByRole('option', { name: platform }));
   expect(onChange).toHaveBeenCalledTimes(1);
   return onChange.mock.calls[0]![0] as Fields;
 }
+
+it('keeps Slack last in the messaging platform picker when unavailable', () => {
+  render(
+    <RelayCapabilitiesContext.Provider
+      value={{ status: 'ready', authoring: channelCapabilities.relay_authoring }}
+    >
+      <SourceFields value={source('telegram', {})} onChange={vi.fn()} />
+    </RelayCapabilitiesContext.Provider>,
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Messaging platform' }));
+  const platforms = ['telegram', 'lark', 'feishu', 'discord', 'whatsapp', 'slack'];
+  expect(screen.getAllByRole('option')).toEqual(
+    platforms.map((platform) =>
+      screen.getByRole('option', { name: new RegExp(`^${platform}\\b`) }),
+    ),
+  );
+  expect(screen.getByRole('option', { name: /^slack\b/ })).toHaveAttribute('aria-disabled', 'true');
+});
 
 it.each(
   ['discord', 'whatsapp', 'slack'].flatMap((from) =>
@@ -83,10 +103,11 @@ it('retains a saved raw mode on an older gateway and disables new selection with
     'Verify original platform event',
   );
   fireEvent.click(screen.getByRole('button', { name: 'Incoming message verification' }));
-  expect(
-    screen.getByRole('menuitemradio', { name: /Verify original platform event/ }),
-  ).toHaveAttribute('aria-disabled', 'true');
+  expect(screen.getByRole('option', { name: /Verify original platform event/ })).toHaveAttribute(
+    'aria-disabled',
+    'true',
+  );
   expect(screen.getByText(/no automatic switch to normalized trust/)).toBeVisible();
-  fireEvent.click(screen.getByRole('menuitemradio', { name: /Verify original platform event/ }));
+  fireEvent.click(screen.getByRole('option', { name: /Verify original platform event/ }));
   expect(onChange).not.toHaveBeenCalled();
 });

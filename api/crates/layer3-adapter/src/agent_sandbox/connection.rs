@@ -5,6 +5,7 @@ use super::{rejected, unavailable};
 use crate::Result;
 
 mod metadata;
+mod retry;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RemoteKubernetesAuth {
@@ -93,11 +94,28 @@ pub async fn resolve_kubernetes_connection(
     {
         metadata::client(config)?
     } else {
-        kube::Client::try_from(config).map_err(|_| {
+        standard_client(config).map_err(|_| {
             unavailable("native Kubernetes client or mounted credentials are unavailable")
         })?
     };
     Ok(NativeKubernetesConnection { client, authority })
+}
+
+pub fn standard_client(mut config: kube::Config) -> kube::Result<kube::Client> {
+    let retry_enabled = std::mem::take(&mut config.default_retry);
+    // Count below the retry layer so each resend is its own attempt.
+    let builder = kube::client::ClientBuilder::try_from(config)?
+        .with_layer(&crate::kube_requests::KubeRequestLayer);
+    if retry_enabled {
+        // The default builder erases its service type. A buffer lets the
+        // retry layer share that single transport across attempts.
+        Ok(builder
+            .with_layer(&tower::buffer::BufferLayer::new(1024))
+            .with_layer(&retry::layer())
+            .build())
+    } else {
+        Ok(builder.build())
+    }
 }
 
 #[cfg(test)]

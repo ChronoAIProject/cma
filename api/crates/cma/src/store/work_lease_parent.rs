@@ -1,86 +1,12 @@
-//! Workspace renewal retains the parent boundary of its original acquisition.
+//! Fence the original parent in the transaction renewing Workspace custody.
 
-use layer2_core::sandbox::store::{SandboxStoreError, WorkLeaseGrant};
+use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{SandboxStatus, Workspace};
 use mongodb::bson::doc;
 
-use super::sandbox_mongo::{
-    commit_transaction, signed, start_transaction, CommitOutcome, MongoSandboxStore,
-    DOCUMENT_SCHEMA_VERSION,
-};
+use super::sandbox_mongo::{signed, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION};
 use super::sandboxes::read_sandbox;
 use super::work_publication::FenceError;
-
-pub(super) async fn grant(
-    store: &MongoSandboxStore,
-    claimed: &Workspace,
-    requested_until: &str,
-    short: bool,
-) -> Result<Option<WorkLeaseGrant>, SandboxStoreError> {
-    let mut session = store.client.start_session().await.map_err(unavailable)?;
-    start_transaction(&mut session).await.map_err(unavailable)?;
-    let outcome = async {
-        if !fence_parent(store, claimed, &mut session).await? {
-            return Ok(None);
-        }
-        let identity = super::work_claim_authority::workspace_claim(claimed)?;
-        if short {
-            super::work_lease_renewal::grant(
-                &store.workspaces,
-                identity,
-                requested_until,
-                Some(&mut session),
-            )
-            .await
-        } else {
-            super::work_lease_renewal::renew(
-                &store.workspaces,
-                identity,
-                requested_until,
-                Some(&mut session),
-            )
-            .await
-            .map(|until| {
-                until.map(|expires_at| WorkLeaseGrant {
-                    expires_at,
-                    valid_for: std::time::Duration::ZERO,
-                })
-            })
-        }
-    }
-    .await;
-    match outcome {
-        Ok(Some(until)) => match commit_transaction(&mut session).await {
-            CommitOutcome::Committed => Ok(Some(until)),
-            CommitOutcome::Retry(error)
-            | CommitOutcome::Unknown(error)
-            | CommitOutcome::Failed(error) => {
-                Err(SandboxStoreError::Unavailable(error.to_string()))
-            }
-        },
-        other => {
-            // An unacknowledged abort still never grants renewed authority.
-            if let Err(error) = session.abort_transaction().await {
-                tracing::warn!(error = %error, "Workspace renewal abort was not acknowledged");
-            }
-            other
-        }
-    }
-}
-
-fn unavailable(error: mongodb::error::Error) -> SandboxStoreError {
-    SandboxStoreError::Unavailable(error.to_string())
-}
-
-pub(super) async fn fence_parent(
-    store: &MongoSandboxStore,
-    claimed: &Workspace,
-    session: &mut mongodb::ClientSession,
-) -> Result<bool, SandboxStoreError> {
-    fence_parent_transaction(store, claimed, session)
-        .await
-        .map_err(FenceError::into_domain)
-}
 
 pub(super) async fn fence_parent_transaction(
     store: &MongoSandboxStore,
@@ -93,6 +19,9 @@ pub(super) async fn fence_parent_transaction(
         .session(&mut *session)
         .await?
         .ok_or(SandboxStoreError::NotFound)?;
+    if MongoSandboxStore::create_owns_workspace(&parent, claimed) {
+        return Ok(false);
+    }
     let parent = read_sandbox(&parent)?;
     if parent.owner != claimed.owner
         || parent.retirement_archive_pending()

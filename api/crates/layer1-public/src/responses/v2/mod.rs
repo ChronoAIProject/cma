@@ -12,6 +12,9 @@ mod activity_tests;
 #[cfg(test)]
 pub(crate) mod binding_tests;
 mod bindings;
+mod cancel;
+pub(crate) mod command_review;
+mod control_receipt;
 pub(crate) mod controls;
 mod conversation;
 mod error;
@@ -31,11 +34,17 @@ mod parse;
 pub(super) mod projection;
 pub(crate) mod queued_cancellation;
 pub(crate) mod queued_input;
+mod review;
 mod routes;
 mod routing;
 #[cfg(test)]
 mod routing_tests;
 pub use routing::{BindingEventRouter, BindingRouteError};
+mod read_cycle;
+pub(crate) use read_cycle::recover_after_custody_loss;
+mod read_query;
+pub use read_query::validate_response_read_query;
+mod send_now;
 mod sender_context;
 mod shared_projection;
 mod stream;
@@ -43,10 +52,26 @@ mod stream_pages;
 #[cfg(test)]
 pub(crate) mod tests;
 
-pub use error::{missing as resource_not_found, unauthenticated as authentication_required};
+pub use control_receipt::control_receipt_unavailable;
+pub use control_receipt::{bound_control_receipt_request, CONTROL_RECEIPT_PATH};
+pub use error::{
+    missing as resource_not_found, response_read_authorization_error, response_read_status_error,
+    unauthenticated as authentication_required,
+};
 pub use output::{ActivityItem, V2OutputItem};
 pub use projection::{ResponseConversation, V2ResponseObject, V2ResponseStatus};
 pub use queued_cancellation::QueuedCancellationNeedsOwner;
+
+#[cfg(feature = "test-support")]
+#[derive(Debug, PartialEq, Eq)]
+pub struct ReplayReadFailure {
+    pub request_id: Option<String>,
+    pub starting_after: u64,
+    pub next: u64,
+    pub stage: &'static str,
+    pub category: &'static str,
+    pub retry: bool,
+}
 
 #[derive(Clone)]
 pub struct ResponsesV2State {
@@ -57,12 +82,61 @@ pub struct ResponsesV2State {
     event_router: Option<Arc<dyn BindingEventRouter>>,
     paged_events: bool,
     retained_context_lookup: bool,
+    control_receipt_lookup: bool,
+    read_only_input_receipts: bool,
+    #[cfg(any(test, feature = "test-support"))]
+    replay_refresh_barrier: Option<(u64, tokio::sync::watch::Receiver<bool>)>,
+    #[cfg(feature = "test-support")]
+    replay_read_failures: Option<Arc<std::sync::Mutex<Vec<ReplayReadFailure>>>>,
 }
 impl ResponsesV2State {
+    pub fn with_control_receipt_lookup(mut self, enabled: bool) -> Self {
+        self.control_receipt_lookup = enabled;
+        self
+    }
+
+    pub fn with_read_only_input_receipts(mut self, enabled: bool) -> Self {
+        self.read_only_input_receipts = enabled;
+        self
+    }
+
     pub fn with_paged_events(mut self, enabled: bool) -> Self {
         self.paged_events = enabled;
         self
     }
+
+    #[cfg(feature = "test-support")]
+    pub fn with_replay_read_failures(
+        mut self,
+        failures: Arc<std::sync::Mutex<Vec<ReplayReadFailure>>>,
+    ) -> Self {
+        self.replay_read_failures = Some(failures);
+        self
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_replay_refresh_barrier(
+        mut self,
+        after: u64,
+        start: tokio::sync::watch::Receiver<bool>,
+    ) -> Self {
+        self.replay_refresh_barrier = Some((after, start));
+        self
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    async fn wait_for_replay_refresh(&mut self, next: u64) {
+        if let Some((_, mut start)) = self
+            .replay_refresh_barrier
+            .take_if(|(after, _)| next > *after)
+        {
+            start
+                .wait_for(|ready| *ready)
+                .await
+                .expect("replay fixture must explicitly release refreshes");
+        }
+    }
+
     pub fn with_event_router(mut self, router: Arc<dyn BindingEventRouter>) -> Self {
         self.event_router = Some(router);
         self
@@ -96,6 +170,12 @@ impl ResponsesV2State {
             event_router: None,
             paged_events: false,
             retained_context_lookup: false,
+            control_receipt_lookup: false,
+            read_only_input_receipts: false,
+            #[cfg(any(test, feature = "test-support"))]
+            replay_refresh_barrier: None,
+            #[cfg(feature = "test-support")]
+            replay_read_failures: None,
         }
     }
 }
@@ -122,10 +202,20 @@ pub fn router(state: ResponsesV2State) -> Router {
             post(queued_input::submit),
         )
         .route(
+            "/api/v2/agents/{agent_id}/responses/{response_id}/send-now",
+            post(send_now::submit),
+        )
+        .route(
             "/api/v2/agents/{agent_id}/responses/{response_id}/interrupt",
             post(interruption::submit),
         )
         .route("/api/v2/responses/{response_id}", get(routes::retrieve))
+        .route(
+            "/api/v2/responses/{response_id}/cancel",
+            post(cancel::refuse).layer(axum::middleware::map_response(
+                crate::conversation::commands::no_store_receipt,
+            )),
+        )
         .route(
             "/api/v2/responses/{response_id}/retained-output",
             get(routes::retained_output::read),
@@ -134,7 +224,14 @@ pub fn router(state: ResponsesV2State) -> Router {
             "/api/v2/responses/{response_id}/output",
             get(routes::output::output_page),
         )
+        .route(
+            "/api/v2/agents/{agent_id}/command-reviews",
+            get(command_review::list).layer(axum::middleware::map_response(
+                crate::conversation::commands::no_store_receipt,
+            )),
+        )
         .route("/api/v2/commands/{command_id}", get(controls::status))
+        .route(CONTROL_RECEIPT_PATH, post(control_receipt::lookup))
         .route(
             "/api/v2/agents/{agent_id}/responses/{response_id}/controls",
             get(controls::observe).post(controls::submit),
@@ -172,17 +269,21 @@ pub(super) fn document() -> utoipa::openapi::OpenApi {
             routes::create_alias,
             input_receipt::lookup,
             routes::retrieve,
+            cancel::refuse,
             routes::output::output_page,
             routes::retained_output::read,
             routes::replay,
             controls::observe,
             controls::submit,
+            control_receipt::lookup,
             interruption::submit,
             controls::status,
+            command_review::list,
             queued_cancellation::observe,
             queued_cancellation::submit,
             queued_input::list,
             queued_input::submit,
+            send_now::submit,
             conversation::retrieve,
             conversation::items
         ),

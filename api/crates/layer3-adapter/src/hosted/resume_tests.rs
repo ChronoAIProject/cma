@@ -1,13 +1,9 @@
 use super::*;
-use crate::hosted::{HostedAgentOpenSettings, HostedBackend, HostedDeployment};
+use crate::hosted::{HostedBackend, HostedDeployment, HostedMutation, HostedMutationReceipt};
 use crate::provider::ProviderSandboxRequest;
-use crate::wire::{AgentOpenReceipt, FencedReceipt, FencedRequest, RequestFrame, ResponseFrame};
-use crate::{
-    AgentLaunch, ConversationChannel, ConversationUpdate, RuntimeAdoptionRequest, RuntimeHandle,
-    RuntimeProvisionRequest,
-};
+use crate::wire::{RequestFrame, ResponseFrame};
+use crate::{RuntimeAdoptionRequest, RuntimeHandle, RuntimeProvisionRequest};
 use std::sync::Mutex;
-use tokio::sync::mpsc;
 
 #[derive(Default)]
 struct ResumeBackend(Mutex<Vec<(ProviderSandboxRequest, ProviderSandboxRequest)>>);
@@ -33,15 +29,12 @@ impl HostedBackend for ResumeBackend {
     async fn exchange(&self, _: &RuntimeHandle, _: RequestFrame) -> crate::Result<ResponseFrame> {
         panic!("resume must not issue a control request")
     }
-    async fn open_agent(
+    async fn exchange_mutation(
         &self,
         _: &RuntimeHandle,
-        _: FencedRequest<AgentLaunch>,
-        _: Option<String>,
-        _: HostedAgentOpenSettings,
-        _: mpsc::Sender<ConversationUpdate>,
-    ) -> crate::Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
-        panic!("resume must not open an Agent")
+        _: &HostedMutation,
+    ) -> crate::Result<HostedMutationReceipt> {
+        panic!("resume must not issue a runtime mutation")
     }
     async fn teardown(&self, _: &RuntimeHandle) -> crate::Result<()> {
         panic!("resume must not delete the retained runtime")
@@ -121,6 +114,42 @@ async fn scope_resume_renders_new_scope_and_keeps_persisted_image_and_home_on_re
         resumed.metadata["cma/spec-sha256"],
         previous.metadata["cma/spec-sha256"]
     );
+}
+
+#[tokio::test]
+async fn resume_checks_the_provider_when_this_replica_cached_an_older_generation() {
+    let (adapter, backend, mut retained) = fixture();
+    let cached = RuntimeProvisionRequest::new(3, retained.spec.clone());
+    adapter.resume_runtime(&retained, &cached).await.unwrap();
+
+    // Another replica suspended generation 3 and resumed generation 4.
+    // This replica still knows generation 3 under the same retained handle.
+    retained.generation = 4;
+    let next = RuntimeProvisionRequest::new(5, retained.spec.clone());
+    assert_eq!(
+        adapter.resume_runtime(&retained, &next).await.unwrap(),
+        retained.handle
+    );
+
+    let calls = backend.0.lock().unwrap();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[1].0.metadata["cma/runtime-generation"], "4");
+    assert_eq!(calls[1].1.metadata["cma/runtime-generation"], "5");
+}
+
+#[tokio::test]
+async fn resume_refuses_a_cached_successor_with_a_different_specification() {
+    let (adapter, backend, retained) = fixture();
+    let cached = RuntimeProvisionRequest::new(3, retained.spec.clone());
+    adapter.resume_runtime(&retained, &cached).await.unwrap();
+
+    let mut different = cached;
+    different.spec.reaches.push("api-github".into());
+    assert!(matches!(
+        adapter.resume_runtime(&retained, &different).await,
+        Err(AdapterError::Rejected(_))
+    ));
+    assert_eq!(backend.0.lock().unwrap().len(), 1);
 }
 
 #[tokio::test]
@@ -212,14 +241,11 @@ impl HostedBackend for HomeResumeBackend {
     async fn exchange(&self, _: &RuntimeHandle, _: RequestFrame) -> crate::Result<ResponseFrame> {
         panic!("resume only")
     }
-    async fn open_agent(
+    async fn exchange_mutation(
         &self,
         _: &RuntimeHandle,
-        _: FencedRequest<AgentLaunch>,
-        _: Option<String>,
-        _: HostedAgentOpenSettings,
-        _: mpsc::Sender<ConversationUpdate>,
-    ) -> crate::Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
+        _: &HostedMutation,
+    ) -> crate::Result<HostedMutationReceipt> {
         panic!("resume only")
     }
     async fn teardown(&self, _: &RuntimeHandle) -> crate::Result<()> {
@@ -236,8 +262,8 @@ impl crate::hosted::RuntimeRoutingStore for NoNewRoute {
 }
 
 #[tokio::test]
-async fn contextual_resume_routes_exact_home_and_keeps_pre_and_post_home_checks() {
-    for phase in ["valid", "before", "after"] {
+async fn contextual_resume_routes_exact_home_and_keeps_pre_home_check() {
+    for phase in ["valid", "before"] {
         let storage = Arc::new(Storage::default());
         storage.missing.store(phase == "before", Ordering::SeqCst);
         let backend = Arc::new(HomeResumeBackend {

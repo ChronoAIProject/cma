@@ -121,14 +121,8 @@ async fn capacity_transaction_authority_change_refuses_even_absent_receipt_looku
     let authorized = authority(&store, &agent).await;
     agent.owner = SubjectId::new("changed-owner");
     agent.revision += 1;
-    store
-        .agents
-        .replace_one(
-            doc! {"_id": agent.id.as_str()},
-            crate::store::agents::agent_document(&agent).unwrap(),
-        )
-        .await
-        .unwrap();
+    // Keep the numbered startup fence outside the serialized Agent intact.
+    replace_agent_fixture(&store, &agent).await;
     assert!(matches!(
         transactions::lookup_accepted(&store, &authorized, &request).await,
         Err(RecoveryError::Conflict)

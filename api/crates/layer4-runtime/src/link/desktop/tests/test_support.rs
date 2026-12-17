@@ -25,7 +25,9 @@ impl Fixture {
         mut held_handshake: Option<tokio::sync::oneshot::Sender<()>>,
     ) -> Self {
         let supervisor =
-            Supervisor::new(config, crate::writer_fence::SupervisorBoundary::default()).unwrap();
+            Supervisor::new(config, crate::writer_fence::SupervisorBoundary::default())
+                .unwrap()
+                .with_ready_desktop_for_test(generation.token().into());
         let display = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let display_url = format!("ws://{}/display", display.local_addr().unwrap());
         let display_server = tokio::spawn(async move {

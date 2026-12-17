@@ -1,21 +1,27 @@
 import { act, fireEvent, render, screen, within, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { AGENT_DETAIL, AGENT_TRANSCRIPT, AGENT_USAGE, agentClient } from '../test/agent';
 import { ApiError } from '@cma/client';
 import { CmaClientProvider } from '../api/context';
 import { workspaceFixture } from '../test/hierarchy';
+import { WorkspaceReadUnavailable } from '../api/rest/workspaceRead';
 import { conversationFromTranscript, type ConversationState } from './conversation';
 import type { AgentController } from './controller';
 import { useAgentController } from './controller';
 import { AgentSurface } from './AgentSurface';
 import { controller } from './AgentSurface.fixture';
 
+const { announcement } = vi.hoisted(() => ({ announcement: vi.fn() }));
+vi.mock('@react-aria/live-announcer', () => ({ announce: announcement }));
+
 vi.mock('@novnc/novnc', () => ({
   default: class extends EventTarget {
     disconnect() {}
   },
 }));
+
+afterEach(() => announcement.mockClear());
 
 it('shows authorized history while later pages load and preserves the editable draft when hydration finishes', async () => {
   let finish!: (page: { items: [] }) => void;
@@ -30,15 +36,7 @@ it('shows authorized history while later pages load and preserves the editable d
   });
   function HydratingAgent() {
     const controller = useAgentController(client, 'agt_1');
-    return (
-      <AgentSurface
-        agentId="agt_1"
-        controller={controller}
-        detailsOpen={false}
-        onDetailsOpenChange={vi.fn()}
-        onNavigate={vi.fn()}
-      />
-    );
+    return <AgentSurface agentId="agt_1" controller={controller} onNavigate={vi.fn()} />;
   }
   render(
     <CmaClientProvider client={client}>
@@ -46,10 +44,11 @@ it('shows authorized history while later pages load and preserves the editable d
     </CmaClientProvider>,
   );
   expect(await screen.findByText('The repository is ready.')).toBeInTheDocument();
-  const loadingNotice = screen
-    .getByText('Loading conversation activity.')
-    .closest('[role="status"]');
+  const loadingMessage = screen.getByText('Loading conversation activity.');
+  expect(loadingMessage).toBeVisible();
+  const loadingNotice = loadingMessage.closest('p');
   expect(loadingNotice).toBeInTheDocument();
+  expect(loadingNotice).toHaveClass('sr-only');
   const draft = screen.getByRole('textbox', { name: 'Message' });
   expect(draft).toBeEnabled();
   fireEvent.change(draft, { target: { value: 'Keep this draft' } });
@@ -59,11 +58,8 @@ it('shows authorized history while later pages load and preserves the editable d
   expect(loadingNotice).toBeInTheDocument();
   await act(async () => finish({ items: [] }));
   await waitFor(() => expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled());
-  // Retain the node: a busy test worker can finish the exit before waitFor resolves.
-  expect(loadingNotice).toHaveAttribute('inert');
-  await waitFor(() =>
-    expect(screen.queryByText('Loading conversation activity.')).not.toBeInTheDocument(),
-  );
+  expect(loadingNotice).not.toBeInTheDocument();
+  expect(screen.queryByText('Loading conversation activity.')).not.toBeInTheDocument();
   expect(screen.getByRole('textbox', { name: 'Message' })).toBe(draft);
   expect(draft).toHaveValue('Keep this draft');
   expect(screen.getAllByText('The repository is ready.')).toHaveLength(1);
@@ -83,13 +79,7 @@ it('preserves a draft and visible history while incomplete event activity retrie
     return (
       <>
         <button onClick={controller.reload}>Reload conversation</button>
-        <AgentSurface
-          agentId="agt_1"
-          controller={controller}
-          detailsOpen={false}
-          onDetailsOpenChange={vi.fn()}
-          onNavigate={vi.fn()}
-        />
+        <AgentSurface agentId="agt_1" controller={controller} onNavigate={vi.fn()} />
       </>
     );
   }
@@ -101,24 +91,33 @@ it('preserves a draft and visible history while incomplete event activity retrie
   try {
     await act(() => vi.advanceTimersByTimeAsync(0));
     expect(screen.getByText('The repository is ready.')).toBeInTheDocument();
-    expect(
-      screen
-        .getByText('Earlier activity could not be loaded. Retrying…')
-        .closest('[role="status"]'),
-    ).toBeInTheDocument();
+    const retryMessage = screen.getByText('Earlier activity could not be loaded. Retrying…');
+    expect(retryMessage).toBeVisible();
+    const retryNotice = retryMessage.closest('p');
+    expect(retryNotice).toBeInTheDocument();
+    expect(retryNotice).not.toHaveClass('sr-only');
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(announcement).toHaveBeenCalledWith(
+      'Earlier activity could not be loaded. Retrying…',
+      'polite',
+    );
     const draft = screen.getByRole('textbox', { name: 'Message' });
     expect(draft).toBeEnabled();
     fireEvent.change(draft, { target: { value: 'Retain this unsubmitted draft' } });
     expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled();
     unavailable = false;
     await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(retryNotice).toHaveAttribute('data-presence', 'exiting');
+    expect(retryNotice).toHaveAttribute('inert');
+    expect(retryNotice).toHaveAttribute('aria-hidden', 'true');
+    expect(retryNotice).toBeEmptyDOMElement();
+    expect(retryMessage).not.toBeInTheDocument();
     expect(
-      screen
-        .getByText('Earlier activity could not be loaded. Retrying…')
-        .closest('[role="status"]'),
-    ).toHaveAttribute('inert');
+      screen.queryByText('Earlier activity could not be loaded. Retrying…'),
+    ).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled();
     await act(() => vi.advanceTimersByTimeAsync(200));
+    expect(retryNotice).not.toBeInTheDocument();
     expect(
       screen.queryByText('Earlier activity could not be loaded. Retrying…'),
     ).not.toBeInTheDocument();
@@ -136,6 +135,102 @@ it('preserves a draft and visible history while incomplete event activity retrie
   }
 });
 
+it('offers the new conversation prompt only after empty history settles', () => {
+  const conversation = conversationFromTranscript({ ...AGENT_TRANSCRIPT, turns: [] });
+  const draw = (historyLoading: boolean, historyUnavailable: boolean) => (
+    <AgentSurface
+      agentId="agt_1"
+      controller={controller({
+        status: 'ready',
+        detail: AGENT_DETAIL,
+        workspace: workspaceFixture(),
+        conversation,
+        historyLoading,
+        historyUnavailable,
+      })}
+      onNavigate={vi.fn()}
+    />
+  );
+  const prompt = /Tell the Agent what you need/;
+  const { rerender } = render(draw(true, false));
+  expect(screen.queryByText(prompt)).not.toBeInTheDocument();
+  rerender(draw(false, true));
+  expect(screen.getByText('Earlier activity could not be loaded. Retrying…')).toBeVisible();
+  expect(screen.queryByText(prompt)).not.toBeInTheDocument();
+  rerender(draw(false, false));
+  expect(screen.getByText(prompt)).toBeVisible();
+});
+
+it('shows the Workspace HTTP 503 and retry countdown while opening the Agent', async () => {
+  vi.useFakeTimers();
+  const client = agentClient({
+    readWorkspace: vi
+      .fn()
+      .mockRejectedValueOnce(new WorkspaceReadUnavailable(new ApiError(503, 'Busy')))
+      .mockResolvedValue(workspaceFixture()),
+  });
+  function OpeningAgent() {
+    const controller = useAgentController(client, 'agt_1');
+    return (
+      <AgentSurface
+        agentId="agt_1"
+        controller={controller}
+
+        onNavigate={vi.fn()}
+      />
+    );
+  }
+  const view = render(
+    <CmaClientProvider client={client}>
+      <OpeningAgent />
+    </CmaClientProvider>,
+  );
+  try {
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(
+      screen.getByText(/Workspace status is temporarily unavailable \(HTTP 503\)/),
+    ).toBeVisible();
+    expect(screen.getByText(/Busy, retrying in/)).toBeVisible();
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+    expect(
+      screen.queryByText(/Workspace status is temporarily unavailable/),
+    ).not.toBeInTheDocument();
+    expect(screen.getByText('The repository is ready.')).toBeVisible();
+  } finally {
+    view.unmount();
+    vi.useRealTimers();
+  }
+});
+
+it.each([true, false])(
+  'shows a live reconnect notice with historyLoading=%s',
+  async (historyLoading) => {
+    const notice = 'Live updates are reconnecting. Recorded activity is retained.';
+    render(
+      <AgentSurface
+        agentId="agt_1"
+        controller={controller(
+          {
+            status: 'ready',
+            detail: AGENT_DETAIL,
+            workspace: workspaceFixture(),
+            conversation: conversationFromTranscript(AGENT_TRANSCRIPT),
+            historyLoading,
+          },
+          undefined,
+          { streamError: notice },
+        )}
+
+        onNavigate={vi.fn()}
+      />,
+    );
+    const message = await screen.findByText(notice);
+    expect(message).toBeVisible();
+    await waitFor(() => expect(announcement).toHaveBeenCalledWith(notice, 'polite'));
+    expect(screen.getByText('The repository is ready.')).toBeVisible();
+  },
+);
+
 it('holds approval and Stop response controls during history hydration', async () => {
   const conversation: ConversationState = {
     ...conversationFromTranscript(AGENT_TRANSCRIPT),
@@ -152,16 +247,44 @@ it('holds approval and Stop response controls during history hydration', async (
         conversation,
         historyLoading: true,
       })}
-      detailsOpen={false}
-      onDetailsOpenChange={vi.fn()}
+
       onNavigate={vi.fn()}
     />,
   );
-  expect(await screen.findByRole('button', { name: /^Agent settings:/ })).toBeInTheDocument();
+  expect(await screen.findByRole('button', { name: /^Context usage:/ })).toBeInTheDocument();
   expect(screen.queryByLabelText('Sandbox resources')).not.toBeInTheDocument();
   expect(screen.getByRole('textbox', { name: 'Message' })).toBeEnabled();
   expect(screen.getByRole('button', { name: 'Allow' })).toBeDisabled();
   expect(screen.getByRole('button', { name: 'Stop response' })).toBeDisabled();
+});
+
+it('shows the same Stop in the header and active reply until the next turn', () => {
+  const draw = (stopping: boolean) => (
+    <AgentSurface
+      agentId="agt_1"
+      controller={controller(
+        {
+          status: 'ready',
+          detail: { ...AGENT_DETAIL, status: 'working' },
+          workspace: workspaceFixture(),
+          conversation: {
+            ...conversationFromTranscript(AGENT_TRANSCRIPT),
+            activeRunId: stopping ? 'first' : 'next',
+          },
+        },
+        undefined,
+        { stopRequest: stopping ? 'stopping' : undefined },
+      )}
+      onNavigate={vi.fn()}
+    />
+  );
+  const { rerender } = render(draw(true));
+  const banner = within(screen.getByRole('banner'));
+  expect(banner.queryByText('Working')).not.toBeInTheDocument();
+  expect(banner.getByText('Stopping')).toBeVisible();
+  rerender(draw(false));
+  expect(banner.getByText('Working')).toBeVisible();
+  expect(banner.queryByText('Stopping')).not.toBeInTheDocument();
 });
 
 it('holds approvals while saving and distinguishes pending admission from an actual active turn', async () => {
@@ -184,8 +307,7 @@ it('holds approvals while saving and distinguishes pending admission from an act
         undefined,
         { approve, interrupt, ...overrides },
       )}
-      detailsOpen={false}
-      onDetailsOpenChange={vi.fn()}
+
       onNavigate={vi.fn()}
     />
   );
@@ -195,7 +317,7 @@ it('holds approvals while saving and distinguishes pending admission from an act
     savingStartedAt: '2026-09-08T00:00:00Z',
   };
   const { rerender } = render(draw({ inputAvailability }));
-  expect(await screen.findByRole('button', { name: /^Agent settings:/ })).toBeInTheDocument();
+  expect(await screen.findByRole('button', { name: /^Context usage:/ })).toBeInTheDocument();
   expect(screen.queryByLabelText('Sandbox resources')).not.toBeInTheDocument();
   const draft = screen.getByRole('textbox', { name: 'Message' });
   fireEvent.change(draft, { target: { value: 'Keep my draft' } });
@@ -205,10 +327,7 @@ it('holds approvals while saving and distinguishes pending admission from an act
   expect(screen.queryByRole('button', { name: 'Stop response' })).not.toBeInTheDocument();
   rerender(draw({ pending: 'send', inputAvailability: { allowed: true } }));
   expect(screen.queryByText('Starting.', { exact: true })).not.toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Show Agent details' })).toHaveAttribute(
-    'title',
-    'Agent one · Working',
-  );
+  expect(within(screen.getByRole('banner')).getByText('Working', { exact: true })).toBeVisible();
   expect(screen.queryByRole('button', { name: 'Stop response' })).not.toBeInTheDocument();
   expect(draft).toHaveValue('Keep my draft');
   rerender(draw({ pending: 'send', inputAvailability }, 'run-active'));
@@ -220,17 +339,18 @@ it('holds approvals while saving and distinguishes pending admission from an act
   expect(screen.getByText('The repository is ready.')).toBeInTheDocument();
 });
 
-it('focuses the route heading while loading, then the composer for a usable Agent', async () => {
+it('leaves focus alone while loading, then focuses the composer for a usable Agent', async () => {
   const { rerender } = render(
     <AgentSurface
       agentId="agt_1"
       controller={controller({ status: 'loading' })}
-      detailsOpen={false}
-      onDetailsOpenChange={vi.fn()}
+
       onNavigate={vi.fn()}
     />,
   );
-  expect(screen.getByRole('heading', { name: 'Agent' })).toHaveFocus();
+  const heading = screen.getByRole('heading', { name: /^Opening task$/ });
+  expect(heading.closest('section')).toHaveAttribute('aria-busy', 'true');
+  expect(heading).not.toHaveFocus();
 
   const conversation = { ...conversationFromTranscript(AGENT_TRANSCRIPT), usage: AGENT_USAGE };
   rerender(
@@ -242,18 +362,17 @@ it('focuses the route heading while loading, then the composer for a usable Agen
         workspace: workspaceFixture(),
         conversation,
       })}
-      detailsOpen={false}
-      onDetailsOpenChange={vi.fn()}
+
       onNavigate={vi.fn()}
     />,
   );
   expect(screen.getByRole('textbox', { name: 'Message' })).toHaveFocus();
-  expect(await screen.findByRole('button', { name: /^Agent settings:/ })).toBeInTheDocument();
+  expect(await screen.findByRole('button', { name: /^Context usage:/ })).toBeInTheDocument();
   expect(screen.queryByLabelText('Sandbox resources')).not.toBeInTheDocument();
 });
 
-it('names the full lineage and exposes messages, approvals, tools, reasoning, usage, and details', async () => {
-  const onDetailsOpenChange = vi.fn();
+it('names the full lineage and exposes messages, approvals, tools, reasoning, usage, and Environment navigation', async () => {
+  const onNavigate = vi.fn();
   const approve = vi.fn().mockResolvedValue(undefined);
   const actor = userEvent.setup();
   const base = conversationFromTranscript(AGENT_TRANSCRIPT);
@@ -276,30 +395,31 @@ it('names the full lineage and exposes messages, approvals, tools, reasoning, us
     <AgentSurface
       agentId="agt_1"
       controller={ready}
-      detailsOpen={false}
-      onDetailsOpenChange={onDetailsOpenChange}
-      onNavigate={vi.fn()}
+
+      onNavigate={onNavigate}
     />,
   );
   expect(screen.queryByRole('navigation', { name: 'Breadcrumb' })).not.toBeInTheDocument();
   expect(screen.getByRole('heading', { name: 'Agent one' })).toBeInTheDocument();
   expect(screen.getByText('The repository is ready.')).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'View activity' })).not.toBeInTheDocument();
-  await actor.click(screen.getByRole('button', { name: 'Typecheck Duration unavailable' }));
+  await actor.click(screen.getByRole('button', { name: 'Typecheck' }));
   const tool = screen.getByRole('article', { name: 'Tool call: Typecheck' });
   expect(within(tool).getByRole('img', { name: 'Completed' })).toBeInTheDocument();
   await actor.click(within(tool).getByRole('button', { name: /Typecheck/ }));
-  expect(tool.querySelector('.tool-call__details pre')).toHaveTextContent('Typecheck');
-  expect(tool).toHaveTextContent('Duration unavailable');
+  const details = screen.getByRole('dialog', { name: 'Tool details' });
+  expect(within(details).getByText('Typecheck', { selector: 'pre' })).toBeVisible();
+  expect(within(tool).queryByTitle('Recorded tool interval')).not.toBeInTheDocument();
+  await actor.keyboard('{Escape}');
   expect(screen.queryByText('Check the types.')).not.toBeInTheDocument();
   expect(screen.getByText('Conversation recovery')).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: /^Agent settings:/ })).toHaveAccessibleDescription(
+  expect(screen.getByRole('button', { name: /^Context usage:/ })).toHaveAccessibleDescription(
     /120 input/,
   );
   await actor.click(screen.getByRole('button', { name: 'Allow' }));
   expect(approve).toHaveBeenCalledWith('approval_1', 'allow');
-  await actor.click(screen.getByRole('button', { name: 'Show Agent details' }));
-  expect(onDetailsOpenChange).toHaveBeenCalledWith(true);
+  await actor.click(screen.getByRole('link', { name: 'Sandbox' }));
+  expect(onNavigate).toHaveBeenCalledWith({ kind: 'sandbox', sandboxId: AGENT_DETAIL.sandbox.id });
 });
 
 it('removes completed preparation while preserving active and failed preparation', async () => {
@@ -314,13 +434,12 @@ it('removes completed preparation while preserving active and failed preparation
         conversation,
         sandboxEvents: [],
       })}
-      detailsOpen={false}
-      onDetailsOpenChange={vi.fn()}
+
       onNavigate={vi.fn()}
     />
   );
   const { rerender } = render(draw(AGENT_DETAIL));
-  expect(await screen.findByRole('button', { name: /^Agent settings:/ })).toBeInTheDocument();
+  expect(await screen.findByRole('button', { name: /^Context usage:/ })).toBeInTheDocument();
   expect(screen.queryByLabelText('Sandbox resources')).not.toBeInTheDocument();
   expect(screen.queryByRole('region', { name: 'Agent preparation' })).not.toBeInTheDocument();
   rerender(
@@ -342,41 +461,3 @@ it('removes completed preparation while preserving active and failed preparation
   );
 });
 import '../test/connectedAccounts';
-
-it('routes desktop access through the common computer panel while preserving the conversation', async () => {
-  const client = agentClient();
-  const openComputer = vi.fn();
-  const draw = (desktop = true, accessUncertain = false) => (
-    <CmaClientProvider client={client}>
-      <AgentSurface
-        agentId="agt_1"
-        accessUncertain={accessUncertain}
-        controller={controller({
-          status: 'ready',
-          detail: { ...AGENT_DETAIL, desktop },
-          workspace: workspaceFixture(),
-          conversation: conversationFromTranscript(AGENT_TRANSCRIPT),
-        })}
-        detailsOpen={false}
-        onFilesOpenChange={openComputer}
-        onDetailsOpenChange={vi.fn()}
-        onNavigate={vi.fn()}
-      />
-    </CmaClientProvider>
-  );
-  const view = render(draw());
-  const input = screen.getByRole('textbox', { name: 'Message' });
-  const history = screen.getByText('The repository is ready.');
-  fireEvent.change(input, { target: { value: 'Open a terminal on the desktop' } });
-  expect(screen.queryByRole('region', { name: 'Machine desktop' })).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'Show Agent computer' }));
-  expect(openComputer).toHaveBeenCalledWith(true);
-  expect(screen.getByRole('textbox', { name: 'Message' })).toBe(input);
-  expect(input).toHaveValue('Open a terminal on the desktop');
-  expect(screen.getByText('The repository is ready.')).toBe(history);
-  view.rerender(draw(true, true));
-  expect(screen.queryByRole('region', { name: 'Machine desktop' })).not.toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: /machine desktop/ })).not.toBeInTheDocument();
-  view.rerender(draw(false));
-  expect(screen.queryByRole('region', { name: 'Machine desktop' })).not.toBeInTheDocument();
-});

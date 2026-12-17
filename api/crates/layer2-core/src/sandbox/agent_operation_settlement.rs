@@ -5,7 +5,7 @@ use crate::now_rfc3339;
 
 use super::agent_operation_dispatch::{operation_log, PreWriteRollback, PreparedAgentOperation};
 use super::agent_operation_service::{operation_store_error, MAX_OPERATION_COMMIT_RETRIES};
-use super::agent_settings_validation::SettingsInputGuard;
+use super::agent_settings_validation::{SettingsInputGuard, SettingsWrite};
 use super::store::{AgentConversationMutation, AgentStore, SandboxMutationGuard};
 use super::{
     Agent, AgentLogEntry, AgentLogKind, AgentOperationDelivery, AgentOperationError,
@@ -30,6 +30,43 @@ impl AgentOperationService {
         &self,
         prepared: PreparedAgentOperation,
     ) -> Result<AgentOperationReceipt, AgentOperationError> {
+        self.dispatch_timed(prepared, None).await
+    }
+
+    pub(super) async fn dispatch_timed(
+        &self,
+        prepared: PreparedAgentOperation,
+        timing: Option<&mut super::agent_io::InterruptTiming<'_>>,
+    ) -> Result<AgentOperationReceipt, AgentOperationError> {
+        self.dispatch_with_recovery(prepared, timing, None).await
+    }
+
+    pub(super) async fn dispatch_with_recovery(
+        &self,
+        prepared: PreparedAgentOperation,
+        mut timing: Option<&mut super::agent_io::InterruptTiming<'_>>,
+        recovery: Option<&mut super::agent_runtime::ReconnectOnDrop>,
+    ) -> Result<AgentOperationReceipt, AgentOperationError> {
+        if let Some(timer) = timing.as_deref_mut() {
+            timer.start_send();
+        }
+        let trace_configuration = |stage: &'static str| {
+            if matches!(
+                prepared.input,
+                layer3_adapter::ConversationInput::Configure { .. }
+            ) {
+                use sha2::{Digest, Sha256};
+                tracing::debug!(
+                    target: "layer2_core::sandbox::settings_dispatch",
+                    parent: None,
+                    agent_sha256 = %format_args!("{:x}", Sha256::digest(prepared.target.agent_id.as_str())),
+                    sequence = prepared.operation_sequence,
+                    stage,
+                    "agent configuration dispatch"
+                );
+            }
+        };
+        trace_configuration("started");
         let classification = match self.runtimes.resolve(&prepared.target).await {
             Ok(connection) => match connection
                 .capabilities
@@ -53,12 +90,15 @@ impl AgentOperationService {
                         prepared.input,
                         layer3_adapter::ConversationInput::Configure { .. }
                     ) {
+                        if let Some(recovery) = recovery {
+                            recovery.settings_writer = Some(connection.input.clone());
+                        }
                         connection
                             .input
                             .send_guarded(
                                 prepared.input.clone(),
                                 Arc::new(SettingsInputGuard {
-                                    authority: self.settings_authority.clone(),
+                                    write: SettingsWrite::Request(self.settings_authority.clone()),
                                     store: self.store.clone(),
                                     target: prepared.target.clone(),
                                     sequence: prepared.operation_sequence,
@@ -124,13 +164,41 @@ impl AgentOperationService {
                         }
                     }
                 }
-                Err(capability) => SendClassification::PreWrite(format!(
-                    "runtime capability changed before dispatch: {capability:?}"
-                )),
+                Err(capability) => {
+                    self.classify_runtime_refusal(format!(
+                        "runtime capability changed before dispatch: {capability:?}"
+                    ))
+                    .await
+                }
             },
-            Err(error) => SendClassification::PreWrite(error.to_string()),
+            Err(error) => self.classify_runtime_refusal(error.to_string()).await,
         };
-        self.settle_operation(prepared, classification).await
+        if matches!(classification, SendClassification::Confirmed) {
+            trace_configuration("confirmed");
+        }
+        if let Some(timer) = timing.as_deref_mut() {
+            timer.start_settlement();
+        }
+        let result = self.settle_operation(prepared, classification).await;
+        if let Some(timer) = timing {
+            timer.finish(result.is_ok());
+        }
+        result
+    }
+
+    async fn classify_runtime_refusal(&self, detail: String) -> SendClassification {
+        if self.funded_message.is_none() {
+            return SendClassification::PreWrite(detail);
+        }
+        match self.resolve_failed_funded_send(detail).await {
+            ConversationSendOutcome::WriteConfirmed => SendClassification::Confirmed,
+            ConversationSendOutcome::PreWriteFailure(error) => {
+                SendClassification::PreWrite(error.to_string())
+            }
+            ConversationSendOutcome::Ambiguous(error) => {
+                SendClassification::Ambiguous(error.to_string())
+            }
+        }
     }
 
     async fn settle_operation(

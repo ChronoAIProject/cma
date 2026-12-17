@@ -48,6 +48,9 @@ pub mod recording_support;
 pub mod relay_support;
 #[path = "delivery/relay_transport.rs"]
 mod relay_transport;
+#[path = "support/routed_harness.rs"]
+#[allow(dead_code)]
+mod routed_harness;
 #[path = "relay/signer.rs"]
 pub mod signer;
 #[path = "delivery/support.rs"]

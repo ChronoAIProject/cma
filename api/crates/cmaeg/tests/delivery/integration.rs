@@ -3,16 +3,16 @@ use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 
 #[tokio::test]
-async fn unknown_provider_refusal_keeps_callback_502_and_configured_failure_delivery() {
+async fn unknown_provider_refusal_retains_custody_without_claiming_failure_delivery() {
     check_provider_refusal("guest_denied", "unrecognized").await;
 }
 
 #[tokio::test]
-async fn known_provider_refusal_exposes_only_safe_metadata_with_the_same_failure_delivery() {
+async fn unqualified_refusal_codes_do_not_escape_durable_admission() {
     check_provider_refusal("media_source_refused", "media_source_refused").await;
 }
 
-async fn check_provider_refusal(provider_code: &str, expected_code: &str) {
+async fn check_provider_refusal(provider_code: &str, _expected_code: &str) {
     for missing in [false, true] {
         let config = cmaeg::DeliveryConfig {
             failure_text: "Configured failure reply".into(),
@@ -30,28 +30,60 @@ async fn check_provider_refusal(provider_code: &str, expected_code: &str) {
         )
         .await;
         let response = app.fixture.send(&Envelope::new()).await;
-        assert_eq!(response.status(), 502);
-        let problem: Value = response.json().await.unwrap();
-        assert_eq!(problem["status"], 502);
-        assert_eq!(problem["code"], "provider_rejected");
-        assert_eq!(problem["detail"], "provider_rejected");
-        assert_eq!(
-            problem["upstream"],
-            json!({
-                "operation": "responses", "status": 403, "code": expected_code
-            })
-        );
-        assert!(!problem.to_string().contains("guest_denied"));
-        assert!(!problem.to_string().contains("private provider diagnostic"));
-        assert!(
-            app.tracker
-                .drain(Instant::now() + Duration::from_secs(5))
-                .await
-        );
-        app.drain().await;
-        assert_eq!(app.fake.texts(), [config.failure_text]);
-        assert_eq!(app.provider.requests().len(), if missing { 3 } else { 1 });
+        assert_eq!(response.status(), 202);
+        let accepted: Value = response.json().await.unwrap();
+        assert_eq!(accepted["status"], "accepted");
+        assert!(accepted.get("upstream").is_none());
+        let state = app
+            .routed_records
+            .routed_phase(&app.fixture.state.master_keys, "unknown")
+            .await;
+        for forbidden in ["guest_denied", "private provider diagnostic"] {
+            assert!(!state.to_string().contains(forbidden));
+            assert!(!accepted.to_string().contains(forbidden));
+        }
+        app.stop().await;
+        assert!(app.fake.texts().is_empty());
+        assert_eq!(app.provider.requests().len(), 2);
     }
+}
+
+#[tokio::test]
+async fn proved_provider_refusal_delivers_the_configured_failure_once_after_durable_admission() {
+    let config = cmaeg::DeliveryConfig {
+        failure_text: "Configured failure reply".into(),
+        ..Default::default()
+    };
+    let mut app = App::new(
+        vec![],
+        0,
+        config.clone(),
+        FakeProviderConfig {
+            response_refusal: Some((403, "verified_sender_context_invalid".into())),
+            ..Default::default()
+        },
+    )
+    .await;
+    let envelope = Envelope::new();
+    let response = app.fixture.send(&envelope).await;
+    assert_eq!(response.status(), 202);
+    let accepted: Value = response.json().await.unwrap();
+    assert_eq!(accepted["status"], "accepted");
+    assert!(accepted.get("upstream").is_none());
+    app.routed_records
+        .routed_phase(&app.fixture.state.master_keys, "refused")
+        .await;
+    assert_eq!(app.fixture.send(&envelope).await.status(), 202);
+    app.stop().await;
+    assert_eq!(app.fake.texts(), [config.failure_text]);
+    assert_eq!(
+        app.provider
+            .requests()
+            .iter()
+            .filter(|request| request.method == "POST")
+            .count(),
+        1
+    );
 }
 
 #[tokio::test]
@@ -69,9 +101,7 @@ async fn signed_callback_with_five_second_provider_sends_ack_then_final_and_drai
     .await;
     let started = Instant::now();
     assert_eq!(app.fixture.send(&Envelope::new()).await.status(), 202);
-    app.fake.wait(1).await;
-    assert_eq!(app.fake.texts(), ["Working on it…"]);
-    assert!(started.elapsed() >= Duration::from_secs(1));
+    app.provider.wait_for_posts(1).await;
     assert!(
         app.tracker
             .drain(Instant::now() + Duration::from_secs(8))
@@ -79,7 +109,10 @@ async fn signed_callback_with_five_second_provider_sends_ack_then_final_and_drai
     );
     app.drain().await;
     assert_eq!(app.fake.texts(), ["Working on it…", "final answer"]);
-    assert!(started.elapsed() >= Duration::from_secs(5));
+    let replies = app.fake.requests.lock().unwrap();
+    assert!(replies[0].at.duration_since(started) >= Duration::from_secs(1));
+    assert!(replies[0].at < replies[1].at);
+    assert!(replies[1].at.duration_since(started) >= Duration::from_secs(5));
 }
 #[tokio::test]
 async fn agent_tool_reply_during_signed_callback_turn_produces_exactly_one_platform_send() {
@@ -94,6 +127,9 @@ async fn agent_tool_reply_during_signed_callback_turn_produces_exactly_one_platf
     )
     .await;
     assert_eq!(app.fixture.send(&Envelope::new()).await.status(), 202);
+    app.routed_records
+        .routed_phase(&app.fixture.state.master_keys, "accepted")
+        .await;
     let request: Value = serde_json::from_str(
         &app.provider
             .requests()

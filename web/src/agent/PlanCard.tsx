@@ -1,12 +1,13 @@
 import { useId, useState } from 'react';
+import { AsyncStatus } from '../ui/AsyncStatus';
 import {
   IconCheckOutline14,
   IconChevronDownOutline14,
   IconChevronRightOutline14,
-  IconLoadingOutline16,
   IconQueueOutline14,
   IconQuestionOutline14,
 } from '../ui/icons';
+import { StateDot } from '../ui/StateDot';
 import type { StatusTone } from '../vocabulary/status';
 import type { TaskAcceptance } from '@cma/client';
 import { taskAcceptanceLabel, taskAcceptanceReason } from './taskAcceptance';
@@ -49,6 +50,7 @@ export function PlanCard({
   const { completed, currentIndex, multiple, known, summary } = reportedPlanProgress(plan);
   const acceptance = taskAcceptanceLabel(taskAcceptance);
   const reason = taskAcceptanceReason(taskAcceptance);
+  const showOutcome = !active && (acceptance !== undefined || outcome !== 'interrupted');
   return (
     <section
       className="plan-card"
@@ -61,8 +63,8 @@ export function PlanCard({
         <span className="plan-card__eyebrow" aria-hidden="true">
           Plan
         </span>
-        <div className="plan-card__status" role="status" aria-live="polite" aria-atomic="true">
-          {active ? null : (
+        <AsyncStatus className="plan-card__status" live="polite" aria-atomic="true">
+          {showOutcome ? (
             <span className="plan-card__summary">
               {acceptance
                 ? [acceptance, reason].filter(Boolean).join(' · ')
@@ -74,12 +76,10 @@ export function PlanCard({
                       : 'Turn ended · Check plan progress and output.'
                   : outcome === 'failed'
                     ? 'Response failed'
-                    : outcome === 'interrupted'
-                      ? 'Response cancelled'
-                      : 'Outcome unknown'}
+                    : 'Outcome unknown'}
             </span>
-          )}
-          {active || !known || completed !== plan.entries.length ? (
+          ) : null}
+          {!showOutcome || !known || completed !== plan.entries.length ? (
             <span className="plan-card__summary">{summary}</span>
           ) : null}
           {known ? null : <span className="plan-card__current">Progress unknown</span>}
@@ -89,7 +89,7 @@ export function PlanCard({
               Current step {currentIndex + 1}: {plan.entries[currentIndex]!.title}
             </span>
           )}
-        </div>
+        </AsyncStatus>
       </div>
       {known && open ? (
         <div
@@ -125,7 +125,9 @@ export function PlanCard({
                   {entry.status === 'completed' ? (
                     <IconCheckOutline14 />
                   ) : entry.status === 'in_progress' ? (
-                    <IconLoadingOutline16 />
+                    // The shared live dot, at the 14px footprint of the other
+                    // step glyphs: a still spinner glyph reads as frozen.
+                    <StateDot state="ongoing" size={14} />
                   ) : entry.status === 'pending' ? (
                     <IconQueueOutline14 />
                   ) : (

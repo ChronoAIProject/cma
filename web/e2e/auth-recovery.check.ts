@@ -3,6 +3,7 @@ import { writeFile } from 'node:fs/promises';
 import { ReplicaFixture } from './replica-recovery.fixture';
 import { binding } from './agent-v2.fixture';
 import { LocalStartup } from './agent-startup-fixtures';
+import { emulateHidden } from './fe-auth-reads.fixture';
 
 const enabled = process.env.CMA_RECOVERY_ENABLED === 'true';
 for (const resource of ['sandbox', 'workspace'] as const) {
@@ -11,11 +12,12 @@ for (const resource of ['sandbox', 'workspace'] as const) {
     baseURL,
   }) => {
     const fixture = new LocalStartup();
-    fixture.sandbox = { ...fixture.sandbox, status: 'credential_rotating' };
+    fixture.sandbox = { ...fixture.sandbox, status: 'pausing' };
     fixture.workspace = { ...fixture.workspace, status: 'ready' };
     const routePath = resource === 'sandbox' ? '/sandboxes/sbx_route' : '/workspaces/wks_route';
     let unavailable = false;
     let refusals = 0;
+    let firstRefusalAt: number | undefined;
     await fixture.route(page, baseURL!);
     await page.route('**/api/v1/resource-access/workspace/wks_route', (route) =>
       route.fulfill({
@@ -29,10 +31,12 @@ for (const resource of ['sandbox', 'workspace'] as const) {
     );
     await page.route(`**/api/v1${routePath}`, async (route) => {
       if (!unavailable) return route.fallback();
+      firstRefusalAt ??= performance.now();
       refusals++;
+      const beforeFloor = performance.now() < firstRefusalAt + 3000;
       return route.fulfill({
         status: 503,
-        headers: { 'retry-after': '3', 'cache-control': 'no-store' },
+        headers: { ...(beforeFloor ? { 'retry-after': '3' } : {}), 'cache-control': 'no-store' },
         contentType: 'application/problem+json',
         body: JSON.stringify({
           type: 'https://spec.chrono-ai.fun/cma/1.0/problems/identity-unavailable',
@@ -46,19 +50,34 @@ for (const resource of ['sandbox', 'workspace'] as const) {
     });
     await page.goto(routePath);
     await expect(page.locator('main h1')).toHaveText(fixture[resource].name);
+    await emulateHidden(page, true);
     unavailable = true;
-    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await emulateHidden(page, false);
     await expect.poll(() => refusals, { timeout: 10_000 }).toBeGreaterThan(0);
     expect(fixture.writes).toEqual([]);
+    const recheck = page.getByRole('button', {
+      name: resource === 'sandbox' ? 'Retry environment check' : 'Check Workspace access',
+    });
+    await expect(recheck).toBeVisible();
+    await expect(recheck).toBeDisabled();
+    await recheck.press('Enter');
+    await recheck.press('Enter');
+    await expect(recheck).toBeEnabled({ timeout: 10_000 });
     const recoveredName = `Freshly verified ${resource}`;
     if (resource === 'sandbox') fixture.sandbox = { ...fixture.sandbox, name: recoveredName };
     else fixture.workspace = { ...fixture.workspace, name: recoveredName };
     unavailable = false;
-    await page
-      .getByRole('button', {
-        name: `Check ${resource === 'sandbox' ? 'Sandbox' : 'Workspace'} access`,
-      })
-      .click();
+    const [retryRead] = await Promise.all([
+      page.waitForResponse(
+        (response) =>
+          response.request().method() === 'GET' &&
+          new URL(response.url()).pathname === `/api/v1${routePath}` &&
+          response.ok(),
+        { timeout: 10_000 },
+      ),
+      recheck.press('Enter'),
+    ]);
+    expect(await retryRead.json()).toMatchObject({ name: recoveredName });
     await expect(page.locator('main h1')).toHaveText(recoveredName, { timeout: 10_000 });
     expect(fixture.writes).toEqual([]);
     expect(fixture.errors).toEqual([]);
@@ -130,6 +149,17 @@ for (const action of ['send', 'cancel'] as const) {
           ).toBeVisible();
           expect(fixture.writes.length).toBe(faultPosts);
           faultActive = false;
+          if (action === 'send') {
+            await expect(page.locator('.message--user')).toContainText(
+              phase === 'confirmation' ? 'Awaiting confirmation' : 'Not sent',
+            );
+            // The account adapter applies a three-second minimum even for Retry-After: 1.
+            const retryAt = failedAt + 3200;
+            await expect.poll(() => performance.now()).toBeGreaterThanOrEqual(retryAt);
+            expect(fixture.writes).toHaveLength(faultPosts);
+            expect(fixture.effects.size).toBe(faultPosts);
+            expect(fixture.receiptReads).toHaveLength(0);
+          }
           if (phase === 'confirmation') {
             const recover = page.getByRole('button', { name: 'Recover pending request' });
             await expect(recover).toBeEnabled();

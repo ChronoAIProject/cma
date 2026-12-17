@@ -158,6 +158,7 @@ async fn expired_prepared_media_is_inert_then_retired_without_posting_or_late_de
         worker: "expired-prepared-media".into(),
     };
     let work = WorkItem {
+        admitted: None,
         identity: setup.plan.identity.clone(),
         target_id: setup.target().id.clone(),
     };

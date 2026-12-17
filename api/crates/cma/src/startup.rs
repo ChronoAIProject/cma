@@ -1,11 +1,18 @@
 //! Initialize execution authority and manage the API listener.
-mod admission;
+pub(crate) mod admission;
+#[cfg(test)]
 mod early;
+mod recovery;
 pub(crate) use admission::Admission;
+pub(crate) use recovery::{observe_mongo_request_error, observe_mongo_startup_error, Dependency};
+#[cfg(test)]
+pub(crate) use recovery::{prepare_generation_schema, supervise_fixture};
+
 use std::{
     future::{Future, IntoFuture},
     net::SocketAddr,
     pin::Pin,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -14,97 +21,137 @@ use tokio::{net::TcpListener, sync::watch};
 
 use crate::{
     agent_manager,
-    composition::{self, ControlPlaneComposition},
+    composition::{self, ControlPlaneComposition, StartupComposition},
     config::{Config, StartupConfig},
     read_telemetry,
     shutdown::{self, signalled, ShutdownCoordinator},
-    startup_timing::{observe, Phase},
+    startup_timing::{observe, observe_managed_machine_scope},
     telemetry, with_cors, with_request_context,
 };
 
 // Match the Gateway's longest accepted connection before draining workers.
 const HTTP_DRAIN_TIMEOUT: Duration = Duration::from_secs(660);
 
+pub(crate) fn runtime() -> tokio::runtime::Runtime {
+    // Leave headroom for deeply nested request and worker futures.
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .thread_stack_size(8 * 1024 * 1024)
+        .build()
+        .expect("Failed building the Runtime")
+}
+
 pub(crate) async fn serve() -> Result<(), String> {
+    serve_inner(
+        #[cfg(feature = "qualification-hooks")]
+        None,
+    )
+    .await
+}
+
+#[cfg(feature = "qualification-hooks")]
+pub(crate) async fn serve_qualified(options: crate::qualification::Options) -> Result<(), String> {
+    serve_inner(Some(options)).await
+}
+
+async fn serve_inner(
+    #[cfg(feature = "qualification-hooks")] qualification: Option<crate::qualification::Options>,
+) -> Result<(), String> {
     let startup_started = Instant::now();
     let config = StartupConfig::from_env()
         .map_err(|error| format!("configuration is not usable: {error}"))?;
-    let mut config = match config {
+    let config = match config {
         StartupConfig::Execution(config) => *config,
         StartupConfig::BackendFree(config) => {
-            return composition::backend_free::serve(*config).await
+            #[cfg(feature = "qualification-hooks")]
+            if qualification.is_some() {
+                return Err("qualification requires an execution daemon".into());
+            }
+            return composition::backend_free::serve(*config).await;
         }
     };
     if std::env::args().nth(1).as_deref() == Some("--agent-manager-drain") {
         return agent_manager::relay::prestop(&config).await;
     }
-    let recorder = telemetry::install()?;
-    let _metrics_server = telemetry::server::Server::start(config.metrics_bind, recorder).await?;
-    let mut composition = observe(
-        "composition",
-        ControlPlaneComposition::build(&config),
-        |_| None,
-    )
-    .await?;
-    let app = with_request_context(with_cors(
-        std::mem::take(&mut composition.router),
-        std::mem::take(&mut config.cors_origins),
-    ))
-    .layer(axum::Extension(telemetry::http::ContextDiagnosticsEnabled(
-        config.features.context_diagnostics,
-    )));
-    if config.features.am_startup_health_serving {
-        return early::serve(&config, composition, app, startup_started).await;
+    crate::runtime_request_audit::emit_started();
+    if config.terminal_observation {
+        layer3_adapter::terminal_observation::enable(
+            option_env!("CHRONO_BUILD_SHA").unwrap_or("development"),
+        );
     }
-    serve_after_initialization(&config, composition, app, startup_started).await
+    observe_managed_machine_scope(
+        config.features.managed_machine_updates,
+        config.features.runtime_image_origin_enabled,
+    );
+    let recorder = telemetry::install()?;
+    let started_at = telemetry::timestamp() - startup_started.elapsed().as_secs_f64();
+    metrics::gauge!("cma_startup_process_timestamp_seconds").set(started_at);
+    tracing::info!(
+        process_id = std::process::id(),
+        started_at,
+        "Agent Manager startup entered"
+    );
+    let task_cohorts = telemetry::task_cohort::Cache::default();
+    let _metrics_server =
+        telemetry::server::Server::start(config.metrics_bind, recorder, task_cohorts.clone())
+            .await?;
+    recovery::serve(
+        config,
+        task_cohorts,
+        startup_started,
+        #[cfg(feature = "qualification-hooks")]
+        qualification,
+    )
+    .await
 }
 
-async fn warm_pools(
-    composition: &ControlPlaneComposition,
-    admission: Option<&Admission>,
+async fn start_pool_recovery(
+    pointer: Option<Arc<crate::runtime_pointer::RuntimePointerController>>,
+    admission: &Admission,
+    shutdown: &mut ShutdownCoordinator,
 ) -> Result<(), String> {
-    // Do not admit allocations against a newly promoted runtime until its
-    // exact default pool has ready capacity (unless an operator disabled it).
-    // The shared desktop pool is seeded here but fills in the background.
-    observe(
-        "default_warm_pool_configuration",
-        composition.native_warm_pools.ensure_default(),
-        |_| None,
-    )
-    .await
-    .map_err(|error| format!("native warm pool default is not usable: {error:?}"))?;
-    if admission.is_some_and(Admission::is_draining) {
+    #[cfg(test)]
+    hold_pool_recovery_for_test().await?;
+    if admission.is_draining() {
         return Ok(());
     }
-    observe(
-        "default_warm_pool_readiness",
-        composition
-            .native_warm_pools
-            .await_default_ready_until(admission),
-        |_| None,
-    )
-    .await
-    .map_err(|error| format!("native warm pool startup readiness failed: {error:?}"))
+    // Warm Pool v2 starts without waiting for pool readiness; only the
+    // released runtime pointer is bootstrapped before its writer is ready.
+    if let Some(controller) = pointer {
+        let (writer_ready, booting) = watch::channel(false);
+        controller.register_boot().await?;
+        shutdown.push(
+            "runtime_pointer_heartbeat",
+            controller.spawn_heartbeat(booting, shutdown.subscribe()),
+        );
+        if admission.is_draining() {
+            return Ok(());
+        }
+        if !controller.following_configured() {
+            controller
+                .set_following(false)
+                .await
+                .map_err(|error| error.to_string())?;
+        }
+        observe("runtime_pointer_bootstrap", controller.bootstrap(), |_| {
+            None
+        })
+        .await?;
+        if !admission.is_draining() {
+            writer_ready.send_replace(true);
+            shutdown.push(
+                "runtime_pointer_reconciliation",
+                controller.spawn(shutdown.subscribe()),
+            );
+        }
+    }
+    Ok(())
 }
 
 async fn bind(address: SocketAddr) -> Result<TcpListener, String> {
     observe("socket_bind", TcpListener::bind(address), |_| Some(1))
         .await
         .map_err(|error| format!("cannot bind {address}: {error}"))
-}
-
-async fn initialize_sandboxes(
-    composition: &ControlPlaneComposition,
-    admission: Option<&Admission>,
-) -> Result<(), String> {
-    observe(
-        "sandbox_initialization",
-        composition
-            .sandbox_lifecycle
-            .initialize(|| admission.is_some_and(Admission::is_draining)),
-        |_| None,
-    )
-    .await
 }
 
 fn listening(config: &Config) {
@@ -124,75 +171,85 @@ fn serving_entry(startup_started: Instant) {
         timing_basis = "serve_entry", outcome = "ok", "API startup serving entry");
 }
 
-async fn activate_and_start_workers(
-    composition: ControlPlaneComposition,
-    shutdown: &mut ShutdownCoordinator,
-    admission: Option<&Admission>,
-) -> Result<(), String> {
-    let workers = Phase::new("worker_start");
-    if let Some(manager) = &composition.agent_manager {
-        if let Err(error) = manager.activate().await {
-            workers.finish("error", None);
-            return Err(error);
-        }
-    }
-    if admission.is_some_and(Admission::is_draining) {
-        workers.finish("stopped", None);
-        return Ok(());
-    }
-    start_workers(composition, shutdown);
-    workers.finish("ok", None);
-    Ok(())
-}
-
-fn start_workers(composition: ControlPlaneComposition, shutdown: &mut ShutdownCoordinator) {
-    composition::activity::spawn(composition.activity_worker, shutdown);
-    shutdown.push(read_telemetry::spawn(shutdown.subscribe()));
+fn start_workers(mut composition: ControlPlaneComposition, shutdown: &mut ShutdownCoordinator) {
+    composition.start_lifecycle_generation(shutdown);
     shutdown.push(
+        "concurrency_settings",
+        composition
+            .concurrency_settings
+            .refresh_concurrency(shutdown.subscribe()),
+    );
+    composition::activity::spawn(composition.activity_worker, shutdown);
+    if let Some(refresh) = composition.runtime_switch_refresh {
+        refresh.spawn(shutdown, &composition.workers);
+    }
+    shutdown.push(
+        "read_telemetry",
+        read_telemetry::spawn(shutdown.subscribe()),
+    );
+    shutdown.push(
+        "actor_link_renewal",
         composition
             .auth
             .spawn_actor_link_renewal(shutdown.subscribe()),
     );
-    shutdown.push(composition.bindings.spawn(shutdown.subscribe()));
+    shutdown.push("bindings", composition.bindings.spawn(shutdown.subscribe()));
     if let Some(bots) = composition.bots {
-        shutdown.push(bots.spawn(shutdown.subscribe()));
+        shutdown.push("bots", bots.spawn(shutdown.subscribe()));
     }
     if let Some(continuations) = composition.actor_continuations {
-        shutdown.push(continuations.spawn(shutdown.subscribe()));
+        shutdown.push(
+            "actor_continuations",
+            continuations.spawn(shutdown.subscribe()),
+        );
     }
     let worker_signal = shutdown.subscribe();
     shutdown.push(
+        "launches",
         composition
             .launch_scheduler
             .spawn_supervised(worker_signal, composition.workers.get("launches")),
     );
-    shutdown.push(composition.command_scheduler.spawn_supervised(
-        shutdown.subscribe(),
-        composition.workers.get("agent_commands"),
-    ));
-    shutdown.push(composition.sandbox_control_scheduler.spawn_supervised(
-        shutdown.subscribe(),
-        composition.workers.get("sandbox_commands"),
-    ));
-    shutdown.push(composition.worker_observations.spawn(shutdown.subscribe()));
     shutdown.push(
-        composition
-            .native_warm_pools
-            .clone()
-            .spawn_observations(shutdown.subscribe()),
+        "agent_commands",
+        composition.command_scheduler.spawn_supervised(
+            shutdown.subscribe(),
+            composition.workers.get("agent_commands"),
+        ),
     );
-    shutdown.push(composition.native_warm_pools.spawn_supervised(
-        shutdown.subscribe(),
-        composition.workers.get("native_warm_pools"),
-    ));
-    shutdown.push(composition.native_prepared.spawn(shutdown.subscribe()));
-    shutdown.push(composition.agent_access_worker.spawn(shutdown.subscribe()));
+    shutdown.push(
+        "sandbox_commands",
+        composition.sandbox_control_scheduler.spawn_supervised(
+            shutdown.subscribe(),
+            composition.workers.get("sandbox_commands"),
+        ),
+    );
+    shutdown.push(
+        "worker_observations",
+        composition.worker_observations.spawn(shutdown.subscribe()),
+    );
+    shutdown.push(
+        "agent_access",
+        composition.agent_access_worker.spawn(shutdown.subscribe()),
+    );
     composition
         .sandbox_lifecycle
         .spawn(shutdown, &composition.workers);
-    shutdown.push(composition.provenance_backfill.spawn(shutdown.subscribe()));
+    shutdown.push(
+        "agent_provenance_backfill",
+        composition.provenance_backfill.spawn(shutdown.subscribe()),
+    );
+    if let Some(outcomes) = composition.creation_outcomes {
+        shutdown.push("creation_outcomes", outcomes.spawn(shutdown.subscribe()));
+    }
     composition.usage.spawn(shutdown);
     composition.usage_metrics.spawn(shutdown);
+    if let Some(worker) = composition.document_reclaimer {
+        shutdown.push("document_reclamation", worker.spawn(shutdown.subscribe()));
+    }
+    if let Some(worker) = composition.account_erasure {
+        shutdown.push("account_erasure", worker.spawn(shutdown.subscribe()));
+    }
 }
 
 type HttpServer = Pin<Box<dyn Future<Output = std::io::Result<()>> + Send>>;
@@ -226,47 +283,6 @@ fn http_result(result: std::io::Result<()>) -> Result<(), String> {
     result.map_err(|error| format!("HTTP server failed: {error}"))
 }
 
-async fn drain_http(stop: watch::Sender<bool>, mut server: HttpServer) -> Result<(), String> {
-    // Existing streams still need their workers until HTTP finishes.
-    stop.send_replace(true);
-    match tokio::time::timeout(HTTP_DRAIN_TIMEOUT, &mut server).await {
-        Ok(result) => http_result(result),
-        Err(_) => Err("HTTP server exceeded its shutdown drain deadline".into()),
-    }
-}
-
-async fn serve_after_initialization(
-    config: &Config,
-    composition: ControlPlaneComposition,
-    app: Router,
-    startup_started: Instant,
-) -> Result<(), String> {
-    warm_pools(&composition, None).await?;
-    let listener = bind(config.bind).await?;
-    initialize_sandboxes(&composition, None).await?;
-    listening(config);
-    let manager = composition.agent_manager.clone();
-    let mut shutdown = ShutdownCoordinator::new();
-    activate_and_start_workers(composition, &mut shutdown, None).await?;
-    serving_entry(startup_started);
-    let (http_stop, http_signal) = watch::channel(false);
-    let mut server = http_server(listener, app, config.http_connection_max_age, http_signal);
-    let server_result = tokio::select! {
-        result = &mut server => http_result(result),
-        () = async {
-            match &manager {
-                Some(manager) => tokio::select! { _ = shutdown::shutdown_signal() => (), _ = manager.failed() => () },
-                None => shutdown::shutdown_signal().await,
-            }
-        } => {
-            let manager_result = shutdown.drain_agent_manager(manager.as_deref()).await;
-            manager_result.and(drain_http(http_stop, server).await)
-        }
-    };
-    let manager_result = shutdown.drain_agent_manager(manager.as_deref()).await;
-    finish(shutdown, server_result.and(manager_result)).await
-}
-
 async fn finish(
     shutdown: ShutdownCoordinator,
     server_result: Result<(), String>,
@@ -276,7 +292,111 @@ async fn finish(
         (Err(error), _) => Err(error),
         (Ok(()), 0) => Ok(()),
         (Ok(()), count) => Err(format!(
-            "{count} background workers exceeded shutdown drain"
+            "{count} background worker or lifecycle shutdowns did not complete"
         )),
     }
+}
+
+#[cfg(test)]
+async fn verify_schema_retry(
+    db: &mongodb::Database,
+    bind: &str,
+    client: reqwest::Client,
+    fault: mongodb::bson::Document,
+    output_dir: &std::path::Path,
+    command: impl FnOnce() -> tokio::process::Command,
+) {
+    use mongodb::bson::doc;
+    use reqwest::StatusCode;
+
+    let admin = db.client().database("admin");
+    let armed = admin
+        .run_command(doc! {
+            "configureFailPoint": "failCommand", "mode": {"times": 1},
+            "data": fault.clone(),
+        })
+        .await
+        .unwrap();
+    let entered = armed
+        .get_i64("count")
+        .or_else(|_| armed.get_i32("count").map(i64::from))
+        .unwrap();
+    let stdout_path = output_dir.join("schema-retry.stdout");
+    let stderr_path = output_dir.join("schema-retry.stderr");
+    let mut process = command()
+        .env("CMA_E1_TRACE_SCHEMA_RETRY", "1")
+        .stdout(std::fs::File::create(&stdout_path).unwrap())
+        .stderr(std::fs::File::create(&stderr_path).unwrap())
+        .spawn()
+        .unwrap();
+    let pid = process.id().unwrap();
+    let started = Instant::now();
+    admin.run_command(doc! {"waitForFailPoint": "failCommand", "timesEntered": entered + 1, "maxTimeMS": 8_000})
+        .await.expect("the lifecycle ledger read must reach MongoDB");
+    let ready = |path: &'static str| {
+        let request = client.get(format!("http://{bind}{path}"));
+        async move {
+            request
+                .send()
+                .await
+                .map(|response| response.status())
+                .map_err(|error| format!("{path} transport failed: {error:#?}"))
+        }
+    };
+    let result = async {
+        for path in ["/ready", "/readyz"] {
+            assert_eq!(ready(path).await?, StatusCode::SERVICE_UNAVAILABLE);
+        }
+        tokio::time::timeout(Duration::from_secs(12), async {
+            loop {
+                if let Some(status) = process.try_wait().unwrap() {
+                    return Err(format!("schema timeout terminated the process: {status}"));
+                }
+                if ready("/readyz").await? == StatusCode::OK {
+                    assert_eq!(ready("/ready").await?, StatusCode::OK);
+                    return Ok(());
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .map_err(|_| {
+            "a new generation must publish readiness after the delayed schema read".to_owned()
+        })?
+    }
+    .await;
+    if let Err(error) = result {
+        let elapsed = started.elapsed();
+        let status = tokio::time::timeout(Duration::from_secs(2), process.wait()).await;
+        let exit = match status {
+            Ok(Ok(status)) => status.to_string(),
+            Ok(Err(error)) => format!("wait failed: {error}"),
+            Err(_) => "still running after 2s".into(),
+        };
+        let stdout = std::fs::read(&stdout_path).unwrap();
+        let stderr = std::fs::read(&stderr_path).unwrap();
+        panic!(
+            "schema retry arm {fault}, child PID {pid}, elapsed {elapsed:?}, {exit}: {error}\nstdout:\n{}\nstderr:\n{}",
+            String::from_utf8_lossy(&stdout),
+            String::from_utf8_lossy(&stderr),
+        );
+    }
+    eprintln!("schema retry arm {fault} recovered in child PID {pid}");
+    process.kill().await.unwrap();
+}
+
+#[cfg(test)]
+async fn hold_pool_recovery_for_test() -> Result<(), String> {
+    use tokio::io::AsyncReadExt as _;
+
+    let Some(peer) = std::env::var_os("CMA_E1_TEST_POOL_BARRIER") else {
+        return Ok(());
+    };
+    let address = peer.to_str().unwrap().parse::<SocketAddr>().unwrap();
+    assert!(address.ip().is_loopback());
+    let mut socket = tokio::net::TcpStream::connect(address)
+        .await
+        .map_err(|e| e.to_string())?;
+    socket.read_u8().await.map_err(|e| e.to_string())?;
+    Ok(())
 }

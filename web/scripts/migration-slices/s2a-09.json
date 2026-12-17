@@ -1,0 +1,10 @@
+[
+  {
+    "source": "src/agent/ComposerCommands.tsx",
+    "rules": ["accessibility"]
+  },
+  {
+    "source": "src/ui/CommandListBox.tsx",
+    "rules": ["accessibility"]
+  }
+]

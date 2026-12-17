@@ -26,9 +26,11 @@ pub struct CommandEvidence {
     status: AgentResponseStatus,
     failure: Option<CommandFailure>,
     approvals: BTreeSet<String>,
+    closed_approval_scope: bool,
     prewrite_marker: Option<(u64, String)>,
     deferred_expected: Option<String>,
     deferred: Option<(u64, String)>,
+    missed_interrupt: Option<Box<AgentLogEntry>>,
     sealed: bool,
 }
 
@@ -74,12 +76,10 @@ impl CommandEvidence {
                 )
             }),
             deferred: None,
+            missed_interrupt: None,
             prewrite_marker: None,
             dispatch,
-            trigger_first: matches!(
-                command.receipt.envelope.actor,
-                super::AgentActor::Trigger { .. }
-            ),
+            trigger_first: command.receipt.envelope.is_first_message(),
             message: matches!(
                 command.receipt.envelope.command,
                 AgentCommand::Message { .. }
@@ -93,6 +93,7 @@ impl CommandEvidence {
             status: AgentResponseStatus::InProgress,
             failure: None,
             approvals: BTreeSet::new(),
+            closed_approval_scope: false,
         })
     }
 
@@ -154,6 +155,12 @@ impl CommandEvidence {
                 if *operation != self.kind {
                     return Err(CommandLedgerError::Corrupt);
                 }
+                // An ambiguous result can arrive after the terminal without
+                // confirming or ruling out a write. A late confirmation
+                // cannot prove an ordered miss.
+                if *state != AgentOperationDelivery::RecoveryRequired {
+                    self.missed_interrupt = None;
+                }
                 self.delivery(*state, &entry.appended_at)?;
                 if *state == AgentOperationDelivery::PreWriteFailed {
                     self.prewrite_marker = Some((entry.seq, entry.appended_at.clone()));
@@ -163,6 +170,20 @@ impl CommandEvidence {
                 if self.message && *turn_sequence == self.dispatch.turn_sequence =>
             {
                 self.finish(AgentResponseStatus::Completed, None)?;
+            }
+            AgentLogKind::TurnCompleted { turn_sequence }
+            | AgentLogKind::TurnFailed { turn_sequence, .. }
+                if self.kind == crate::sandbox::AgentOperationKind::Interrupt
+                    && *turn_sequence == self.dispatch.turn_sequence
+                    && self.turn == Some(*turn_sequence)
+                    && matches!(
+                        self.delivery,
+                        AgentOperationDelivery::WriteConfirmed
+                            | AgentOperationDelivery::DispatchFenced
+                            | AgentOperationDelivery::RecoveryRequired
+                    ) =>
+            {
+                self.missed_interrupt = Some(Box::new(entry.clone()));
             }
             AgentLogKind::TurnInterrupted { turn_sequence }
                 if self.message && *turn_sequence == self.dispatch.turn_sequence =>
@@ -300,6 +321,50 @@ impl CommandEvidence {
         Ok(())
     }
 
+    /// Inspect only evidence that has been validated through this Agent snapshot.
+    /// Does not infer a terminal from elapsed time, runtime loss or Agent state,
+    /// and never changes the command or lane. A deferred source attempt is not
+    /// the logical message's terminal and requires separate retry assessment.
+    pub fn verified_status(
+        &self,
+        command: &AdmittedAgentCommand,
+        agent: &Agent,
+    ) -> Result<AgentResponseStatus, CommandLedgerError> {
+        command.validate()?;
+        if agent.id != self.dispatch.claim.agent_id
+            || agent.conversation.last_seq != self.cursor
+            || !self.fence_seen
+            || !self.turn_seen
+            || command.work.dispatch.as_ref() != Some(&self.dispatch)
+            || command
+                .work
+                .observation
+                .as_ref()
+                .is_some_and(|observation| observation.event_cursor > self.cursor)
+            || self.has_source_deferred()
+        {
+            return Err(CommandLedgerError::Corrupt);
+        }
+        Ok(self.status)
+    }
+
+    /// Verify a persisted terminal receipt against the dispatch's durable events.
+    pub fn matches_terminal_observation(
+        &self,
+        command: &AdmittedAgentCommand,
+        agent: &Agent,
+    ) -> Result<bool, CommandLedgerError> {
+        let status = self.verified_status(command, agent)?;
+        Ok(status.is_terminal()
+            && status == command.status
+            && command.work.failure == self.failure
+            && command
+                .work
+                .observation
+                .as_ref()
+                .is_some_and(|observation| observation.delivery == self.delivery))
+    }
+
     /// Apply only after the snapshot's entire log was validated. Clear exactly
     /// this command's lease; a newer command may already own the Agent lane.
     pub fn apply(
@@ -310,6 +375,72 @@ impl CommandEvidence {
     ) -> Result<bool, CommandLedgerError> {
         self.apply_with_continuation_retry(command, lane, agent, false)
     }
+    /// A normal end after this exact write can close a scoped Stop as failed.
+    /// Never infer it from a write that arrived after the turn had ended.
+    pub fn verified_missed_interrupt(
+        &self,
+        command: &AdmittedAgentCommand,
+        agent: &Agent,
+    ) -> Option<&AgentLogEntry> {
+        let end = self.missed_interrupt.as_deref()?;
+        (matches!(end.kind, AgentLogKind::TurnCompleted { .. })
+            && self.delivery == AgentOperationDelivery::WriteConfirmed
+            && agent.conversation.active_turn != Some(self.dispatch.turn_sequence)
+            && self.verified_status(command, agent) == Ok(AgentResponseStatus::Completed))
+        .then_some(end)
+    }
+
+    /// The ordered writer rechecks the active turn before invoking a Stop.
+    /// Once that turn ends, an expired dispatch cannot authorize a new write.
+    /// A previously started write remains uncertain even after retirement.
+    pub fn verified_ended_interrupt(
+        &self,
+        command: &AdmittedAgentCommand,
+        agent: &Agent,
+        now: &str,
+    ) -> Option<&AgentLogEntry> {
+        let end = self.missed_interrupt.as_deref()?;
+        let operation = agent.conversation.operation.as_ref()?;
+        let lease = command.work.lease.as_ref()?;
+        (operation.blocks_dispatch()
+            && operation.intent.kind() == crate::sandbox::AgentOperationKind::Interrupt
+            && operation.state == self.delivery
+            && operation.sequence == self.dispatch.operation_sequence
+            && operation.dispatch_fenced_at == self.dispatch.fenced_at
+            && operation.runtime_generation == self.dispatch.runtime_generation
+            && operation.turn_sequence == self.dispatch.turn_sequence
+            && self.dispatch.delivery == AgentOperationDelivery::DispatchFenced
+            && command.target_turn == Some(operation.turn_sequence)
+            && command.status == AgentResponseStatus::InProgress
+            && command.work.failure.is_none()
+            && command.work.observation.as_ref().is_none_or(|observation| {
+                observation.delivery == AgentOperationDelivery::DispatchFenced
+                    || observation.delivery == self.delivery
+            })
+            && lease.claim == self.dispatch.claim
+            && seconds_from_rfc3339(now)? >= seconds_from_rfc3339(&lease.expires_at)?
+            && agent.status == crate::sandbox::AgentStatus::Ready
+            && agent.conversation.active_turn.is_none()
+            && agent.conversation.runtime_generation == Some(operation.runtime_generation)
+            && self.turn == Some(operation.turn_sequence)
+            && self.verified_status(command, agent) == Ok(AgentResponseStatus::InProgress))
+        .then_some(end)
+    }
+
+    /// A targeted Stop retains its claim until the output publisher settles its cutoff.
+    /// Transport success alone cannot advance the receipt or release the lane.
+    pub fn apply_pending_interrupt(
+        self,
+        command: &mut AdmittedAgentCommand,
+        lane: &mut CommandLane,
+        agent: &Agent,
+    ) -> Result<bool, CommandLedgerError> {
+        if self.verified_status(command, agent)? == AgentResponseStatus::Completed {
+            return Ok(false);
+        }
+        self.apply(command, lane, agent)
+    }
+
     pub fn has_source_deferred(&self) -> bool {
         self.deferred.is_some()
     }
@@ -333,10 +464,12 @@ impl CommandEvidence {
         {
             return Err(CommandLedgerError::Corrupt);
         }
-        if !self.status.is_terminal()
-            && (!agent.status.is_live()
-                || agent.conversation.runtime_generation != Some(self.dispatch.runtime_generation))
-        {
+        let runtime_lost = !agent.status.is_live()
+            || agent.conversation.runtime_generation != Some(self.dispatch.runtime_generation);
+        if self.closed_approval_scope && !runtime_lost {
+            return Err(CommandLedgerError::Corrupt);
+        }
+        if !self.status.is_terminal() && runtime_lost {
             self.finish(
                 AgentResponseStatus::Failed,
                 Some(CommandFailure {
@@ -350,6 +483,23 @@ impl CommandEvidence {
             && agent.conversation.active_turn != Some(self.dispatch.turn_sequence)
         {
             return Err(CommandLedgerError::Corrupt);
+        }
+        // The same aggregate snapshot carries external waits; native approval
+        // indexes and native action selectors keep their original namespace.
+        if self.message
+            && !self.status.is_terminal()
+            && agent
+                .conversation
+                .turn_timeout
+                .as_ref()
+                .is_some_and(|policy| {
+                    policy.binding().matches_active_turn(agent)
+                        && policy.binding().command_id == self.dispatch.claim.command_id
+                        && policy.binding().operation_sequence == self.dispatch.operation_sequence
+                        && policy.is_waiting_for_external_approval()
+                })
+        {
+            self.status = AgentResponseStatus::WaitingAction;
         }
         let mut next = command.clone();
         next.status = self.status;

@@ -86,6 +86,8 @@ pub struct AdmittedPlan {
     pub identity: EventIdentity,
     pub request_hash: String,
     pub admitted_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub received_at_ms: Option<i64>,
     pub retained_until: i64,
     /// Absent on all legacy admissions; never infer a version from raw bytes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -204,15 +206,15 @@ impl Manifest {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Chunk {
-    pub kind: String,
-    pub root: String,
-    pub request_hash: String,
-    pub payload_hash: String,
-    pub index: usize,
-    pub count: usize,
-    pub retained_until: i64,
     #[serde(with = "codec::base64_bytes")]
     pub bytes: Vec<u8>,
+    pub count: usize,
+    pub index: usize,
+    pub kind: String,
+    pub payload_hash: String,
+    pub request_hash: String,
+    pub retained_until: i64,
+    pub root: String,
 }
 
 pub(super) const NATIVE_WHATSAPP_FLOW_INTERACTION_KIND: &str =

@@ -3,14 +3,29 @@ use super::*;
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn suggested_reply_mongo_replicas_admit_one_scope_and_recover_its_original_receipt() {
-    let (client, name) = database("suggested_reply").await;
+    race(true).await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn predecessor_guard_mongo_replicas_admit_one_fallback_after_an_answerless_turn() {
+    race(false).await;
+}
+
+async fn race(require_answer: bool) {
+    let (client, name) = database(if require_answer {
+        "suggested_reply"
+    } else {
+        "turn_predecessor"
+    })
+    .await;
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     let parent = active_sandbox("sbx_suggestion");
     let mut agent = ready_agent(&parent, "agt_suggestion");
     agent.conversation.last_seq = 0;
     store.create_sandbox(parent.clone()).await.unwrap();
     store.create_agent(agent.clone()).await.unwrap();
-    for kind in [
+    let mut history = vec![
         AgentLogKind::Created {
             workspace_id: agent.workspace_id.clone(),
             worktree_id: agent.worktree_id.clone(),
@@ -27,11 +42,17 @@ async fn suggested_reply_mongo_replicas_admit_one_scope_and_recover_its_original
         AgentLogKind::OwnerMessage {
             content: "Compare PostgreSQL and SQLite.".into(),
         },
-        AgentLogKind::AgentMessage {
+    ];
+    if require_answer {
+        history.push(AgentLogKind::AgentMessage {
             content: "The comparison is complete.".into(),
-        },
-        AgentLogKind::TurnCompleted { turn_sequence: 3 },
-    ] {
+        });
+        history.push(AgentLogKind::TurnCompleted { turn_sequence: 3 });
+    } else {
+        history.push(AgentLogKind::TurnInterrupted { turn_sequence: 3 });
+    }
+    let head = history.len() as u64;
+    for kind in history {
         store
             .append_agent_log(&agent.id, NOW.into(), kind)
             .await
@@ -39,17 +60,21 @@ async fn suggested_reply_mongo_replicas_admit_one_scope_and_recover_its_original
     }
     let revision = agent.revision;
     agent.revision += 1;
-    agent.conversation.last_seq = 6;
+    agent.conversation.last_seq = head;
     store.save_agent(revision, agent.clone()).await.unwrap();
     let conditional = |key| {
         let mut value = request(&agent, &parent, key);
         value.envelope.command = AgentCommand::message("Add criteria.\nKeep limits.");
-        AnswerContext {
-            turn_sequence: 3,
-            answer_sequence: 5,
+        if require_answer {
+            AnswerContext {
+                turn_sequence: 3,
+                answer_sequence: 5,
+            }
+            .bind(&mut value.envelope.command)
+            .unwrap();
+        } else if let AgentCommand::Message { order, .. } = &mut value.envelope.command {
+            *order = AgentInputOrder::AfterLatestTurn { turn_sequence: 3 };
         }
-        .bind(&mut value.envelope.command)
-        .unwrap();
         value.envelope.request_fingerprint = value.envelope.command.fingerprint().unwrap();
         value
     };

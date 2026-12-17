@@ -53,9 +53,12 @@ export function parseRepository(value: string): string | undefined {
 }
 
 export function validRepositoryRef(value: string): boolean {
+  if (value === '') return true;
   return (
     new TextEncoder().encode(value).length <= 255 &&
     !value.startsWith('-') &&
+    !value.endsWith('.') &&
+    value.split('/').every((part) => part && !part.startsWith('.') && !part.endsWith('.lock')) &&
     ![...value].some(
       (character) =>
         character.charCodeAt(0) < 33 ||

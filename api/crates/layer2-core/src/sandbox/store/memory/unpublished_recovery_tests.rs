@@ -2,10 +2,10 @@ use super::*;
 use crate::sandbox::lifecycle_test_support::{agent, log, NOW};
 use crate::sandbox::runtime_update_test_support::native;
 use crate::sandbox::{
-    AgentStatus, AgentWorkReceipt, AgentWorkStep, QueuedAgentMessage,
-    SandboxRecoveryConversationProof, SandboxRuntimeUpdateService, SandboxUnpublishedRecoveryProof,
-    SandboxUnpublishedRecoveryRequest, SandboxUnpublishedRecoverySnapshot,
-    SandboxUnpublishedRecoveryVerifier, SandboxWorkStep, TypedFailure,
+    AgentStatus, QueuedAgentMessage, SandboxRecoveryConversationProof, SandboxRuntimeUpdateService,
+    SandboxUnpublishedRecoveryProof, SandboxUnpublishedRecoveryRequest,
+    SandboxUnpublishedRecoverySnapshot, SandboxUnpublishedRecoveryVerifier, SandboxWorkState,
+    TypedFailure,
 };
 use std::sync::Arc;
 
@@ -22,16 +22,15 @@ fn fixture() -> (InMemorySandboxStore, SandboxId) {
     });
     sandbox.lifecycle.runtime_generation_high_water = 2;
     sandbox.runtime.as_mut().unwrap().provision_generation = Some(2);
-    sandbox.work.schedule(SandboxWorkStep::None, NOW.into());
+    sandbox.work = SandboxWorkState::settled(NOW.into());
     let mut agent = agent("agt_recovery", "native-original", 1);
     agent.status = AgentStatus::Paused;
     agent.conversation.runtime_generation = Some(1);
-    agent.work.receipts.push(AgentWorkReceipt {
-        step: AgentWorkStep::OpenConversation,
-        operation_id: format!("agent:{}:open:v1", agent.id),
-        request_sha256: "a".repeat(64),
-        completed_at: NOW.into(),
-    });
+    agent.work.original_open = Some(crate::sandbox::agent_work::OriginalOpenReceipt::new(
+        format!("agent:{}:open:v1", agent.id),
+        "a".repeat(64),
+        NOW.into(),
+    ));
     let id = sandbox.id.clone();
     {
         let mut state = store.lock();
@@ -80,25 +79,30 @@ fn proof(snapshot: &SandboxUnpublishedRecoverySnapshot) -> SandboxUnpublishedRec
 }
 
 fn stalled_reopen_fixture() -> (InMemorySandboxStore, SandboxId) {
-    use crate::sandbox::{SandboxLifecycleOperation, SandboxReviveCause, SandboxRevivePhase};
+    use crate::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+    use crate::sandbox::runtime_update_lifecycle_tests::{pause, provision, successor};
     let (store, id) = fixture();
     {
         let mut state = store.lock();
         let sandbox = state.sandboxes.get_mut(&id).unwrap();
-        sandbox
-            .lifecycle
-            .start_revive(&id, NOW.into(), SandboxReviveCause::RuntimeLost)
-            .unwrap();
-        sandbox.status = SandboxStatus::Reviving;
+        sandbox.status = SandboxStatus::Active;
         sandbox.failure = None;
-        let Some(SandboxLifecycleOperation::Revive { phase, .. }) =
-            &mut sandbox.lifecycle.operation
-        else {
-            panic!()
-        };
-        *phase = SandboxRevivePhase::ConversationReopen;
-        sandbox.lifecycle.runtime_generation_high_water = 16;
-        sandbox.runtime.as_mut().unwrap().provision_generation = Some(16);
+        sandbox.lifecycle.runtime_generation_high_water = 15;
+        sandbox.runtime.as_mut().unwrap().provision_generation = Some(15);
+        pause(sandbox);
+        let lease = successor(sandbox, MajorOpKind::ReviveSandbox);
+        sandbox.begin_revive(NOW.into(), lease.clone()).unwrap();
+        provision(sandbox);
+        assert_eq!(sandbox.in_flight_operation(), Some(&lease));
+        assert_eq!(lease.phase, OpExecPhase::Executing);
+        assert_eq!(
+            sandbox.runtime.as_ref().unwrap().provision_generation,
+            Some(16)
+        );
+        assert_eq!(
+            sandbox.retained_home_recovery().unwrap().source_generation,
+            15
+        );
         sandbox.lifecycle.runtime_update = Some(crate::sandbox::SandboxRuntimeUpdateState {
             checked_at: NOW.into(),
             observed_version: "image-queued".into(),
@@ -108,16 +112,16 @@ fn stalled_reopen_fixture() -> (InMemorySandboxStore, SandboxId) {
                 automatic: false,
                 started_at: None,
                 completed_at: None,
+                failed_at: None,
                 failure: None,
+                retained_transition: None,
             }),
         });
-        sandbox
-            .work
-            .schedule(SandboxWorkStep::RunLifecycleOperation, NOW.into());
         sandbox.work.attempts = 4036;
         sandbox.validate().unwrap();
         let agent = state.agents.values_mut().next().unwrap();
         agent.conversation.runtime_generation = Some(15);
+        agent.work.original_open = None;
         agent.work.receipts.clear();
         agent
             .conversation
@@ -184,23 +188,46 @@ async fn explicit_stalled_reopen_update_supersedes_old_queue_through_owner_and_o
 }
 
 #[tokio::test]
-async fn automatic_stalled_reopen_keeps_queued_target_and_refuses_a_new_released_image() {
-    for released in ["image-latest", "image-v1", "image-queued"] {
+async fn automatic_stalled_reopen_keeps_the_source_despite_a_newer_release() {
+    for case in ["pinned", "queued_update", "held_pin", "unverified_pin"] {
         let (store, id) = stalled_reopen_fixture();
+        {
+            let mut state = store.lock();
+            let sandbox = state.sandboxes.get_mut(&id).unwrap();
+            if case != "queued_update" {
+                sandbox.lifecycle.runtime_update = None;
+            }
+            if case == "unverified_pin" {
+                sandbox.runtime.as_mut().unwrap().runtime_version.clear();
+            }
+            if case == "held_pin" {
+                state.held_runtime_target =
+                    Some(sandbox.runtime.as_ref().unwrap().runtime_version.clone());
+            }
+        }
         let store = Arc::new(store);
         let before = store.get_sandbox(&id).await.unwrap().unwrap();
-        let service = SandboxRuntimeUpdateService::new(store.clone(), released.into())
+        let service = SandboxRuntimeUpdateService::new(store.clone(), "image-latest".into())
             .with_unpublished_recovery(Arc::new(VerifyOriginalProcesses));
         let result = service.recover_failed_unpublished(&id).await;
-        if released == "image-queued" {
+        if case == "pinned" {
+            let source = &before.runtime.as_ref().unwrap().runtime_version;
+            assert_ne!(source, "image-latest");
             let after = result.unwrap();
-            assert_eq!(after.admitted_runtime_update_target(), Some("image-queued"));
+            assert_eq!(
+                after.admitted_runtime_update_target(),
+                Some(source.as_str())
+            );
             assert!(after.runtime_update_request().unwrap().automatic);
+            assert_eq!(after.lifecycle.home, before.lifecycle.home);
         } else {
-            assert!(matches!(
-                result,
-                Err(crate::sandbox::SandboxRuntimeUpdateError::NotAvailable)
-            ));
+            assert!(
+                matches!(
+                    result,
+                    Err(crate::sandbox::SandboxRuntimeUpdateError::NotAvailable)
+                ),
+                "{case}"
+            );
             assert_eq!(store.get_sandbox(&id).await.unwrap().unwrap(), before);
             assert!(!store.lock().sandbox_events.contains_key(&id));
         }
@@ -270,6 +297,7 @@ async fn recovery_commit_preserves_admitted_queue_logs_and_original_child_rows()
         proof: proof(&before),
         snapshot: before.clone(),
         target_runtime_version: "image-latest".into(),
+        released_runtime: None,
         automatic: false,
         requested_at: NOW.into(),
     };
@@ -301,6 +329,7 @@ async fn native_verification_race_refuses_new_child_and_preserves_all_state() {
         proof: proof(&before),
         snapshot: before.clone(),
         target_runtime_version: "image-latest".into(),
+        released_runtime: None,
         automatic: false,
         requested_at: NOW.into(),
     };
@@ -331,6 +360,7 @@ async fn prior_publication_in_logs_cannot_be_hidden_by_an_older_agent_projection
                 {
                     let mut state = store.lock();
                     let agent = state.agents.values_mut().next().unwrap();
+                    agent.work.original_open = None;
                     agent.work.receipts.clear();
                     agent.conversation.last_seq = 2;
                     if deleted {
@@ -353,6 +383,7 @@ async fn prior_publication_in_logs_cannot_be_hidden_by_an_older_agent_projection
                     proof: proof(&before),
                     snapshot: before.clone(),
                     target_runtime_version: "image-latest".into(),
+                    released_runtime: None,
                     automatic: false,
                     requested_at: NOW.into(),
                 };

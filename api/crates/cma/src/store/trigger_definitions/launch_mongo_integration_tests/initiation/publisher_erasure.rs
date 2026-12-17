@@ -5,10 +5,8 @@ use crate::trigger::{
     LaunchWorkerConfig,
 };
 use futures_util::TryStreamExt;
-use layer2_core::sandbox::store::{SandboxStore, WorktreeStore};
-use layer2_core::sandbox::{
-    AgentStatus, AgentWorkState, AgentWorkStep, FirstMessageRecord, WorktreeStatus,
-};
+use layer2_core::sandbox::store::SandboxStore;
+use layer2_core::sandbox::{AgentStatus, FirstMessageRecord};
 mod admission_tests;
 mod cache_tests;
 mod checkpoint_tests;

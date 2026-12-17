@@ -20,6 +20,9 @@ use std::{
 
 #[path = "agent_filesystem/existing_file.rs"]
 mod existing_file;
+#[path = "agent_filesystem/rename.rs"]
+mod rename;
+pub(crate) use rename::rename as rename_file;
 #[path = "agent_filesystem/io.rs"]
 pub(crate) mod io;
 use io::{cstring, descend, mkdir, names, open_at, parent, read_regular, rename, stat, unlink};
@@ -151,6 +154,21 @@ fn write_with_mode_change(
     request: AgentFileWriteRequest,
     set_mode: impl FnOnce(&File, libc::mode_t) -> Result<()>,
 ) -> Result<AgentFileWriteReceipt> {
+    write_with_hooks(
+        config,
+        request,
+        set_mode,
+        #[cfg(test)]
+        |_, _| {},
+    )
+}
+
+fn write_with_hooks(
+    config: &RuntimeConfig,
+    request: AgentFileWriteRequest,
+    set_mode: impl FnOnce(&File, libc::mode_t) -> Result<()>,
+    #[cfg(test)] before_create_publish: impl FnOnce(&File, &str),
+) -> Result<AgentFileWriteReceipt> {
     identity(
         config,
         &request.sandbox_id,
@@ -205,7 +223,7 @@ fn write_with_mode_change(
                     sha256: current,
                 });
             }
-            let expected = request.expected_sha256.as_ref().ok_or_else(conflict)?;
+            let expected = request.expected_sha256.as_ref().ok_or_else(name_taken)?;
             if current != *expected {
                 return Err(conflict());
             }
@@ -219,7 +237,15 @@ fn write_with_mode_change(
         }
         Err(error) => return Err(error),
     };
-    let stage_name = format!(".cma-write-{}", uuid::Uuid::new_v4().simple());
+    let stage_identity = (
+        &request.boot_id,
+        &request.path,
+        &request.expected_sha256,
+        &content_sha256,
+    );
+    let stage_identity = serde_json::to_vec(&stage_identity)
+        .map_err(|error| io_error(std::io::Error::other(error)))?;
+    let stage_prefix = format!(".cma-write-{}", digest(&stage_identity));
     if let Some(original) = &verified {
         original.require_staging_policy(&parent)?;
     }
@@ -235,12 +261,20 @@ fn write_with_mode_change(
     } else {
         libc::O_WRONLY
     };
-    let mut stage = open_at(
-        &parent,
-        &stage_name,
-        access | libc::O_CREAT | libc::O_EXCL,
-        mode,
-    )?;
+    let (stage_name, mut stage) = crate::agent_attachment::staging_names(stage_prefix)
+        .find_map(|name| {
+            match crate::agent_attachment::open_at(
+                &parent,
+                &name,
+                access | libc::O_CREAT | libc::O_EXCL | libc::O_NONBLOCK,
+                mode,
+            ) {
+                Ok(file) => Some(Ok((name, file))),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => None,
+                Err(error) => Some(Err(io_error(error))),
+            }
+        })
+        .ok_or_else(crate::agent_attachment::staging_exhausted)??;
     let result = (|| {
         stage.write_all(&bytes).map_err(io_error)?;
         if let Some(original) = &verified {
@@ -265,6 +299,8 @@ fn write_with_mode_change(
             // linkat publishes exclusively, so a concurrent create never gets overwritten.
             let source = cstring(&stage_name)?;
             let destination = cstring(&name)?;
+            #[cfg(test)]
+            before_create_publish(&parent, &stage_name);
             // SAFETY: both names are single components and the directory FD stays live.
             if unsafe {
                 libc::linkat(
@@ -276,7 +312,12 @@ fn write_with_mode_change(
                 )
             } != 0
             {
-                return Err(conflict());
+                let error = std::io::Error::last_os_error();
+                return Err(if error.kind() == std::io::ErrorKind::AlreadyExists {
+                    name_taken()
+                } else {
+                    io_error(error)
+                });
             }
             unlink(&parent, &stage_name, false)?;
         }
@@ -288,14 +329,11 @@ fn write_with_mode_change(
         })
     })();
     if result.is_err() {
-        if verified.is_some() {
-            if let Err(error) = existing_file::cleanup_stage(&parent, &stage_name, &stage) {
-                if error.code != "file_not_found" {
-                    tracing::warn!(code = %error.code, "could not clean up file staging");
-                }
+        match existing_file::cleanup_stage(&parent, &stage_name, &stage) {
+            Err(error) if error.code != "file_not_found" => {
+                tracing::warn!(code = %error.code, "could not clean up file staging");
             }
-        } else {
-            let _ = unlink(&parent, &stage_name, false);
+            _ => {}
         }
     }
     result
@@ -329,7 +367,7 @@ pub(crate) fn delete(
     })
 }
 
-fn check_scope(
+pub(crate) fn check_scope(
     config: &RuntimeConfig,
     owner: bool,
     provider_paths: &[String],
@@ -453,6 +491,9 @@ fn io_error(error: std::io::Error) -> RuntimeError {
 }
 fn rejected(detail: &str) -> RuntimeError {
     RuntimeError::rejected("filesystem_rejected", detail)
+}
+fn name_taken() -> RuntimeError {
+    RuntimeError::rejected("file_name_taken", "destination already exists")
 }
 fn conflict() -> RuntimeError {
     RuntimeError::rejected("file_conflict", "file changed since it was read")

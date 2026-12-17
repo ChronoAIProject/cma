@@ -3,6 +3,15 @@
 use layer2_core::sandbox::store::SandboxStoreError;
 use mongodb::bson::{doc, Bson, DateTime, Document};
 
+pub(super) const LEDGER_MAINTENANCE_FIELD: &str = "ledger_maintenance";
+
+pub(super) fn without_ledger_maintenance(mut filter: Document) -> Document {
+    // Any persisted hold blocks ordinary work. Only a future authorized
+    // maintenance transition can decide when the Sandbox can serve again.
+    filter.insert(LEDGER_MAINTENANCE_FIELD, doc! {"$exists": false});
+    filter
+}
+
 /// Combine with the original revision/parent fence at the acquisition write.
 /// Caller time may narrow discovery, but cannot steal a live claim or run work
 /// before its persisted due time. The stored canonical string format is intact.
@@ -12,22 +21,33 @@ pub(super) fn eligible(until: &str) -> Result<Document, SandboxStoreError> {
         .and_then(|millis| i64::try_from(millis).ok())
         .map(DateTime::from_millis)
         .ok_or(SandboxStoreError::Conflict)?;
-    Ok(doc! {
+    Ok(availability_filter(Some(until)))
+}
+
+pub(super) fn due_unleased() -> Document {
+    availability_filter(None)
+}
+
+fn availability_filter(until: Option<DateTime>) -> Document {
+    let mut conditions = vec![
+        due("work_ready_at"),
+        doc! {"$or":[
+            {"$in":[{"$type":"$work_lease_expires_at"},["missing","null"]]},
+            due("work_lease_expires_at"),
+        ]},
+    ];
+    if let Some(until) = until {
+        conditions.push(doc! {"$gt":[until,"$$NOW"]});
+    }
+    doc! {
         "work_pending":true,
         "work_ready_at":{"$regex":CANONICAL_TIME},
         "$or":[
             {"work_lease_expires_at":Bson::Null},
             {"work_lease_expires_at":{"$regex":CANONICAL_TIME}},
         ],
-        "$expr":{"$and":[
-            due("work_ready_at"),
-            {"$or":[
-                {"$in":[{"$type":"$work_lease_expires_at"},["missing","null"]]},
-                due("work_lease_expires_at"),
-            ]},
-            {"$gt":[until,"$$NOW"]},
-        ]},
-    })
+        "$expr":{"$and":conditions},
+    }
 }
 
 pub(super) const CANONICAL_TIME: &str = r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$";
@@ -50,22 +70,30 @@ pub(super) fn sandbox_claim(
     let filter = held(
         claimed.id.as_str(),
         claimed.owner.as_str(),
-        mongodb::bson::serialize_to_bson(&claimed.work.step)
+        mongodb::bson::serialize_to_bson(&claimed.status)
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?,
         &lease.holder,
         lease.fence,
     )?;
-    let operation = claimed
-        .lifecycle
-        .operation
-        .as_ref()
-        .map(|operation| Bson::String(operation.authority().operation_id.clone()))
-        .unwrap_or(Bson::Null);
-    Ok(doc! {"$and":[filter,{
-        "record.lifecycle.operation.authority.operation_id":operation.clone(),
-        "$expr":{"$eq":[{"$ifNull":["$record.lifecycle.operation.authority.operation_id",Bson::Null]},
-            {"$literal":operation}]},
-    }]})
+    let operation = match claimed.operation_lease() {
+        Some(lease) => {
+            let kind = mongodb::bson::serialize_to_bson(&lease.op_kind)
+                .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+            let phase = mongodb::bson::serialize_to_bson(&lease.phase)
+                .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+            let fence = i64::try_from(lease.op_fence).map_err(|_| SandboxStoreError::Conflict)?;
+            doc! {"$expr":{"$and":[
+                {"$eq":["$op_lease.op_id",{"$literal":&lease.op_id}]},
+                {"$eq":["$op_lease.op_kind",{"$literal":kind}]},
+                {"$eq":["$op_lease.op_fence",fence]},
+                {"$in":[{"$type":"$op_lease.op_fence"},["int","long"]]},
+                {"$eq":["$op_lease.owner_member",{"$literal":&lease.owner_member}]},
+                {"$eq":["$op_lease.phase",{"$literal":phase}]},
+            ]}}
+        }
+        None => doc! {"$expr":{"$eq":[{"$ifNull":["$op_lease",Bson::Null]},Bson::Null]}},
+    };
+    Ok(without_ledger_maintenance(doc! {"$and":[filter,operation]}))
 }
 
 pub(super) fn workspace_claim(
@@ -79,7 +107,7 @@ pub(super) fn workspace_claim(
     let filter = held(
         claimed.id.as_str(),
         claimed.owner.as_str(),
-        mongodb::bson::serialize_to_bson(&claimed.work.step)
+        mongodb::bson::serialize_to_bson(&claimed.status)
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?,
         &lease.holder,
         lease.fence,
@@ -97,7 +125,7 @@ pub(super) fn workspace_claim(
 fn held(
     id: &str,
     owner: &str,
-    step: Bson,
+    status: Bson,
     holder: &str,
     fence: u64,
 ) -> Result<Document, SandboxStoreError> {
@@ -109,7 +137,7 @@ fn held(
     "onError":Bson::Null,"onNull":Bson::Null}};
     Ok(doc! {
         "_id":id,"owner":owner,"record.owner":owner,"work_pending":true,
-        "record.work.step":step.clone(),"record.work.lease.holder":holder,
+        "record.status":status.clone(),"record.work.lease.holder":holder,
         "record.work.lease.fence":fence,
         "record.lifecycle.checkpoint_capture":Bson::Null,
         "$nor":[{"record.lifecycle.retirement_archive.verified":{"$type":"null"}}],
@@ -118,11 +146,11 @@ fn held(
         "work_lease_expires_at":{"$regex":CANONICAL_TIME},
         "$expr":{"$and":[
             // Match-query equality can select array elements. Authority must
-            // retain the exact scalar holder/fence and original work value.
+            // retain the exact scalar holder, fence, and lifecycle status.
             {"$eq":["$record.work.lease.holder",{"$literal":holder}]},
             {"$eq":["$record.work.lease.fence",fence]},
             {"$in":[{"$type":"$record.work.lease.fence"},["int","long"]]},
-            {"$eq":["$record.work.step",{"$literal":step}]},
+            {"$eq":["$record.status",{"$literal":status}]},
             {"$eq":["$owner",{"$literal":owner}]},
             {"$eq":["$record.owner",{"$literal":owner}]},
             {"$eq":["$work_lease_expires_at","$record.work.lease.expires_at"]},

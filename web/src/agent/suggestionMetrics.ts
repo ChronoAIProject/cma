@@ -1,3 +1,4 @@
+import { subscribeToPageFocus } from '../data/pageFocus';
 import { useEffect, useRef } from 'react';
 import type { AgentController, MessageAcceptance } from './controllerTypes';
 import type { ConversationState } from './conversation';
@@ -131,10 +132,10 @@ export function useSuggestionExposure(set: SuggestedReplySet, enabled: boolean) 
       { threshold: 0.5 },
     );
     observer.observe(element.current);
-    document.addEventListener('visibilitychange', expose);
+    const unsubscribe = subscribeToPageFocus(expose);
     return () => {
       observer.disconnect();
-      document.removeEventListener('visibilitychange', expose);
+      unsubscribe();
     };
   }, [set, enabled]);
   return element;

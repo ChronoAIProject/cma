@@ -84,13 +84,8 @@ it.each(['unsupported', 'not_enabled'] as const)(
     const view = render(f.draw({ panel: 'browser' }));
     view.rerender(f.draw({ panel: 'browser', resourceAvailability: live }));
     await act(async () => {});
-    expect(
-      screen.getByText(
-        state === 'unsupported'
-          ? 'Live screen is not supported by this environment.'
-          : 'Live screen is not enabled',
-      ),
-    ).toBeVisible();
+    expect(screen.getByRole('tab', { name: 'Files' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.queryByRole('tab', { name: 'Screen', hidden: true })).toBeNull();
     expect(f.browser.configure).not.toHaveBeenCalled();
     expect(f.browser.read).not.toHaveBeenCalled();
   },

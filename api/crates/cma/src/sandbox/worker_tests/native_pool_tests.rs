@@ -1,22 +1,37 @@
 use super::*;
-use layer2_core::sandbox::SandboxHome;
+use layer2_core::sandbox::{store::SandboxStore, SandboxHome};
 use layer3_adapter::agent_sandbox::*;
-use layer3_adapter::hosted::{HostedAgentOpenSettings, HostedBackend};
+use layer3_adapter::hosted::{HostedBackend, HostedMutation};
 use layer3_adapter::{
     AdapterError, HomeVolumeAttachment, HomeVolumeReceipt, HomeVolumeRequest, HomeVolumeStore,
 };
 
+#[path = "native_pool_test_backend.rs"]
+mod backend;
+use backend::Backend;
+#[path = "native_pool_outbox_fixture.rs"]
+mod outbox_fixture;
+
 #[path = "native_prepared_tests.rs"]
 mod native_prepared_tests;
+#[path = "native_prepared_finality_fixture.rs"]
+pub(super) mod prepared_finality;
+pub(super) use native_prepared_tests::assert_prepared_terminal_transactions;
+
+pub(super) const NATIVE_POOL_FIXTURE_IMAGE: &str = "registry.example/runtime@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
 pub(super) struct Pools {
-    store: Arc<InMemorySandboxStore>,
+    store: Arc<dyn SandboxStore>,
     claim: Mutex<Option<NativePoolClaim>>,
     disk: Mutex<Option<HomeVolumeAttachment>>,
+    outbox_debt: std::sync::OnceLock<outbox_fixture::HomeDebt>,
     failures: Mutex<VecDeque<&'static str>>,
     calls: Mutex<Vec<&'static str>>,
+    released_idle_handles: Mutex<Vec<RuntimeHandle>>,
+    released_selections: Option<Mutex<Vec<String>>>,
     delay_claim: AtomicBool,
     delay_claim_reply: AtomicBool,
+    claim_creations: std::sync::atomic::AtomicUsize,
     pending_claim: AtomicBool,
     stall_observe: AtomicBool,
     observe_error: Mutex<Option<AdapterError>>,
@@ -25,6 +40,7 @@ pub(super) struct Pools {
     observed: Notify,
     entered: Notify,
     resume: Notify,
+    pub(super) prepared: prepared_finality::PreparedClaimFixture,
 }
 
 fn unavailable() -> AdapterError {
@@ -32,6 +48,14 @@ fn unavailable() -> AdapterError {
 }
 
 impl Pools {
+    pub(super) fn fail_next(&self, operation: &'static str) {
+        self.failures.lock().unwrap().push_back(operation);
+    }
+
+    pub(super) fn calls(&self) -> Vec<&'static str> {
+        self.calls.lock().unwrap().clone()
+    }
+
     async fn home(&self, request: &HomeVolumeRequest) -> SandboxHome {
         self.store
             .get_sandbox(&SandboxId(request.sandbox_id.clone()))
@@ -44,23 +68,34 @@ impl Pools {
             .unwrap()
             .clone()
     }
-    fn lose(&self, operation: &'static str) -> layer3_adapter::Result<()> {
-        self.calls.lock().unwrap().push(operation);
+    fn take_failure(&self, operation: &'static str) -> bool {
         let mut failures = self.failures.lock().unwrap();
         if failures.front() == Some(&operation) {
             failures.pop_front();
+            true
+        } else {
+            false
+        }
+    }
+
+    fn lose(&self, operation: &'static str) -> layer3_adapter::Result<()> {
+        self.calls.lock().unwrap().push(operation);
+        if self.take_failure(operation) {
             Err(unavailable())
         } else {
             Ok(())
         }
     }
+
     pub(super) fn binding(home: &HomeVolumeRequest) -> NativePoolBinding {
         NativePoolBinding {
             spec: NativePoolSpec {
+                cold_canary: false,
+                generation: 0,
                 image: layer3_adapter::RuntimeImage {
-                    uri: format!("registry.example/runtime@sha256:{}", "a".repeat(64)),
+                    uri: NATIVE_POOL_FIXTURE_IMAGE.into(),
                     labels: BTreeMap::from([
-                        (layer3_adapter::RUNTIME_CONTRACT_LABEL.into(), "3".into()),
+                        (layer3_adapter::RUNTIME_CONTRACT_LABEL.into(), "4".into()),
                         ("dev.chrono.cma.runtime-bootstrap".into(), "1".into()),
                         ("dev.chrono.cma.home-layout".into(), "2".into()),
                     ]),
@@ -87,12 +122,21 @@ impl Pools {
 
 #[async_trait::async_trait]
 impl NativePoolControl for Pools {
+    async fn finalize_prepared_claim(
+        &self,
+        rollback: &layer3_adapter::create_allocation::CreateAllocationRollback,
+        member: &NativePoolMember,
+        journal: &dyn layer3_adapter::create_allocation::PreparedClaimRollbackJournal,
+    ) -> layer3_adapter::Result<Option<layer3_adapter::create_allocation::CreateAllocationFinality>>
+    {
+        self.prepared.finalize(rollback, member, journal).await
+    }
     async fn inventory_claims(&self) -> layer3_adapter::Result<Vec<NativePoolClaim>> {
         Ok(self.claim.lock().unwrap().iter().cloned().collect())
     }
     async fn reclaim_claim(&self, claim: &NativePoolClaim) -> layer3_adapter::Result<()> {
-        let home = self.home(&claim.request.home).await;
-        assert!(home.released);
+        let id = SandboxId(claim.request.home.sandbox_id.clone());
+        assert!(self.store.get_sandbox(&id).await.unwrap().is_none());
         assert_eq!(self.claim.lock().unwrap().as_ref(), Some(claim));
         *self.claim.lock().unwrap() = None;
         self.lose("reclaim")
@@ -142,12 +186,15 @@ impl NativePoolControl for Pools {
         let claim = {
             let mut stored = self.claim.lock().unwrap();
             stored
-                .get_or_insert_with(|| NativePoolClaim {
-                    request: request.clone(),
-                    name: "claim".into(),
-                    uid: "claim-uid".into(),
-                    resource_version: "1".into(),
-                    sandbox_name: None,
+                .get_or_insert_with(|| {
+                    self.claim_creations.fetch_add(1, Ordering::SeqCst);
+                    NativePoolClaim {
+                        request: request.clone(),
+                        name: "claim".into(),
+                        uid: "claim-uid".into(),
+                        resource_version: "1".into(),
+                        sandbox_name: None,
+                    }
                 })
                 .clone()
         };
@@ -159,14 +206,24 @@ impl NativePoolControl for Pools {
         }
         Ok(claim)
     }
+    async fn claim_named(
+        &self,
+        request: &NativePoolClaimRequest,
+        allocation_key: &str,
+    ) -> layer3_adapter::Result<NativePoolClaim> {
+        let expected =
+            layer2_core::DeterministicKeyTree::runtime_allocation_name(&request.home.sandbox_id);
+        assert_eq!(allocation_key, expected);
+        self.claim(request).await
+    }
     async fn observe_claim(
         &self,
         original: &NativePoolClaim,
     ) -> layer3_adapter::Result<NativePoolClaim> {
-        let _read = self.observation.start();
         // Capture server state before response latency; a later assignment
         // requires another observation rather than changing an in-flight reply.
         let pending = self.pending_claim.load(Ordering::SeqCst);
+        let _read = self.observation.start(pending);
         self.observation.respond().await;
         if self.stall_observe.load(Ordering::SeqCst) {
             return std::future::pending().await;
@@ -212,22 +269,7 @@ impl NativePoolControl for Pools {
         if let Some(error) = self.adopt_error.lock().unwrap().take() {
             return Err(error);
         }
-        let disk = HomeVolumeAttachment {
-            request: original.request.home.clone(),
-            receipt: HomeVolumeReceipt {
-                native_authority: original.request.home.policy.is_native_vct().then(|| {
-                    Box::new(NativePoolHomeOrigin {
-                        claim: original.clone(),
-                        sandbox_uid: "member-uid".into(),
-                        pvc_uid: "pvc-uid".into(),
-                    })
-                }),
-                volume_id: original.request.home.volume_id.clone(),
-                request_sha256: original.request.home.computed_sha256(),
-                storage_reference: "home-warm-member".into(),
-                storage_generation: "pvc-uid".into(),
-            },
-        };
+        let disk = attachment_for_claim(original);
         *self.disk.lock().unwrap() = Some(disk.clone());
         self.lose("adopt")?;
         Ok(disk)
@@ -236,6 +278,9 @@ impl NativePoolControl for Pools {
         &self,
         original: &NativePoolCleanup,
     ) -> layer3_adapter::Result<NativePoolCleanup> {
+        if self.outbox_debt.get().is_some() {
+            return self.plan_outbox_cleanup(original);
+        }
         let mut next = original.clone();
         if let Some(claim) = self.claim.lock().unwrap().clone() {
             assert_eq!(claim.request, original.request);
@@ -255,6 +300,9 @@ impl NativePoolControl for Pools {
         Ok(next)
     }
     async fn cleanup(&self, original: &NativePoolCleanup) -> layer3_adapter::Result<()> {
+        if let Some(debt) = self.outbox_debt.get() {
+            return self.clean_checkpointed_home(debt, original).await;
+        }
         assert_eq!(
             self.home(&original.request.home)
                 .await
@@ -273,6 +321,16 @@ impl NativePoolControl for Pools {
 
 #[async_trait::async_trait]
 impl HomeVolumeStore for Pools {
+    async fn confirm_allocation_absent(
+        &self,
+        home: &HomeVolumeAttachment,
+    ) -> layer3_adapter::Result<()> {
+        let debt = self.outbox_debt.get().ok_or_else(|| {
+            AdapterError::Unsupported("exact allocation absence is unavailable".into())
+        })?;
+        self.confirm_checkpointed_home_absent(debt, home).await
+    }
+
     fn allocation_scope(&self) -> Option<layer3_adapter::HomeVolumeScope> {
         Some(
             layer3_adapter::HomeVolumeScope::from_authority(
@@ -316,139 +374,45 @@ impl HomeVolumeStore for Pools {
     }
 }
 
-#[derive(Clone)]
-struct Backend {
-    pools: Arc<Pools>,
-    backend: InMemoryHostedBackend,
-}
-
-#[async_trait::async_trait]
-impl HostedBackend for Backend {
-    async fn reserve_home_request(
-        &self,
-        _: &layer3_adapter::provider::ProviderSandboxRequest,
-        home: &HomeVolumeRequest,
-    ) -> layer3_adapter::Result<HomeVolumeRequest> {
-        let mut home = home.clone();
-        home.scope = Some(layer3_adapter::HomeVolumeScope::from_authority(
-            "kubernetes-pvc-v1",
-            &["remote", "runtime", "deployment"],
-        )?);
-        if !home.policy.is_native_vct() {
-            home.policy.template_name = "remote-seed".into();
-            home.policy.template_generation = "remote-seed-uid".into();
-        }
-        Ok(home)
-    }
-    fn native_pools(&self) -> Option<&dyn NativePoolControl> {
-        Some(self.pools.as_ref())
-    }
-    async fn select_native_pool(
-        &self,
-        _: &layer3_adapter::provider::ProviderSandboxRequest,
-        _: &layer3_adapter::RuntimeImage,
-        home: &HomeVolumeRequest,
-    ) -> layer3_adapter::Result<Option<NativePoolBinding>> {
-        self.pools.lose("select")?;
-        Ok(Some(Pools::binding(home)))
-    }
-    async fn provision(
-        &self,
-        request: layer3_adapter::provider::ProviderSandboxRequest,
-    ) -> layer3_adapter::Result<RuntimeHandle> {
-        let home = self.pools.disk.lock().unwrap().clone().unwrap();
-        assert_eq!(
-            self.pools.home(&home.request).await.attachment().as_ref(),
-            Some(&home)
-        );
-        assert_eq!(
-            request.image.uri,
-            Pools::binding(&home.request).spec.image.uri
-        );
-        self.backend.provision(request).await
-    }
-    async fn exchange(
-        &self,
-        handle: &RuntimeHandle,
-        request: RequestFrame,
-    ) -> layer3_adapter::Result<layer3_adapter::wire::ResponseFrame> {
-        self.backend.exchange(handle, request).await
-    }
-    async fn open_agent(
-        &self,
-        handle: &RuntimeHandle,
-        launch: layer3_adapter::wire::FencedRequest<layer3_adapter::AgentLaunch>,
-        resume: Option<String>,
-        settings: HostedAgentOpenSettings,
-        updates: tokio::sync::mpsc::Sender<layer3_adapter::ConversationUpdate>,
-    ) -> layer3_adapter::Result<(
-        layer3_adapter::ConversationChannel,
-        layer3_adapter::wire::FencedReceipt<layer3_adapter::wire::AgentOpenReceipt>,
-    )> {
-        self.backend
-            .open_agent(handle, launch, resume, settings, updates)
-            .await
-    }
-    async fn teardown(&self, handle: &RuntimeHandle) -> layer3_adapter::Result<()> {
-        self.backend.teardown(handle).await
-    }
-    async fn inventory(&self) -> layer3_adapter::Result<Vec<layer3_adapter::RuntimeObservation>> {
-        self.backend.inventory().await
-    }
-    async fn adopt(
-        &self,
-        handle: &RuntimeHandle,
-        request: &layer3_adapter::provider::ProviderSandboxRequest,
-    ) -> layer3_adapter::Result<Option<layer3_adapter::RuntimeObservation>> {
-        self.backend.adopt(handle, request).await
-    }
-}
-
-fn worker(harness: &Harness, pools: Arc<Pools>) -> Arc<SandboxWorker> {
-    let adapter = Arc::new(
-        CodexAdapter::with_backend(
-            Backend {
-                pools: pools.clone(),
-                backend: harness.backend.clone(),
-            },
-            CodexSandboxSpec::default(),
-        )
-        .with_home_volumes(pools),
-    );
-    SandboxWorker::new(
-        SandboxWorkerDependencies {
-            store: harness.store.clone(),
-            adapter,
-            credentials: harness.credentials.clone(),
-            workspaces: Arc::new(WorkspaceRecorder {
-                actions: harness.actions.clone(),
+fn attachment_for_claim(original: &NativePoolClaim) -> HomeVolumeAttachment {
+    HomeVolumeAttachment {
+        request: original.request.home.clone(),
+        receipt: HomeVolumeReceipt {
+            native_authority: original.request.home.policy.is_native_vct().then(|| {
+                Box::new(NativePoolHomeOrigin {
+                    claim: original.clone(),
+                    sandbox_uid: "member-uid".into(),
+                    pvc_uid: "pvc-uid".into(),
+                })
             }),
-            agents: Arc::new(AgentStopRecorder {
-                actions: harness.actions.clone(),
-            }),
-            registry: harness.registry.clone(),
-            updates: DurableAgentUpdateRecorder::new(harness.store.clone()),
-            operations: AgentOperationService::new(harness.store.clone(), harness.registry.clone()),
+            volume_id: original.request.home.volume_id.clone(),
+            request_sha256: original.request.home.computed_sha256(),
+            storage_reference: "home-warm-member".into(),
+            storage_generation: "pvc-uid".into(),
         },
-        SandboxWorkerConfig::new(
-            "native-test",
-            "test",
-            runtime_image(),
-            harness.policy.clone(),
-        )
-        .with_home_policy(Some(home_tests::home_policy())),
-    )
+    }
 }
 
 pub(super) fn pools(harness: &Harness, failures: &[&'static str]) -> Arc<Pools> {
+    pools_with_store(harness.store.clone(), failures)
+}
+
+pub(super) fn pools_with_store(
+    store: Arc<dyn SandboxStore>,
+    failures: &[&'static str],
+) -> Arc<Pools> {
     Arc::new(Pools {
-        store: harness.store.clone(),
+        store,
         claim: Mutex::new(None),
         disk: Mutex::new(None),
+        outbox_debt: std::sync::OnceLock::new(),
         failures: Mutex::new(failures.iter().copied().collect()),
         calls: Mutex::new(vec![]),
+        released_idle_handles: Mutex::new(vec![]),
+        released_selections: None,
         delay_claim: AtomicBool::new(false),
         delay_claim_reply: AtomicBool::new(false),
+        claim_creations: std::sync::atomic::AtomicUsize::new(0),
         pending_claim: AtomicBool::new(false),
         stall_observe: AtomicBool::new(false),
         observe_error: Mutex::new(None),
@@ -457,20 +421,19 @@ pub(super) fn pools(harness: &Harness, failures: &[&'static str]) -> Arc<Pools> 
         observed: Notify::new(),
         entered: Notify::new(),
         resume: Notify::new(),
+        prepared: Default::default(),
     })
 }
 
-#[path = "native_pool_lifecycle_tests.rs"]
-mod lifecycle;
-
-#[path = "native_home_routing_tests.rs"]
-mod routing;
-
 #[path = "native_home_admission_conflict_tests.rs"]
 mod admission_conflict;
-
 #[path = "native_claim_assignment_tests.rs"]
 mod assignment;
-
 #[path = "native_claim_cadence_tests.rs"]
 mod cadence;
+#[path = "native_pool_lifecycle_tests.rs"]
+mod lifecycle;
+#[path = "native_pool_release_admission_tests.rs"]
+mod release_admission;
+#[path = "native_home_routing_tests.rs"]
+mod routing;

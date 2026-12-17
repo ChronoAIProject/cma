@@ -17,6 +17,8 @@ pub struct CertifiedCommandSource<'a> {
     /// One authenticated member proves nonemptiness; None certifies absence.
     /// This is not a list of all approvals and cannot seed a subsequent fold.
     pub pending_approval: Option<&'a AgentLogEntry>,
+    /// Original lifecycle event at the current projection's approval epoch.
+    pub approval_scope_closed_at: Option<&'a AgentLogEntry>,
 }
 
 impl CommandEvidence {
@@ -60,6 +62,25 @@ impl CommandEvidence {
             return Err(CommandLedgerError::Corrupt);
         }
         validate_terminal(facts, source.terminal)?;
+        if let Some(close) = source.approval_scope_closed_at {
+            if !evidence.message
+                || source.terminal.is_some()
+                || source.pending_approval.is_some()
+                || close.seq <= source.delivery.seq.max(facts.turn_sequence)
+                || facts
+                    .approval_change_sequence
+                    .is_some_and(|seq| close.seq <= seq)
+                || !matches!(
+                    close.kind,
+                    AgentLogKind::Stopped { .. } | AgentLogKind::Deleted
+                )
+            {
+                return Err(CommandLedgerError::Corrupt);
+            }
+            // Only the ordinary lost-runtime branch may settle an otherwise
+            // nonterminal message using this lifecycle boundary.
+            evidence.closed_approval_scope = true;
+        }
         if source.prewrite.is_some_and(|row| {
             row.kind
                 != (AgentLogKind::OperationDeliveryChanged {
@@ -114,6 +135,7 @@ impl CommandEvidence {
         rows.extend(source.prewrite);
         rows.extend(source.last_approval);
         rows.extend(source.pending_approval);
+        rows.extend(source.approval_scope_closed_at);
         rows.sort_unstable_by_key(|row| row.seq);
         if rows.iter().any(|row| {
             row.seq == 0
@@ -146,9 +168,10 @@ impl CommandEvidence {
             {
                 evidence.approvals.insert(approval_id.clone());
                 evidence.status = AgentResponseStatus::WaitingAction;
-            } else if source
-                .last_approval
-                .is_some_and(|row| matches!(row.kind, AgentLogKind::ApprovalRequested { .. }))
+            } else if !evidence.closed_approval_scope
+                && source
+                    .last_approval
+                    .is_some_and(|row| matches!(row.kind, AgentLogKind::ApprovalRequested { .. }))
             {
                 return Err(CommandLedgerError::Corrupt);
             }

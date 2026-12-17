@@ -1,6 +1,7 @@
 use super::*;
 use crate::agent_lifecycle::ImageResolver;
 use crate::auth::AuthMode;
+use crate::store::warm_pools_v2::selection::capacity as pool_capacity;
 use axum::Router;
 use layer1_public::rest::{AgentLifecycleImageReference, AgentLifecycleProvisioningError};
 use layer2_core::bots::BotError;
@@ -10,6 +11,7 @@ use layer2_core::profiles::{
     PrivateProfileCreationService, ProfileCapacityBounds, SandboxProfileContent, SkillRef,
     SkillSource, ThinkingEffort, WorkspaceLocation, WorkspaceProfileContent,
 };
+use layer2_core::warm_pool::WarmPoolLane;
 use layer2_core::{
     bots::{BotInlineProfileResolver, BotProfiles, CreateBot},
     profiles::WorkspaceProfileRef,
@@ -25,6 +27,7 @@ pub(crate) struct BotComposition {
 }
 
 struct InlineBotProfileResolver {
+    database: Option<mongodb::Database>,
     profiles: Arc<PrivateProfileCreationService>,
     image_resolver: Arc<dyn ImageResolver>,
     connections: Arc<dyn SandboxCredentialPrerequisite>,
@@ -111,13 +114,16 @@ impl BotInlineProfileResolver for InlineBotProfileResolver {
             ),
             None => None,
         };
+        let capacity = pool_capacity(self.database.as_ref(), WarmPoolLane::Agent, self.capacity)
+            .await
+            .map_err(|_| BotError::Unavailable)?;
         // Before Bot admission there are no runtime effects. A deployment
         // default/catalog change gets new immutable materialization identities;
         // already admitted Bots replay their original stored profiles upstream.
         let key = layer2_core::profiles::content_digest(&(
             key,
             &runtime_image,
-            self.capacity,
+            capacity,
             &agent_content,
             crate::config::REQUIRED_BASELINE_SERVICES,
         ))
@@ -165,9 +171,9 @@ impl BotInlineProfileResolver for InlineBotProfileResolver {
             .map_err(profile_error)?;
         let sandbox_content = SandboxProfileContent {
             runtime_image,
-            cpu_millis: self.capacity.cpu_millis,
-            memory_mib: self.capacity.memory_mib,
-            nyxid_services: inline
+            cpu_millis: capacity.cpu_millis,
+            memory_mib: capacity.memory_mib,
+            service_scopes: inline
                 .permissions
                 .services
                 .iter()
@@ -223,20 +229,20 @@ impl BotInlineProfileResolver for InlineBotProfileResolver {
 }
 
 fn image_error(error: AgentLifecycleProvisioningError) -> BotError {
+    use AgentLifecycleProvisioningError::*;
     match error {
-        AgentLifecycleProvisioningError::Template(error) => BotError::Invalid(error.to_string()),
-        AgentLifecycleProvisioningError::Forbidden
-        | AgentLifecycleProvisioningError::ImageAccessDenied => BotError::Forbidden,
-        AgentLifecycleProvisioningError::SignInRequired => {
-            BotError::Invalid("sign in again to authorize the selected image".into())
-        }
-        AgentLifecycleProvisioningError::Invalid(error)
-        | AgentLifecycleProvisioningError::DesktopUnsupported(error)
-        | AgentLifecycleProvisioningError::Conflict(error) => BotError::Invalid(error),
-        AgentLifecycleProvisioningError::SandboxLimitReached { .. }
-        | AgentLifecycleProvisioningError::AdmissionPaused
-        | AgentLifecycleProvisioningError::ConnectionRequired { .. }
-        | AgentLifecycleProvisioningError::Unavailable => BotError::Unavailable,
+        Template(error) => BotError::Invalid(error.to_string()),
+        Forbidden | ImageAccessDenied => BotError::Forbidden,
+        SignInRequired => BotError::Invalid("sign in again to authorize the selected image".into()),
+        ImageSelectionUnsupported => BotError::ImageSelectionUnsupported,
+        Invalid(error) | DesktopUnsupported(error) | Conflict(error) => BotError::Invalid(error),
+        ParentReadinessTimedOut { .. } => BotError::Invalid(error.to_string()),
+        SandboxLimitReached { .. }
+        | AdmissionPaused
+        | HomeCapacity
+        | ConnectionRequired { .. }
+        | RepositoryAccessRequired { .. }
+        | Unavailable => BotError::Unavailable,
     }
 }
 
@@ -284,6 +290,7 @@ fn profile_error(error: layer2_core::profiles::ProfileCreationError) -> BotError
         layer2_core::profiles::ProfileCreationError::Store(_) => BotError::Unavailable,
     }
 }
+
 pub(super) struct BotCompositionDependencies<'a> {
     pub config: &'a Config,
     pub stores: &'a MongoStores,
@@ -318,6 +325,7 @@ impl BotComposition {
         let external =
             crate::gateway::GatewayBots::new(gateway, auth, base_url, &config.deployment_id)?;
         let inline_profiles = Arc::new(InlineBotProfileResolver {
+            database: Some(stores.runtime_switch_database()),
             profiles: PrivateProfileCreationService::new(
                 stores.sandbox_profiles.clone(),
                 profile_bounds,
@@ -467,4 +475,20 @@ pub(super) fn compose_setup(
         router: resource_routes,
         actor_continuations,
     })
+}
+
+pub(super) fn event_worker_profiles(
+    config: &Config,
+    stores: &MongoStores,
+    settings: &Arc<PlatformSettingsService>,
+) -> Arc<layer2_core::event_workers::EventWorkerProfileService> {
+    layer2_core::event_workers::EventWorkerProfileService::new(
+        stores.event_workers.clone(),
+        layer2_core::bots::PublishedBotProfiles::new(
+            stores.sandbox_profiles.clone(),
+            Arc::clone(settings),
+            config.default_profiles.agent_model.clone(),
+        ),
+        "cma_codex".into(),
+    )
 }

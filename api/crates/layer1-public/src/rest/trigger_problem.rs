@@ -288,6 +288,13 @@ fn reference_problem(error: TriggerReferenceError) -> ProblemParts {
         _ => StatusCode::UNPROCESSABLE_ENTITY,
     };
     let (code, detail, field) = match error {
+        TriggerReferenceError::Unavailable {
+            field: field @ "target.inline.machine_included",
+        } => (
+            "trigger_machine_unavailable",
+            "A managed Machine is unavailable for this Trigger.",
+            field,
+        ),
         TriggerReferenceError::Unavailable { field } => (
             "trigger_reference_unavailable",
             "A referenced profile revision is unavailable to this publisher.",
@@ -306,6 +313,11 @@ fn reference_problem(error: TriggerReferenceError) -> ProblemParts {
         TriggerReferenceError::ImageSignInRequired { field } => (
             "trigger_image_sign_in_required",
             "Sign in again to authorize the selected Image Manager image.",
+            field,
+        ),
+        TriggerReferenceError::ImageSelectionUnsupported { field } => (
+            "trigger_image_selection_unsupported",
+            "New custom image selections are unavailable.",
             field,
         ),
     };

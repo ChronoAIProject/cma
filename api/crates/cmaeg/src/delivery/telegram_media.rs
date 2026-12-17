@@ -94,7 +94,7 @@ impl Sender {
                 .iter()
                 .map(|item| item.kind)
                 .collect();
-            if self.relay.native_telegram_albums && crate::telegram::album_supported(&kinds) {
+            if crate::telegram::album_supported(&kinds) {
                 let album = self
                     .relay
                     .telegram
@@ -137,7 +137,7 @@ impl Sender {
             }
         };
         let total = parts.len() + uploads.len();
-        // Text remains text and captions remain per attachment. An eligible opted-in
+        // Text remains text and captions remain per attachment. An eligible
         // album is one separately authorized write; no native method is replayed.
         let operations = parts
             .iter()
@@ -264,7 +264,6 @@ impl Sender {
             && message.native_attachments.len() == 1
             && !crate::media::presentations::special(message.native_attachments[0].kind)
             && self.relay.telegram_effects_enabled()
-            && self.relay.telegram_media_effects_enabled()
         {
             if let DeliveryOutcome::Confirmed {
                 platform_message_id: Some(id),

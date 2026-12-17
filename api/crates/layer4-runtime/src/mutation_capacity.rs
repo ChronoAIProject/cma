@@ -3,20 +3,27 @@
 //! Receipts never expire. An authority-only admission owns its missing journal
 //! slot, and every resource owns its eventual cleanup even after a failed or
 //! indeterminate create. No counter or new on-disk format is necessary.
+#[cfg(test)]
 use std::collections::BTreeMap;
 
+#[cfg(test)]
 use crate::config::RuntimeConfig;
-use crate::failure::{Result, RuntimeError};
+#[cfg(test)]
+use crate::failure::Result;
+use crate::failure::RuntimeError;
+#[cfg(test)]
 use crate::mutation_authority::{self, Disposition, Record, ResourceKey};
+#[cfg(test)]
 use crate::mutation_journal::{self, Operation};
 
-pub(crate) const DETAIL: &str = "runtime mutation ledger capacity is exhausted";
+pub(crate) const DETAIL: &str = "historical mutation journal exceeds its recovery limits";
 
 pub(crate) fn exhausted() -> RuntimeError {
-    RuntimeError::rejected("mutation_ledger_capacity", DETAIL)
+    RuntimeError::rejected("mutation_journal_legacy_limit", DETAIL)
 }
 
 #[derive(Debug, PartialEq, Eq)]
+#[cfg(test)]
 pub(crate) struct Occupancy {
     pub journal_entries: usize,
     pub missing_receipts: usize,
@@ -25,6 +32,7 @@ pub(crate) struct Occupancy {
     pub reserved_authority_records: usize,
 }
 
+#[cfg(test)]
 impl Occupancy {
     fn fits(&self, journals: usize, authorities: usize) -> bool {
         self.journal_entries + self.missing_receipts + self.cleanup_receipts < journals
@@ -51,11 +59,13 @@ impl Occupancy {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn check(config: &RuntimeConfig, incoming: &[Operation]) -> Result<()> {
     let authority = mutation_authority::records(config)?;
     check_loaded(config, &authority, incoming)
 }
 
+#[cfg(test)]
 pub(crate) fn check_loaded(
     config: &RuntimeConfig,
     authority: &[Record],
@@ -66,46 +76,26 @@ pub(crate) fn check_loaded(
     let proposed = occupancy(&journals, authority, incoming)?;
     let normal_journals = mutation_journal::MAX_JOURNAL_ENTRIES;
     let normal_authorities = mutation_authority::MAX_AUTHORITY_RECORDS;
-    if config.legacy_journal_recovery_enabled
-        && crate::mutation_recovery::eligible(&journals, authority, incoming)
-    {
-        baseline.require_headroom(
-            crate::mutation_recovery::JOURNALS,
-            crate::mutation_recovery::AUTHORITIES,
-        )?;
-        proposed.require_headroom(
-            crate::mutation_recovery::JOURNALS,
-            crate::mutation_recovery::AUTHORITIES,
-        )?;
-        if !baseline.fits(normal_journals, normal_authorities) {
-            tracing::info!(
-                journal_entries = baseline.journal_entries,
-                authority_records = baseline.authority_records,
-                missing_receipts = baseline.missing_receipts,
-                cleanup_receipts = baseline.cleanup_receipts,
-                incoming_operations = incoming.len(),
-                "runtime legacy ledger recovery envelope in use"
-            );
-        }
-        return Ok(());
-    }
     baseline.require_headroom(normal_journals, normal_authorities)?;
     proposed.require_headroom(normal_journals, normal_authorities)
 }
 
 /// Recovery validates the same identities/reservations before reconciling any
 /// temporary or replaying effects, independently of normal admission headroom.
+#[cfg(test)]
 pub(crate) fn check_recovery(config: &RuntimeConfig) -> Result<()> {
     check(config, &[])
 }
 
 #[derive(Default)]
+#[cfg(test)]
 struct Resource {
     present: Option<Operation>,
     absent: Option<Operation>,
     cleanup: bool,
 }
 
+#[cfg(test)]
 pub(crate) fn occupancy(
     journals: &[Operation],
     authority: &[Record],

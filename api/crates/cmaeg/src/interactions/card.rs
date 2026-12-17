@@ -14,7 +14,7 @@ pub struct Card {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub native_telegram_media: Option<super::telegram_media::Authority>,
     pub id: String,
-    pub(super) owner: String,
+    pub(crate) owner: String,
     pub(super) channel_id: ChannelId,
     pub(super) event_id: EventId,
     pub(super) route_id: String,
@@ -52,6 +52,9 @@ pub struct Card {
     /// Static Flow authority is exclusive of native and relay button/list cards.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub native_whatsapp_flow: Option<Box<super::whatsapp_flow::Authority>>,
+    /// Routed WhatsApp form reply still needs settlement into the shared reply guard.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) whatsapp_flow_reply_pending: bool,
     /// Separate direct-app identity, receipt and recoverable click; absent on relay cards.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub native_lark: Option<super::native_lark::Authority>,
@@ -78,31 +81,15 @@ impl Card {
             .map(|click| click.occurred_at.as_str())
     }
 }
-#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum WhatsappKind {
-    Button,
-    List,
-}
-impl WhatsappKind {
-    pub(super) fn prefix(self) -> &'static str {
-        match self {
-            Self::Button => "cw1b:",
-            Self::List => "cw1l:",
-        }
-    }
-}
+pub(super) use cmaeg_execution::delivery::interactions::contracts::{decode, Action};
+pub use cmaeg_execution::delivery::interactions::contracts::{Destination, Error, WhatsappKind};
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct LarkIdentity {
     pub platform: Platform,
     pub conversation: ConversationKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub form: Option<super::lark_form_authority::FormAuthority>,
-}
-#[derive(Clone, Serialize, Deserialize)]
-pub struct Destination {
-    pub outbound_id: String,
-    pub platform_id: String,
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Click {
@@ -125,54 +112,6 @@ pub struct PreparedCard {
     pub version: u64,
     pub markup: Value,
 }
-#[derive(Debug)]
-pub enum Error {
-    Denied,
-    Unavailable,
-}
-#[derive(Clone)]
-pub(super) struct Action {
-    pub(super) block: String,
-    pub(super) id: String,
-    pub(super) selected: Vec<String>,
-}
 pub(super) fn now() -> i64 {
     time::OffsetDateTime::now_utc().unix_timestamp()
-}
-pub(super) fn decode(value: &str) -> Result<(String, usize, Option<u64>), Error> {
-    if value.len() > 64 {
-        return Err(Error::Denied);
-    }
-    let mut parts = value.split(':');
-    let kind = parts.next();
-    if !matches!(
-        kind,
-        Some("ce1" | "cl1" | "clf1" | "cnl1" | "cnlf1" | "cw1b" | "cw1l" | "cd1")
-    ) {
-        return Err(Error::Denied);
-    }
-    let id =
-        uuid::Uuid::parse_str(parts.next().ok_or(Error::Denied)?).map_err(|_| Error::Denied)?;
-    let revision = if kind != Some("ce1") {
-        Some(
-            parts
-                .next()
-                .ok_or(Error::Denied)?
-                .parse::<u64>()
-                .ok()
-                .filter(|v| *v > 0)
-                .ok_or(Error::Denied)?,
-        )
-    } else {
-        None
-    };
-    let index = parts
-        .next()
-        .ok_or(Error::Denied)?
-        .parse()
-        .map_err(|_| Error::Denied)?;
-    if id.get_version_num() != 4 || parts.next().is_some() {
-        return Err(Error::Denied);
-    }
-    Ok((id.to_string(), index, revision))
 }

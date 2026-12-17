@@ -1,160 +1,124 @@
-use super::*;
+use super::scheduling::receiver_authority::SandboxDispatchAuthority;
+use super::{
+    execution::{persisted_sandbox_status, SandboxOperationDispatcher, SandboxOperationEffects},
+    fenced_timeout::{Confirmed, ExecError, OperationContext, Outcome},
+    SandboxWorker,
+};
+use crate::store::MongoSandboxStore;
+use layer2_core::agent_ownership::OwnershipCoordinator;
+use layer2_core::sandbox::store::SandboxStoreError;
+use std::sync::Arc;
+use std::time::Duration;
 
 impl SandboxWorker {
-    pub(super) async fn execute(
+    pub(crate) fn install_lifecycle_renewal(
         &self,
-        sandbox: Sandbox,
-        now: SystemTime,
+        ownership: Arc<OwnershipCoordinator>,
     ) -> Result<(), SandboxStoreError> {
-        if sandbox.work.step == SandboxWorkStep::RunLifecycleOperation
-            && sandbox
-                .lifecycle
-                .home_restore
-                .as_ref()
-                .is_some_and(|restore| {
-                    restore.receipt.is_none()
-                        || sandbox
-                            .lifecycle
-                            .operation
-                            .as_ref()
-                            .is_some_and(|operation| {
-                                operation.authority().operation_id == restore.operation_id
-                            })
-                })
-        {
-            let waiting = support::WorkerFailure::new(
-                "home_restore_wait_for_compatible_worker",
-                "home restoration requires a compatible worker; pinned authority is retained",
-                true,
-            )
-            .with_retry_kind(layer2_core::sandbox::work_retry::WorkRetryFailure::Waiting);
-            return self.handle_lifecycle_failure(sandbox, waiting, now).await;
+        self.lifecycle_renewal.set(ownership).map_err(|_| {
+            SandboxStoreError::InvalidTransaction("Sandbox lease renewal is already registered")
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn execute_admitted<E: SandboxOperationEffects>(
+        &self,
+        store: &MongoSandboxStore,
+        claimed: &OperationContext,
+        effects: &E,
+    ) -> Result<Outcome, ExecError> {
+        self.execute_admitted_with_authority(store, claimed, None, effects)
+            .await
+    }
+
+    /// Execute a persisted claim after scoped acquisition and confirmed custody.
+    pub(super) async fn execute_admitted_with_authority<E: SandboxOperationEffects>(
+        &self,
+        store: &MongoSandboxStore,
+        claimed: &OperationContext,
+        authority: Option<&SandboxDispatchAuthority>,
+        effects: &E,
+    ) -> Result<Outcome, ExecError> {
+        if claimed.lease.owner_member != self.config.holder {
+            return Ok(Outcome::Superseded);
         }
-        // Re-read before any retirement side effect, including channel teardown.
-        // Admission requires old-worker exclusion; an existing hold never expires.
-        if sandbox.status == layer2_core::sandbox::SandboxStatus::Retiring
-            || sandbox.lifecycle.retirement_archive.is_some()
-        {
-            let current = self
-                .dependencies
-                .store
-                .get_sandbox(&sandbox.id)
-                .await?
-                .ok_or(SandboxStoreError::NotFound)?;
-            if current.retirement_archive_pending() || current.revision != sandbox.revision {
-                return Err(SandboxStoreError::Conflict);
+        let status = persisted_sandbox_status(claimed.lease.op_kind)?;
+        let phases = store.sandbox_phases(status.as_str());
+        // Scoped acquisition already confirmed the exact claim immediately
+        // before handing off `authority`; unguarded test callers still check it.
+        if authority.is_none() {
+            match phases.confirm_claim(claimed).await? {
+                Confirmed::Applied(()) | Confirmed::Replayed(()) => {}
+                Confirmed::StaleFence => return Ok(Outcome::StaleFence),
+                Confirmed::Superseded => return Ok(Outcome::Superseded),
             }
         }
-        // A replacement is funded only after its exact generation and home
-        // are durably reserved. Cleanup must remain available without credit.
-        if sandbox.runtime.is_some()
-            && !matches!(
-                sandbox.status,
-                layer2_core::sandbox::SandboxStatus::Pausing
-                    | layer2_core::sandbox::SandboxStatus::Retiring
-                    | layer2_core::sandbox::SandboxStatus::Rotating
-            )
+        let (server_now, started) = match authority.and_then(SandboxDispatchAuthority::server_clock)
         {
-            if let Err(error) = self.funding.ensure_coverage(&sandbox, now).await {
-                return self
-                    .retry_failure(sandbox, super::support::funding_failure(error), now)
-                    .await;
+            Some(clock) => clock,
+            None => {
+                let started = tokio::time::Instant::now();
+                (phases.server_time_ms().await?, started)
             }
-        }
-        if matches!(
-            sandbox.work.step,
-            SandboxWorkStep::StopAgents
-                | SandboxWorkStep::RevokeRetirementCredentials
-                | SandboxWorkStep::TeardownRuntime
-                | SandboxWorkStep::MarkRetired
-                | SandboxWorkStep::RetryRetiredRevocations
-                | SandboxWorkStep::WaitForPurge
-                | SandboxWorkStep::Purge
-        ) {
-            match self
-                .dependencies
-                .credentials
-                .retire_channel(&sandbox, self.dependencies.agents.as_ref(), now)
-                .await
-            {
-                Ok(true) => return Ok(()),
-                Ok(false) => {}
-                Err(error) => {
-                    return self
-                        .retry_failure(sandbox, support::credential_failure(error), now)
-                        .await
+        };
+        let clock = || {
+            let elapsed = i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX);
+            server_now.saturating_add(elapsed)
+        };
+        let attempt = crate::sandbox::lifecycle_failure::LifecycleAttempt::admitted(
+            &claimed.keys(),
+            claimed.attempt,
+        );
+        let dispatcher = SandboxOperationDispatcher::new(&phases, &clock, effects)
+            .with_receiver_authority(authority);
+        let result = if let Some(ownership) = self.lifecycle_renewal.get() {
+            let renewing = dispatcher.with_renewal(ownership, store);
+            pinned_dispatch(&renewing, claimed).await
+        } else {
+            if self.config.renewable_work && !cfg!(test) {
+                return Err(SandboxStoreError::InvalidTransaction(
+                    "Sandbox lease renewal is unregistered",
+                )
+                .into());
+            }
+            let mut current = claimed.clone();
+            let mut run = Box::pin(dispatcher.run(claimed));
+            loop {
+                tokio::select! {
+                    completed = &mut run => break completed,
+                    () = tokio::time::sleep(Duration::from_secs(2)) => {
+                        let now_ms = phases.server_time_ms().await?;
+                        match phases.renew_operation_lease(&current, now_ms).await? {
+                            Confirmed::Applied(lease) | Confirmed::Replayed(lease) => current.lease = lease,
+                            Confirmed::StaleFence => break Ok(Outcome::StaleFence),
+                            Confirmed::Superseded => break Ok(Outcome::Superseded),
+                        }
+                    }
                 }
             }
-        }
-        if sandbox.lifecycle.checkpoint_capture.is_some() {
-            return self
-                .retry_failure(
-                    sandbox,
-                    support::WorkerFailure::retryable("checkpoint writer resumption is pending"),
-                    now,
-                )
-                .await;
-        }
-        let requires_adoption = match sandbox.work.step {
-            SandboxWorkStep::RunInstall
-            | SandboxWorkStep::DeliverInitialCredential
-            | SandboxWorkStep::DeliverRotatedCredential => true,
-            SandboxWorkStep::CreateProfileWorkspace(_) => {
-                self.dependencies.workspaces.requires_runtime_adoption()
-            }
-            _ => false,
         };
-        if requires_adoption {
-            let inspection_started = std::time::Instant::now();
-            let attached = crate::sandbox::runtime_attachment::adopt_bound_runtime(
-                self.dependencies.adapter.as_ref(),
-                &sandbox,
-                &self.config.deployment_id,
-            )
-            .await;
-            tracing::info!(
-                sandbox_id = %sandbox.id,
-                step = ?sandbox.work.step,
-                elapsed_ms = inspection_started.elapsed().as_millis() as u64,
-                succeeded = attached.is_ok(),
-                "Sandbox runtime inspection completed"
-            );
-            if let Err(error) = attached {
-                return self
-                    .handle_failure(sandbox, support::adapter_failure(error), now)
-                    .await;
-            }
-        }
-        match sandbox.work.step {
-            SandboxWorkStep::ProvisionRuntime => self.provision(sandbox, now).await,
-            SandboxWorkStep::RunInstall => self.install(sandbox, now).await,
-            SandboxWorkStep::MintInitialCredential | SandboxWorkStep::MintRotatedCredential => {
-                self.mint(sandbox, now).await
-            }
-            SandboxWorkStep::DeliverInitialCredential
-            | SandboxWorkStep::DeliverRotatedCredential => self.deliver(sandbox, now).await,
-            SandboxWorkStep::CreateProfileWorkspace(index) => {
-                self.create_workspace(sandbox, index, now).await
-            }
-            SandboxWorkStep::Activate => self.activate(sandbox, now).await,
-            SandboxWorkStep::WaitForCredentialRotation => self.begin_rotation(sandbox, now).await,
-            SandboxWorkStep::RevokeRotatedCredential => self.revoke_rotated(sandbox, now).await,
-            SandboxWorkStep::FinishCredentialRotation => self.finish_rotation(sandbox, now).await,
-            SandboxWorkStep::RunLifecycleOperation => {
-                Box::pin(self.run_lifecycle(sandbox, now)).await
-            }
-            SandboxWorkStep::StopAgents => self.stop_agents(sandbox, now).await,
-            SandboxWorkStep::RevokeRetirementCredentials => {
-                self.revoke_for_retirement(sandbox, now).await
-            }
-            SandboxWorkStep::TeardownRuntime => self.teardown(sandbox, now).await,
-            SandboxWorkStep::MarkRetired => self.mark_retired(sandbox, now).await,
-            SandboxWorkStep::RetryRetiredRevocations => {
-                self.retry_retired_revoke(sandbox, now).await
-            }
-            SandboxWorkStep::WaitForPurge => self.ready_to_purge(sandbox, now).await,
-            SandboxWorkStep::Purge => self.purge(sandbox, now).await,
-            SandboxWorkStep::None => self.fail_corrupt_claim(sandbox, now).await,
-        }
+        tracing::debug!(
+            attempt_id = %attempt.id(),
+            operation = ?claimed.lease.op_kind,
+            op_fence = claimed.lease.op_fence,
+            owner_epoch = claimed.owner_epoch,
+            deadline_at_ms = claimed.lease.deadline_at_ms,
+            dispatch_server_time_ms = server_now,
+            admitted_lease_until_ms = claimed.lease.lease_until_ms,
+            outcome = ?result.as_ref().ok(),
+            "Sandbox operation dispatch completed",
+        );
+        result
     }
+}
+
+/// Build the renewable numbered dispatch in this synchronous frame and pin it
+/// on the heap, so the awaiting execution frame keeps only a pointer while
+/// the dispatcher, timeout guard and effect run. Boxing inside the async
+/// caller would still reserve the construction temporary on its stack.
+fn pinned_dispatch<'a, E: SandboxOperationEffects>(
+    dispatcher: &'a SandboxOperationDispatcher<'a, E>,
+    claimed: &'a OperationContext,
+) -> impl std::future::Future<Output = Result<Outcome, ExecError>> + 'a {
+    Box::pin(dispatcher.run(claimed))
 }

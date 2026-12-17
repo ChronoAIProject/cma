@@ -1,8 +1,9 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { RelayCapabilitiesContext, type RelayDiscovery } from '../RelayCapabilities';
-import { LarkMessageEffectsFields } from './LarkMessageEffectsFields';
-import { validateRelayAuthoring } from './relayAuthoring';
+import { LarkMessageEffectsFields } from '../studio/RelayFields';
+import { validateRelayAuthoring } from '../studio/contracts/sourceValidation';
+import { SourceFields } from '../studio/ConnectionPanel';
 
 const source = {
   type: 'nyxid_relay',
@@ -15,6 +16,36 @@ const effects = {
   delete: true,
   reaction: false,
 };
+
+it.each(['slack', 'telegram'])('drops hidden Lark effects when switching to %s', (platform) => {
+  const onChange = vi.fn();
+  render(
+    <SourceFields
+      value={{ ...source, lark_message_effects: { delete: true, connection: {} } }}
+      onChange={onChange}
+    />,
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Messaging platform' }));
+  fireEvent.click(screen.getByRole('option', { name: platform }));
+  const switched = onChange.mock.lastCall?.[0];
+  expect(switched?.platform).toBe(platform);
+  expect(switched).not.toHaveProperty('lark_message_effects');
+  const mode = platform === 'slack' ? 'trusted_normalized' : 'native_event';
+  const discovery: RelayDiscovery = {
+    ...available,
+    authoring: {
+      ...available.authoring!,
+      platforms: [
+        { id: platform, label: platform, verification_modes: [{ id: mode, writes_enabled: true }] },
+      ],
+    },
+  };
+  expect(() =>
+    validateRelayAuthoring(discovery, {
+      sources: [{ ...switched, trust_normalized: platform === 'slack' }],
+    }),
+  ).not.toThrow();
+});
 const available: RelayDiscovery = {
   status: 'ready',
   authoring: {

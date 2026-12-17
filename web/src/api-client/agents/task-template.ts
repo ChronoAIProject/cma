@@ -10,10 +10,11 @@ function strict<const Value>(parse: Parser<Value>): Parser<Value> {
     return parsed;
   };
 }
-const version = (value: unknown): 1 => {
-  if (value !== 1) throw new ProtocolError('Unsupported task template version');
-  return 1;
+const version = (value: unknown): 1 | 2 => {
+  if (value !== 1 && value !== 2) throw new ProtocolError('Unsupported task template version');
+  return value;
 };
+const websiteVersion = (value: unknown): 1 | 2 | 3 => (value === 3 ? value : version(value));
 export const taskTemplate = tagged(
   {
     research: strict(
@@ -30,7 +31,11 @@ export const taskTemplate = tagged(
       }),
     ),
     website: strict(
-      object({ id: enumeration('website'), version, fields: strict(object({ project: text })) }),
+      object({
+        id: enumeration('website'),
+        version: websiteVersion,
+        fields: strict(object({ project: text })),
+      }),
     ),
     code: strict(
       object({

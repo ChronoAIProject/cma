@@ -1,18 +1,31 @@
-import { useAccessSummaries } from './useAccessSummaries';
-import { useCallback, useMemo, useState } from 'react';
+import { AsyncStatus } from '../ui/AsyncStatus';
+import { useAccessSummaries, type AccessSummaries } from './useAccessSummaries';
+import { useCallback, useId, useState } from 'react';
 import { type AccessibleSandboxSummary } from '@cma/client';
 import type { ResourceViewsClient } from './client';
 import type { AppRoute } from '../routing/routes';
 import { Button } from '../ui/Button';
-import { useAuthorizedRead } from './useAuthorizedRead';
-import { IconChevronDownOutline14, IconChevronRightOutline14 } from '../ui/icons';
+import { useSandboxList } from '../data/resourceLists';
+import {
+  IconChevronDownOutline14,
+  IconChevronRightOutline14,
+  IconRefreshOutline16,
+} from '../ui/icons';
 import { scopeValue } from './scope';
-import { SandboxBranch, type TreeExpansion } from './HierarchyTree';
-import { keyboardNavigation } from '../shell/treePresentation';
+import { accessibleSandboxObservation, SandboxBranch, type TreeExpansion } from './HierarchyTree';
+import { Tree } from '../ui/Tree';
 import '../shell/Tree.css';
-import { sandboxFilterEmpty, sandboxNavigation } from '../shell/navigationStatuses';
+import {
+  environmentGroupExpanded,
+  environmentGroupKey,
+  sandboxFilterEmpty,
+  sandboxNavigation,
+} from '../shell/navigationStatuses';
 import { DeletionProgressList } from '../shell/DeletionProgressList';
 import { useTreeFocus } from '../shell/useTreeFocus';
+import { useTreeCollapse } from '../state/navigation';
+import { useAuthenticatedSubject } from '../auth/context';
+import { sandboxCheckpointCaptureHeld } from '../sandbox/lifecycle';
 
 interface Props {
   readonly client: ResourceViewsClient;
@@ -35,52 +48,28 @@ function SandboxTreePage({
   route = { kind: 'home' },
   statusFilter = 'all',
 }: Props) {
-  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
-  const toggle = useCallback(
-    (id: string) =>
-      setCollapsed((previous) => {
-        const next = new Set(previous);
-        if (next.has(id)) next.delete(id);
-        else next.add(id);
-        return next;
-      }),
-    [],
-  );
-  const collapse = useCallback(
-    (id: string) => setCollapsed((previous) => new Set([...previous, id])),
-    [],
-  );
-  const expansion = { collapsed, toggle, collapse };
+  const viewer = useAuthenticatedSubject();
+  const expansion = useTreeCollapse(viewer ?? 'anonymous');
   const [cursors, setCursors] = useState<readonly (string | undefined)[]>([undefined]);
   const cursor = cursors.at(-1);
-  const read = useMemo(
-    () => async (signal: AbortSignal) => {
-      const page = await client.sandboxes.listAccessible({
-        organization,
-        shared,
-        cursor,
-        limit: 50,
-        signal,
-      });
-      if (
-        page.next !== undefined &&
-        (page.next === '' || (cursor !== undefined && page.next <= cursor))
-      )
-        throw new Error('Sandbox pagination did not advance. Refresh this scope.');
-      let previous = cursor;
-      for (const row of page.items) {
-        if (previous !== undefined && row.id <= previous)
-          throw new Error('Sandbox inventory order changed. Refresh this scope.');
-        previous = row.id;
-      }
-      return { value: page };
-    },
-    [client, organization, shared, cursor],
-  );
-  const current = useAuthorizedRead(read);
+  const current = useSandboxList(client, organization, shared, cursor);
   const focus = useTreeFocus();
   const items = current.state.status === 'ready' ? current.state.value.items : [];
-  const { groups, deleting } = sandboxNavigation(items, (sandbox) => sandbox, statusFilter);
+  const { groups, deleting } = sandboxNavigation(
+    items,
+    accessibleSandboxObservation,
+    statusFilter,
+    undefined,
+    (sandbox) => ({
+      empty:
+        sandbox.access !== 'shared' &&
+        sandbox.agent_count === 0 &&
+        sandbox.workspace_count === 0 &&
+        accessibleSandboxObservation(sandbox).lifecycle !== undefined &&
+        !sandboxCheckpointCaptureHeld(accessibleSandboxObservation(sandbox)),
+      failed: false,
+    }),
+  );
   const accessSummaries = useAccessSummaries(
     client,
     'sandbox',
@@ -89,13 +78,21 @@ function SandboxTreePage({
   );
   return (
     <div className="scoped-navigation__tree resource-tree" {...focus}>
-      <Button size="sm" onClick={current.reload}>
-        {shared === true ? 'Refresh shared Sandboxes' : 'Refresh organization'}
-      </Button>
+      <div className="scoped-navigation__header">
+        <Button
+          variant="outline"
+          size="sm"
+          icon={<IconRefreshOutline16 />}
+          aria-label={shared === true ? 'Refresh shared Sandboxes' : 'Refresh organization'}
+          onClick={current.reload}
+        >
+          Refresh
+        </Button>
+      </div>
       {current.state.status === 'loading' ? (
-        <p role="status">
+        <AsyncStatus as="p" live="polite">
           {shared === true ? 'Loading shared Sandboxes' : 'Loading organization Sandboxes'}
-        </p>
+        </AsyncStatus>
       ) : current.state.status === 'error' ? (
         <p role="alert">{current.state.message}</p>
       ) : (
@@ -104,7 +101,7 @@ function SandboxTreePage({
             sandboxes={deleting}
             onViewStatus={(sandboxId) => onNavigate({ kind: 'sandbox', sandboxId })}
           />
-          {current.state.value.items.length === 0 ? (
+          {groups.length === 0 && (statusFilter !== 'all' || deleting.length === 0) ? (
             <p>
               {statusFilter !== 'all'
                 ? sandboxFilterEmpty(statusFilter, true)
@@ -114,9 +111,15 @@ function SandboxTreePage({
             </p>
           ) : (
             <div>
+              {accessSummaries.pending ? (
+                <AsyncStatus as="p" live="polite" className="sr-only">
+                  Checking Sandbox access…
+                </AsyncStatus>
+              ) : null}
               {groups.map(({ id, label, items }) => (
                 <SandboxGroup
                   key={id}
+                  id={id}
                   label={label}
                   items={items}
                   client={client}
@@ -132,14 +135,18 @@ function SandboxTreePage({
           )}
           <div className="scoped-navigation__pages">
             <Button
+              variant="outline"
               size="sm"
+              aria-label="Previous Sandboxes"
               disabled={cursors.length === 1}
               onClick={() => setCursors((values) => values.slice(0, -1))}
             >
-              Previous Sandboxes
+              Previous
             </Button>
             <Button
+              variant="outline"
               size="sm"
+              aria-label="Next Sandboxes"
               disabled={current.state.value.next === undefined}
               onClick={() => {
                 if (current.state.status === 'ready') {
@@ -148,7 +155,7 @@ function SandboxTreePage({
                 }
               }}
             >
-              Next Sandboxes
+              Next
             </Button>
           </div>
         </>
@@ -158,6 +165,7 @@ function SandboxTreePage({
 }
 
 function SandboxGroup({
+  id,
   label,
   expansion,
   items,
@@ -168,54 +176,87 @@ function SandboxGroup({
   onAccessChanged,
   statusFilter,
 }: {
+  readonly id: string;
   readonly label: string;
   readonly expansion: TreeExpansion;
   readonly items: readonly AccessibleSandboxSummary[];
   readonly client: ResourceViewsClient;
   readonly route: AppRoute;
-  readonly accessSummaries: ReadonlyMap<string, import('./accessSummary').AccessSummary>;
+  readonly accessSummaries: AccessSummaries;
   readonly onNavigate: (route: AppRoute) => void;
   readonly onAccessChanged: () => void;
   readonly statusFilter: string;
 }) {
-  const node = `group:${label}`;
-  const open = !expansion.collapsed.has(node);
+  const groupId = useId();
+  const node = environmentGroupKey(id, statusFilter);
+  const defaultExpanded = environmentGroupExpanded(id, statusFilter);
+  const open = expansion.isExpanded(node, defaultExpanded);
+  const toggleRow = (key: string) => expansion.toggle(key, !key.startsWith('sandbox:'));
+  const [workspaceKeys, setWorkspaceKeys] = useState<ReadonlyMap<string, readonly string[]>>(
+    () => new Map(),
+  );
+  const registerWorkspaces = useCallback((sandboxId: string, keys: readonly string[]) => {
+    setWorkspaceKeys((previous) => new Map(previous).set(sandboxId, keys));
+    return () =>
+      setWorkspaceKeys((previous) => {
+        const next = new Map(previous);
+        next.delete(sandboxId);
+        return next;
+      });
+  }, []);
+  // Newly authorized Workspaces start expanded unless the user previously closed them.
+  const expandedKeys = new Set(
+    items
+      .flatMap(({ id }) => [`sandbox:${id}`, ...(workspaceKeys.get(id) ?? [])])
+      .filter((key) => expansion.isExpanded(key, !key.startsWith('sandbox:'))),
+  );
+  const selectedKey =
+    route.kind === 'sandbox'
+      ? `sandbox:${route.sandboxId}`
+      : route.kind === 'workspace'
+        ? `workspace:${route.workspaceId}`
+        : route.kind === 'agent'
+          ? `agent:${route.agentId}`
+          : undefined;
   return (
     <section className="resource-tree__section" aria-label={`${label} sandboxes`}>
       <button
         type="button"
         className="resource-tree__heading"
         aria-expanded={open}
+        aria-controls={groupId}
         aria-label={`${open ? 'Collapse' : 'Expand'} ${label} sandboxes`}
-        onClick={() => expansion.toggle(node)}
+        onClick={() => expansion.toggle(node, defaultExpanded)}
       >
         {open ? <IconChevronDownOutline14 /> : <IconChevronRightOutline14 />}
         <span>{label}</span>
         <span className="resource-tree__count">{items.length}</span>
       </button>
-      {open ? (
-        <div role="tree" aria-label={`${label} sandboxes`} onKeyDown={keyboardNavigation}>
-          {items.map((sandbox) => (
-            <SandboxBranch
-              key={sandbox.id}
-              client={client}
-              sandbox={sandbox}
-              expansion={expansion}
-              route={route}
-              accessSummary={accessSummaries.get(sandbox.id)}
-              onNavigate={onNavigate}
-              onAccessChanged={onAccessChanged}
-            />
-          ))}
-          {items.length === 0 ? (
-            <p className="resource-tree__empty">
-              {statusFilter === 'all'
-                ? `No ${label.toLowerCase()} sandboxes on this page.`
-                : sandboxFilterEmpty(statusFilter, true)}
-            </p>
-          ) : null}
-        </div>
-      ) : null}
+      <div id={groupId} hidden={!open}>
+        {open ? (
+          <Tree
+            aria-label={`${label} sandboxes`}
+            aria-busy={accessSummaries.pending || undefined}
+            expandedKeys={expandedKeys}
+            onExpandedChange={toggleRow}
+            selectedKey={selectedKey}
+          >
+            {items.map((sandbox) => (
+              <SandboxBranch
+                key={sandbox.id}
+                client={client}
+                sandbox={sandbox}
+                expansion={expansion}
+                route={route}
+                accessSummary={accessSummaries.get(sandbox.id)}
+                onNavigate={onNavigate}
+                onAccessChanged={onAccessChanged}
+                registerWorkspaces={registerWorkspaces}
+              />
+            ))}
+          </Tree>
+        ) : null}
+      </div>
     </section>
   );
 }

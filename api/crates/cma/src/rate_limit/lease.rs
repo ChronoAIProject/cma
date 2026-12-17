@@ -5,7 +5,8 @@ use layer2_core::StoreError;
 use std::{collections::HashMap, sync::Arc, sync::Mutex, time::Duration};
 use tokio::{sync::Mutex as AsyncMutex, time::Instant};
 
-const LEASE_DURATION: Duration = Duration::from_secs(10);
+const LEASE_DURATION: Duration = Duration::from_secs(90);
+const HIGH_LIMIT_BATCH_FLOOR_THRESHOLD: u32 = 60;
 const MAX_KEYS: usize = 16_384;
 
 #[async_trait::async_trait]
@@ -16,7 +17,7 @@ pub(super) trait Charge: Send + Sync {
 #[async_trait::async_trait]
 impl Charge for crate::store::request_limits::MongoRequestLimits {
     async fn charge(&self, key: &str, limit: u32, tokens: u32) -> Result<Option<u64>, StoreError> {
-        self.charge(key, limit, tokens).await
+        self.charge_prepaid(key, limit, tokens).await
     }
 }
 
@@ -62,8 +63,18 @@ impl Lease {
         self.remaining = 0;
     }
 
-    fn size(&self, limit: u32) -> u32 {
-        self.previous_arrivals.clamp(1, (limit / 20).max(1))
+    fn size(&self, limit: u32, in_flight: u32) -> u32 {
+        let max_batch = (limit / 20).max(1);
+        let min_batch = if limit >= 1_000 {
+            (limit / 60).clamp(3, 16).min(max_batch)
+        } else if limit >= HIGH_LIMIT_BATCH_FLOOR_THRESHOLD {
+            (limit / 60).clamp(2, 3).min(max_batch)
+        } else {
+            1
+        };
+        self.previous_arrivals
+            .max(in_flight)
+            .clamp(min_batch, max_batch)
     }
 }
 
@@ -157,7 +168,8 @@ impl LeaseTable {
             lease.remaining -= 1;
             return Ok("leased");
         }
-        let mut tokens = lease.size(limit);
+        let in_flight = Arc::strong_count(&entry).saturating_sub(1) as u32;
+        let mut tokens = lease.size(limit, in_flight);
         match charge(store, key, limit, tokens).await {
             Err(Refusal::Limited(_)) if tokens > 1 => {
                 // Preserve the exact single-request result and Retry-After
@@ -179,10 +191,7 @@ async fn charge(store: &impl Charge, key: &str, limit: u32, tokens: u32) -> Resu
     match store.charge(key, limit, tokens).await {
         Ok(None) => Ok(()),
         Ok(Some(delay)) => Err(Refusal::Limited(delay)),
-        Err(_) => {
-            tracing::warn!("shared request budget unavailable");
-            Err(Refusal::Unavailable)
-        }
+        Err(_) => Err(Refusal::Unavailable),
     }
 }
 

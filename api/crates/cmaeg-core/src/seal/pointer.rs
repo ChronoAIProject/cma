@@ -1,7 +1,6 @@
 //! Channel record pointers sealed as `cmaeg1.ch` tokens.
 
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
 
 use crate::{
     ids::{ChannelId, RecordId},
@@ -9,7 +8,8 @@ use crate::{
     ValidationError,
 };
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ChannelPointer {
     pub v: u8,

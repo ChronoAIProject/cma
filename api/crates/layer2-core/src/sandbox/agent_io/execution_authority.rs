@@ -26,6 +26,7 @@ pub struct CommandExecutionAuthorization {
 pub struct CommandExecutionFence {
     authorized: AuthorizedResource,
     envelope: AgentCommandEnvelope,
+    pending_interrupt: Option<Box<super::AdmittedAgentCommand>>,
     capability: ResourceCapability,
     deadline: tokio::time::Instant,
 }
@@ -130,6 +131,7 @@ impl ResourceAccessService {
         let fence = Arc::new(CommandExecutionFence {
             authorized,
             envelope: envelope.clone(),
+            pending_interrupt: None,
             capability,
             deadline,
         });
@@ -144,6 +146,20 @@ impl ResourceAccessService {
 }
 
 impl CommandExecutionAuthorization {
+    pub(super) fn plan_interrupt(&mut self, command: &super::AdmittedAgentCommand) -> bool {
+        if self
+            .interrupt_readiness_target(&command.receipt.envelope)
+            .is_none()
+        {
+            return false;
+        }
+        let Some(fence) = Arc::get_mut(&mut self.fence) else {
+            return false;
+        };
+        fence.pending_interrupt = Some(Box::new(command.clone()));
+        true
+    }
+
     pub(in crate::sandbox) fn continuation_envelope(&self) -> Option<&AgentCommandEnvelope> {
         self.fence
             .envelope
@@ -170,6 +186,46 @@ impl CommandExecutionAuthorization {
         self.fence.clone()
     }
 
+    pub fn interrupt_readiness_target(
+        &self,
+        envelope: &AgentCommandEnvelope,
+    ) -> Option<(&crate::sandbox::Agent, &crate::sandbox::Sandbox)> {
+        if !matches!(envelope.command, super::AgentCommand::Interrupt) {
+            return None;
+        }
+        self.readiness_target(envelope)
+    }
+
+    /// A queued follow-up may wait on this observation. Claim and execution
+    /// still revalidate the current authority and target.
+    pub fn readiness_target(
+        &self,
+        envelope: &AgentCommandEnvelope,
+    ) -> Option<(&crate::sandbox::Agent, &crate::sandbox::Sandbox)> {
+        if envelope.continuation.is_some()
+            || self.source_guard.is_some()
+            || self.fence.require_envelope(envelope).is_err()
+        {
+            return None;
+        }
+        let lineage = &self.fence.authorized.snapshot.lineage;
+        let agent = lineage.agent.as_ref()?;
+        (envelope.is_interactive_followup()
+            || matches!(envelope.command, super::AgentCommand::Interrupt))
+        .then_some((agent, &lineage.sandbox))
+    }
+
+    pub(super) fn ready_append(&self, envelope: &AgentCommandEnvelope) -> bool {
+        envelope.is_ordinary_append()
+            && !envelope.has_startup_command_authority()
+            && self
+                .readiness_target(envelope)
+                .is_some_and(|(agent, parent)| {
+                    agent.status == crate::sandbox::AgentStatus::Ready
+                        && parent.status == crate::sandbox::SandboxStatus::Active
+                })
+    }
+
     pub async fn current_snapshot(&self) -> Result<ResourceAccessSnapshot, ResourceAccessError> {
         self.fence.require_current()?;
         self.require_source_guard()?;
@@ -181,7 +237,8 @@ impl CommandExecutionAuthorization {
                     super::CommandAuthorizationError::Revoked => {
                         ResourceAccessError::from(AccessError::NotFound)
                     }
-                    super::CommandAuthorizationError::Unavailable => {
+                    super::CommandAuthorizationError::Unavailable
+                    | super::CommandAuthorizationError::RenewalRequired => {
                         ResourceAccessError::from(ResourceAccessStoreError::Unavailable)
                     }
                 })?;
@@ -202,6 +259,11 @@ impl CommandExecutionAuthorization {
 }
 
 impl CommandExecutionFence {
+    /// The exact unclaimed record to reselect atomically before dispatch.
+    pub fn pending_interrupt(&self) -> Option<&super::AdmittedAgentCommand> {
+        self.pending_interrupt.as_deref()
+    }
+
     pub fn binding_authority(
         &self,
     ) -> Option<&crate::sandbox::binding::BindingConversationAuthority> {

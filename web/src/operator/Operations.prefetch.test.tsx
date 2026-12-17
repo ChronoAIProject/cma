@@ -1,4 +1,5 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, screen } from '@testing-library/react';
+import { renderWithQueryClient as render } from '../test/query';
 import { afterEach, expect, it, vi } from 'vitest';
 import { Operations } from './Operations';
 import { operatorClient } from './testFixtures';
@@ -16,7 +17,7 @@ it.each([false, true])(
   async (prefetched) => {
     vi.useFakeTimers();
     vi.spyOn(Math, 'random').mockReturnValue(0);
-    window.history.replaceState(null, '', prefetched ? '/operations?tab=activity' : '/operations');
+    window.history.replaceState(null, '', prefetched ? '/operations?tab=settings' : '/operations');
     const client = operatorClient();
     client.adminUsageMetrics.create.mockResolvedValue({
       ...reportFixture(true),
@@ -25,22 +26,22 @@ it.each([false, true])(
       retry_after_seconds: 2,
     });
     const view = render(
-      <Operations client={client} capabilities={['read_all_sandboxes', 'read_activity_log']} />,
+      <Operations client={client} capabilities={['read_all_sandboxes', 'configure_platform']} />,
     );
     await flush();
     expect(client.adminUsageMetrics.create).toHaveBeenCalledTimes(1);
     if (prefetched) {
-      fireEvent.click(screen.getByRole('tab', { name: 'Sandboxes & usage' }));
+      fireEvent.click(screen.getByRole('tab', { name: 'Sandboxes & Usage' }));
       await flush();
       expect(client.adminUsageMetrics.create).toHaveBeenCalledTimes(1);
     }
     // The completed admission is retained; only the selected job may be polled.
     fireEvent.click(screen.getByRole('button', { name: 'Usage time range' }));
-    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Last 7 days' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Apply usage filters' }));
+    fireEvent.click(screen.getByRole('option', { name: 'Last 7 days' }));
+    expect(screen.queryByRole('button', { name: 'Apply usage filters' })).toBeNull();
     await flush();
     expect(client.adminUsageMetrics.create).toHaveBeenCalledTimes(2);
-    const tab = screen.getByRole('tab', { name: 'Sandboxes & usage' });
+    const tab = screen.getByRole('tab', { name: 'Sandboxes & Usage' });
     fireEvent.mouseEnter(tab);
     fireEvent.focus(tab);
     await flush();
@@ -53,7 +54,7 @@ it.each([false, true])(
 );
 
 it('adopts an in-flight prefetch when the usage dashboard opens', async () => {
-  window.history.replaceState(null, '', '/operations?tab=activity');
+  window.history.replaceState(null, '', '/operations?tab=settings');
   const client = operatorClient();
   let resolve!: (report: ReturnType<typeof reportFixture>) => void;
   client.adminUsageMetrics.create.mockReturnValue(
@@ -62,11 +63,11 @@ it('adopts an in-flight prefetch when the usage dashboard opens', async () => {
     }),
   );
   const view = render(
-    <Operations client={client} capabilities={['read_all_sandboxes', 'read_activity_log']} />,
+    <Operations client={client} capabilities={['read_all_sandboxes', 'configure_platform']} />,
   );
   await flush();
   const signal = client.adminUsageMetrics.create.mock.calls[0]![1].signal as AbortSignal;
-  fireEvent.click(screen.getByRole('tab', { name: 'Sandboxes & usage' }));
+  fireEvent.click(screen.getByRole('tab', { name: 'Sandboxes & Usage' }));
   await flush();
   expect(signal.aborted).toBe(false);
   expect(client.adminUsageMetrics.create).toHaveBeenCalledTimes(1);

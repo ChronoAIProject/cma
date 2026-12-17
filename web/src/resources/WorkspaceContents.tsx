@@ -1,24 +1,30 @@
+import pageStyles from '../sandbox/SandboxPage.module.css';
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { useAccessSummaries } from './useAccessSummaries';
 import { SkeletonRows } from '../ui/Skeleton';
 import { ResourceAccessSummary, ResourceAccessDetails } from './ResourceAccessSummary';
-import { useMemo, useState, type ReactNode } from 'react';
-import { ApiError } from '@cma/client';
+import { useState, type ReactNode } from 'react';
 import type { ResourceViewsClient } from './client';
 import { routePath, type AppRoute } from '../routing/routes';
 import { PageHeader } from '../ui/PageHeader';
+import { Section } from '../ui/Section';
 import { StatusBadge } from '../ui/Badge';
 import { useDocumentTitle } from '../ui/useDocumentTitle';
-import { useAuthorizedRead } from './useAuthorizedRead';
-import { loadWorkspace } from './loadHierarchy';
+import { useWorkspaceHierarchy } from '../data/resourceAccess';
 import { ResourceLink } from './ResourceLink';
 import { statusLabel } from '../vocabulary/status';
 import { resourceCount } from '../vocabulary/count';
-import { IconChevronDownOutline14, IconChevronRightOutline14 } from '../ui/icons';
-import '../sandbox/SandboxPage.css';
+import {
+  IconChevronDownOutline14,
+  IconChevronRightOutline14,
+  IconRefreshOutline16,
+} from '../ui/icons';
 import './SharedHierarchy.css';
 import { Button } from '../ui/Button';
+import { ResourceAccessRetry } from './ResourceAccessRetry';
 import { useChannelFacts } from './useChannelFacts';
 import { channelLabel } from './channelLabels';
+import { environmentName } from '../sandbox/environmentDisplay';
 
 export function WorkspaceBranch({
   client,
@@ -37,14 +43,15 @@ export function WorkspaceBranch({
 }) {
   const [open, setOpen] = useState(false);
   return (
-    <li className="sandbox-page__workspace">
-      <div className="sandbox-page__header">
+    <li className={pageStyles['sandbox-page__workspace']}>
+      <div className={pageStyles['sandbox-page__header']}>
         <h3>
           <ResourceLink route={{ kind: 'workspace', workspaceId: id }} onNavigate={onNavigate}>
             {name}
           </ResourceLink>
         </h3>
         <Button
+          variant="outline"
           size="sm"
           icon={open ? <IconChevronDownOutline14 /> : <IconChevronRightOutline14 />}
           aria-label={`${open ? 'Hide' : 'Show'} Agents in ${name}`}
@@ -86,23 +93,7 @@ export function WorkspaceContents({
   readonly onNavigate: (route: AppRoute) => void;
   readonly onAccessChanged?: () => void;
 }) {
-  const read = useMemo(
-    () => async (signal: AbortSignal) => {
-      try {
-        return await loadWorkspace(client, id, signal, sandboxId);
-      } catch (error) {
-        if (
-          !signal.aborted &&
-          error instanceof ApiError &&
-          [401, 403, 404, 409].includes(error.status)
-        )
-          onAccessChanged?.();
-        throw error;
-      }
-    },
-    [client, id, sandboxId, onAccessChanged],
-  );
-  const current = useAuthorizedRead(read);
+  const current = useWorkspaceHierarchy(client, id, sandboxId, onAccessChanged);
   // Once classified as the viewer's own, stay on the owner page while access
   // is revalidated, so its state and reads are not torn down each time; only
   // a failed check returns to this classification.
@@ -142,22 +133,42 @@ export function WorkspaceContents({
     return <SkeletonRows rows={2} label="Loading authorized Workspace" />;
   if (current.state.status === 'error')
     return (
-      <section className="sandbox-page" role="alert">
+      <section className={pageStyles['sandbox-page']} role="alert">
         <h1>Workspace unavailable</h1>
-        <p>{current.state.message}</p>
-        <Button onClick={current.reload}>Check Workspace access</Button>
+        <p>
+          {sandboxId === undefined
+            ? current.state.message
+            : 'Check Workspace access and try again.'}
+        </p>
+        <ResourceAccessRetry
+          pending={current.retrying}
+          retryAt={current.state.retryAt}
+          onRetry={current.reload}
+        >
+          Check Workspace access
+        </ResourceAccessRetry>
       </section>
     );
   const workspace = current.state.value.detail;
   const agents = (
     <>
-      <ul className="sandbox-page__agents">
+      {accessSummaries.pending ? (
+        <AsyncStatus as="p" live="polite" className="sr-only">
+          Checking Agent access…
+        </AsyncStatus>
+      ) : null}
+      <ul
+        className={pageStyles['sandbox-page__agents']}
+        aria-busy={accessSummaries.pending || undefined}
+      >
         {workspace.agents.map((agent) => (
           <li key={agent.id}>
-            <div className="sandbox-page__header">
+            <div className={pageStyles['sandbox-page__header']}>
               <h3>
                 <ResourceLink route={{ kind: 'agent', agentId: agent.id }} onNavigate={onNavigate}>
-                  {agent.title?.trim() || 'Untitled agent'}
+                  {sandboxId === undefined
+                    ? agent.title?.trim() || 'Untitled agent'
+                    : environmentName(agent.title, agent.id, 'Untitled agent')}
                 </ResourceLink>
               </h3>
               <span>{statusLabel(agent.status)}</span>
@@ -174,7 +185,11 @@ export function WorkspaceContents({
     <ul className="shared-hierarchy__worktrees" aria-label="Workspace Worktrees">
       {workspace.worktrees.map((worktree) => (
         <li key={worktree.id}>
-          <span>{worktree.name}</span>
+          <span>
+            {sandboxId === undefined
+              ? worktree.name
+              : environmentName(worktree.name, worktree.id, 'Worktree')}
+          </span>
           <span>{statusLabel(worktree.status)}</span>
         </li>
       ))}
@@ -192,7 +207,7 @@ export function WorkspaceContents({
       </div>
     );
   return (
-    <section className="sandbox-page">
+    <section className={pageStyles['sandbox-page']}>
       <PageHeader
         breadcrumb={[
           {
@@ -205,16 +220,20 @@ export function WorkspaceContents({
         title={workspace.name}
         badge={<StatusBadge status={workspace.status} live />}
         description={<ResourceAccessDetails client={client} access={current.state.value.access} />}
-        actions={<Button onClick={current.reload}>Refresh Workspace access</Button>}
+        actions={
+          <Button
+            variant="outline"
+            size="sm"
+            icon={<IconRefreshOutline16 />}
+            aria-label="Refresh Workspace access"
+            onClick={current.reload}
+          >
+            Refresh
+          </Button>
+        }
       />
-      <section className="sandbox-page__band">
-        <h2>Agents</h2>
-        {agents}
-      </section>
-      <section className="sandbox-page__band">
-        <h2>Worktrees</h2>
-        {worktrees}
-      </section>
+      <Section title="Agents">{agents}</Section>
+      <Section title="Worktrees">{worktrees}</Section>
     </section>
   );
 }

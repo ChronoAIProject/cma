@@ -1,10 +1,12 @@
-//! Concrete opt-in scheduler executor. Accepted/uncertain starts are never reposted.
+//! Fenced scheduler execution. Accepted responses replay through GET only.
 use super::{
     replay_projection::ReplayProjection,
+    retained_recovery::RetainedRecovery,
     scheduler::{Disposition, TargetExecutor, WorkItem},
     DispatchOutcome, ExecutionError, FrameDelivery, FrozenTurn, HttpExecutionPort, Journal, Lease,
     ReattachError, RoutedDelivery, ToolReplyStatus,
 };
+use crate::telemetry::routed_turn;
 use crate::{
     telemetry::turn_trace::{BoundOperation, Outcome, Stage},
     turns::tracker::TurnTracker,
@@ -13,6 +15,10 @@ use crate::{
 use futures_util::future::BoxFuture;
 use std::{sync::Arc, time::Duration};
 use tokio::time::Instant;
+#[path = "executor_batch.rs"]
+mod batch;
+#[path = "executor_replay.rs"]
+mod replay;
 #[path = "executor_tools.rs"]
 mod tools;
 
@@ -29,7 +35,10 @@ pub struct RoutedTargetExecutor {
     tracker: Arc<TurnTracker>,
     worker: String,
     failure_text: String,
-    pub(super) frame_limit: usize,
+    acknowledgement_text: String,
+    preparation_acknowledgement: bool,
+    retained_recovery: Option<RetainedRecovery>,
+    pub(crate) frame_limit: usize,
     pub(super) renew_interval: Duration,
     pub(super) invocation_bound: Duration,
 }
@@ -51,53 +60,132 @@ impl RoutedTargetExecutor {
             tracker,
             worker: format!("routed-{}", uuid::Uuid::new_v4()),
             failure_text: config.failure_text.clone(),
+            acknowledgement_text: config.ack_text.clone(),
+            preparation_acknowledgement: false,
+            retained_recovery: None,
             frame_limit: MAX_FRAMES,
             renew_interval,
             invocation_bound: INVOCATION_BOUND,
         }
     }
+    pub(crate) fn with_legacy_recovery_pacing(mut self) -> Self {
+        self.retained_recovery = Some(RetainedRecovery::new());
+        self
+    }
+
+    pub(crate) fn with_preparation_acknowledgement(mut self, enabled: bool) -> Self {
+        self.preparation_acknowledgement = enabled;
+        self
+    }
+
     async fn run(&self, work: &WorkItem) -> Result<Disposition, ExecutionError> {
-        let dispatcher = self.port.clone().dispatcher();
+        let recovery = self.retained_recovery.as_ref();
+        if recovery.is_some_and(|recovery| recovery.is_deferred(&work.target_id)) {
+            return Ok(Disposition::Settled);
+        }
+        let dispatcher = self
+            .port
+            .clone()
+            .dispatcher()
+            .with_readiness_acknowledgement(
+                self.delivery.coordinator.clone(),
+                &self.acknowledgement_text,
+                self.preparation_acknowledgement,
+            )
+            .with_failure_text(&self.failure_text);
         let journal = dispatcher.journal();
         let outcome = dispatcher
-            .dispatch(&work.identity, &work.target_id, &self.worker)
+            .dispatch_with_recovery(
+                &work.identity,
+                &work.target_id,
+                &self.worker,
+                recovery,
+                work.admitted.as_ref(),
+            )
             .await?;
         let DispatchOutcome::Replay {
             mut lease,
             body,
-            response_id,
-            durable_cursor,
+            plan,
+            ..
         } = outcome
         else {
             return Ok(match outcome {
-                DispatchOutcome::Retry => Disposition::Retry(RETRY),
-                DispatchOutcome::Terminal(super::Phase::Refused { code })
-                    if code == super::expiry::EXPIRED_BEFORE_START =>
-                {
-                    self.delivery
-                        .report_expired_before_start(&work.identity, &work.target_id)
-                        .await?;
+                DispatchOutcome::Retry(delay) => Disposition::Retry(delay),
+                DispatchOutcome::Terminal(phase) => {
+                    if let super::Phase::Refused { ref code } = phase {
+                        if code == super::expiry::EXPIRED_BEFORE_START {
+                            self.delivery
+                                .report_expired_before_start(&work.identity, &work.target_id)
+                                .await?;
+                        } else if recovery.is_none() {
+                            self.delivery
+                                .report_refused(&work.identity, &work.target_id, code)
+                                .await?;
+                        }
+                    }
+                    if let Some(recovery) = recovery {
+                        recovery.defer(&work.target_id);
+                    }
                     Disposition::Settled
                 }
                 _ => Disposition::Settled,
             });
         };
-        let result = self
-            .replay(
+        let context = self
+            .delivery
+            .capture_replay_plan(plan, &lease, *body)
+            .await?;
+        let deadline = journal.execution_deadline(&lease)?;
+        let mut released = false;
+        let mut association = None;
+        let result = match tokio::time::timeout_at(
+            deadline,
+            self.replay(
                 work,
-                journal,
+                &dispatcher,
                 &mut lease,
-                &body,
-                response_id,
-                durable_cursor,
-            )
-            .await;
+                &context,
+                &mut released,
+                &mut association,
+            ),
+        )
+        .await
+        {
+            Ok(result) => result,
+            Err(_) => {
+                replay::persist_association(&mut association, journal, &mut lease).await?;
+                if released {
+                    Ok(Disposition::Settled)
+                } else {
+                    dispatcher
+                        .timeout_replay(&work.identity, &work.target_id, &mut lease)
+                        .await
+                        .map(|_| Disposition::Settled)
+                }
+            }
+        };
+        let result = result.map(|outcome| match outcome {
+            Disposition::Retry(delay) => {
+                Disposition::Retry(delay.min(deadline.saturating_duration_since(Instant::now())))
+            }
+            other => other,
+        });
+        if let Some(recovery) = recovery {
+            if matches!(
+                result,
+                Err(ExecutionError::AuthorityChanged | ExecutionError::Expired)
+            ) && lease.state.event_expires_at <= (journal.clock)()
+            {
+                recovery.defer(&work.target_id);
+            }
+        }
         // A failed release leaves the bounded lease as the recovery authority.
         // In particular, never attempt to overwrite a newer owner's record.
         if journal.partitions.is_some() {
             let pending = self
                 .delivery
-                .retained_reply_observation(&work.identity, &work.target_id)
+                .retained_reply_observation(&work.identity, &work.target_id, None)
                 .await;
             if matches!(pending, Ok((ToolReplyStatus::Pending, Some(_)))) {
                 let _ = self.wait_for_tool(work, journal, &mut lease).await;
@@ -106,210 +194,22 @@ impl RoutedTargetExecutor {
             // live scope. Only proved absence of Pending authorizes release.
             if matches!(
                 self.delivery
-                    .retained_reply_observation(&work.identity, &work.target_id)
+                    .retained_reply_observation(&work.identity, &work.target_id, None)
                     .await,
                 Ok((_, None))
             ) {
                 let _ = journal.release(&mut lease).await;
             }
-        } else {
+        } else if !released {
             let _ = journal.release(&mut lease).await;
         }
         result
     }
-    async fn replay(
-        &self,
-        work: &WorkItem,
-        journal: &Journal,
-        lease: &mut Lease,
-        body: &FrozenTurn,
-        response_id: String,
-        durable_cursor: Option<u64>,
-    ) -> Result<Disposition, ExecutionError> {
-        journal.renew(lease).await?;
-        let mut projection = match tokio::time::timeout(GET_BOUND, journal.load_projection(lease))
-            .await
-        {
-            Ok(Ok(Some(projection))) => projection,
-            Ok(Ok(None)) if durable_cursor.is_none() => ReplayProjection::new(response_id.clone()),
-            Ok(Ok(None)) => return Err(ExecutionError::Corrupt),
-            Ok(Err(error)) => return Err(error),
-            Err(_) => return Ok(Disposition::Retry(RETRY)),
-        };
-        if projection.terminal_acknowledged(lease) {
-            journal
-                .project_execution(&work.identity, body.delivery.consumer.as_str(), lease)
-                .await?;
-            journal.complete(lease, &response_id).await?;
-            journal
-                .observe(
-                    &work.identity,
-                    crate::activity::Change::settled(
-                        body.delivery.consumer.as_str(),
-                        response_id.clone(),
-                    ),
-                )
-                .await;
-            return Ok(Disposition::Settled);
-        }
-        if lease.state.delivery.as_ref().is_some_and(|v| {
-            matches!(
-                v.status,
-                super::DeliveryStatus::Unknown | super::DeliveryStatus::Partial { .. }
-            )
-        }) {
-            return Ok(Disposition::Settled);
-        }
-        if matches!(
-            self.delivery
-                .tool_reply_status(&work.identity, &work.target_id, lease, body)
-                .await?,
-            ToolReplyStatus::Unknown
-        ) {
-            return Ok(Disposition::Settled);
-        }
-        let started = Instant::now();
-        let mut observed = 0;
-        let mut trace = BoundOperation::start(projection.trace.get(), Stage::Replay);
-        for _ in 0..MAX_RECONNECTS {
-            if started.elapsed() >= self.invocation_bound {
-                break;
-            }
-            journal.renew(lease).await?;
-            let mut attached = match tokio::time::timeout(
-                GET_BOUND,
-                self.port.reattach(
-                    &work.identity,
-                    &work.target_id,
-                    lease,
-                    projection.native_agent_id.as_deref(),
-                ),
-            )
-            .await
-            {
-                Ok(Ok(attached)) => attached,
-                Ok(Err(ReattachError::Execution(error))) => return Err(error),
-                Ok(Err(ReattachError::Provider(_))) | Err(_) => continue,
-            };
-            journal.renew(lease).await?;
-            // Retain the canonical association with the existing projection
-            // writes only. A later snapshot or attempt cannot replace it.
-            if let Some(association) = attached.snapshot.trace {
-                projection.trace.bind(association);
-            }
-            if trace.is_none() {
-                trace = BoundOperation::start(projection.trace.get(), Stage::Replay);
-            }
-            if projection.native_agent_id.is_none() {
-                projection.native_agent_id = Some(attached.snapshot.native_agent_id);
-                journal.save_projection(lease, &projection).await?;
-                let mut change = crate::activity::Change::state(
-                    body.delivery.consumer.as_str(),
-                    crate::activity::ConsumerState::Accepted,
-                    Some(response_id.clone()),
-                );
-                change.agent_id = projection.native_agent_id.clone();
-                journal.observe(&work.identity, change).await;
-            }
-            loop {
-                if started.elapsed() >= self.invocation_bound || observed >= self.frame_limit {
-                    return Ok(Disposition::Retry(RETRY));
-                }
-                let mut frame =
-                    match tokio::time::timeout(self.renew_interval, attached.stream.events.recv())
-                        .await
-                    {
-                        Ok(Some(Ok(frame))) => frame,
-                        Ok(Some(Err(_))) | Ok(None) => break,
-                        Err(_) => {
-                            journal.renew(lease).await?;
-                            continue;
-                        }
-                    };
-                observed += 1;
-                // Preserve the persisted diagnostic hash mode across a flag
-                // rollback, without regenerating IDs or requiring new headers.
-                projection.retain_trace_contract(&mut frame);
-                journal.renew(lease).await?;
-                let effect = if let Some(effect) = projection.pending_effect(&frame)? {
-                    effect
-                } else {
-                    let durable_reply = if projection.needs_tool_receipt(&frame, body) {
-                        match self
-                            .delivery
-                            .tool_reply_status(&work.identity, &work.target_id, lease, body)
-                            .await?
-                        {
-                            ToolReplyStatus::None => false,
-                            ToolReplyStatus::Confirmed => true,
-                            ToolReplyStatus::Pending if journal.partitions.is_some() => {
-                                match self.wait_for_tool(work, journal, lease).await? {
-                                    ToolReplyStatus::Confirmed => true,
-                                    ToolReplyStatus::Unknown => return Ok(Disposition::Settled),
-                                    ToolReplyStatus::Pending => {
-                                        return Ok(Disposition::Retry(RETRY))
-                                    }
-                                    ToolReplyStatus::None => false,
-                                }
-                            }
-                            ToolReplyStatus::Pending => return Ok(Disposition::Retry(RETRY)),
-                            ToolReplyStatus::Unknown => return Ok(Disposition::Settled),
-                        }
-                    } else {
-                        false
-                    };
-                    let tool_replied = durable_reply
-                        || self.tracker.has_tool_reply(
-                            body.event_context.event_ref.as_str(),
-                            (journal.clock)(),
-                        );
-                    let effect =
-                        projection.project(&frame, body, tool_replied, &self.failure_text)?;
-                    journal.save_projection(lease, &projection).await?;
-                    effect
-                };
-                if trace.is_none() {
-                    trace = BoundOperation::start(projection.trace.get(), Stage::Replay);
-                }
-                let delivery = self.deliver_with_tool_wait(work, journal, lease, &frame, effect);
-                let delivered = match &trace {
-                    Some(trace) => trace.within(delivery).await,
-                    None => delivery.await,
-                }?;
-                match delivered {
-                    FrameDelivery::Unknown => return Ok(Disposition::Settled),
-                    FrameDelivery::Settled { .. } => {}
-                }
-                if projection.terminal_acknowledged(lease) {
-                    journal
-                        .project_execution(&work.identity, body.delivery.consumer.as_str(), lease)
-                        .await?;
-                    journal.complete(lease, &response_id).await?;
-                    journal
-                        .observe(
-                            &work.identity,
-                            crate::activity::Change::settled(
-                                body.delivery.consumer.as_str(),
-                                response_id.clone(),
-                            ),
-                        )
-                        .await;
-                    if let Some(trace) = trace {
-                        trace.finish(Outcome::Completed);
-                    }
-                    return Ok(Disposition::Settled);
-                }
-            }
-            // EOF, malformed/truncated replay, or observation errors retain the
-            // accepted response and committed cursor. Reconnect uses GET only.
-        }
-        Ok(Disposition::Retry(RETRY))
-    }
 }
 impl TargetExecutor for RoutedTargetExecutor {
     fn execute<'a>(&'a self, work: &'a WorkItem) -> BoxFuture<'a, Disposition> {
-        Box::pin(async move {
-            match self.run(work).await {
+        Box::pin(routed_turn::observe_execution(async move {
+            match Box::pin(self.run(work)).await {
                 Ok(result) => result,
                 Err(error) => {
                     tracing::warn!(target_sha256 = %super::storage::hash(work.target_id.as_bytes()), ?error, "routed execution deferred");
@@ -322,6 +222,20 @@ impl TargetExecutor for RoutedTargetExecutor {
                     }
                 }
             }
-        })
+        }))
     }
+}
+
+fn progress_due(journal: &Journal, lease: &Lease, body: &FrozenTurn) -> Option<Instant> {
+    let delay = body.delivery.policy.ack_after_ms;
+    if delay == 0 || !body.delivery.destination.is_origin() {
+        return None;
+    }
+    let now = (journal.clock_ms)();
+    let accepted = lease.state.accepted_at_ms.unwrap_or(now);
+    let remaining = accepted
+        .saturating_add(i64::from(delay))
+        .saturating_sub(now)
+        .max(0);
+    Some(Instant::now() + Duration::from_millis(remaining as u64))
 }

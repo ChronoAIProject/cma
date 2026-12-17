@@ -1,4 +1,5 @@
 //! A callback has one original owner, even after restart, rename or credential rotation.
+use crate::routed_harness::{compose_test_routed, RoutedTestDeps};
 #[path = "lark_forms.rs"]
 mod lark_forms;
 #[path = "support.rs"]
@@ -8,10 +9,7 @@ use super::{
     consumer_support::{reviewer, reviewer_key},
     relay_support::now,
 };
-use cmaeg::{
-    ingress::launch::{LaunchOutcome, TurnLauncher},
-    turns::TurnRunner,
-};
+use cmaeg::ingress::launch::{LaunchOutcome, TurnLauncher};
 use cmaeg_core::{activity::ActivityKind, ids::IdempotencyKey, seal::open_interaction};
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -147,13 +145,13 @@ async fn callback_runs_the_named_provider_with_rotated_key_and_original_conversa
     let conversation = request.conversation_id.clone();
     let (sender, mut commands) = tokio::sync::mpsc::channel(32);
     let delivery = Arc::new(cmaeg::delivery::router::ShardedScheduler::new(sender));
-    let provider =
-        super::fake_provider::FakeProvider::start(super::fake_provider::FakeProviderConfig {
-            missing_turn_once: true,
+    let provider = super::fake_provider::FakeProvider::start_routed(
+        super::fake_provider::FakeProviderConfig {
             ..Default::default()
-        })
-        .await;
-    let registry = cmaeg::providers::ProviderRegistry::parse(&json!([{"slug":"cma_codex","base_url":provider.base_url(),"kind":"responses_http","paths":{"agent_card":"/.well-known/agent-card.json","binding":"/api/v1/cmaeg/bindings/{binding_id}","conversation":"/api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}","responses":"/api/v2/responses"},"max_inflight":1}]).to_string()).unwrap();
+        },
+    )
+    .await;
+    let registry = cmaeg::providers::ProviderRegistry::parse(&json!([{"slug":"cma_codex","base_url":provider.base_url(),"kind":"responses_http","paths":{"agent_card":"/.well-known/agent-card.json","binding":"/api/v1/cmaeg/bindings/{binding_id}","conversation":"/api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}","responses":"/api/v2/responses","recovery":{"response":"/api/v2/responses/{response_id}","events":"/api/v2/responses/{response_id}/events"}},"max_inflight":1}]).to_string()).unwrap();
     let providers = Arc::new(
         cmaeg::providers::ProviderClient::new(
             registry,
@@ -163,25 +161,33 @@ async fn callback_runs_the_named_provider_with_rotated_key_and_original_conversa
         )
         .unwrap(),
     );
-    let runner = TurnRunner::new(
-        providers,
-        cards.app.state.tracker.clone(),
-        delivery,
+    let records = crate::fake_cma::FakeCma::start(false).await;
+    let runner = compose_test_routed(
+        RoutedTestDeps {
+            records: cmaeg::records::RecordClient::new(&records.base_url, "cma-service").unwrap(),
+            keys: cards.app.state.keys.clone(),
+            providers,
+            authority: Arc::new(cards.app.state.resolver.clone()),
+            delivery,
+            tracker: cards.app.state.tracker.clone(),
+            custom: cmaeg::delivery::custom::CustomDelivery::new(
+                "https://gateway.example".into(),
+                Arc::default(),
+            ),
+        },
         Default::default(),
     );
     let before = provider.log().len();
     assert!(matches!(
         runner.launch(request).await,
-        LaunchOutcome::Accepted { .. }
+        LaunchOutcome::Admitted { .. }
     ));
-    while let Some(command) = commands.recv().await {
-        if matches!(
-            command,
-            cmaeg::delivery::intents::DeliveryCommand::StreamOutcome { .. }
-        ) {
-            break;
-        }
-    }
+    let command = tokio::time::timeout(std::time::Duration::from_secs(5), commands.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    crate::routed_harness::confirm_delivery(command).await;
+    records.routed_settled(&cards.app.state.keys).await;
     let log = provider.log();
     let calls = &log[before..];
     assert!(calls.iter().any(|r| r.path
@@ -198,8 +204,8 @@ async fn callback_runs_the_named_provider_with_rotated_key_and_original_conversa
         .collect();
     assert_eq!(
         responses.len(),
-        2,
-        "missing conversation is ensured once before retry"
+        1,
+        "conversation is ensured before the single durable submission"
     );
     let body: Value = serde_json::from_str(&responses[0].body).unwrap();
     assert_eq!(body["conversation"], conversation.as_str());

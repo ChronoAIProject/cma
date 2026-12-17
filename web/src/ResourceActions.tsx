@@ -1,28 +1,44 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useFundingDispatchGuard } from './data/useFundingDispatchGuard';
+import { fundingActionMessage, type FundingActionMessage } from './data/fundingActionMessage';
+import { useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import { SandboxFundingError } from '@cma/client';
+import { useSandboxFunding } from './data/sandboxStanding';
 import type { ResourceChange } from './agent/resourceChange';
 import { Presence } from './ui/Presence';
 import type { CmaWebClient } from './api/client';
 import { CommandKeys } from './api/client';
-import type { TreeAction } from './shell/Tree';
+import { invalidateSandboxRead } from './api/detailReads';
+import type { TreeAction, TreePermissions } from './shell/Tree';
+import type { NavigationState } from './shell/navigation';
 import { StopAgentDialog } from './agent/StopAgentDialog';
 import { DeletionDialog } from './DeletionDialog';
 import { useConnectionGate } from './connections/useConnectionGate';
 import {
   restoreDeletion,
-  deletionTarget,
   type DeleteAction,
   type DeletionRequest,
+  type AgentDeletionPermissions,
 } from './deletion';
 import { restoreDeletions } from './deletionRecovery';
+import type { DeletionSettlements } from './useDeletionNoticeReconciliation';
+import { useDeletionReceipts } from './useDeletionReceipts';
+import { DeletionProgress, deletionReturnFocus } from './DeletionProgress';
 import {
-  reconcileDeletionRequests,
-  sameDeletionRequest,
-  type DeletionSettlements,
-} from './useDeletionNoticeReconciliation';
-import { Button } from './ui/Button';
+  useDeletionNotice,
+  useDeletionToast,
+  type DeletionNoticeContext,
+} from './useDeletionNotice';
 import { useHistoryExport } from './agent/useHistoryExport';
 import type { AppRoute } from './routing/routes';
-import { SandboxActionStatus, type SandboxActionRequest } from './sandbox/SandboxActionStatus';
+import { SandboxActionObservations } from './sandbox/SandboxActionObservations';
+import {
+  publishSandboxActionToast,
+  sandboxActionResource,
+  type SandboxActionRequest,
+} from './sandbox/sandboxActionRequest';
+import { invalidateToasts, publishToast, setToastScope } from './state/toasts';
+import { useAcceptedDeletionChecks } from './data/acceptedDeletionChecks';
+import { useQuerySession } from './data/queryIdentity';
 
 export type CreateAction =
   | Extract<TreeAction, { kind: 'new_agent' | 'new_workspace' }>
@@ -40,38 +56,81 @@ export function useResourceActions(
   viewerId = 'current',
   onNavigate?: (route: AppRoute) => void,
   enabled = true,
+  agentPermissions?: AgentDeletionPermissions &
+    Partial<Pick<TreePermissions, 'deleteSandbox' | 'removeWorkspace'>>,
   settlements?: DeletionSettlements,
+  noticeContext: DeletionNoticeContext = { view: '', environment: true },
+  recheckEpoch?: number,
+  navigation?: NavigationState,
 ) {
-  // Commands may settle after navigation; target matching belongs to the current view.
+  const funding = useSandboxFunding();
+  const canSpend = useFundingDispatchGuard();
   const changed = useRef(onChanged);
   useLayoutEffect(() => {
     changed.current = onChanged;
   }, [onChanged]);
   const [deletion, setDeletion] = useState<
-    { request: DeletionRequest; restored: boolean } | undefined
+    | {
+        request: DeletionRequest;
+        restored: boolean;
+        owner: string;
+        getReturnFocus?: () => HTMLElement | null;
+      }
+    | undefined
   >(() => {
     const request = restoreDeletion(viewerId);
-    return request === undefined || request.accepted ? undefined : { request, restored: true };
+    return request === undefined || request.accepted
+      ? undefined
+      : { request, restored: true, owner: viewerId };
   });
-  const [deletionRequests, setDeletionRequests] = useState(() => restoreDeletions(viewerId));
-  const settled =
-    settlements?.client === client && settlements.viewerId === viewerId ? settlements.requests : [];
-  const [deletionScope, setDeletionScope] = useState({ viewerId, settlements });
-  if (deletionScope.viewerId !== viewerId || deletionScope.settlements !== settlements) {
-    setDeletionScope({ viewerId, settlements });
-    setDeletionRequests((current) =>
-      reconcileDeletionRequests(
-        deletionScope.viewerId === viewerId ? current : [],
-        restoreDeletions(viewerId),
-        settled,
-      ),
-    );
-  }
-  const refreshDeletions = () => {
-    setDeletionRequests((current) =>
-      reconcileDeletionRequests(current, restoreDeletions(viewerId), settled),
-    );
+  const { ready: sessionReady, signal: sessionSignal } = useQuerySession();
+  const verifiedEpoch = sessionReady ? recheckEpoch : undefined;
+  const authEpoch = recheckEpoch ?? 0;
+  const authorized = enabled && sessionReady;
+  const deleteAllowed = (action: DeleteAction) =>
+    (action.kind === 'delete_sandbox'
+      ? agentPermissions?.deleteSandbox
+      : action.kind === 'remove_workspace'
+        ? agentPermissions?.removeWorkspace
+        : agentPermissions?.deleteAgent) !== false;
+  if (
+    deletion &&
+    (deletion.owner !== viewerId ||
+      (sessionSignal &&
+        authorized &&
+        !deletion.request.accepted &&
+        !deleteAllowed(deletion.request.action)))
+  )
+    setDeletion(undefined);
+  const authority = useMemo(
+    () => ({ client, viewerId, authEpoch, authorized }),
+    [client, viewerId, authEpoch, authorized],
+  );
+  const currentAuthority = useRef<typeof authority>(undefined);
+  useLayoutEffect(() => {
+    currentAuthority.current = authority;
+    return () => {
+      currentAuthority.current = undefined;
+      invalidateToasts({ viewerId, authEpoch, resourcePrefix: 'agent-manager:' });
+    };
+  }, [authority, viewerId, authEpoch]);
+  const { deletionRequests, isStopped, refreshDeletions, changeReceipt, findReceipt } =
+    useDeletionReceipts(client, viewerId, authorized, settlements);
+  useAcceptedDeletionChecks(client, viewerId, verifiedEpoch, deletionRequests);
+  const notice = useDeletionNotice(viewerId, deletionRequests, noticeContext);
+  const queueReturnFocus = useRef<(() => HTMLElement | null) | undefined>(undefined);
+  const openDeletionList = (event?: MouseEvent<HTMLButtonElement>) => {
+    if (noticeDisabled) return;
+    queueReturnFocus.current = deletionReturnFocus(event?.currentTarget ?? document.activeElement);
+    notice.openList();
   };
+  const reopenDeletion = (request: DeletionRequest, getReturnFocus = deletionReturnFocus()) =>
+    setDeletion({
+      request: restoreDeletions(viewerId).find((item) => item.key === request.key) ?? request,
+      restored: true,
+      owner: viewerId,
+      getReturnFocus,
+    });
   const [stopping, setStopping] = useState<{ agentId: string; key: string }>();
   const [sandboxRequests, setSandboxRequests] = useState<readonly SandboxActionRequest[]>([]);
   const setSandboxRequest = (request: SandboxActionRequest) =>
@@ -79,6 +138,9 @@ export function useResourceActions(
       ...current.filter((item) => item.action.sandboxId !== request.action.sandboxId),
       request,
     ]);
+  const currentSandboxRequests = sandboxRequests.filter(
+    (request) => request.scope.viewerId === viewerId && request.scope.authEpoch === authEpoch,
+  );
   const deletingSandboxIds = new Set(
     deletionRequests.flatMap((request) =>
       request.accepted && request.action.kind === 'delete_sandbox'
@@ -87,14 +149,15 @@ export function useResourceActions(
     ),
   );
   const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string>();
+  const [error, setError] = useState<string | FundingActionMessage>();
   const keys = useRef(new CommandKeys());
   const inFlight = useRef(false);
   const connectionScope = useMemo(() => ({ client, viewerId }), [client, viewerId]);
   const connections = useConnectionGate(enabled, connectionScope);
-  const history = useHistoryExport(client, viewerId, enabled);
+  const history = useHistoryExport(client, viewerId, authorized, authority);
   const execute = async (action: LifecycleAction) => {
-    if (!enabled || inFlight.current) return;
+    if (currentAuthority.current !== authority || !authorized || inFlight.current) return;
+    if (action.kind === 'revive_sandbox' && !canSpend()) return;
     inFlight.current = true;
     setPending(true);
     setError(undefined);
@@ -103,19 +166,31 @@ export function useResourceActions(
     const options = { idempotencyKey: keys.current.for(scope) };
     const sandboxAction =
       action.kind === 'pause_sandbox' || action.kind === 'revive_sandbox' ? action : undefined;
-    if (sandboxAction)
+    const toastScope = sandboxAction
+      ? {
+          viewerId,
+          authEpoch,
+          resource: sandboxActionResource(sandboxAction.sandboxId),
+          stateRevision: `${sandboxAction.kind === 'pause_sandbox' ? 'paused' : 'active'}:${options.idempotencyKey}`,
+        }
+      : undefined;
+    if (sandboxAction && toastScope) {
+      setToastScope(toastScope);
       setSandboxRequest({
         action: sandboxAction,
         key: options.idempotencyKey,
         phase: 'submitting',
+        scope: toastScope,
       });
+    }
     try {
+      let acceptedRevision: number | undefined;
       switch (action.kind) {
         case 'pause_sandbox':
-          await client.pauseSandbox(action.sandboxId, options);
+          acceptedRevision = await client.pauseSandbox(action.sandboxId, options);
           break;
         case 'revive_sandbox':
-          await client.reviveSandbox(action.sandboxId, options);
+          acceptedRevision = await client.reviveSandbox(action.sandboxId, options);
           break;
         case 'delete_sandbox':
           await client.deleteSandbox(action.sandboxId, options);
@@ -131,28 +206,62 @@ export function useResourceActions(
           break;
       }
       keys.current.settle(scope);
-      if (sandboxAction)
+      if (currentAuthority.current !== authority) return;
+      if (sandboxAction && toastScope) {
+        invalidateSandboxRead(client, sandboxAction.sandboxId);
         setSandboxRequest({
           action: sandboxAction,
           key: options.idempotencyKey,
           phase: 'accepted',
+          acceptedRevision,
+          scope: toastScope,
         });
+        publishSandboxActionToast(sandboxAction, toastScope, { kind: 'accepted' });
+      }
       changed.current(action);
     } catch (failure: unknown) {
-      if (sandboxAction)
+      if (currentAuthority.current !== authority) return;
+      if (failure instanceof SandboxFundingError && sandboxAction?.kind === 'revive_sandbox') {
+        funding?.reportRefusal(failure);
+        const recovering = sandboxRequests.some(
+          ({ key, phase }) => key === options.idempotencyKey && phase === 'uncertain',
+        );
+        if (!recovering) {
+          keys.current.settle(scope);
+          setSandboxRequests((requests) =>
+            requests.filter(({ key }) => key !== options.idempotencyKey),
+          );
+          setError({
+            kind: 'sandbox-funding-refusal',
+            status: failure.status,
+            action: 'resume',
+            scope: funding?.scope,
+          });
+          return;
+        }
+      }
+      if (sandboxAction && toastScope) {
         setSandboxRequest({
           action: sandboxAction,
           key: options.idempotencyKey,
           phase: 'uncertain',
+          scope: toastScope,
         });
-      setError(failure instanceof Error ? failure.message : 'The operation did not complete.');
+        publishSandboxActionToast(sandboxAction, toastScope, { kind: 'uncertain', onNavigate });
+      } else {
+        setError('The operation did not complete. Try again.');
+      }
+      console.debug(
+        'Resource command could not be confirmed',
+        failure instanceof Error ? failure.name : 'Unknown failure',
+      );
     } finally {
       inFlight.current = false;
       setPending(false);
     }
   };
   const viewDeletion = (sandboxId: string) => {
-    if (pending || stopping || deletion) return;
+    if (!authorized || pending || stopping || deletion) return;
     const retained = deletionRequests.find(
       (request) =>
         request.action.kind === 'delete_sandbox' && request.action.sandboxId === sandboxId,
@@ -166,10 +275,16 @@ export function useResourceActions(
             accepted: true,
           },
       restored: true,
+      owner: viewerId,
+      getReturnFocus: deletionReturnFocus(),
     });
   };
-  const select = (action: TreeAction, eligibility?: AbortSignal) => {
-    if (!enabled) return;
+  const select = (
+    action: TreeAction,
+    eligibility?: AbortSignal,
+    getReturnFocus?: () => HTMLElement | null,
+  ) => {
+    if (!authorized) return;
     if (action.kind === 'new_agent' || action.kind === 'new_workspace') {
       onCreate?.(action);
     } else if (action.kind === 'stop_agent') {
@@ -178,36 +293,46 @@ export function useResourceActions(
     } else if (action.kind === 'export_history' || action.kind === 'export_retained_conversation') {
       if (pending || stopping || deletion || connections.pending) return;
       void history.run(action.agentId, action.kind === 'export_retained_conversation');
-    } else if (['delete_sandbox', 'remove_workspace', 'delete_agent'].includes(action.kind)) {
+    } else if (
+      action.kind === 'delete_sandbox' ||
+      action.kind === 'remove_workspace' ||
+      action.kind === 'delete_agent'
+    ) {
       if (pending || deletion !== undefined) return;
-      setError(undefined);
-      const same = deletionRequests.find(
-        (request) => JSON.stringify(request.action) === JSON.stringify(action),
-      );
-      if (same) {
-        setDeletion({ request: same, restored: true });
-        return;
+      if (action.kind === 'delete_sandbox') {
+        invalidateToasts({
+          viewerId,
+          authEpoch,
+          resource: sandboxActionResource(action.sandboxId),
+        });
       }
+      setError(undefined);
+      const same = findReceipt(action);
+      if (!same?.accepted && !deleteAllowed(action)) return;
+      if (same) return reopenDeletion(same, getReturnFocus);
       setDeletion(
-        retained === undefined || retained.accepted
+        retained === undefined || retained.accepted || retained.stop?.phase === 'blocked'
           ? {
               request: {
-                action: action as DeleteAction,
+                action,
                 key: keys.current.for(JSON.stringify(action)),
                 accepted: false,
               },
               restored: false,
+              owner: viewerId,
+              getReturnFocus,
             }
-          : { request: retained, restored: true },
+          : { request: retained, restored: true, owner: viewerId, getReturnFocus },
       );
     } else if (action.kind === 'revive_sandbox') {
       if (eligibility?.aborted) return;
       setError(undefined);
-      const cancel = connections.cancel;
+      const target = { type: 'sandbox' as const, id: action.sandboxId };
+      const cancel = () => connections.cancelFor(target);
       const release = () => eligibility?.removeEventListener('abort', cancel);
       eligibility?.addEventListener('abort', cancel, { once: true });
       void connections.checkAndRun(
-        { type: 'sandbox', id: action.sandboxId },
+        target,
         viewerId,
         () => {
           release();
@@ -216,17 +341,61 @@ export function useResourceActions(
         undefined,
         release,
       );
+      return cancel;
     } else {
       void execute(action);
     }
   };
   const retained = deletionRequests.find((request) => !request.accepted) ?? deletionRequests.at(-1);
+  const noticeDisabled = !authorized || pending || deletion !== undefined || stopping !== undefined;
+  const agentDeletion =
+    enabled && noticeContext.agentId
+      ? deletionRequests.find(
+          (request) =>
+            request.accepted &&
+            request.action.kind === 'delete_agent' &&
+            request.action.agentId === noticeContext.agentId,
+        )
+      : undefined;
+  useDeletionToast({
+    viewerId,
+    authEpoch,
+    authorized,
+    requests: deletionRequests,
+    retiringSandboxIds: new Set(
+      navigation?.status === 'ready' && !navigation.refreshError
+        ? navigation.items.flatMap(({ sandbox }) =>
+            sandbox.status === 'retiring' ? [sandbox.id] : [],
+          )
+        : [],
+    ),
+    isStopped,
+    eligible: notice.eligible,
+    disabled: noticeDisabled,
+    onOpen: openDeletionList,
+    onDismiss: notice.dismiss,
+  });
+  useLayoutEffect(() => {
+    const resource = 'agent-manager:history-export';
+    if (!authorized || !history.completionId) return;
+    const scope = { viewerId, authEpoch, resource, stateRevision: history.completionId };
+    setToastScope(scope);
+    publishToast({ id: resource, scope, tone: 'success', message: 'History exported.' });
+  }, [authorized, viewerId, authEpoch, history.completionId]);
   return {
     select,
     viewDeletion,
+    environmentNotice: undefined as ReactNode,
     deletingSandboxIds,
+    unknownDeletingSandboxIds: new Set(
+      deletionRequests.flatMap((request) =>
+        !request.accepted && request.action.kind === 'delete_sandbox'
+          ? [request.action.sandboxId]
+          : [],
+      ),
+    ),
     busySandboxIds: new Set(
-      sandboxRequests
+      currentSandboxRequests
         .filter((request) => request.phase === 'accepted' || request.phase === 'submitting')
         .map((request) => request.action.sandboxId),
     ),
@@ -236,72 +405,51 @@ export function useResourceActions(
       deletion !== undefined ||
       stopping !== undefined ||
       connections.pending,
-    error: history.error ?? error ?? connections.error,
-    viewDeletionStatus:
-      retained === undefined ? undefined : () => setDeletion({ request: retained, restored: true }),
+    error:
+      history.error ??
+      fundingActionMessage(error, funding?.enabled ? funding.scope : undefined) ??
+      connections.error,
+    viewAllDeletionReceipts: authorized && retained ? openDeletionList : undefined,
+    viewDeletionStatus: noticeDisabled
+      ? undefined
+      : agentDeletion
+        ? () => reopenDeletion(agentDeletion)
+        : retained === undefined
+          ? undefined
+          : openDeletionList,
+    deletionStatusButton: undefined as ReactNode,
     notice: (
       <>
-        {history.notice ? (
-          <p role="status" className="console__navigation-status">
-            {history.notice}
-          </p>
-        ) : null}
-        {deletionRequests.map((request, index) => (
-          <section
-            key={request.key}
-            className="console__navigation-status deletion-notice"
-            aria-label="Deletion request"
-          >
-            <p role="status">
-              {deletionTarget(request.action)} delete request{' '}
-              {request.accepted
-                ? 'accepted. Cleanup continues in the background.'
-                : 'is not confirmed.'}
-            </p>
-            <Button
-              size="sm"
-              disabled={pending || deletion !== undefined || stopping !== undefined}
-              onClick={() => setDeletion({ request, restored: true })}
-            >
-              View {deletionTarget(request.action)} deletion status ({index + 1})
-            </Button>
-          </section>
-        ))}
-        {sandboxRequests.map((sandboxRequest) => (
-          <SandboxActionStatus
-            key={sandboxRequest.key}
-            client={client}
-            request={sandboxRequest}
-            onSettled={(complete) => {
-              setSandboxRequests((current) =>
-                current.map((item) =>
-                  item.key === sandboxRequest.key
-                    ? { ...item, phase: complete ? 'complete' : 'failed' }
-                    : item,
-                ),
-              );
-              changed.current(sandboxRequest.action);
+        {notice.open && !noticeDisabled && deletionRequests.length > 0 ? (
+          <DeletionProgress
+            requests={deletionRequests}
+            navigation={navigation}
+            isStopped={isStopped}
+            getReturnFocus={() => queueReturnFocus.current?.() ?? null}
+            onClose={notice.closeList}
+            onViewStatus={(request) => {
+              notice.closeList();
+              reopenDeletion(request, queueReturnFocus.current);
             }}
-            onClose={() =>
-              setSandboxRequests((current) =>
-                current.flatMap((item) =>
-                  item.key !== sandboxRequest.key
-                    ? [item]
-                    : item.phase === 'accepted'
-                      ? [{ ...item, hidden: true }]
-                      : [],
-                ),
-              )
-            }
-            onNavigate={onNavigate}
           />
-        ))}
+        ) : null}
+        <SandboxActionObservations
+          client={client}
+          requests={currentSandboxRequests}
+          enabled={authorized}
+          onSettled={(request, complete) => {
+            setSandboxRequests((current) => current.filter((item) => item.key !== request.key));
+            if (currentAuthority.current === authority && (complete || authorized))
+              changed.current(request.action);
+          }}
+          onNavigate={onNavigate}
+        />
       </>
     ),
     overlay: (
       <>
-        {connections.dialog}
-        {stopping ? (
+        {authorized && connections.dialog}
+        {authorized && stopping ? (
           <StopAgentDialog
             client={client}
             agentId={stopping.agentId}
@@ -313,12 +461,16 @@ export function useResourceActions(
             onClose={() => setStopping(undefined)}
           />
         ) : null}
-        <Presence>
+        <Presence key={JSON.stringify([viewerId, authEpoch])}>
           {deletion === undefined ? null : (
             <DeletionDialog
               key={deletion.request.key}
               client={client}
               viewerId={viewerId}
+              agentPermissions={agentPermissions}
+              enabled={authorized}
+              checkingSignIn={!sessionReady}
+              settlements={settlements}
               initial={deletion.request}
               restored={deletion.restored}
               backgroundOnAcceptance
@@ -326,13 +478,12 @@ export function useResourceActions(
                 refreshDeletions();
                 changed.current(deletion.request.action);
               }}
-              onRequestChanged={(request) =>
-                setDeletionRequests((current) => [
-                  ...current.filter((item) => !sameDeletionRequest(item, deletion.request)),
-                  ...(request ? [request] : []),
-                ])
+              onRequestChanged={(request, stopped) =>
+                changeReceipt(deletion.request.key, request, stopped)
               }
               onAccepted={() => setDeletion(undefined)}
+              onAbandoned={(request) => keys.current.settle(JSON.stringify(request.action))}
+              getReturnFocus={deletion.getReturnFocus}
               onClose={() => {
                 setDeletion(undefined);
                 refreshDeletions();

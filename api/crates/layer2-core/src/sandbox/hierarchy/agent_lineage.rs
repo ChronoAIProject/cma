@@ -12,6 +12,37 @@ pub struct SandboxAgentLineage {
     pub revision: u64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SandboxWorkspaceLineage {
+    pub id: WorkspaceId,
+    pub sandbox_id: SandboxId,
+    pub owner: SubjectId,
+    pub revision: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SandboxWorktreeLineage {
+    pub id: WorktreeId,
+    pub workspace_id: WorkspaceId,
+    pub sandbox_id: SandboxId,
+    pub owner: SubjectId,
+    pub revision: u64,
+    #[serde(default)]
+    pub agent_id: Option<AgentId>,
+}
+
+/// Minimal child-lineage record for personal inventory count validation without
+/// projecting or deserializing discarded Workspace/Worktree body fields.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SandboxSummaryLineageRecord {
+    pub sandbox: Sandbox,
+    pub workspaces: Vec<SandboxWorkspaceLineage>,
+    pub worktrees: Vec<SandboxWorktreeLineage>,
+    pub agents: Vec<SandboxAgentLineage>,
+}
+
 /// Full records remain the store contract for lifecycle and recovery consumers.
 /// Only the detail port permits the explicitly selected lineage projection.
 #[derive(Debug, Clone, PartialEq, Eq)]

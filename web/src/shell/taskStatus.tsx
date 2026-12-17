@@ -3,7 +3,7 @@ import type { ActivityStatus } from '../agent/activityStatus';
 import { sameAgent } from '../agent/status';
 import { sandboxChildStatus } from '../sandbox/lifecycle';
 import { toneDot } from '../ui/Badge';
-import { statusTone } from '../vocabulary/status';
+import { statusLabel, statusTone } from '../vocabulary/status';
 import { acceptanceForTurn, taskAcceptanceStatus } from '../agent/taskAcceptance';
 
 export const taskWords = {
@@ -15,13 +15,24 @@ export const taskWords = {
   working: 'Working',
   waiting_approval: 'Waiting for approval',
   starting: 'Preparing',
-  paused: 'Paused',
+  stopping: statusLabel('stopping'),
+  restarting: statusLabel('restarting'),
+  deleting: statusLabel('deleting'),
+  pausing: statusLabel('pausing'),
+  paused: statusLabel('paused'),
+  interrupted: 'Ready',
   stopped: 'Stopped',
   failed: 'Failed',
   unknown: 'Status unavailable',
 } as const;
 
 export type TaskStatus = keyof typeof taskWords;
+
+export function isLifecycleActionStatus(
+  status: string,
+): status is 'stopping' | 'restarting' | 'deleting' {
+  return status === 'stopping' || status === 'restarting' || status === 'deleting';
+}
 
 export interface CurrentTask {
   readonly agent: AgentDetail;
@@ -58,21 +69,27 @@ export function observedTaskStatus(
 }
 
 export function taskStatus(
-  agent: Pick<AgentSummary, 'status' | 'taskStatus' | 'taskAcceptance'>,
+  agent: Pick<AgentSummary, 'taskStatus' | 'taskAcceptance'> & {
+    readonly status: AgentSummary['status'] | 'unknown';
+  },
   sandbox?: SandboxSummary,
 ): TaskStatus {
-  if (agent.status === 'ready' && (agent.taskStatus === 'failed' || agent.taskStatus === 'stopped'))
-    return agent.taskStatus;
+  if (agent.status === 'unknown') return 'unknown';
+  if (agent.status === 'ready' && agent.taskStatus === 'failed') return 'failed';
   const status = sandbox === undefined ? agent.status : sandboxChildStatus(sandbox, agent.status);
   if (status === 'ready') {
+    // The inventory uses the same wire value for a turn interruption and an
+    // Agent lifecycle stop. A Ready Agent with this outcome is still usable.
+    if (agent.taskStatus === 'stopped') return 'interrupted';
     const verdict =
       agent.taskStatus === 'completed' ? taskAcceptanceStatus(agent.taskAcceptance) : undefined;
     return verdict ?? agent.taskStatus ?? 'unknown';
   }
-  if (status === 'pausing') return 'paused';
   if (
     status === 'working' ||
     status === 'waiting_approval' ||
+    isLifecycleActionStatus(status) ||
+    status === 'pausing' ||
     status === 'paused' ||
     status === 'stopped' ||
     status === 'failed'
@@ -97,7 +114,11 @@ export function taskStateMeta(status: TaskStatus, stale = false) {
         ? 'completed'
         : status === 'needs_attention'
           ? 'warning'
-          : statusTone(status === 'unknown' || status === 'loading' ? 'ready' : status);
+          : statusTone(
+              status === 'unknown' || status === 'loading' || status === 'interrupted'
+                ? 'ready'
+                : status,
+            );
   return (
     <>
       <span className="sr-only">, </span>

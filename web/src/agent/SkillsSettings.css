@@ -1,16 +1,11 @@
-/*
- * Skills in the Agent details panel — the shared style contracts, Agent details
- * panel. Nothing here scrolls on its own: the panel is the one scroll region.
- */
 .agent-skills {
   display: grid;
   gap: 8px;
   min-width: 0;
 }
-/* The section's grid gap spaces its rows; the panel's paragraph margin would double it. */
-.agent-skills[aria-label] > h2,
-.agent-skills[aria-label] > p {
-  margin-bottom: 0;
+.agent-skills > .button,
+.agent-skills__catalog > .button {
+  justify-self: start;
 }
 .agent-skills__installed,
 .agent-skills__entries {
@@ -61,7 +56,6 @@
   font-size: 13px;
   line-height: 20px;
 }
-/* Styled as the panel's quiet link, with a chevron after it so it stays flush. */
 .agent-skills__add > summary {
   display: flex;
   align-items: center;

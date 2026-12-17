@@ -48,9 +48,9 @@ pub(in crate::store) async fn sandbox(
     db: &Database,
     candidate: &Sandbox,
     session: &mut ClientSession,
-) -> mongodb::error::Result<Decision> {
+) -> mongodb::error::Result<(Decision, bool)> {
     let SandboxOrigin::Trigger { launch_id } = &candidate.origin else {
-        return Ok(Decision::Refused);
+        return Ok((Decision::Refused, false));
     };
     let Some((_, revision)) = accepted(
         db,
@@ -61,21 +61,55 @@ pub(in crate::store) async fn sandbox(
     )
     .await?
     else {
-        return Ok(Decision::Refused);
+        return Ok((Decision::Refused, false));
     };
     let pin = &candidate.profile;
     let expected = &revision.content.target.sandbox_profile;
     if pin.id != expected.id || pin.revision != expected.revision {
-        return Ok(Decision::Refused);
+        return Ok((Decision::Refused, false));
     }
-    sandbox_pin(
+    let decision = sandbox_pin(
         db,
         pin.id.as_str(),
         pin.revision,
         Some(&pin.digest),
         session,
     )
-    .await
+    .await?;
+    // Only the accepted Launch revision can select the managed Machine lane.
+    Ok((decision, revision.content.target.machine_included()))
+}
+
+/// An admitted inline Launch can independently carry an Image Manager pin.
+pub(in crate::store) async fn inline_image(
+    db: &Database,
+    sandbox: &Sandbox,
+    launch_id: &str,
+    session: &mut ClientSession,
+) -> mongodb::error::Result<bool> {
+    let Some((_, revision)) = accepted(
+        db,
+        &sandbox.owner,
+        launch_id,
+        LaunchEffectKind::CreateSandbox,
+        session,
+    )
+    .await?
+    else {
+        return Ok(false);
+    };
+    let target = &revision.content.target;
+    let Some(pin) = target
+        .inline
+        .as_ref()
+        .and_then(|inline| inline.image.as_ref())
+        .and_then(|image| image.reference.as_ref())
+    else {
+        return Ok(false);
+    };
+    Ok(sandbox.profile.id == target.sandbox_profile.id
+        && sandbox.profile.revision == target.sandbox_profile.revision
+        && sandbox.profile.content.runtime_image.as_ref() == Some(pin))
 }
 
 pub(in crate::store) async fn workspace(

@@ -66,7 +66,7 @@ async fn quiet_hundred_frames_reduce_real_transactions_and_keep_version_one() {
                 &agent.id,
                 1,
                 &mut assembly,
-                retained(&agent, cursor, ack.clone()),
+                &retained(&agent, cursor, ack.clone()),
                 NOW.into(),
             )
             .await
@@ -110,7 +110,7 @@ async fn quiet_hundred_frames_reduce_real_transactions_and_keep_version_one() {
                 &agent.id,
                 1,
                 &mut assembly,
-                retained(&agent, 100, ack),
+                &retained(&agent, 100, ack),
                 NOW.into()
             )
             .await
@@ -130,6 +130,16 @@ async fn quiet_hundred_frames_reduce_real_transactions_and_keep_version_one() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn live_consumer_timer_commits_and_acks_without_another_frame() {
+    live_consumer(false).await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn queued_tool_progress_acks_the_checkpoint_then_the_distinct_completion() {
+    live_consumer(true).await;
+}
+
+async fn live_consumer(progress: bool) {
     let (client, name, store) = database().await;
     let agent = working(&store, "sbx_timer").await;
     let store = Arc::new(store);
@@ -142,7 +152,7 @@ async fn live_consumer_timer_commits_and_acks_without_another_frame() {
         Some(AgentOutputCoalescePolicy::new(Duration::from_millis(250), 64).unwrap()),
     );
     let (activate, activated) = tokio::sync::oneshot::channel();
-    let (send, updates) = tokio::sync::mpsc::channel(8);
+    let (send, updates) = tokio::sync::mpsc::channel(65);
     let (ack, mut received) = tokio::sync::mpsc::channel(8);
     let task = crate::sandbox::binding_lifecycle_test_support::spawn_update_task(
         Weak::new(),
@@ -150,6 +160,28 @@ async fn live_consumer_timer_commits_and_acks_without_another_frame() {
         updates,
         recorder,
     );
+    if progress {
+        for cursor in 1..=65 {
+            let mut frame = retained(&agent, cursor, ack.clone());
+            let ConversationUpdate::RuntimeOutput { update, .. } = &mut frame else {
+                unreachable!();
+            };
+            let mut value = serde_json::json!({
+                "sessionUpdate":"tool_call_update", "toolCallId":"proof",
+                "_meta":{"output_delta":{"data":format!("progress {cursor}")}},
+            });
+            if cursor == 65 {
+                value["status"] = "completed".into();
+            }
+            *update = Some(layer3_adapter::RuntimeOutputUpdate::new(
+                ConversationUpdate::Said(serde_json::from_value(value).unwrap()),
+                false,
+            ));
+            send.try_send(frame).unwrap();
+        }
+    } else {
+        send.try_send(retained(&agent, 1, ack)).unwrap();
+    }
     activate
         .send(
             crate::sandbox::binding_lifecycle_test_support::LiveAgentAttachmentIdentity {
@@ -161,12 +193,33 @@ async fn live_consumer_timer_commits_and_acks_without_another_frame() {
             },
         )
         .unwrap();
-    send.send(retained(&agent, 1, ack)).await.unwrap();
+    if progress {
+        let batch = tokio::time::timeout(Duration::from_secs(5), received.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(batch.cursor, 64);
+    }
     let result = tokio::time::timeout(Duration::from_secs(5), received.recv())
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(result.cursor, 1);
+    assert_eq!(result.cursor, if progress { 65 } else { 1 });
+    if progress {
+        let logs = layer2_core::sandbox::store::AgentLogStore::agent_log(
+            store.as_ref(),
+            &agent.id,
+            agent.conversation.last_seq,
+            10,
+        )
+        .await
+        .unwrap();
+        assert!(
+            matches!(logs.as_slice(), [layer2_core::sandbox::AgentLogEntry {
+            kind: layer2_core::sandbox::AgentLogKind::ToolCallUpdated { status, .. }, ..
+        }] if status == "completed")
+        );
+    }
     assert_eq!(
         store
             .agent_message_checkpoint(&agent.id)

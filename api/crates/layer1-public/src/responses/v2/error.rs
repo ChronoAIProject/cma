@@ -10,7 +10,23 @@ use layer2_core::sandbox::{
     agent_io::{CommandAdmissionError, CommandAuthorizationError, CommandLedgerError},
     AgentReadError,
 };
-use serde_json::json;
+use serde::Serialize;
+use utoipa::ToSchema;
+
+#[derive(Serialize, ToSchema)]
+pub(super) struct ResponsesV2ErrorEnvelope<'a> {
+    error: ResponsesV2Error<'a>,
+}
+
+#[derive(Serialize, ToSchema)]
+struct ResponsesV2Error<'a> {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    code: &'a str,
+    message: &'a str,
+    #[schema(required = true)]
+    param: Option<&'a str>,
+}
 
 pub(super) fn error(
     status: StatusCode,
@@ -18,12 +34,21 @@ pub(super) fn error(
     message: &str,
     param: Option<&str>,
 ) -> Response {
+    let kind = if status.is_server_error() {
+        "server_error"
+    } else {
+        "invalid_request_error"
+    };
     let mut response = (
         status,
-        Json(json!({"error": {
-            "type": if status.is_server_error() { "server_error" } else { "invalid_request_error" },
-            "code": code, "message": message, "param": param,
-        }})),
+        Json(ResponsesV2ErrorEnvelope {
+            error: ResponsesV2Error {
+                kind,
+                code,
+                message,
+                param,
+            },
+        }),
     )
         .into_response();
     if matches!(
@@ -101,6 +126,12 @@ pub(super) fn home_capacity() -> Response {
 pub(super) fn binding_admission(value: CommandAdmissionError) -> Response {
     if matches!(
         value,
+        CommandAdmissionError::Ledger(CommandLedgerError::IdempotencyConflict)
+    ) {
+        return message_key_reused();
+    }
+    if matches!(
+        value,
         CommandAdmissionError::Ledger(CommandLedgerError::NotFound)
             | CommandAdmissionError::Access(ResourceAccessError::Access(AccessError::NotFound))
             | CommandAdmissionError::Access(ResourceAccessError::Store(
@@ -131,7 +162,9 @@ pub(super) fn binding_admission(value: CommandAdmissionError) -> Response {
     // distinct and must not be reclassified as capacity.
     if matches!(
         value,
-        CommandAdmissionError::Ledger(CommandLedgerError::Conflict)
+        CommandAdmissionError::Ledger(
+            CommandLedgerError::Conflict | CommandLedgerError::KnownAborted
+        )
     ) {
         error(
             StatusCode::TOO_MANY_REQUESTS,
@@ -143,23 +176,122 @@ pub(super) fn binding_admission(value: CommandAdmissionError) -> Response {
         admission(value)
     }
 }
+
+pub(super) fn message_key_reused() -> Response {
+    field(
+        "Idempotency-Key",
+        "agent_command_key_conflict",
+        "This idempotency key already identifies different input.",
+    )
+}
+
+pub(super) fn retained_message_conflict(
+    retained: Result<Option<layer2_core::sandbox::agent_io::AgentCommand>, CommandAdmissionError>,
+) -> Response {
+    match retained {
+        Ok(Some(_)) => message_key_reused(),
+        Ok(None) => admission(CommandLedgerError::IdempotencyConflict.into()),
+        Err(value) => binding_admission(value),
+    }
+}
+#[cfg(test)]
+#[tokio::test]
+async fn create_response_preserves_unavailable_sender_readback() {
+    use super::{binding_tests, event_context_tests};
+    use axum::body::to_bytes;
+    use layer2_core::sandbox::binding::BindingConversationState;
+    use tower::ServiceExt;
+    let (app, _, _, principal) = binding_tests::fixture_for_owner_with_unavailable_context(
+        BindingConversationState::Ready,
+        "human",
+    )
+    .await;
+    let mut body = serde_json::json!({
+        "conversation": "conversation-external", "stream": true,
+        "input": "Hello", "event_context": event_context_tests::context(),
+    });
+    let path = "/api/v2/responses";
+    let first = app
+        .clone()
+        .oneshot(binding_tests::request(path, &principal, body.clone()))
+        .await
+        .unwrap();
+    assert_eq!(first.status(), StatusCode::OK);
+    body["input"] = "Different".into();
+    let refused = app
+        .oneshot(binding_tests::request(path, &principal, body))
+        .await
+        .unwrap();
+    assert_eq!(refused.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(refused.headers()["retry-after"], "1");
+    let bytes = to_bytes(refused.into_body(), 4096).await.unwrap();
+    let problem: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(problem["error"]["code"], "response_unavailable");
+}
+
 pub(super) fn read(error: AgentReadError) -> Response {
     tracing::debug!(error = %error, "Responses v2 history read refused");
     match error {
         AgentReadError::NotFound => missing(),
+        AgentReadError::CommandOutputMismatch => super::review::conflict(),
         _ => unavailable(),
     }
 }
-pub(super) fn admission(value: CommandAdmissionError) -> Response {
-    tracing::debug!(error = %value, "Responses v2 command request refused");
-    if let CommandAdmissionError::Ledger(error) = &value {
-        // Stable categories distinguish stale observations from closed admission
-        // at production log levels without recording input, keys or credentials.
-        tracing::info!(
-            reason = error.code(),
-            "Responses v2 command admission refused"
-        );
+
+pub fn response_read_status_error(error: CommandAdmissionError) -> Response {
+    private_read_error(admission(error))
+}
+
+pub fn response_read_authorization_error(error: AgentReadError) -> Response {
+    private_read_error(read(error))
+}
+
+fn private_read_error(mut response: Response) -> Response {
+    response.headers_mut().insert(
+        axum::http::header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("private, no-store"),
+    );
+    response
+}
+pub(super) fn admission_aborted() -> Response {
+    tracing::info!("Responses v2 command admission conclusively aborted");
+    error(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "agent_command_admission_aborted",
+        "This admission attempt was rolled back. Check for a receipt, then retry the same request and idempotency key if needed.",
+        None,
+    )
+}
+
+// Closed categories only. The HTTP response deliberately conceals which
+// credential, membership or resource lookup could not be completed.
+fn admission_reason(value: &CommandAdmissionError) -> &'static str {
+    use CommandAdmissionError::{Access, Authority, Input, Ledger, ModelMismatch};
+    use ResourceAccessError::{Membership, Store};
+    match value {
+        Ledger(error) => error.code(),
+        Authority(CommandAuthorizationError::Unavailable) => "command_authority_unavailable",
+        Authority(CommandAuthorizationError::RenewalRequired) => "session_renewal_required",
+        Authority(CommandAuthorizationError::Revoked) => "command_authority_revoked",
+        Access(Store(ResourceAccessStoreError::Conflict)) => "resource_snapshot_conflict",
+        Access(Store(ResourceAccessStoreError::Corrupt)) => "resource_snapshot_corrupt",
+        Access(Store(ResourceAccessStoreError::Unavailable)) => "resource_store_unavailable",
+        Access(Membership(MembershipError::Unavailable)) => "membership_unavailable",
+        Access(ResourceAccessError::Access(AccessError::RevalidationRequired)) => {
+            "revalidation_required"
+        }
+        Access(ResourceAccessError::AccountDeletionInProgress) => "account_deletion_in_progress",
+        Access(_) => "resource_access_refused",
+        Input(_) => "input_refused",
+        ModelMismatch => "model_mismatch",
     }
+}
+
+pub(super) fn admission(value: CommandAdmissionError) -> Response {
+    tracing::info!(
+        reason = admission_reason(&value),
+        "Responses v2 command admission refused"
+    );
     match value {
         CommandAdmissionError::Ledger(CommandLedgerError::SessionCapacityUnavailable)
         | CommandAdmissionError::Input(
@@ -171,28 +303,10 @@ pub(super) fn admission(value: CommandAdmissionError) -> Response {
         ) => admission_paused(),
         CommandAdmissionError::Input(
             layer2_core::sandbox::AgentOperationError::ModelFundingUnsupported,
-        ) => error(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "model_funding_unsupported",
-            "Guaranteed model funding is unavailable for this turn.",
-            None,
-        ),
+        ) => model_funding(layer2_core::sandbox::model_credit::FundingError::Unsupported),
         CommandAdmissionError::Input(layer2_core::sandbox::AgentOperationError::ModelFunding(
-            layer2_core::sandbox::model_credit::FundingError::Insufficient,
-        )) => error(
-            StatusCode::PAYMENT_REQUIRED,
-            "model_funding_insufficient",
-            "Model funding is insufficient for this turn.",
-            None,
-        ),
-        CommandAdmissionError::Input(layer2_core::sandbox::AgentOperationError::ModelFunding(
-            _,
-        )) => error(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "model_funding_unavailable",
-            "Model funding could not be verified for this turn.",
-            None,
-        ),
+            reason,
+        )) => model_funding(reason),
         CommandAdmissionError::ModelMismatch => field(
             "model",
             "model_mismatch",
@@ -202,6 +316,12 @@ pub(super) fn admission(value: CommandAdmissionError) -> Response {
             "input",
             "invalid_response_input",
             "The Agent accepts bounded text input; this input is invalid or unsupported.",
+        ),
+        CommandAdmissionError::Authority(CommandAuthorizationError::RenewalRequired) => error(
+            StatusCode::UNAUTHORIZED,
+            "session_renewal_required",
+            "Refresh your sign-in, then retry with the same idempotency key.",
+            None,
         ),
         CommandAdmissionError::Authority(CommandAuthorizationError::Revoked) => error(
             StatusCode::FORBIDDEN,
@@ -219,12 +339,7 @@ pub(super) fn admission(value: CommandAdmissionError) -> Response {
         )) => missing(),
         CommandAdmissionError::Access(ResourceAccessError::Access(
             AccessError::Forbidden | AccessError::UnsafeInteractiveShare,
-        )) => error(
-            StatusCode::FORBIDDEN,
-            "response_forbidden",
-            "This resource does not permit the requested interaction.",
-            None,
-        ),
+        )) => forbidden(),
         CommandAdmissionError::Ledger(CommandLedgerError::Invalid) => field(
             "Idempotency-Key",
             "invalid_idempotency_key",
@@ -243,6 +358,14 @@ pub(super) fn admission(value: CommandAdmissionError) -> Response {
             reason.guidance(),
             None,
         ),
+        CommandAdmissionError::Ledger(CommandLedgerError::OwnerBudgetExhausted { reset_at }) => {
+            error(
+                StatusCode::PAYMENT_REQUIRED,
+                layer2_core::budget::BudgetError::OwnerExhausted.code(),
+                &crate::model_budget_problem::owner_reset_guidance(reset_at),
+                None,
+            )
+        }
         CommandAdmissionError::Ledger(CommandLedgerError::IdempotencyConflict) => error(
             StatusCode::CONFLICT,
             "agent_command_key_conflict",
@@ -256,15 +379,91 @@ pub(super) fn admission(value: CommandAdmissionError) -> Response {
             None,
         ),
         CommandAdmissionError::Ledger(
-            CommandLedgerError::Conflict | CommandLedgerError::StaleClaim,
+            CommandLedgerError::Conflict
+            | CommandLedgerError::KnownAborted
+            | CommandLedgerError::StaleClaim,
         ) => error(
             StatusCode::CONFLICT,
             "agent_command_admission_conflict",
-            "The Agent cannot admit the request from this observation. Retry using the same key.",
+            "The Agent cannot admit the request from this observation. Check for a receipt using the same key.",
             None,
         ),
         _ => unavailable(),
     }
+}
+
+fn forbidden() -> Response {
+    error(
+        StatusCode::FORBIDDEN,
+        "response_forbidden",
+        "This resource does not permit the requested interaction.",
+        None,
+    )
+}
+
+fn model_funding(reason: layer2_core::sandbox::model_credit::FundingError) -> Response {
+    if reason == layer2_core::sandbox::model_credit::FundingError::Forbidden {
+        return forbidden();
+    }
+    let (status, _, message, code) = crate::model_funding_problem::projection(reason);
+    let mut response = error(status, code, message, None);
+    // A funding outcome cannot authorize resending an uncertain original intent.
+    response.headers_mut().remove("retry-after");
+    response
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn unavailable_admission_reasons_stay_distinct_and_private() {
+    for (failure, reason) in [
+        (
+            CommandAuthorizationError::Unavailable.into(),
+            "command_authority_unavailable",
+        ),
+        (
+            CommandLedgerError::Unavailable.into(),
+            "agent_command_ledger_unavailable",
+        ),
+        (
+            ResourceAccessError::Store(ResourceAccessStoreError::Unavailable).into(),
+            "resource_store_unavailable",
+        ),
+        (
+            ResourceAccessError::Membership(MembershipError::Unavailable).into(),
+            "membership_unavailable",
+        ),
+    ] {
+        assert_eq!(admission_reason(&failure), reason);
+        let response = admission(failure);
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let body = axum::body::to_bytes(response.into_body(), 4096)
+            .await
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["error"]["code"], "response_unavailable");
+        assert!(!body.to_string().contains(reason));
+    }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn owner_budget_reset_preserves_the_responses_error_shape() {
+    let reset_at = layer2_core::seconds_from_rfc3339("2026-12-01T00:00:00Z").unwrap();
+    let response = admission(CommandLedgerError::OwnerBudgetExhausted { reset_at }.into());
+    assert_eq!(response.status(), StatusCode::PAYMENT_REQUIRED);
+    assert!(response.headers().get("retry-after").is_none());
+
+    let bytes = axum::body::to_bytes(response.into_body(), 4096)
+        .await
+        .unwrap();
+    let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    let error = &body["error"];
+    assert_eq!(error["code"], "owner_budget_exhausted");
+    assert_eq!(error.as_object().unwrap().len(), 4);
+    assert!(error["message"]
+        .as_str()
+        .unwrap()
+        .contains("2026-12-01T00:00:00Z"));
 }
 
 #[cfg(test)]
@@ -325,4 +524,44 @@ mod session_capacity_tests {
             assert!(!body.to_string().contains("count"));
         }
     }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn responses_model_funding_contract() {
+    crate::model_funding_problem_tests::assert_funding_contract(
+        |value| admission(value.into()),
+        true,
+    )
+    .await;
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn responses_invalid_input_remains_invalid() {
+    crate::model_funding_problem_tests::assert_invalid_contract(
+        |value| admission(value.into()),
+        "invalid_response_input",
+    )
+    .await;
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn binding_model_funding_contract() {
+    crate::model_funding_problem_tests::assert_funding_contract(
+        |value| binding_admission(value.into()),
+        true,
+    )
+    .await;
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn binding_invalid_input_remains_invalid() {
+    crate::model_funding_problem_tests::assert_invalid_contract(
+        |value| binding_admission(value.into()),
+        "invalid_response_input",
+    )
+    .await;
 }

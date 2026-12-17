@@ -94,12 +94,14 @@ impl Partitions {
         work: &str,
         root: &impl Serialize,
     ) -> Result<(), Error> {
+        self.membership.check_admission()?;
         if !self
             .membership
             .capabilities(&self.store)
             .await
             .is_ok_and(|members| members.iter().all(|m| m.delayed_lane))
         {
+            // write_effect_root notifies local discovery after commit.
             self.write_effect_root(work, &plan.identity.owner, plan.retained_until, root)
                 .await?;
             return Ok(());
@@ -187,8 +189,12 @@ impl Partitions {
                     },
                 )?,
             ];
+            self.membership.check_admission()?;
             match self.store.batch(&writes).await {
-                Ok(_) => return Ok(()),
+                Ok(_) => {
+                    self.notify_discovery();
+                    return Ok(());
+                }
                 Err(Error::Busy) => {
                     if self
                         .store

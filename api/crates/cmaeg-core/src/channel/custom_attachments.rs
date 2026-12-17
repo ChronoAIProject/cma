@@ -7,7 +7,6 @@
 use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
 
 use crate::{require_string, ValidationError};
 
@@ -22,7 +21,8 @@ pub const MAX_CUSTOM_ATTACHMENT_ORIGINS: usize = 16;
 const MAX_ORIGIN_HOST_BYTES: usize = 253;
 
 /// Where a custom event lists its attachments and which origins they may name.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct CustomAttachments {
     /// RFC 6901 pointer, relative to the event's `data`, at an array of items.

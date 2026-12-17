@@ -1,200 +1,165 @@
-import { useEffect, useRef, useState } from 'react';
-import type { WarmPoolList, WarmPoolView } from '@cma/client';
+import { useId, useState } from 'react';
+import {
+  ApiError,
+  type WarmPoolList,
+  type WarmPoolView,
+  type ConfiguredWarmPool,
+} from '@cma/client';
+import { ActionButton } from '../ui/actions/ActionButton';
+import { useAsyncAction } from '../ui/actions/useAsyncAction';
 import { Alert } from '../ui/Alert';
-import { Button } from '../ui/Button';
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { SkeletonRows } from '../ui/Skeleton';
-import { Table } from '../ui/Table';
 import { IconRefreshOutline16 } from '../ui/icons';
 import type { OperatorClient } from './client';
-import { operatorFailure, type OperatorFailure } from './failure';
+import { operatorFailure } from './failure';
+import { useWarmPools } from '../data/operator';
 import { FailureNotice } from './records';
+import { warmPoolsLabel } from './settingsSections';
 import { WarmPoolCreate } from './WarmPoolCreate';
-import { WarmPoolRow, warmPoolColumns } from './WarmPoolRow';
-import './WarmPools.css';
+import { WarmPoolRuntime } from './WarmPoolRuntime';
+import styles from './WarmPools.module.css';
+
+function selectablePool(list: WarmPoolList, machine: boolean): WarmPoolView | null | undefined {
+  if (!list.available) return undefined;
+  const id = machine ? list.machine_selectable_pool_id : list.default_selectable_pool_id;
+  if (id == null) return id;
+  return list.items.find(
+    (pool) =>
+      pool.id === id &&
+      (pool.machine === true) === machine &&
+      pool.target_replicas > 0 &&
+      pool.status !== 'disabled' &&
+      !pool.retirement_status,
+  );
+}
+
+function warmPoolRefreshSummary(list: WarmPoolList): string {
+  const standard = selectablePool(list, false);
+  const machine = selectablePool(list, true);
+  if (standard === undefined || (list.machine_image && machine === undefined))
+    return 'Warm pools updated. Active selection unavailable.';
+  const active = Number(Boolean(standard)) + Number(Boolean(machine));
+  return `Warm pools updated (${active} active, ${list.items.length - active} previous).`;
+}
 
 export function WarmPools({ client }: { readonly client: OperatorClient }) {
-  const [data, setData] = useState<WarmPoolList>();
-  const [failure, setFailure] = useState<OperatorFailure>();
-  const [busy, setBusy] = useState(true);
-  const [reload, setReload] = useState(0);
-  const mutation = useRef(0);
-  useEffect(() => {
-    const controller = new AbortController();
-    const before = mutation.current;
-    client.admin.listWarmPools({ signal: controller.signal }).then(
-      (value) => {
-        if (!controller.signal.aborted) {
-          if (before === mutation.current) setData(value);
-          else setReload((value) => value + 1);
-          setFailure(undefined);
-          setBusy(false);
-        }
-      },
-      (error: unknown) => {
-        if (!controller.signal.aborted) {
-          setFailure(operatorFailure(error));
-          setBusy(false);
-        }
-      },
-    );
-    return () => controller.abort();
-  }, [client, reload]);
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === 'visible') setReload((value) => value + 1);
-    }, 10000);
-    return () => window.clearInterval(timer);
-  }, []);
-  const changed = (pool: WarmPoolView) => {
-    mutation.current += 1;
-    setData((current) =>
-      current === undefined
-        ? current
-        : {
-            ...current,
-            items: current.items.some((item) => item.id === pool.id)
-              ? current.items.map((item) => (item.id === pool.id ? pool : item))
-              : [...current.items, pool],
-          },
-    );
-  };
-  // The deployment seeds the shared desktop pool for its own image; an operator only resizes it.
-  // A desktop pool for any other image is previous capacity like any other runtime.
-  const desktop = (pool: WarmPoolView) =>
-    pool.machine === true && !!data?.machine_image && pool.image === data.machine_image;
-  const agent = (pool: WarmPoolView) => pool.machine !== true && pool.image === data?.default_image;
-  const current = data?.items.filter(agent) ?? [];
-  const shared = data?.items.filter(desktop) ?? [];
-  const previous = data?.items.filter((pool) => !agent(pool) && !desktop(pool)) ?? [];
-  const previousNeedsAttention = previous.some(
-    (pool) =>
-      pool.target_replicas > 0 ||
-      (pool.ready_replicas ?? 0) > 0 ||
-      !pool.observed ||
-      pool.error !== null,
-  );
+  const read = useWarmPools(client);
+  const loadingId = useId();
+  const [created, setCreated] = useState<
+    Partial<Record<'standard' | 'machine', ConfiguredWarmPool>>
+  >({});
+  const error = read.error;
+  const data =
+    error instanceof ApiError && [401, 403, 404].includes(error.status) ? undefined : read.data;
+  const failure = error === null ? undefined : operatorFailure(error);
+  const initialLoading = read.isPending && read.isFetching;
+  const refresh = useAsyncAction({
+    availability: initialLoading ? { allowed: false, reasonId: loadingId } : { allowed: true },
+    pendingLabel: 'Refreshing warm pools…',
+    unknownMessage: 'Warm pools refresh failed.',
+    reportUnexpectedError: () => console.warn('Unexpected warm pools refresh failure.'),
+    execute: async () => {
+      const result = await read.refetch({ cancelRefetch: false });
+      return result.isSuccess
+        ? { kind: 'succeeded', message: warmPoolRefreshSummary(result.data) }
+        : { kind: 'rejected', message: 'Warm pools refresh failed.' };
+    },
+  });
+  const refreshStatus =
+    refresh.state.phase === 'settled'
+      ? refresh.state.outcome.message
+      : refresh.busy
+        ? refresh.pendingLabel
+        : '';
+  const standard = data && error === null ? selectablePool(data, false) : undefined;
+  const machine = data && error === null ? selectablePool(data, true) : undefined;
+  const runtimes = [];
+  if (data) {
+    const standardImage = standard?.image || data.default_image;
+    const machineImage = machine?.image || data.machine_image;
+    if (standardImage)
+      runtimes.push({
+        value: 'standard' as const,
+        label: 'Standard runtime',
+        image: standardImage,
+        version: data.runtime_versions?.find((release) => release.image === standardImage)?.version,
+        selected: standard,
+      });
+    if (machineImage)
+      runtimes.push({
+        value: 'machine' as const,
+        label: 'Shared desktop runtime',
+        image: machineImage,
+        version: data.runtime_versions?.find((release) => release.image === machineImage)?.version,
+        selected: machine,
+      });
+  }
+  const changed = (pool: WarmPoolView) => void read.accept(pool);
   return (
-    <section className="warm-pools" aria-label="Warm pools">
-      <header className="warm-pool-header">
-        <div>
-          <h2>Warm pools</h2>
-          <p className="operator-notice">
-            Prewarm runtime images with a fixed CPU and memory allocation to shorten Agent startup.
-          </p>
-        </div>
-        <Button
-          disabled={busy}
-          icon={<IconRefreshOutline16 />}
-          onClick={() => {
-            setBusy(true);
-            setReload((value) => value + 1);
-          }}
-        >
+    <section className={styles.pools} aria-label={warmPoolsLabel}>
+      <header className={styles.header}>
+        <h2>{warmPoolsLabel}</h2>
+        <ActionButton variant="outline" size="sm" action={refresh} icon={<IconRefreshOutline16 />}>
           Refresh pools
-        </Button>
+        </ActionButton>
+        {initialLoading && (
+          <span id={loadingId} hidden>
+            Loading warm pools
+          </span>
+        )}
       </header>
+      <AsyncStatus as="p" className="sr-only" live="polite" aria-atomic="true">
+        {refreshStatus}
+      </AsyncStatus>
       <FailureNotice failure={failure} />
       {/* A refresh keeps the tables in place; only a first read reserves their rows. */}
-      {busy && data === undefined ? <SkeletonRows label="Loading warm pools" /> : null}
+      {(initialLoading || refresh.busy) && data === undefined ? (
+        <SkeletonRows label="Loading warm pools" />
+      ) : null}
       {data ? (
         <>
           {!data.available ? (
             <Alert tone="info">
-              Warm pool capacity is currently unavailable. Saved targets will be applied when the
-              runtime service is ready.
+              Warm pool capacity is currently unavailable. Refresh to check the runtime selections.
             </Alert>
           ) : null}
-          <div className="warm-pool-image">
-            <span>Current runtime image</span>
-            <code>{data.default_image || 'No runtime image configured'}</code>
-          </div>
+          <p className="operator-notice">
+            Set a target to 0 to disable spare capacity. Agents that have already claimed a Sandbox
+            keep running.
+          </p>
           <WarmPoolCreate
             client={client}
-            image={data.default_image}
+            runtimes={runtimes}
             cpuMillis={data.default_cpu_millis}
             memoryMib={data.default_memory_mib}
+            onResult={(runtime, receipt) => {
+              setCreated((previous) => ({ ...previous, [runtime]: receipt }));
+              void read.refreshSelection(runtime);
+            }}
+          />
+          <WarmPoolRuntime
+            title="Standard runtime"
+            currentLabel="Current runtime pools"
+            image={data.default_image}
+            selected={standard}
+            created={created.standard}
+            pools={data.items.filter((pool) => pool.machine !== true)}
+            versions={data.runtime_versions}
+            client={client}
             onChanged={changed}
           />
-          <div className="warm-pool-list">
-            <p className="operator-notice">
-              Set a target to 0 to disable spare capacity. Agents that have already claimed a
-              Sandbox keep running.
-            </p>
-            <Table
-              label="Current runtime pools"
-              columns={warmPoolColumns(false)}
-              actions="Actions"
-              empty="No warm pools configured for the current runtime. New Agents can start without reserved capacity."
-            >
-              {current.map((pool) => (
-                <WarmPoolRow
-                  key={pool.id}
-                  client={client}
-                  pool={pool}
-                  currentDefault={
-                    !!data.default_config_sha256 &&
-                    pool.config_sha256 === data.default_config_sha256
-                  }
-                  onChanged={changed}
-                />
-              ))}
-            </Table>
-          </div>
-          {data.machine_image ? (
-            <div className="warm-pool-list">
-              <div className="warm-pool-image">
-                <span>Shared desktop pool</span>
-                <code>{data.machine_image}</code>
-              </div>
-              <p className="operator-notice">
-                The deployment seeds this pool for the shared desktop image above. Set a target to
-                resize it, or 0 to disable spare capacity. Claimed Sandboxes keep running.
-              </p>
-              <Table
-                label="Shared desktop pool"
-                columns={warmPoolColumns(false)}
-                actions="Actions"
-                empty="No shared desktop pool is recorded for this image yet."
-              >
-                {shared.map((pool) => (
-                  <WarmPoolRow key={pool.id} client={client} pool={pool} onChanged={changed} />
-                ))}
-              </Table>
-            </div>
-          ) : null}
-          {previousNeedsAttention ? (
-            <Alert tone="warning">
-              Previous runtime pools still have spare capacity or need attention. Review them below;
-              disable any remaining targets. Claimed Sandboxes keep running.
-            </Alert>
-          ) : null}
-          {previous.length > 0 ? (
-            <details className="warm-pool-create" open={previousNeedsAttention}>
-              <summary>Previous runtime pools ({previous.length})</summary>
-              <div className="warm-pool-list">
-                <p className="operator-notice">
-                  Previous runtime images are no longer prewarmed. Only disabling is available for a
-                  previous runtime; claimed Sandboxes keep running. These records remain available
-                  for capacity and cleanup checks.
-                </p>
-                <Table
-                  label="Previous runtime pools"
-                  columns={warmPoolColumns(true)}
-                  actions="Actions"
-                >
-                  {previous.map((pool) => (
-                    <WarmPoolRow
-                      key={pool.id}
-                      client={client}
-                      pool={pool}
-                      previousRuntime
-                      onChanged={changed}
-                    />
-                  ))}
-                </Table>
-              </div>
-            </details>
-          ) : null}
+          <WarmPoolRuntime
+            title="Shared desktop runtime"
+            currentLabel="Shared desktop pool"
+            image={data.machine_image}
+            selected={machine}
+            created={created.machine}
+            pools={data.items.filter((pool) => pool.machine === true)}
+            versions={data.runtime_versions}
+            client={client}
+            onChanged={changed}
+          />
         </>
       ) : null}
     </section>

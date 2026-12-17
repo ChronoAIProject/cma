@@ -8,14 +8,50 @@ use super::store::{
 };
 use super::*;
 
+#[test]
+fn recovered_catalog_connection_grants_the_canonical_service() {
+    use super::agent_access_catalog::{RequestableCatalog, RequestableService};
+
+    let mut sandbox = paused();
+    let scope = [ServiceId::new("formalization")];
+    let catalog = RequestableCatalog::new(vec![RequestableService {
+        catalog_id: "fixture-catalog".into(),
+        slug: scope[0].to_string(),
+        name: "Formalization".into(),
+        approval_fingerprint: "a".repeat(64),
+    }])
+    .unwrap()
+    .with_owner_connections(
+        Default::default(),
+        [(
+            "fixture-catalog".to_owned(),
+            ServiceId::new("fixture-official"),
+        )]
+        .into(),
+    );
+    let bindings = catalog.bind_missing(&scope, &[]).unwrap();
+    catalog.verify_bindings(&bindings).unwrap();
+    assert_eq!(
+        catalog.connection_checks(&bindings, &scope),
+        Some(vec![ServiceId::new("fixture-official")])
+    );
+    let grant = sandbox
+        .grant_service_access(&sandbox.owner.clone(), &scope, NOW.into())
+        .unwrap()
+        .unwrap();
+    assert_eq!(grant.services, scope);
+}
+
 fn paused() -> Sandbox {
     let mut value = sandbox();
     value.status = SandboxStatus::Paused;
     value.runtime = None;
     value.lifecycle.checkpoints.latest = Some(checkpoint(1, NOW));
     value.revision = 1;
-    value.credential.reaches = vec![ServiceId::new("chrono-llm"), ServiceId::new("ornn-api")];
-    value.profile.content.nyxid_services = value.credential.reaches.clone();
+    value.credential.reaches = vec![
+        ServiceId::new("model-service"),
+        ServiceId::new("skills-service"),
+    ];
     value.profile.digest = content_digest(&value.profile.content).unwrap();
     value.validate().unwrap();
     value
@@ -25,7 +61,7 @@ fn grant(value: &mut Sandbox) -> SandboxServiceGrant {
     value
         .grant_service_access(
             &value.owner.clone(),
-            &[ServiceId::new("api-github")],
+            &[ServiceId::new("repository-service")],
             NOW.into(),
         )
         .unwrap()
@@ -35,6 +71,7 @@ fn grant(value: &mut Sandbox) -> SandboxServiceGrant {
 fn transaction(before: &Sandbox, next: Sandbox, grant: SandboxServiceGrant) -> SandboxTransaction {
     SandboxTransaction::SaveSandboxAndAppend {
         command_revival: None,
+        released_runtime: None,
         expected_revision: before.revision,
         sandbox: Box::new(next),
         event_at: NOW.into(),
@@ -74,7 +111,7 @@ fn explicit_service_access_preserves_profile_creation_scope_and_admission_identi
     assert!(changed.needs_service_access_credential());
     assert_eq!(
         changed.credential.effective_reaches(),
-        ["api-github", "chrono-llm", "ornn-api"].map(ServiceId::new)
+        ["model-service", "repository-service", "skills-service"].map(ServiceId::new)
     );
     SandboxAdmissionReplay::new(changed, admission.name, admission.admission_fingerprint).unwrap();
 }
@@ -88,9 +125,9 @@ fn service_access_is_sorted_deduplicated_and_replayed_without_mutating_live_stat
             &owner,
             &[
                 ServiceId::new("z-service"),
-                ServiceId::new("api-github"),
-                ServiceId::new("api-github"),
-                ServiceId::new("ornn-api"),
+                ServiceId::new("repository-service"),
+                ServiceId::new("repository-service"),
+                ServiceId::new("skills-service"),
             ],
             NOW.into(),
         )
@@ -98,7 +135,7 @@ fn service_access_is_sorted_deduplicated_and_replayed_without_mutating_live_stat
         .unwrap();
     assert_eq!(
         added.services,
-        ["api-github", "z-service"].map(ServiceId::new)
+        ["repository-service", "z-service"].map(ServiceId::new)
     );
     value.status = SandboxStatus::Active;
     value.runtime = sandbox().runtime;
@@ -117,19 +154,19 @@ fn invalid_or_unsettled_service_access_requests_are_atomic_refusals() {
     for index in 0..13 {
         let mut value = paused();
         let mut owner = value.owner.clone();
-        let mut services = vec![ServiceId::new("api-github")];
+        let mut services = vec![ServiceId::new("repository-service")];
         let mut at = NOW.to_owned();
         match index {
             0 => owner = SubjectId::new("other-owner"),
             1 => services.clear(),
             2 => services = vec![ServiceId::new("bad\nservice")],
-            3 => services = vec![ServiceId::new(" api-github")],
+            3 => services = vec![ServiceId::new(" repository-service")],
             4 => services = vec![ServiceId::new("x".repeat(257))],
-            5 => services = vec![ServiceId::new("api-github"); 33],
+            5 => services = vec![ServiceId::new("repository-service"); 33],
             6 => at = "not-a-date".into(),
             7 => at = "2026-09-04T00:00:00Z".into(),
             8 => value.status = SandboxStatus::Active,
-            9 => value.work.step = SandboxWorkStep::RunLifecycleOperation,
+            9 => value.status = SandboxStatus::Reviving,
             10 => value.credential.pending = value.credential.current.clone(),
             11 => value.revision = u64::MAX,
             _ => value.credential.key_generation = u64::MAX,
@@ -170,7 +207,7 @@ fn service_access_has_a_cumulative_bound_and_rejects_forged_records() {
             2 => authorization.authorized_at = "2026-09-06T00:00:00Z".into(),
             3 => authorization.services.swap(0, 1),
             4 => authorization.services.clear(),
-            5 => authorization.services = vec![ServiceId::new("ornn-api")],
+            5 => authorization.services = vec![ServiceId::new("skills-service")],
             6 => authorization.credential_generation_floor = 0,
             _ => authorization.credential_generation_floor += 1,
         }

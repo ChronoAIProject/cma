@@ -28,6 +28,66 @@ pub struct AgentConversationMutation {
 }
 
 impl AgentConversationMutation {
+    /// Proposed retirement of the writer for an ended turn. The commit
+    /// transaction must verify the exact expired dispatch and terminal log.
+    pub fn ended_interrupt(current: &Agent, at: String) -> Option<Self> {
+        use crate::sandbox::{AgentOperationFailure, AgentOperationKind, AgentStatus};
+        let operation = current.conversation.operation.as_ref()?;
+        if current.status != AgentStatus::Ready
+            || current.requested_stop_reason.is_some()
+            || current.conversation.active_turn.is_some()
+            || current.conversation.runtime_generation != Some(operation.runtime_generation)
+            || operation.intent.kind() != AgentOperationKind::Interrupt
+            || !operation.blocks_dispatch()
+        {
+            return None;
+        }
+        let mut agent = current.clone();
+        let retired = agent.conversation.operation.as_mut()?;
+        retired
+            .retire_lost_runtime(
+                AgentOperationFailure::new(
+                    "interrupt_target_ended",
+                    "The turn ended before interrupt delivery could be confirmed.",
+                    at.clone(),
+                )
+                .ok()?,
+            )
+            .ok()?;
+        let delivery = AgentLogKind::OperationDeliveryChanged {
+            operation_sequence: operation.sequence,
+            operation: AgentOperationKind::Interrupt,
+            state: retired.state,
+        };
+        agent.updated_at = at.clone();
+        agent.revision = current.revision.checked_add(1)?;
+        agent.conversation.last_seq = current.conversation.last_seq.checked_add(1)?;
+        Some(Self {
+            settings_fence: None,
+            command_claim: None,
+            execution_fence: None,
+            trigger_execution_fence: None,
+            admission_guard: None,
+            expected_agent_revision: current.revision,
+            expected_last_seq: current.conversation.last_seq,
+            runtime_generation: operation.runtime_generation,
+            agent,
+            appended_at: at,
+            agent_logs: vec![delivery],
+        })
+    }
+
+    pub fn retires_ended_interrupt(&self) -> bool {
+        self.agent.conversation.operation.as_ref().is_some_and(|op| {
+            op.failure.as_ref().is_some_and(|f| f.code == "interrupt_target_ended")
+                && matches!(self.agent_logs.as_slice(), [AgentLogKind::OperationDeliveryChanged {
+                    operation_sequence,
+                    operation: crate::sandbox::AgentOperationKind::Interrupt,
+                    state: crate::sandbox::AgentOperationDelivery::RuntimeLost
+                }] if *operation_sequence == op.sequence)
+        })
+    }
+
     pub fn is_managed_context_admission(&self) -> bool {
         self.admission_guard.is_some()
             && self
@@ -53,6 +113,16 @@ pub fn validate_agent_conversation_admission(
     parent: Option<&Sandbox>,
     mutation: &AgentConversationMutation,
 ) -> Result<(), SandboxStoreError> {
+    if current
+        .conversation
+        .turn_timeout
+        .as_ref()
+        .is_some_and(|timeout| timeout.blocks_dispatch())
+        && (admits_input(current, mutation)
+            || current.conversation.turn_timeout != mutation.agent.conversation.turn_timeout)
+    {
+        return Err(SandboxStoreError::Conflict);
+    }
     crate::sandbox::agent_preferences::validate_preferences_mutation(current, mutation)?;
     crate::sandbox::agent_managed_context::validate_mutation(current, mutation)?;
     crate::sandbox::agent_settings_validation::validate_settings_mutation(current, mutation)?;
@@ -62,23 +132,21 @@ pub fn validate_agent_conversation_admission(
         return Err(SandboxStoreError::Conflict);
     }
     if skill_admission
-        && (!matches!(
-            parent.map(|p| p.status),
-            Some(SandboxStatus::Active | SandboxStatus::CredentialRotating)
-        ) || mutation.agent_logs
-            != vec![AgentLogKind::SkillInstallationChanged {
-                skill_id: mutation
-                    .agent
-                    .work
-                    .live_skills
-                    .last()
-                    .expect("validated")
-                    .reference
-                    .id
-                    .as_str()
-                    .into(),
-                status: crate::sandbox::AgentSkillInstallStatus::Pending,
-            }])
+        && (!matches!(parent.map(|p| p.status), Some(SandboxStatus::Active))
+            || mutation.agent_logs
+                != vec![AgentLogKind::SkillInstallationChanged {
+                    skill_id: mutation
+                        .agent
+                        .work
+                        .live_skills
+                        .last()
+                        .expect("validated")
+                        .reference
+                        .id
+                        .as_str()
+                        .into(),
+                    status: crate::sandbox::AgentSkillInstallStatus::Pending,
+                }])
     {
         return Err(SandboxStoreError::Conflict);
     }
@@ -116,7 +184,8 @@ pub fn validate_agent_conversation_admission(
         };
     };
     let parent = parent.ok_or(SandboxStoreError::Conflict)?;
-    if !admission
+    let queued_recovery = queued_dispatch_recovery(current, parent, mutation);
+    if !(admission || queued_recovery)
         || parent.id != current.sandbox_id
         || parent.owner != current.owner
         || parent.id != mutation.agent.sandbox_id
@@ -130,11 +199,8 @@ pub fn validate_agent_conversation_admission(
     // Recheck inside the dispatch transaction, even if a caller observed an
     // active parent before lifecycle work started. Legacy lifecycle queues do
     // not carry a common command claim and retain their existing admission.
-    if mutation.command_claim.is_some()
-        && !matches!(
-            parent.status,
-            SandboxStatus::Active | SandboxStatus::CredentialRotating
-        )
+    if (mutation.command_claim.is_some() || queued_recovery)
+        && parent.status != SandboxStatus::Active
     {
         return Err(SandboxStoreError::Conflict);
     }
@@ -142,7 +208,6 @@ pub fn validate_agent_conversation_admission(
         || !matches!(
             parent.status,
             SandboxStatus::Active
-                | SandboxStatus::CredentialRotating
                 | SandboxStatus::Pausing
                 | SandboxStatus::Paused
                 | SandboxStatus::Reviving
@@ -154,6 +219,41 @@ pub fn validate_agent_conversation_admission(
     parent
         .validate()
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
+}
+
+fn queued_dispatch_recovery(
+    current: &Agent,
+    parent: &Sandbox,
+    mutation: &AgentConversationMutation,
+) -> bool {
+    use crate::sandbox::QueuedMessageState;
+
+    let Some(message) = current
+        .conversation
+        .queued_messages
+        .iter()
+        .find(|message| message.state != QueuedMessageState::Delivered)
+    else {
+        return false;
+    };
+    let Ok((mut expected, log)) = super::super::agent_operation_queue::propose_stale_queue_recovery(
+        parent,
+        current,
+        message.sequence,
+        &mutation.appended_at,
+    ) else {
+        return false;
+    };
+    let (Some(revision), Some(last_seq)) = (
+        current.revision.checked_add(1),
+        current.conversation.last_seq.checked_add(1),
+    ) else {
+        return false;
+    };
+    expected.revision = revision;
+    expected.updated_at.clone_from(&mutation.appended_at);
+    expected.conversation.last_seq = last_seq;
+    mutation.agent == expected && mutation.agent_logs.as_slice() == [log]
 }
 
 fn admits_input(current: &Agent, mutation: &AgentConversationMutation) -> bool {
@@ -184,6 +284,17 @@ fn admits_input(current: &Agent, mutation: &AgentConversationMutation) -> bool {
 /// Durable agent conversation state and its gap-free semantic log.
 #[async_trait]
 pub trait AgentConversationStore: Send + Sync {
+    /// Atomically publish a policy terminal and settle its exact command/lane.
+    /// The durable action must remain replayable after checkpoint advancement.
+    async fn commit_turn_timeout(
+        &self,
+        _settlement: &crate::sandbox::turn_timeout::TurnTimeoutSettlement,
+    ) -> Result<(), SandboxStoreError> {
+        Err(SandboxStoreError::InvalidTransaction(
+            "turn policy settlement is unsupported",
+        ))
+    }
+
     /// Settle a known-aborted output append without admitting new work. A store
     /// must verify the exact snapshot and normal-capacity refusal transactionally.
     async fn commit_agent_capacity_update(
@@ -221,6 +332,7 @@ pub trait AgentConversationStore: Send + Sync {
 
     /// CAS the private checkpoint and, when present, semantic history in one transaction.
     /// Repeating the exact update ID/fingerprint returns the original bounded outcome.
+    /// `AgentMessageUpdateUnpublished` guarantees this attempt did not reach publication.
     async fn commit_agent_message_update(
         &self,
         current: Agent,

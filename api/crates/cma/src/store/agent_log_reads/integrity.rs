@@ -78,7 +78,9 @@ impl LogReadIntegrity for PreparedIntegrity {
         agent_id: &AgentId,
         session: &mut ClientSession,
     ) -> Result<Option<ReadHead>, SandboxStoreError> {
-        read_head(store, agent_id, session, None).await
+        read_head(store, agent_id, session, None)
+            .await
+            .map(|view| view.map(|(head, _)| head))
     }
 }
 
@@ -92,16 +94,28 @@ impl LogReadIntegrity for CapturedIntegrity<'_> {
         agent_id: &AgentId,
         session: &mut ClientSession,
     ) -> Result<Option<ReadHead>, SandboxStoreError> {
-        read_head(store, agent_id, session, Some(self.0)).await
+        read_head(store, agent_id, session, Some(self.0))
+            .await
+            .map(|view| view.map(|(head, _)| head))
     }
 }
 
-async fn read_head(
+pub(in crate::store) async fn read_response_head(
+    store: &MongoSandboxStore,
+    agent_id: &AgentId,
+    session: &mut ClientSession,
+) -> Result<(ReadHead, Agent), SandboxStoreError> {
+    read_head(store, agent_id, session, None)
+        .await?
+        .ok_or(SandboxStoreError::NotFound)
+}
+
+pub(in crate::store) async fn read_head(
     store: &MongoSandboxStore,
     agent_id: &AgentId,
     session: &mut ClientSession,
     expected: Option<&Agent>,
-) -> Result<Option<ReadHead>, SandboxStoreError> {
+) -> Result<Option<(ReadHead, Agent)>, SandboxStoreError> {
     use mongodb::{bson::doc, options::ReadConcern};
     let row = store
         .agents
@@ -119,19 +133,7 @@ async fn read_head(
     };
     let agent = crate::store::agents::read_agent(&row)?;
     if let Some(expected) = expected {
-        // A later committed append is valid; a reused ID or moved lineage
-        // cannot supply proof for the previously authorized projection.
-        if agent.id != expected.id
-            || agent.owner != expected.owner
-            || agent.sandbox_id != expected.sandbox_id
-            || agent.workspace_id != expected.workspace_id
-            || agent.worktree_id != expected.worktree_id
-            || agent.created_at != expected.created_at
-            || agent.creation_worktree_id() != expected.creation_worktree_id()
-            || agent.conversation.last_seq < expected.conversation.last_seq
-        {
-            return Err(SandboxStoreError::SequenceConflict);
-        }
+        validate_prefix(&agent, expected)?;
     }
     if crate::store::agent_log_segments::read_format(&row)?.is_some() {
         let segmented = crate::store::agent_log_segments::read_head(store, &row, session, true)
@@ -139,13 +141,33 @@ async fn read_head(
             .map_err(super::transaction_error)?;
         let mut head = ReadHead::from_agent(&agent, false);
         head.segmented = Some(segmented);
-        return Ok(Some(head));
+        return Ok(Some((head, agent)));
     }
     // Keep the current trusted legacy proof authoritative. Its queries use
     // this same snapshot and cannot initiate preparation or quarantine writes.
     let trusted =
         super::super::agent_log_integrity::read::legacy_proof(store, &agent, &row, session).await?;
-    Ok(Some(ReadHead::from_agent(&agent, trusted)))
+    Ok(Some((ReadHead::from_agent(&agent, trusted), agent)))
+}
+
+pub(in crate::store) fn validate_prefix(
+    agent: &Agent,
+    expected: &Agent,
+) -> Result<(), SandboxStoreError> {
+    // A later committed append is valid; a reused ID or moved lineage
+    // cannot supply proof for the previously authorized projection.
+    if agent.id != expected.id
+        || agent.owner != expected.owner
+        || agent.sandbox_id != expected.sandbox_id
+        || agent.workspace_id != expected.workspace_id
+        || agent.worktree_id != expected.worktree_id
+        || agent.created_at != expected.created_at
+        || agent.creation_worktree_id() != expected.creation_worktree_id()
+        || agent.conversation.last_seq < expected.conversation.last_seq
+    {
+        return Err(SandboxStoreError::SequenceConflict);
+    }
+    Ok(())
 }
 
 /// Baseline for paired fixtures; production always validates shared metadata.

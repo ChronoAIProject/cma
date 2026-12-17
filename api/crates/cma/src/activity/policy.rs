@@ -14,6 +14,10 @@ impl RequestAuditPolicy {
         }
     }
 
+    pub(super) fn enabled(&self) -> bool {
+        self.sample_operational_reads
+    }
+
     pub(super) fn retain(
         &self,
         method: &Method,

@@ -70,14 +70,24 @@ fn encode(response: &Response) -> Result<Bytes, io::Error> {
 pub(super) fn acknowledge(response: impl Future<Output = Response> + Send + 'static) -> Response {
     // No detached task or prefetch queue. Dropping the peer body cancels cold
     // reconstruction and releases the enclosing relay permit and body budget.
+    let drain = layer1_public::request_custody::drain();
     let body = stream::once(async move {
         let response = response.await;
         let head = encode(&response)?;
+        // The outer envelope hides the event stream from the generation gate.
+        // Finish admission and send its actual head before stopping observation.
+        let drain = drain.filter(|_| is_event_stream(&response));
         Ok::<_, io::Error>(
             stream::once(async move { Ok(head) }).chain(
                 response
                     .into_body()
                     .into_data_stream()
+                    .take_until(async move {
+                        let Some(mut drain) = drain else {
+                            return std::future::pending().await;
+                        };
+                        let _ = drain.wait_for(|draining| *draining).await;
+                    })
                     .map_err(io::Error::other),
             ),
         )
@@ -135,6 +145,54 @@ where
     *response.status_mut() = status;
     *response.headers_mut() = headers;
     Ok(response)
+}
+
+pub(super) async fn response_for_path(
+    peer_response: reqwest::Response,
+    path: &str,
+) -> Result<Response, ()> {
+    response(peer_response)
+        .await
+        .map(|decoded| attach_contract(decoded, path))
+}
+
+fn is_event_stream(response: &Response) -> bool {
+    response.status().is_success()
+        && response
+            .headers()
+            .get(axum::http::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|value| {
+                value
+                    .split(';')
+                    .next()
+                    .is_some_and(|kind| kind.trim().eq_ignore_ascii_case("text/event-stream"))
+            })
+}
+
+fn attach_contract(mut response: Response, path: &str) -> Response {
+    use layer1_public::stream_telemetry::{Contract, ContractKind};
+    if !is_event_stream(&response) {
+        return response;
+    }
+    let kind = if matches!(path, "/api/v1/agui/events" | "/api/v1/agui/run") {
+        Some(ContractKind::Agui)
+    } else if path == "/api/v2/responses"
+        || path
+            .strip_prefix("/api/v2/responses/")
+            .is_some_and(|tail| tail.ends_with("/events") && tail.split('/').count() == 2)
+        || path
+            .strip_prefix("/api/v2/agents/")
+            .is_some_and(|tail| tail.ends_with("/responses") && tail.split('/').count() == 2)
+    {
+        Some(ContractKind::ResponsesV2)
+    } else {
+        None
+    };
+    if let Some(kind) = kind {
+        response.extensions_mut().insert(Contract::new(kind));
+    }
+    response
 }
 
 pub(super) async fn response(response: reqwest::Response) -> Result<Response, ()> {

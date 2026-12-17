@@ -5,17 +5,17 @@ use layer2_core::profiles::content_digest;
 use layer2_core::sandbox::binding::{BindingCredentialCustody, BindingState, BindingWork};
 use layer2_core::sandbox::store::{SandboxStore, WorkspaceStore};
 use layer2_core::sandbox::{
-    Sandbox, SandboxHome, SandboxStatus, SandboxWorkStep, Workspace, WorkspaceStatus,
-    WorkspaceWorkStep,
+    Sandbox, SandboxHome, SandboxStatus, SandboxWorkState, Workspace, WorkspaceStatus,
+    WorkspaceWorkState,
 };
 use std::sync::Arc;
 
-struct Data {
-    binding: ProviderBinding,
+pub(super) struct Data {
+    pub(super) binding: ProviderBinding,
     sandbox: Sandbox,
     workspace: Workspace,
-    key: ProvidedCredential,
-    intent: BindingPreparationIntent,
+    pub(super) key: ProvidedCredential,
+    pub(super) intent: BindingPreparationIntent,
 }
 impl Data {
     fn new() -> Self {
@@ -34,9 +34,7 @@ impl Data {
         let mut sandbox = super::super::admission_tests::sandbox(&binding);
         sandbox.status = SandboxStatus::Retired;
         sandbox.retired_at = Some(super::super::mongo_tests::NOW.into());
-        sandbox
-            .work
-            .schedule(SandboxWorkStep::WaitForPurge, now.clone());
+        sandbox.work = SandboxWorkState::settled(now.clone());
         let mut home = SandboxHome::reserve(
             &sandbox.id,
             layer3_adapter::HomeVolumePolicy {
@@ -54,10 +52,7 @@ impl Data {
         workspace.status = WorkspaceStatus::Ready;
         workspace.resolved_commit = Some("a".repeat(40));
         workspace.ready_at = Some(now);
-        workspace.work.schedule(
-            WorkspaceWorkStep::None,
-            super::super::mongo_tests::NOW.into(),
-        );
+        workspace.work = WorkspaceWorkState::new(super::super::mongo_tests::NOW.into());
         let mut data = Self {
             binding,
             sandbox,
@@ -234,7 +229,7 @@ fn preparation_rejects_stale_owner_key_event_and_changed_receipt() {
     assert!(receipt.validate().is_err());
 }
 
-async fn fixture() -> (
+pub(super) async fn fixture() -> (
     mongodb::Client,
     String,
     Arc<MongoSandboxStore>,

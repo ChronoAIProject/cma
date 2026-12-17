@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { App } from './App';
 import { AuthContextProvider } from './auth/context';
 import { readFatherDraft } from './bots/fatherDraft';
+import type { AuthState } from './auth/types';
 
 afterEach(() => window.history.replaceState(null, '', '/'));
 
@@ -14,11 +15,18 @@ it('requires sign-in and retains the suggestion without passing its data to OAut
     '',
     `/bots/new?setup=${encodeURIComponent(JSON.stringify(draft))}`,
   );
-  const signIn = vi.fn(async () => {});
+  let identity: AuthState = { status: 'anonymous' };
+  const signIn = vi.fn(async () => {
+    window.history.replaceState(null, '', '/bots/new');
+    identity = {
+      status: 'authenticated',
+      user: { id: 'fixture-owner', handle: 'Fixture owner', visitor: false, capabilities: [] },
+    };
+  });
   render(
     <AuthContextProvider
       provider={{
-        current: async () => ({ status: 'anonymous' }),
+        current: async () => identity,
         signIn,
         signOut: async () => {},
       }}
@@ -32,6 +40,5 @@ it('requires sign-in and retains the suggestion without passing its data to OAut
   expect(sessionStorage.length).toBe(0);
   await user.click(screen.getByRole('button', { name: 'Get Started' }));
   await waitFor(() => expect(signIn).toHaveBeenCalledWith('/bots/new', undefined));
-  window.history.replaceState(null, '', '/bots/new');
-  expect(readFatherDraft()).toEqual(draft);
+  await waitFor(() => expect(readFatherDraft('fixture-owner')).toEqual(draft));
 });

@@ -1,13 +1,13 @@
 import type { AccessibleAgentSource } from '@cma/client';
 import { useCmaClient } from '../api/context';
-import { useAgentFact, type AgentFactState } from './useAgentFact';
+import { useAgentFact, type AgentFactState } from '../data/agentAuxiliary/facts';
 import type { MenuEntry } from '../ui/Menu';
 import { creationLabel, type ProvenanceState } from './provenance';
 
 type SourceState = AgentFactState<AccessibleAgentSource>;
 
 export function useAgentSource(agentId: string, enabled: boolean): SourceState {
-  return useAgentFact(agentId, enabled, useCmaClient().readAgentSource);
+  return useAgentFact(agentId, enabled, 'source', useCmaClient().readAgentSource);
 }
 
 /**

@@ -1,56 +1,43 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCommand } from '../data/command';
+import { AsyncStatus } from '../ui/AsyncStatus';
+import { useContext, useRef, useState } from 'react';
 import { PageHeader } from '../ui/PageHeader';
 import { useDocumentTitle } from '../ui/useDocumentTitle';
-import { ApiError, type Bot } from '@cma/client';
+import type { Bot } from '@cma/client';
 import { routePath, type AppRoute } from '../routing/routes';
 import { Alert } from '../ui/Alert';
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
+import { IconRefreshOutline16 } from '../ui/icons';
 import { RiskConfirmation } from '../ui/RiskConfirmation';
 import { SkeletonRows } from '../ui/Skeleton';
 import { BotStatus, BotTestResult } from './BotStatus';
 import { definiteRefusal, problem, stateLabels, stateTones, type BotClient } from './model';
-import { useBotRead } from './useBotRead';
+import { QueryIdentity } from '../data/queryIdentity';
+import { useBot } from '../data/bots';
 
 type Action = 'test' | 'disable' | 'enable' | 'rotateKeys' | 'delete';
 export function BotDetail({
   client,
+  viewer,
   id,
   onNavigate,
 }: {
   readonly client: BotClient;
+  readonly viewer: string;
   readonly id: string;
   readonly onNavigate: (route: AppRoute) => void;
 }) {
-  const [busy, setBusy] = useState<Action>();
   const [failure, setFailure] = useState<string>();
   const [confirm, setConfirm] = useState<'delete' | 'rotateKeys'>();
   const [uncertain, setUncertain] = useState<{ action: Action; before: Bot }>();
-  const [revision, setRevision] = useState(0);
-  const [accepted, setAccepted] = useState<Bot>();
-  const deletion = useRef(false);
-  const request = useRef<AbortController | undefined>(undefined);
-  useEffect(() => () => request.current?.abort(), []);
-  const read = useMemo(
-    () => async (signal: AbortSignal) => {
-      // Revision changes cancel older observations after a successful command.
-      void revision;
-      try {
-        return await client.bots.get(id, { signal });
-      } catch (error) {
-        if (deletion.current && error instanceof ApiError && error.status === 404) return null;
-        throw error;
-      }
-    },
-    [client, id, revision],
-  );
-  const current = useBotRead(read);
-  const bot =
-    current.value === undefined
-      ? current.error === undefined
-        ? accepted
-        : undefined
-      : current.value;
+  const [deletionAttempted, setDeletionAttempted] = useState(false);
+  const submitting = useRef(false);
+  const authority = useContext(QueryIdentity);
+  const current = useBot(viewer, client, id);
+  const deleted = deletionAttempted && current.denial?.status === 404;
+  const bot = deleted ? null : current.value;
+  const readError = deleted ? undefined : current.error;
   useDocumentTitle(bot?.name ?? 'Consumer');
   const settled =
     bot != null && bot.operation === null && ['active', 'disabled', 'failed'].includes(bot.state);
@@ -66,35 +53,40 @@ export function BotDetail({
         bot.last_test !== null &&
         bot.last_test.tested_at !== uncertain.before.last_test?.tested_at));
   const unconfirmed = uncertain !== undefined && !confirmed;
-  const available = current.fresh && settled && busy === undefined && !unconfirmed;
+  const command = useCommand({
+    send: async ({ action, before }: { action: Action; before: Bot }, { signal }) => {
+      const options = { signal };
+      const result =
+        action === 'test'
+          ? { ...before, last_test: await client.bots.test(id, options) }
+          : await client.bots[action](id, options);
+      signal.throwIfAborted();
+      await current.acceptCommand(result, signal);
+    },
+  });
+  const busy = command.isPending;
+  const available = current.fresh && settled && !busy && !unconfirmed;
   const run = async (action: Action) => {
-    if (!available || bot == null) return;
-    const active = new AbortController();
-    request.current = active;
-    setBusy(action);
+    if (!authority.canRead() || submitting.current || !available || bot == null) return;
+    submitting.current = true;
     setFailure(undefined);
-    setUncertain(undefined);
-    if (action === 'delete') deletion.current = true;
+    setUncertain({ action, before: bot });
+    if (action === 'delete') setDeletionAttempted(true);
     try {
-      if (action === 'test') {
-        const last_test = await client.bots.test(id, { signal: active.signal });
-        if (active.signal.aborted) return;
-        setAccepted({ ...bot, last_test });
-      } else {
-        const result = await client.bots[action](id, { signal: active.signal });
-        if (active.signal.aborted) return;
-        setAccepted(result);
-        if (action === 'delete') deletion.current = true;
-      }
+      await command.run({ action, before: bot });
+      if (!authority.canRead()) return;
+      setUncertain(undefined);
       setConfirm(undefined);
-      setRevision((value) => value + 1);
     } catch (error) {
-      if (active.signal.aborted) return;
+      if (!authority.canRead() || (error instanceof DOMException && error.name === 'AbortError'))
+        return;
       setFailure(problem(error));
-      if (!definiteRefusal(error)) setUncertain({ action, before: bot });
-      else if (action === 'delete') deletion.current = false;
+      if (definiteRefusal(error)) {
+        setUncertain(undefined);
+        if (action === 'delete') setDeletionAttempted(false);
+      }
     } finally {
-      if (!active.signal.aborted) setBusy(undefined);
+      submitting.current = false;
     }
   };
   return (
@@ -119,16 +111,28 @@ export function BotDetail({
               </Badge>
             )
           }
-          actions={<Button onClick={current.reload}>Refresh status</Button>}
+          actions={
+            <Button
+              variant="outline"
+              size="sm"
+              icon={<IconRefreshOutline16 />}
+              aria-label="Refresh status"
+              onClick={current.reload}
+            >
+              Refresh
+            </Button>
+          }
         />
       </div>
       <div className="bots__body">
-        {current.error === undefined ? null : <Alert tone="error">{current.error}</Alert>}
-        {bot === undefined && current.error === undefined ? (
+        {readError === undefined ? null : <Alert tone="error">{readError}</Alert>}
+        {bot === undefined && readError === undefined ? (
           <SkeletonRows label="Loading consumer" />
         ) : null}
         {bot !== null ? null : (
-          <p role="status">Consumer deleted. Its channel and Agent access have been removed.</p>
+          <AsyncStatus as="p" live="polite">
+            Consumer deleted. Its channel and Agent access have been removed.
+          </AsyncStatus>
         )}
         {bot == null ? null : (
           <>
@@ -158,13 +162,19 @@ export function BotDetail({
               </dd>
             </dl>
             {bot.connection_ref ? (
-              <div>
-                <h2>Event Gateway connection</h2>
+              <section className="bots__section">
+                <div className="bots__section-header">
+                  <h2>Event Gateway connection</h2>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => onNavigate({ kind: 'event_gateway' })}
+                  >
+                    Open Event Gateway
+                  </Button>
+                </div>
                 <p>The Gateway manages the channel connection and message delivery.</p>
-                <Button onClick={() => onNavigate({ kind: 'event_gateway' })}>
-                  Open Event Gateway
-                </Button>
-              </div>
+              </section>
             ) : bot.channel === null ? null : (
               <div>
                 <h2>Callback URL</h2>
@@ -175,24 +185,35 @@ export function BotDetail({
             <BotTestResult result={bot.last_test} />
             <div className="bots__actions">
               <Button
+                variant="outline"
+                size="sm"
                 disabled={!available || bot.state !== 'active'}
                 onClick={() => void run('test')}
               >
                 Run synthetic test
               </Button>
               <Button
+                variant="outline"
+                size="sm"
                 disabled={!available || !['active', 'disabled'].includes(bot.state)}
                 onClick={() => void run(bot.state === 'disabled' ? 'enable' : 'disable')}
               >
                 {bot.state === 'disabled' ? 'Enable consumer' : 'Disable consumer'}
               </Button>
               <Button
+                variant="outline"
+                size="sm"
                 disabled={!available || !['active', 'disabled'].includes(bot.state)}
                 onClick={() => setConfirm('rotateKeys')}
               >
                 Rotate keys
               </Button>
-              <Button variant="danger" disabled={!available} onClick={() => setConfirm('delete')}>
+              <Button
+                variant="danger"
+                size="sm"
+                disabled={!available}
+                onClick={() => setConfirm('delete')}
+              >
                 Delete consumer
               </Button>
             </div>
@@ -200,28 +221,40 @@ export function BotDetail({
               <p>Actions become available when the current operation finishes.</p>
             )}
             {current.fresh ? null : <p>Current status must be checked before another action.</p>}
-            {busy === undefined ? null : (
-              <p role="status">Waiting for CMA to accept the request.</p>
+            {!busy ? null : (
+              <AsyncStatus as="p" live="polite">
+                Waiting for CMA to accept the request.
+              </AsyncStatus>
             )}
             {failure === undefined ? null : <Alert tone="error">{failure}</Alert>}
-            {!unconfirmed ? null : (
-              <p role="status">
+            {!unconfirmed || busy ? null : (
+              <AsyncStatus as="p" live="polite">
                 The {uncertain.action === 'rotateKeys' ? 'key rotation' : uncertain.action} outcome
                 is unconfirmed. Refresh status to inspect recorded progress. This page will not
                 repeat the request automatically.
-              </p>
+              </AsyncStatus>
             )}
             {confirm !== 'rotateKeys' ? null : (
-              <div>
+              <div className="bots__confirm">
                 <p>
                   Replace this Bot’s access keys. CMA updates its connection before revoking the old
                   keys.
                 </p>
                 <div className="bots__actions">
-                  <Button disabled={busy !== undefined} onClick={() => setConfirm(undefined)}>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => setConfirm(undefined)}
+                  >
                     Cancel rotation
                   </Button>
-                  <Button disabled={!available} onClick={() => void run('rotateKeys')}>
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    disabled={!available}
+                    onClick={() => void run('rotateKeys')}
+                  >
                     Confirm key rotation
                   </Button>
                 </div>
@@ -233,7 +266,7 @@ export function BotDetail({
               description="This removes the Bot’s connection, routes and access. It stops receiving new channel messages. Existing CMA conversations remain retained."
               acknowledgeLabel="I understand this Bot connection will be removed."
               confirmLabel="Confirm deletion"
-              busy={busy !== undefined}
+              busy={busy}
               confirmDisabled={!available}
               onCancel={() => setConfirm(undefined)}
               onConfirm={() => void run('delete')}

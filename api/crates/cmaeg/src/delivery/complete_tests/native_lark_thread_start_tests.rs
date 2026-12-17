@@ -182,10 +182,11 @@ async fn native_lark_thread_start_never_confirms_wrong_or_uncertain_destination(
 #[tokio::test]
 async fn native_lark_thread_start_is_explicit_gated_root_text_only() {
     for case in [
-        "disabled",
+        "no_durable_admission",
         "private",
         "existing",
         "source",
+        "storage",
         "oversize",
         "blocks",
         "attachments",
@@ -201,7 +202,10 @@ async fn native_lark_thread_start_is_explicit_gated_root_text_only() {
         let (mut sender, api) = sender(&f);
         let mut message = request();
         match case {
-            "disabled" => sender.relay = sender.relay.with_native_lark_thread_start(false),
+            "no_durable_admission" => {
+                sender.relay = sender.relay.with_native_lark_thread_start_readiness(false)
+            }
+            "storage" => sender.relay.native_lark_receipts = None,
             "source" => Arc::make_mut(&mut f.channel).definition.sources.clear(),
             "oversize" => message.text = Some("x".repeat(4001)),
             "blocks" => {

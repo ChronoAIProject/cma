@@ -7,16 +7,17 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 
 use super::acp::{Bridge, OpenedBridge, Socket, MAX_FRAME_BYTES};
-use super::checkpoint_store::{CheckpointArchiveStore, CheckpointArchiveStoreFactory};
-use super::checkpoint_transport::{restore_request, successful_checkpoint};
+#[cfg(test)]
+use super::checkpoint_store::CheckpointArchiveStore;
+use super::checkpoint_store::CheckpointArchiveStoreFactory;
 use super::provider_endpoint::{NativeRuntimeIdentity, RuntimeEndpoint};
-use super::{checkpoint_transport, control_correlation, HostedAgentOpenSettings};
+use super::{control_correlation, HostedAgentOpenSettings};
 use crate::agent_sandbox::{RuntimeCapacityAuthority, RuntimeStreamKind, RuntimeWorkloadClass};
 use crate::provider::SandboxClient;
-use crate::wire::{AgentOpenReceipt, FencedReceipt, FencedRequest, RequestFrame, ResponseFrame};
-use crate::{
-    AdapterError, AgentLaunch, AgentSlot, ConversationChannel, ConversationUpdate, RuntimeHandle,
-};
+#[cfg(test)]
+use crate::wire::{FencedReceipt, FencedRequest};
+use crate::wire::{RequestFrame, ResponseFrame};
+use crate::{AdapterError, AgentSlot, ConversationChannel, ConversationUpdate, RuntimeHandle};
 
 const SUPERVISOR_PORT: u16 = 9090;
 const CONNECT_DEADLINE: Duration = Duration::from_secs(10);
@@ -42,9 +43,11 @@ pub struct ProviderHostedControlTransport {
     archive_factory: Option<Arc<dyn CheckpointArchiveStoreFactory>>,
     state: Arc<Mutex<TransportState>>,
     subscriptions: Option<Arc<dyn super::HostedSubscriptionSource>>,
+    open_reply_loss: Option<(String, Arc<dyn super::HostedOpenReplyLoss>)>,
     native_transport: NativeRuntimeTransport,
-    legacy_receiver_image: Option<LegacyReceiverImage>,
+    stale_turn_image: Option<String>,
     runtime_capacity: Arc<RuntimeCapacityAuthority>,
+    native_sessions: Arc<native_pool::session::PhysicalSessionGate>,
     #[cfg(test)]
     native_http_budget: Arc<tokio::sync::Semaphore>,
     coordinated_ingress: bool,
@@ -53,6 +56,9 @@ pub struct ProviderHostedControlTransport {
     bounded_permission_state: bool,
     bounded_update_relay: bool,
     shared_runtime_output: bool,
+    native_close_agent_lane: bool,
+    #[cfg(any(test, feature = "test-support"))]
+    attachment_identity_lookups: Arc<std::sync::Mutex<BTreeMap<(RuntimeHandle, AgentSlot), usize>>>,
 }
 
 #[derive(Clone)]
@@ -66,35 +72,102 @@ struct TransportState {
     native_http_telemetry: Option<Arc<native_pool::telemetry::Pool>>,
     desktop_challenges: BTreeMap<String, desktop::Pending>,
     next_link_id: u64,
+    next_attachment_mutation: u64,
     runtime_epochs: BTreeMap<RuntimeHandle, u64>,
     slot_epochs: BTreeMap<(RuntimeHandle, AgentSlot), u64>,
     bindings: BTreeMap<RuntimeHandle, BoundRuntime>,
     links: BTreeMap<(RuntimeHandle, AgentSlot), ActiveLink>,
+    attachment_receipts: BTreeMap<(RuntimeHandle, AgentSlot), AttachmentReceipt>,
+    attachment_order: BTreeMap<(RuntimeHandle, AgentSlot), AttachmentOrder>,
     native_http:
         BTreeMap<(RuntimeHandle, native_pool::NativeHttpLane), Arc<native_pool::NativeHttpSlot>>,
+    native_ephemeral: BTreeMap<RuntimeHandle, Vec<native_transport::ephemeral::EphemeralFence>>,
+    opening_attachments:
+        BTreeMap<RuntimeHandle, Vec<std::sync::Weak<tokio::sync::watch::Sender<bool>>>>,
+    open_control_active: Arc<std::sync::Mutex<std::collections::BTreeSet<RuntimeHandle>>>,
+    ownership_renewals: Arc<std::sync::Mutex<BTreeMap<RuntimeHandle, usize>>>,
+    receiver_leases: BTreeMap<(String, String), ownership::ParkedReceiverLease>,
 }
 
 #[derive(Clone)]
 struct BoundRuntime {
     sandbox_id: String,
     request_sha256: Option<String>,
+    #[cfg(test)]
     store: Option<Arc<dyn CheckpointArchiveStore>>,
 }
+
+struct AttachmentReceipt {
+    identity: super::HostedAttachmentIdentity,
+    stream: Arc<std::sync::OnceLock<uuid::Uuid>>,
+}
+
+#[path = "provider_link_registration.rs"]
+mod link_registration;
+use link_registration::VerifiedAttachment;
+
+#[path = "provider_attachment_order.rs"]
+mod attachment_order;
+use attachment_order::{AttachmentDomain, AttachmentOperation, AttachmentOrder, LinkAuthority};
 
 #[derive(Clone)]
 struct ActiveLink {
     id: u64,
+    authority: Option<LinkAuthority>,
     bridge: Arc<Bridge>,
     reader: tokio::task::AbortHandle,
     relay: tokio::task::AbortHandle,
     _ownership: Option<Arc<ownership::ReceiverLease>>,
 }
 
+#[derive(PartialEq, Eq)]
+struct LinkStamp {
+    runtime_epoch: u64,
+    slot_epoch: u64,
+    attachment: Option<u64>,
+}
+
+impl TransportState {
+    fn link_stamp(&self, key: &(RuntimeHandle, AgentSlot)) -> LinkStamp {
+        LinkStamp {
+            runtime_epoch: self.runtime_epochs.get(&key.0).copied().unwrap_or(0),
+            slot_epoch: self.slot_epochs.get(key).copied().unwrap_or(0),
+            attachment: self.links.get(key).map(|link| link.id),
+        }
+    }
+
+    fn take_link_at(
+        &mut self,
+        key: &(RuntimeHandle, AgentSlot),
+        stamp: LinkStamp,
+    ) -> Option<ActiveLink> {
+        let current = self.link_stamp(key);
+        if current.runtime_epoch != stamp.runtime_epoch
+            || current.slot_epoch != stamp.slot_epoch
+            || current
+                .attachment
+                .is_some_and(|id| Some(id) != stamp.attachment)
+        {
+            return None;
+        }
+        self.advance_slot_epoch(key);
+        if let Some(order) = self.attachment_order.get_mut(key) {
+            order.clear_invalidated_link();
+        }
+        self.links.remove(key)
+    }
+
+    fn advance_slot_epoch(&mut self, key: &(RuntimeHandle, AgentSlot)) {
+        let epoch = self.slot_epochs.entry(key.clone()).or_default();
+        *epoch = epoch.wrapping_add(1);
+    }
+}
+
 impl ActiveLink {
     async fn stop(self) {
-        self.bridge.retire().await;
         self.reader.abort();
         self.relay.abort();
+        self.bridge.retire().await;
     }
 }
 
@@ -156,99 +229,6 @@ impl ProviderHostedControlTransport {
         self
     }
 
-    async fn exchange_at(
-        &self,
-        handle: &RuntimeHandle,
-        endpoint: &RuntimeEndpoint,
-        request: RequestFrame,
-    ) -> crate::Result<ResponseFrame> {
-        self.require_supported_operation(&request)?;
-        if let Some(restore) = restore_request(&request) {
-            let archive = self.archive(handle).await?;
-            checkpoint_transport::import(
-                &self.http,
-                endpoint.checkpoint(&restore.object_reference)?,
-                self.auth_header(endpoint),
-                restore,
-                &archive,
-            )
-            .await?;
-        }
-
-        let response = self.control_with_hold_recovery(endpoint, &request).await?;
-
-        if let Some(checkpoint) = successful_checkpoint(&response) {
-            let archive = self.archive(handle).await?;
-            let exported = checkpoint_transport::export(
-                &self.http,
-                endpoint.checkpoint(&checkpoint.object_reference)?,
-                self.auth_header(endpoint),
-                checkpoint,
-                &archive,
-            )
-            .await;
-            if let Err(error) = exported {
-                if matches!(request, RequestFrame::CheckpointForTeardown(_))
-                    && !error.is_runtime_loss()
-                {
-                    return Err(self.recover_rejected_hold(endpoint, &request, error).await);
-                }
-                return Err(error);
-            }
-        }
-
-        if let (RequestFrame::CloseAgent(request), ResponseFrame::CloseAgent(_)) =
-            (&request, &response)
-        {
-            self.close_link(handle, &request.request.agent_id).await;
-        }
-        Ok(response)
-    }
-
-    async fn control_with_hold_recovery(
-        &self,
-        endpoint: &RuntimeEndpoint,
-        request: &RequestFrame,
-    ) -> crate::Result<ResponseFrame> {
-        match self.control(endpoint, request).await {
-            Err(error)
-                if matches!(request, RequestFrame::CheckpointForTeardown(_))
-                    && !error.is_runtime_loss() =>
-            {
-                Err(self.recover_rejected_hold(endpoint, request, error).await)
-            }
-            result => result,
-        }
-    }
-
-    async fn recover_rejected_hold(
-        &self,
-        endpoint: &RuntimeEndpoint,
-        request: &RequestFrame,
-        original: AdapterError,
-    ) -> AdapterError {
-        let RequestFrame::CheckpointForTeardown(held) = request else {
-            return original;
-        };
-        let recovery =
-            RequestFrame::ResumeCheckpointWriters(crate::CheckpointWriterResumeRequest {
-                writer_resume_token: held.writer_resume_token.clone(),
-            });
-        match self.control(endpoint, &recovery).await {
-            Ok(ResponseFrame::ResumeCheckpointWriters(_)) => original,
-            Ok(ResponseFrame::Failure(failure)) => AdapterError::Unavailable(format!(
-                "checkpoint export failed ({original}) and writer recovery was refused: {}",
-                failure.detail
-            )),
-            Ok(_) => AdapterError::Unavailable(format!(
-                "checkpoint export failed ({original}) and writer recovery was uncorrelated"
-            )),
-            Err(recovery) => AdapterError::Unavailable(format!(
-                "checkpoint export failed ({original}) and writer recovery failed: {recovery}"
-            )),
-        }
-    }
-
     async fn open_epochs(&self, key: &(RuntimeHandle, AgentSlot)) -> (u64, u64) {
         let state = self.state.lock().await;
         (
@@ -257,6 +237,7 @@ impl ProviderHostedControlTransport {
         )
     }
 
+    #[cfg(test)]
     async fn register_link(
         &self,
         key: (RuntimeHandle, AgentSlot),
@@ -264,74 +245,40 @@ impl ProviderHostedControlTransport {
         opened: OpenedBridge,
         ownership: Option<ownership::ReceiverLease>,
     ) -> crate::Result<ConversationChannel> {
-        let OpenedBridge {
-            channel,
-            bridge,
-            reader,
-            relay,
-        } = opened;
-        let reader_abort = reader.abort_handle();
-        let relay_abort = relay.abort_handle();
-        let (id, replaced) = {
-            let mut state = self.state.lock().await;
-            let current = (
-                state.runtime_epochs.get(&key.0).copied().unwrap_or(0),
-                state.slot_epochs.get(&key).copied().unwrap_or(0),
-            );
-            if current != epochs {
-                drop(state);
-                bridge.retire().await;
-                reader_abort.abort();
-                relay_abort.abort();
-                return Err(AdapterError::Unavailable(
-                    "agent link was closed or retired while opening".into(),
-                ));
-            }
-            state.next_link_id = state.next_link_id.wrapping_add(1).max(1);
-            let id = state.next_link_id;
-            let replaced = state.links.insert(
-                key.clone(),
-                ActiveLink {
-                    id,
-                    bridge: Arc::clone(&bridge),
-                    reader: reader_abort,
-                    relay: relay_abort,
-                    _ownership: ownership.map(Arc::new),
-                },
-            );
-            (id, replaced)
-        };
-        if let Some(replaced) = replaced {
-            replaced.stop().await;
-        }
-
-        let state = Arc::clone(&self.state);
-        tokio::spawn(async move {
-            let _ = reader.await;
-            relay.abort();
-            let _ = relay.await;
-            bridge.retire().await;
-            let mut state = state.lock().await;
-            if state.links.get(&key).is_some_and(|active| active.id == id) {
-                state.links.remove(&key);
-            }
-        });
-        Ok(channel)
+        self.register_link_with_fence(key, epochs, opened, ownership.map(Arc::new), None, None)
+            .await
     }
 
-    async fn close_link(&self, handle: &RuntimeHandle, agent_id: &AgentSlot) {
-        let key = (handle.clone(), agent_id.clone());
-        let link = {
-            let mut state = self.state.lock().await;
-            let epoch = state.slot_epochs.entry(key.clone()).or_default();
-            *epoch = epoch.wrapping_add(1);
-            state.links.remove(&key)
-        };
+    async fn mutation_close_stamp(
+        &self,
+        key: &(RuntimeHandle, AgentSlot),
+        originating_fence: u64,
+    ) -> Option<LinkStamp> {
+        let state = self.state.lock().await;
+        let authority = state.links.get(key)?.authority?;
+        if authority.receipt_domain != Some(AttachmentDomain::Agent) {
+            return None;
+        }
+        // Only a strictly older link is a proven target. A receipt replay
+        // carries renewed authority and cannot identify a same-fence link.
+        (authority.fence < originating_fence).then(|| state.link_stamp(key))
+    }
+
+    async fn close_link_at(&self, key: (RuntimeHandle, AgentSlot), stamp: LinkStamp) {
+        let link = self.state.lock().await.take_link_at(&key, stamp);
         if let Some(link) = link {
             link.stop().await;
         }
     }
 
+    #[cfg(test)]
+    async fn close_link(&self, handle: &RuntimeHandle, agent_id: &AgentSlot) {
+        let key = (handle.clone(), agent_id.clone());
+        let stamp = self.state.lock().await.link_stamp(&key);
+        self.close_link_at(key, stamp).await;
+    }
+
+    #[cfg(test)]
     async fn connect(
         &self,
         endpoint: &RuntimeEndpoint,
@@ -343,23 +290,6 @@ impl ProviderHostedControlTransport {
             agent_id,
             url,
             None,
-            RuntimeWorkloadClass::Ordinary,
-        )
-        .await
-    }
-
-    async fn connect_with_prepared_stream(
-        &self,
-        endpoint: &RuntimeEndpoint,
-        agent_id: &AgentSlot,
-        prepared: Option<crate::agent_sandbox::RuntimeStream>,
-    ) -> crate::Result<Socket> {
-        let url = endpoint.conversation(agent_id.as_str())?;
-        self.connect_url(
-            endpoint,
-            agent_id,
-            url,
-            prepared,
             RuntimeWorkloadClass::Ordinary,
         )
         .await
@@ -444,20 +374,18 @@ impl ProviderHostedControlTransport {
 
 #[path = "provider_control.rs"]
 mod control;
-#[path = "provider_ownership_legacy.rs"]
-mod legacy_receiver;
 #[path = "native_http_pool.rs"]
 mod native_pool;
 #[path = "provider_open.rs"]
 mod open;
 #[path = "provider_ownership.rs"]
 mod ownership;
-pub use legacy_receiver::LegacyReceiverImage;
 
 #[path = "native_status.rs"]
 mod native_status;
 #[path = "native_transport.rs"]
 mod native_transport;
+pub(crate) use native_transport::NativeHttpObservation;
 
 #[path = "provider_transport_impl.rs"]
 mod transport_impl;
@@ -480,3 +408,8 @@ mod binding;
 
 #[path = "provider_capacity_proof.rs"]
 mod capacity_proof;
+#[path = "provider_stale_turn.rs"]
+mod stale_turn;
+#[cfg(any(test, feature = "test-support"))]
+#[path = "provider_transport_test_support.rs"]
+mod test_support;

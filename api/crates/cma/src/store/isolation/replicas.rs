@@ -39,7 +39,8 @@ pub(crate) async fn verify(
     let status = database
         .run_command(doc! {"connectionStatus": 1, "showPrivileges": true})
         .await
-        .map_err(|_| {
+        .map_err(|error| {
+            crate::startup::observe_mongo_startup_error(&error);
             StoreError::Unavailable("cannot verify Agent Manager schema authority".into())
         })?;
     validate(&status, database.name(), authority)
