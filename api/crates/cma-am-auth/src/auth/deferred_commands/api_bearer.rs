@@ -30,6 +30,7 @@ impl AuthState {
                         | "/api/v2/responses"
                         | "/api/v2/agents/{agent_id}/responses"
                         | "/api/v2/agents/{agent_id}/responses/{response_id}/queued-input"
+                        | "/api/v2/agents/{agent_id}/responses/{response_id}/send-now"
                         | "/api/v2/agents/{agent_id}/responses/{response_id}/interrupt"
                         | "/api/v2/agents/{agent_id}/responses/{response_id}/controls"
                         | "/api/v2/agents/{agent_id}/responses/{response_id}/queued-cancellation"

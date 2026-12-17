@@ -43,6 +43,7 @@
           "runtime_support": {
             "cancel": true,
             "steer": true,
+            "send_now": true,
             "resolve_approval": true
           }
         },

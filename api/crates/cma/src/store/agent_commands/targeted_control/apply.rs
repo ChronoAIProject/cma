@@ -2,7 +2,7 @@ use crate::store::agent_log_telemetry::ScanCaller;
 use layer2_core::operation_keys::DeterministicKeyTree;
 use layer2_core::sandbox::agent_io::{
     AdmittedAgentCommand, AdmittedTargetedControl, AgentCommand, CommandLedgerError,
-    CommandReservation, CommandReservationResult, TargetedControlBinding,
+    CommandReservation, CommandReservationResult, QueuedInterruptBinding, TargetedControlBinding,
     TargetedControlInspection, TargetedControlReservation,
 };
 use layer2_core::sandbox::lifecycle::MajorOpKind;
@@ -23,6 +23,7 @@ pub(super) async fn apply(
     request: &TargetedControlReservation,
     mode: Mode,
     replacement: Option<&CommandReservation>,
+    queued: Option<&QueuedInterruptBinding>,
     session: &mut ClientSession,
 ) -> Result<(TargetedControlInspection, Option<Box<AdmittedAgentCommand>>), ApplyError> {
     let (agent, agent_row, parent, output_floor, has_presentation, commands) =
@@ -30,6 +31,11 @@ pub(super) async fn apply(
             .await
             .map_err(|error| trace_rejection(request, "current", error))?;
     if let Some(document) = commands.existing {
+        // Recovery inspects the control before replaying the entire pair.
+        // Only a reservation must prove the specific source operation.
+        if mode == Mode::Reserve && queued.is_some() != document.contains_key("queued_interrupt") {
+            return Err(CommandLedgerError::IdempotencyConflict.into());
+        }
         let existing = request.replay(records::read(&document)?, binding(&document)?)?;
         super::checked_cancel(store, &document, &existing.record, Some(&mut *session)).await?;
         let response = commands
@@ -187,6 +193,7 @@ pub(super) async fn apply(
         binding: &binding,
         cancel: cancel.as_ref(),
         replacement: replacement.as_deref(),
+        queued,
     };
     let (CommandReservationResult::Created(record), message) =
         reserve::apply_guarded(store, &command, guard, session)

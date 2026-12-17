@@ -211,6 +211,9 @@ pub(super) fn peer_write_entered(request: &Request, epoch: u64) {
         ("POST", path) if path.starts_with("/api/v2/agents/") && path.ends_with("/controls") => {
             "response_control"
         }
+        ("POST", path) if path.starts_with("/api/v2/agents/") && path.ends_with("/send-now") => {
+            "queued_interrupt"
+        }
         _ => return,
     };
     let Some(request_id) = layer1_public::rest::request_id_from_headers(request.headers()) else {

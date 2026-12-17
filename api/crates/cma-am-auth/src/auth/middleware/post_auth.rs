@@ -211,6 +211,7 @@ pub(super) fn is_response_command_route(method: &Method, matched_path: Option<&s
                     | "/api/v2/agents/{agent_id}/responses/{response_id}/interrupt"
                     | "/api/v2/agents/{agent_id}/responses/{response_id}/queued-cancellation"
                     | "/api/v2/agents/{agent_id}/responses/{response_id}/queued-input"
+                    | "/api/v2/agents/{agent_id}/responses/{response_id}/send-now"
             )
         )
 }

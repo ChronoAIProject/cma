@@ -367,6 +367,7 @@ fn streaming_controls_queue_and_errors_keep_the_original_wire_contract() {
         "V2ResponseControlCommand",
         "V2CommandStatus",
         "V2QueuedInputRequest",
+        "V2SendNowRequest",
         "V2QueuedInputPage",
         "V2QueuedCancellationRequest",
         "V2InterruptRequest",
@@ -383,6 +384,7 @@ fn streaming_controls_queue_and_errors_keep_the_original_wire_contract() {
         "controls",
         "interrupt",
         "queued-input",
+        "send-now",
         "queued-cancellation",
     ] {
         let path = format!("/api/v2/agents/{{agent_id}}/responses/{{response_id}}/{suffix}");
@@ -398,6 +400,43 @@ fn streaming_controls_queue_and_errors_keep_the_original_wire_contract() {
                 "{path}: missing {status}"
             );
         }
+    }
+}
+
+#[test]
+fn send_now_is_an_optional_observation_and_accepts_only_identifiers_and_revisions() {
+    for contract in [full(), document()] {
+        let schemas = &contract["components"]["schemas"];
+        let runtime = &schemas["V2ResponseControlRuntimeSupport"];
+        assert_eq!(runtime["properties"]["send_now"]["type"], "boolean");
+        assert!(!runtime["required"]
+            .as_array()
+            .is_some_and(|fields| fields.contains(&json!("send_now"))));
+        let request = &schemas["V2SendNowRequest"];
+        let fields = [
+            "active_response_id",
+            "expected_agent_revision",
+            "expected_command_revision",
+            "source_command_id",
+            "turn_sequence",
+        ];
+        assert_eq!(
+            request["properties"].as_object().unwrap().len(),
+            fields.len()
+        );
+        for field in fields {
+            assert!(request["properties"].get(field).is_some());
+            assert!(request["required"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(field)));
+        }
+        let path = "/api/v2/agents/{agent_id}/responses/{response_id}/send-now";
+        let post = &contract["paths"][path]["post"];
+        assert_eq!(
+            post["responses"]["202"]["content"]["application/json"]["schema"]["$ref"],
+            "#/components/schemas/V2Interruption"
+        );
     }
 }
 

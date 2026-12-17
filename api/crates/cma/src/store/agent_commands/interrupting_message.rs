@@ -1,8 +1,8 @@
 use crate::store::transaction_terminal::{GuardedSession, GuardedTerminal as _};
 use futures_util::TryStreamExt;
 use layer2_core::sandbox::agent_io::{
-    AdmittedInterruptingMessage, CommandLedgerError, CommandReservationResult,
-    InterruptingMessageReservation,
+    AdmittedInterruptingMessage, AdmittedQueuedInterrupt, CommandLedgerError,
+    CommandReservationResult, InterruptingMessageReservation, QueuedInterruptReservation,
 };
 use mongodb::bson::{doc, Bson};
 use mongodb::ClientSession;
@@ -13,11 +13,40 @@ use crate::store::sandbox_mongo::{
     MongoSandboxStore,
 };
 
+mod queued;
+
+enum Admission {
+    Pair(Box<AdmittedInterruptingMessage>),
+    Queued(Box<AdmittedQueuedInterrupt>),
+}
+
 pub(super) async fn run(
     store: &MongoSandboxStore,
     request: InterruptingMessageReservation,
 ) -> Result<AdmittedInterruptingMessage, CommandLedgerError> {
     request.validate()?;
+    match execute(store, &request, None).await? {
+        Admission::Pair(pair) => Ok(*pair),
+        Admission::Queued(_) => Err(CommandLedgerError::Corrupt),
+    }
+}
+
+pub(super) async fn queued(
+    store: &MongoSandboxStore,
+    request: QueuedInterruptReservation,
+) -> Result<AdmittedQueuedInterrupt, CommandLedgerError> {
+    request.validate()?;
+    match execute(store, &request.pair, Some(&request)).await? {
+        Admission::Queued(result) => Ok(*result),
+        Admission::Pair(_) => Err(CommandLedgerError::Corrupt),
+    }
+}
+
+async fn execute(
+    store: &MongoSandboxStore,
+    request: &InterruptingMessageReservation,
+    queued: Option<&QueuedInterruptReservation>,
+) -> Result<Admission, CommandLedgerError> {
     let mut retries = CommandAdmissionRetries::with_deadline(
         request.control.command.authority_deadline,
         request.control.retry_deadline,
@@ -52,7 +81,7 @@ pub(super) async fn run(
             .await
             .map_err(|_| CommandLedgerError::Unavailable)?;
         let mut session = GuardedSession::new(session, true);
-        let result = match apply(store, &request, &mut session).await {
+        let result = match apply(store, request, queued, &mut session).await {
             Ok(result) => result,
             Err(ApplyError::Domain(error)) => {
                 let _ = session.abort_guarded().await;
@@ -90,8 +119,9 @@ pub(super) async fn run(
 async fn apply(
     store: &MongoSandboxStore,
     request: &InterruptingMessageReservation,
+    queued: Option<&QueuedInterruptReservation>,
     session: &mut ClientSession,
-) -> Result<AdmittedInterruptingMessage, ApplyError> {
+) -> Result<Admission, ApplyError> {
     let scopes = [request.control.command.scope(), request.message.scope()];
     let filter =
         doc! { "scope": { "$in": &scopes[..] }, "key_sha256": &request.message.key_sha256 };
@@ -114,22 +144,37 @@ async fn apply(
     });
     // Neither legacy half can be upgraded into a pair. Compare immutable
     // intent before current target checks, including after the turn has ended.
-    let existing = match (control, message) {
+    let (existing, binding) = match (control, message) {
         (Some(control), Some(message)) => {
             let binding = targeted_control::binding(control)?;
             request.replay_records(records::read(control)?, binding, records::read(message)?)?;
-            true
+            (true, queued::retained(control, queued)?)
         }
-        (None, None) if rows.is_empty() => false,
+        (None, None) if rows.is_empty() => (
+            false,
+            queued
+                .map(QueuedInterruptReservation::binding_for)
+                .transpose()?,
+        ),
         _ => return Err(CommandLedgerError::IdempotencyConflict.into()),
     };
     drop(rows);
+    // Consume before reserving capacity. Both the release and the next two
+    // orders use this transaction's lane, including any unrelated lease.
+    let source = match (queued, &binding) {
+        (Some(intent), Some(binding)) => {
+            Some(queued::source(store, intent, binding, existing, session).await?)
+        }
+        (None, None) => None,
+        _ => return Err(CommandLedgerError::Corrupt.into()),
+    };
     // Replay still writes current resource fences and verifies its original
     // response binding. Fresh creation also fences the still-active source.
     let (control, message) = targeted_control::reserve_in_session(
         store,
         &request.control,
         (!existing).then_some(&request.message),
+        binding.as_ref(),
         session,
     )
     .await?;
@@ -149,5 +194,16 @@ async fn apply(
     if !existing {
         targeted_control::require_live_cancel(&pair.control.record)?;
     }
-    Ok(pair)
+    match (queued, source) {
+        (Some(intent), Some(source)) => {
+            let result = if existing {
+                intent.replay(pair, binding, source)?
+            } else {
+                intent.bind(pair, source)?
+            };
+            Ok(Admission::Queued(Box::new(result)))
+        }
+        (None, None) => Ok(Admission::Pair(Box::new(pair))),
+        _ => Err(CommandLedgerError::Corrupt.into()),
+    }
 }

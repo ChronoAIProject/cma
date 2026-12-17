@@ -213,6 +213,12 @@ impl AgentCommandService {
         .map_err(|error| AgentOperationError::from(error).into())
     }
 
+    pub(in crate::sandbox::agent_io) fn require_unfunded_admission(
+        &self,
+    ) -> Result<(), AgentOperationError> {
+        crate::sandbox::model_credit::require_available(self.model_credit_required)
+    }
+
     pub(in crate::sandbox::agent_io) fn require_model_credit(
         &self,
         command: &AgentCommand,
@@ -226,9 +232,11 @@ impl AgentCommandService {
                     ..
                 }
         );
-        crate::sandbox::model_credit::require_available(
-            self.model_credit_required && potentially_billable,
-        )
+        if potentially_billable {
+            self.require_unfunded_admission()
+        } else {
+            Ok(())
+        }
     }
 }
 
