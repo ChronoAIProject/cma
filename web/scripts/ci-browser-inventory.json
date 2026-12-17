@@ -115,9 +115,30 @@
       "390px acknowledges a save after Close computer with commit before response=true",
       "390px isolates unsafe samples, renders a raster, falls back for PDF and clears revoked content",
       "390px preserves conversation, attachment and pending file save through preview and return focus",
+      "Markdown deliverable keeps its extension and one scrollable surface at 1440px in dark",
+      "Markdown deliverable keeps its extension and one scrollable surface at 1440px in light",
+      "Markdown deliverable keeps its extension and one scrollable surface at 390px in dark",
+      "Markdown deliverable keeps its extension and one scrollable surface at 390px in light",
       "acknowledges a save on Home with commit before response=false",
       "acknowledges a save on Home with commit before response=true",
       "keeps the saved editor across Screen and a compact layout after closing"
+    ]
+  },
+  {
+    "config": "e2e/deliverable-preview.config.ts",
+    "spec": "e2e/markdown-deliverable-preview.check.ts",
+    "projects": [""],
+    "titles": [
+      "1440px in dark keeps the Markdown reading position and focus through download retry",
+      "1440px in light keeps the Markdown reading position and focus through download retry",
+      "320px in dark keeps the Markdown reading position and focus through download retry",
+      "320px in light keeps the Markdown reading position and focus through download retry",
+      "390px in dark keeps the Markdown reading position and focus through download retry",
+      "390px in light keeps the Markdown reading position and focus through download retry",
+      "clears the Markdown when a download retry returns deliverable_changed",
+      "clears the Markdown when a download retry returns invalid_bytes",
+      "clears the Markdown when a download retry returns resource_forbidden",
+      "retries the download of a Markdown file one byte above the preview limit"
     ]
   },
   {

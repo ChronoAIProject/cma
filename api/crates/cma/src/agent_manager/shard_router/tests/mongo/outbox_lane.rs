@@ -61,7 +61,7 @@ pub(super) async fn assert_outbox_lane(scope: &WorkScope<'_>, members: usize) {
         fixture
             .assert_scoped_queries("Outbox", members, OUTBOX_DEBTS, scope.buckets)
             .await,
-        1
+        2
     );
 
     for candidate in &complete {
@@ -71,7 +71,7 @@ pub(super) async fn assert_outbox_lane(scope: &WorkScope<'_>, members: usize) {
             fixture
                 .assert_scoped_queries("Outbox", members, OUTBOX_DEBTS, scope.buckets)
                 .await,
-            1
+            2
         );
 
         let (left, right) = tokio::join!(

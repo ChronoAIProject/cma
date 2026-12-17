@@ -333,12 +333,15 @@ it.each(['client', 'owner'] as const)(
     await act(async () => {});
     expect(old.reads[0]!.signal.aborted).toBe(true);
     const current = change === 'client' ? next.reads : old.reads.slice(1);
-    expect(current).toHaveLength(1);
+    expect(current).toHaveLength(change === 'client' ? 1 : 0);
     await act(async () => old.reads[0]!.finish(agentState(true)));
     expect(screen.queryByRole('dialog', { name: 'Agent deleted' })).not.toBeInTheDocument();
+    if (change === 'owner') expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     view.unmount();
-    expect(current[0]!.signal.aborted).toBe(true);
-    await act(async () => current[0]!.finish(agentState(true)));
+    for (const read of current) {
+      expect(read.signal.aborted).toBe(true);
+      await act(async () => read.finish(agentState(true)));
+    }
     expect(restoreDeletions('owner')).toEqual([request]);
     expect(restoreDeletions('next-owner')).toEqual([request]);
     expect(deleteAgent).not.toHaveBeenCalled();

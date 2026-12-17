@@ -1618,6 +1618,23 @@ mod b1_mongo_contracts {
 
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn active_revive_refuses_premature_deadline_rollback() {
+        let fixture = Fixture::open("CHRONO_TEST_MONGODB_URI", ActiveBudget).await;
+        let phases = fixture.store.sandbox_phases("reviving");
+        assert_eq!(
+            phases
+                .mark_fencing_rollback(&fixture.ctx, Some(RollbackCause::Deadline))
+                .await
+                .unwrap(),
+            Confirmed::Superseded
+        );
+        assert!(phases.server_time_ms().await.unwrap() < fixture.ctx.lease.lease_until_ms);
+        assert_eq!(fixture.read_lease().await, fixture.ctx.lease);
+        fixture.drop_database().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn sandbox_takeover_continues_the_budget_and_fences_the_old_holder() {
         let fixture = Fixture::open("CHRONO_TEST_MONGODB_URI", ExpiredLease).await;
         fenced_rollback::assert_takeover_precedes_receiver_confirmation(&fixture).await;

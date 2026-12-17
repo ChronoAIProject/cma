@@ -1,3 +1,5 @@
+import { ProfileMenu } from './profile/ProfileMenu';
+import { navigateFromSidebar } from './ConsoleLinks';
 import { AgentMascot } from './brand/AgentMascot';
 import { Button } from './ui/Button';
 import { Alert } from './ui/Alert';
@@ -188,6 +190,23 @@ export function ConsolePublisherView({
       triggerId={route.kind === 'triggers' ? undefined : route.triggerId}
       view={route.kind === 'trigger_embed' ? 'embed' : 'wizard'}
       onNavigate={onNavigate}
+    />
+  );
+}
+
+export function consoleAccount(
+  user: ConsoleProps['user'],
+  collapsed: boolean,
+  onSignOut: ConsoleProps['onSignOut'],
+  onNavigate: ConsoleProps['onNavigate'],
+  onSidebarNavigate: Parameters<typeof navigateFromSidebar>[1],
+) {
+  return (
+    <ProfileMenu
+      user={user}
+      collapsed={collapsed}
+      onSignOut={onSignOut}
+      onNavigate={navigateFromSidebar(onNavigate, onSidebarNavigate)}
     />
   );
 }

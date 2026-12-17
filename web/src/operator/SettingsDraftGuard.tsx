@@ -1,5 +1,6 @@
-import { useEffectEvent, useLayoutEffect, useState } from 'react';
+import { useContext, useEffectEvent, useLayoutEffect, useState } from 'react';
 import { registerNavigationGuard, type NavigationConfirmation } from '../routing/navigationGuard';
+import { ServiceBodyVisibility } from '../routing/serviceBodyVisibility';
 import { useDraftReloadWarning } from '../routing/useDraftReloadWarning';
 import { settingsSection } from './settingsSections';
 import { Button } from '../ui/Button';
@@ -14,11 +15,13 @@ export function SettingsDraftGuard({
   readonly unconfirmed: boolean;
   readonly discard: () => void;
 }) {
+  const visible = useContext(ServiceBodyVisibility);
+  const shouldWarn = visible && protectedChanges;
   const [confirmation, setConfirmation] = useState<NavigationConfirmation>();
   const discardDraft = useEffectEvent(discard);
-  useDraftReloadWarning(protectedChanges);
+  useDraftReloadWarning(shouldWarn);
   useLayoutEffect(() => {
-    if (!protectedChanges) return;
+    if (!shouldWarn) return;
     const from = new URL(window.location.href);
     return registerNavigationGuard({
       leaves: ({ url }) => {
@@ -33,11 +36,11 @@ export function SettingsDraftGuard({
       showConfirmation: setConfirmation,
       beforeLeave: () => discardDraft(),
     });
-  }, [protectedChanges]);
+  }, [shouldWarn]);
 
   return (
     <Modal
-      open={protectedChanges && confirmation !== undefined}
+      open={shouldWarn && confirmation !== undefined}
       title="Leave without saving?"
       description={
         unconfirmed

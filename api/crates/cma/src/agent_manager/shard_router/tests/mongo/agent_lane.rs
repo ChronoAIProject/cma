@@ -106,7 +106,7 @@ pub(super) async fn assert_agent_lane(scope: &WorkScope<'_>, members: usize) {
     assert_eq!(
         test.assert_scoped_queries("Agent", members, "agents", scope.buckets)
             .await,
-        3
+        6
     );
 
     let candidate = &discovered[0];
@@ -126,7 +126,7 @@ pub(super) async fn assert_agent_lane(scope: &WorkScope<'_>, members: usize) {
     assert_eq!(
         test.assert_scoped_queries("Agent paced", members, "agents", scope.buckets)
             .await,
-        1
+        2
     );
 
     let stale = WorkScope {
@@ -231,7 +231,7 @@ async fn assert_owner_aware_discovery(
     assert_eq!(
         test.assert_scoped_queries("Agent ownership-aware", members, "agents", scope.buckets)
             .await,
-        1
+        2
     );
     ownership.release(&lease.token).await.unwrap();
 }

@@ -133,12 +133,7 @@ export function registerDeletionConfirmationCases() {
     ).toBeEnabled();
     fixture.readFailure = 403;
     await page.clock.runFor(1500);
-    await expect(dialog.getByText(/cannot access the resource/)).toBeVisible();
-    await expect(dialog.getByText('Sample task', { exact: true })).toHaveCount(0);
-    await expect(
-      dialog.getByRole('button', { name: 'Request deletion', exact: true }),
-    ).toBeDisabled();
-    await dialog.getByRole('button', { name: 'Keep environment', exact: true }).click();
+    await expect(dialog).toHaveCount(0);
     expect(fixture.commands).toEqual([]);
     fixture.assertNoUnexpected();
   });

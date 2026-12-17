@@ -90,6 +90,7 @@ const inertComponents: Components = {
   ...components,
   a: ({ children }) => <span>{children}</span>,
   img: ({ alt }) => <span>{alt}</span>,
+  pre: ({ children }) => <CodeBlock keyboardScroll>{children}</CodeBlock>,
 };
 export const MessageContent = memo(function MessageContent({
   content,

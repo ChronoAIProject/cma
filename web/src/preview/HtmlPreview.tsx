@@ -1,4 +1,4 @@
-import { useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
 import { PREVIEW_BYTES } from '../api/agentFiles';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { Button } from '../ui/Button';
@@ -12,6 +12,7 @@ import {
 import { Modal } from '../ui/Modal';
 import { Tab, TabList, TabPanel, Tabs } from '../ui/Tabs';
 import './HtmlPreview.css';
+import headerStyles from './PreviewHeader.module.css';
 
 export function htmlPreviewEnabled(name: string) {
   return import.meta.env.VITE_HTML_PREVIEW_ENABLED === 'true' && /\.html?$/i.test(name);
@@ -31,21 +32,66 @@ export function HtmlPreviewHeader({
   name,
   sourceLabel,
   onClose,
+  closeRef,
+  download,
 }: {
   readonly name: string;
   readonly sourceLabel?: string;
   readonly onClose: () => void;
+  readonly closeRef?: Ref<HTMLButtonElement>;
+  readonly download?: {
+    readonly run: () => void;
+    readonly disabled: boolean;
+    readonly busy: boolean;
+    readonly retry: boolean;
+  };
 }) {
+  const extension = /\.[a-z\d]{1,10}$/i.exec(name)?.[0] ?? '';
+  const stem = extension ? name.slice(0, -extension.length) : name;
   return (
-    <header className="html-preview__header">
-      <h2 title={name}>{name}</h2>
-      {sourceLabel ? <span className="html-preview__source">{sourceLabel}</span> : null}
-      <Button
-        icon={<IconCloseOutline16 />}
-        aria-label="Close preview"
-        title="Close preview"
-        onClick={onClose}
-      />
+    <header className={`html-preview__header ${headerStyles.header}`} data-download={!!download}>
+      <h2 className={headerStyles.title} title={name} aria-label={name}>
+        {download && extension ? (
+          <>
+            <span className={headerStyles.stem}>{stem}</span>
+            <span>{extension}</span>
+          </>
+        ) : (
+          name
+        )}
+      </h2>
+      {sourceLabel &&
+        (download ? (
+          <span className={headerStyles.source} aria-live="polite">
+            <span aria-hidden={download.retry || undefined}>{sourceLabel}</span>
+            {download.retry ? <span>Download failed</span> : null}
+          </span>
+        ) : (
+          <span className={headerStyles.badge}>{sourceLabel}</span>
+        ))}
+      <div className={headerStyles.actions}>
+        {download ? (
+          <Button
+            size="responsive"
+            icon={<IconDownloadOutline16 />}
+            aria-label={download.retry ? 'Retry download' : `Download ${name}`}
+            title={download.retry ? 'Retry download' : 'Download'}
+            disabled={download.disabled}
+            aria-disabled={download.busy || undefined}
+            aria-busy={download.busy || undefined}
+            data-visible-pending={(download.retry && download.busy) || undefined}
+            onClick={download.busy ? undefined : download.run}
+          />
+        ) : null}
+        <Button
+          ref={closeRef}
+          size={download ? 'responsive' : 'md'}
+          icon={<IconCloseOutline16 />}
+          aria-label="Close preview"
+          title="Close preview"
+          onClick={onClose}
+        />
+      </div>
     </header>
   );
 }

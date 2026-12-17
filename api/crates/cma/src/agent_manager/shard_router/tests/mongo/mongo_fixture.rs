@@ -67,12 +67,22 @@ impl Fixture {
         let observed = self.take_commands(collection);
         let count = observed.len();
         assert!(!observed.is_empty(), "{lane} did not query {collection}");
-        if lane == "Sandbox" {
+        // Each page probes lease holders before discovering work in the same buckets.
+        let discovery = match lane {
+            "Sandbox" => Some(("op_lease.owner_member", "find")),
+            "Agent" | "Agent paced" | "Agent ownership-aware" => {
+                Some(("op_lease.owner_member", "aggregate"))
+            }
+            "Outbox" => Some(("claim.member", "find")),
+            "Workspace" | "Reconciliation" => None,
+            _ => panic!("unknown discovery lane {lane}"),
+        };
+        if let Some((holder, command)) = discovery {
             for page in observed.chunks(2) {
-                assert_eq!(page.len(), 2);
+                assert_eq!(page.len(), 2, "incomplete {lane} discovery page");
                 assert_eq!(page[0].get_str("distinct").unwrap(), collection);
-                assert_eq!(page[0].get_str("key").unwrap(), "op_lease.owner_member");
-                assert_eq!(page[1].get_str("find").unwrap(), collection);
+                assert_eq!(page[0].get_str("key").unwrap(), holder);
+                assert_eq!(page[1].get_str(command).unwrap(), collection);
             }
         }
         for query in observed {

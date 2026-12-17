@@ -149,8 +149,15 @@ export function acceptedDeletion(request: DeletionRequest): DeletionRequest {
     : { ...request, accepted: true };
 }
 
-export function acknowledgeRetainedDeletion(viewerId: string, sent: DeletionRequest): void {
+export function acknowledgeRetainedDeletion(viewerId: string, sent: DeletionRequest) {
   const retained = matchingDeletion(viewerId, sent);
-  if (!retained?.stop || retained.deleteSent === false) return;
-  persistDeletion(viewerId, acceptedDeletion(retained));
+  if (!retained || retained.deleteSent === false) return;
+  return persistDeletion(viewerId, acceptedDeletion(retained));
+}
+
+export function acknowledgeRetainedStop(viewerId: string, sent: DeletionRequest) {
+  const retained = matchingDeletion(viewerId, sent);
+  if (retained?.stop?.phase !== 'requested' || retained.deleteSent !== false || retained.accepted)
+    return;
+  return persistDeletion(viewerId, { ...retained, stop: { ...retained.stop, phase: 'accepted' } });
 }

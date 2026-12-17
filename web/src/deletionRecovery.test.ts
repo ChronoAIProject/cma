@@ -2,6 +2,7 @@ import { restoreDeletions as predecessorRestore } from './test/deletionRecoveryP
 import { afterEach, expect, it } from 'vitest';
 import {
   acknowledgeRetainedDeletion,
+  acknowledgeRetainedStop,
   deletionStorageKey,
   forgetDeletion,
   persistDeletion,
@@ -171,3 +172,23 @@ it.each(['viewer', 'action', 'key', 'stop', 'sandboxId', 'workspaceId', 'worktre
     expect(restoreDeletions('another-owner')).toEqual([]);
   },
 );
+
+it('records a late Stop without accepting or sending Delete', () => {
+  const sent: DeletionRequest = {
+    ...combined,
+    deleteSent: false,
+    stop: { ...combined.stop!, phase: 'requested' },
+  };
+  persistDeletion('owner', sent);
+  expect(acknowledgeRetainedStop('another-owner', sent)).toBeUndefined();
+  expect(acknowledgeRetainedStop('owner', { ...sent, key: 'another-request' })).toBeUndefined();
+  expect(acknowledgeRetainedStop('owner', sent)).toMatchObject({
+    key: sent.key,
+    accepted: false,
+    deleteSent: false,
+    stop: { key: sent.stop!.key, phase: 'accepted' },
+  });
+  forgetDeletion('owner', sent.key);
+  expect(acknowledgeRetainedStop('owner', sent)).toBeUndefined();
+  expect(restoreDeletion('owner')).toBeUndefined();
+});

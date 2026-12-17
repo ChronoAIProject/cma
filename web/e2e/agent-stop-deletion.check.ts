@@ -1,3 +1,4 @@
+import './deletion-renewal.cases';
 import { expect, test } from '@playwright/test';
 import { LocalStartup } from './agent-startup-fixtures';
 import { navigation, noEffects, resourceRow } from './resource-lifecycle.fixture';

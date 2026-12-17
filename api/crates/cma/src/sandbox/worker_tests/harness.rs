@@ -258,14 +258,17 @@ pub(in crate::sandbox) mod fenced_mongo {
                 .server_time_ms()
                 .await
                 .unwrap();
+            let kind = MajorOpKind::ReviveSandbox;
             let admitted_ms = match timing {
                 LeaseTiming::ActiveBudget => now_ms,
-                LeaseTiming::ElapsedBudget | LeaseTiming::ExpiredLease => now_ms - 91_000,
+                LeaseTiming::ElapsedBudget | LeaseTiming::ExpiredLease => {
+                    now_ms - i64::try_from(kind.hard_deadline().as_millis()).unwrap() - 1_000
+                }
             };
             let mut lease = ActiveOpLease::successor(
                 None,
                 "revive-fixture".into(),
-                MajorOpKind::ReviveSandbox,
+                kind,
                 "fixture-owner-a".into(),
                 admitted_ms,
             )

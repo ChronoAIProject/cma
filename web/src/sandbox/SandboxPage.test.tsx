@@ -493,5 +493,9 @@ it('dispatches Delete Sandbox for an available Sandbox', async () => {
   );
   fireEvent.click(await screen.findByRole('button', { name: 'More actions' }));
   fireEvent.click(menuItem('Delete Sandbox'));
-  expect(onAction).toHaveBeenCalledWith({ kind: 'delete_sandbox', sandboxId: 'sbx_1' });
+  expect(onAction).toHaveBeenCalledWith(
+    { kind: 'delete_sandbox', sandboxId: 'sbx_1' },
+    undefined,
+    expect.any(Function),
+  );
 });
