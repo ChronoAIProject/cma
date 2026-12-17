@@ -61,7 +61,8 @@ export function useQueuedInputs(
     onIdentityChange,
   );
   const { epoch, session: authority } = useResourceAuthority();
-  const firstQueueEpoch = useRef<number | undefined>(undefined);
+  const [firstQueueEpoch, setFirstQueueEpoch] = useState<number>();
+  if (firstQueueEpoch === undefined && enabled && session) setFirstQueueEpoch(epoch);
   const tracker = useMemo(
     () => session && new QueuedCommandTracker(session, epoch),
     [session, epoch],
@@ -72,12 +73,12 @@ export function useQueuedInputs(
         ? {
             tracker,
             initial:
-              firstQueueEpoch.current === undefined || firstQueueEpoch.current === epoch
+              firstQueueEpoch === undefined || firstQueueEpoch === epoch
                 ? tracker.restore()
                 : undefined,
           }
         : undefined,
-    [tracker, enabled, epoch],
+    [tracker, enabled, epoch, firstQueueEpoch],
   );
   const [stored, setStored] = useState<{
     lifetime: NonNullable<typeof lifetime>;
@@ -93,10 +94,9 @@ export function useQueuedInputs(
   const active = useRef(activeTurn);
   const scope = useRef({ lifetime, messages, binding });
   useLayoutEffect(() => {
-    if (lifetime) firstQueueEpoch.current ??= epoch;
     active.current = activeTurn;
     scope.current = { lifetime, messages, binding };
-  }, [lifetime, activeTurn, messages, binding, epoch]);
+  }, [lifetime, activeTurn, messages, binding]);
   const readRuntime = useReadRuntime();
   const schedule =
     useRef<(reason: 'user' | 'mutation' | 'event', retry?: boolean) => void>(undefined);
