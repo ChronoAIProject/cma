@@ -18,6 +18,21 @@
   padding-block: 6px;
 }
 
+@media (max-width: 320px) and (441px <= height <= 568px) {
+  .inputStack:has(> .queuedMessages):has(> .unappliedQueuedEdits) {
+    > .unappliedQueuedEdits {
+      flex-shrink: 4;
+      max-block-size: min(144px, 24dvh);
+      overflow-y: auto;
+      overscroll-behavior-y: contain;
+    }
+
+    > .composer {
+      flex-shrink: 0;
+    }
+  }
+}
+
 [data-active-conversation] > .inputStack {
   margin-block-start: calc(-1 * var(--space-1));
   padding-block-start: var(--space-1);

@@ -26,6 +26,7 @@ export interface QueuedMessageItem {
   readonly error?: string;
   readonly needsRecovery?: boolean;
   readonly pendingEdit?: string;
+  readonly editBlocked?: boolean;
   readonly needsReview?: true;
   readonly originalInHistory?: true;
 }
@@ -75,11 +76,14 @@ export function QueuedMessages({
     (item) => editingKeys.has(keyOf(item)) && !current.has(keyOf(item)),
   );
   const recoveringEdit = items.some((item) => item.needsRecovery && item.pendingEdit !== undefined);
-  if (stored.source !== items)
+  if (stored.source !== items) {
     setStored({
       source: items,
       rows: retainExitingRows(stored.rows, items),
     });
+    const activeEditors = [...editingKeys].filter((key) => !current.get(key)?.editBlocked);
+    if (activeEditors.length < editingKeys.size) setEditingKeys(new Set(activeEditors));
+  }
   useEffect(() => {
     const timer = window.setTimeout(
       () =>
@@ -170,17 +174,20 @@ function QueueRow({
   const opener = useRef<HTMLDivElement>(null);
   const pendingEdit = !unavailable && item.needsRecovery ? item.pendingEdit : undefined;
   const compact = pendingEdit !== undefined;
-  const visibleEditor = compact ? undefined : editing;
+  const editBlocked = !unavailable && item.editBlocked === true;
+  const visibleEditor = compact || editBlocked ? undefined : editing;
+  if (editBlocked && editing !== undefined) setEditing(undefined);
   const { itemRef } = useFocusRecovery({
     rootRef: row,
     keys: visibleEditor ? ['editor'] : [],
-    fallbackRef: visibleEditor || compact ? row : opener,
+    fallbackRef: visibleEditor || compact || editBlocked ? row : opener,
   });
   const working = useQueuedMessageMutation(async (action: NonNullable<typeof onRemove>) =>
     action(item),
   );
   const busy = disabled || (!unavailable && item.busy === true) || working.isPending;
   const locked = busy || item.needsRecovery === true || unavailable;
+  const editLocked = locked || editBlocked;
   const close = () => {
     setEditing(undefined);
     onEditingChange(false);
@@ -190,7 +197,7 @@ function QueueRow({
     close();
   };
   const edit = () => {
-    if (!locked) {
+    if (!editLocked) {
       setError(undefined);
       setEditSequence((sequence) => sequence + 1);
       setEditing(item);
@@ -266,8 +273,8 @@ function QueueRow({
                 className={`queued-message__content${compact ? ` ${styles.pendingEditOriginal}` : ''}`}
                 ref={opener}
                 role="button"
-                tabIndex={locked ? -1 : 0}
-                aria-disabled={locked}
+                tabIndex={editLocked ? -1 : 0}
+                aria-disabled={editLocked}
                 aria-label="Edit queued message content"
                 hidden={visibleEditor !== undefined}
                 onClick={edit}
@@ -371,7 +378,7 @@ export function UnappliedQueuedEdits({
 }) {
   if (!drafts.length) return null;
   return (
-    <section aria-label="Unapplied queued edits">
+    <section className={timeline.unappliedQueuedEdits} aria-label="Unapplied queued edits">
       {drafts.map(({ key, text }) => (
         <SavedQueuedEdit
           key={key}

@@ -22,6 +22,7 @@ export interface QueuedInputRow {
   readonly error?: string;
   readonly needsRecovery?: boolean;
   readonly pendingEdit?: string;
+  readonly editBlocked?: boolean;
 }
 export interface QueuedInputsControl {
   readonly observing?: boolean;
@@ -433,13 +434,10 @@ export function useQueuedInputs(
       : outcomes,
     items: enabled
       ? items.map((item) => {
-          const stale = unappliedByResponse.get(item.responseId);
           return {
             ...item,
-            busy:
-              item.busy ||
-              local?.busy.has(item.responseId) ||
-              (stale?.commandId === item.commandId && item.revision <= stale.revision),
+            busy: item.busy || local?.busy.has(item.responseId),
+            editBlocked: unappliedByResponse.get(item.responseId)?.commandId === item.commandId,
             needsRecovery: intents.some((intent) => intent.responseId === item.responseId),
             pendingEdit: storageError
               ? undefined

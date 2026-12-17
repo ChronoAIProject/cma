@@ -1,70 +1,167 @@
 import { expect, test } from '@playwright/test';
 import { LocalAgentV2 } from './agent-v2.fixture';
 
-test('LOCAL preserves a late refused queued edit through an assistant update and reload', async ({
+for (const theme of ['light', 'dark'] as const) {
+  test(`LOCAL ${theme} preserves a late refused queued edit and Composer space at 320×568`, async ({
+    page,
+    baseURL,
+  }, info) => {
+    const fixture = new LocalAgentV2();
+    const original = 'Review the handoff notes.';
+    const edit = 'Review the handoff notes and include the remaining items.';
+    const assistant = 'I have an update on the handoff.';
+    fixture.queued.enabled = true;
+    fixture.queued.admit(original);
+    fixture.append(
+      { type: 'turn_started', turn_sequence: 1 },
+      { response_id: 'resp_active', command_id: 'cmd_active', turn_sequence: 1 },
+    );
+    let releaseRefusal!: () => void;
+    const refusal = new Promise<void>((resolve) => {
+      releaseRefusal = resolve;
+    });
+    let attempts = 0;
+    try {
+      await page.setViewportSize({ width: 320, height: 568 });
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      await page.addInitScript(
+        (appearance) => localStorage.setItem('cma:appearance', appearance),
+        theme,
+      );
+      await fixture.route(page, baseURL!);
+      await page.route('**/responses/resp_1/queued-input', async (route) => {
+        attempts += 1;
+        await refusal;
+        await route.fulfill({
+          status: 422,
+          json: {
+            error: {
+              type: 'invalid_request_error',
+              code: 'invalid_queued_input_request',
+              message: 'Invalid queued edit.',
+              param: 'body',
+            },
+          },
+        });
+      });
+      await page.goto('/agents/agt_contract');
+      const composer = page.getByRole('textbox', { name: 'Message', exact: true });
+      await composer.fill('Keep my separate draft');
+      await page.getByRole('button', { name: 'Edit queued message content' }).click();
+      await page.getByRole('textbox', { name: 'Queued message', exact: true }).fill(edit);
+      await page.getByRole('button', { name: 'Save', exact: true }).click();
+      await expect.poll(() => attempts).toBe(1);
+      await expect.poll(() => fixture.streams.size).toBe(1);
+      fixture.append({ type: 'message', role: 'assistant', content: assistant });
+      await expect(page.getByText(assistant, { exact: true })).toBeVisible();
+      const pending = page.getByRole('textbox', { name: 'Edit awaiting confirmation' });
+      await expect(pending).toHaveValue(edit);
+      releaseRefusal();
+      await expect(pending).toHaveCount(0);
+
+      const saved = page.getByRole('region', { name: 'Unapplied queued edits' });
+      for (const phase of ['live', 'reloaded']) {
+        if (phase === 'reloaded') await page.reload();
+        await expect
+          .soft(saved.getByRole('textbox', { name: 'Unapplied edit' }), phase)
+          .toHaveValue(edit, { timeout: 2000 });
+        await expect(composer).toHaveValue('Keep my separate draft');
+      }
+      await expect(page.getByText(original, { exact: true })).toBeVisible();
+      const toolbar = page.locator('.agent-composer__controls');
+      const measureField = () =>
+        composer.evaluate((field) => {
+          const { paddingTop, paddingBottom } = getComputedStyle(field);
+          return field.clientHeight - parseFloat(paddingTop) - parseFloat(paddingBottom);
+        });
+      await expect.poll(measureField).toBeGreaterThanOrEqual(24);
+      await expect(toolbar).toBeInViewport({ ratio: 1 });
+      await expect(page.getByRole('button', { name: 'Remove queued message 1' })).toBeInViewport({
+        ratio: 1,
+      });
+      await page.screenshot({ path: info.outputPath('composer.png'), animations: 'disabled' });
+      const copy = saved.getByRole('button', { name: 'Copy edit' });
+      const dismiss = saved.getByRole('button', { name: 'Dismiss draft' });
+      await copy.click({ trial: true });
+      await dismiss.click({ trial: true });
+      expect(await saved.evaluate((area) => area.scrollTop)).toBeGreaterThan(0);
+      await expect(composer).toBeInViewport({ ratio: 1 });
+      await expect(toolbar).toBeInViewport({ ratio: 1 });
+      await info.attach('composer-height', {
+        body: JSON.stringify({
+          fieldHeight: await composer.evaluate((field) => field.getBoundingClientRect().height),
+          textHeight: await measureField(),
+        }),
+        contentType: 'application/json',
+      });
+      await page.screenshot({
+        path: info.outputPath('recovery-scrolled.png'),
+        animations: 'disabled',
+      });
+      expect(attempts).toBe(1);
+      expect(fixture.writes).toEqual([]);
+      expect(fixture.errors).toEqual([]);
+    } finally {
+      releaseRefusal();
+      await fixture.close(page);
+    }
+  });
+}
+
+test('LOCAL blocks another queued edit until the refused draft is dismissed', async ({
   page,
   baseURL,
 }) => {
   const fixture = new LocalAgentV2();
-  const original = 'Review the handoff notes.';
-  const edit = 'Review the handoff notes and include the remaining items.';
-  const assistant = 'I have an update on the handoff.';
   fixture.queued.enabled = true;
-  fixture.queued.admit(original);
+  fixture.queued.admit('Original queued text');
   fixture.append(
     { type: 'turn_started', turn_sequence: 1 },
     { response_id: 'resp_active', command_id: 'cmd_active', turn_sequence: 1 },
   );
-  let releaseRefusal!: () => void;
-  const refusal = new Promise<void>((resolve) => {
-    releaseRefusal = resolve;
-  });
-  let attempts = 0;
+  const attempts: unknown[] = [];
   try {
     await fixture.route(page, baseURL!);
-    await page.route('**/responses/resp_1/queued-input', async (route) => {
-      attempts += 1;
-      await refusal;
-      await route.fulfill({
-        status: 422,
+    await page.route('**/responses/resp_1/queued-input', (route) => {
+      attempts.push(route.request().postDataJSON());
+      return route.fulfill({
+        status: 409,
         json: {
           error: {
             type: 'invalid_request_error',
-            code: 'invalid_queued_input_request',
-            message: 'Invalid queued edit.',
-            param: 'body',
+            code: 'queued_input_not_admitted',
+            message: 'The original edit was not admitted.',
+            param: null,
           },
         },
       });
     });
     await page.goto('/agents/agt_contract');
-    const composer = page.getByRole('textbox', { name: 'Message', exact: true });
-    await composer.fill('Keep my separate draft');
-    await page.getByRole('button', { name: 'Edit queued message content' }).click();
-    await page.getByRole('textbox', { name: 'Queued message', exact: true }).fill(edit);
+    const opener = page.getByRole('button', { name: 'Edit queued message content' });
+    const field = page.getByRole('textbox', { name: 'Queued message', exact: true });
+    const unapplied = page.getByRole('textbox', { name: 'Unapplied edit', exact: true });
+    await opener.click();
+    await field.fill('Keep this edit');
     await page.getByRole('button', { name: 'Save', exact: true }).click();
-    await expect.poll(() => attempts).toBe(1);
-    await expect.poll(() => fixture.streams.size).toBe(1);
-    fixture.append({ type: 'message', role: 'assistant', content: assistant });
-    await expect(page.getByText(assistant, { exact: true })).toBeVisible();
-    const pending = page.getByRole('textbox', { name: 'Edit awaiting confirmation' });
-    await expect(pending).toHaveValue(edit);
-    releaseRefusal();
-    await expect(pending).toHaveCount(0);
-
-    const saved = page.getByRole('region', { name: 'Unapplied queued edits' });
-    for (const phase of ['live', 'reloaded']) {
-      if (phase === 'reloaded') await page.reload();
-      await expect
-        .soft(saved.getByRole('textbox', { name: 'Unapplied edit' }), phase)
-        .toHaveValue(edit, { timeout: 2000 });
-      await expect(composer).toHaveValue('Keep my separate draft');
-    }
-    expect(attempts).toBe(1);
+    await expect(unapplied).toHaveValue('Keep this edit');
+    expect(attempts).toEqual([
+      { source_command_id: 'cmd_1', expected_command_revision: 7, text: 'Keep this edit' },
+    ]);
+    fixture.queued.admit('Updated in another tab');
+    fixture.queued.revision = 8;
+    await page.reload();
+    await expect(opener).toHaveText('Updated in another tab');
+    await expect(unapplied).toHaveValue('Keep this edit');
+    await expect(opener).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Remove queued message 1' })).toBeEnabled();
+    await expect(field).toHaveCount(0);
+    expect(attempts).toHaveLength(1);
+    await page.getByRole('button', { name: 'Dismiss draft' }).click();
+    await expect(unapplied).toHaveCount(0);
+    await opener.click();
+    await expect(field).toHaveValue('Updated in another tab');
     expect(fixture.writes).toEqual([]);
-    expect(fixture.errors).toEqual([]);
   } finally {
-    releaseRefusal();
     await fixture.close(page);
   }
 });
