@@ -1,7 +1,8 @@
 import { ComputerContext } from './environment/context';
 import { SuggestedReplies } from './SuggestedReplies';
 import { useAgentSuggestions } from './useAgentSuggestions';
-import { useState, type ReactNode } from 'react';
+import { useCallback, useMemo, useRef, useState, type ReactNode, type RefCallback } from 'react';
+import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
 import { useConnectionGate } from '../connections/useConnectionGate';
 import type { AgentSurfaceProps } from './AgentSurfaceProps';
 import { SandboxFundingNotice } from '../usage/SandboxFundingNotice';
@@ -50,8 +51,12 @@ import { useComposerViewport } from './useComposerViewport';
 import styles from './AgentSurfaceStates.module.css';
 import { useForegroundPresentation } from './foregroundPresentation';
 
+const feedbackActions = ['dismiss', 'retry'] as const;
+
 export function ActiveAgentSurface(
-  props: AgentSurfaceProps & { readonly lifecycleFeedback?: ReactNode },
+  props: AgentSurfaceProps & {
+    readonly lifecycleFeedback?: (dismissRef: RefCallback<HTMLButtonElement>) => ReactNode;
+  },
 ) {
   const {
     lifecycleFeedback,
@@ -79,7 +84,40 @@ export function ActiveAgentSurface(
   } = props;
   const [selectedMode, setSteeringMode] = useState<SteeringMode>('queue');
   const { beforeSend, registerBeforeSend } = useSettingsBeforeSend();
-  const surfaceRef = useComposerViewport();
+  const configureViewport = useComposerViewport();
+  const surfaceRef = useRef<HTMLElement>(null);
+  const attachSurface = useCallback(
+    (surface: HTMLElement | null) => {
+      surfaceRef.current = surface;
+      const disconnect = configureViewport(surface);
+      return () => {
+        surfaceRef.current = null;
+        disconnect?.();
+      };
+    },
+    [configureViewport],
+  );
+  const feedbackFallback = useMemo(
+    () => ({
+      get current() {
+        return (
+          surfaceRef.current?.querySelector<HTMLElement>(
+            '.agent-composer textarea:not(:disabled)',
+          ) ??
+          surfaceRef.current?.querySelector<HTMLElement>('h1[tabindex]') ??
+          null
+        );
+      },
+    }),
+    [],
+  );
+  const { itemRef: feedbackActionRef } = useFocusRecovery({
+    rootRef: surfaceRef,
+    keys: feedbackActions,
+    fallbackRef: feedbackFallback,
+  });
+  const dismissRef = useMemo(() => feedbackActionRef('dismiss'), [feedbackActionRef]);
+  const retryRef = useMemo(() => feedbackActionRef('retry'), [feedbackActionRef]);
   const ownerAccess = useOwnerAgentAccess(props);
   const { state, source, provenance, originLabel, owner, readOnly, connection, feedback } =
     ownerAccess;
@@ -248,7 +286,7 @@ export function ActiveAgentSurface(
       <section
         className={`agent-surface ${timeline.conversation}`}
         data-active-conversation=""
-        ref={surfaceRef}
+        ref={attachSurface}
       >
         {connections.dialog}
         <OwnerAgentHeader
@@ -307,13 +345,14 @@ export function ActiveAgentSurface(
               controller.clearActionError();
             }}
           />
-          {lifecycleFeedback}
+          {lifecycleFeedback?.(dismissRef)}
         </div>
         <AgentHistoryFeedback
           message={historyIssue}
           loading={state.historyLoading === true}
           empty={conversation.messages.length === 0 && messageQueue.messages.length === 0}
           onRetry={state.historyUnavailable && !readOnly ? controller.reload : undefined}
+          retryRef={retryRef}
         />
         <div
           className={`${timeline.viewport} ${styles.conversationViewport}`}

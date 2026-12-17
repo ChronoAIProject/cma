@@ -1,11 +1,10 @@
-import { useState } from 'react';
+import { useState, type Ref } from 'react';
 import {
   firstTaskFailureDismissed,
   rememberFirstTaskFailureDismissal,
 } from '../state/firstTaskFailureDismissal';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
-import { focusTarget } from '../ui/focus';
 import { IconCloseOutline16 } from '../ui/icons';
 import styles from './AgentSurfaceStates.module.css';
 
@@ -15,10 +14,12 @@ export function FirstTaskFailureAlert({
   owner,
   agentId,
   attempt,
+  dismissRef,
 }: {
   readonly owner: string;
   readonly agentId: string;
   readonly attempt: string;
+  readonly dismissRef?: Ref<HTMLButtonElement>;
 }) {
   const [dismissed, setDismissed] = useState(() =>
     firstTaskFailureDismissed(owner, agentId, attempt),
@@ -31,18 +32,13 @@ export function FirstTaskFailureAlert({
       title="First task failed"
       actions={
         <Button
+          ref={dismissRef}
           size="responsive"
           icon={<IconCloseOutline16 />}
           aria-label={dismissLabel}
           title={dismissLabel}
-          onClick={(event) => {
+          onClick={() => {
             rememberFirstTaskFailureDismissal(owner, agentId, attempt);
-            const surface = event.currentTarget.closest('[data-active-conversation]');
-            focusTarget(
-              surface?.querySelector<HTMLElement>('.agent-composer textarea:not(:disabled)') ??
-                surface?.querySelector<HTMLElement>('h1[tabindex]'),
-              { preventScroll: true },
-            );
             setDismissed(true);
           }}
         />

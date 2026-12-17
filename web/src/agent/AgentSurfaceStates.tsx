@@ -7,7 +7,7 @@ import { focusWhenUnclaimed } from '../ui/focusWhenUnclaimed';
 import { Presence } from '../ui/Presence';
 import { IconCloseOutline16 } from '../ui/icons';
 import { StateDot } from '../ui/StateDot';
-import { focusTarget } from '../ui/focus';
+import type { Ref } from 'react';
 import { ConnectionWizard } from '../connections/ConnectionWizard';
 import { isConnectionReport, type ConnectionReport } from '../connections/client';
 import type { useConnectionGate } from '../connections/useConnectionGate';
@@ -65,29 +65,18 @@ export function AgentConnectionSetup({
   );
 }
 
-function retainRetryFocus(button: HTMLButtonElement | null) {
-  if (button === null) return;
-  return () => {
-    if (button.ownerDocument.activeElement !== button) return;
-    const surface = button.closest('[data-active-conversation]');
-    focusTarget(
-      surface?.querySelector<HTMLElement>('.agent-composer textarea:not(:disabled)') ??
-        surface?.querySelector<HTMLElement>('h1[tabindex]'),
-      { preventScroll: true },
-    );
-  };
-}
-
 export function AgentHistoryFeedback({
   message,
   loading,
   empty,
   onRetry,
+  retryRef,
 }: {
   readonly message?: string;
   readonly loading: boolean;
   readonly empty: boolean;
   readonly onRetry?: () => void;
+  readonly retryRef?: Ref<HTMLButtonElement>;
 }) {
   return (
     <div
@@ -103,7 +92,7 @@ export function AgentHistoryFeedback({
           </AsyncStatus>
           {onRetry ? (
             <Button
-              ref={retainRetryFocus}
+              ref={retryRef}
               variant="outline"
               size="responsive"
               placement={styles.historyRetry}

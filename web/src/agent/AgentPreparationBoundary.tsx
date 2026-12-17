@@ -213,7 +213,7 @@ function PreparationHost(
     return (
       <ActiveAgentSurface
         {...props}
-        lifecycleFeedback={
+        lifecycleFeedback={(dismissRef) => (
           <>
             {showFirstTaskFailure &&
               (failedTurn === undefined ? (
@@ -224,6 +224,7 @@ function PreparationHost(
                   owner={viewerId}
                   agentId={agentId}
                   attempt={failedAttempt}
+                  dismissRef={dismissRef}
                 />
               ))}
             {detail && authorized && !intent ? (
@@ -249,7 +250,7 @@ function PreparationHost(
             {authorized && started && !needsDraftBinding ? null : followup.statusNotice}
             {!hasRequest ? followup.details : null}
           </>
-        }
+        )}
       />
     );
   }
