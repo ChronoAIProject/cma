@@ -1,6 +1,7 @@
 import type { ReadDescriptor, ReadObservation } from './readScheduler';
 
 const second = 1000;
+export const lifecycleReadRetryMs = 5 * second;
 const stale = {
   authority: 30 * second,
   lifecycle: 60 * second,
@@ -56,7 +57,7 @@ export function readInterval<T>(
       return hierarchyFailureDelay(observation, Date.now());
     if (readIsDenied(observation.httpStatus)) return false;
     if (observation.retryAt !== undefined) return readDelayUntil(observation.retryAt);
-    if (descriptor.resourceClass === 'lifecycle') return 5000;
+    if (descriptor.resourceClass === 'lifecycle') return lifecycleReadRetryMs;
     if (!observation.transient && activity === 'idle') return false;
     if (activity !== 'idle') return 5000;
   }

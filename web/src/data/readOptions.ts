@@ -23,6 +23,8 @@ interface Sample<T> {
   readonly activity: ReadDescriptor<T>['activity'];
 }
 
+const firstFailuresWithinLease = new WeakMap<Sample<unknown>, Error>();
+
 export function ready<T>(sample: Sample<T>, refreshing = false): ReadObservation<T> {
   return { kind: 'ready', result: sample.result, refreshing };
 }
@@ -37,11 +39,13 @@ function describeError<T>(
   const httpStatus = error instanceof ApiError ? error.status : undefined;
   const transient = classifyReadFailure(error) === 'temporary';
   const superseded = error instanceof ReadRevisionBehind;
+  const firstFailureWithinLease = state.data && firstFailuresWithinLease.get(state.data) === error;
   return {
     kind: 'error',
     httpStatus,
     message: error.message,
     transient,
+    ...(firstFailureWithinLease && { firstFailureWithinLease: true }),
     ...(superseded && { superseded: true }),
     retryAt:
       error instanceof ApiError && error.retryAfterMs
@@ -134,9 +138,11 @@ export function readOptions<T>(
   const options = {
     queryKey,
     queryFn: async ({ signal }: { signal: AbortSignal }): Promise<Sample<T>> => {
-      const lifetime = authority.signal ? AbortSignal.any([signal, authority.signal]) : signal;
+      const session = authority.signal;
+      const lifetime = session ? AbortSignal.any([signal, session]) : signal;
       const previous = state()?.data;
       const read = selectRead();
+      const startedAt = performance.now();
       const result = await raceWithAbortSignal(lifetime, () => {
         if (!permitted()) throw new DOMException('Read unavailable', 'AbortError');
         return read(
@@ -153,6 +159,20 @@ export function readOptions<T>(
           previous?.result,
           recheck(),
         );
+      }).catch((error: unknown) => {
+        const current = state();
+        if (previous && current?.data === previous && !lifetime.aborted) {
+          // A read can time out at the lease boundary even though it started while the data was current.
+          if (
+            current.error === null &&
+            startedAt < (previous.result.expiresAt ?? -Infinity) &&
+            error instanceof Error &&
+            classifyReadFailure(error) === 'temporary'
+          )
+            firstFailuresWithinLease.set(previous, error);
+          else firstFailuresWithinLease.delete(previous);
+        }
+        throw error;
       });
       lifetime.throwIfAborted();
       if (!admitted() || expired(result)) throw new DOMException('Read unavailable', 'AbortError');
@@ -163,7 +183,14 @@ export function readOptions<T>(
         JSON.stringify(previous.result.value) === JSON.stringify(result.value)
           ? previous.unchanged + 1
           : 0;
-      return { result, unchanged, activity: descriptor.activity };
+      return {
+        result:
+          descriptor.resourceClass === 'lifecycle' && result.readVersion !== undefined && session
+            ? { ...result, readSession: session }
+            : result,
+        unchanged,
+        activity: descriptor.activity,
+      };
     },
     enabled: permitted,
     initialData: descriptor.initial && {

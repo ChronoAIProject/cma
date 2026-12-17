@@ -33,6 +33,7 @@ export function useAgentActions({
   commandsBlocked,
   activeTurn,
   inputAvailability,
+  requireInputProof,
   verifyInput,
   actionAbortRef,
   actionKindRef,
@@ -157,8 +158,9 @@ export function useAgentActions({
         (currentContext.current === context ||
           (paused?.dispatched() && currentContext.current?.scope === context.scope));
       try {
+        const policy = requireInputProof ? 'required' : 'new-input';
         const observation = trackPausedSend(
-          await requireInputAvailability(verifyInput, controller.signal, session, legacy),
+          await requireInputAvailability(verifyInput, controller.signal, session, legacy, policy),
         );
         paused = observation;
         if (currentContext.current !== context) return;
@@ -364,6 +366,7 @@ export function useAgentActions({
       historyIncomplete,
       commandsBlocked,
       inputAvailability.allowed,
+      requireInputProof,
       verifyInput,
       keys,
       stateRef,
