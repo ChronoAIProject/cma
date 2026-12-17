@@ -339,7 +339,10 @@ export async function loadV2Agent(
   return {
     detail: history.detail,
     workspace: history.workspace,
-    conversation: { ...history.visible, usage },
+    conversation:
+      usage.throughSeq >= (history.visible.usage?.throughSeq ?? 0)
+        ? { ...history.visible, usage }
+        : history.visible,
     v2,
     v2Items: history.items,
     durableEvents: [],
