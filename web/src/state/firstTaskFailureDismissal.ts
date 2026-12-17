@@ -27,7 +27,9 @@ export function rememberFirstTaskFailureDismissal(owner: string, agentId: string
     storage.setItem(marker, String(Date.now()));
     const previous = Array.from({ length: storage.length }, (_, index) =>
       storage.key(index),
-    ).filter((entry) => entry !== null && entry !== marker && entry.startsWith(prefix));
+    ).filter(
+      (entry): entry is string => entry !== null && entry !== marker && entry.startsWith(prefix),
+    );
     if (previous.length >= maxMarkers) {
       const age = (entry: string) => Number(storage.getItem(entry)) || 0;
       previous.sort((a, b) => age(b) - age(a) || a.localeCompare(b));
