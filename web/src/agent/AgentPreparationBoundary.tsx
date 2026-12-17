@@ -14,7 +14,11 @@ import { usePreparationTimestampFocus } from '../preparation/usePreparationTimes
 import { derivePreparationView } from '../preparation/preparationPresentation';
 import { useDocumentTitle } from '../ui/useDocumentTitle';
 import { Button } from '../ui/Button';
+import { Alert } from '../ui/Alert';
+import { failureRemediation } from '../vocabulary/errors';
 import { ActiveAgentSurface } from './ActiveAgentSurface';
+import { StreamEntry } from './StreamEntry';
+import { failureMessage } from './failureMessage';
 import type { AgentSurfaceProps } from './AgentSurfaceProps';
 import { agentDisplayTitle } from './presentation';
 import { setupEnvironmentRoute } from './setupEnvironment';
@@ -89,7 +93,12 @@ function PreparationHost(
   const recordedOperation =
     intent?.agentId === agentId && timeline?.agent_id === agentId ? timeline : undefined;
   const first = detail?.firstMessage;
+  const firstTaskFailed =
+    (detail?.status === 'ready' || detail?.status === 'paused') &&
+    first?.purpose === 'task' &&
+    first.state === 'failed';
   const started = Boolean(
+    firstTaskFailed ||
     detail?.status === 'working' ||
     ready?.conversation.latestTurnId ||
     ready?.conversation.activeRunId ||
@@ -181,11 +190,36 @@ function PreparationHost(
     );
   if (!preparing || !detail) {
     const needsDraftBinding = intent && (pendingDraft.text || pendingDraft.error);
+    const failedTurn = first?.turnSequence?.toString();
+    const showFirstTaskFailure =
+      authorized &&
+      firstTaskFailed &&
+      !ready?.conversation.recovery.some(
+        (notice) => notice.runId === failedTurn && notice.title === 'Agent run failed',
+      );
     return (
       <ActiveAgentSurface
         {...props}
         lifecycleFeedback={
           <>
+            {showFirstTaskFailure &&
+              (failedTurn === undefined ? (
+                <Alert tone="error">{failureRemediation('first_message_failed')}</Alert>
+              ) : (
+                <StreamEntry
+                  entry={{
+                    kind: 'recovery',
+                    item: {
+                      id: 'first-task-failure',
+                      runId: failedTurn,
+                      title: 'Agent run failed',
+                      ...failureMessage(undefined),
+                    },
+                  }}
+                  approvalBusy={false}
+                  onApproval={controller.approve}
+                />
+              ))}
             {detail && authorized && !intent ? (
               <PreparationDraftRecovery
                 client={client}

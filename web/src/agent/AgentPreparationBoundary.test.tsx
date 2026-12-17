@@ -5,7 +5,7 @@ import { CmaClientProvider } from '../api/context';
 import type { AgentLifecycleOperationView } from '../api/client';
 import { createRestWebClient } from '../api/rest';
 import { AGENT_DETAIL, AGENT_TRANSCRIPT, agentClient } from '../test/agent';
-import type { Failure, SandboxDetail } from '../api/types';
+import type { Failure, FirstMessageState, SandboxDetail } from '../api/types';
 import { sandboxFixture, workspaceFixture } from '../test/hierarchy';
 import { lifecycleRecoveryKey } from '../create/lifecycleIntentStorage';
 import { retainPreparationDraftOwner } from '../preparation/preparationDraftIdentity';
@@ -89,6 +89,10 @@ function fixture(readStatus?: NonNullable<ReturnType<typeof agentClient>['readAg
     authority,
     owner = 'owner',
     authEpoch = 7,
+    firstMessage,
+    history,
+    paused = false,
+    inputAllowed = true,
   }: {
     readonly started?: boolean;
     readonly working?: boolean;
@@ -101,6 +105,10 @@ function fixture(readStatus?: NonNullable<ReturnType<typeof agentClient>['readAg
     readonly authority?: { readonly startedAt: number; readonly authEpoch?: number };
     readonly owner?: string;
     readonly authEpoch?: number;
+    readonly firstMessage?: FirstMessageState;
+    readonly history?: 'loading' | 'unavailable';
+    readonly paused?: boolean;
+    readonly inputAllowed?: boolean;
   }) {
     const draft = useAgentDraft(client, owner, 'agt_1');
     const state = {
@@ -112,9 +120,15 @@ function fixture(readStatus?: NonNullable<ReturnType<typeof agentClient>['readAg
           : started
             ? AGENT_DETAIL
             : environmentReady
-              ? { ...detail, status: 'ready' as const }
+              ? {
+                  ...detail,
+                  firstMessage: firstMessage ?? detail.firstMessage,
+                  status: paused ? ('paused' as const) : ('ready' as const),
+                }
               : detail,
       workspace: workspaceFixture(),
+      historyLoading: history === 'loading',
+      historyUnavailable: history === 'unavailable',
       conversation: conversationFromTranscript(
         started ? AGENT_TRANSCRIPT : { ...AGENT_TRANSCRIPT, turns: [] },
       ),
@@ -142,6 +156,7 @@ function fixture(readStatus?: NonNullable<ReturnType<typeof agentClient>['readAg
           firstSendContext={{ authEpoch, visible: true }}
           controller={controller(state, undefined, {
             send,
+            inputAvailability: { allowed: inputAllowed },
             setupAuthority: authority && {
               startedAt: authority.startedAt,
               scope: {
@@ -371,6 +386,77 @@ it('shows confirmed Agent and worktree progress when reopened before the first r
 
   expect(screen.queryByRole('list', { name: 'Agent setup steps' })).toBeNull();
   expect(h.read).not.toHaveBeenCalled();
+  expect(h.send).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['loading', 1],
+  ['unavailable', 1],
+  ['unavailable', undefined],
+] as const)(
+  'reopens the composer after a failed first task with %s history and turn %s',
+  async (history, turnSequence) => {
+    sessionStorage.removeItem(journal);
+    retainAgentDraftOwner('owner');
+    saveAgentDraft('owner', 'agt_1', { content: text, attachments: [], revision: 'follow-up' });
+    const h = fixture();
+    const firstMessage = {
+      purpose: 'task',
+      state: 'failed',
+      queuedAt: queued.accepted_at!,
+      turnSequence,
+    } as const;
+    const reopen = () =>
+      render(<h.Host environmentReady firstMessage={firstMessage} history={history} />);
+    const view = reopen();
+    const composer = screen.getByRole('textbox', { name: 'Message' });
+    expect(composer).toHaveValue(text);
+    expect(
+      screen.getByText(
+        turnSequence === undefined ? /^Your first message could not be sent/ : 'Agent run failed',
+      ),
+    ).toBeVisible();
+    expect(screen.queryByRole('heading', { name: 'Cloud computer ready' })).toBeNull();
+    expect(h.create).not.toHaveBeenCalled();
+    expect(h.send).not.toHaveBeenCalled();
+    view.unmount();
+    reopen();
+    expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue(text);
+    await act(async () => {});
+    expect(h.create).not.toHaveBeenCalled();
+    expect(h.send).not.toHaveBeenCalled();
+  },
+);
+
+it('retains the follow-up when a failed first task moves from setup through Sandbox resume', async () => {
+  const h = fixture();
+  const view = render(<h.Host />);
+  const field = await screen.findByRole('textbox', { name: 'Follow-up message' });
+  fireEvent.change(field, { target: { value: text } });
+  h.succeed();
+  const firstMessage = {
+    purpose: 'task',
+    state: 'failed',
+    queuedAt: queued.accepted_at!,
+    turnSequence: 1,
+  } as const;
+  view.rerender(
+    <h.Host
+      environmentReady
+      paused
+      inputAllowed={false}
+      firstMessage={firstMessage}
+      history="loading"
+    />,
+  );
+  const composer = await screen.findByRole('textbox', { name: 'Message' });
+  await waitFor(() => expect(composer).toHaveValue(text));
+  expect(screen.getByText('Agent run failed')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
+
+  view.rerender(<h.Host environmentReady firstMessage={firstMessage} history="unavailable" />);
+  expect(composer).toHaveValue(text);
+  expect(h.create).not.toHaveBeenCalled();
   expect(h.send).not.toHaveBeenCalled();
 });
 
