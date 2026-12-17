@@ -2,10 +2,12 @@ import { ApiError } from '@cma/client';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { Console } from './Console';
+import { readAgentDraft } from './agent/draftStorage';
 import { CmaClientProvider } from './api/context';
 import type { User } from './auth/types';
 import { deferred } from './data/testing/deferred.test-support';
-import { AGENT_DETAIL, agentClient } from './test/agent';
+import type { AppRoute } from './routing/routes';
+import { AGENT_DETAIL, AGENT_TRANSCRIPT, AGENT_USAGE, agentClient } from './test/agent';
 import { sandboxFixture, workspaceFixture } from './test/hierarchy';
 import { renderAgentRoute } from './test/renderAgentRoute';
 
@@ -23,7 +25,10 @@ afterEach(() => {
   sessionStorage.clear();
 });
 
-async function setup(status: 'deleted' | 'working' | 'stopped' | 'ready' = 'stopped') {
+async function setup(
+  status: 'deleted' | 'working' | 'stopped' | 'ready' = 'stopped',
+  otherReady = false,
+) {
   const receipt = deferred<void>();
   const original = workspaceFixture('stopped');
   const workspace = {
@@ -39,15 +44,17 @@ async function setup(status: 'deleted' | 'working' | 'stopped' | 'ready' = 'stop
     listSandboxes: async () => ({ items: [sandbox] }),
     readSandbox: async () => sandbox,
     readWorkspace: async () => workspace,
+    readAgentTranscript: async (agentId) => ({ ...AGENT_TRANSCRIPT, agentId }),
+    readAgentUsage: async (agentId) => ({ ...AGENT_USAGE, agentId }),
     readAgent: async (id) => ({
       ...AGENT_DETAIL,
       id,
       title: id === currentAgent ? AGENT_DETAIL.title : 'Other Agent',
-      status: id === currentAgent ? status : 'stopped',
+      status: id === currentAgent ? status : otherReady ? 'ready' : 'stopped',
       worktree: {
         ...AGENT_DETAIL.worktree,
         agentId: id,
-        status: status === 'deleted' ? 'removed' : 'ready',
+        status: id === currentAgent && status === 'deleted' ? 'removed' : 'ready',
       },
     }),
     deleteAgent: write,
@@ -58,14 +65,9 @@ async function setup(status: 'deleted' | 'working' | 'stopped' | 'ready' = 'stop
     }),
   });
   const navigate = vi.fn();
-  const draw = () => (
+  const draw = (route: AppRoute = { kind: 'agent', agentId: currentAgent }) => (
     <CmaClientProvider client={client}>
-      <Console
-        user={user}
-        route={{ kind: 'agent', agentId: currentAgent }}
-        onNavigate={navigate}
-        onSignOut={vi.fn()}
-      />
+      <Console user={user} route={route} onNavigate={navigate} onSignOut={vi.fn()} />
     </CmaClientProvider>
   );
   const view = await renderAgentRoute(() => render(draw()));
@@ -158,6 +160,53 @@ it('returns home when the successful local receipt arrives after cleanup was obs
   await act(async () => receipt.resolve());
   expect(navigate).toHaveBeenCalledExactlyOnceWith({ kind: 'home' }, { replace: true });
 });
+
+it.each(['receipt first', 'cleanup first'] as const)(
+  'preserves another draft when reopening the deleted Agent after %s',
+  async (order) => {
+    const { navigate, write, receipt, markDeleted, view, draw } = await setup('ready', true);
+    const firstDraft = 'Unsent text for the deleted Agent';
+    const secondDraft = 'Keep this newer draft in the other Agent';
+    const otherRoute = { kind: 'agent', agentId: otherAgent } as const;
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Message' }), {
+      target: { value: firstDraft },
+    });
+    expect(readAgentDraft(user.id, currentAgent).content).toBe(firstDraft);
+
+    await choose('Options for Agent one', 'Delete', 'Stop and delete');
+    await waitFor(() => expect(write).toHaveBeenCalledOnce(), { timeout: 5000 });
+    if (order === 'cleanup first') {
+      markDeleted();
+      await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+      await screen.findByRole('dialog', { name: 'Agent deleted' });
+      expect(navigate).not.toHaveBeenCalled();
+    }
+    await act(async () => receipt.resolve());
+    expect(navigate).toHaveBeenCalledExactlyOnceWith({ kind: 'home' }, { replace: true });
+    expect.soft(readAgentDraft(user.id, currentAgent).content).toBe('');
+    view.rerender(draw({ kind: 'home' }));
+
+    view.rerender(draw(otherRoute));
+    const composer = await screen.findByRole('textbox', { name: 'Message' });
+    await waitFor(() => expect(composer).toBeEnabled());
+    fireEvent.change(composer, {
+      target: { value: secondDraft },
+    });
+    view.unmount();
+    const reloaded = await renderAgentRoute(() => render(draw(otherRoute)));
+    expect(await screen.findByRole('textbox', { name: 'Message' })).toHaveValue(secondDraft);
+
+    markDeleted();
+    reloaded.rerender(draw());
+    const deleted = await screen.findByPlaceholderText('This Agent was deleted.');
+    expect(deleted).toBeDisabled();
+    expect(deleted).toHaveValue('');
+    reloaded.rerender(draw(otherRoute));
+    const returned = await screen.findByRole('textbox', { name: 'Message' });
+    expect.soft(returned).toHaveValue(secondDraft);
+    expect(readAgentDraft(user.id, otherAgent).content).toBe(secondDraft);
+  },
+);
 
 it.each([new ApiError(429, 'Retry later'), new Error('Response lost')])(
   'keeps the current URL after %s',

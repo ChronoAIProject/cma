@@ -2,6 +2,7 @@ export {
   acceptDraftCommand,
   agentDraftKey,
   agentDraftPrefix,
+  clearDeletedAgentDraft,
   clearOwnerDrafts,
   draftCountLimit,
   draftReadError,

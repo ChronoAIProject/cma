@@ -6,7 +6,7 @@ import { useAgentAccess } from './agentAccess';
 import { useOwnerViews } from './retainedOwnerViews';
 import { useOpeningPreparation } from '../agent/useOpeningPreparation';
 import { useIdentityUncertain } from '../auth/context';
-import { clearOwnerDrafts } from '../agent/draftStorage';
+import { clearDeletedAgentDraft } from '../agent/draftStorage';
 import { parseRoute, type AppRouter } from '../routing/routes';
 import { useQuerySession } from '../data/queryIdentity';
 import { usePageFocused } from '../data/pageFocus';
@@ -154,6 +154,7 @@ export function useConsoleAgentAccess(
   };
   const canKeepPersonalView = personalAgentId !== undefined && !identityUncertain;
   return {
+    viewerId,
     agentAccess,
     taskUnavailable,
     accessUncertain,
@@ -171,12 +172,13 @@ export function useConsoleAgentAccess(
   };
 }
 
-export function leaveDeletedAgent(owner: string, navigate: AppRouter['navigate']) {
-  try {
-    clearOwnerDrafts(owner);
-  } finally {
-    navigate({ kind: 'home' });
-  }
+export function leaveDeletedAgent(
+  owner: string,
+  agentId: string | undefined,
+  navigate: AppRouter['navigate'],
+) {
+  if (agentId) clearDeletedAgentDraft(owner, agentId);
+  navigate({ kind: 'home' });
 }
 
 export function leaveAfterSidebarDelete(
@@ -199,6 +201,7 @@ export function leaveAfterSidebarDelete(
           ? action.workspaceId === ('id' in lineage ? lineage.workspace.id : lineage.workspaceId)
           : action.sandboxId === ('id' in lineage ? lineage.sandbox.id : lineage.sandboxId));
   if (!matches) return false;
+  clearDeletedAgentDraft(access.viewerId, agentId);
   dismissSidebar();
   navigate({ kind: 'home' }, { replace: true });
   return true;
