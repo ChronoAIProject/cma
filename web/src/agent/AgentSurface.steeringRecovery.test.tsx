@@ -199,7 +199,29 @@ it.each([false, true])(
       return json({ ...value, receipt: { ...value.receipt, command_id: 'cmd_fallback' } });
     });
     fireEvent.click(recover);
-    await screen.findByText('Sent', { selector: '.message__delivery' });
+    if (reload) {
+      await waitFor(() => expect(recover).not.toBeInTheDocument());
+      await screen.findByText('Checking status', { selector: '.queued-input-outcomes__status' });
+      const fallback = {
+        response_id: 'resp_fallback',
+        command_id: 'cmd_fallback',
+        turn_sequence: 2,
+      };
+      await act(async () => {
+        h.durable(2, { type: 'turn_completed', turn_sequence: 1 }, binding);
+        h.durable(3, { type: 'turn_started', turn_sequence: 2 }, fallback);
+        h.durable(
+          4,
+          { type: 'message', role: 'user', content: 'Start after the finished turn' },
+          fallback,
+        );
+      });
+      expect(
+        screen.queryByText('Checking status', { selector: '.queued-input-outcomes__status' }),
+      ).not.toBeInTheDocument();
+    } else {
+      await screen.findByText('Sent', { selector: '.message__delivery' });
+    }
     expect(screen.getAllByText('Start after the finished turn', { selector: 'p' })).toHaveLength(1);
     expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('');
     expect(h.post).toHaveBeenCalledOnce();
