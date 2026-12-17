@@ -1,8 +1,8 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { connectionClient, type ConnectionReport } from '../connections/client';
-import { accepted, binding, json, queuedPage } from './transport/controller.fixture';
-import { status } from './transport/queuedReconciliation.fixture';
+import { accepted, binding, item, json, page, queuedPage } from './transport/controller.fixture';
+import { status, unavailable } from './transport/queuedReconciliation.fixture';
 import {
   bubbles,
   click,
@@ -279,18 +279,39 @@ it('retains two separately accepted identical messages until their own command a
   });
   expect(bubbles('Immediate local message')).toHaveLength(2);
   expect(screen.getAllByText('Sent', { selector: '.message__delivery' })).toHaveLength(1);
+  h.snapshot.mockImplementation(async () =>
+    json(
+      page(
+        [
+          item(1, { type: 'turn_started', turn_sequence: 1 }, binding),
+          item(2, { type: 'message', role: 'user', content: 'Immediate local message' }),
+          item(3, { type: 'turn_completed', turn_sequence: 1 }),
+        ],
+        3,
+      ),
+    ),
+  );
   view.unmount();
   const readsBeforeReopen = h.fetch.mock.calls.filter(([url]) =>
     String(url).endsWith('/commands/cmd_2'),
   ).length;
+  const fetch = h.fetch.getMockImplementation()!;
+  h.fetch.mockImplementation((input, init) =>
+    String(input).endsWith('/commands/cmd_2')
+      ? Promise.resolve(unavailable(503))
+      : fetch(input, init),
+  );
   render(<Agent />);
   await waitFor(() =>
     expect(
       h.fetch.mock.calls.filter(([url]) => String(url).endsWith('/commands/cmd_2')),
     ).toHaveLength(readsBeforeReopen + 1),
   );
-  expect(bubbles('Immediate local message')).toHaveLength(1);
-  expect(screen.queryByText('Message status could not be confirmed. Refresh status.')).toBeNull();
+  const notice = within(await screen.findByRole('region', { name: 'Message status' }));
+  expect(notice.getByText('Message status could not be confirmed. Refresh status.')).toBeVisible();
+  expect(notice.getAllByText('Immediate local message', { exact: true })).toHaveLength(1);
+  expect(notice.getByRole('button', { name: 'Refresh status' })).toBeEnabled();
+  expect(bubbles('Immediate local message')).toHaveLength(2);
   expect(h.post).toHaveBeenCalledTimes(2);
   const next = deferred<Response>();
   h.post.mockReturnValueOnce(next.promise);
@@ -299,7 +320,7 @@ it('retains two separately accepted identical messages until their own command a
   });
   await waitFor(() => expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled());
   click();
-  expect(bubbles('Immediate local message')).toHaveLength(1);
+  expect(bubbles('Immediate local message')).toHaveLength(2);
   expect(bubbles('After reload')).toHaveLength(1);
 });
 
