@@ -1,8 +1,13 @@
-import { useLayoutEffect, useMemo } from 'react';
+import { useLayoutEffect, useMemo, useState } from 'react';
 import { ApiError, TimeoutError, raceWithAbortSignal } from '@cma/client';
 import { useReadLease } from '../data/authorizedObservation';
 import { resourceScopeId, useResourceAuthority } from '../data/resourceQuery';
-import { sandboxLifecycleRead, sandboxLifecycleSample } from '../data/resourceAccess';
+import {
+  currentSandboxReadVersion,
+  sandboxLifecycleRead,
+  sandboxLifecycleSample,
+} from '../data/resourceAccess';
+import { lifecycleReadRetryMs } from '../data/readPolicy';
 import {
   useScheduledRead,
   type ReadDescriptor,
@@ -121,6 +126,7 @@ export function useSandboxInput(
   bootstrap?: AgentDetail['bootstrap'],
   owner?: string,
   queueWhileReviving = false,
+  reportedSandboxStatus?: SandboxDetail['status'],
 ): SandboxAvailability {
   const authority = useResourceAuthority();
   const focused = usePageFocused();
@@ -144,6 +150,7 @@ export function useSandboxInput(
         }
       : undefined;
   const enabled = scope !== undefined && authority.enabled;
+  const viewer = authority.subject ?? owner;
   const attempt = useMemo(
     () =>
       createPausedSendObservation({
@@ -157,12 +164,22 @@ export function useSandboxInput(
     [client, agentId, sandboxId, owner, authority.epoch, authority.subject],
   );
   useLayoutEffect(() => attempt.activate(), [attempt]);
+  const statusScope = useMemo(
+    () => ({ scope: attempt.scope, session: authority.session, enabled, reportedSandboxStatus }),
+    [attempt.scope, authority.session, enabled, reportedSandboxStatus],
+  );
+  const [statusBaseline, setStatusBaseline] = useState(() => ({
+    scope: statusScope,
+    after: currentSandboxReadVersion(),
+  }));
+  if (statusBaseline.scope !== statusScope)
+    setStatusBaseline({ scope: statusScope, after: currentSandboxReadVersion() });
 
   const parent = useScheduledRead({
     ...sandboxLifecycleRead({
       client,
       sandboxId: sandboxId ?? '',
-      viewer: authority.subject ?? owner ?? null,
+      viewer: viewer ?? null,
       epoch: authority.epoch,
       enabled: enabled && scope?.bootstrap === undefined,
     }),
@@ -223,8 +240,25 @@ export function useSandboxInput(
   const ordinary = retainedSample(parent.observation);
   const sample = needsScopedProof ? scoped : ordinary;
   const value = needsScopedProof ? scoped?.value : ordinary && inputValue(ordinary.value);
-  const overdue = !useReadLease(undefined, sample?.expiresAt);
-  const stale = overdue || observation.kind === 'error';
+  const keepingActiveStatus =
+    !needsScopedProof &&
+    observation.kind === 'error' &&
+    observation.firstFailureWithinLease === true &&
+    statusBaseline.scope === statusScope &&
+    (ordinary?.readVersion ?? 0) > statusBaseline.after &&
+    ordinary?.expectedRevision === undefined &&
+    ordinary?.value.status === 'active' &&
+    (owner === undefined || owner === viewer) &&
+    (viewer === undefined || ordinary.value.owner === viewer) &&
+    ordinary.activity === undefined &&
+    ordinary.refreshAt === undefined &&
+    (reportedSandboxStatus === undefined || reportedSandboxStatus === 'active');
+  const expiresAt = sample?.expiresAt;
+  const overdue = !useReadLease(
+    undefined,
+    keepingActiveStatus && expiresAt !== undefined ? expiresAt + lifecycleReadRetryMs : expiresAt,
+  );
+  const stale = overdue || (observation.kind === 'error' && !keepingActiveStatus);
   const revalidating = overdue && focused && observation.kind === 'ready';
   const staleReason = revalidating ? 'revalidating' : stale ? 'unavailable' : undefined;
 

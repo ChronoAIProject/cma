@@ -94,6 +94,9 @@ export function useAgentController(
       (state.status === 'ready' && state.detail.id === agentId
         ? state.v2 !== undefined
         : lineage !== undefined),
+    state.status === 'ready' && state.detail.id === agentId
+      ? state.detail.sandbox.status
+      : undefined,
   );
   const conversation =
     state.status === 'ready' && state.detail.id === agentId ? state.conversation : undefined;

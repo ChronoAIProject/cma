@@ -40,6 +40,7 @@ export type ReadObservation<T> =
       readonly message?: string;
       readonly retryAt?: number;
       readonly transient: boolean;
+      readonly firstFailureWithinLease?: true;
       readonly superseded?: true;
       readonly retained?: ReadResult<T>;
     };

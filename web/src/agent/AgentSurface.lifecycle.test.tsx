@@ -96,6 +96,60 @@ it('submits exactly once during a slow successful Sandbox refresh without losing
   expect(runAgent).toHaveBeenCalledOnce();
 });
 
+it('keeps the Sandbox badge and draft steady through one missed poll', async () => {
+  vi.useFakeTimers();
+  const readSandbox = vi.fn(async () => sandboxFixture());
+  const runAgent = vi.fn();
+  const client = agentClient({ readSandbox, runAgent });
+  function ObservedAgent({ suspended }: { readonly suspended: boolean }) {
+    const controller = useAgentController(client, 'agt_1', { suspended });
+    return <AgentSurface agentId="agt_1" controller={controller} onNavigate={vi.fn()} />;
+  }
+  const view = (suspended: boolean) => (
+    <CmaClientProvider client={client}>
+      <ObservedAgent suspended={suspended} />
+    </CmaClientProvider>
+  );
+  const { rerender } = render(view(false));
+  const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+  await advance(0);
+  const draft = screen.getByRole('textbox', { name: 'Message' });
+  fireEvent.change(draft, { target: { value: 'Keep this draft' } });
+  const send = screen.getByRole('button', { name: 'Send message' });
+  const sandbox = screen.getByRole('link', { name: 'Sandbox · Running' });
+  readSandbox.mockRejectedValueOnce(new ApiError(503, 'Unavailable'));
+  await advance(60_000);
+  expect(send).toBeEnabled();
+  expect(sandbox).toHaveAccessibleName('Sandbox · Running');
+  expect(screen.queryByText('Draft only')).not.toBeInTheDocument();
+  expect(draft).toHaveValue('Keep this draft');
+
+  readSandbox.mockRejectedValueOnce(new ApiError(503, 'Unavailable'));
+  await advance(5000);
+  expect(send).toBeDisabled();
+  expect(sandbox).toHaveAccessibleName('Sandbox');
+  expect(screen.getByText('Draft only')).toBeVisible();
+  expect(draft).toHaveValue('Keep this draft');
+
+  await advance(5000);
+  expect(send).toBeEnabled();
+  let rejectRefresh: (reason: Error) => void = () => {};
+  readSandbox.mockImplementationOnce(
+    () =>
+      new Promise<SandboxDetail>((_resolve, reject) => {
+        rejectRefresh = reject;
+      }),
+  );
+  await advance(60_000);
+  expect(readSandbox).toHaveBeenCalledTimes(5);
+  rerender(view(true));
+  await act(async () => rejectRefresh(new ApiError(503, 'Unavailable')));
+  expect(send).toBeDisabled();
+  expect(screen.getByText('Draft only')).toBeVisible();
+  expect(draft).toHaveValue('Keep this draft');
+  expect(runAgent).not.toHaveBeenCalled();
+});
+
 it('retains usage and drafts across lifecycle changes without polling machine resources from the conversation', async () => {
   vi.useFakeTimers();
   let sandbox: SandboxDetail = { ...sandboxFixture('paused'), runtimeVersion: undefined };

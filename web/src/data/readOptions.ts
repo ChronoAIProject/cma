@@ -23,6 +23,8 @@ interface Sample<T> {
   readonly activity: ReadDescriptor<T>['activity'];
 }
 
+const firstFailuresWithinLease = new WeakMap<Sample<unknown>, Error>();
+
 export function ready<T>(sample: Sample<T>, refreshing = false): ReadObservation<T> {
   return { kind: 'ready', result: sample.result, refreshing };
 }
@@ -37,11 +39,13 @@ function describeError<T>(
   const httpStatus = error instanceof ApiError ? error.status : undefined;
   const transient = classifyReadFailure(error) === 'temporary';
   const superseded = error instanceof ReadRevisionBehind;
+  const firstFailureWithinLease = state.data && firstFailuresWithinLease.get(state.data) === error;
   return {
     kind: 'error',
     httpStatus,
     message: error.message,
     transient,
+    ...(firstFailureWithinLease && { firstFailureWithinLease: true }),
     ...(superseded && { superseded: true }),
     retryAt:
       error instanceof ApiError && error.retryAfterMs
@@ -153,6 +157,20 @@ export function readOptions<T>(
           previous?.result,
           recheck(),
         );
+      }).catch((error: unknown) => {
+        const current = state();
+        if (previous && current?.data === previous && !lifetime.aborted) {
+          // A retry may outlast the lease. Grace starts only if the first failure arrived within it.
+          if (
+            current.error === null &&
+            performance.now() < (previous.result.expiresAt ?? -Infinity) &&
+            error instanceof Error &&
+            classifyReadFailure(error) === 'temporary'
+          )
+            firstFailuresWithinLease.set(previous, error);
+          else firstFailuresWithinLease.delete(previous);
+        }
+        throw error;
       });
       lifetime.throwIfAborted();
       if (!admitted() || expired(result)) throw new DOMException('Read unavailable', 'AbortError');
