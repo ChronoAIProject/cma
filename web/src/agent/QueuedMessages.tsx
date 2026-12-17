@@ -27,6 +27,7 @@ export interface QueuedMessageItem {
   readonly needsRecovery?: boolean;
   readonly pendingEdit?: string;
   readonly needsReview?: true;
+  readonly originalInHistory?: true;
 }
 interface QueueActions {
   readonly disabled?: boolean;
@@ -73,7 +74,7 @@ export function QueuedMessages({
   const retained = stored.rows.filter(
     (item) => editingKeys.has(keyOf(item)) && !current.has(keyOf(item)),
   );
-  const recoveringEdit = items.some((item) => item.needsReview && item.pendingEdit !== undefined);
+  const recoveringEdit = items.some((item) => item.needsRecovery && item.pendingEdit !== undefined);
   if (stored.source !== items)
     setStored({
       source: items,
@@ -106,7 +107,7 @@ export function QueuedMessages({
     <Presence>
       {items.length || retained.length ? (
         <section
-          className={`queued-messages ${timeline.queuedMessages}${editingKeys.size ? ` ${styles.editingQueue}` : ''}${retained.length ? ` ${styles.retainedQueue}` : ''}${recoveringEdit ? ` ${styles.reviewRecoveryQueue}` : ''}`}
+          className={`queued-messages ${timeline.queuedMessages}${editingKeys.size ? ` ${styles.editingQueue}` : ''}${retained.length ? ` ${styles.retainedQueue}` : ''}${recoveringEdit ? ` ${styles.pendingEditQueue} ${timeline.pendingQueuedEdit}` : ''}`}
           aria-label={items.length ? 'Queued messages' : 'Retained drafts'}
         >
           <h3 className="sr-only">
@@ -167,12 +168,13 @@ function QueueRow({
   }, [unavailable]);
   const row = useRef<HTMLElement>(null);
   const opener = useRef<HTMLDivElement>(null);
-  const reviewEdit = !unavailable && item.needsReview && item.pendingEdit !== undefined;
-  const visibleEditor = reviewEdit ? undefined : editing;
+  const pendingEdit = !unavailable && item.needsRecovery ? item.pendingEdit : undefined;
+  const compact = pendingEdit !== undefined;
+  const visibleEditor = compact ? undefined : editing;
   const { itemRef } = useFocusRecovery({
     rootRef: row,
     keys: visibleEditor ? ['editor'] : [],
-    fallbackRef: visibleEditor ? row : opener,
+    fallbackRef: visibleEditor || compact ? row : opener,
   });
   const working = useQueuedMessageMutation(async (action: NonNullable<typeof onRemove>) =>
     action(item),
@@ -241,10 +243,10 @@ function QueueRow({
     <article
       ref={row}
       tabIndex={-1}
-      className="queued-message"
+      className={`queued-message${compact ? ` ${styles.pendingEditCard}` : ''}`}
       aria-label={`${unavailable ? 'Retained message draft' : 'Queued message'} ${String(position)}`}
     >
-      <div className="queued-message__body">
+      <div className={`queued-message__body${compact ? ` ${styles.pendingEditBody}` : ''}`}>
         {!unavailable ? (
           <>
             <div className="queued-message__heading">
@@ -259,24 +261,26 @@ function QueueRow({
                 <span className="queued-message__status">Queued ·</span>
               )}
             </div>
-            <div
-              className="queued-message__content"
-              ref={opener}
-              role="button"
-              tabIndex={locked ? -1 : 0}
-              aria-disabled={locked}
-              aria-label="Edit queued message content"
-              hidden={visibleEditor !== undefined}
-              onClick={edit}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter' || event.key === ' ') {
-                  event.preventDefault();
-                  edit();
-                }
-              }}
-            >
-              <UserMessage message={presentUserMessage(item.input)} />
-            </div>
+            {!item.originalInHistory ? (
+              <div
+                className={`queued-message__content${compact ? ` ${styles.pendingEditOriginal}` : ''}`}
+                ref={opener}
+                role="button"
+                tabIndex={locked ? -1 : 0}
+                aria-disabled={locked}
+                aria-label="Edit queued message content"
+                hidden={visibleEditor !== undefined}
+                onClick={edit}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    edit();
+                  }
+                }}
+              >
+                <UserMessage message={presentUserMessage(item.input)} />
+              </div>
+            ) : null}
           </>
         ) : null}
         <Presence>
@@ -304,14 +308,10 @@ function QueueRow({
             </div>
           ) : null}
         </Presence>
-        {!unavailable && item.needsRecovery && item.pendingEdit !== undefined ? (
-          <PendingQueuedEdit
-            key={item.pendingEdit}
-            text={item.pendingEdit}
-            actions={reviewEdit ? recoveryActions : undefined}
-          />
+        {pendingEdit !== undefined ? (
+          <PendingQueuedEdit key={pendingEdit} text={pendingEdit} actions={recoveryActions} />
         ) : null}
-        {!unavailable && !reviewEdit && (!visibleEditor || canRecover) ? (
+        {!unavailable && !compact && (!visibleEditor || canRecover) ? (
           <div className="queued-message__actions">
             {visibleEditor || item.needsReview ? null : (
               <Button
@@ -327,7 +327,14 @@ function QueueRow({
           </div>
         ) : null}
         {!unavailable && feedback ? (
-          <p className="queued-messages__error" role="alert">
+          <p
+            className={
+              compact && feedback === queuedInputFeedback.edit.uncertain
+                ? 'sr-only'
+                : 'queued-messages__error'
+            }
+            role="alert"
+          >
             {feedback}
           </p>
         ) : null}
@@ -415,14 +422,16 @@ function SavedQueuedEdit({
     </Button>
   );
   return (
-    <div className="queued-message__editor-frame queued-message-editor">
+    <div
+      className={`queued-message__editor-frame queued-message-editor${actions ? ` ${styles.pendingEditEditor}` : ''}`}
+    >
       <label>
         {label}
-        <textarea readOnly value={text} rows={3} />
+        <textarea readOnly value={text} rows={actions ? 2 : 3} />
       </label>
-      <p>{description}</p>
+      <p className={actions ? 'sr-only' : undefined}>{description}</p>
       {actions ? (
-        <div className="queued-message__actions">
+        <div className={`queued-message__actions ${styles.pendingEditActions}`}>
           {copyButton}
           {actions}
         </div>

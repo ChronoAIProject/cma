@@ -12,6 +12,12 @@
   padding-inline: 0;
 }
 
+.inputStack:has(> .pendingQueuedEdit) .composer .composerDraft {
+  min-height: 44px;
+  line-height: 22px;
+  padding-block: 6px;
+}
+
 [data-active-conversation] > .inputStack {
   margin-block-start: calc(-1 * var(--space-1));
   padding-block-start: var(--space-1);

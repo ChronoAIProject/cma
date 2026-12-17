@@ -88,10 +88,6 @@
   border-radius: var(--radius-sm);
 }
 
-.reviewRecoveryQueue.reviewRecoveryQueue {
-  max-height: min(320px, 48dvh);
-}
-
 @media (forced-colors: active) {
   .retainedCard:focus-visible,
   .retainedPreview:focus-visible {
@@ -115,4 +111,65 @@
   .editingQueue.editingQueue {
     max-height: min(224px, 40dvh);
   }
+}
+
+.pendingEditQueue.pendingEditQueue {
+  max-height: min(204px, 38dvh);
+  padding: var(--space-1) 10px;
+  flex: none;
+}
+
+.pendingEditCard.pendingEditCard {
+  gap: var(--space-1);
+  padding: 0;
+}
+
+.pendingEditBody.pendingEditBody {
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-1) var(--space-2);
+}
+
+.pendingEditOriginal.pendingEditOriginal {
+  min-width: 0;
+  padding: 0;
+}
+
+.pendingEditOriginal.pendingEditOriginal p {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 22px;
+}
+
+.pendingEditEditor.pendingEditEditor {
+  margin: 0;
+}
+
+.pendingEditEditor label {
+  display: block;
+  color: var(--dsw-alias-label-secondary);
+  font-size: var(--text-meta);
+  line-height: 18px;
+}
+
+.pendingEditEditor textarea[readonly] {
+  min-height: 52px;
+  height: 52px;
+  padding: 5px var(--space-2);
+  color: var(--dsw-alias-label-primary);
+  font-size: var(--text-ui);
+  line-height: 20px;
+  resize: none;
+  overflow-y: auto;
+}
+
+.pendingEditActions.pendingEditActions {
+  gap: var(--space-1);
+}
+
+.pendingEditActions button {
+  min-width: 44px;
+  min-height: 44px;
+  padding-inline: 6px;
+  white-space: nowrap;
 }

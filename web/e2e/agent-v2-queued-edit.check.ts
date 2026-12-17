@@ -1,12 +1,17 @@
 import { test, expect } from '@playwright/test';
 import { binding, LocalAgentV2 } from './agent-v2.fixture';
 import { commandStatus } from './agent-v2-command.fixture';
+import './agent-v2-queued-edit-focus.cases';
 
-function dispatchQueuedMessage(fixture: LocalAgentV2, message: string) {
+function startQueuedTurn(fixture: LocalAgentV2) {
   fixture.append({ type: 'turn_completed', turn_sequence: 1 });
   const turnSequence = fixture.items.length + 1;
   const dispatched = { ...binding, turn_sequence: turnSequence };
   fixture.append({ type: 'turn_started', turn_sequence: turnSequence }, dispatched);
+}
+
+function dispatchQueuedMessage(fixture: LocalAgentV2, message: string) {
+  startQueuedTurn(fixture);
   fixture.append({ type: 'message', role: 'user', content: message });
 }
 
@@ -74,8 +79,8 @@ test('LOCAL queued dispatch waits for a Chinese composition and preserves the cl
   }
 });
 
-for (const theme of ['light', 'dark']) {
-  test(`LOCAL ${theme}: preserve a conflicting queued edit through reload and original-key recovery`, async ({
+for (const scenario of ['light', 'dark', 'dispatch then reload'] as const) {
+  test(`LOCAL ${scenario}: preserve a conflicting queued edit through reload and original-key recovery`, async ({
     page,
     baseURL,
   }, info) => {
@@ -166,7 +171,8 @@ for (const theme of ['light', 'dark']) {
       await expect(saved).toHaveValue(text);
       await expect(saved).toHaveAttribute('readonly', '');
       await expect(composer).toHaveValue('Keep my separate draft');
-      await expect(page.getByRole('button', { name: 'Remove queued message 1' })).toBeDisabled();
+      if (scenario !== 'dispatch then reload')
+        await expect(page.getByRole('button', { name: 'Remove queued message 1' })).toHaveCount(0);
       needsReview = true;
       await page.reload();
       const recovery = page.getByRole('article', { name: 'Queued message 1', exact: true });
@@ -178,24 +184,71 @@ for (const theme of ['light', 'dark']) {
       await expect(saved).toHaveValue(text);
       await expect(page.getByText('Original queued message', { exact: true })).toHaveCount(1);
       expect(edits).toHaveLength(1);
+      if (scenario === 'dispatch then reload') {
+        const original = 'Original queued message';
+        const transcript = page.locator('.message--user').getByText(original, { exact: true });
+        const inRecovery = recovery.getByText(original, { exact: true });
+        fixture.queued.enabled = false;
+        startQueuedTurn(fixture);
+        await expect(inRecovery).toBeVisible();
+        await expect(transcript).toHaveCount(0);
+        fixture.append({ type: 'message', role: 'user', content: original });
+        for (const phase of ['live', 'reloaded']) {
+          if (phase === 'reloaded') await page.reload();
+          await expect(transcript).toBeVisible();
+          await expect(recovery.getByText('Needs review', { exact: true })).toBeVisible();
+          await expect.soft(inRecovery, phase).toHaveCount(0, { timeout: 1000 });
+          await expect(saved).toHaveValue(text);
+          await expect(saved).toHaveAttribute('readonly', '');
+          await expect(recovery.getByRole('button', { name: 'Copy edit' })).toBeEnabled();
+          await expect(recovery.getByRole('button', { name: 'Retry edit' })).toBeEnabled();
+          await expect(recovery.getByRole('button', { name: 'Refresh status' })).toBeEnabled();
+        }
+        await expect(composer).toHaveValue('Keep my separate draft');
+        await recovery.getByRole('button', { name: 'Retry edit' }).click();
+        await expect.poll(() => edits.length).toBe(2);
+        expect(edits[1]).toEqual(edits[0]);
+        expect(fixture.writes).toHaveLength(1);
+        expect(fixture.errors).toEqual([]);
+        return;
+      }
       await page.evaluate(
         (dark) => document.body.toggleAttribute('data-ds-dark-theme', dark),
-        theme === 'dark',
+        scenario === 'dark',
       );
+      const copy = recovery.getByRole('button', { name: 'Copy edit', exact: true });
       const recover = recovery.getByRole('button', { name: 'Retry edit', exact: true });
-      for (const width of [1440, 390, 320]) {
-        await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
-        await expect(recover).toBeInViewport({ ratio: 1 });
+      for (const [width, height] of [
+        [1440, 900],
+        [390, 844],
+        [320, 568],
+      ] as const) {
+        await page.setViewportSize({ width, height });
+        const queue = page.getByRole('region', { name: 'Queued messages', exact: true });
+        expect(await queue.evaluate((container) => container.scrollTop)).toBe(0);
+        for (const button of [copy, recover]) {
+          await expect(button).toBeInViewport({ ratio: 1 });
+          await expect
+            .poll(() =>
+              button.evaluate((target) => {
+                const { left, top, width, height } = target.getBoundingClientRect();
+                return target.contains(
+                  document.elementFromPoint(left + width / 2, top + height / 2),
+                );
+              }),
+            )
+            .toBe(true);
+        }
         expect(
           await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
         ).toBe(true);
         await page.screenshot({
-          path: info.outputPath(`pending-edit-${theme}-${width}.png`),
+          path: info.outputPath(`pending-edit-${scenario}-${width}.png`),
           animations: 'disabled',
         });
       }
       await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
-      await recovery.getByRole('button', { name: 'Copy edit', exact: true }).click();
+      await copy.click();
       await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(text);
       await recover.click();
       await expect.poll(() => edits.length).toBe(2);
@@ -430,71 +483,4 @@ for (const theme of ['light', 'dark'] as const) {
       }
     });
   }
-}
-
-for (const viewport of [
-  { width: 195, height: 422 },
-  { width: 390, height: 440 },
-  { width: 390, height: 844 },
-]) {
-  test(`LOCAL queued editor keeps focus rings visible at every stop at ${viewport.width}×${viewport.height}`, async ({
-    page,
-    baseURL,
-  }) => {
-    const fixture = new LocalAgentV2();
-    fixture.queued.enabled = true;
-    fixture.queued.admit('Review the handoff notes.\nInclude the next steps in the summary.');
-    fixture.append(
-      { type: 'turn_started', turn_sequence: 1 },
-      { response_id: 'resp_active', command_id: 'cmd_active', turn_sequence: 1 },
-    );
-    try {
-      await page.setViewportSize(viewport);
-      await page.emulateMedia({ reducedMotion: 'reduce' });
-      if (viewport.width === 195) {
-        await page.addInitScript(() => localStorage.setItem('cma:system-text-size', 'large'));
-      }
-      await fixture.route(page, baseURL!);
-      await page.goto('/agents/agt_contract');
-      const card = page.getByRole('article', { name: 'Queued message 1', exact: true });
-      await card.getByRole('button', { name: 'Edit queued message content' }).press('Enter');
-      const editor = card.getByRole('textbox', { name: 'Queued message', exact: true });
-      const attach = card.getByRole('button', { name: 'Attach files', exact: true });
-      const cancel = card.getByRole('button', { name: 'Cancel', exact: true });
-      const save = card.getByRole('button', { name: 'Save', exact: true });
-      const stops = [editor, attach, cancel, save, cancel, attach, editor];
-
-      for (const [index, stop] of stops.entries()) {
-        const direction = index < 4 ? 'Tab' : 'Shift+Tab';
-        await test.step(`${index === 0 ? 'Open editor' : direction} at stop ${index + 1}`, async () => {
-          if (index > 0) await page.keyboard.press(direction);
-          await expect(stop).toBeFocused();
-          const isEditor = stop === editor;
-          const ring = isEditor ? editor.locator('..') : stop;
-          await expect
-            .poll(() =>
-              ring.evaluate(
-                (node, outset) => {
-                  const bounds = node.getBoundingClientRect();
-                  let top = 0;
-                  let bottom = innerHeight;
-                  for (let parent = node.parentElement; parent; parent = parent.parentElement) {
-                    const { overflowY } = getComputedStyle(parent);
-                    if (overflowY === 'visible') continue;
-                    const edge = parent.getBoundingClientRect().top + parent.clientTop;
-                    top = Math.max(top, edge);
-                    bottom = Math.min(bottom, edge + parent.clientHeight);
-                  }
-                  return Math.min(bounds.top - outset - top, bottom - bounds.bottom - outset);
-                },
-                isEditor ? 0 : 4,
-              ),
-            )
-            .toBeGreaterThanOrEqual(-0.5);
-        });
-      }
-    } finally {
-      await fixture.close(page);
-    }
-  });
 }

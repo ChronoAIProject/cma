@@ -114,6 +114,8 @@ export function queuePresentation(
   const recovering = new Set(
     rows.filter((item) => item.needsRecovery).map((item) => item.commandId),
   );
+  const recordedForRecovery =
+    recovering.size > 0 ? recordedQueueInputs(conversation.messages, binding) : undefined;
   // A paired interrupt may briefly appear in queue discovery during handoff.
   // Its receipt identifies an immediate input even after the tab is reopened.
   const immediate = (message: OptimisticMessage) =>
@@ -141,11 +143,19 @@ export function queuePresentation(
         !delivered.has(item.commandId)
       );
     })
-    .map((item) =>
-      item.needsRecovery && outcomeFor(item)?.kind === 'review'
-        ? { ...item, needsReview: true as const }
-        : item,
-    );
+    .map((item) => {
+      if (!item.needsRecovery) return item;
+      const needsReview = outcomeFor(item)?.kind === 'review';
+      const originalInHistory =
+        item.pendingEdit !== undefined &&
+        recordedForRecovery?.(item.commandId, item.responseId)?.kind === 'exact';
+      if (!needsReview && !originalInHistory) return item;
+      return {
+        ...item,
+        ...(needsReview && { needsReview: true as const }),
+        ...(originalInHistory && { originalInHistory: true as const }),
+      };
+    });
   // Keep immediate sends visible until their user frame arrives. An omitted
   // queue entry still needs its own status refresh when its command is unknown.
   const accepted = new Map(

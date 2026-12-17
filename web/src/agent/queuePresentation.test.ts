@@ -290,6 +290,44 @@ it.each(['exact', 'other response', 'other command'] as const)(
   },
 );
 
+it.each([
+  { responseId: 'resp_b', liveOnly: false, recorded: true },
+  { responseId: 'resp_other', liveOnly: false, recorded: false },
+  { responseId: undefined, liveOnly: false, recorded: false },
+  { responseId: 'resp_b', liveOnly: true, recorded: false },
+])(
+  'hides the recovery original only for a recorded matching response (%j)',
+  ({ responseId, liveOnly, recorded }) => {
+    const pending = { ...row('b'), needsRecovery: true, pendingEdit: 'Keep my edit' };
+    const history: ConversationState = {
+      ...conversation,
+      messages: [
+        {
+          id: 'event:4',
+          role: 'user',
+          status: 'complete',
+          commandId: pending.commandId,
+          responseId,
+          content: pending.input,
+          liveOnly,
+        },
+      ],
+    };
+    const result = queuePresentation(history, [], {
+      ...queue([]),
+      items: [pending],
+      outcomes: [{ ...row('b'), kind: 'review', terminal: false }],
+    });
+    expect(result.items).toEqual([
+      {
+        ...pending,
+        needsReview: true,
+        ...(recorded && { originalInHistory: true }),
+      },
+    ]);
+  },
+);
+
 it('retains known queues and recovery while deferring new discovery until an idle Send settles', () => {
   const control = queue(['older', 'new']);
   const pending: OptimisticMessage = {

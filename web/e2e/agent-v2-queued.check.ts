@@ -130,7 +130,7 @@ for (const theme of ['light', 'dark']) {
       await expect(saved).toHaveValue(text);
       await expect(saved).toHaveAttribute('readonly', '');
       await expect(composer).toHaveValue('Keep my separate draft');
-      await expect(page.getByRole('button', { name: 'Remove queued message 1' })).toBeDisabled();
+      await expect(page.getByRole('button', { name: 'Remove queued message 1' })).toHaveCount(0);
       expect(edits).toHaveLength(1);
       await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
       await page.getByRole('button', { name: 'Copy edit', exact: true }).click();
