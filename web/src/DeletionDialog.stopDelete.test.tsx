@@ -621,3 +621,81 @@ it.each(['delete', 'combined stop', 'combined delete'] as const)(
     expect(restoreDeletion('owner')).toMatchObject({ uncertainWrite: true });
   },
 );
+
+it.each([
+  { step: 'Delete', timeoutDuringRetry: false },
+  { step: 'Stop in Stop and delete', timeoutDuringRetry: true },
+  { step: 'Delete in Stop and delete', timeoutDuringRetry: true },
+] as const)(
+  'preserves another dialog’s uncertain $step result after a 429',
+  async ({ step, timeoutDuringRetry }) => {
+    const combined = step !== 'Delete';
+    const stopping = step === 'Stop in Stop and delete';
+    const f = fixture(combined ? 'working' : 'stopped');
+    const write = stopping ? f.stop : f.remove;
+    const timedOut = deferred<Error>();
+    const refused = deferred<ApiError>();
+    const rateLimited = new ApiError(429, 'Rate limited', 'rate_limited', undefined, 1000);
+    write
+      .mockRejectedValueOnce(rateLimited)
+      .mockImplementationOnce(() =>
+        (timeoutDuringRetry ? refused.promise : timedOut.promise).then((error) => {
+          throw error;
+        }),
+      )
+      .mockImplementationOnce(() =>
+        (timeoutDuringRetry ? timedOut.promise : refused.promise).then((error) => {
+          throw error;
+        }),
+      );
+
+    const first = render(<DeletionDialog {...f.props} />);
+    if (combined) {
+      await confirm();
+      if (!stopping) {
+        f.state.status = 'stopped';
+        await tick(1500);
+      }
+    } else {
+      await tick();
+      fireEvent.click(screen.getByRole('checkbox'));
+      fireEvent.click(screen.getByRole('button', { name: 'Delete Agent' }));
+      await tick();
+    }
+
+    expect(screen.getByRole('heading', { name: /request refused/ })).toBeVisible();
+    const saved = restoreDeletion('owner')!;
+    const name = combined ? 'Retry stop and delete' : 'Retry delete';
+    await tick(1000);
+    const firstRetry = screen.getByRole('button', { name });
+    const second = render(<DeletionDialog {...f.props} initial={saved} restored />);
+    await tick();
+    const secondRetry = screen.getByRole('button', { name });
+
+    fireEvent.click(secondRetry);
+    await tick();
+    expect(write).toHaveBeenCalledTimes(2);
+    if (!timeoutDuringRetry)
+      await act(async () => timedOut.resolve(new Error('Request timed out')));
+    fireEvent.click(firstRetry);
+    await tick();
+    expect(write).toHaveBeenCalledTimes(3);
+    if (timeoutDuringRetry) await act(async () => timedOut.resolve(new Error('Request timed out')));
+    await act(async () => refused.resolve(rateLimited));
+
+    expect(write.mock.calls[1]).toEqual(write.mock.calls[0]);
+    expect(write.mock.calls[2]).toEqual(write.mock.calls[0]);
+    const retained = restoreDeletion('owner')!;
+    first.unmount();
+    second.unmount();
+    render(<DeletionDialog {...f.props} initial={retained} restored />);
+    await tick();
+    expect(screen.getByRole('heading', { name: /request unconfirmed/ })).toBeVisible();
+    expect(screen.getByRole('button', { name })).toBeDisabled();
+    expect(retained).toMatchObject({
+      key: saved.key,
+      uncertainWrite: true,
+      retryAfterAt: Date.now() + 1000,
+    });
+  },
+);

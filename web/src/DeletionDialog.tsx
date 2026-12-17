@@ -34,6 +34,8 @@ import {
   acknowledgeRetainedDeletion,
   acknowledgeRetainedStop,
   sameDeletionRequest,
+  sameDeletionStep,
+  matchingDeletion,
 } from './deletionRecovery';
 import { Modal } from './ui/Modal';
 import { DeletionConfirmation } from './DeletionConfirmation';
@@ -251,16 +253,40 @@ export function DeletionDialog({
                 worktreeId: observation.agent!.worktreeId,
               },
             };
-      if (submitted.retryAfterAt !== undefined)
-        submitted = { ...submitted, retryAfterAt: undefined, uncertainWrite: undefined };
-      const previousAttemptUncertain =
-        started && (request.retryAfterAt === undefined || request.uncertainWrite === true);
-      let sameStep = false;
       let sent = false;
-      const markSent = () => {
+      const prepareWrite = (next: DeletionRequest) => {
+        const retained = matchingDeletion(identity.viewerId, next);
+        if (
+          retained &&
+          (retained.accepted ||
+            blockedBeforeDelete(retained) ||
+            (sameDeletionStep(retained, next) && (retained.retryAfterAt ?? 0) > Date.now()) ||
+            (next.stop?.phase === 'requested' &&
+              !deleteMayHaveBeenSent(next) &&
+              (retained.stop?.phase !== 'requested' || deleteMayHaveBeenSent(retained))))
+        ) {
+          latestRequest.current = retained;
+          setRequest(retained);
+          autoDelete.current = false;
+          return false;
+        }
+        const uncertain =
+          next.action.kind === 'delete_agent' &&
+          ((retained && sameDeletionStep(retained, next) && retained.uncertainWrite) ||
+            (started &&
+              sameDeletionStep(request, next) &&
+              (request.uncertainWrite || request.retryAfterAt === undefined)));
+        submitted = {
+          ...next,
+          stop: retained?.stop?.phase === 'accepted' ? retained.stop : next.stop,
+          retryAfterAt: undefined,
+          uncertainWrite: uncertain ? true : undefined,
+        };
+        if (persist(submitted)?.accepted) return false;
         sent = writeInFlight.current = true;
         setWriting(true);
         setStarted(true);
+        return true;
       };
       try {
         if (submitted.action.kind === 'delete_agent' && (authority || submitted.stop)) {
@@ -290,12 +316,9 @@ export function DeletionDialog({
               );
             autoDelete.current = true;
             if (source === 'user' && submitted.stop.phase === 'requested') {
-              if (persist(submitted)?.accepted) return;
-              sameStep = request.stop?.phase === 'requested' && !deleteMayHaveBeenSent(request);
-              markSent();
-              await client.stopAgent(submitted.action.agentId, {
-                idempotencyKey: submitted.stop.key,
-              });
+              const { action, stop } = submitted;
+              if (!prepareWrite(submitted)) return;
+              await client.stopAgent(action.agentId, { idempotencyKey: stop.key });
               if (!current() || blocked()) {
                 const receipt = acknowledgeRetainedStop(identity.viewerId, submitted);
                 const active = activeScope.current?.token;
@@ -312,7 +335,8 @@ export function DeletionDialog({
               }
               const stoppedRequest = {
                 ...submitted,
-                stop: { ...submitted.stop, phase: 'accepted' as const },
+                uncertainWrite: undefined,
+                stop: { ...stop, phase: 'accepted' as const },
               };
               persist(stoppedRequest);
             }
@@ -322,10 +346,7 @@ export function DeletionDialog({
         }
         if (!current() || blocked()) return;
         autoDelete.current = false;
-        if (submitted.stop) submitted = { ...submitted, deleteSent: true };
-        if (persist(submitted)?.accepted) return;
-        sameStep = submitted.stop ? deleteMayHaveBeenSent(request) : true;
-        markSent();
+        if (!prepareWrite(submitted.stop ? { ...submitted, deleteSent: true } : submitted)) return;
         await requestDeletion(client, submitted);
         if (!current() || blocked()) {
           const accepted = acknowledgeRetainedDeletion(identity.viewerId, submitted);
@@ -349,18 +370,34 @@ export function DeletionDialog({
         changed.current();
         onAccepted?.(accepted);
       } catch (error: unknown) {
-        if (!current() || blocked()) return;
-        autoDelete.current = false;
         const retryAfterAt =
           sent && submitted.action.kind === 'delete_agent' ? agentRequestRetryAt(error) : undefined;
-        if (retryAfterAt !== undefined) {
-          persist({
+        const definiteRefusal =
+          error instanceof ApiError && [400, 401, 403, 404, 422].includes(error.status);
+        const blocksCombined =
+          submitted.stop !== undefined &&
+          (error instanceof DeletionBlocked ||
+            definiteRefusal ||
+            (error instanceof ApiError && error.status === 409));
+        const retained = sent ? matchingDeletion(identity.viewerId, submitted) : undefined;
+        if (
+          sent &&
+          submitted.action.kind === 'delete_agent' &&
+          !definiteRefusal &&
+          !blocksCombined &&
+          (!retained || sameDeletionStep(retained, submitted))
+        ) {
+          const result: DeletionRequest = {
             ...submitted,
-            retryAfterAt,
-            ...(sameStep && previousAttemptUncertain ? { uncertainWrite: true } : {}),
-          });
-          return;
+            retryAfterAt: retryAfterAt === undefined ? retained?.retryAfterAt : retryAfterAt,
+            uncertainWrite: retryAfterAt === undefined ? true : submitted.uncertainWrite,
+          };
+          if (current() && !blocked()) persist(result);
+          else if (retained) persistDeletion(identity.viewerId, result);
         }
+        if (!current() || blocked()) return;
+        autoDelete.current = false;
+        if (retryAfterAt !== undefined) return;
         setCommandError(
           !sent &&
             request.retryAfterAt !== undefined &&
@@ -369,17 +406,8 @@ export function DeletionDialog({
             ? "Couldn't verify Agent status."
             : deletionCommandError(error),
         );
-        if (
-          submitted.stop &&
-          (error instanceof DeletionBlocked ||
-            (error instanceof ApiError && [400, 401, 403, 404, 409, 422].includes(error.status)))
-        )
-          block(deletionCommandError(error));
-        if (
-          !submitted.stop &&
-          error instanceof ApiError &&
-          [400, 401, 403, 404, 422].includes(error.status)
-        ) {
+        if (blocksCombined) block(deletionCommandError(error));
+        if (!submitted.stop && definiteRefusal) {
           persist(undefined);
           setStarted(false);
         }
