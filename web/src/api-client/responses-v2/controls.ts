@@ -34,7 +34,10 @@ export async function observeControls(
   response: string,
   options: OperationOptions,
 ) {
-  const result = await read(config, path(agent, response), v2ResponseControls, options);
+  const result = await read(config, path(agent, response), v2ResponseControls, {
+    ...options,
+    cache: 'no-store',
+  });
   if (
     result.response.receipt.agent_id !== agent ||
     result.response.receipt.response_id !== response

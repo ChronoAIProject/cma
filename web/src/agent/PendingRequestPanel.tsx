@@ -26,7 +26,7 @@ export function PendingRequestPanel({
   >;
   readonly unavailable: boolean;
   readonly starting: boolean;
-  readonly stopRecovery?: boolean;
+  readonly stopRecovery?: boolean | 'check';
 }) {
   const [copy, setCopy] = useState<'idle' | 'copying' | 'copied' | 'failed'>('idle');
   const message = controller.pendingMessage;
@@ -46,9 +46,11 @@ export function PendingRequestPanel({
       >
         {controller.pendingInterruption
           ? 'Try again'
-          : stopRecovery
-            ? 'Try stopping again'
-            : 'Recover pending request'}
+          : stopRecovery === 'check'
+            ? 'Check status'
+            : stopRecovery
+              ? 'Try stopping again'
+              : 'Recover pending request'}
       </Button>
     );
   if (controller.pendingInterruption)

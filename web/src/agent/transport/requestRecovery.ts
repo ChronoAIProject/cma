@@ -10,11 +10,11 @@ export interface RequestRecovery {
   readonly timeoutMs?: number;
   readonly retried: boolean;
   checkDeadline(): void;
+  waitToRetry(error: unknown, retryOnce?: boolean): Promise<boolean>;
   /** An operation can authorize one retry for a specific server refusal. */
   retry<T>(
     operation: (retry: number) => Promise<T>,
     retryOnce?: (error: unknown) => boolean,
-    onWait?: (retryAt: number) => void,
   ): Promise<T>;
 }
 
@@ -61,6 +61,28 @@ export async function withRequestRecovery<T>(
     if (timer !== undefined && performance.now() >= deadline) controller.abort(expired());
     controller.signal.throwIfAborted();
   };
+  const waitToRetry = async (error: unknown, retryOnce = false): Promise<boolean> => {
+    const generalRecovery = policy.enabled && transientRequestFailure(error);
+    const specificRetry = !generalRecovery && retries === 0 && retryOnce;
+    if (controller.signal.aborted || (!generalRecovery && !specificRetry)) return false;
+    const serverFloor = error instanceof ApiError ? (error.retryAfterMs ?? 0) : 0;
+    const delay = generalRecovery ? policy.delay(error, retries + 1) : Math.max(1000, serverFloor);
+    if (!Number.isFinite(delay) || delay < 0)
+      throw new Error('Request recovery delay must be finite and nonnegative.', { cause: error });
+    // A server Retry-After longer than this action's budget is never shortened.
+    const retryDelay = Math.max(serverFloor, delay);
+    const remaining = deadline - performance.now();
+    if (retries >= maxRetries || retryDelay >= remaining) {
+      exhaust();
+      return false;
+    }
+    timer ??= setTimeout(() => controller.abort(expired()), remaining);
+    await wait(retryDelay, controller.signal);
+    checkDeadline();
+    retries += 1;
+    counts.retries += 1;
+    return true;
+  };
   const context: RequestRecovery = {
     signal: controller.signal,
     get retried() {
@@ -72,10 +94,10 @@ export async function withRequestRecovery<T>(
         : undefined;
     },
     checkDeadline,
+    waitToRetry,
     async retry<T>(
       attempt: (retry: number) => Promise<T>,
       retryOnce?: (error: unknown) => boolean,
-      onWait?: (retryAt: number) => void,
     ): Promise<T> {
       let localRetries = 0;
       for (;;) {
@@ -86,30 +108,8 @@ export async function withRequestRecovery<T>(
           if (localRetries > 0) counts.recovered += 1;
           return result;
         } catch (error) {
-          const generalRecovery = policy.enabled && transientRequestFailure(error);
-          const specificRetry = !generalRecovery && retries === 0 && retryOnce?.(error) === true;
-          if (controller.signal.aborted || (!generalRecovery && !specificRetry)) throw error;
-          const serverFloor = error instanceof ApiError ? (error.retryAfterMs ?? 0) : 0;
-          const delay = generalRecovery
-            ? policy.delay(error, retries + 1)
-            : Math.max(1000, serverFloor);
-          if (!Number.isFinite(delay) || delay < 0)
-            throw new Error('Request recovery delay must be finite and nonnegative.', {
-              cause: error,
-            });
-          // A server Retry-After longer than this action's budget is never shortened.
-          const remaining = deadline - performance.now();
-          if (retries >= maxRetries || delay >= remaining) {
-            exhaust();
-            throw error;
-          }
-          timer ??= setTimeout(() => controller.abort(expired()), remaining);
-          onWait?.(performance.now() + delay);
-          await wait(delay, controller.signal);
-          checkDeadline();
-          retries += 1;
+          if (!(await waitToRetry(error, retryOnce?.(error)))) throw error;
           localRetries += 1;
-          counts.retries += 1;
         }
       }
     },

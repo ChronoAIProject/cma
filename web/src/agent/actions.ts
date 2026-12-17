@@ -67,7 +67,6 @@ export function useAgentActions({
     [context, currentContext],
   );
   const reportFailure = useActionFailureReporter({
-    v2,
     onIdentityChange,
     errorMessage,
     setActionError,
@@ -235,6 +234,7 @@ export function useAgentActions({
               controller.signal,
               requireFunding,
             );
+            if (result === undefined) return;
             acceptControl({
               commandId: result.control.receipt.command_id,
               responseId: result.target.response_id,

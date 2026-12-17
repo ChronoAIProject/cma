@@ -77,6 +77,7 @@ export function useControlStatus(
   let actionKey: string | undefined;
   let stopRequest: StopRequestState | undefined;
   let pendingStopKey: string | undefined;
+  let pendingStopReadOnly = false;
   let receipt: StopReceipt | undefined;
   let observationKey: string | undefined;
   let delivery: StopDelivery = 'pending';
@@ -112,6 +113,7 @@ export function useControlStatus(
       if (control.commandId === null) {
         stopRequest = 'checking-request';
         pendingStopKey = control.key;
+        pendingStopReadOnly = session.journal.readStopRecovery(control)?.phase === 'sending';
       } else {
         stopOwnsNotice =
           action?.cancel === true && !action.interruption && action.key === control.key;
@@ -340,6 +342,7 @@ export function useControlStatus(
         : undefined,
     stopRequest,
     pendingStopKey,
+    pendingStopReadOnly,
     stopOwnsNotice: stopOwnsNotice && !result?.unavailable,
     presentation: receipt && { receipt, ...stopPresentation(delivery, overdue) },
   };

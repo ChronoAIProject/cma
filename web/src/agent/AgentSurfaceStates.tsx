@@ -159,8 +159,7 @@ export function AgentCommandNotices({
     controller.pendingControl &&
     !controller.checkingStopReceipt &&
     controller.pending !== 'interrupt' &&
-    controller.pending !== 'send' &&
-    (stopRetry === undefined || stopRetry.phase === 'needs-recovery');
+    controller.pending !== 'send';
   return (
     <>
       {pendingMessage === undefined && !showPendingControl ? null : (
@@ -169,7 +168,13 @@ export function AgentCommandNotices({
           controller={{ ...controller, pendingMessage }}
           unavailable={unavailable}
           starting={starting}
-          stopRecovery={pendingMessage === undefined && stopRetry?.phase === 'needs-recovery'}
+          stopRecovery={
+            pendingMessage === undefined && stopRetry
+              ? stopRetry.statusOnly
+                ? 'check'
+                : true
+              : false
+          }
         />
       )}
       {controller.controlNotice === undefined ? null : (

@@ -91,6 +91,14 @@ export function readRetainedPromptIntent(storage: BrowserStorage, user: string, 
     .read();
 }
 
+interface StopRecovery {
+  readonly sourceCommandId?: string;
+  readonly phase: 'pending' | 'sending' | 'refused';
+  readonly retryAt?: number;
+}
+
+const liveStopDispatches = new Set<string>();
+
 export class AgentTransportJournal {
   private readonly key: string;
   private invalidated = false;
@@ -204,11 +212,23 @@ export class AgentTransportJournal {
   }
 
   private save(value: TransportRecord): void {
-    this.current();
+    const previous = this.current()?.control;
     // Validate before writing, and save before any caller may perform network IO.
     const bytes = JSON.stringify(value);
     parseRecord(bytes, this.agent, this.identity.epoch);
     this.storage.setItem(this.key, bytes);
+    if (
+      previous?.body.command.type === 'cancel' &&
+      previous.commandId === null &&
+      (value.control?.key !== previous.key || value.control.commandId !== null)
+    ) {
+      try {
+        this.storage.removeItem(this.stopRequestKey('stop-recovery', previous));
+        this.storage.removeItem(this.stopRequestKey('stop-dispatch', previous));
+      } catch {
+        // A stale entry cannot match another request.
+      }
+    }
   }
 
   /** Selection is stable across reloads, flag changes and capability outages. */
@@ -256,6 +276,92 @@ export class AgentTransportJournal {
     return this.current()?.control ?? null;
   }
 
+  private stopRequestKey(
+    kind: 'stop-recovery' | 'stop-dispatch',
+    { key, responseId, body }: ControlRecord,
+  ): string {
+    const target = JSON.stringify([
+      key,
+      responseId,
+      body.turn_sequence,
+      body.expected_agent_revision,
+    ]);
+    return `${this.key}:${kind}:${this.identity.epoch}:${encodeURIComponent(target)}`;
+  }
+
+  private retainsStop(control: ControlRecord): boolean {
+    const current = this.readControl();
+    return (
+      current?.body.command.type === 'cancel' &&
+      current.commandId === null &&
+      this.stopRequestKey('stop-recovery', current) ===
+        this.stopRequestKey('stop-recovery', control)
+    );
+  }
+
+  beginStopDispatch(control: ControlRecord) {
+    const saved = this.readStopRecovery(control);
+    if (
+      !this.retainsStop(control) ||
+      (saved && saved.phase !== 'pending') ||
+      (saved?.retryAt ?? 0) > Date.now()
+    )
+      throw new Error('The retained control changed while its receipt was being recovered.');
+    const marker = this.stopRequestKey('stop-dispatch', control);
+    this.storage.setItem(marker, '1');
+    this.writeStopRecovery(control, { ...saved, phase: 'sending' });
+    liveStopDispatches.add(marker);
+    return (phase?: 'pending' | 'refused', retryAt?: number) => {
+      // Revoke reload recovery before recording the answer, even if that write fails.
+      try {
+        this.storage.removeItem(marker);
+      } catch {
+        this.storage.setItem(marker, '0');
+      }
+      liveStopDispatches.delete(marker);
+      if (phase && this.retainsStop(control))
+        this.writeStopRecovery(control, { ...saved, phase, retryAt });
+    };
+  }
+
+  restoreInterruptedStop(control: ControlRecord): void {
+    const marker = this.stopRequestKey('stop-dispatch', control);
+    if (liveStopDispatches.has(marker) || this.storage.getItem(marker) !== '1') return;
+    const saved = this.readStopRecovery(control);
+    if (saved?.phase === 'sending' && this.retainsStop(control))
+      this.writeStopRecovery(control, { ...saved, phase: 'pending' });
+  }
+
+  readStopRecovery(control: ControlRecord): StopRecovery | undefined {
+    this.requireIdentity();
+    if (control.body.command.type !== 'cancel' || control.commandId !== null) return;
+    const raw = this.storage.getItem(this.stopRequestKey('stop-recovery', control));
+    if (raw === null) return;
+    const data = JSON.parse(raw) as Partial<Record<keyof StopRecovery, unknown>> | null;
+    const phase = typeof data?.phase === 'string' ? data.phase.trimEnd() : '';
+    if (
+      !data ||
+      !['pending', 'sending', 'refused', 'conflict', 'retry', 'reconciled'].includes(phase) ||
+      (data.sourceCommandId !== undefined &&
+        (typeof data.sourceCommandId !== 'string' || !data.sourceCommandId.trim())) ||
+      (data.retryAt !== undefined && !Number.isSafeInteger(Number(data.retryAt)))
+    )
+      throw storageFailure();
+    return {
+      sourceCommandId: data.sourceCommandId,
+      phase: phase === 'sending' || phase === 'refused' ? phase : 'pending',
+      retryAt: Number(data.retryAt ?? 0),
+    };
+  }
+
+  private writeStopRecovery(control: ControlRecord, recovery: StopRecovery): void {
+    // Leave enough room before dispatch to persist a Retry-After even at quota.
+    this.storage.setItem(
+      this.stopRequestKey('stop-recovery', control),
+      JSON.stringify({ ...recovery, retryAt: String(recovery.retryAt ?? 0).padStart(16, '0') }),
+    );
+  }
+
   recordSpendingDispatch(kind: 'interrupt' | 'steer', key: string, prepare: () => void): void {
     this.requireIdentity();
     const scope = `${this.key}:spending-dispatch:${this.identity.epoch}`;
@@ -265,7 +371,7 @@ export class AgentTransportJournal {
     this.storage.setItem(scope, dispatch);
   }
 
-  retainControl(control: ControlRecord): ControlRecord {
+  retainControl(control: ControlRecord, sourceCommandId?: string): ControlRecord {
     if (this.interruption.read()?.receipt === null)
       throw new Error('Recover your pending interruption before requesting another action.');
     const current = this.current();
@@ -279,6 +385,8 @@ export class AgentTransportJournal {
         throw new Error('Recover your pending action before requesting a different action.');
       return current.control;
     }
+    if (control.body.command.type === 'cancel' && sourceCommandId !== undefined)
+      this.writeStopRecovery(control, { sourceCommandId, phase: 'pending' });
     this.save({ ...current, control });
     if (control.body.command.type === 'steer')
       bindDraftCommand(
@@ -342,6 +450,22 @@ export class AgentTransportJournal {
       // A failed local write must not discard the terminal replay or the retained request.
       return false;
     }
+    return true;
+  }
+
+  updatePendingStop(key: string, next: ControlRecord | null, sourceCommandId?: string): boolean {
+    const current = this.current();
+    const stop = current?.control;
+    if (
+      !current ||
+      stop?.key !== key ||
+      stop.commandId !== null ||
+      stop.body.command.type !== 'cancel'
+    )
+      return false;
+    if (next !== null && sourceCommandId !== undefined)
+      this.writeStopRecovery(next, { sourceCommandId, phase: 'pending' });
+    this.save({ ...current, control: next });
     return true;
   }
 
