@@ -334,7 +334,6 @@ export function UnappliedQueuedEdits({
   drafts,
   onDismiss,
   canUse,
-  review,
 }: {
   readonly drafts: readonly { key: string; text: string }[];
   readonly onDismiss?: (key: string) => void;
@@ -363,6 +362,7 @@ function SavedQueuedEdit({
   description,
   onDismiss,
   canUse,
+  review,
 }: {
   readonly text: string;
   readonly label: string;
