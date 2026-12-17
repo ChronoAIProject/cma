@@ -270,6 +270,26 @@ it('does not use a previous turn binding to remove another queued entry', () => 
   expect(queuePresentation(stale, [], control).items).toEqual(control.items);
 });
 
+it.each(['exact', 'other response', 'other command'] as const)(
+  'combines review with a pending edit only for the exact pair (%s)',
+  (match) => {
+    const pending = { ...row('b'), needsRecovery: true, pendingEdit: 'Keep my edit' };
+    const review = {
+      ...row(match === 'other command' ? 'c' : 'b'),
+      ...(match === 'other response' ? { responseId: 'resp_other' } : {}),
+      kind: 'review' as const,
+      terminal: false,
+    };
+    const result = queuePresentation(conversation, [], {
+      ...queue([]),
+      items: [pending],
+      outcomes: [review],
+    });
+    expect(result.items).toEqual([match === 'exact' ? { ...pending, needsReview: true } : pending]);
+    expect(result.outcomes).toEqual(match === 'exact' ? [] : [review]);
+  },
+);
+
 it('retains known queues and recovery while deferring new discovery until an idle Send settles', () => {
   const control = queue(['older', 'new']);
   const pending: OptimisticMessage = {

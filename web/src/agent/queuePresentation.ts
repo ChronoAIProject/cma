@@ -133,7 +133,7 @@ export function queuePresentation(
       message.queueBeforeSend !== undefined,
   );
   const awaitingReceipt = pending?.state === 'sending' ? pending : undefined;
-  const items = rows.filter((item) => {
+  const visibleRows = rows.filter((item) => {
     if (item.needsRecovery) return true;
     if (outcomeFor(item)?.kind === 'review') return false;
     return (
@@ -144,6 +144,11 @@ export function queuePresentation(
       !delivered.has(item.commandId)
     );
   });
+  const items = visibleRows.map((item) =>
+    item.needsRecovery && item.pendingEdit !== undefined && outcomeFor(item)?.kind === 'review'
+      ? { ...item, needsReview: true as const }
+      : item,
+  );
   // Keep immediate sends visible until their user frame arrives. An omitted
   // queue entry still needs its own status refresh when its command is unknown.
   const accepted = new Map(
@@ -168,10 +173,11 @@ export function queuePresentation(
   const outcomes = serverOutcomes.flatMap<PresentedQueueOutcome>((outcome) => {
     const { commandId, responseId, kind } = outcome;
     if (kind === 'review') {
-      const recovery = items.some(
+      const recovery = items.find(
         (item) =>
           item.needsRecovery && item.commandId === commandId && item.responseId === responseId,
       );
+      if (recovery && 'needsReview' in recovery) return [];
       return [recovery ? { ...outcome, inputShownInRecovery: true } : withRetainedInput(outcome)];
     }
     if (

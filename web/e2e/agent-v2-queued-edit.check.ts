@@ -169,8 +169,9 @@ for (const theme of ['light', 'dark']) {
       await expect(page.getByRole('button', { name: 'Remove queued message 1' })).toBeDisabled();
       needsReview = true;
       await page.reload();
-      const status = page.getByRole('region', { name: 'Message status', exact: true });
-      await expect(status.getByText('Needs review', { exact: true })).toBeVisible();
+      const recovery = page.getByRole('article', { name: 'Queued edit recovery', exact: true });
+      await expect(recovery.getByText('Needs review', { exact: true })).toBeVisible();
+      await expect(recovery.getByRole('button', { name: 'Refresh status' })).toBeVisible();
       await expect(saved).toHaveValue(text);
       await expect(page.getByText('Original queued message', { exact: true })).toHaveCount(1);
       expect(edits).toHaveLength(1);
