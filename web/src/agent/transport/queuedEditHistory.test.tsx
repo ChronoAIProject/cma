@@ -75,8 +75,12 @@ it.each(['rejected', 'unconfirmed', 'mismatched'] as const)(
     h.setEntries([{ ...entry(1), command_revision: 8, text: 'First edit' }]);
     hook.rerender({ session: h.session.forSnapshotRefresh() });
     await advance();
-    if (failure === 'rejected') expect(hook.result.current.items).toEqual([]);
-    else
+    if (failure === 'rejected') {
+      expect(hook.result.current.items).toEqual([]);
+      expect(hook.result.current.unappliedEdits).toEqual([
+        { key: expect.any(String), text: 'Unconfirmed text' },
+      ]);
+    } else
       expect(hook.result.current.items).toEqual([
         expect.objectContaining({
           input: 'Latest edit',

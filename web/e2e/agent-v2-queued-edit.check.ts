@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 import { binding, LocalAgentV2 } from './agent-v2.fixture';
 import { commandStatus } from './agent-v2-command.fixture';
 import './agent-v2-queued-edit-focus.cases';
+import './agent-v2-queued-edit-refusal.cases';
 
 function startQueuedTurn(fixture: LocalAgentV2) {
   fixture.append({ type: 'turn_completed', turn_sequence: 1 });
