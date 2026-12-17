@@ -5,6 +5,7 @@ import type { ConversationState } from '../model';
 import { ConversationHydration } from './hydration';
 import { foldV2Item } from './projection';
 import { at, binding, cursor, incarnation } from './controller.fixture';
+import { AGENT_TRANSCRIPT } from '../../test/agent';
 
 const empty = () => ({
   ...conversationFromTranscript({ agentId: 'agt_1', throughSeq: 0, turns: [] }),
@@ -258,4 +259,36 @@ it('still rejects identity changes and invalid live frames at the authoritative 
     ).toThrow('observed Agent turn');
   hydration.reset();
   expect(() => hydration.applyV2(state, frame, 'agt_1', false)).toThrow('observed Agent turn');
+});
+
+it('recognizes a recorded delivery when its user message is already in the transcript', () => {
+  const hydration = new ConversationHydration();
+  const turn = durable(1, { type: 'turn_started', turn_sequence: 1 }, binding);
+  if (turn.type !== 'cma.agent.event') throw new Error('Expected a recorded turn');
+  const head = foldV2Item(empty(), turn.data);
+  hydration.merge(head, 'agt_1', false);
+  const saved = conversationFromTranscript(AGENT_TRANSCRIPT);
+  const preview = hydration.merge(saved, 'agt_1', false);
+  const delivered = hydration.applyV2(
+    preview,
+    durable(2, { type: 'message', role: 'user', content: 'Inspect this repository.' }),
+    'agt_1',
+    true,
+  );
+  expect(delivered.messages.filter(({ role }) => role === 'user')).toMatchObject([
+    { id: 'event:2', commandId: 'cmd_1', responseId: 'resp_1' },
+  ]);
+});
+
+it('keeps a verified transcript on return before the replacement transcript arrives', () => {
+  const hydration = new ConversationHydration();
+  const saved = conversationFromTranscript(AGENT_TRANSCRIPT);
+  expect(saved.agentIncarnation).toBeUndefined();
+  hydration.reset(saved, 'agt_1');
+  const head = { ...empty(), agentCursor: cursor(4), cursor: 4 };
+
+  expect(hydration.merge(head, 'agt_1', false).messages).toMatchObject([
+    { content: 'Inspect this repository.' },
+    { content: 'The repository is ready.' },
+  ]);
 });

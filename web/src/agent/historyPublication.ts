@@ -20,6 +20,8 @@ function retainCurrentMetadata(ready: ReadyAgent, current: AgentResourceState): 
   return current.status === 'ready' &&
     current.v2 === ready.v2 &&
     current.detail.id === ready.detail.id &&
+    current.detail.createdAt === ready.detail.createdAt &&
+    current.detail.worktree.id === ready.detail.worktree.id &&
     current.workspace.id === ready.workspace.id &&
     current.detail.sandbox.id === ready.detail.sandbox.id
     ? {
@@ -200,10 +202,14 @@ export function useOpenAgent({
               const sameAgent =
                 current.status === 'ready' &&
                 current.detail.id === ready.detail.id &&
+                current.detail.createdAt === ready.detail.createdAt &&
                 current.detail.worktree.id === ready.detail.worktree.id &&
                 current.workspace.id === ready.workspace.id &&
                 current.detail.sandbox.id === ready.detail.sandbox.id &&
                 current.v2?.owner === ready.v2?.owner;
+              // A transcript can arrive without a V2 head. Its saved rows belong to
+              // the creation identity confirmed by both authorized detail reads.
+              if (current.status === 'ready' && !sameAgent) hydration.current.reset();
               const incomplete = ready.historyLoading || ready.historyUnavailable;
               const conversation =
                 preserveEmpty &&

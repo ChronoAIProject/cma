@@ -15,7 +15,7 @@ export class ConversationHydration extends HydrationEvents {
   private incarnation?: string;
   private baseline?: ConversationState;
   private transcript?: ConversationState;
-  private retainedPreview?: { incarnation: string; conversation: ConversationState };
+  private retainedPreview?: { incarnation?: string; conversation: ConversationState };
   private authoritative?: Pick<ConversationState, 'cursor' | 'activeRunId'>;
 
   override reset(snapshot?: ConversationState, keepSavedForAgent?: string) {
@@ -26,7 +26,7 @@ export class ConversationHydration extends HydrationEvents {
     this.baseline = undefined;
     this.transcript = undefined;
     this.retainedPreview =
-      snapshot?.agentIncarnation === undefined || keepSavedForAgent === undefined
+      snapshot === undefined || keepSavedForAgent === undefined
         ? undefined
         : {
             incarnation: snapshot.agentIncarnation,
@@ -115,7 +115,8 @@ export class ConversationHydration extends HydrationEvents {
       this.retainedPreview = undefined;
       if (
         !complete &&
-        retained.incarnation === snapshot.agentIncarnation &&
+        (retained.incarnation === undefined ||
+          retained.incarnation === snapshot.agentIncarnation) &&
         (this.transcript === undefined || retained.conversation.cursor > this.transcript.cursor)
       )
         this.transcript = retained.conversation;
