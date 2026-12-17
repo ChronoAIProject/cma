@@ -433,7 +433,7 @@ test('keeps the recovery stage readable when reduced motion is requested at 390'
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await expect(stage).toHaveCSS('animation-name', 'none');
   await expect(stage).toBeVisible();
-  await expect(recovery.getByRole('status')).toHaveText('Resuming — about 30 seconds');
+  await expect(recovery.getByRole('status')).toHaveText('Resuming — this can take a few minutes');
   await page.screenshot({ path: info.outputPath('2b-environment-recovery-390-dark-reduced.png') });
   expectCleanEnvironmentFixture(fixture);
 });
