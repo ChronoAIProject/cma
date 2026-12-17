@@ -58,7 +58,7 @@ async fn unused_followup_budget_is_returned_once() {
         Some(CommandFailureCode::AuthorityRevoked),
         Some(CommandFailureCode::QueueTimeout),
     ] {
-        let (store, access, authority, mut agent) = execution_fixture(MAX_MEMBERSHIP_AGE).await;
+        let (store, access, _, mut agent) = execution_fixture(MAX_MEMBERSHIP_AGE).await;
         let revision = agent.revision;
         agent.status = AgentStatus::Working;
         agent.conversation.active_turn = Some(1);
@@ -70,6 +70,10 @@ async fn unused_followup_budget_is_returned_once() {
             None
         };
         let caller = context(if grant.is_some() { "admin" } else { "owner" });
+        let authority = Arc::new(Authority {
+            submitter: caller.caller.subject.clone(),
+            ..Authority::new()
+        });
         let access = Arc::new(access);
         let (funding, ledger, payer) = funded_admission_fixture();
         let commands = AgentCommandService::new(store.clone(), access.clone(), authority)

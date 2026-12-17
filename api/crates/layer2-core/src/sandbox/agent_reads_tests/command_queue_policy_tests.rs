@@ -1,11 +1,18 @@
 use super::*;
 
+fn set_ready_conversation(agent: &mut Agent) {
+    agent.status = AgentStatus::Ready;
+    agent.ready_at = Some(NOW.into());
+    agent.conversation.conversation_id = Some("retained-conversation".into());
+    agent.conversation.runtime_generation = Some(3);
+}
+
 #[tokio::test]
 async fn followups_wait_for_the_active_turn_and_keep_admission_order() {
     let (store, service, _, mut agent) = setup(Authority::new()).await;
     let revision = agent.revision;
+    set_ready_conversation(&mut agent);
     agent.status = AgentStatus::Working;
-    agent.ready_at = Some(NOW.into());
     agent.conversation.active_turn = Some(1);
     agent.revision += 1;
     store.save_agent(revision, agent.clone()).await.unwrap();
@@ -30,9 +37,8 @@ async fn followups_wait_for_the_active_turn_and_keep_admission_order() {
         );
     }
     let start = crate::seconds_from_rfc3339(&admitted[0].receipt.admitted_at).unwrap();
-    let at = |elapsed| {
-        crate::rfc3339_at(SystemTime::UNIX_EPOCH + Duration::from_secs(start + elapsed))
-    };
+    let at =
+        |elapsed| crate::rfc3339_at(SystemTime::UNIX_EPOCH + Duration::from_secs(start + elapsed));
     let claim = |elapsed, holder: &str| CommandClaimRequest {
         agent_id: agent.id.clone(),
         holder: holder.into(),
@@ -129,6 +135,7 @@ async fn direct_and_authorized_admission_use_the_same_active_turn_deadline() {
         assert_eq!(deadline(&direct, status), "2026-01-01T00:09:00Z");
     }
     let mut working = agent.clone();
+    set_ready_conversation(&mut working);
     working.status = AgentStatus::Working;
     let active_deadline = |request: &DirectPersonalCommandRequest, agent: &Agent| {
         request
@@ -140,7 +147,6 @@ async fn direct_and_authorized_admission_use_the_same_active_turn_deadline() {
     working.conversation.active_turn = Some(1);
     let direct_default = active_deadline(&direct, &working);
     assert_eq!(direct_default, "2026-01-01T00:30:00Z");
-    working.ready_at = Some(NOW.into());
     working.revision += 1;
     store
         .save_agent(agent.revision, working.clone())
@@ -189,8 +195,7 @@ async fn ordinary_api_and_user_interface_messages_keep_the_five_minute_queue_def
     ] {
         let (store, service, _, mut agent) = setup(Authority::new()).await;
         let revision = agent.revision;
-        agent.status = AgentStatus::Ready;
-        agent.ready_at = Some(NOW.into());
+        set_ready_conversation(&mut agent);
         agent.revision += 1;
         store.save_agent(revision, agent).await.unwrap();
         let admitted = service

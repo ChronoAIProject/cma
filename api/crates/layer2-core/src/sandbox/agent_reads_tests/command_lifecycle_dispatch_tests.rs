@@ -182,9 +182,8 @@ async fn verify_followup_dispatch(elapsed: u64) {
     let id = &accepted.receipt.command_id;
     let original = store.get_command(id).await.unwrap().unwrap();
     let start = crate::seconds_from_rfc3339(&original.receipt.admitted_at).unwrap();
-    let at = |elapsed| {
-        crate::rfc3339_at(SystemTime::UNIX_EPOCH + Duration::from_secs(start + elapsed))
-    };
+    let at =
+        |elapsed| crate::rfc3339_at(SystemTime::UNIX_EPOCH + Duration::from_secs(start + elapsed));
     assert_eq!(original.status, AgentResponseStatus::Queued);
     assert!(!command_ready_for_claim(&original, Some(&agent), &at(300)));
 
