@@ -156,7 +156,7 @@ export function useAgentController(
     [agentId, setState],
   );
   const reload = useCallback(() => {
-    if (agentReadRetryAt(stateRef.current) > Date.now()) return;
+    if (agentReadRetryAt(stateRef.current) > Date.now()) return false;
     // An explicit retry requires fresh history even when navigation warmed the Agent.
     if (agentId !== undefined) discardOpeningReads(client, agentId);
     setActionError(undefined);
@@ -165,6 +165,7 @@ export function useAgentController(
     if (current.status !== 'ready' || !current.historyUnavailable)
       setState(agentId === undefined ? { status: 'idle' } : { status: 'loading' });
     setRevision((value) => value + 1);
+    return true;
   }, [client, agentId, setState, stateRef, setActionError]);
   const { refreshDetail, metadataVersion } = useAgentDetailRefresh({
     client,

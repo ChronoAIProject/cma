@@ -173,7 +173,11 @@ for (const mode of ['Enter', 'Escape', 'manual'] as const) {
       );
       await page.route(`**/api/v2/agents/${agent}/events/snapshot?*`, async (route) => {
         if (++attempts <= 3)
-          return route.fulfill({ status: 503, headers: { 'Retry-After': '1' }, json: readFailure });
+          return route.fulfill({
+            status: 503,
+            headers: mode === 'manual' ? undefined : { 'Retry-After': '1' },
+            json: readFailure,
+          });
         await replay.pending;
         return route.fallback();
       });
@@ -184,7 +188,12 @@ for (const mode of ['Enter', 'Escape', 'manual'] as const) {
       const retry = page.getByRole('button', { name: 'Try again', exact: true });
       await retry.focus({ timeout: 12_000 });
       await expect(retry).toBeFocused();
-      if (mode === 'manual') await page.keyboard.press('Enter');
+      const wasDisabled = await retry.isDisabled();
+      await page.keyboard.press('Enter');
+      if (mode !== 'manual') {
+        expect(attempts).toBe(3);
+        await expect(retry).toBeFocused();
+      }
       await expect.poll(() => attempts, { timeout: 12_000 }).toBeGreaterThan(3);
       await expect(retry).toHaveCount(0);
       if (mode !== 'manual') await page.keyboard.press(mode);
@@ -193,6 +202,7 @@ for (const mode of ['Enter', 'Escape', 'manual'] as const) {
       await expect(field).toHaveValue(draft);
       expect(fixture.writes).toEqual([]);
       expect(fixture.boundary.writes).toEqual([]);
+      expect(wasDisabled).toBe(mode !== 'manual');
       if (mode === 'manual') {
         await expect(field).toBeFocused();
       } else {

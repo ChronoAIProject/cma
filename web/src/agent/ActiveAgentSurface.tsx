@@ -4,6 +4,7 @@ import { useAgentSuggestions } from './useAgentSuggestions';
 import { useCallback, useMemo, useRef, useState, type ReactNode, type RefCallback } from 'react';
 import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
 import { recoverFocus } from '../ui/plate';
+import { useRetryCooldown } from '../ui/useRetryCooldown';
 import { useConnectionGate } from '../connections/useConnectionGate';
 import type { AgentSurfaceProps } from './AgentSurfaceProps';
 import { SandboxFundingNotice } from '../usage/SandboxFundingNotice';
@@ -154,6 +155,9 @@ export function ActiveAgentSurface(
   const ownerAccess = useOwnerAgentAccess(props);
   const { state, source, provenance, originLabel, owner, readOnly, connection, feedback } =
     ownerAccess;
+  const historyCoolingDown = useRetryCooldown(
+    state.status === 'ready' ? state.historyRetryAt : undefined,
+  );
   const funding = useSandboxFunding();
   const ownerFunding =
     viewerId !== undefined && viewerId === owner && !readOnly ? funding : undefined;
@@ -390,12 +394,12 @@ export function ActiveAgentSurface(
           onRetry={
             state.historyUnavailable && !readOnly
               ? () => {
-                  manualHistoryRetry.current = true;
-                  controller.reload();
+                  if (controller.reload()) manualHistoryRetry.current = true;
                 }
               : undefined
           }
           retryRef={retryRef}
+          retryCoolingDown={historyCoolingDown}
         />
         <div
           className={`${timeline.viewport} ${styles.conversationViewport}`}

@@ -66,7 +66,7 @@ export interface AgentController {
   readonly initialSendPending?: boolean;
   readonly actionError?: string;
   readonly streamError?: string;
-  readonly reload: () => void;
+  readonly reload: () => boolean;
   readonly refreshDetail: () => void;
   readonly clearActionError: () => void;
   readonly send: (

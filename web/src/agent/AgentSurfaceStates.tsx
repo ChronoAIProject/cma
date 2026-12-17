@@ -71,12 +71,14 @@ export function AgentHistoryFeedback({
   empty,
   onRetry,
   retryRef,
+  retryCoolingDown,
 }: {
   readonly message?: string;
   readonly loading: boolean;
   readonly empty: boolean;
   readonly onRetry?: () => void;
   readonly retryRef?: Ref<HTMLButtonElement>;
+  readonly retryCoolingDown: boolean;
 }) {
   return (
     <div
@@ -96,7 +98,8 @@ export function AgentHistoryFeedback({
               variant="outline"
               size="responsive"
               placement={styles.historyRetry}
-              onClick={onRetry}
+              aria-disabled={retryCoolingDown || undefined}
+              onClick={retryCoolingDown ? undefined : onRetry}
             >
               Try again
             </Button>
