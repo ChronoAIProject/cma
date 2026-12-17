@@ -29,6 +29,36 @@ it('withholds a completed label until history loads and preserves a failed read 
   expect(observedActivity(state)).toBe('working');
 });
 
+it('shows the verified interrupted turn as ready while earlier activity loads', () => {
+  const state = running();
+  const conversation = foldAgentEvent(state.conversation, {
+    seq: 2,
+    appendedAt: at,
+    kind: { type: 'turn_interrupted', turn_sequence: 1 },
+  });
+  const detail = { ...state.detail, updatedAt: at };
+  expect(observedActivity({ ...state, detail, conversation, historyLoading: true })).toBe(
+    'loading',
+  );
+  expect(
+    observedActivity({
+      ...state,
+      detail,
+      historyLoading: true,
+      conversation: { ...conversation, previewThrough: 2 },
+    }),
+  ).toBe('interrupted');
+  expect(observedActivity({ ...state, detail, conversation })).toBe('interrupted');
+  expect(
+    observedActivity({
+      ...state,
+      detail,
+      historyLoading: true,
+      conversation: { ...state.conversation, previewThrough: 1 },
+    }),
+  ).toBe('loading');
+});
+
 it.each([
   ['turn_completed', 'completed'],
   ['turn_failed', 'failed'],

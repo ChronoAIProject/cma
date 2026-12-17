@@ -22,3 +22,13 @@
     column-gap: var(--space-1);
   }
 }
+
+@container agent-conversation (19rem < width <= 23rem) {
+  .controls.draftSendControls {
+    column-gap: 0;
+  }
+
+  .draftSendControls > .attachment:has(button:disabled) {
+    display: none;
+  }
+}

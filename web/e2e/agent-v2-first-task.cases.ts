@@ -71,7 +71,9 @@ for (const history of [
         await expect.poll(() => fixture.snapshotPending).toBe(true);
       if (history === 'unavailable second page')
         await expect.poll(() => failedPage).toBeGreaterThan(0);
-      await expect(notice(page, failureTitle)).toBeVisible();
+      if (history === 'slow second page' || history === 'unavailable second page')
+        await expect(notice(page, failureTitle)).toHaveCount(0);
+      else await expect(notice(page, failureTitle)).toBeVisible();
       await composer(page).fill(draft);
       await expect(send(page)).toBeEnabled();
       if (history === 'slow second page') {
@@ -79,11 +81,15 @@ for (const history of [
       }
       if (history !== 'unavailable second page')
         await expect.poll(() => fixture.streams.size).toBe(1);
-      await expect(notice(page, failureTitle)).toBeVisible();
+      if (history === 'unavailable second page')
+        await expect(notice(page, failureTitle)).toHaveCount(0);
+      else await expect(notice(page, failureTitle)).toBeVisible();
       await expect(composer(page)).toHaveValue(draft);
       expect(fixture.writes).toEqual([]);
       await page.reload();
-      await expect(notice(page, failureTitle)).toBeVisible();
+      if (history === 'unavailable second page')
+        await expect(notice(page, failureTitle)).toHaveCount(0);
+      else await expect(notice(page, failureTitle)).toBeVisible();
       await expect(composer(page)).toHaveValue(draft);
       expect(fixture.writes).toEqual([]);
       await send(page).click();
@@ -291,8 +297,7 @@ test('LOCAL: a ready Agent opens while a long failed first turn is still loading
     });
     await page.goto(`/agents/${agentId}`);
     await expect.poll(() => pages).toBe(2);
-    await expect(notice(page)).toBeVisible();
-    await expect(notice(page, 'Check for partial results before retrying.')).toBeVisible();
+    await expect(notice(page)).toHaveCount(0);
     await composer(page).fill(draft);
     await expect(send(page)).toBeEnabled();
     const before = await send(page).boundingBox();

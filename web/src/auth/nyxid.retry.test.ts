@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError, TransportError } from '@cma/client';
 import { createNyxidAuthProvider } from './nyxid';
-import { currentTransportUser } from './retryMetadata';
+import { currentTransportUser, SessionReadRefusal } from './retryMetadata';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -38,6 +38,21 @@ it.each([false, 'true', undefined])(
     expect(error).toBeInstanceOf(Error);
     expect(error).not.toBeInstanceOf(ApiError);
     expect(error).not.toBeInstanceOf(TransportError);
+  },
+);
+
+it.each([429, 503])(
+  'keeps HTTP %s and Retry-After on an unmarked session refusal',
+  async (status) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => response(status, {})),
+    );
+    const provider = createNyxidAuthProvider();
+    await expect(provider.current()).resolves.toMatchObject({ retry: undefined });
+    const cause = await currentTransportUser(provider)().catch((error: unknown) => error);
+    expect(cause).toBeInstanceOf(SessionReadRefusal);
+    expect(cause).toMatchObject({ status, retryAfterMs: 3000 });
   },
 );
 

@@ -127,6 +127,7 @@ export function Composer(props: ComposerProps) {
     attachmentsBlocked: attachments.blocked,
   });
   const draftStatusInPlaceholder = queueWhileRunning && stopControl.inProgress;
+  const showDraftStatus = action.draftOnly && !draftStatusInPlaceholder;
   const messageDescription =
     [notice === undefined ? undefined : noticeId, action.draftOnly ? draftStatusId : undefined]
       .filter(Boolean)
@@ -406,14 +407,12 @@ export function Composer(props: ComposerProps) {
           />
           <div
             className={`agent-composer__controls ${styles.controls} ${
-              action.draftOnly && !draftStatusInPlaceholder && !action.showSubmit
-                ? styles.draftStopControls
-                : ''
-            }`}
+              showDraftStatus && !action.showSubmit ? styles.draftStopControls : ''
+            } ${showDraftStatus && !running ? styles.draftSendControls : ''}`}
             data-steering={showPicker ? '' : undefined}
           >
             {uploadAttachment === undefined ? null : (
-              <span className="agent-composer__attach">
+              <span className={`agent-composer__attach ${styles.attachment}`}>
                 <ComposerAttachmentPicker
                   add={attachments.add}
                   enabled={capability.attachmentEnabled && uploadAttachment !== undefined}

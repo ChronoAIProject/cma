@@ -1,7 +1,33 @@
 import { ApiError } from '@cma/client';
+import { waitForRetryDeadline } from '../../data/authorizedRetry';
+import { SessionReadRefusal } from '../../auth/retryMetadata';
 
-function serverRetryDelay(error: unknown): number | undefined {
-  const value = error instanceof ApiError ? error.retryAfterMs : undefined;
+/** Keep an opening read in place across temporary service refusals. */
+export async function retryUnavailable<Value>(
+  signal: AbortSignal,
+  read: (retry: boolean) => Promise<Value>,
+): Promise<Value> {
+  for (let failures = 0; ; failures++) {
+    signal.throwIfAborted();
+    try {
+      return await read(failures > 0);
+    } catch (error) {
+      if (
+        !(error instanceof ApiError || error instanceof SessionReadRefusal) ||
+        (error.status !== 429 && error.status !== 503) ||
+        failures >= 2
+      )
+        throw error;
+      await waitForRetryDeadline(readRetryDelay(error, failures + 1), signal);
+    }
+  }
+}
+
+export function serverRetryDelay(error: unknown): number | undefined {
+  const value =
+    error instanceof ApiError || error instanceof SessionReadRefusal
+      ? error.retryAfterMs
+      : undefined;
   return value !== undefined && Number.isSafeInteger(value) && value > 0 && value <= 2_147_483_647
     ? value
     : undefined;

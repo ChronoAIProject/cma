@@ -14,6 +14,18 @@ export function observedActivity(
   const { detail, conversation } = state;
   const status = currentAgentStatus(detail, conversation, summary);
   if (status !== 'ready' && status !== 'working' && status !== 'waiting_approval') return undefined;
+  const latestTurn = conversation.latestTurnId;
+  if (
+    status === 'ready' &&
+    conversation.activeRunId === undefined &&
+    latestTurn !== undefined &&
+    conversation.turnOutcomes?.[latestTurn] === 'interrupted' &&
+    ((!state.historyLoading && !state.historyUnavailable) ||
+      conversation.previewThrough === conversation.cursor) &&
+    Date.parse(conversation.turnTiming?.[latestTurn]?.finishedAt ?? '') >=
+      Date.parse(currentAgentSnapshot(detail, summary).updatedAt)
+  )
+    return 'interrupted';
   if (state.historyLoading) return 'loading';
   if (state.historyUnavailable) return 'unknown';
   if (currentExternalApproval(conversation)) return 'waiting_approval';

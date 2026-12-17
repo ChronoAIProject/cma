@@ -124,6 +124,8 @@ export interface ConversationState {
   readonly liveGapRuns?: ReadonlySet<string>;
   readonly turnOutcomes?: Readonly<Record<string, 'completed' | 'failed' | 'interrupted'>>;
   readonly agentCursor?: string;
+  /** End of the saved transcript represented in the opening preview. */
+  readonly previewThrough?: number;
   readonly agentIncarnation?: string;
   readonly responseBinding?: {
     readonly responseId: string;

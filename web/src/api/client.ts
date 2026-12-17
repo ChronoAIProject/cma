@@ -316,6 +316,7 @@ export interface CmaWebClient {
       readonly maxPages?: number;
       readonly maxBytes?: number;
       readonly cache?: 'no-store';
+      readonly retryRead?: <Value>(read: () => Promise<Value>) => Promise<Value>;
     },
   ): Promise<AgentTranscript>;
   exportAgentHistory(id: string, options?: ReadOptions): Promise<Blob>;

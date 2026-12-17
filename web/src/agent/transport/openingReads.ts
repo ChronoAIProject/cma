@@ -5,6 +5,7 @@ import type { AgentOpeningPreparation } from './preparation';
 import type { AgentV2Session } from './client';
 import { readAgentProjections, type AgentProjectionReads } from './projections';
 import { prepareOpeningReplay } from './openingReplay';
+import { IdentityChangedError } from './identity';
 
 export interface AuthorizedOpeningReads {
   readonly owner: string;
@@ -82,7 +83,11 @@ export function prepareOpeningReads(
     request.signal.throwIfAborted();
     admission.assertCurrent();
     counts.started += 1;
-    const reads = readAgentProjections(client, agent, request.signal, lineage);
+    const reads = readAgentProjections(client, agent, request.signal, lineage, async () => {
+      const current = await preparation.authorizeRead(request.signal);
+      current.assertCurrent();
+      if (current.owner !== admission.owner) throw new IdentityChangedError();
+    });
     let previewChecked: AuthorizedOpeningReads['previewChecked'];
     // Only completed data can register for the future post-eligibility proof.
     void Promise.all([reads.hierarchy, reads.transcript]).then(

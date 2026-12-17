@@ -40,43 +40,78 @@ section.failure {
   min-inline-size: 9.875rem;
 }
 
-.alerts:has(> .historyLoading:only-child) {
-  padding: 0;
+.firstTaskFailure[data-tone] {
+  flex-wrap: nowrap;
 }
 
 .historyFeedback,
 .conversationViewport {
-  --history-feedback-height: 1.5rem;
+  --history-feedback-height: 52px;
 }
 
 .historyFeedback {
   grid-area: 3 / 1;
+  z-index: 1;
   align-self: start;
-  min-block-size: var(--history-feedback-height, 1.5rem);
-  padding-inline: max(24px, calc((100% - 768px) / 2));
+  padding: 4px var(--space-4);
+  pointer-events: none;
+}
+
+.historyFeedback[data-empty] {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  align-self: stretch;
+}
+
+.historyStatus {
+  display: flex;
+  min-block-size: 44px;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  color: var(--dsw-alias-workspace-secondary);
+}
+
+.historyStatus > [role='status'] {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.historyRetry {
+  min-block-size: 44px;
+  flex: none;
+  pointer-events: auto;
 }
 
 .conversationViewport {
   grid-column: 1;
-  margin-block-start: var(--history-feedback-height, 1.5rem);
+  margin-block-start: var(--history-feedback-height, 52px);
+}
+
+.conversationViewport .conversationMessages {
+  padding-block-start: 0;
+}
+
+@container agent-conversation (width < 240px) {
+  .historyFeedback {
+    padding-inline: 4px;
+  }
+
+  .historyStatus {
+    --history-status-line-height: 22px;
+    gap: 4px;
+    line-height: var(--history-status-line-height);
+  }
+
+  .historyStatus > .historyRetry {
+    padding-inline: 8px;
+  }
 }
 
 .historyFeedback:empty:has(+ .conversationViewport .emptyStage),
 .historyFeedback:empty + .conversationViewport:has(.emptyStage) {
   --history-feedback-height: 0px;
-}
-
-@container agent-conversation (max-width: 30rem) {
-  .historyFeedback {
-    padding-inline: var(--space-4);
-  }
-}
-
-@container agent-conversation (max-width: 19rem) {
-  .historyFeedback,
-  .conversationViewport {
-    --history-feedback-height: 3rem;
-  }
 }
 
 @media (max-height: 480px) {

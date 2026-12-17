@@ -5,6 +5,7 @@ import type { ConversationState } from '../model';
 import { ConversationHydration } from './hydration';
 import { foldV2Item } from './projection';
 import { at, binding, cursor, incarnation } from './controller.fixture';
+import { AGENT_TRANSCRIPT } from '../../test/agent';
 
 const empty = () => ({
   ...conversationFromTranscript({ agentId: 'agt_1', throughSeq: 0, turns: [] }),
@@ -95,6 +96,51 @@ it('keeps live state when an older transcript arrives and replaces it only with 
   expect(merged.activeRunId).toBe('1');
   expect(merged.agentCursor).toBe(cursor(2));
   expect(merged.responseBinding?.commandId).toBe('cmd_1');
+});
+
+it('keeps published messages when a failed history read supplies an empty fallback', () => {
+  const hydration = new ConversationHydration();
+  hydration.merge(empty(), 'agt_1', false);
+  const transcript = conversationFromTranscript({
+    agentId: 'agt_1',
+    throughSeq: 2,
+    turns: [
+      {
+        turnSequence: 1,
+        startedAt: at,
+        ownerMessage: '',
+        agentMessages: ['Saved answer'],
+        messages: [{ sequence: 2, role: 'assistant', content: 'Saved answer', appendedAt: at }],
+        outcome: { type: 'completed' },
+      },
+    ],
+  });
+  hydration.merge({ ...empty(), agentCursor: cursor(2), cursor: 2 }, 'agt_1', false);
+  expect(hydration.merge(transcript, 'agt_1', false).messages).toHaveLength(1);
+  const blank = conversationFromTranscript({ agentId: 'agt_1', throughSeq: 0, turns: [] });
+  expect(hydration.merge(blank, 'agt_1', false).messages).toMatchObject([
+    { content: 'Saved answer' },
+  ]);
+  hydration.reset();
+  expect(hydration.merge(blank, 'agt_1', false).messages).toEqual([]);
+});
+
+it.each([true, false])('keeps saved text on reopen only for the same incarnation (%s)', (same) => {
+  const hydration = new ConversationHydration();
+  const recorded = completedSnapshot();
+  const otherIncarnation = 'b'.repeat(64);
+  hydration.reset(recorded, 'agt_1');
+  const head = {
+    ...empty(),
+    cursor: recorded.cursor,
+    agentCursor: same ? cursor(recorded.cursor) : `ag1.${otherIncarnation}.${recorded.cursor}`,
+    agentIncarnation: same ? incarnation : otherIncarnation,
+  };
+
+  expect(hydration.merge(head, 'agt_1', false).messages.map((message) => message.content)).toEqual(
+    same ? ['Question', 'Final answer'] : [],
+  );
+  expect(hydration.merge(head, 'agt_1', false).responseBinding).toBeUndefined();
 });
 
 it('refuses a changed conversation incarnation and clears buffered output on reset', () => {
@@ -213,4 +259,36 @@ it('still rejects identity changes and invalid live frames at the authoritative 
     ).toThrow('observed Agent turn');
   hydration.reset();
   expect(() => hydration.applyV2(state, frame, 'agt_1', false)).toThrow('observed Agent turn');
+});
+
+it('recognizes a recorded delivery when its user message is already in the transcript', () => {
+  const hydration = new ConversationHydration();
+  const turn = durable(1, { type: 'turn_started', turn_sequence: 1 }, binding);
+  if (turn.type !== 'cma.agent.event') throw new Error('Expected a recorded turn');
+  const head = foldV2Item(empty(), turn.data);
+  hydration.merge(head, 'agt_1', false);
+  const saved = conversationFromTranscript(AGENT_TRANSCRIPT);
+  const preview = hydration.merge(saved, 'agt_1', false);
+  const delivered = hydration.applyV2(
+    preview,
+    durable(2, { type: 'message', role: 'user', content: 'Inspect this repository.' }),
+    'agt_1',
+    true,
+  );
+  expect(delivered.messages.filter(({ role }) => role === 'user')).toMatchObject([
+    { id: 'event:2', commandId: 'cmd_1', responseId: 'resp_1' },
+  ]);
+});
+
+it('keeps a verified transcript on return before the replacement transcript arrives', () => {
+  const hydration = new ConversationHydration();
+  const saved = conversationFromTranscript(AGENT_TRANSCRIPT);
+  expect(saved.agentIncarnation).toBeUndefined();
+  hydration.reset(saved, 'agt_1');
+  const head = { ...empty(), agentCursor: cursor(4), cursor: 4 };
+
+  expect(hydration.merge(head, 'agt_1', false).messages).toMatchObject([
+    { content: 'Inspect this repository.' },
+    { content: 'The repository is ready.' },
+  ]);
 });

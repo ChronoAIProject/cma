@@ -15,6 +15,8 @@ import type { V2AgentEventItem } from '@cma/client';
 import { takeOpeningReads } from './transport/openingReads';
 import { readAgentProjections } from './transport/projections';
 import type { ActivityStatus } from './activityStatus';
+import type { RecordedFirstTaskEvidence } from './firstTaskEvidence';
+import { SessionReadRefusal } from '../auth/retryMetadata';
 
 export interface ReadyAgent {
   readonly activityStatus?: ActivityStatus;
@@ -28,6 +30,8 @@ export interface ReadyAgent {
   readonly historyUnavailable?: boolean;
   readonly workspaceUnavailable?: boolean;
   readonly historyRetryAt?: number;
+  /** The verified event prefix contains a finished turn, even before replay settles. */
+  readonly recordedFirstTask?: RecordedFirstTaskEvidence;
   /** A complete transcript provides the durable baseline for background live replay. */
   readonly replayReady?: boolean;
 }
@@ -44,7 +48,11 @@ function withUsage(conversation: ConversationState, usage: AgentUsage): Conversa
 }
 
 export function transientReadFailure(error: unknown): boolean {
-  return (error instanceof ApiError && error.isRetryable) || error instanceof TransportError;
+  return (
+    (error instanceof ApiError && error.isRetryable) ||
+    error instanceof TransportError ||
+    error instanceof SessionReadRefusal
+  );
 }
 
 export async function loadAgent(

@@ -26,6 +26,8 @@ export interface TranscriptReadOptions extends OperationOptions {
   readonly cache?: 'no-store';
   readonly maxPages?: number;
   readonly maxBytes?: number;
+  /** The caller may reauthorize and retry an individual GET at its current cursor. */
+  readonly retryRead?: <Value>(read: () => Promise<Value>) => Promise<Value>;
 }
 const pageShape = object({
   agent_id: text,
@@ -85,6 +87,7 @@ export async function readTranscript(
   for (const limit of [options.maxPages, options.maxBytes])
     if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1))
       throw new ValidationError('transcript read limits must be positive safe integers');
+  const readWithRetry = options.retryRead ?? ((request) => request());
   let bytes = 0;
   const withinBudget = (value: unknown) => {
     if (options.maxBytes !== undefined) {
@@ -96,17 +99,19 @@ export async function readTranscript(
     }
   };
   try {
-    return await read(
-      config,
-      `/api/v1/agents/${segment(id)}/transcript`,
-      (raw) => {
-        const value = agentTranscript(raw);
-        if (value.agent_id !== id)
-          throw new ProtocolError('projection Agent identity did not match the request');
-        withinBudget(value);
-        return value;
-      },
-      options,
+    return await readWithRetry(() =>
+      read(
+        config,
+        `/api/v1/agents/${segment(id)}/transcript`,
+        (raw) => {
+          const value = agentTranscript(raw);
+          if (value.agent_id !== id)
+            throw new ProtocolError('projection Agent identity did not match the request');
+          withinBudget(value);
+          return value;
+        },
+        options,
+      ),
     );
   } catch (error) {
     if (!(error instanceof ApiError) || error.code !== 'transcript_pagination_required')
@@ -124,7 +129,8 @@ export async function readTranscript(
       throw new ProtocolError(
         'Retained conversation exceeds the export page limit. No file was downloaded.',
       );
-    const page = await readTranscriptPage(config, id, { ...options, cursor: next });
+    const cursor = next;
+    const page = await readWithRetry(() => readTranscriptPage(config, id, { ...options, cursor }));
     pages += 1;
     withinBudget(page);
     if (through !== undefined && through !== page.through_seq)
