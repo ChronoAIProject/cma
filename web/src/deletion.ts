@@ -22,6 +22,7 @@ export interface DeletionRequest {
   readonly key: string;
   readonly accepted: boolean;
   readonly acceptedAt?: string;
+  readonly retryAfterAt?: number | null;
   readonly deleteSent?: boolean;
   readonly stop?: {
     readonly key: string;

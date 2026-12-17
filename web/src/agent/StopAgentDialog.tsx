@@ -2,8 +2,14 @@ import { useEffect, useRef, useState } from 'react';
 import type { CmaWebClient } from '../api/client';
 import { useScheduledRead } from '../data/readScheduler';
 import { resourceScopeId, useResourceAuthority } from '../data/resourceQuery';
+import { readStopRetryDeadline, saveStopRetryDeadline } from '../state/stopRetryDeadline';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
+import {
+  AgentRequestCooldownNotice,
+  agentRequestRetryAt,
+  useAgentRequestCooldown,
+} from './agentRequestCooldown';
 import { STOP_RESPONSE_GUIDANCE } from './stopAgentCopy';
 import './StopAgentDialog.css';
 
@@ -22,12 +28,17 @@ export function StopAgentDialog({
   readonly onStopped: () => void;
   readonly onClose: () => void;
 }) {
+  const authority = useResourceAuthority();
+  const viewer = authority.subject ?? undefined;
   const [confirmed, setConfirmed] = useState(false);
   const [accepted, setAccepted] = useState(false);
   const [sending, setSending] = useState(false);
   const [commandError, setCommandError] = useState<string>();
+  const [retryAt, setRetryAt] = useState<number | null | undefined>(() =>
+    readStopRetryDeadline(viewer, agentId),
+  );
+  const cooldown = useAgentRequestCooldown(retryAt);
   const [revision, setRevision] = useState(0);
-  const authority = useResourceAuthority();
   const identity = [
     authority.subject ?? null,
     authority.epoch,
@@ -58,7 +69,11 @@ export function StopAgentDialog({
         callbacks.current.onChanged();
       })
       .catch((cause: unknown) => {
-        if (active)
+        if (!active) return;
+        const refusedUntil = agentRequestRetryAt(cause);
+        setRetryAt(refusedUntil);
+        saveStopRetryDeadline(viewer, agentId, refusedUntil);
+        if (refusedUntil === undefined)
           setCommandError(
             cause instanceof Error ? cause.message : 'The stop request could not be confirmed.',
           );
@@ -69,7 +84,7 @@ export function StopAgentDialog({
     return () => {
       active = false;
     };
-  }, [agentId, client, confirmed, requestKey, revision]);
+  }, [agentId, client, confirmed, requestKey, revision, viewer]);
   const { observation, refresh } = useScheduledRead({
     identity,
     resourceClass: 'operation',
@@ -108,7 +123,11 @@ export function StopAgentDialog({
             <Button onClick={onClose}>Cancel</Button>
             <Button
               variant="primary"
+              disabled={cooldown?.waiting}
               onClick={() => {
+                if ((retryAt ?? 0) > Date.now()) return;
+                setRetryAt(undefined);
+                saveStopRetryDeadline(viewer, agentId, undefined);
                 setSending(true);
                 setConfirmed(true);
               }}
@@ -123,13 +142,16 @@ export function StopAgentDialog({
           retained. Delete remains a separate action.
         </p>
         <p>{STOP_RESPONSE_GUIDANCE}</p>
+        {cooldown ? <AgentRequestCooldownNotice {...cooldown} /> : null}
       </Modal>
     );
   return (
     <Modal
       open
-      title={complete ? 'Agent stopped' : 'Stopping Agent'}
-      description="Progress follows the Agent’s confirmed state."
+      title={complete ? 'Agent stopped' : cooldown ? 'Stop request refused' : 'Stopping Agent'}
+      description={
+        cooldown && !complete ? undefined : 'Progress follows the Agent’s confirmed state.'
+      }
       dismissible={!sending}
       onClose={onClose}
       footer={
@@ -137,11 +159,14 @@ export function StopAgentDialog({
           <Button disabled={sending} onClick={onClose}>
             {complete ? 'Done' : 'Close'}
           </Button>
-          {commandError && !complete && !accepted ? (
+          {(commandError || cooldown) && !complete && !accepted ? (
             <Button
-              disabled={sending}
+              disabled={sending || cooldown?.waiting}
               onClick={() => {
+                if (sending || (retryAt ?? 0) > Date.now()) return;
                 command.current = undefined;
+                setRetryAt(undefined);
+                saveStopRetryDeadline(viewer, agentId, undefined);
                 setSending(true);
                 setCommandError(undefined);
                 setRevision((value) => value + 1);
@@ -154,25 +179,31 @@ export function StopAgentDialog({
         </>
       }
     >
-      <ol className="agent-stop-progress" aria-label="Stop Agent progress" aria-live="polite">
-        <li>
-          <span>Stop request</span>
-          <strong>
-            {accepted || complete ? 'Accepted' : commandError ? 'Unconfirmed' : 'In progress'}
-          </strong>
-        </li>
-        <li>
-          <span>Agent stopped</span>
-          <strong>{complete ? 'Confirmed' : 'Waiting for confirmation'}</strong>
-        </li>
-      </ol>
-      {complete ? (
-        <p role="status">The Agent has stopped.</p>
+      {cooldown && !complete ? (
+        <AgentRequestCooldownNotice {...cooldown} />
       ) : (
-        <p role="status">Waiting for the Agent to finish stopping.</p>
+        <>
+          <ol className="agent-stop-progress" aria-label="Stop Agent progress" aria-live="polite">
+            <li>
+              <span>Stop request</span>
+              <strong>
+                {accepted || complete ? 'Accepted' : commandError ? 'Unconfirmed' : 'In progress'}
+              </strong>
+            </li>
+            <li>
+              <span>Agent stopped</span>
+              <strong>{complete ? 'Confirmed' : 'Waiting for confirmation'}</strong>
+            </li>
+          </ol>
+          {complete ? (
+            <p role="status">The Agent has stopped.</p>
+          ) : (
+            <p role="status">Waiting for the Agent to finish stopping.</p>
+          )}
+          {!complete && commandError ? <p role="alert">{commandError}</p> : null}
+          {!complete && readError ? <p role="alert">{readError}</p> : null}
+        </>
       )}
-      {!complete && commandError ? <p role="alert">{commandError}</p> : null}
-      {!complete && readError ? <p role="alert">{readError}</p> : null}
     </Modal>
   );
 }

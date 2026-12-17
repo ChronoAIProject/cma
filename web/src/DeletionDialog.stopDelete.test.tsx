@@ -461,3 +461,59 @@ it('requires an explicit check after an uncertain Stop even when polling later c
   });
   expect(restoreDeletion('owner')?.stop?.key).toBe(original.stop?.key);
 });
+
+it.each([
+  { step: 'standalone Delete', combined: false, refusedStop: false, delay: 35000 },
+  { step: 'combined Stop', combined: true, refusedStop: true, delay: 35000 },
+  { step: 'combined Delete', combined: true, refusedStop: false, delay: 35000 },
+  { step: 'Delete without a delay', combined: false, refusedStop: false, delay: undefined },
+])(
+  'shows a refusal for $step and waits for a manual retry',
+  async ({ combined, refusedStop, delay }) => {
+    const f = fixture(combined ? 'working' : 'stopped');
+    const refused = refusedStop ? f.stop : f.remove;
+    refused.mockRejectedValue(new ApiError(429, 'Rate limited', 'rate_limited', undefined, delay));
+    const view = render(<DeletionDialog {...f.props} />);
+    if (combined) {
+      await confirm();
+      if (!refusedStop) {
+        f.state.status = 'stopped';
+        await tick(1500);
+      }
+    } else {
+      await tick();
+      fireEvent.click(screen.getByRole('checkbox'));
+      fireEvent.click(screen.getByRole('button', { name: 'Delete Agent' }));
+      await tick();
+    }
+    const expected = delay
+      ? 'Too many requests. Try again in 35s.'
+      : 'Too many requests. Try again in a minute.';
+    expect(screen.getByText(expected, { exact: true })).toBeVisible();
+    expect(
+      screen.queryByText(
+        /are being removed|Delete may already have started|Waiting for the Agent to stop/,
+      ),
+    ).not.toBeInTheDocument();
+    expect(refused).toHaveBeenCalledOnce();
+    const name = refusedStop ? 'Retry stop request' : 'Check request';
+    if (delay) {
+      const retry = screen.getByRole('button', { name });
+      expect(retry).toBeDisabled();
+      fireEvent.click(retry);
+      const saved = restoreDeletion('owner')!;
+      view.unmount();
+      render(<DeletionDialog {...f.props} initial={saved} restored />);
+      await tick(delay - 1);
+      expect(screen.getByRole('button', { name })).toBeDisabled();
+      await tick(1);
+    }
+    expect(refused).toHaveBeenCalledOnce();
+    const retry = screen.getByRole('button', { name });
+    expect(retry).toBeEnabled();
+    fireEvent.click(retry);
+    await tick();
+    expect(refused).toHaveBeenCalledTimes(2);
+    expect(refused.mock.calls[1]).toEqual(refused.mock.calls[0]);
+  },
+);

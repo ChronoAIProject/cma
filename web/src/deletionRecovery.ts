@@ -26,6 +26,13 @@ function decode(raw: string | null, combined = false): DeletionRequest | undefin
       (value.deleteSent !== undefined && typeof value.deleteSent !== 'boolean')
     )
       return undefined;
+    const { retryAfterAt, ...request } = value;
+    const validDelay =
+      retryAfterAt === null ||
+      (typeof retryAfterAt === 'number' &&
+        Number.isSafeInteger(retryAfterAt) &&
+        retryAfterAt > 0 &&
+        retryAfterAt - Date.now() <= 2_147_483_647);
     const action = value.action;
     const stop = value.stop;
     if (combined !== (stop !== undefined)) return undefined;
@@ -51,7 +58,8 @@ function decode(raw: string | null, combined = false): DeletionRequest | undefin
           : action?.kind === 'delete_agent'
             ? action.agentId
             : undefined;
-    return typeof id === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(id) ? value : undefined;
+    if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(id)) return undefined;
+    return validDelay ? value : request;
   } catch {
     return undefined;
   }

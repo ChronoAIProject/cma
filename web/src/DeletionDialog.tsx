@@ -13,6 +13,11 @@ import {
   blockedBeforeDelete,
   deleteMayHaveBeenSent,
 } from './agent/stopDeletion';
+import {
+  AgentRequestCooldownNotice,
+  agentRequestRetryAt,
+  useAgentRequestCooldown,
+} from './agent/agentRequestCooldown';
 import { ApiError } from '@cma/client';
 import {
   deletionTarget,
@@ -33,6 +38,7 @@ import {
 import { Modal } from './ui/Modal';
 import { DeletionConfirmation } from './DeletionConfirmation';
 import {
+  DeletionReference,
   DeletionStatusActions,
   DeletionStatusPanel,
   deletionStatusTitle,
@@ -86,6 +92,9 @@ export function DeletionDialog({
   const [observationScope, setObservationScope] = useState<object>();
   const [readError, setReadError] = useState<string>();
   const [commandError, setCommandError] = useState<string>();
+  const cooldown = useAgentRequestCooldown(
+    commandError === undefined ? request.retryAfterAt : undefined,
+  );
   const [revision, setRevision] = useState(0);
   const inFlight = useRef(false);
   const writeInFlight = useRef(false);
@@ -209,6 +218,7 @@ export function DeletionDialog({
         !exiting;
       if (!current() || blocked() || inFlight.current || writeInFlight.current || request.accepted)
         return;
+      if ((latestRequest.current.retryAfterAt ?? 0) > Date.now()) return;
       if (scope.sessionSignal && observationScope !== scope) return;
       if (
         !started &&
@@ -243,6 +253,8 @@ export function DeletionDialog({
                 worktreeId: observation.agent!.worktreeId,
               },
             };
+      if (submitted.retryAfterAt !== undefined)
+        submitted = { ...submitted, retryAfterAt: undefined };
       let sent = false;
       const markSent = () => {
         sent = writeInFlight.current = true;
@@ -336,6 +348,12 @@ export function DeletionDialog({
       } catch (error: unknown) {
         if (!current() || blocked()) return;
         autoDelete.current = false;
+        const retryAfterAt =
+          sent && submitted.action.kind === 'delete_agent' ? agentRequestRetryAt(error) : undefined;
+        if (retryAfterAt !== undefined) {
+          persist({ ...submitted, retryAfterAt });
+          return;
+        }
         setCommandError(deletionCommandError(error));
         if (
           submitted.stop &&
@@ -440,9 +458,13 @@ export function DeletionDialog({
     <Modal
       open
       title={
-        needsVerification
-          ? 'Sandbox deletion status'
-          : deletionStatusTitle(target, complete, observation)
+        cooldown && !complete
+          ? request.stop && request.deleteSent === false
+            ? 'Stop request refused'
+            : 'Delete request refused'
+          : needsVerification
+            ? 'Sandbox deletion status'
+            : deletionStatusTitle(target, complete, observation)
       }
       description={deletionDisplayName(observation?.name, targetId(request.action), target)}
       dismissible={!sending}
@@ -454,7 +476,7 @@ export function DeletionDialog({
           request={request}
           complete={complete}
           sending={sending}
-          enabled={enabled && (!sessionSignal || observationScope === scope)}
+          enabled={enabled && !cooldown?.waiting && (!sessionSignal || observationScope === scope)}
           readyToDelete={
             sessionSignal !== undefined &&
             observationScope === scope &&
@@ -477,16 +499,23 @@ export function DeletionDialog({
         />
       }
     >
-      <DeletionStatusPanel
-        request={request}
-        needsVerification={needsVerification}
-        observation={observation}
-        complete={complete}
-        sending={sending}
-        checkingSignIn={checkingSignIn}
-        commandError={commandError}
-        readError={readError}
-      />
+      {cooldown && !complete ? (
+        <>
+          <AgentRequestCooldownNotice {...cooldown} />
+          <DeletionReference request={request} />
+        </>
+      ) : (
+        <DeletionStatusPanel
+          request={request}
+          needsVerification={needsVerification}
+          observation={observation}
+          complete={complete}
+          sending={sending}
+          checkingSignIn={checkingSignIn}
+          commandError={commandError}
+          readError={readError}
+        />
+      )}
     </Modal>
   );
 }
