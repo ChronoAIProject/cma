@@ -165,9 +165,10 @@ export function useSandboxInput(
     [client, agentId, sandboxId, owner, authority.epoch, authority.subject],
   );
   useLayoutEffect(() => attempt.activate(), [attempt]);
+  const reportedActive = reportedSandboxStatus === undefined || reportedSandboxStatus === 'active';
   const statusScope = useMemo(
-    () => ({ scope: attempt.scope, session: authority.session, enabled, reportedSandboxStatus }),
-    [attempt.scope, authority.session, enabled, reportedSandboxStatus],
+    () => ({ scope: attempt.scope, session: authority.session, enabled, reportedActive }),
+    [attempt.scope, authority.session, enabled, reportedActive],
   );
   const committedStatusScope = useRef<typeof statusScope>(undefined);
   useLayoutEffect(() => {
@@ -176,12 +177,20 @@ export function useSandboxInput(
       committedStatusScope.current = undefined;
     };
   }, [statusScope]);
-  const [statusBaseline, setStatusBaseline] = useState(() => ({
-    scope: statusScope,
-    after: currentSandboxReadVersion(),
-  }));
+  const [statusBaseline, setStatusBaseline] = useState<{
+    scope: typeof statusScope;
+    after: number;
+    opening: 'pending' | 'closed' | { readonly readVersion: number };
+  }>(() => ({ scope: statusScope, after: currentSandboxReadVersion(), opening: 'pending' }));
   if (statusBaseline.scope !== statusScope)
-    setStatusBaseline({ scope: statusScope, after: currentSandboxReadVersion() });
+    setStatusBaseline({
+      scope: statusScope,
+      after: currentSandboxReadVersion(),
+      opening:
+        !statusBaseline.scope.enabled && statusBaseline.opening === 'pending'
+          ? 'pending'
+          : 'closed',
+    });
 
   const parent = useScheduledRead({
     ...sandboxLifecycleRead({
@@ -248,19 +257,34 @@ export function useSandboxInput(
   const ordinary = retainedSample(parent.observation);
   const sample = needsScopedProof ? scoped : ordinary;
   const value = needsScopedProof ? scoped?.value : ordinary && inputValue(ordinary.value);
+  const readVersion = ordinary?.readVersion ?? 0;
+  const sameReadSession = ordinary?.readSession === authority.session;
+  if (
+    statusBaseline.scope === statusScope &&
+    statusBaseline.opening === 'pending' &&
+    parent.observation.kind === 'ready' &&
+    sameReadSession &&
+    readVersion > 0
+  ) {
+    // Navigation can supply the first successful read while the task is still opening.
+    setStatusBaseline({ ...statusBaseline, opening: { readVersion } });
+  }
   const keepingActiveStatus =
     !needsScopedProof &&
     observation.kind === 'error' &&
     observation.firstFailureWithinLease === true &&
     statusBaseline.scope === statusScope &&
-    (ordinary?.readVersion ?? 0) > statusBaseline.after &&
+    (readVersion > statusBaseline.after ||
+      (typeof statusBaseline.opening === 'object' &&
+        readVersion === statusBaseline.opening.readVersion)) &&
+    sameReadSession &&
     ordinary?.expectedRevision === undefined &&
     ordinary?.value.status === 'active' &&
     (owner === undefined || owner === viewer) &&
     (viewer === undefined || ordinary.value.owner === viewer) &&
     ordinary.activity === undefined &&
     ordinary.refreshAt === undefined &&
-    (reportedSandboxStatus === undefined || reportedSandboxStatus === 'active');
+    reportedActive;
   const expiresAt = sample?.expiresAt;
   const overdue = !useReadLease(
     undefined,
@@ -282,10 +306,12 @@ export function useSandboxInput(
       if (grace) {
         const after = currentSandboxReadVersion();
         const unavailable = inputAvailabilityFor(undefined, 'unavailable', queueWhileStarting);
-        const check = ({ value, expectedRevision }: ReadResult<SandboxDetail>) => {
+        const check = ({ value, expectedRevision, readSession }: ReadResult<SandboxDetail>) => {
           signal.throwIfAborted();
           if (
             committedStatusScope.current !== statusScope ||
+            readSession !== authority.session ||
+            readSession?.aborted ||
             expectedRevision !== undefined ||
             value.status !== 'active' ||
             value.id !== grace.id ||

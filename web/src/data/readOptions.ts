@@ -138,7 +138,8 @@ export function readOptions<T>(
   const options = {
     queryKey,
     queryFn: async ({ signal }: { signal: AbortSignal }): Promise<Sample<T>> => {
-      const lifetime = authority.signal ? AbortSignal.any([signal, authority.signal]) : signal;
+      const session = authority.signal;
+      const lifetime = session ? AbortSignal.any([signal, session]) : signal;
       const previous = state()?.data;
       const read = selectRead();
       const startedAt = performance.now();
@@ -182,7 +183,14 @@ export function readOptions<T>(
         JSON.stringify(previous.result.value) === JSON.stringify(result.value)
           ? previous.unchanged + 1
           : 0;
-      return { result, unchanged, activity: descriptor.activity };
+      return {
+        result:
+          descriptor.resourceClass === 'lifecycle' && result.readVersion !== undefined && session
+            ? { ...result, readSession: session }
+            : result,
+        unchanged,
+        activity: descriptor.activity,
+      };
     },
     enabled: permitted,
     initialData: descriptor.initial && {

@@ -17,6 +17,7 @@ export interface ReadResult<T> {
   readonly refreshAt?: number;
   readonly observedAt?: number;
   readonly readVersion?: number;
+  readonly readSession?: AbortSignal;
   readonly expiresAt?: number;
   readonly expectedRevision?: number;
   readonly activity?: 'pending';
