@@ -67,7 +67,6 @@ export function useAgentActions({
     [context, currentContext],
   );
   const reportFailure = useActionFailureReporter({
-    v2,
     onIdentityChange,
     errorMessage,
     setActionError,

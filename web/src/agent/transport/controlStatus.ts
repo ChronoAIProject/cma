@@ -8,7 +8,6 @@ import { watchRecovery, useReadRuntime } from '../../data/readScheduler';
 import { useResourceAuthority, resourceScopeId } from '../../data/resourceQuery';
 import type { ConversationState } from '../model';
 import { readWithIdentity } from './privateRead';
-import { stopRecoveryIsReadOnly } from './journal';
 import { backgrounded, type StopObservation, type StopReceipt } from './stopObservation';
 import { stopPresentation, useStopDeadline, type StopDelivery } from './stopPresentation';
 
@@ -114,7 +113,7 @@ export function useControlStatus(
       if (control.commandId === null) {
         stopRequest = 'checking-request';
         pendingStopKey = control.key;
-        pendingStopReadOnly = stopRecoveryIsReadOnly(session.journal.readStopRecovery(control));
+        pendingStopReadOnly = session.journal.readStopRecovery(control)?.phase === 'sending';
       } else {
         stopOwnsNotice =
           action?.cancel === true && !action.interruption && action.key === control.key;

@@ -192,7 +192,6 @@ test('LOCAL: targeted control recovery retains its target and delivery leaves th
   fixture.append({ type: 'turn_started', turn_sequence: 1 }, binding);
   fixture.loseControl = true;
   const retryStop = page.getByRole('button', { name: 'Try stopping again' });
-  const checkStop = page.getByRole('button', { name: 'Check status', exact: true });
   try {
     await fixture.route(page, baseURL!);
     await page.route('**/api/v1/resource-access/agent/agt_contract', (route) =>
@@ -219,19 +218,18 @@ test('LOCAL: targeted control recovery retains its target and delivery leaves th
     await retryStop.click();
     await expect(page.getByText('Fresh observation changed')).toHaveCount(0);
     await expect(page.getByText('The reply is still running.')).toBeVisible();
-    await expect(checkStop).toBeEnabled();
-    expect(fixture.writes).toEqual([original, original, original]);
-    expect(fixture.controlReceiptReads).toEqual([lookup, lookup, lookup]);
+    await expect(retryStop).toBeEnabled();
+    expect(fixture.writes).toEqual([original, original]);
+    expect(fixture.controlReceiptReads).toEqual([lookup, lookup]);
     fixture.revealControlReceipt = true;
-    await checkStop.click();
-    await expect(checkStop).toHaveCount(0);
+    await retryStop.click();
+    await expect(retryStop).toHaveCount(0);
     await expect.poll(() => fixture.reads).toContain('/api/v2/commands/cmd_control');
     await expect(
       page.getByRole('status').filter({ hasText: 'Your response action was delivered.' }),
     ).toHaveCount(0);
     await expect(page.locator('.thinking').getByRole('status')).toHaveText('Stopping…');
-    expect(fixture.writes).toHaveLength(3);
-    expect(fixture.writes[2]).toEqual(fixture.writes[0]);
+    expect(fixture.writes).toHaveLength(2);
     expect(fixture.writes[0]!.path).toBe('/api/v2/agents/agt_contract/responses/resp_1/controls');
     expect(fixture.writes[0]!.body).toEqual({
       turn_sequence: 1,
@@ -244,8 +242,8 @@ test('LOCAL: targeted control recovery retains its target and delivery leaves th
     await expect(
       page.getByRole('region', { name: 'What the agent is working through' }),
     ).toHaveCount(0);
-    expect(fixture.writes).toHaveLength(3);
-    expect(fixture.controlReceiptReads).toEqual([lookup, lookup, lookup, lookup]);
+    expect(fixture.writes).toHaveLength(2);
+    expect(fixture.controlReceiptReads).toEqual([lookup, lookup, lookup]);
     clean(fixture);
   } finally {
     await fixture.close(page);
@@ -253,7 +251,7 @@ test('LOCAL: targeted control recovery retains its target and delivery leaves th
 });
 
 for (const reopen of ['copied tab', 'same tab'] as const) {
-  test(`LOCAL: Stop in flight can be replayed once after reloading the ${reopen}`, async ({
+  test(`LOCAL: Stop in flight can be replayed after reloading the ${reopen}`, async ({
     page,
     baseURL,
   }) => {

@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react';
-import type { StopRetryPhase } from './stopRetryObservation';
 
 export const STOP_STATUS_DELAY_MS = 30_000;
 
@@ -7,14 +6,11 @@ export type StopDelivery = 'pending' | 'confirmed' | 'failed';
 export type StopPresentation = ReturnType<typeof stopPresentation> & {
   readonly onCheckStatus: () => void;
 };
+export type StopRetryPhase = { readonly phase: 'needs-recovery'; readonly statusOnly: boolean };
 export type StopDisplay = StopPresentation | StopRetryPhase;
 
 export function stopStatusText(stop: StopDisplay | undefined, activeConfirmed: boolean) {
   switch (stop?.phase) {
-    case 'waiting-to-retry':
-      return 'Stop is waiting to retry…';
-    case 'retrying':
-      return 'Retrying Stop…';
     case 'needs-recovery':
       return activeConfirmed
         ? 'The reply is still running.'

@@ -91,33 +91,13 @@ export function readRetainedPromptIntent(storage: BrowserStorage, user: string, 
     .read();
 }
 
-type StopRecoveryPhase = 'pending' | 'sending' | 'retry' | 'conflict' | 'reconciled' | 'refused';
-const liveStopDispatches = new Set<string>();
-
-const stopRecoveryTransitions: Readonly<Record<StopRecoveryPhase, readonly StopRecoveryPhase[]>> = {
-  pending: ['sending'],
-  sending: ['pending', 'conflict', 'refused', 'retry'],
-  retry: ['reconciled'],
-  conflict: ['reconciled'],
-  reconciled: ['refused'],
-  refused: [],
-};
-const stopRecoveryPhaseWidth = Math.max(
-  ...Object.keys(stopRecoveryTransitions).map((phase) => phase.length),
-);
-
 interface StopRecovery {
   readonly sourceCommandId?: string;
-  readonly phase: StopRecoveryPhase;
+  readonly phase: 'pending' | 'sending' | 'refused';
+  readonly retryAt?: number;
 }
 
-export function stopRecoveryIsReadOnly(recovery: StopRecovery | undefined): boolean {
-  return (
-    recovery?.phase === 'sending' ||
-    recovery?.phase === 'reconciled' ||
-    (recovery?.phase === 'conflict' && recovery.sourceCommandId === undefined)
-  );
-}
+const liveStopDispatches = new Set<string>();
 
 export class AgentTransportJournal {
   private readonly key: string;
@@ -309,20 +289,47 @@ export class AgentTransportJournal {
     return `${this.key}:${kind}:${this.identity.epoch}:${encodeURIComponent(target)}`;
   }
 
-  beginStopDispatch(control: ControlRecord): (() => void) | undefined {
-    if (!this.advanceStopRecovery(control, 'sending')) return;
-    const key = this.stopRequestKey('stop-dispatch', control);
-    this.storage.setItem(key, '1');
-    liveStopDispatches.add(key);
-    return () => {
-      // Remove this before recording the result so a failed write still permits only status checks.
+  private retainsStop(control: ControlRecord): boolean {
+    const current = this.readControl();
+    return (
+      current?.body.command.type === 'cancel' &&
+      current.commandId === null &&
+      this.stopRequestKey('stop-recovery', current) ===
+        this.stopRequestKey('stop-recovery', control)
+    );
+  }
+
+  beginStopDispatch(control: ControlRecord) {
+    const saved = this.readStopRecovery(control);
+    if (
+      !this.retainsStop(control) ||
+      (saved && saved.phase !== 'pending') ||
+      (saved?.retryAt ?? 0) > Date.now()
+    )
+      throw new Error('The retained control changed while its receipt was being recovered.');
+    const marker = this.stopRequestKey('stop-dispatch', control);
+    this.storage.setItem(marker, '1');
+    this.writeStopRecovery(control, { ...saved, phase: 'sending' });
+    liveStopDispatches.add(marker);
+    return (phase?: 'pending' | 'refused', retryAt?: number) => {
+      // Revoke reload recovery before recording the answer, even if that write fails.
       try {
-        this.storage.removeItem(key);
+        this.storage.removeItem(marker);
       } catch {
-        this.storage.setItem(key, '0');
+        this.storage.setItem(marker, '0');
       }
-      liveStopDispatches.delete(key);
+      liveStopDispatches.delete(marker);
+      if (phase && this.retainsStop(control))
+        this.writeStopRecovery(control, { ...saved, phase, retryAt });
     };
+  }
+
+  restoreInterruptedStop(control: ControlRecord): void {
+    const marker = this.stopRequestKey('stop-dispatch', control);
+    if (liveStopDispatches.has(marker) || this.storage.getItem(marker) !== '1') return;
+    const saved = this.readStopRecovery(control);
+    if (saved?.phase === 'sending' && this.retainsStop(control))
+      this.writeStopRecovery(control, { ...saved, phase: 'pending' });
   }
 
   readStopRecovery(control: ControlRecord): StopRecovery | undefined {
@@ -330,47 +337,29 @@ export class AgentTransportJournal {
     if (control.body.command.type !== 'cancel' || control.commandId !== null) return;
     const raw = this.storage.getItem(this.stopRequestKey('stop-recovery', control));
     if (raw === null) return;
-    const data = JSON.parse(raw) as { phase?: unknown; sourceCommandId?: unknown } | null;
+    const data = JSON.parse(raw) as Partial<Record<keyof StopRecovery, unknown>> | null;
     const phase = typeof data?.phase === 'string' ? data.phase.trimEnd() : '';
     if (
       !data ||
-      !Object.hasOwn(stopRecoveryTransitions, phase) ||
+      !['pending', 'sending', 'refused', 'conflict', 'retry', 'reconciled'].includes(phase) ||
       (data.sourceCommandId !== undefined &&
-        (typeof data.sourceCommandId !== 'string' || !data.sourceCommandId.trim()))
+        (typeof data.sourceCommandId !== 'string' || !data.sourceCommandId.trim())) ||
+      (data.retryAt !== undefined && !Number.isSafeInteger(Number(data.retryAt)))
     )
       throw storageFailure();
-    return { sourceCommandId: data.sourceCommandId, phase: phase as StopRecoveryPhase };
-  }
-
-  advanceStopRecovery(control: ControlRecord, phase: StopRecoveryPhase): boolean {
-    const current = this.readControl();
-    if (
-      current?.body.command.type !== 'cancel' ||
-      current.commandId !== null ||
-      this.stopRequestKey('stop-recovery', current) !==
-        this.stopRequestKey('stop-recovery', control)
-    )
-      return false;
-    const previous = this.readStopRecovery(current);
-    if (!stopRecoveryTransitions[previous?.phase ?? 'pending'].includes(phase)) return false;
-    if (phase === 'retry') {
-      const key = this.stopRequestKey('stop-dispatch', current);
-      if (liveStopDispatches.has(key) || this.storage.getItem(key) !== '1') return false;
-    }
-    this.writeStopRecovery(current, { ...previous, phase });
-    return true;
+    return {
+      sourceCommandId: data.sourceCommandId,
+      phase: phase === 'sending' || phase === 'refused' ? phase : 'pending',
+      retryAt: Number(data.retryAt ?? 0),
+    };
   }
 
   private writeStopRecovery(control: ControlRecord, recovery: StopRecovery): void {
-    // Reserve enough space before dispatch for every later phase of this exact request.
+    // Leave enough room before dispatch to persist a Retry-After even at quota.
     this.storage.setItem(
       this.stopRequestKey('stop-recovery', control),
-      JSON.stringify({ ...recovery, phase: recovery.phase.padEnd(stopRecoveryPhaseWidth) }),
+      JSON.stringify({ ...recovery, retryAt: String(recovery.retryAt ?? 0).padStart(16, '0') }),
     );
-  }
-
-  private rememberStopSource(control: ControlRecord, sourceCommandId: string): void {
-    this.writeStopRecovery(control, { sourceCommandId, phase: 'pending' });
   }
 
   recordSpendingDispatch(kind: 'interrupt' | 'steer', key: string, prepare: () => void): void {
@@ -397,7 +386,7 @@ export class AgentTransportJournal {
       return current.control;
     }
     if (control.body.command.type === 'cancel' && sourceCommandId !== undefined)
-      this.rememberStopSource(control, sourceCommandId);
+      this.writeStopRecovery(control, { sourceCommandId, phase: 'pending' });
     this.save({ ...current, control });
     if (control.body.command.type === 'steer')
       bindDraftCommand(
@@ -475,7 +464,7 @@ export class AgentTransportJournal {
     )
       return false;
     if (next !== null && sourceCommandId !== undefined)
-      this.rememberStopSource(next, sourceCommandId);
+      this.writeStopRecovery(next, { sourceCommandId, phase: 'pending' });
     this.save({ ...current, control: next });
     return true;
   }

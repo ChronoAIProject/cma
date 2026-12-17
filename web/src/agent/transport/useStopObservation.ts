@@ -1,22 +1,11 @@
-import {
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  type RefObject,
-} from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import type { AgentCommand, AgentResourceState } from '../controllerTypes';
 import type { ConversationState } from '../model';
 import type { AgentV2Session } from './client';
 import { useControlStatus } from './controlStatus';
 import { backgrounded, StopObservation } from './stopObservation';
-import type { StopRetryPhase } from './stopRetryObservation';
+import type { StopRetryPhase } from './stopPresentation';
 import { checkRestoredStop } from './controls';
-
-const noObservation = () => undefined;
-const noSubscription = () => () => {};
 
 export function useStopObservation(
   session: AgentV2Session | undefined,
@@ -73,10 +62,6 @@ export function useStopObservation(
   }, [session]);
   const { notice, stopRequest, presentation, stopOwnsNotice, pendingStopKey, pendingStopReadOnly } =
     useControlStatus(session, binding, onIdentityChange, stop);
-  const retry = useSyncExternalStore(
-    session?.stopRetry.subscribe ?? noSubscription,
-    session?.stopRetry.read ?? noObservation,
-  );
   // Only a Stop retained before this view opened needs a receipt check.
   const restored = useMemo(() => {
     try {
@@ -88,10 +73,7 @@ export function useStopObservation(
   }, [session]);
   const [checked, setChecked] = useState<typeof restored>();
   const checkingStopReceipt =
-    restored !== undefined &&
-    restored !== checked &&
-    pending === undefined &&
-    retry?.key !== restored.key;
+    restored !== undefined && restored !== checked && pending === undefined;
   useEffect(() => {
     if (!checkingStopReceipt || !session || !restored) return;
     const controller = new AbortController();
@@ -104,15 +86,10 @@ export function useStopObservation(
       });
     return () => controller.abort();
   }, [checkingStopReceipt, session, restored, onIdentityChange]);
-  let stopRetry: StopRetryPhase | undefined;
-  if (pendingStopKey !== undefined && !checkingStopReceipt) {
-    const stage = retry?.key === pendingStopKey ? retry.stage : undefined;
-    stopRetry =
-      stage ??
-      (pending === undefined ? { phase: 'needs-recovery', automaticRetryEnded: false } : undefined);
-    if (stopRetry?.phase === 'needs-recovery' && pendingStopReadOnly)
-      stopRetry = { ...stopRetry, statusOnly: true };
-  }
+  const stopRetry: StopRetryPhase | undefined =
+    pendingStopKey !== undefined && !checkingStopReceipt && pending === undefined
+      ? { phase: 'needs-recovery', statusOnly: pendingStopReadOnly }
+      : undefined;
   const stopPresentation = presentation && {
     phase: presentation.phase,
     delivered: presentation.delivered,

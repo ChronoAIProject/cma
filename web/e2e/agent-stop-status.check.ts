@@ -5,6 +5,8 @@ import { commandStatus } from './agent-v2-command.fixture';
 const agentUrl = '/agents/agt_contract';
 const checkStatus = (page: Page) => page.getByRole('button', { name: 'Check status', exact: true });
 const stopButton = (page: Page) => page.getByRole('button', { name: 'Stop response', exact: true });
+const retryStop = (page: Page) =>
+  page.getByRole('button', { name: 'Try stopping again', exact: true });
 const waitingNotice = (page: Page) =>
   page.getByRole('status').filter({ hasText: 'Interruption is not confirmed yet.' });
 const deliveredText = 'The Stop request was delivered; the reply has not ended yet.';
@@ -28,6 +30,15 @@ async function routeFollowupStop(
     delivery: 'write_confirmed',
   };
   const posts: { path: string; key: string | undefined; body: string | null }[] = [];
+  await page.route('**/api/v1/resource-access/agent/agt_contract', (route) =>
+    route.fulfill({
+      json: {
+        capabilities: ['view_details', 'view_history', 'operate_agent'],
+        policy_revision: 1,
+        revalidate_at: null,
+      },
+    }),
+  );
   await page.route('**/api/v2/commands/cmd_control', (route) => route.fulfill({ json: status }));
   await page.route('**/responses/resp_followup/controls', async (route) => {
     const request = route.request();
@@ -89,18 +100,6 @@ for (const viewportWidth of [390, 1600]) {
       baseURL,
     }, info) => {
       const fixture = new LocalAgentV2();
-      let releaseFirst!: () => void;
-      const heldFirst = new Promise<void>((resolve) => {
-        releaseFirst = resolve;
-      });
-      let releaseLookup!: () => void;
-      const heldLookup = new Promise<void>((resolve) => {
-        releaseLookup = resolve;
-      });
-      let releaseRetry!: () => void;
-      const heldRetry = new Promise<void>((resolve) => {
-        releaseRetry = resolve;
-      });
       appendFollowup(fixture);
       try {
         await page.setViewportSize({ width: viewportWidth, height: 900 });
@@ -109,37 +108,23 @@ for (const viewportWidth of [390, 1600]) {
         const now = Date.now();
         await page.clock.install({ time: now - 60_000 });
         await fixture.route(page, baseURL!);
-        await page.route('**/responses/resp_followup/controls/lookup', async (route) => {
-          await heldLookup;
-          return route.fallback();
-        });
-        const posts = await routeFollowupStop(page, fixture, async (attempt) => {
-          if (attempt === 1) await heldFirst;
-          if (attempt === 2) await heldRetry;
-          return attempt <= 2;
-        });
+        const posts = await routeFollowupStop(page, fixture, (attempt) => attempt <= 2);
         await page.goto(agentUrl);
         await expect(stopButton(page)).toBeEnabled();
         // Pause only after the lazy Agent route has finished mounting.
         await page.clock.pauseAt(now);
         await stopButton(page).click();
         await expect.poll(() => posts.length).toBe(1);
-        await expect(page.getByText('We can’t confirm this response action')).toHaveCount(0);
-        releaseFirst();
         const statuses = page.getByRole('status');
-        const waiting = statuses.filter({ hasText: /^Stop is waiting to retry…$/ });
-        const retrying = statuses.filter({ hasText: /^Retrying Stop…$/ });
         const ended = statuses.filter({ hasText: /^The reply is still running\.$/ });
-        await expect(waiting).toHaveCount(1);
-        await expect(statuses.filter({ hasText: /^Stopping…$/ })).toHaveCount(0);
+        const recover = retryStop(page);
+        await expect(ended).toHaveCount(1);
+        await recover.click();
+        await expect(recover).toBeEnabled();
         expect(posts).toHaveLength(1);
-        await page.screenshot({ path: info.outputPath('waiting.png') });
         await page.clock.fastForward(1_001);
-        await expect(retrying).toHaveCount(1);
-        await expect(waiting).toHaveCount(0);
-        // Retry status can render while the receipt lookup still precedes the POST.
         expect(posts).toHaveLength(1);
-        releaseLookup();
+        await recover.click();
         await expect.poll(() => posts.length).toBe(2);
         expect(posts[0]!.path).toContain('/responses/resp_followup/controls');
         expect(posts[0]!.key).toBeTruthy();
@@ -148,20 +133,13 @@ for (const viewportWidth of [390, 1600]) {
           command: { type: 'cancel' },
         });
         expect(posts[1]).toEqual(posts[0]);
-        await page.screenshot({ path: info.outputPath('retrying.png') });
-
-        releaseRetry();
         await expect(ended).toHaveCount(1);
-        await expect(retrying).toHaveCount(0);
-        await expect(statuses.filter({ hasText: /Working|Checking Stop request/ })).toHaveCount(0);
         await expect(page.getByText(/CMA had a problem/)).toHaveCount(0);
-        await expect(page.getByText('Recovery may resend the original Stop request.')).toHaveCount(
-          0,
-        );
-        const recover = page.getByRole('button', { name: 'Try stopping again', exact: true });
         await expect(recover).toBeInViewport();
         await expect(checkStatus(page)).toHaveCount(0);
-        await page.screenshot({ path: info.outputPath('ended.png') });
+        await page.screenshot({ path: info.outputPath('recovery.png') });
+        await page.clock.fastForward(1_001);
+        expect(posts).toHaveLength(2);
         await recover.click();
         await expect.poll(() => posts.length).toBe(3);
         expect(posts[2]).toEqual(posts[0]);
@@ -183,9 +161,6 @@ for (const viewportWidth of [390, 1600]) {
         expect(fixture.errors).toEqual([]);
         expect(fixture.boundary.errors).toEqual([]);
       } finally {
-        releaseFirst();
-        releaseLookup();
-        releaseRetry();
         await fixture.close(page);
       }
     });
@@ -269,6 +244,10 @@ test('LOCAL a follow-up Stop recovers busy on its original request and both tabs
     await expect(stopButton(page)).toBeEnabled();
     await expect.poll(() => fixture.streams.size).toBe(2);
     await stopButton(page).click();
+    await expect(retryStop(page)).toBeEnabled();
+    await page.clock.fastForward(1_001);
+    expect(posts).toHaveLength(1);
+    await retryStop(page).click();
     await expect.poll(() => posts.length).toBe(2);
     expect(posts[0]!.path).toBe('/api/v2/agents/agt_contract/responses/resp_followup/controls');
     expect(posts[0]!.key).toBeTruthy();

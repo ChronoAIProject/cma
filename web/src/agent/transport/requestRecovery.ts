@@ -14,7 +14,6 @@ export interface RequestRecovery {
   retry<T>(
     operation: (retry: number) => Promise<T>,
     retryOnce?: (error: unknown) => boolean,
-    onWait?: (retryAt: number) => void,
   ): Promise<T>;
 }
 
@@ -75,7 +74,6 @@ export async function withRequestRecovery<T>(
     async retry<T>(
       attempt: (retry: number) => Promise<T>,
       retryOnce?: (error: unknown) => boolean,
-      onWait?: (retryAt: number) => void,
     ): Promise<T> {
       let localRetries = 0;
       for (;;) {
@@ -104,7 +102,6 @@ export async function withRequestRecovery<T>(
             throw error;
           }
           timer ??= setTimeout(() => controller.abort(expired()), remaining);
-          onWait?.(performance.now() + delay);
           await wait(delay, controller.signal);
           checkDeadline();
           retries += 1;

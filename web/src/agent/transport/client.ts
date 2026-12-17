@@ -17,7 +17,6 @@ import { IdentityChangedError } from './identity';
 import { inputRetryAt, recoverAgentInput, submitAgentInput } from './submit';
 import { createTransportPreparation } from './preparation';
 import { withRequestRecovery, type RecoveryPolicy, type RequestRecovery } from './requestRecovery';
-import { StopRetryObservation } from './stopRetryObservation';
 import {
   createIdentityGate,
   createIdentityHandoff,
@@ -46,7 +45,6 @@ export class AgentV2Session {
 
   readonly events: Cma['agentEventsV2'];
   readonly responses: Cma['responsesV2'];
-  readonly stopRetry = new StopRetryObservation();
   private firstReplyControls?: V2ResponseControls;
   private entryHandoff?: () => boolean;
   private lastReplay?: { epoch: number; at: number };

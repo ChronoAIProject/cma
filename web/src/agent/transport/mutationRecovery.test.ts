@@ -77,13 +77,14 @@ it.each(['send', 'cancel'] as const)(
   },
 );
 
-it('replays Cancel without observing or retargeting after ambiguous loss', async () => {
+it('replays Cancel only on request and keeps its target after ambiguous loss', async () => {
   const h = await setup();
   h.control.mockRejectedValueOnce(new TypeError('receipt lost'));
-  const operation = cancel(h);
+  await expect(cancel(h)).rejects.toThrow();
   await vi.runAllTimersAsync();
-  await operation;
-  expect(h.observe).toHaveBeenCalledOnce();
+  expect(h.control).toHaveBeenCalledOnce();
+  await recoverV2Control(h.session, new AbortController().signal);
+  expect(h.observe).toHaveBeenCalledTimes(2);
   expect(h.control).toHaveBeenCalledTimes(2);
   const [first, second] = h.control.mock.calls;
   expect(first![0]).toBe(second![0]);
@@ -132,54 +133,35 @@ it.each(['pending', 'conflicted'] as const)(
   },
 );
 
-it.each(['initial', 'manual'] as const)(
-  'bounds the %s Stop click after four transient failures and a conflict',
-  async (mode) => {
+it.each([429, 503] as const)(
+  'does not submit another Stop on its own after a %i',
+  async (status) => {
     const h = await setup();
-    if (mode === 'manual') {
-      h.control.mockResolvedValueOnce(errorResponse(409));
-      await expect(cancel(h)).rejects.toThrow();
-      h.control.mockClear();
-    }
-    h.observe
-      .mockResolvedValueOnce(json(observation('resp_1', 1, mode === 'initial' ? 10 : 12)))
-      .mockImplementation(async () => json(observation('resp_1', 1, 12)));
-    for (let retry = 0; retry < 4; retry += 1) h.control.mockResolvedValueOnce(errorResponse(503));
     h.control
-      .mockResolvedValueOnce(errorResponse(409, 'response_control_conflict'))
+      .mockResolvedValueOnce(errorResponse(status))
+      .mockResolvedValueOnce(errorResponse(status))
       .mockResolvedValueOnce(errorResponse(409, 'response_control_not_admitted'));
-    const operation =
-      mode === 'initial' ? cancel(h) : recoverV2Control(h.session, new AbortController().signal);
-    await vi.runAllTimersAsync();
-    await operation;
+    h.observe
+      .mockResolvedValueOnce(json(observation('resp_1', 1, 10)))
+      .mockImplementation(async () => json(observation('resp_1', 1, 12)));
+    const recover = () => recoverV2Control(h.session, new AbortController().signal);
 
-    expect(h.control).toHaveBeenCalledTimes(7);
-    expect(h.controlLookup).toHaveBeenCalledTimes(mode === 'initial' ? 5 : 6);
-    expect(h.control.mock.calls.slice(0, 6).map(([, init]) => key(init))).toEqual(
-      Array(6).fill('original-key'),
-    );
-    const [, fresh] = h.control.mock.calls[6]!;
+    await expect(cancel(h)).rejects.toBeInstanceOf(ApiError);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(h.control).toHaveBeenCalledOnce();
+    await expect(recover()).rejects.toBeInstanceOf(ApiError);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(h.control).toHaveBeenCalledTimes(2);
+    await recover();
+
+    const [initial, busy, refused, fresh] = h.control.mock.calls.map(([, init]) => init!);
+    expect(h.control).toHaveBeenCalledTimes(4);
+    expect([busy, refused].map(key)).toEqual(['original-key', 'original-key']);
+    expect([busy?.body, refused?.body]).toEqual([initial?.body, initial?.body]);
     expect(key(fresh)).not.toBe('original-key');
     expect(JSON.parse(String(fresh?.body)).expected_agent_revision).toBe(12);
   },
 );
-
-it('does not turn a refusal after ambiguous retry into an automatic fresh-key request', async () => {
-  const h = await setup();
-  h.control
-    .mockRejectedValueOnce(new TypeError('lost'))
-    .mockImplementationOnce(async () => errorResponse(409, 'response_control_not_admitted'));
-  const operation = expect(cancel(h)).rejects.toBeInstanceOf(ApiError);
-  await vi.runAllTimersAsync();
-  await operation;
-  expect(h.observe).toHaveBeenCalledOnce();
-  expect(h.control).toHaveBeenCalledTimes(2);
-  expect(h.control.mock.calls.map(([, init]) => key(init))).toEqual([
-    'original-key',
-    'original-key',
-  ]);
-  expect(h.session.journal.readControl()).toBeNull();
-});
 
 it.each(['steer', 'resolve_approval'] as const)(
   'leaves %s and retained recovery outside automatic mutation retry',
@@ -199,25 +181,19 @@ it.each(['steer', 'resolve_approval'] as const)(
   },
 );
 
-it.each(['send', 'cancel'] as const)(
-  'stops %s retry when navigation aborts during sleep',
-  async (action) => {
-    const h = await setup();
-    const controller = new AbortController();
-    h.post.mockRejectedValueOnce(new TypeError('lost'));
-    h.control.mockRejectedValueOnce(new TypeError('lost'));
-    const result = (
-      action === 'send'
-        ? h.session.send('input', vi.fn(), controller.signal)
-        : cancel(h, controller.signal)
-    ).catch((error: unknown) => error);
-    await vi.advanceTimersByTimeAsync(0);
-    controller.abort();
-    await vi.runAllTimersAsync();
-    expect(await result).toMatchObject({ name: 'AbortError' });
-    expect(action === 'send' ? h.post : h.control).toHaveBeenCalledOnce();
-  },
-);
+it('stops Send retry when navigation aborts during sleep', async () => {
+  const h = await setup();
+  const controller = new AbortController();
+  h.post.mockRejectedValueOnce(new TypeError('lost'));
+  const result = h.session
+    .send('input', vi.fn(), controller.signal)
+    .catch((error: unknown) => error);
+  await vi.advanceTimersByTimeAsync(0);
+  controller.abort();
+  await vi.runAllTimersAsync();
+  expect(await result).toMatchObject({ name: 'AbortError' });
+  expect(h.post).toHaveBeenCalledOnce();
+});
 
 it.each(['account', 'epoch'] as const)(
   'stops exact-intent Send retry after %s changes during sleep',
@@ -301,18 +277,19 @@ it.each(['send', 'cancel'] as const)(
 );
 
 it.each(['account', 'epoch'] as const)(
-  'stops retained Cancel recovery after %s changes during sleep',
+  'stops retained Cancel recovery after %s changes between clicks',
   async (change) => {
     const h = await setup();
     h.control.mockRejectedValueOnce(new TypeError('lost'));
-    const result = cancel(h).catch((error: unknown) => error);
-    await vi.advanceTimersByTimeAsync(0);
+    await expect(cancel(h)).rejects.toThrow();
     if (change === 'account') h.currentUser.mockResolvedValue('bob');
     else {
       clearAgentTransport(sessionStorage);
       agentTransportJournal(sessionStorage, 'alice', 'agt_1').select(true);
     }
-    await vi.runAllTimersAsync();
+    const result = Promise.resolve()
+      .then(() => recoverV2Control(h.session, new AbortController().signal))
+      .catch((error: unknown) => error);
     expect(isIdentityChanged(await result)).toBe(true);
     expect(h.control).toHaveBeenCalledOnce();
   },

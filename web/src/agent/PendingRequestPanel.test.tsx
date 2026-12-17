@@ -206,7 +206,7 @@ it('shows recovery only after the initial matching Stop becomes uncertain', () =
   rerender(
     <AgentCommandNotices
       controller={{ ...held, pending: undefined }}
-      stopRetry={{ phase: 'needs-recovery', automaticRetryEnded: true }}
+      stopRetry={{ phase: 'needs-recovery', statusOnly: false }}
       starting={false}
       unavailable={false}
     />,
