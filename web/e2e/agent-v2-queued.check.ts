@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 import { LocalAgentV2 } from './agent-v2.fixture';
 import { commandStatus } from './agent-v2-command.fixture';
 import './agent-v2-queued-ack.cases';
+import './agent-v2-queued-expiry.cases';
 import './agent-v2-queued-removal.cases';
 import './agent-v2-command-review.cases';
 test('LOCAL: a parked message still needs review after reload without replay or resubmission', async ({
@@ -129,7 +130,7 @@ for (const theme of ['light', 'dark']) {
       await expect(saved).toHaveValue(text);
       await expect(saved).toHaveAttribute('readonly', '');
       await expect(composer).toHaveValue('Keep my separate draft');
-      await expect(page.getByRole('button', { name: 'Remove queued message 1' })).toBeDisabled();
+      await expect(page.getByRole('button', { name: 'Remove queued message 1' })).toHaveCount(0);
       expect(edits).toHaveLength(1);
       await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
       await page.getByRole('button', { name: 'Copy edit', exact: true }).click();

@@ -58,6 +58,7 @@ export function AgentInputQueue({
     <>
       <QueuedInputOutcomes
         items={queue.outcomes}
+        expiryJournal={draftScope?.journal.queuedInputs}
         onRefresh={inputs.refresh}
         error={inputs.error}
         onRestore={readOnly ? undefined : onRestore}
@@ -76,6 +77,7 @@ export function AgentInputQueue({
         onEdit={inputs.edit}
         onRemove={inputs.remove}
         onRecover={inputs.recover}
+        onRefresh={inputs.refresh}
         uploadAttachment={uploadAttachment}
         user={user}
       />

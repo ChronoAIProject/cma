@@ -75,7 +75,10 @@ it.each(['send', 'interrupt'] as const)(
 it('reconciles nine admitted messages across three discovery pages into six deliveries and three expiries', async () => {
   const h = reconciliationHarness();
   h.setRows([1, 2, 3, 4, 5, 6, 7, 8, 9]);
-  const hook = renderHook(() => useQueuedInputs(h.session, true, false, '0', identity));
+  const hook = renderHook(
+    ({ messages }) => useQueuedInputs(h.session, true, false, '0', identity, 0, messages),
+    { initialProps: { messages: empty.messages } },
+  );
   await advance();
   expect(h.list.mock.calls.map(([after]) => after)).toEqual([0, 3, 6]);
   expect(hook.result.current.items).toHaveLength(9);
@@ -86,24 +89,23 @@ it('reconciles nine admitted messages across three discovery pages into six deli
   await advance(2000);
   const view = hook.result.current;
   expect(view.items).toEqual([]);
-  expect(view.outcomes.filter((row) => row.kind === 'completed')).toEqual([]);
+  expect(queuePresentation(empty, [], view).messages).toHaveLength(6);
   expect(view.outcomes.filter((row) => row.kind === 'expired')).toHaveLength(3);
-  const presented = queuePresentation(
-    {
-      ...empty,
-      messages: [1, 2, 3, 4, 5, 6].map((id) => ({
-        id: `event_${id}`,
-        commandId: `cmd_${id}`,
-        role: 'user',
-        content: `Message ${id}`,
-        status: 'complete',
-      })),
-    },
-    [],
-    view,
-  );
+  const messages: ConversationState['messages'] = [1, 2, 3, 4, 5, 6].map((id) => ({
+    id: `event_${id}`,
+    commandId: `cmd_${id}`,
+    responseId: `resp_${id}`,
+    role: 'user',
+    content: `Message ${id}`,
+    status: 'complete',
+  }));
+  hook.rerender({ messages });
+  const presented = queuePresentation({ ...empty, messages }, [], view);
+  expect(presented.messages).toEqual([]);
   expect(presented.outcomes.map((row) => row.commandId)).toEqual(['cmd_7', 'cmd_8', 'cmd_9']);
+  act(() => hook.result.current.refresh());
   await advance(60000);
+  expect(hook.result.current.outcomes.filter((row) => row.kind === 'completed')).toEqual([]);
   expect(h.command).toHaveBeenCalledTimes(9);
   expect(h.fetch.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(0);
   hook.unmount();

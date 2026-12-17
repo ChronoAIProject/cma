@@ -166,7 +166,7 @@ it('shows the confirmed edit in the matching optimistic message after a stale qu
     receipt: { commandId: 'b', responseId: 'resp_other' },
   };
   expect(queuePresentation(active('b'), [otherResponse], control).messages).toEqual([
-    { ...otherResponse, queued: false },
+    otherResponse,
   ]);
 });
 
@@ -269,6 +269,64 @@ it('does not use a previous turn binding to remove another queued entry', () => 
   const stale = { ...active('b'), activeRunId: '2' };
   expect(queuePresentation(stale, [], control).items).toEqual(control.items);
 });
+
+it.each(['exact', 'other response', 'other command'] as const)(
+  'puts review inside the existing recovery row only for the exact pair (%s)',
+  (match) => {
+    const pending = { ...row('b'), needsRecovery: true, pendingEdit: 'Keep my edit' };
+    const review = {
+      ...row(match === 'other command' ? 'c' : 'b'),
+      ...(match === 'other response' ? { responseId: 'resp_other' } : {}),
+      kind: 'review' as const,
+      terminal: false,
+    };
+    const result = queuePresentation(conversation, [], {
+      ...queue([]),
+      items: [pending],
+      outcomes: [review],
+    });
+    expect(result.items).toEqual([match === 'exact' ? { ...pending, needsReview: true } : pending]);
+    expect(result.outcomes).toEqual(match === 'exact' ? [] : [review]);
+  },
+);
+
+it.each([
+  { responseId: 'resp_b', liveOnly: false, recorded: true },
+  { responseId: 'resp_other', liveOnly: false, recorded: false },
+  { responseId: undefined, liveOnly: false, recorded: false },
+  { responseId: 'resp_b', liveOnly: true, recorded: false },
+])(
+  'hides the recovery original only for a recorded matching response (%j)',
+  ({ responseId, liveOnly, recorded }) => {
+    const pending = { ...row('b'), needsRecovery: true, pendingEdit: 'Keep my edit' };
+    const history: ConversationState = {
+      ...conversation,
+      messages: [
+        {
+          id: 'event:4',
+          role: 'user',
+          status: 'complete',
+          commandId: pending.commandId,
+          responseId,
+          content: pending.input,
+          liveOnly,
+        },
+      ],
+    };
+    const result = queuePresentation(history, [], {
+      ...queue([]),
+      items: [pending],
+      outcomes: [{ ...row('b'), kind: 'review', terminal: false }],
+    });
+    expect(result.items).toEqual([
+      {
+        ...pending,
+        needsReview: true,
+        ...(recorded && { originalInHistory: true }),
+      },
+    ]);
+  },
+);
 
 it('retains known queues and recovery while deferring new discovery until an idle Send settles', () => {
   const control = queue(['older', 'new']);
