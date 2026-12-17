@@ -287,7 +287,8 @@ impl ControlPlaneComposition {
             connection_prerequisite.clone(),
         );
         let deliverables = access::deliverables(
-            &stores,
+            stores.sandbox_model.clone(),
+            &config.deployment_id,
             projections.reads(),
             resource_access.clone(),
             documents.clone(),
@@ -313,6 +314,7 @@ impl ControlPlaneComposition {
                 github_connection_approval: config.features.github_connection_approval,
                 requestable_service_catalog: config.features.requestable_service_catalog_v1,
                 runtime_adapter: adapter.clone(),
+                deployment_id: config.deployment_id.clone(),
                 computer_recovery_enabled: config.features.computer_recovery_enabled,
                 recovery_desktop_admitted: config.agent_manager_replicas.is_some(),
             },
