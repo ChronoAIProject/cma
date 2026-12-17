@@ -389,6 +389,7 @@ struct State {
     agent_commands: HashMap<crate::ids::AgentCommandId, super::agent_io::AdmittedAgentCommand>,
     targeted_controls: HashMap<crate::ids::AgentCommandId, super::agent_io::TargetedControlBinding>,
     queued_input_edits: HashMap<crate::ids::AgentCommandId, super::agent_io::QueuedInputBinding>,
+    queued_interrupts: HashMap<crate::ids::AgentCommandId, super::agent_io::QueuedInterruptBinding>,
     queued_cancellations:
         HashMap<crate::ids::AgentCommandId, super::agent_io::QueuedCancellationBinding>,
     command_authorization_audits:

@@ -16,6 +16,28 @@ pub(in super::super) struct ControlPost {
 }
 
 impl ControlPost {
+    pub(super) async fn send_now(
+        store: &Arc<MongoSandboxStore>,
+        agent: &Agent,
+        target: &TargetedResponse,
+        source: &QueuedCancellationTarget,
+    ) -> Self {
+        let mut post = Self::new(store, agent, target, true).await;
+        post.path = format!(
+            "/api/v2/agents/{}/responses/{}/send-now",
+            agent.id, source.response_id
+        );
+        post.body = json!({
+            "source_command_id": source.source_command_id,
+            "expected_command_revision": source.expected_command_revision,
+            "active_response_id": target.response_id,
+            "turn_sequence": target.turn_sequence,
+            "expected_agent_revision": agent.revision,
+        })
+        .to_string();
+        post
+    }
+
     pub(in super::super) async fn new(
         store: &Arc<MongoSandboxStore>,
         agent: &Agent,

@@ -213,6 +213,7 @@ impl AgentCommandService {
             .map_err(crate::resource_access::ResourceAccessError::from)?
             .owner;
         let records = result??;
+        let now = crate::now_rfc3339();
         let mut values = Vec::new();
         for record in records {
             let response_id = record
@@ -226,7 +227,7 @@ impl AgentCommandService {
                 &record,
                 response_id,
             )?;
-            values.push(QueuedInputView::from_record(&record)?);
+            values.push(QueuedInputView::for_actor(&record, &context.actor, &now)?);
         }
         Ok(values)
     }

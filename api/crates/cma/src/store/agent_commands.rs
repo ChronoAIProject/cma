@@ -3,8 +3,8 @@
 
 use layer2_core::ids::AgentCommandId;
 use layer2_core::sandbox::agent_io::{
-    AdmittedAgentCommand, AgentCommandStore, CommandLedgerError, CommandReservation,
-    CommandReservationResult,
+    AdmittedAgentCommand, AdmittedQueuedInterrupt, AgentCommandStore, CommandLedgerError,
+    CommandReservation, CommandReservationResult, QueuedInterruptReservation,
 };
 use mongodb::bson::doc;
 
@@ -203,6 +203,27 @@ impl AgentCommandStore for MongoSandboxStore {
         if result
             .as_ref()
             .is_ok_and(|accepted| !accepted.message.status.is_terminal())
+        {
+            self.notify_agent_command_admitted_for_sandbox(&sandbox_id);
+        }
+        observation.result(&result);
+        result
+    }
+
+    fn supports_queued_interrupt(&self) -> bool {
+        true
+    }
+
+    async fn reserve_queued_interrupt(
+        &self,
+        request: QueuedInterruptReservation,
+    ) -> Result<AdmittedQueuedInterrupt, CommandLedgerError> {
+        let mut observation = crate::telemetry::work::Admission::new("reserve_queued_interrupt");
+        let sandbox_id = request.pair.message.parent.sandbox_id.clone();
+        let result = interrupting_message::queued(self, request).await;
+        if result
+            .as_ref()
+            .is_ok_and(|accepted| !accepted.pair.message.status.is_terminal())
         {
             self.notify_agent_command_admitted_for_sandbox(&sandbox_id);
         }

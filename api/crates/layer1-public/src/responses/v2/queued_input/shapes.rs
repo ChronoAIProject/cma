@@ -15,6 +15,8 @@ pub struct V2QueuedInputItem {
     pub command_revision: u64,
     pub text: String,
     pub editable: bool,
+    /// Item eligibility only. Also require the active turn's runtime_support.send_now.
+    pub send_now_eligible: bool,
 }
 impl From<QueuedInputView> for V2QueuedInputItem {
     fn from(value: QueuedInputView) -> Self {
@@ -23,6 +25,7 @@ impl From<QueuedInputView> for V2QueuedInputItem {
             command_revision: value.command_revision,
             text: value.text,
             editable: value.editable,
+            send_now_eligible: value.send_now_eligible,
         }
     }
 }

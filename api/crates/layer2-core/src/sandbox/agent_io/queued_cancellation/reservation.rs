@@ -115,7 +115,17 @@ impl QueuedCancellationReservation {
         response: &mut AdmittedAgentCommand,
         lane: &mut CommandLane,
     ) -> Result<(), CommandLedgerError> {
-        if response.revision != self.target.expected_command_revision
+        self.target.cancel(response, lane)
+    }
+}
+
+impl QueuedCancellationTarget {
+    pub(in crate::sandbox::agent_io) fn cancel(
+        &self,
+        response: &mut AdmittedAgentCommand,
+        lane: &mut CommandLane,
+    ) -> Result<(), CommandLedgerError> {
+        if response.revision != self.expected_command_revision
             || !queued_cancellation_eligible(response)
         {
             return Err(CommandLedgerError::Conflict);
@@ -143,7 +153,9 @@ impl QueuedCancellationReservation {
         response.work.lease = None;
         response.validate()
     }
+}
 
+impl QueuedCancellationReservation {
     pub fn bind(
         &self,
         record: AdmittedAgentCommand,

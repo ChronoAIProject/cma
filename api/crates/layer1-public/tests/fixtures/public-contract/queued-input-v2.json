@@ -39,7 +39,8 @@
               },
               "command_revision": 1,
               "text": "Private source input",
-              "editable": true
+              "editable": true,
+              "send_now_eligible": true
             }
           ],
           "next_after": null
@@ -230,7 +231,8 @@
               },
               "command_revision": 2,
               "text": "Revised input\n<attachment>new</attachment>",
-              "editable": true
+              "editable": true,
+              "send_now_eligible": true
             }
           ],
           "next_after": null
@@ -962,7 +964,8 @@
               },
               "command_revision": 3,
               "text": "Latest input",
-              "editable": true
+              "editable": true,
+              "send_now_eligible": true
             }
           ],
           "next_after": null

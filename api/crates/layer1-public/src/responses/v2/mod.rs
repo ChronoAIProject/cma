@@ -44,6 +44,7 @@ mod read_cycle;
 pub(crate) use read_cycle::recover_after_custody_loss;
 mod read_query;
 pub use read_query::validate_response_read_query;
+mod send_now;
 mod sender_context;
 mod shared_projection;
 mod stream;
@@ -201,6 +202,10 @@ pub fn router(state: ResponsesV2State) -> Router {
             post(queued_input::submit),
         )
         .route(
+            "/api/v2/agents/{agent_id}/responses/{response_id}/send-now",
+            post(send_now::submit),
+        )
+        .route(
             "/api/v2/agents/{agent_id}/responses/{response_id}/interrupt",
             post(interruption::submit),
         )
@@ -278,6 +283,7 @@ pub(super) fn document() -> utoipa::openapi::OpenApi {
             queued_cancellation::submit,
             queued_input::list,
             queued_input::submit,
+            send_now::submit,
             conversation::retrieve,
             conversation::items
         ),

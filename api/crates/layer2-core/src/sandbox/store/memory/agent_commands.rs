@@ -114,6 +114,17 @@ pub(super) fn settle_workspace_delete_commands(
 
 #[async_trait]
 impl AgentCommandStore for InMemorySandboxStore {
+    fn supports_queued_interrupt(&self) -> bool {
+        true
+    }
+
+    async fn reserve_queued_interrupt(
+        &self,
+        request: crate::sandbox::agent_io::QueuedInterruptReservation,
+    ) -> Result<crate::sandbox::agent_io::AdmittedQueuedInterrupt, CommandLedgerError> {
+        super::queued_interrupts::reserve(self, request)
+    }
+
     async fn reserve_interrupting_message(
         &self,
         request: crate::sandbox::agent_io::InterruptingMessageReservation,
@@ -354,6 +365,9 @@ pub(super) fn reserve(
     }
     let key = (request.scope(), request.key_sha256.clone());
     if let Some(id) = state.agent_command_keys.get(&key) {
+        if state.queued_interrupts.contains_key(id) {
+            return Err(CommandLedgerError::IdempotencyConflict);
+        }
         let current = state
             .agent_commands
             .get(id)

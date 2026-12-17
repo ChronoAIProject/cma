@@ -1,8 +1,8 @@
 use crate::sandbox::agent_io::{
-    validate_command_reservation_policy, AdmittedInterruptingMessage, CommandLedgerError,
-    CommandReservationResult, InterruptingMessageReservation,
+    validate_command_reservation_policy, AdmittedAgentCommand, AdmittedInterruptingMessage,
+    CommandLedgerError, CommandReservationResult, InterruptingMessageReservation,
 };
-use crate::sandbox::store::InMemorySandboxStore;
+use crate::sandbox::store::{InMemorySandboxStore, State};
 
 pub(super) fn reserve(
     store: &InMemorySandboxStore,
@@ -10,6 +10,27 @@ pub(super) fn reserve(
 ) -> Result<AdmittedInterruptingMessage, CommandLedgerError> {
     request.validate()?;
     let mut state = store.lock();
+    let (existing, target) = inspect(&state, &request)?;
+    if let Some(existing) = existing {
+        if state
+            .queued_interrupts
+            .contains_key(&existing.control.binding.command_id)
+        {
+            return Err(CommandLedgerError::IdempotencyConflict);
+        }
+        return Ok(existing);
+    }
+    let mut candidate = state.clone();
+    let result = stage(&mut candidate, &request, &target)?;
+    request.require_current_authority()?;
+    *state = candidate;
+    Ok(result)
+}
+
+pub(super) fn inspect(
+    state: &State,
+    request: &InterruptingMessageReservation,
+) -> Result<(Option<AdmittedInterruptingMessage>, AdmittedAgentCommand), CommandLedgerError> {
     let control_key = (
         request.control.command.scope(),
         request.control.command.key_sha256.clone(),
@@ -47,7 +68,7 @@ pub(super) fn reserve(
         .ok_or(CommandLedgerError::NotFound)?;
     request.validate_current(agent, parent)?;
     for reservation in [&request.control.command, &request.message] {
-        super::bindings::require_conversation_authority(&state, reservation.binding.as_ref())
+        super::bindings::require_conversation_authority(state, reservation.binding.as_ref())
             .map_err(|_| CommandLedgerError::Conflict)?;
         validate_command_reservation_policy(
             reservation,
@@ -55,47 +76,30 @@ pub(super) fn reserve(
             state.resource_policies.get(&parent.id),
         )?;
     }
-    let mut sources = state.agent_commands.values().filter(|record| {
-        record.receipt.response_id.as_ref() == Some(&request.control.target.response_id)
-    });
-    let source = sources
-        .next()
-        .cloned()
-        .ok_or(CommandLedgerError::NotFound)?;
-    if sources.next().is_some() {
-        return Err(CommandLedgerError::Corrupt);
-    }
-    request.control.validate_source(agent, &source)?;
-    if let Some(existing) = existing {
+    let source = super::targeted_controls::response(state, &request.control)?;
+    if let Some(existing) = &existing {
+        request.control.validate_source(agent, &source)?;
         existing
             .control
             .binding
             .validate_response(&existing.control.record, &source)?;
         request.require_current_authority()?;
-        return Ok(existing);
+    } else {
+        request.control.validate_target(agent, &source)?;
     }
-    request.control.validate_target(agent, &source)?;
-    let mut candidate = state.clone();
-    let CommandReservationResult::Created(control) =
-        super::agent_commands::reserve(&mut candidate, &request.control.command)?
-    else {
-        return Err(CommandLedgerError::IdempotencyConflict);
-    };
-    let control = request.control.bind(*control, &source)?;
-    if candidate
-        .targeted_controls
-        .insert(control.binding.command_id.clone(), control.binding.clone())
-        .is_some()
-    {
-        return Err(CommandLedgerError::Corrupt);
-    }
+    Ok((existing, source))
+}
+
+pub(super) fn stage(
+    candidate: &mut State,
+    request: &InterruptingMessageReservation,
+    source: &AdmittedAgentCommand,
+) -> Result<AdmittedInterruptingMessage, CommandLedgerError> {
+    let control = super::targeted_controls::stage(candidate, &request.control, source)?;
     let CommandReservationResult::Created(message) =
-        super::agent_commands::reserve(&mut candidate, &request.message)?
+        super::agent_commands::reserve(candidate, &request.message)?
     else {
         return Err(CommandLedgerError::IdempotencyConflict);
     };
-    let result = request.replay(control, *message)?;
-    request.require_current_authority()?;
-    *state = candidate;
-    Ok(result)
+    request.replay(control, *message)
 }
