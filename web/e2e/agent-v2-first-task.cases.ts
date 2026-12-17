@@ -4,7 +4,7 @@ import { cursor, LocalAgentV2 } from './agent-v2.fixture';
 const agentId = 'agt_contract';
 const original = 'Review the sample release notes.';
 const draft = 'Check the new links only.';
-const failure = { class: 'fixture_failure', detail: 'Example turn failure.' };
+const failure = { class: 'upstream_timeout', detail: 'Example turn failure.' };
 
 function readyAfterFailure(fixture: LocalAgentV2, turn?: number) {
   const detail = fixture.boundary.agent;
@@ -101,6 +101,7 @@ test('LOCAL: a ready Agent opens while a long failed first turn is still loading
   baseURL,
 }, info) => {
   const fixture = new LocalAgentV2();
+  const nextDraft = 'Keep this second follow-up.';
   const viewport = info.project.use.viewport || { width: 320, height: 568 };
   await page.setViewportSize(viewport);
   const through = 384 * 32;
@@ -194,26 +195,47 @@ test('LOCAL: a ready Agent opens while a long failed first turn is still loading
     expect(before.y).toBeGreaterThanOrEqual(0);
     expect(before.x + before.width).toBeLessThanOrEqual(viewport.width);
     expect(before.y + before.height).toBeLessThanOrEqual(viewport.height);
+    expect(
+      await send(page).evaluate((button) => {
+        const box = button.getBoundingClientRect();
+        const points = [
+          [0.5, 0.5],
+          [0.2, 0.2],
+          [0.8, 0.2],
+          [0.2, 0.8],
+          [0.8, 0.8],
+        ] as const;
+        return points.every(([x, y]) =>
+          button.contains(
+            document.elementFromPoint(box.left + x * box.width, box.top + y * box.height),
+          ),
+        );
+      }),
+    ).toBe(true);
+    await expect(composer(page)).toBeFocused();
     expect(fixture.writes).toEqual([]);
     await info.attach('history-pending', {
       body: await page.screenshot({ fullPage: true }),
       contentType: 'image/png',
     });
+    await send(page).click();
+    await expect.poll(() => fixture.writes.map(({ body }) => body.input)).toEqual([draft]);
+    await expect(composer(page)).toHaveValue('');
+    await composer(page).fill(nextDraft);
+    await expect.poll(() => send(page).boundingBox()).toEqual(before);
     expect(pages).toBe(2);
     release();
     await expect(page.getByText(original, { exact: true })).toBeVisible({ timeout: 20_000 });
     expect(pages).toBe(through / 32);
-    await expect(notice(page, 'Agent run failed')).toHaveCount(1);
+    await expect(page.getByRole('article', { name: 'Service request timed out' })).toHaveCount(1);
     await expect(notice(page)).toHaveCount(0);
-    await expect(composer(page)).toHaveValue(draft);
+    await expect(composer(page)).toHaveValue(nextDraft);
+    await expect(composer(page)).toBeFocused();
     await expect.poll(() => send(page).boundingBox()).toEqual(before);
     await info.attach('history-settled', {
       body: await page.screenshot({ fullPage: true }),
       contentType: 'image/png',
     });
-    expect(fixture.writes).toEqual([]);
-    await send(page).click();
-    await expect.poll(() => fixture.writes.map(({ body }) => body.input)).toEqual([draft]);
     expect(fixture.writes.map(({ body }) => body.input)).toEqual([draft]);
     expect(fixture.boundary.writes).toEqual([]);
     expect(fixture.errors).toEqual([]);
