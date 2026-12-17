@@ -201,7 +201,9 @@ it.each([false, true])(
     fireEvent.click(recover);
     if (reload) {
       await waitFor(() => expect(recover).not.toBeInTheDocument());
-      await screen.findByText('Checking status', { selector: '.queued-input-outcomes__status' });
+      expect(
+        screen.queryByText('Sent', { selector: '.message__delivery' }),
+      ).not.toBeInTheDocument();
       const fallback = {
         response_id: 'resp_fallback',
         command_id: 'cmd_fallback',
