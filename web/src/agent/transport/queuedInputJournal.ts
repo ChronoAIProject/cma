@@ -376,6 +376,25 @@ export class QueuedInputJournal {
     );
   }
 
+  dismissedExpiries(): ReadonlySet<string> {
+    this.current();
+    const stored: unknown = JSON.parse(
+      this.storage.getItem(`${this.key}:dismissed-expiries`) ?? '[]',
+    );
+    return new Set(
+      Array.isArray(stored)
+        ? stored.filter((entry): entry is string => typeof entry === 'string')
+        : [],
+    );
+  }
+
+  dismissExpiries(keys: readonly string[]) {
+    this.storage.setItem(
+      `${this.key}:dismissed-expiries`,
+      JSON.stringify([...new Set([...this.dismissedExpiries(), ...keys])]),
+    );
+  }
+
   dismissUnappliedEdit(key: string): void {
     const drafts = this.unappliedEdits();
     this.storage.setItem(

@@ -1,12 +1,16 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
+import { agentTransportJournal } from './transport/journal';
 import { v2CommandStatus } from '../api-client/responses-v2/controls-types';
 import { attachmentMarker } from './attachments';
 import { QueuedInputOutcomes } from './QueuedInputOutcomes';
 import { commandOutcome, type QueuedInputOutcome } from './transport/queuedCommandOutcomes';
 import { status } from './transport/queuedReconciliation.fixture';
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  sessionStorage.clear();
+});
 
 const expired = (input?: string): QueuedInputOutcome => ({
   commandId: 'command',
@@ -62,10 +66,11 @@ it.each([
   expect(restore).not.toHaveBeenCalled();
 });
 
-it.each([undefined, '', ' \n '])('explains unavailable text without inventing it (%s)', (text) => {
+it.each([undefined, '', ' \n '])('summarizes an expiry with no content (%s)', (text) => {
   render(<QueuedInputOutcomes items={[expired(text)]} onRefresh={vi.fn()} onRestore={vi.fn()} />);
-  expect(screen.getByText('Message text is unavailable. It cannot be restored.')).toBeVisible();
-  expect(screen.queryByRole('button')).not.toBeInTheDocument();
+  expect(screen.getByText('Earlier message expired')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Dismiss', exact: true })).toBeEnabled();
+  expect(screen.queryByRole('button', { name: 'Restore to draft' })).not.toBeInTheDocument();
 });
 
 it.each([
@@ -105,4 +110,62 @@ it('keeps the original readable text when clipboard access fails', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Copy message' }));
   await screen.findByText('Could not copy. Select the message text and copy it manually.');
   expect(screen.getByText('Keep me')).toBeVisible();
+});
+
+it('dismisses only the shown empty expiries and retains that dismissal after reopening', () => {
+  const journal = agentTransportJournal(sessionStorage, 'owner', 'agt_1');
+  journal.select(true);
+  const textless = [expired(), { ...expired(), commandId: 'second', responseId: 'response_2' }];
+  const readable = {
+    ...expired('Copy this message'),
+    commandId: 'third',
+    responseId: 'response_3',
+  };
+  const attachmentOnly = {
+    ...expired(
+      attachmentMarker +
+        JSON.stringify([
+          {
+            name: 'budget.txt',
+            path: '/home/attachments/budget',
+            media_type: 'text/plain',
+            size_bytes: 6,
+          },
+        ]),
+    ),
+    commandId: 'fourth',
+    responseId: 'response_4',
+  };
+  const draw = (items = [...textless, readable, attachmentOnly]) => (
+    <QueuedInputOutcomes
+      items={items}
+      expiryJournal={agentTransportJournal(sessionStorage, 'owner', 'agt_1').queuedInputs}
+      onRefresh={vi.fn()}
+      onRestore={vi.fn()}
+    />
+  );
+  const first = render(draw());
+  expect(screen.getAllByText('Earlier message expired')).toHaveLength(1);
+  fireEvent.click(screen.getByRole('button', { name: 'Dismiss', exact: true }));
+  expect(screen.queryByText('Earlier message expired')).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Restore to draft' })).toBeEnabled();
+  expect(screen.getByText('budget.txt')).toBeVisible();
+  first.unmount();
+
+  const reloaded = render(draw());
+  expect(screen.queryByText('Earlier message expired')).not.toBeInTheDocument();
+  expect(screen.getByText('Copy this message')).toBeVisible();
+  reloaded.rerender(
+    draw([
+      ...textless,
+      readable,
+      attachmentOnly,
+      {
+        ...expired(),
+        commandId: 'fifth',
+        responseId: 'response_5',
+      },
+    ]),
+  );
+  expect(screen.getByText('Earlier message expired')).toBeVisible();
 });

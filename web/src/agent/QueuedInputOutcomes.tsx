@@ -1,10 +1,13 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { AsyncStatus } from '../ui/AsyncStatus';
-import { Button } from '../ui/Button';
+import { Button, PressButton } from '../ui/Button';
+import { focusTarget } from '../ui/focus';
 import { IconCloseOutline16 } from '../ui/icons';
 import { UserMessage } from './UserMessage';
 import { presentUserMessage } from './attachments';
 import { queuedOutcomeText, type QueuedInputOutcome } from './transport/queuedCommandOutcomes';
+import type { QueuedInputJournal } from './transport/queuedInputJournal';
+import styles from './QueuedInputOutcomes.module.css';
 import './QueuedInputOutcomes.css';
 import { ExpiredMessageActions } from './ExpiredMessageActions';
 
@@ -14,15 +17,38 @@ export function QueuedInputOutcomes({
   error,
   onRestore,
   restoreDisabled,
+  expiryJournal,
 }: {
   readonly error?: string;
   readonly items: readonly QueuedInputOutcome[];
   readonly onRefresh: () => void;
   readonly onRestore?: (text: string) => void;
   readonly restoreDisabled?: boolean;
+  readonly expiryJournal?: Pick<QueuedInputJournal, 'dismissedExpiries' | 'dismissExpiries'>;
 }) {
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(new Set());
+  const savedDismissals = useMemo(() => {
+    try {
+      return expiryJournal?.dismissedExpiries();
+    } catch {
+      return undefined;
+    }
+  }, [expiryJournal]);
+  const [expiryDismissals, setExpiryDismissals] = useState<{
+    journal: typeof expiryJournal;
+    keys: ReadonlySet<string>;
+  }>();
+  const hiddenExpiries =
+    expiryDismissals?.journal === expiryJournal
+      ? (expiryDismissals?.keys ?? savedDismissals)
+      : savedDismissals;
+  const expiryKeys: string[] = [];
   const shown = items.flatMap((item) => {
+    if (item.kind === 'expired' && item.terminal && !item.input?.trim()) {
+      const key = JSON.stringify([item.commandId, item.responseId]);
+      if (!hiddenExpiries?.has(key)) expiryKeys.push(key);
+      return [];
+    }
     if (item.kind === 'failed' && dismissed.has(item.commandId)) return [];
     const message = queuedOutcomeText[item.kind];
     return message === undefined ? [] : [{ ...item, message }];
@@ -43,6 +69,33 @@ export function QueuedInputOutcomes({
             </Button>
           ) : null}
         </section>
+      ) : null}
+      {expiryKeys.length ? (
+        <div className={styles.expiry}>
+          <AsyncStatus as="span" kind="complete" message="Earlier message expired" />
+          <PressButton
+            onPress={({ target }) => {
+              try {
+                expiryJournal?.dismissExpiries(expiryKeys);
+              } catch {
+                // Keep the dismissal for this visit if the tab cannot save it.
+              }
+              setExpiryDismissals({
+                journal: expiryJournal,
+                keys: new Set([...(hiddenExpiries ?? []), ...expiryKeys]),
+              });
+              if (target === target.ownerDocument.activeElement)
+                focusTarget(
+                  target
+                    .closest('[data-active-conversation]')
+                    ?.querySelector<HTMLTextAreaElement>('.agent-composer textarea:not(:disabled)'),
+                  { preventScroll: true },
+                );
+            }}
+          >
+            Dismiss
+          </PressButton>
+        </div>
       ) : null}
       {error ? (
         <p className="queued-messages__error">
