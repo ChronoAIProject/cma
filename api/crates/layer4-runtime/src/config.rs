@@ -59,7 +59,7 @@ impl RuntimeConfig {
     pub(crate) fn configure_stale_turn_seal(&mut self, control_authenticated: bool) {
         // Agent Manager qualifies the running image and checks the current
         // writer before invoking the seal on the native transport.
-        if control_authenticated && !self.machine_included {
+        if control_authenticated {
             self.process_env
                 .entry(crate::bridge::STALE_TURN_SEAL_FLAG.into())
                 .or_insert_with(|| "1".into());
