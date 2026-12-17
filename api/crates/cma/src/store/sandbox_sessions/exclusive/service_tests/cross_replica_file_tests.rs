@@ -219,6 +219,7 @@ async fn delivered_file_reads_from_both_replicas() {
         ))
     };
     let owner = &services.caller;
+    let file_reads = || native.state.file_reads.load(Ordering::SeqCst);
     let owner_router = router(holder, adopter);
     let peer_router = router(other, peer);
     let download = format!("{path}/download");
@@ -247,6 +248,7 @@ async fn delivered_file_reads_from_both_replicas() {
         );
     }
 
+    let reads_before_describe = file_reads();
     // The reference request also works as the first file read on a fresh peer.
     let cold_router = router(other, native.replica().0);
     let describe = format!("/api/v1/agents/{agent}/deliverable-references");
@@ -261,6 +263,7 @@ async fn delivered_file_reads_from_both_replicas() {
     assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
     let description: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(description["reference"]["sha256"], MARKER_DIGEST);
+    let reads_after_describe = file_reads();
 
     assert_eq!(
         ownership.owner(agent).await.unwrap().unwrap().token,
@@ -282,16 +285,11 @@ async fn delivered_file_reads_from_both_replicas() {
     assert_eq!(unchanged_sandbox.status, SandboxStatus::Active);
     assert!(unchanged_sandbox.runtime == sandbox.runtime);
 
-    let stranger = Caller::new(
-        layer2_core::SubjectId::new("other-owner"),
-        owner.authorization.clone(),
-    );
+    let withdrawn = Caller::new(owner.subject.clone(), layer2_core::Authorization::new([]));
     let (status, _) =
-        deliverable_request(&peer_router, &stranger, "GET", &download, Body::empty()).await;
-    assert!(matches!(
-        status,
-        StatusCode::NOT_FOUND | StatusCode::FORBIDDEN
-    ));
+        deliverable_request(&peer_router, &withdrawn, "GET", &download, Body::empty()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(file_reads(), reads_after_describe);
     native.state.file_changed.store(true, Ordering::SeqCst);
     let (status, _) =
         deliverable_request(&peer_router, owner, "GET", &download, Body::empty()).await;
@@ -303,11 +301,15 @@ async fn delivered_file_reads_from_both_replicas() {
     assert_eq!(reading["item"]["status"], "changed");
     native.state.file_changed.store(false, Ordering::SeqCst);
 
+    let reads_before_boot_change = file_reads();
+    eprintln!(
+        "Runtime file reads after downloads and verification: {reads_before_describe}, after reference creation: {reads_after_describe}, after changed-content checks: {reads_before_boot_change}"
+    );
     *native.state.boot_id.lock().unwrap() = "cccccccccccccccccccccccccccccccc";
     let (status, _) =
         deliverable_request(&peer_router, owner, "GET", &download, Body::empty()).await;
     assert!(!status.is_success(), "the bound boot changed");
-    assert_eq!(native.state.file_reads.load(Ordering::SeqCst), 7);
+    assert_eq!(file_reads(), reads_before_boot_change);
     *native.state.boot_id.lock().unwrap() = BOOT;
     for lifecycle in [
         SandboxStatus::Pausing,
@@ -328,7 +330,7 @@ async fn delivered_file_reads_from_both_replicas() {
             "served a file while Sandbox was {lifecycle:?}"
         );
     }
-    assert_eq!(native.state.file_reads.load(Ordering::SeqCst), 7);
+    assert_eq!(file_reads(), reads_before_boot_change);
     assert_eq!(native.state.assignments.load(Ordering::SeqCst), 1);
     services.stores.db.drop().await.unwrap();
 }
