@@ -303,6 +303,7 @@ async fn delivered_file_reads_from_both_replicas() {
     native.state.file_changed.store(false, Ordering::SeqCst);
 
     let reads_before_boot_change = file_reads();
+    assert_eq!(reads_before_boot_change, 8);
     eprintln!(
         "Runtime file reads after downloads and verification: {reads_before_describe}, after reference creation: {reads_after_describe}, after changed-content checks: {reads_before_boot_change}"
     );
