@@ -102,7 +102,7 @@ async function submitV2ControlAttempt(
   }
   const saved = session.journal.readStopRecovery(intent);
   if (saved?.phase === 'refused') return replaceRefusedStop(session, intent, recovery);
-  if (saved?.phase === 'conflict' || saved?.phase === 'reconciled')
+  if (saved?.phase === 'conflict' || stopRecoveryIsReadOnly(saved))
     return recoverStopConflict(session, intent, recovery);
   try {
     return await send(session, intent, recovery, {
@@ -230,7 +230,7 @@ export async function recoverV2Control(
         await replaceRefusedStop(session, intent, recovery);
         return;
       }
-      if (saved?.phase === 'conflict' || saved?.phase === 'reconciled') {
+      if (saved?.phase === 'conflict' || stopRecoveryIsReadOnly(saved)) {
         await recoverStopConflict(session, intent, recovery);
         return;
       }
@@ -474,17 +474,16 @@ async function send(
     });
     lookupReceipt = true;
   };
-  const beforeStopDispatch = () => {
-    requireRetained();
-    if (options.reconcileConflict) {
-      if (session.journal.advanceStopRecovery(intent, 'reconciled')) return;
-    } else {
-      const saved = session.journal.readStopRecovery(intent);
-      if (!saved || saved.phase === 'pending') return;
-    }
-    throw new Error('The retained control changed while its receipt was being recovered.');
-  };
   const sendAttempt = async () => {
+    let stopDispatched = false;
+    const beforeStopDispatch = () => {
+      requireRetained();
+      // A reload or failed outcome write leaves this request available for status checks.
+      const phase = options.reconcileConflict ? 'reconciled' : 'sending';
+      if (!session.journal.advanceStopRecovery(intent, phase))
+        throw new Error('The retained control changed while its receipt was being recovered.');
+      stopDispatched = true;
+    };
     if (accepted === undefined) {
       await authorizeRetained();
       if (busy) observe?.({ phase: 'retrying' });
@@ -511,10 +510,14 @@ async function send(
           );
         } catch (error) {
           busy ||= observe !== undefined && busyResponseControl(error);
-          if (cancel && isControlConflict(error))
-            session.journal.advanceStopRecovery(intent, 'conflict');
-          if (cancel && controlNotAdmitted(error))
-            session.journal.advanceStopRecovery(intent, 'refused');
+          if (stopDispatched) {
+            if (controlNotAdmitted(error)) session.journal.advanceStopRecovery(intent, 'refused');
+            else if (!options.reconcileConflict) {
+              if (isControlConflict(error)) session.journal.advanceStopRecovery(intent, 'conflict');
+              else if (!isDefinitiveRefusal(error))
+                session.journal.advanceStopRecovery(intent, 'pending');
+            }
+          }
           // Generic conflicts can hide an already-admitted receipt behind a fresh
           // authority/revision fence, including browser transport retries. Only a
           // definitive no-admission code or invalid body permits replacement.

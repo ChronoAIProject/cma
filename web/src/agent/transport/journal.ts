@@ -91,7 +91,18 @@ export function readRetainedPromptIntent(storage: BrowserStorage, user: string, 
     .read();
 }
 
-type StopRecoveryPhase = 'pending' | 'conflict' | 'reconciled' | 'refused';
+type StopRecoveryPhase = 'pending' | 'sending' | 'conflict' | 'reconciled' | 'refused';
+
+const stopRecoveryTransitions: Readonly<Record<StopRecoveryPhase, readonly StopRecoveryPhase[]>> = {
+  pending: ['sending'],
+  sending: ['pending', 'conflict', 'refused'],
+  conflict: ['reconciled'],
+  reconciled: ['refused'],
+  refused: [],
+};
+const stopRecoveryPhaseWidth = Math.max(
+  ...Object.keys(stopRecoveryTransitions).map((phase) => phase.length),
+);
 
 interface StopRecovery {
   readonly sourceCommandId?: string;
@@ -100,6 +111,7 @@ interface StopRecovery {
 
 export function stopRecoveryIsReadOnly(recovery: StopRecovery | undefined): boolean {
   return (
+    recovery?.phase === 'sending' ||
     recovery?.phase === 'reconciled' ||
     (recovery?.phase === 'conflict' && recovery.sourceCommandId === undefined)
   );
@@ -296,21 +308,19 @@ export class AgentTransportJournal {
     if (control.body.command.type !== 'cancel' || control.commandId !== null) return;
     const raw = this.storage.getItem(this.stopRecoveryKey(control));
     if (raw === null) return;
-    const data: StopRecovery = JSON.parse(raw);
+    const data = JSON.parse(raw) as { phase?: unknown; sourceCommandId?: unknown } | null;
+    const phase = typeof data?.phase === 'string' ? data.phase.trimEnd() : '';
     if (
       !data ||
-      !['pending', 'conflict', 'reconciled', 'refused'].includes(data.phase) ||
+      !Object.hasOwn(stopRecoveryTransitions, phase) ||
       (data.sourceCommandId !== undefined &&
         (typeof data.sourceCommandId !== 'string' || !data.sourceCommandId.trim()))
     )
       throw storageFailure();
-    return data;
+    return { sourceCommandId: data.sourceCommandId, phase: phase as StopRecoveryPhase };
   }
 
-  advanceStopRecovery(
-    control: ControlRecord,
-    phase: Exclude<StopRecoveryPhase, 'pending'>,
-  ): boolean {
+  advanceStopRecovery(control: ControlRecord, phase: StopRecoveryPhase): boolean {
     const current = this.readControl();
     if (
       current?.body.command.type !== 'cancel' ||
@@ -319,17 +329,21 @@ export class AgentTransportJournal {
     )
       return false;
     const previous = this.readStopRecovery(current);
-    if (phase === 'conflict' && previous?.phase && previous.phase !== 'pending') return false;
-    if (phase === 'reconciled' && previous?.phase !== 'conflict') return false;
-    this.storage.setItem(this.stopRecoveryKey(current), JSON.stringify({ ...previous, phase }));
+    if (!stopRecoveryTransitions[previous?.phase ?? 'pending'].includes(phase)) return false;
+    this.writeStopRecovery(current, { ...previous, phase });
     return true;
   }
 
-  private rememberStopSource(control: ControlRecord, sourceCommandId: string): void {
+  private writeStopRecovery(control: ControlRecord, recovery: StopRecovery): void {
+    // Reserve enough space before dispatch for every later phase of this exact request.
     this.storage.setItem(
       this.stopRecoveryKey(control),
-      JSON.stringify({ sourceCommandId, phase: 'pending' }),
+      JSON.stringify({ ...recovery, phase: recovery.phase.padEnd(stopRecoveryPhaseWidth) }),
     );
+  }
+
+  private rememberStopSource(control: ControlRecord, sourceCommandId: string): void {
+    this.writeStopRecovery(control, { sourceCommandId, phase: 'pending' });
   }
 
   recordSpendingDispatch(kind: 'interrupt' | 'steer', key: string, prepare: () => void): void {

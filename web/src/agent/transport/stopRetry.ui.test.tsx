@@ -380,6 +380,70 @@ it.each(['directly', 'during reconciliation'] as const)(
   },
 );
 
+it('preserves the one exact reconciliation when a conflict fills browser storage', async () => {
+  const { h, mount } = fixture();
+  const filler = 'quota-fixture';
+  h.control.mockImplementationOnce(async () => {
+    let stored = 0;
+    for (let index = 0; index < sessionStorage.length; index += 1) {
+      const key = sessionStorage.key(index)!;
+      stored += key.length + sessionStorage.getItem(key)!.length;
+    }
+    sessionStorage.setItem(filler, 'x'.repeat(5_000_000 - stored - filler.length));
+    expect(() => sessionStorage.setItem('over-quota', 'x')).toThrow();
+    return stopConflict();
+  });
+  h.control.mockImplementation(async () => stopConflict());
+
+  const first = mount();
+  await clickStop(h);
+  first.unmount();
+  sessionStorage.removeItem(filler);
+  vi.useRealTimers();
+
+  const reopened = mount();
+  const action = await screen.findByRole('button', { name: /^(Check status|Try stopping again)$/ });
+  await act(async () => fireEvent.click(action));
+  expect(h.control).toHaveBeenCalledTimes(2);
+  expect(screen.getByRole('button', { name: 'Check status' })).toBeEnabled();
+  reopened.unmount();
+});
+
+it('checks status after a failed refusal write without sending the refused revision after reload', async () => {
+  const { h, target, mount } = fixture();
+  const write = Storage.prototype.setItem;
+  vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (
+    this: Storage,
+    key: string,
+    value: string,
+  ) {
+    if (key.includes(':stop-recovery:') && JSON.parse(value).phase.trimEnd() === 'refused')
+      throw new DOMException('Write failed', 'QuotaExceededError');
+    write.call(this, key, value);
+  });
+  h.control.mockResolvedValueOnce(stopConflict('response_control_not_admitted'));
+  h.observe
+    .mockResolvedValueOnce(json(observation(target.response_id, 3, 10, target.command_id)))
+    .mockImplementation(async () =>
+      json(observation(target.response_id, 3, 13, target.command_id)),
+    );
+
+  const first = mount();
+  await clickStop(h);
+  expect(h.control).toHaveBeenCalledOnce();
+  first.unmount();
+  vi.useRealTimers();
+
+  const reopened = mount();
+  const action = await screen.findByRole('button', { name: /^(Check status|Try stopping again)$/ });
+  const lookupCount = h.controlLookup.mock.calls.length;
+  await act(async () => fireEvent.click(action));
+  expect(h.control).toHaveBeenCalledOnce();
+  expect(h.controlLookup).toHaveBeenCalledTimes(lookupCount + 1);
+  expect(screen.getByRole('button', { name: 'Check status' })).toBeEnabled();
+  reopened.unmount();
+});
+
 it('offers a read-only status check for a legacy Stop after a conflict', async () => {
   const { h, target, mount } = fixture();
   const journal = agentTransportJournal(sessionStorage, 'alice', 'agt_1');
