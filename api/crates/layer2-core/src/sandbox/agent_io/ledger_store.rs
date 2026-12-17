@@ -308,7 +308,7 @@ impl DirectPersonalCommandRequest {
             authority_deadline: self.authority_deadline,
             admission_audit: Some(audit),
         }
-        .with_revival_deadline())
+        .with_admission_queue_deadline(agent))
     }
 }
 

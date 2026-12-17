@@ -379,6 +379,9 @@ mod admission_recovery;
 #[path = "command_funding_dispatch_tests.rs"]
 mod dispatch_recovery;
 
+#[path = "command_followup_funding_tests.rs"]
+mod followups;
+
 #[path = "command_funding_binding_tests.rs"]
 mod binding_recovery;
 
