@@ -431,6 +431,7 @@ it('holds partial reply text across a decoded reconnect until recorded output ar
 });
 
 it('keeps the latest transcript and input available while incomplete rich history holds controls and tail', async () => {
+  vi.useFakeTimers();
   const h = harness();
   vi.mocked(h.client.readAgentTranscript).mockResolvedValue({
     agentId: 'agt_1',
@@ -461,7 +462,7 @@ it('keeps the latest transcript and input available while incomplete rich histor
         ),
       ),
     )
-    .mockResolvedValueOnce(
+    .mockImplementation(async () =>
       json(
         {
           error: {
@@ -475,9 +476,8 @@ it('keeps the latest transcript and input available while incomplete rich histor
       ),
     );
   const { result, unmount } = renderHook(() => useAgentController(h.client, 'agt_1'));
-  await waitFor(() =>
-    expect(result.current.state).toMatchObject({ status: 'ready', historyUnavailable: true }),
-  );
+  await act(() => vi.advanceTimersByTimeAsync(4000));
+  expect(result.current.state).toMatchObject({ status: 'ready', historyUnavailable: true });
   expect(result.current.state).toMatchObject({
     conversation: {
       messages: [expect.objectContaining({ content: 'Known recorded work' })],
@@ -485,7 +485,7 @@ it('keeps the latest transcript and input available while incomplete rich histor
       cursor: 3,
     },
   });
-  await waitFor(() => expect(result.current.inputAvailability.allowed).toBe(true));
+  expect(result.current.inputAvailability.allowed).toBe(true);
   await act(async () => {
     await result.current.send('Continue while activity recovers');
     await result.current.interrupt();

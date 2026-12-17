@@ -233,6 +233,16 @@ export function authTransportRetry(
     : undefined;
 }
 
+export class SessionReadRefusal extends Error {
+  constructor(
+    message: string,
+    readonly status: 429 | 503,
+    readonly retryAfterMs?: number,
+  ) {
+    super(message);
+  }
+}
+
 /** Keep provider presentation errors compatible while retaining typed retry evidence. */
 export function currentTransportUser(provider: Pick<AuthProvider, 'current'>, freshAfter?: number) {
   return async (
@@ -257,6 +267,12 @@ export function currentTransportUser(provider: Pick<AuthProvider, 'current'>, fr
           undefined,
           undefined,
           identity.retry.retryAfterMs,
+        );
+      if (identity.readRefusalStatus !== undefined)
+        throw new SessionReadRefusal(
+          identity.message,
+          identity.readRefusalStatus,
+          identity.retryAfterMs,
         );
       throw new Error(identity.message);
     }

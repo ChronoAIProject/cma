@@ -1,8 +1,10 @@
 import { waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { ApiError } from '@cma/client';
 import { AGENT_TRANSCRIPT } from '../../test/agent';
-import { item, json, page } from './controller.fixture';
+import { cursor, incarnation, item, json, page } from './controller.fixture';
 import { deferred, setup } from './load.test.fixture';
+import { loadV2Agent } from './load';
 
 beforeEach(() => sessionStorage.clear());
 afterEach(() => {
@@ -75,6 +77,141 @@ it('uses the bounded 200-row page for a history that crosses one continuation', 
   expect(h.snapshot).toHaveBeenCalledTimes(2);
   for (const [url] of h.snapshot.mock.calls)
     expect(new URL(url, 'https://fixture.invalid').searchParams.get('limit')).toBe('200');
+});
+
+it('recovers a temporarily unavailable transcript and shows its saved messages during replay', async () => {
+  const h = await setup();
+  const remaining = deferred<Response>();
+  const transcript = vi.mocked(h.client.readAgentTranscript);
+  transcript
+    .mockRejectedValueOnce(new ApiError(503, 'Transcript unavailable'))
+    .mockResolvedValueOnce(AGENT_TRANSCRIPT);
+  h.snapshot
+    .mockResolvedValueOnce(json(page([item(1, { type: 'turn_started', turn_sequence: 1 })], 4, 1)))
+    .mockReturnValueOnce(remaining.promise);
+
+  const result = h.start(true);
+  try {
+    await waitFor(() => expect(h.progress).toHaveBeenCalledOnce(), { timeout: 3000 });
+    expect(transcript).toHaveBeenCalledTimes(2);
+    expect(h.progress.mock.calls[0]![0].conversation.messages.at(-1)?.content).toBe(
+      'The repository is ready.',
+    );
+    expect(h.post).not.toHaveBeenCalled();
+  } finally {
+    remaining.resolve(
+      json(
+        page(
+          [item(2, null), item(3, null), item(4, { type: 'turn_completed', turn_sequence: 1 })],
+          4,
+        ),
+      ),
+    );
+    await result;
+  }
+});
+
+it.each([429, 503])(
+  'retries the same continuation when a history page is temporarily unavailable with HTTP %i',
+  async (status) => {
+    const h = await setup();
+    vi.mocked(h.client.readAgentTranscript).mockResolvedValue(AGENT_TRANSCRIPT);
+    h.snapshot
+      .mockResolvedValueOnce(
+        json(page([item(1, { type: 'turn_started', turn_sequence: 1 })], 4, 1)),
+      )
+      .mockResolvedValueOnce(
+        json(
+          {
+            error: {
+              type: 'server_error',
+              code: 'agent_read_unavailable',
+              message: 'History unavailable',
+              param: null,
+            },
+          },
+          status,
+        ),
+      )
+      .mockResolvedValueOnce(
+        json(
+          page(
+            [item(2, null), item(3, null), item(4, { type: 'turn_completed', turn_sequence: 1 })],
+            4,
+          ),
+        ),
+      );
+
+    const result = await h.start(true);
+
+    expect(result).toMatchObject({
+      value: { historyUnavailable: false, historyLoading: false, conversation: { cursor: 4 } },
+      error: undefined,
+    });
+    expect(h.snapshot).toHaveBeenCalledTimes(3);
+    expect(h.snapshot.mock.calls[2]![0]).toBe(h.snapshot.mock.calls[1]![0]);
+    expect(h.post).not.toHaveBeenCalled();
+  },
+);
+
+it('shows the complete fixed event prefix while a saved transcript is still pending', async () => {
+  const h = await setup();
+  const transcript = deferred<typeof AGENT_TRANSCRIPT>();
+  vi.mocked(h.client.readAgentTranscript).mockReturnValue(transcript.promise);
+  h.head.mockResolvedValue(
+    json({
+      object: 'cma.agent.event_head',
+      schema_version: 1,
+      agent_id: 'agt_1',
+      incarnation,
+      through_cursor: cursor(4),
+      active_turn: null,
+    }),
+  );
+  h.snapshot
+    .mockResolvedValueOnce(json(page([item(1, { type: 'turn_started', turn_sequence: 1 })], 4, 1)))
+    .mockResolvedValueOnce(
+      json(
+        page(
+          [
+            item(2, { type: 'message', role: 'user', content: 'Inspect this repository.' }),
+            item(3, { type: 'message', role: 'assistant', content: 'The repository is ready.' }),
+            item(4, { type: 'turn_cancelled', turn_sequence: 1 }),
+          ],
+          4,
+        ),
+      ),
+    );
+  const publish = vi.fn();
+  const result = loadV2Agent(
+    h.client,
+    'agt_1',
+    h.abort.signal,
+    h.v2,
+    true,
+    undefined,
+    undefined,
+    publish,
+  );
+  try {
+    await waitFor(() =>
+      expect(publish).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          historyLoading: true,
+          conversation: expect.objectContaining({
+            messages: [
+              expect.objectContaining({ content: 'Inspect this repository.' }),
+              expect.objectContaining({ content: 'The repository is ready.' }),
+            ],
+          }),
+        }),
+      ),
+    );
+    expect(h.post).not.toHaveBeenCalled();
+  } finally {
+    transcript.resolve(AGENT_TRANSCRIPT);
+    await result;
+  }
 });
 
 it('uses the current transcript active turn rather than a historical turn start', async () => {

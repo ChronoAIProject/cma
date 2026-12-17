@@ -97,6 +97,33 @@ it('keeps live state when an older transcript arrives and replaces it only with 
   expect(merged.responseBinding?.commandId).toBe('cmd_1');
 });
 
+it('keeps published messages when a failed history read supplies an empty fallback', () => {
+  const hydration = new ConversationHydration();
+  hydration.merge(empty(), 'agt_1', false);
+  const transcript = conversationFromTranscript({
+    agentId: 'agt_1',
+    throughSeq: 2,
+    turns: [
+      {
+        turnSequence: 1,
+        startedAt: at,
+        ownerMessage: '',
+        agentMessages: ['Saved answer'],
+        messages: [{ sequence: 2, role: 'assistant', content: 'Saved answer', appendedAt: at }],
+        outcome: { type: 'completed' },
+      },
+    ],
+  });
+  hydration.merge({ ...empty(), agentCursor: cursor(2), cursor: 2 }, 'agt_1', false);
+  expect(hydration.merge(transcript, 'agt_1', false).messages).toHaveLength(1);
+  const blank = conversationFromTranscript({ agentId: 'agt_1', throughSeq: 0, turns: [] });
+  expect(hydration.merge(blank, 'agt_1', false).messages).toMatchObject([
+    { content: 'Saved answer' },
+  ]);
+  hydration.reset();
+  expect(hydration.merge(blank, 'agt_1', false).messages).toEqual([]);
+});
+
 it('refuses a changed conversation incarnation and clears buffered output on reset', () => {
   const hydration = new ConversationHydration();
   hydration.merge(empty(), 'agt_1', false);

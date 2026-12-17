@@ -215,9 +215,13 @@ export function useOpenAgent({
               );
             break;
           case 'failed': {
-            const retained = retainHistoryOnFailure(value.error, stateRef.current, agentId);
-            if (retained?.status === 'ready') {
-              setState({ ...retained, historyRetryAt: value.retryAt });
+            if (transientReadFailure(value.error)) {
+              setState((current) => {
+                const retained = retainHistoryOnFailure(value.error, current, agentId);
+                return retained?.status === 'ready'
+                  ? { ...retained, historyRetryAt: value.retryAt }
+                  : agentReadFailure(value.error, value.retryAt);
+              });
               break;
             }
             actionAbortRef.current?.abort();

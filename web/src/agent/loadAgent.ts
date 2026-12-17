@@ -15,6 +15,7 @@ import type { V2AgentEventItem } from '@cma/client';
 import { takeOpeningReads } from './transport/openingReads';
 import { readAgentProjections } from './transport/projections';
 import type { ActivityStatus } from './activityStatus';
+import { SessionReadRefusal } from '../auth/retryMetadata';
 
 export interface ReadyAgent {
   readonly activityStatus?: ActivityStatus;
@@ -44,7 +45,11 @@ function withUsage(conversation: ConversationState, usage: AgentUsage): Conversa
 }
 
 export function transientReadFailure(error: unknown): boolean {
-  return (error instanceof ApiError && error.isRetryable) || error instanceof TransportError;
+  return (
+    (error instanceof ApiError && error.isRetryable) ||
+    error instanceof TransportError ||
+    error instanceof SessionReadRefusal
+  );
 }
 
 export async function loadAgent(

@@ -79,6 +79,7 @@ export type AuthState =
       readonly canContinueSignOut?: boolean;
       readonly retry?: AuthRetryMetadata;
       readonly retryAfterMs?: number;
+      readonly readRefusalStatus?: 429 | 503;
     };
 
 export interface AuthProvider {

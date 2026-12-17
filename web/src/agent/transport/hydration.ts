@@ -83,22 +83,29 @@ export class ConversationHydration extends HydrationEvents {
   override merge(snapshot: ConversationState, agent: string, complete: boolean) {
     if (this.approvalOverflow) throw new ApprovalBaselineRequired('overflow');
     if (!complete) {
-      if (snapshot.agentIncarnation === undefined) this.transcript = snapshot;
-      else this.baseline = snapshot;
+      if (snapshot.agentIncarnation === undefined) {
+        if (this.transcript === undefined || snapshot.cursor >= this.transcript.cursor)
+          this.transcript = snapshot;
+        snapshot = this.transcript;
+      } else this.baseline = snapshot;
       if (this.baseline !== undefined) {
         snapshot = this.baseline;
         if (this.transcript !== undefined) {
           const before = {
             ...this.transcript,
             cursor: snapshot.cursor,
-            messages: this.transcript.messages.filter(
-              (message) => (message.sequence ?? 0) <= snapshot.cursor,
-            ),
+            // Saved text was authorized on publication. An earlier live head
+            // supplies the replay cursor without removing already visible text.
+            messages: this.transcript.messages,
             recovery: this.transcript.recovery.filter(
               (notice) => (notice.afterSequence ?? 0) <= snapshot.cursor,
             ),
           };
           snapshot = mergeTranscriptSnapshot(snapshot, before);
+          snapshot = {
+            ...snapshot,
+            previewThrough: Math.min(this.transcript.cursor, snapshot.cursor),
+          };
         }
       }
     }
