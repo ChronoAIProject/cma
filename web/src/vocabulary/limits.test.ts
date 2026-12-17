@@ -41,7 +41,9 @@ it('extracts the server reset from daily quota guidance and keeps billing separa
     'The daily window resets at 2026-12-03T14:30:00Z.',
     'insufficient_credits',
   );
-  expect(limitMessage(credits)).toMatch(/insufficient credits.*Sandbox owner/);
+  expect(limitMessage(credits)).toBe(
+    'Check the billing account used for this request and its available credits.',
+  );
   expect(limitMessage(credits)).not.toMatch(/resets|UTC/);
   expect(isModelBudgetRefusal(credits)).toBe(false);
 });
