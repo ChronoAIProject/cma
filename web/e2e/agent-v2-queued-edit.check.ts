@@ -88,8 +88,29 @@ for (const theme of ['light', 'dark']) {
     const edits: { key: string | undefined; body: unknown }[] = [];
     const text = 'Revised instruction\n保留原文';
     let conflict = true;
+    let needsReview = false;
     try {
       await fixture.route(page, baseURL!);
+      await page.route('**/command-reviews*', (route) =>
+        needsReview
+          ? route.fulfill({
+              json: {
+                object: 'cma.agent.command_reviews',
+                agent_id: 'agt_contract',
+                data: [
+                  {
+                    command_id: 'cmd_1',
+                    response_id: 'resp_1',
+                    status: 'in_progress',
+                    delivery: 'recovery_required',
+                    review_required: true,
+                  },
+                ],
+                next_after: null,
+              },
+            })
+          : route.fallback(),
+      );
       await page.route('**/responses/resp_1/queued-input', async (route) => {
         const body = route.request().postDataJSON() as {
           text: string;
@@ -146,6 +167,12 @@ for (const theme of ['light', 'dark']) {
       await expect(saved).toHaveAttribute('readonly', '');
       await expect(composer).toHaveValue('Keep my separate draft');
       await expect(page.getByRole('button', { name: 'Remove queued message 1' })).toBeDisabled();
+      needsReview = true;
+      await page.reload();
+      const status = page.getByRole('region', { name: 'Message status', exact: true });
+      await expect(status.getByText('Needs review', { exact: true })).toBeVisible();
+      await expect(saved).toHaveValue(text);
+      await expect(page.getByText('Original queued message', { exact: true })).toHaveCount(1);
       expect(edits).toHaveLength(1);
       await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
       await page.getByRole('button', { name: 'Copy edit', exact: true }).click();
@@ -172,6 +199,7 @@ for (const theme of ['light', 'dark']) {
       await expect(saved).toHaveValue(text);
       await expect(recover).toBeEnabled();
       conflict = false;
+      needsReview = false;
       await recover.click();
       await expect(saved).toHaveCount(0);
       expect(edits).toHaveLength(3);

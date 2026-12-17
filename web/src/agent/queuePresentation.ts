@@ -3,6 +3,14 @@ import type { OptimisticMessage } from './optimisticMessages';
 import type { QueuedInputOutcome } from './transport/queuedCommandOutcomes';
 import type { QueuedInputsControl } from './transport/queuedInputsStatus';
 
+export interface PresentedQueueOutcome extends QueuedInputOutcome {
+  readonly inputShownInRecovery?: true;
+}
+
+export function hasConfirmedCompletion(outcome: QueuedInputOutcome | undefined) {
+  return outcome?.kind === 'completed' && outcome.executionObserved === true;
+}
+
 export function recordedQueueInputs(
   messages: readonly ConversationMessage[],
   binding: ConversationState['responseBinding'],
@@ -54,8 +62,6 @@ export function queuePresentation(
     const outcome = outcomesByCommand.get(item.commandId);
     return outcome?.responseId === item.responseId ? outcome : undefined;
   };
-  const completed = (outcome: QueuedInputOutcome | undefined) =>
-    outcome?.kind === 'completed' && outcome.executionObserved === true;
   const active = conversation.activeRunId === String(binding?.turnSequence) ? binding : undefined;
   const isActive = (item: { commandId: string; responseId: string }) =>
     item.commandId === active?.commandId && item.responseId === active.responseId;
@@ -128,14 +134,14 @@ export function queuePresentation(
   );
   const awaitingReceipt = pending?.state === 'sending' ? pending : undefined;
   const items = rows.filter((item) => {
+    if (item.needsRecovery) return true;
     if (outcomeFor(item)?.kind === 'review') return false;
     return (
-      item.needsRecovery ||
-      ((awaitingReceipt === undefined ||
+      (awaitingReceipt === undefined ||
         awaitingReceipt.queueBeforeSend!.includes(item.commandId)) &&
-        !direct.has(item.commandId) &&
-        !isActive(item) &&
-        !delivered.has(item.commandId))
+      !direct.has(item.commandId) &&
+      !isActive(item) &&
+      !delivered.has(item.commandId)
     );
   });
   // Keep immediate sends visible until their user frame arrives. An omitted
@@ -159,9 +165,15 @@ export function queuePresentation(
         : undefined);
     return input === undefined ? outcome : { ...outcome, input };
   };
-  const outcomes = serverOutcomes.flatMap((outcome) => {
+  const outcomes = serverOutcomes.flatMap<PresentedQueueOutcome>((outcome) => {
     const { commandId, responseId, kind } = outcome;
-    if (kind === 'review') return [withRetainedInput(outcome)];
+    if (kind === 'review') {
+      const recovery = items.some(
+        (item) =>
+          item.needsRecovery && item.commandId === commandId && item.responseId === responseId,
+      );
+      return [recovery ? { ...outcome, inputShownInRecovery: true } : withRetainedInput(outcome)];
+    }
     if (
       items.some((item) => item.commandId === commandId) ||
       recovering.has(commandId) ||
@@ -196,7 +208,7 @@ export function queuePresentation(
       message.executionObserved ||
       isActive(receipt) ||
       observation?.kind === 'running' ||
-      completed(observation);
+      hasConfirmedCompletion(observation);
     if (started) continue;
     unconfirmed.add(message.id);
     if (
@@ -221,7 +233,7 @@ export function queuePresentation(
       if (unconfirmed.has(message.id)) return false;
       const receipt = message.receipt;
       const id = command(message);
-      if (receipt && 'commandId' in receipt && completed(outcomeFor(receipt)))
+      if (receipt && 'commandId' in receipt && hasConfirmedCompletion(outcomeFor(receipt)))
         return !represented.has(receipt.commandId) && !recorded(receipt);
       return id === undefined || (!represented.has(id) && !delivered.has(id));
     })
@@ -231,7 +243,7 @@ export function queuePresentation(
       const edit = queue?.confirmedEdits?.get(receipt.commandId);
       const content = edit?.responseId === receipt.responseId ? edit.text : message.content;
       const queued =
-        isActive(receipt) || message.restored || completed(outcomeFor(receipt))
+        isActive(receipt) || message.restored || hasConfirmedCompletion(outcomeFor(receipt))
           ? false
           : message.queued;
       return content === message.content && queued === message.queued
@@ -241,13 +253,14 @@ export function queuePresentation(
   // Execution can be confirmed before history reaches the matching user message.
   const shownCommands = new Set(visible.map(command));
   for (const item of [...rows, ...serverOutcomes]) {
+    const completed = hasConfirmedCompletion(outcomeFor(item));
     if (
       item.input === undefined ||
-      (!isActive(item) && !completed(outcomeFor(item))) ||
+      (!isActive(item) && !completed) ||
       recovering.has(item.commandId) ||
       represented.has(item.commandId) ||
       (pending !== undefined && !pending.queueBeforeSend!.includes(item.commandId)) ||
-      (completed(outcomeFor(item)) ? recorded(item) : delivered.has(item.commandId)) ||
+      (completed ? recorded(item) : delivered.has(item.commandId)) ||
       shownCommands.has(item.commandId)
     )
       continue;
