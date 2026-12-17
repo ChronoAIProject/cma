@@ -312,6 +312,10 @@ export function DeletionDialog({
         if (persist(submitted)?.accepted) return;
         markSent();
         await requestDeletion(client, submitted);
+        if (current() && (completedRef.current || deletionWasSettled(client, submitted))) {
+          onAccepted?.(acceptedDeletion(submitted));
+          return;
+        }
         if (!current() || blocked()) {
           const accepted = acknowledgeRetainedDeletion(identity.viewerId, submitted);
           const active = activeScope.current?.token;

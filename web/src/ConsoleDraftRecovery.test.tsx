@@ -7,7 +7,7 @@ import { Console } from './Console';
 import { AGENT_DETAIL } from './test/agent';
 import { consoleDraftFixture as fixture } from './test/consoleDraft.fixture';
 import './test/connectedAccounts';
-import { agentDraftKey, readAgentDraft } from './agent/draftStorage';
+import { agentDraftKey, readAgentDraft, saveAgentDraft } from './agent/draftStorage';
 import { AuthContextProvider, useAuth } from './auth/context';
 import type { AuthProvider, AuthState } from './auth/types';
 
@@ -143,7 +143,7 @@ it.each([403, 404])(
   },
 );
 
-it('clears a formerly personal draft when deletion is discovered after reload', async () => {
+it('clears only the deleted Agent draft when deletion is discovered after reload', async () => {
   vi.useFakeTimers();
   const test = fixture();
   const view = render(test.show());
@@ -152,6 +152,8 @@ it('clears a formerly personal draft when deletion is discovered after reload', 
   fireEvent.change(screen.getByRole('textbox', { name: 'Message' }), {
     target: { value: 'Deleted Agent draft' },
   });
+  const otherDraft = { content: 'Draft for the other Agent', revision: 'other', attachments: [] };
+  saveAgentDraft('owner', 'agt_2', otherDraft);
   view.unmount();
   const read = vi.spyOn(test.client, 'readAgent').mockResolvedValue({
     ...AGENT_DETAIL,
@@ -160,6 +162,7 @@ it('clears a formerly personal draft when deletion is discovered after reload', 
   const deleted = render(test.show('owner', 'agt_1', { ...test.client }));
   await act(() => vi.advanceTimersByTimeAsync(0));
   expect(sessionStorage.getItem(agentDraftKey('owner', 'agt_1'))).toBeNull();
+  expect(readAgentDraft('owner', 'agt_2')).toMatchObject(otherDraft);
   expect(screen.queryByDisplayValue('Deleted Agent draft')).not.toBeInTheDocument();
   expect(test.runAgent).not.toHaveBeenCalled();
   expect(test.uploadAttachment).not.toHaveBeenCalled();

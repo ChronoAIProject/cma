@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import type { CmaWebClient } from '../api/client';
+import type { AgentDetail } from '../api/types';
+import type { DeleteAction } from '../deletion';
 import { useAgentAccess } from './agentAccess';
 import { useOwnerViews } from './retainedOwnerViews';
 import { useOpeningPreparation } from '../agent/useOpeningPreparation';
 import { useIdentityUncertain } from '../auth/context';
-import { clearOwnerDrafts } from '../agent/draftStorage';
+import { clearDeletedAgentDraft } from '../agent/draftStorage';
 import { parseRoute, type AppRouter } from '../routing/routes';
 import { useQuerySession } from '../data/queryIdentity';
 import { usePageFocused } from '../data/pageFocus';
@@ -152,6 +154,7 @@ export function useConsoleAgentAccess(
   };
   const canKeepPersonalView = personalAgentId !== undefined && !identityUncertain;
   return {
+    viewerId,
     agentAccess,
     taskUnavailable,
     accessUncertain,
@@ -169,10 +172,37 @@ export function useConsoleAgentAccess(
   };
 }
 
-export function leaveDeletedAgent(owner: string, navigate: AppRouter['navigate']) {
-  try {
-    clearOwnerDrafts(owner);
-  } finally {
-    navigate({ kind: 'home' });
-  }
+export function leaveDeletedAgent(
+  owner: string,
+  agentId: string | undefined,
+  navigate: AppRouter['navigate'],
+) {
+  if (agentId) clearDeletedAgentDraft(owner, agentId);
+  navigate({ kind: 'home' });
+}
+
+export function leaveAfterSidebarDelete(
+  action: DeleteAction,
+  access: ReturnType<typeof useConsoleAgentAccess>,
+  detail: AgentDetail | undefined,
+  navigate: AppRouter['navigate'],
+  dismissSidebar: () => void,
+) {
+  const agentId = access.selectedAgent;
+  if (!agentId || access.accessUncertain) return false;
+  const parents = detail ?? access.agentAccess.personalLineage;
+  const lineage =
+    parents && ('id' in parents ? parents.id : parents.agentId) === agentId ? parents : undefined;
+  const matches =
+    action.kind === 'delete_agent'
+      ? action.agentId === agentId
+      : lineage &&
+        (action.kind === 'remove_workspace'
+          ? action.workspaceId === ('id' in lineage ? lineage.workspace.id : lineage.workspaceId)
+          : action.sandboxId === ('id' in lineage ? lineage.sandbox.id : lineage.sandboxId));
+  if (!matches) return false;
+  clearDeletedAgentDraft(access.viewerId, agentId);
+  dismissSidebar();
+  navigate({ kind: 'home' }, { replace: true });
+  return true;
 }
