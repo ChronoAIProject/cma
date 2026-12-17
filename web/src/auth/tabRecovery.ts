@@ -9,7 +9,6 @@ import { clearNewChannelDraft } from '../services/channelForm/newChannelDraft';
 import { clearAgentFeedbackRecovery } from '../state/agentRecovery';
 import { clearDocumentDrafts } from '../state/documents';
 import { clearDeletionNoticeRecovery } from '../state/deletionNotice';
-import { clearFirstTaskFailureDismissals } from '../state/firstTaskFailureDismissal';
 import {
   clearPersistedOnOwnerChange,
   clearPersistedOnSignOut,
@@ -74,7 +73,6 @@ export function clearSignedOutTab() {
   clearMemoryRecovery();
   clearTransportRecovery();
   clearPersistedOnSignOut();
-  clearFirstTaskFailureDismissals();
   retainTaskViewer();
   retainAgentDraftOwner();
   retainPreparationDraftOwner();

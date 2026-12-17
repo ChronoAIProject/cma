@@ -1,25 +1,47 @@
 import { beforeEach, expect, it } from 'vitest';
-import { clearSignedOutTab } from '../auth/tabRecovery';
+import { clearSignedOutTab, retainVerifiedTabOwner } from '../auth/tabRecovery';
 import { SIGN_OUT_NOTICE_KEY } from './authRecovery';
 import {
   firstTaskFailureDismissed,
   rememberFirstTaskFailureDismissal,
 } from './firstTaskFailureDismissal';
 
-beforeEach(() => localStorage.clear());
-
-it('remembers only the original owner, Agent and attempt until sign-out', () => {
-  rememberFirstTaskFailureDismissal('owner', 'agent', 'attempt');
-  expect(firstTaskFailureDismissed('owner', 'agent', 'attempt')).toBe(true);
-  expect(firstTaskFailureDismissed('other owner', 'agent', 'attempt')).toBe(false);
-  expect(firstTaskFailureDismissed('owner', 'another agent', 'attempt')).toBe(false);
-  expect(firstTaskFailureDismissed('owner', 'agent', 'new attempt')).toBe(false);
+beforeEach(() => {
   clearSignedOutTab();
-  expect(firstTaskFailureDismissed('owner', 'agent', 'attempt')).toBe(false);
+  localStorage.clear();
 });
 
-it('invalidates a dismissal after a sign-out in another tab', () => {
-  rememberFirstTaskFailureDismissal('owner', 'agent', 'attempt');
+it('remembers each dismissed attempt for its owner and Agent', () => {
+  rememberFirstTaskFailureDismissal('owner-a', 'agent', 'attempt-1');
+  expect(firstTaskFailureDismissed('owner-a', 'agent', 'attempt-1')).toBe(true);
+  expect(firstTaskFailureDismissed('owner-b', 'agent', 'attempt-1')).toBe(false);
+  expect(firstTaskFailureDismissed('owner-a', 'another-agent', 'attempt-1')).toBe(false);
+  expect(firstTaskFailureDismissed('owner-a', 'agent', 'attempt-2')).toBe(false);
+
+  rememberFirstTaskFailureDismissal('owner-a', 'agent', 'attempt-2');
+  expect(firstTaskFailureDismissed('owner-a', 'agent', 'attempt-1')).toBe(true);
+  expect(firstTaskFailureDismissed('owner-a', 'agent', 'attempt-2')).toBe(true);
+});
+
+it('restores the first account’s dismissal after cross-tab sign-out and an account change', () => {
+  retainVerifiedTabOwner('owner-a');
+  rememberFirstTaskFailureDismissal('owner-a', 'agent', 'attempt');
+
   localStorage.setItem(SIGN_OUT_NOTICE_KEY, crypto.randomUUID());
-  expect(firstTaskFailureDismissed('owner', 'agent', 'attempt')).toBe(false);
+  retainVerifiedTabOwner('owner-b');
+  expect(firstTaskFailureDismissed('owner-b', 'agent', 'attempt')).toBe(false);
+
+  clearSignedOutTab();
+  retainVerifiedTabOwner('owner-a');
+  expect(firstTaskFailureDismissed('owner-a', 'agent', 'attempt')).toBe(true);
+});
+
+it('recognizes existing records only for the saved account and attempt', () => {
+  localStorage.setItem(
+    'cma:first-task-failure:' + JSON.stringify(['owner-a', 'agent']),
+    JSON.stringify(['previous-generation', 'attempt-1']),
+  );
+  expect(firstTaskFailureDismissed('owner-a', 'agent', 'attempt-1')).toBe(true);
+  expect(firstTaskFailureDismissed('owner-a', 'agent', 'attempt-2')).toBe(false);
+  expect(firstTaskFailureDismissed('owner-b', 'agent', 'attempt-1')).toBe(false);
 });
