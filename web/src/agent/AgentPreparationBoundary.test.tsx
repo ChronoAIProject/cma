@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createClient } from '@cma/client';
 import { v2AgentEventHead } from '../api-client/agent-events-v2/types';
@@ -524,6 +525,38 @@ it.each(['head', 'completed', 'interrupted', 'first interrupted'] as const)(
     expect(h.send).not.toHaveBeenCalled();
   },
 );
+
+it('remembers a dismissed first failure for one owner and one attempt', async () => {
+  sessionStorage.removeItem(journal);
+  const h = fixture();
+  const firstMessage = {
+    purpose: 'task',
+    state: 'failed',
+    queuedAt: queued.accepted_at!,
+    turnSequence: 10,
+  } as const;
+  const draw = (owner = 'owner', attempt: FirstMessageState = firstMessage) => (
+    <h.Host environmentReady owner={owner} firstMessage={attempt} />
+  );
+  const first = render(draw());
+  const dismiss = screen.getByRole('button', { name: 'Dismiss first task failure' });
+  dismiss.focus();
+  await userEvent.keyboard('{Enter}');
+  expect(screen.queryByText('First task failed')).not.toBeInTheDocument();
+  expect(screen.getByRole('textbox', { name: 'Message' })).toHaveFocus();
+  first.unmount();
+
+  const reopened = render(draw());
+  expect(screen.queryByText('First task failed')).not.toBeInTheDocument();
+  reopened.rerender(draw('another-owner'));
+  expect(screen.getByText('First task failed')).toBeVisible();
+  reopened.rerender(draw());
+  expect(screen.queryByText('First task failed')).not.toBeInTheDocument();
+  reopened.rerender(draw('owner', { ...firstMessage, turnSequence: 12 }));
+  expect(screen.getByText('First task failed')).toBeVisible();
+  expect(h.send).not.toHaveBeenCalled();
+  expect(h.create).not.toHaveBeenCalled();
+});
 
 it('offers navigation to cancellation review inside setup details for a fresh owned Sandbox', () => {
   const h = fixture();

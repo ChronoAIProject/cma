@@ -40,6 +40,10 @@ section.failure {
   min-inline-size: 9.875rem;
 }
 
+.firstTaskFailure[data-tone] {
+  flex-wrap: nowrap;
+}
+
 .historyFeedback,
 .conversationViewport {
   --history-feedback-height: 52px;

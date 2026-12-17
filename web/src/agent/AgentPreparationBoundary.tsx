@@ -22,6 +22,7 @@ import { setupEnvironmentRoute } from './setupEnvironment';
 import { AgentCommandNotices } from './AgentSurfaceStates';
 import { ProvisioningProgress } from '../sandbox/ProvisioningProgress';
 import { agentProgress } from '../sandbox/progress';
+import { FirstTaskFailureAlert } from './FirstTaskFailureAlert';
 
 export function AgentPreparationBoundary(props: AgentSurfaceProps) {
   const { lifecycleClient, viewerId, agentId } = props;
@@ -197,21 +198,23 @@ function PreparationHost(
       !(Number(latestTurn) > (first?.turnSequence ?? 0)) &&
       firstOutcome === undefined &&
       (failedTurn === undefined || latestTurn === failedTurn || !awaitingHistory);
+    const failedAttempt = JSON.stringify([first?.queuedAt, first?.failedAt, failedTurn]);
     return (
       <ActiveAgentSurface
         {...props}
         lifecycleFeedback={
           <>
-            {showFirstTaskFailure && (
-              <Alert
-                tone="error"
-                title={failedTurn === undefined ? 'First message failed' : 'First task failed'}
-              >
-                {failedTurn === undefined
-                  ? undefined
-                  : 'Check for partial results before retrying.'}
-              </Alert>
-            )}
+            {showFirstTaskFailure &&
+              (failedTurn === undefined ? (
+                <Alert tone="error" title="First message failed" />
+              ) : (
+                <FirstTaskFailureAlert
+                  key={JSON.stringify([viewerId, agentId, failedAttempt])}
+                  owner={viewerId}
+                  agentId={agentId}
+                  attempt={failedAttempt}
+                />
+              ))}
             {detail && authorized && !intent ? (
               <PreparationDraftRecovery
                 client={client}

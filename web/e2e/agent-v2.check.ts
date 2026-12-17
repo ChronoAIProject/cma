@@ -4,6 +4,7 @@ import './agent-v2-tool-timing.cases';
 import './agent-v2-first-task.cases';
 import './agent-v2-long-history.cases';
 import './agent-v2-history-loading.cases';
+import './agent-v2-first-task-dismiss.cases';
 import { test, expect, type Page } from '@playwright/test';
 import { binding, LocalAgentV2 } from './agent-v2.fixture';
 import {
