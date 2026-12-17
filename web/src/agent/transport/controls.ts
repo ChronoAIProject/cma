@@ -208,6 +208,7 @@ export async function recoverV2Control(
   signal: AbortSignal,
   requireFunding?: () => void,
 ): Promise<void> {
+  const cancel = session.journal.readControl()?.body.command.type === 'cancel';
   return session.withRecovery(
     signal,
     async (recovery) => {
@@ -220,7 +221,7 @@ export async function recoverV2Control(
           beforeFreshSubmit: requireFunding,
         });
     },
-    false,
+    cancel,
   );
 }
 
@@ -259,6 +260,7 @@ async function recoverStop(
   session: AgentV2Session,
   intent: ControlRecord,
   recovery: RequestRecovery,
+  allowReplay = true,
 ): Promise<V2ResponseControl | undefined> {
   const saved = session.journal.readStopRecovery(intent);
   if ((saved?.retryAt ?? 0) > Date.now()) return;
@@ -280,7 +282,8 @@ async function recoverStop(
   // Today's server authorization still applies to an identical replay.
   await requireOriginalStopAccess(session, observed.runtime_support.cancel, recovery);
   if (!retainsControl(session, intent)) return;
-  if (saved?.phase !== 'refused') return sendStopWithReplacement(session, intent, recovery);
+  if (saved?.phase !== 'refused')
+    return sendStopWithReplacement(session, intent, recovery, allowReplay);
   if (saved.sourceCommandId === undefined) {
     session.journal.refusedControl(intent.key);
     return;
@@ -305,12 +308,20 @@ async function sendStopWithReplacement(
   session: AgentV2Session,
   intent: ControlRecord,
   recovery: RequestRecovery,
+  allowReplay = true,
 ): Promise<V2ResponseControl | undefined> {
   try {
     return await sendStop(session, intent, recovery);
   } catch (error) {
-    if (!controlNotAdmitted(error)) throw error;
     const saved = session.journal.readStopRecovery(intent);
+    if (
+      allowReplay &&
+      saved?.phase === 'pending' &&
+      retainsControl(session, intent) &&
+      (isControlConflict(error) || (await recovery.waitToRetry(error, busyResponseControl(error))))
+    )
+      return recoverStop(session, intent, recovery, false);
+    if (!controlNotAdmitted(error)) throw error;
     if (saved?.phase !== 'refused') throw error;
     if (saved.sourceCommandId === undefined) {
       if (retainsControl(session, intent)) session.journal.refusedControl(intent.key);

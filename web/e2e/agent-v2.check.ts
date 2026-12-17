@@ -3,6 +3,7 @@ import './agent-model-limits.cases';
 import './agent-v2-tool-timing.cases';
 import './agent-v2-first-task.cases';
 import { test, expect, type Page, type Route } from '@playwright/test';
+import { commandStatus } from './agent-v2-command.fixture';
 import { binding, LocalAgentV2 } from './agent-v2.fixture';
 import {
   activityAnchors,
@@ -184,71 +185,123 @@ test('LOCAL: explicit input recovery after reload keeps its body, key and select
   }
 });
 
-test('LOCAL: targeted control recovery retains its target and delivery leaves the turn active', async ({
-  page,
-  baseURL,
-}) => {
-  const fixture = new LocalAgentV2();
-  fixture.append({ type: 'turn_started', turn_sequence: 1 }, binding);
-  fixture.loseControl = true;
-  const retryStop = page.getByRole('button', { name: 'Try stopping again' });
-  try {
-    await fixture.route(page, baseURL!);
-    await page.route('**/api/v1/resource-access/agent/agt_contract', (route) =>
-      route.fulfill({
-        json: {
-          capabilities: ['view_details', 'view_history', 'operate_agent'],
-          policy_revision: 1,
-          revalidate_at: null,
-        },
-      }),
-    );
-    await page.goto('/agents/agt_contract');
-    await page.getByRole('button', { name: 'Stop response', exact: true }).click();
-    await expect(retryStop).toBeEnabled();
-    expect(fixture.writes).toHaveLength(1);
-    const original = fixture.writes[0]!;
-    const lookup = { ...original, path: `${original.path}/lookup` };
-    expect(fixture.controlReceiptReads).toEqual([]);
-    await page.reload();
-    await expect(retryStop).toBeEnabled();
-    expect(fixture.controlReceiptReads).toEqual([lookup]);
-    expect(fixture.writes).toEqual([original]);
-    fixture.controlConflict = true;
-    await retryStop.click();
-    await expect(page.getByText('Fresh observation changed')).toHaveCount(0);
-    await expect(page.getByText('The reply is still running.')).toBeVisible();
-    await expect(retryStop).toBeEnabled();
-    expect(fixture.writes).toEqual([original, original]);
-    expect(fixture.controlReceiptReads).toEqual([lookup, lookup]);
-    fixture.revealControlReceipt = true;
-    await retryStop.click();
-    await expect(retryStop).toHaveCount(0);
-    await expect.poll(() => fixture.reads).toContain('/api/v2/commands/cmd_control');
-    await expect(
-      page.getByRole('status').filter({ hasText: 'Your response action was delivered.' }),
-    ).toHaveCount(0);
-    await expect(page.locator('.thinking').getByRole('status')).toHaveText('Stopping…');
-    expect(fixture.writes).toHaveLength(2);
-    expect(fixture.writes[0]!.path).toBe('/api/v2/agents/agt_contract/responses/resp_1/controls');
-    expect(fixture.writes[0]!.body).toEqual({
-      turn_sequence: 1,
-      expected_agent_revision: 10,
-      command: { type: 'cancel' },
+for (const outcome of [
+  'fresh',
+  'admitted',
+  'changed turn',
+  'lost permission',
+  'unclear',
+] as const) {
+  test(`LOCAL Stop conflict in one press: ${outcome}`, async ({ page, baseURL }) => {
+    const fixture = new LocalAgentV2();
+    fixture.append({ type: 'turn_started', turn_sequence: 1 }, binding);
+    const path = '**/responses/resp_1/controls';
+    const retry = page.getByRole('button', { name: 'Try stopping again', exact: true });
+    const stop = page.getByRole('button', { name: 'Stop response', exact: true });
+    const posts: { body: string | null; key: string | undefined }[] = [];
+    let reads = 0;
+    let lookups = 0;
+    const receipt = (revision: number) => ({
+      object: 'cma.response.control',
+      control: commandStatus(fixture.started, true),
+      target: { response_id: 'resp_1', turn_sequence: 1 },
+      expected_agent_revision: revision,
     });
-    expect(fixture.reads).toContain('/api/v2/commands/cmd_control');
-    await expect.poll(() => fixture.streams.size).toBe(1);
-    fixture.append({ type: 'turn_cancelled', turn_sequence: 1 });
-    await expect(
-      page.getByRole('region', { name: 'What the agent is working through' }),
-    ).toHaveCount(0);
-    expect(fixture.writes).toHaveLength(2);
-    expect(fixture.controlReceiptReads).toEqual([lookup, lookup, lookup]);
-    clean(fixture);
-  } finally {
-    await fixture.close(page);
-  }
-});
+    try {
+      await fixture.route(page, baseURL!);
+      await page.route('**/api/v1/resource-access/agent/agt_contract', (route) =>
+        route.fulfill({
+          json: {
+            capabilities: [
+              'view_details',
+              'view_history',
+              ...(outcome === 'lost permission' && posts.length > 0 ? [] : ['operate_agent']),
+            ],
+            policy_revision: 1,
+            revalidate_at: null,
+          },
+        }),
+      );
+      await page.route(`${path}/lookup`, (route) => {
+        lookups += 1;
+        return route.fulfill({
+          json:
+            outcome === 'admitted'
+              ? { state: 'admitted', control: receipt(10) }
+              : { state: 'unknown' },
+        });
+      });
+      await page.route(path, (route) => {
+        const request = route.request();
+        if (request.method() === 'GET') {
+          reads += 1;
+          const changed = outcome === 'changed turn' && posts.length > 0;
+          return route.fulfill({
+            json: {
+              object: 'cma.response.controls',
+              response: commandStatus(fixture.started),
+              target: { response_id: 'resp_1', turn_sequence: 1 },
+              agent_revision: posts.length > 0 ? 12 : 10,
+              target_active: !changed,
+              runtime_support: { cancel: true, steer: true, resolve_approval: true },
+            },
+          });
+        }
+        posts.push({
+          body: request.postData(),
+          key: request.headers()['idempotency-key'],
+        });
+        if (outcome === 'fresh' && posts.length === 3)
+          return route.fulfill({ status: 202, json: receipt(12) });
+        const code =
+          outcome === 'fresh' && posts.length === 2
+            ? 'response_control_not_admitted'
+            : 'response_control_conflict';
+        return route.fulfill({
+          status: 409,
+          json: {
+            error: { type: 'invalid_request_error', code, message: 'Conflict', param: null },
+          },
+        });
+      });
+      await page.goto('/agents/agt_contract');
+      await stop.click();
+
+      if (outcome === 'fresh' || outcome === 'admitted') {
+        await expect(page.getByRole('button', { name: 'Stopping response' })).toBeDisabled();
+        await expect.poll(() => fixture.reads).toContain('/api/v2/commands/cmd_control');
+      } else if (outcome === 'changed turn') {
+        await expect(stop).toBeEnabled();
+      } else {
+        await expect(retry).toBeVisible();
+      }
+
+      expect(lookups).toBe(1);
+      expect(reads).toBe(outcome === 'fresh' ? 3 : outcome === 'admitted' ? 1 : 2);
+      expect(posts).toHaveLength(outcome === 'fresh' ? 3 : outcome === 'unclear' ? 2 : 1);
+      expect(posts[0]!.key).toBeTruthy();
+      if (outcome === 'fresh' || outcome === 'unclear') expect(posts[1]).toEqual(posts[0]);
+      if (outcome === 'fresh') {
+        expect(posts[2]!.key).toBeTruthy();
+        expect(posts[2]!.key).not.toBe(posts[0]!.key);
+        expect(JSON.parse(posts[2]!.body!)).toEqual({
+          turn_sequence: 1,
+          expected_agent_revision: 12,
+          command: { type: 'cancel' },
+        });
+      }
+      if (outcome === 'unclear') {
+        await page.reload();
+        await expect(retry).toBeEnabled();
+        expect(lookups).toBe(2);
+        expect(posts).toHaveLength(2);
+      }
+      clean(fixture);
+    } finally {
+      await fixture.close(page);
+    }
+  });
+}
 
 for (const reopen of ['copied tab', 'same tab'] as const) {
   test(`LOCAL: Stop in flight can be replayed after reloading the ${reopen}`, async ({

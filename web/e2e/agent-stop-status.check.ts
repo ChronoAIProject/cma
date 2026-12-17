@@ -118,13 +118,10 @@ for (const viewportWidth of [390, 1600]) {
         const statuses = page.getByRole('status');
         const ended = statuses.filter({ hasText: /^The reply is still running\.$/ });
         const recover = retryStop(page);
-        await expect(ended).toHaveCount(1);
-        await recover.click();
-        await expect(recover).toBeEnabled();
+        await expect(recover).toHaveCount(0);
+        await page.clock.runFor(999);
         expect(posts).toHaveLength(1);
-        await page.clock.fastForward(1_001);
-        expect(posts).toHaveLength(1);
-        await recover.click();
+        await page.clock.runFor(2);
         await expect.poll(() => posts.length).toBe(2);
         expect(posts[0]!.path).toContain('/responses/resp_followup/controls');
         expect(posts[0]!.key).toBeTruthy();
@@ -244,10 +241,8 @@ test('LOCAL a follow-up Stop recovers busy on its original request and both tabs
     await expect(stopButton(page)).toBeEnabled();
     await expect.poll(() => fixture.streams.size).toBe(2);
     await stopButton(page).click();
-    await expect(retryStop(page)).toBeEnabled();
+    await expect.poll(() => posts.length).toBe(1);
     await page.clock.fastForward(1_001);
-    expect(posts).toHaveLength(1);
-    await retryStop(page).click();
     await expect.poll(() => posts.length).toBe(2);
     expect(posts[0]!.path).toBe('/api/v2/agents/agt_contract/responses/resp_followup/controls');
     expect(posts[0]!.key).toBeTruthy();

@@ -56,15 +56,13 @@ it.each([
   [1, 'resp_1'],
   [3, 'resp_followup'],
 ] as const)(
-  'manually retries a busy Stop on turn %s with the original path, body and key',
+  'retries a busy Stop in one press on turn %s with the original path, body and key',
   async (turn, response) => {
     const h = activeHarness(turn, response);
     h.control.mockResolvedValueOnce(busyStop('0'));
     const { result, unmount } = renderHook(() => useAgentController(h.client, 'agt_1'));
     await waitFor(() => expect(result.current.inputAvailability.allowed).toBe(true));
     await act(() => result.current.interrupt());
-    expect(h.control).toHaveBeenCalledOnce();
-    await act(() => result.current.recoverPending!());
     expect(h.control).toHaveBeenCalledTimes(2);
     const [originalTarget, original] = h.control.mock.calls[0]!;
     const [retryTarget, retry] = h.control.mock.calls[1]!;
@@ -89,7 +87,7 @@ it.each([
 
 it('keeps a follow-up cancellation recoverable after a busy refusal', async () => {
   const h = activeHarness(3, 'resp_followup');
-  h.control.mockImplementation(async () => busyStop('1'));
+  h.control.mockImplementation(async () => busyStop('60'));
   const { result, unmount } = renderHook(() => useAgentController(h.client, 'agt_1'));
   await waitFor(() => expect(result.current.inputAvailability.allowed).toBe(true));
   await act(() => result.current.interrupt());
@@ -281,7 +279,6 @@ it('recovers a conflict with a fresh revision only after the original Stop is de
   const { result } = renderHook(() => useAgentController(h.client, 'agt_1'));
   await waitFor(() => expect(result.current.inputAvailability.allowed).toBe(true));
   await act(() => result.current.interrupt());
-  await act(() => result.current.recoverPending!());
 
   expect(h.controlLookup).toHaveBeenCalledOnce();
   expect(h.observe).toHaveBeenCalledTimes(3);
@@ -330,7 +327,6 @@ it.each([
     const { result } = renderHook(() => useAgentController(h.client, 'agt_1'));
     await waitFor(() => expect(result.current.inputAvailability.allowed).toBe(true));
     await act(() => result.current.interrupt());
-    await act(() => result.current.recoverPending!());
 
     expect(h.controlLookup).toHaveBeenCalledOnce();
     expect(h.observe).toHaveBeenCalledTimes(2);
@@ -352,7 +348,6 @@ it('closes recovery if the original turn ends during exact-request reconciliatio
   const { result } = renderHook(() => useAgentController(h.client, 'agt_1'));
   await waitFor(() => expect(result.current.inputAvailability.allowed).toBe(true));
   await act(() => result.current.interrupt());
-  await act(() => result.current.recoverPending!());
 
   expect(h.control).toHaveBeenCalledTimes(2);
   expect(h.control.mock.calls[1]![1]?.body).toBe(h.control.mock.calls[0]![1]?.body);
@@ -369,7 +364,6 @@ it('keeps the original request without resubmitting if the right to stop was rev
   const { result } = renderHook(() => useAgentController(h.client, 'agt_1'));
   await waitFor(() => expect(result.current.inputAvailability.allowed).toBe(true));
   await act(() => result.current.interrupt());
-  await act(() => result.current.recoverPending!());
 
   expect(h.stopAccess).toHaveBeenCalledOnce();
   expect(h.control).toHaveBeenCalledOnce();
@@ -486,7 +480,7 @@ it('retains an unknown control when a fresh observation conflict prevents receip
         409,
       ),
     )
-    .mockResolvedValueOnce(stopRefusal());
+    .mockImplementation(async () => stopRefusal());
   const first = renderHook(() => useAgentController(h.client, 'agt_1'));
   await waitFor(() => expect(first.result.current.inputAvailability.allowed).toBe(true));
   await act(() => first.result.current.interrupt());
@@ -502,8 +496,8 @@ it('retains an unknown control when a fresh observation conflict prevents receip
   expect(second.result.current.pendingControl).toBe(true);
   await act(() => second.result.current.recoverPending!());
   expect(second.result.current.pendingControl).toBe(true);
-  expect(h.observe).toHaveBeenCalledTimes(3);
-  expect(h.control).toHaveBeenCalledTimes(3);
+  expect(h.observe).toHaveBeenCalledTimes(5);
+  expect(h.control).toHaveBeenCalledTimes(5);
   const original = h.control.mock.calls[0]![1]!;
   for (const [target, attempt] of h.control.mock.calls.slice(1)) {
     expect(target).toBe('resp_1');
@@ -515,7 +509,7 @@ it('retains an unknown control when a fresh observation conflict prevents receip
   second.unmount();
 });
 
-it('retains the exact Stop after both clicks conflict', async () => {
+it('retains the exact Stop after both submissions in a press conflict', async () => {
   const h = activeHarness();
   const conflict = () =>
     json(
@@ -529,14 +523,10 @@ it('retains the exact Stop after both clicks conflict', async () => {
       },
       409,
     );
-  h.control.mockResolvedValueOnce(conflict()).mockResolvedValueOnce(conflict());
+  h.control.mockImplementation(async () => conflict());
   const { result, unmount } = renderHook(() => useAgentController(h.client, 'agt_1'));
   await waitFor(() => expect(result.current.inputAvailability.allowed).toBe(true));
   await act(() => result.current.interrupt());
-  expect(result.current.pendingControl).toBe(true);
-  expect(h.controlLookup).not.toHaveBeenCalled();
-  expect(h.control).toHaveBeenCalledOnce();
-  await act(() => result.current.recoverPending!());
   expect(result.current.pendingControl).toBe(true);
   expect(h.controlLookup).toHaveBeenCalledOnce();
   expect(h.control).toHaveBeenCalledTimes(2);

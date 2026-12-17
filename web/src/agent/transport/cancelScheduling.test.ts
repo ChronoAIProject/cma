@@ -62,7 +62,7 @@ it('recovers an uncertain Cancel with its exact original intent while a backgrou
   await background;
 });
 
-it('uses receipt lookup before manually replaying an uncertain Cancel', async () => {
+it('uses receipt lookup before replaying an uncertain Cancel with replica recovery', async () => {
   const h = await opened(true);
   h.control.mockImplementationOnce(async (responseId, request) => {
     const receipt = controlReceipt(responseId, JSON.parse(String(request?.body)));
@@ -71,9 +71,8 @@ it('uses receipt lookup before manually replaying an uncertain Cancel', async ()
   });
 
   const signal = new AbortController().signal;
-  await expect(submitV2Control(h.session, target, command, 'original', signal)).rejects.toThrow();
-  expect(h.controlLookup).not.toHaveBeenCalled();
-  await recoverV2Control(h.session, signal);
+  const accepted = await submitV2Control(h.session, target, command, 'original', signal);
+  expect(accepted?.control.receipt.command_id).toBe('cmd_control');
   expect(h.control).toHaveBeenCalledOnce();
   expect(h.controlLookup).toHaveBeenCalledOnce();
   expect(h.session.journal.readControl()?.commandId).toBe('cmd_control');
