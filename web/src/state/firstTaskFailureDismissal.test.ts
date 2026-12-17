@@ -45,3 +45,14 @@ it('recognizes existing records only for the saved account and attempt', () => {
   expect(firstTaskFailureDismissed('owner-a', 'agent', 'attempt-2')).toBe(false);
   expect(firstTaskFailureDismissed('owner-b', 'agent', 'attempt-1')).toBe(false);
 });
+
+it('bounds stored dismissal markers and keeps the newly dismissed attempt', () => {
+  localStorage.setItem('unrelated-preference', 'value');
+  for (let attempt = 0; attempt < 129; attempt++) {
+    rememberFirstTaskFailureDismissal('owner', 'agent', String(attempt));
+  }
+
+  expect(localStorage).toHaveLength(129);
+  expect(localStorage.getItem('unrelated-preference')).toBe('value');
+  expect(firstTaskFailureDismissed('owner', 'agent', '128')).toBe(true);
+});
