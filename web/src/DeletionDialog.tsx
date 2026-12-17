@@ -148,13 +148,15 @@ export function DeletionDialog({
   }, [onChanged, onRequestChanged]);
   const target = deletionTarget(request.action);
   const persist = useCallback(
-    (value: DeletionRequest | undefined) => {
-      if (value === undefined) forgetDeletion(identity.viewerId, request.key);
-      else {
-        value = persistDeletion(
-          identity.viewerId,
-          latestRequest.current.accepted ? latestRequest.current : value,
-        );
+    (value: DeletionRequest | undefined, store = true) => {
+      if (value === undefined) {
+        if (store) forgetDeletion(identity.viewerId, request.key);
+      } else {
+        if (store)
+          value = persistDeletion(
+            identity.viewerId,
+            latestRequest.current.accepted ? latestRequest.current : value,
+          );
         latestRequest.current = value;
         setRequest(value);
       }
@@ -164,13 +166,13 @@ export function DeletionDialog({
     [identity.viewerId, request.key],
   );
   const block = useCallback(
-    (message: string) => {
+    (message: string, store = true) => {
       const value = latestRequest.current;
       if (!value.stop) return;
       blockedRevision.current += 1;
       autoDelete.current = false;
       if (value.stop && value.stop.phase !== 'blocked' && !value.accepted)
-        persist({ ...value, stop: { ...value.stop, phase: 'blocked' } });
+        persist({ ...value, stop: { ...value.stop, phase: 'blocked' } }, store);
       setCommandError(message);
     },
     [persist],
@@ -254,6 +256,7 @@ export function DeletionDialog({
               },
             };
       let sent = false;
+      let storedAtDispatch = false;
       const prepareWrite = (next: DeletionRequest) => {
         const retained = matchingDeletion(identity.viewerId, next);
         if (
@@ -283,6 +286,8 @@ export function DeletionDialog({
           uncertainWrite: uncertain ? true : undefined,
         };
         if (persist(submitted)?.accepted) return false;
+        if (submitted.action.kind === 'delete_agent')
+          storedAtDispatch = matchingDeletion(identity.viewerId, submitted) !== undefined;
         sent = writeInFlight.current = true;
         setWriting(true);
         setStarted(true);
@@ -379,21 +384,23 @@ export function DeletionDialog({
           (error instanceof DeletionBlocked ||
             definiteRefusal ||
             (error instanceof ApiError && error.status === 409));
-        const retained = sent ? matchingDeletion(identity.viewerId, submitted) : undefined;
-        if (
-          sent &&
-          submitted.action.kind === 'delete_agent' &&
-          !definiteRefusal &&
-          !blocksCombined &&
-          (!retained || sameDeletionStep(retained, submitted))
-        ) {
-          const result: DeletionRequest = {
-            ...submitted,
-            retryAfterAt: retryAfterAt === undefined ? retained?.retryAfterAt : retryAfterAt,
-            uncertainWrite: retryAfterAt === undefined ? true : submitted.uncertainWrite,
-          };
-          if (current() && !blocked()) persist(result);
-          else if (retained) persistDeletion(identity.viewerId, result);
+        const agentWrite = sent && submitted.action.kind === 'delete_agent';
+        const retained = agentWrite ? matchingDeletion(identity.viewerId, submitted) : undefined;
+        const store = !agentWrite || retained !== undefined;
+        if (agentWrite) {
+          autoDelete.current = false;
+          // A removed receipt is complete. If storage failed at dispatch, report in memory.
+          if (!retained && storedAtDispatch) return;
+          if (retained && !sameDeletionStep(retained, submitted)) return;
+          if (!definiteRefusal && !blocksCombined) {
+            const result: DeletionRequest = {
+              ...submitted,
+              retryAfterAt: retryAfterAt === undefined ? retained?.retryAfterAt : retryAfterAt,
+              uncertainWrite: retryAfterAt === undefined ? true : submitted.uncertainWrite,
+            };
+            if (current() && !blocked()) persist(result, store);
+            else if (retained) persistDeletion(identity.viewerId, result);
+          }
         }
         if (!current() || blocked()) return;
         autoDelete.current = false;
@@ -406,9 +413,9 @@ export function DeletionDialog({
             ? "Couldn't verify Agent status."
             : deletionCommandError(error),
         );
-        if (blocksCombined) block(deletionCommandError(error));
+        if (blocksCombined) block(deletionCommandError(error), store);
         if (!submitted.stop && definiteRefusal) {
-          persist(undefined);
+          persist(undefined, store);
           setStarted(false);
         }
       } finally {

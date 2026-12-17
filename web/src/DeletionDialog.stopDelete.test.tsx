@@ -699,3 +699,62 @@ it.each([
     });
   },
 );
+
+it.each([
+  ['Delete', 'timeout'],
+  ['Delete', '429'],
+  ['Stop and delete', 'timeout'],
+  ['Stop and delete', '429'],
+] as const)('does not restore a completed %s after a late %s', async (action, failure) => {
+  const combined = action === 'Stop and delete';
+  const winner = fixture(combined ? 'working' : 'stopped');
+  const loser = fixture('stopped');
+  const accepted = deferred<void>();
+  const rejected = deferred<Error>();
+  winner.remove.mockReturnValueOnce(accepted.promise);
+  loser.remove.mockImplementationOnce(() =>
+    rejected.promise.then((error) => {
+      throw error;
+    }),
+  );
+
+  render(<DeletionDialog {...winner.props} />);
+  if (combined) {
+    await confirm();
+    winner.state.status = 'stopped';
+    await tick(1500);
+  } else {
+    await tick();
+    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Agent' }));
+    await tick();
+  }
+
+  expect(winner.remove).toHaveBeenCalledOnce();
+  const saved = restoreDeletion('owner')!;
+  render(<DeletionDialog {...loser.props} initial={saved} restored />);
+  await tick();
+  fireEvent.click(
+    screen.getByRole('button', { name: combined ? 'Retry stop and delete' : 'Retry delete' }),
+  );
+  await tick();
+  expect(loser.remove.mock.calls).toEqual(winner.remove.mock.calls);
+
+  await act(async () => accepted.resolve());
+  expect(restoreDeletion('owner')?.accepted).toBe(true);
+  winner.read.mockResolvedValue({
+    ...AGENT_DETAIL,
+    status: 'deleted',
+    worktree: { ...AGENT_DETAIL.worktree, status: 'removed' },
+  });
+  await tick(1500);
+  expect(restoreDeletion('owner')).toBeUndefined();
+
+  const error =
+    failure === '429'
+      ? new ApiError(429, 'Rate limited', 'rate_limited', undefined, 1000)
+      : new Error('Request timed out');
+  await act(async () => rejected.resolve(error));
+  expect(restoreDeletion('owner')).toBeUndefined();
+  expect(localStorage.length).toBe(0);
+});
