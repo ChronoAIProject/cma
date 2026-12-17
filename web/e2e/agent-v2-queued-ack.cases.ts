@@ -426,10 +426,13 @@ for (const width of [1440, 390]) {
       expect(flashes).toEqual([]);
 
       fixture.queued.enabled = false;
-      const next = { ...binding, turn_sequence: 2 };
-      fixture.append({ type: 'turn_completed', turn_sequence: 1 }, active);
-      fixture.append({ type: 'turn_started', turn_sequence: 2 }, next);
-      fixture.append({ type: 'message', role: 'user', content: queuedText }, next);
+      fixture.append({ type: 'turn_completed', turn_sequence: 1 });
+      const turnSequence = fixture.items.length + 1;
+      fixture.append(
+        { type: 'turn_started', turn_sequence: turnSequence },
+        { ...binding, turn_sequence: turnSequence },
+      );
+      fixture.append({ type: 'message', role: 'user', content: queuedText });
       await expect(queued).toHaveCount(0);
       await expect(page.getByText(queuedText, { exact: true })).toBeVisible();
       await expect(page.getByText(queuedText, { exact: true })).toHaveCount(1);

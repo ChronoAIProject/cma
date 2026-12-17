@@ -1,6 +1,6 @@
 import { focusTarget } from '../ui/focus';
 
-export function restoreComposerFocus(origin: HTMLElement | null) {
+export function restoreComposerFocus(origin: Element | null) {
   if (!origin?.contains(origin.ownerDocument.activeElement)) return;
   const conversation = origin.closest('[data-active-conversation]');
   const composer = conversation?.querySelector<HTMLTextAreaElement>(

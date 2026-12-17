@@ -195,8 +195,12 @@ it.each([false, true])(
     }
     const recover = await screen.findByRole('button', { name: 'Recover pending request' });
     h.inputReceipt.mockImplementationOnce(async () => {
-      const value = commandStatus('resp_fallback', 1, true);
-      return json({ ...value, receipt: { ...value.receipt, command_id: 'cmd_fallback' } });
+      const value = commandStatus('resp_fallback', 3);
+      return json({
+        ...value,
+        observed_cursor: 3,
+        receipt: { ...value.receipt, command_id: 'cmd_fallback', agent_order: 2 },
+      });
     });
     fireEvent.click(recover);
     // The exact recovery reply already reports execution, before any event replay.
@@ -205,6 +209,17 @@ it.each([false, true])(
       screen.queryByText('Checking status', { selector: '.queued-input-outcomes__status' }),
     ).not.toBeInTheDocument();
     expect(screen.getAllByText('Start after the finished turn', { selector: 'p' })).toHaveLength(1);
+    await act(async () => {
+      h.durable(2, { type: 'turn_completed', turn_sequence: 1 });
+      h.durable(
+        3,
+        { type: 'turn_started', turn_sequence: 3 },
+        { response_id: 'resp_fallback', command_id: 'cmd_fallback', turn_sequence: 3 },
+      );
+      h.durable(4, { type: 'message', role: 'user', content: 'Start after the finished turn' });
+    });
+    expect(screen.getAllByText('Start after the finished turn', { selector: 'p' })).toHaveLength(1);
+    expect(screen.queryByText('Sent', { selector: '.message__delivery' })).not.toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('');
     expect(h.post).toHaveBeenCalledOnce();
     const replayed = h.inputReceipt.mock.lastCall![0]!;

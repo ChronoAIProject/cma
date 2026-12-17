@@ -2,7 +2,7 @@ import type { ConversationMessage, ConversationState } from '../model';
 import { recordedQueueInputs } from '../queuePresentation';
 import { queuedOutcomeText, type QueuedInputOutcome } from './queuedCommandOutcomes';
 import { confirmedQueueEdits, type KnownCommand } from './queuedCommandText';
-import { quietOutcome } from './queuedInputJournal';
+import { queueAttention, quietOutcome } from './queuedInputJournal';
 import type { QueuedInputRow } from './queuedInputsStatus';
 
 export function matchRecordedQueueInput(
@@ -35,6 +35,11 @@ export function queueSnapshot(
   let unresolvedIdentity = false;
   for (const entry of known.values()) {
     if (entry.delivered && entry.outcome.kind === 'unknown') continue;
+    const readFailed =
+      entry.failures > 0 &&
+      !entry.delivered &&
+      !entry.outcome.terminal &&
+      !queueAttention(entry.outcome.kind);
     if (entry.present && entry.row && !entry.outcome.terminal) items.push(entry.row);
     else if (entry.responseId)
       outcomes.push({
@@ -42,7 +47,9 @@ export function queueSnapshot(
         responseId: entry.responseId,
         input: entry.input,
         ...(entry.revisionPending && !entry.delivered && { revisionPending: true }),
+        ...(entry.delivered && { executionObserved: true }),
         ...entry.outcome,
+        ...(readFailed && { kind: 'unknown', readFailed: true }),
       });
     else if (!entry.delivered && !quietOutcome(entry.outcome)) unresolvedIdentity = true;
   }
@@ -55,7 +62,8 @@ export function queueSnapshot(
           !entry ||
           (!entry.present &&
             !entry.delivered &&
-            ['waiting', 'unknown'].includes(entry.outcome.kind))
+            entry.failures === 0 &&
+            (entry.outcome.kind === 'waiting' || entry.outcome.kind === 'unknown'))
         );
       }),
     ],

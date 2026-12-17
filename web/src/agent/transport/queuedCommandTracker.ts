@@ -381,6 +381,10 @@ export class QueuedCommandTracker {
           !entry.mutating &&
           !listed.has(entry.commandId) &&
           !pinned.has(entry.commandId) &&
+          (entry.outcome.kind !== 'completed' ||
+            !entry.delivered ||
+            entry.inputRevision === undefined ||
+            this.transcript(entry.commandId, entry.responseId)) &&
           this.binding?.commandId !== entry.commandId,
       );
       this.remember({ retirements: eligible });
