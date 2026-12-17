@@ -175,7 +175,7 @@ async fn delivered_file_reads_from_both_replicas() {
             Arc::new(MemoryDocumentBlobs::default()),
         );
         layer1_public::rest::answer_deliverables_router(crate::composition::deliverables(
-            store, reads, access, documents, adapter,
+            store, "fixture", reads, access, documents, adapter,
         ))
     };
     let owner = &services.caller;
