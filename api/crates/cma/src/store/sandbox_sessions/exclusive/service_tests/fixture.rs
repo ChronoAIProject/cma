@@ -22,7 +22,7 @@ pub(super) struct Services {
     pub(super) caller: Caller,
 }
 
-struct Resources;
+pub(super) struct Resources;
 
 pub(super) struct NoOrganizations;
 #[async_trait::async_trait]

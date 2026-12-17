@@ -19,7 +19,8 @@ use crate::{
     agent_access_worker::AgentAccessWorker,
     agent_manager::relay::WakeAfterCommit,
     auth::AuthState,
-    store::{MongoAgentAccessToolSource, MongoStores},
+    sandbox::runtime_attachment::RuntimeHydrator,
+    store::{MongoAgentAccessToolSource, MongoSandboxStore, MongoStores},
 };
 
 pub(super) struct AccessComposition {
@@ -41,6 +42,7 @@ pub(super) struct ToolServices {
     pub github_connection_approval: bool,
     pub requestable_service_catalog: bool,
     pub runtime_adapter: Arc<dyn SandboxAdapter>,
+    pub deployment_id: String,
     pub computer_recovery_enabled: bool,
     pub recovery_desktop_admitted: bool,
 }
@@ -66,8 +68,9 @@ pub(super) fn sandbox_control(
     )
 }
 
-pub(super) fn deliverables(
-    stores: &MongoStores,
+pub(crate) fn deliverables(
+    store: Arc<MongoSandboxStore>,
+    deployment_id: &str,
     reads: Arc<AgentReadService>,
     access: Arc<ResourceAccessService>,
     documents: Arc<DocumentService>,
@@ -75,11 +78,24 @@ pub(super) fn deliverables(
 ) -> Arc<AnswerDeliverableService> {
     AnswerDeliverableService::new(
         reads,
-        AgentArtifactService::new(stores.sandbox_model.clone(), access.clone()),
+        AgentArtifactService::new(store.clone(), access.clone()),
     )
     .with_documents(documents)
-    .with_files(AgentFileService::new(access, adapter))
-    .with_task_store(stores.sandbox_model.clone())
+    .with_files(runtime_files(store.clone(), deployment_id, access, adapter))
+    .with_task_store(store)
+}
+
+fn runtime_files(
+    store: Arc<MongoSandboxStore>,
+    deployment_id: &str,
+    access: Arc<ResourceAccessService>,
+    adapter: Arc<dyn SandboxAdapter>,
+) -> Arc<AgentFileService> {
+    AgentFileService::new(access, adapter.clone()).with_runtime_hydrator(RuntimeHydrator::shared(
+        adapter,
+        deployment_id,
+        store,
+    ))
 }
 
 pub(super) fn compose(
@@ -95,7 +111,9 @@ pub(super) fn compose(
         tools
             .computer_recovery_enabled
             .then(|| layer1_public::mcp::ComputerRecoveryTools {
-                service: AgentFileService::new(
+                service: runtime_files(
+                    stores.sandbox_model.clone(),
+                    &tools.deployment_id,
                     resource_access.clone(),
                     tools.runtime_adapter.clone(),
                 )
