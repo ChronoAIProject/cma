@@ -102,7 +102,7 @@ async function submitV2ControlAttempt(
   }
   const saved = session.journal.readStopRecovery(intent);
   if (saved?.phase === 'refused') return replaceRefusedStop(session, intent, recovery);
-  if (saved?.phase === 'conflict' || stopRecoveryIsReadOnly(saved))
+  if (saved?.phase === 'conflict' || saved?.phase === 'retry' || stopRecoveryIsReadOnly(saved))
     return recoverStopConflict(session, intent, recovery);
   try {
     return await send(session, intent, recovery, {
@@ -192,24 +192,19 @@ export async function checkRestoredStop(
   intent: ControlRecord,
   signal: AbortSignal,
 ) {
-  const { key, responseId, body } = intent;
-  if (body.command.type !== 'cancel' || intent.commandId !== null) return;
+  if (intent.body.command.type !== 'cancel' || intent.commandId !== null) return;
   await session.authorizeCancel(signal);
   if (
     !retainsControl(session, intent) ||
     session.journal.readStopRecovery(intent)?.phase === 'refused'
   )
     return;
-  const receipt = await session.responses.lookupControlReceipt(
-    session.journal.agentId,
-    responseId,
-    { ...body, command: body.command },
-    { idempotencyKey: key, signal, timeoutMs: 5000 },
-  );
-  if (receipt.state !== 'admitted') return;
+  const accepted = await lookupStopReceipt(session, intent, { signal, timeoutMs: 5000 });
+  if (!accepted && session.journal.readStopRecovery(intent)?.phase !== 'sending') return;
   await session.authorizeCancel(signal);
-  if (retainsControl(session, intent))
-    session.journal.acceptedControl(key, receipt.control.control.receipt.command_id);
+  if (!retainsControl(session, intent)) return;
+  if (accepted) session.journal.acceptedControl(intent.key, accepted.control.receipt.command_id);
+  else session.journal.advanceStopRecovery(intent, 'retry');
 }
 
 export async function recoverV2Control(
@@ -230,7 +225,11 @@ export async function recoverV2Control(
         await replaceRefusedStop(session, intent, recovery);
         return;
       }
-      if (saved?.phase === 'conflict' || stopRecoveryIsReadOnly(saved)) {
+      if (
+        saved?.phase === 'conflict' ||
+        saved?.phase === 'retry' ||
+        stopRecoveryIsReadOnly(saved)
+      ) {
         await recoverStopConflict(session, intent, recovery);
         return;
       }
@@ -312,8 +311,19 @@ async function recoverStopConflict(
   }
   const saved = session.journal.readStopRecovery(intent);
   const observed = await observeOriginalStop(session, intent, recovery, saved?.sourceCommandId);
-  if (!observed || stopRecoveryIsReadOnly(saved)) return;
+  if (!observed) return;
+  if (saved?.phase === 'sending') {
+    session.journal.advanceStopRecovery(intent, 'retry');
+    return;
+  }
+  if (stopRecoveryIsReadOnly(saved)) return;
   await requireOriginalStopAccess(session, observed.runtime_support.cancel, recovery);
+  if (saved?.phase === 'retry')
+    return send(session, intent, recovery, {
+      lookupReceipt: false,
+      singleAttempt: true,
+      reconcileConflict: true,
+    });
 
   // Lookup misses are inconclusive. Only the exact original POST can prove non-admission.
   try {
@@ -370,7 +380,7 @@ async function replaceRefusedStop(
 async function lookupStopReceipt(
   session: AgentV2Session,
   { key, responseId, body }: ControlRecord,
-  recovery: RequestRecovery,
+  recovery: Pick<RequestRecovery, 'signal' | 'timeoutMs'>,
 ) {
   if (body.command.type !== 'cancel') return;
   try {
@@ -476,13 +486,17 @@ async function send(
   };
   const sendAttempt = async () => {
     let stopDispatched = false;
+    let finishStopDispatch: (() => void) | undefined;
     const beforeStopDispatch = () => {
       requireRetained();
-      // A reload or failed outcome write leaves this request available for status checks.
-      const phase = options.reconcileConflict ? 'reconciled' : 'sending';
-      if (!session.journal.advanceStopRecovery(intent, phase))
+      if (options.reconcileConflict)
+        stopDispatched = session.journal.advanceStopRecovery(intent, 'reconciled');
+      else {
+        finishStopDispatch = session.journal.beginStopDispatch(intent);
+        stopDispatched = finishStopDispatch !== undefined;
+      }
+      if (!stopDispatched)
         throw new Error('The retained control changed while its receipt was being recovered.');
-      stopDispatched = true;
     };
     if (accepted === undefined) {
       await authorizeRetained();
@@ -509,6 +523,7 @@ async function send(
             },
           );
         } catch (error) {
+          finishStopDispatch?.();
           busy ||= observe !== undefined && busyResponseControl(error);
           if (stopDispatched) {
             if (controlNotAdmitted(error)) session.journal.advanceStopRecovery(intent, 'refused');
@@ -525,6 +540,7 @@ async function send(
             session.journal.refusedControl(intent.key);
           throw error;
         }
+        finishStopDispatch?.();
       }
     }
     await authorizeRetained();

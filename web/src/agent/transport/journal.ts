@@ -91,11 +91,13 @@ export function readRetainedPromptIntent(storage: BrowserStorage, user: string, 
     .read();
 }
 
-type StopRecoveryPhase = 'pending' | 'sending' | 'conflict' | 'reconciled' | 'refused';
+type StopRecoveryPhase = 'pending' | 'sending' | 'retry' | 'conflict' | 'reconciled' | 'refused';
+const liveStopDispatches = new Set<string>();
 
 const stopRecoveryTransitions: Readonly<Record<StopRecoveryPhase, readonly StopRecoveryPhase[]>> = {
   pending: ['sending'],
-  sending: ['pending', 'conflict', 'refused'],
+  sending: ['pending', 'conflict', 'refused', 'retry'],
+  retry: ['reconciled'],
   conflict: ['reconciled'],
   reconciled: ['refused'],
   refused: [],
@@ -241,7 +243,8 @@ export class AgentTransportJournal {
       (value.control?.key !== previous.key || value.control.commandId !== null)
     ) {
       try {
-        this.storage.removeItem(this.stopRecoveryKey(previous));
+        this.storage.removeItem(this.stopRequestKey('stop-recovery', previous));
+        this.storage.removeItem(this.stopRequestKey('stop-dispatch', previous));
       } catch {
         // A stale entry cannot match another request.
       }
@@ -293,20 +296,39 @@ export class AgentTransportJournal {
     return this.current()?.control ?? null;
   }
 
-  private stopRecoveryKey({ key, responseId, body }: ControlRecord): string {
+  private stopRequestKey(
+    kind: 'stop-recovery' | 'stop-dispatch',
+    { key, responseId, body }: ControlRecord,
+  ): string {
     const target = JSON.stringify([
       key,
       responseId,
       body.turn_sequence,
       body.expected_agent_revision,
     ]);
-    return `${this.key}:stop-recovery:${this.identity.epoch}:${encodeURIComponent(target)}`;
+    return `${this.key}:${kind}:${this.identity.epoch}:${encodeURIComponent(target)}`;
+  }
+
+  beginStopDispatch(control: ControlRecord): (() => void) | undefined {
+    if (!this.advanceStopRecovery(control, 'sending')) return;
+    const key = this.stopRequestKey('stop-dispatch', control);
+    this.storage.setItem(key, '1');
+    liveStopDispatches.add(key);
+    return () => {
+      // Remove this before recording the result so a failed write still permits only status checks.
+      try {
+        this.storage.removeItem(key);
+      } catch {
+        this.storage.setItem(key, '0');
+      }
+      liveStopDispatches.delete(key);
+    };
   }
 
   readStopRecovery(control: ControlRecord): StopRecovery | undefined {
     this.requireIdentity();
     if (control.body.command.type !== 'cancel' || control.commandId !== null) return;
-    const raw = this.storage.getItem(this.stopRecoveryKey(control));
+    const raw = this.storage.getItem(this.stopRequestKey('stop-recovery', control));
     if (raw === null) return;
     const data = JSON.parse(raw) as { phase?: unknown; sourceCommandId?: unknown } | null;
     const phase = typeof data?.phase === 'string' ? data.phase.trimEnd() : '';
@@ -325,11 +347,16 @@ export class AgentTransportJournal {
     if (
       current?.body.command.type !== 'cancel' ||
       current.commandId !== null ||
-      this.stopRecoveryKey(current) !== this.stopRecoveryKey(control)
+      this.stopRequestKey('stop-recovery', current) !==
+        this.stopRequestKey('stop-recovery', control)
     )
       return false;
     const previous = this.readStopRecovery(current);
     if (!stopRecoveryTransitions[previous?.phase ?? 'pending'].includes(phase)) return false;
+    if (phase === 'retry') {
+      const key = this.stopRequestKey('stop-dispatch', current);
+      if (liveStopDispatches.has(key) || this.storage.getItem(key) !== '1') return false;
+    }
     this.writeStopRecovery(current, { ...previous, phase });
     return true;
   }
@@ -337,7 +364,7 @@ export class AgentTransportJournal {
   private writeStopRecovery(control: ControlRecord, recovery: StopRecovery): void {
     // Reserve enough space before dispatch for every later phase of this exact request.
     this.storage.setItem(
-      this.stopRecoveryKey(control),
+      this.stopRequestKey('stop-recovery', control),
       JSON.stringify({ ...recovery, phase: recovery.phase.padEnd(stopRecoveryPhaseWidth) }),
     );
   }

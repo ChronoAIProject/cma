@@ -2,7 +2,7 @@ import './agent-foreground-layout.cases';
 import './agent-model-limits.cases';
 import './agent-v2-tool-timing.cases';
 import './agent-v2-first-task.cases';
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page, type Route } from '@playwright/test';
 import { binding, LocalAgentV2 } from './agent-v2.fixture';
 import {
   activityAnchors,
@@ -251,6 +251,92 @@ test('LOCAL: targeted control recovery retains its target and delivery leaves th
     await fixture.close(page);
   }
 });
+
+for (const reopen of ['copied tab', 'same tab'] as const) {
+  test(`LOCAL: Stop in flight can be replayed once after reloading the ${reopen}`, async ({
+    page,
+    baseURL,
+  }) => {
+    const fixture = new LocalAgentV2();
+    fixture.append({ type: 'turn_started', turn_sequence: 1 }, binding);
+    type StopRequest = { key: string | undefined; body: unknown };
+    let capture!: (request: StopRequest) => void;
+    const pending = new Promise<StopRequest>((resolve) => {
+      capture = resolve;
+    });
+    let intercepted = false;
+    let held: Route | undefined;
+    let reopened = page;
+    try {
+      await open(page, fixture, baseURL!);
+      await page.route('**/responses/resp_1/controls', async (route) => {
+        if (!intercepted && route.request().method() === 'POST') {
+          intercepted = true;
+          held = route;
+          capture({
+            key: route.request().headers()['idempotency-key'],
+            body: route.request().postDataJSON(),
+          });
+          return;
+        }
+        await route.fallback();
+      });
+      await page.getByRole('button', { name: 'Stop response', exact: true }).click();
+      const original = await pending;
+      expect(original.key).toBeTruthy();
+      if (reopen === 'copied tab') {
+        const popup = page.waitForEvent('popup');
+        await page.evaluate(() => {
+          window.open('about:blank', '_blank');
+        });
+        reopened = await popup;
+        await fixture.route(reopened, baseURL!);
+        await reopened.goto('/agents/agt_contract');
+        await expect(
+          reopened.getByRole('button', { name: /^(Check status|Try stopping again)$/ }),
+        ).toBeEnabled();
+        await held!.abort();
+        held = undefined;
+        await page.close();
+      } else {
+        // Preserve the bytes from before teardown can report the canceled fetch.
+        const inFlight = await page.evaluate(() => Object.entries(sessionStorage));
+        await held!.abort();
+        held = undefined;
+        await page.addInitScript((entries) => {
+          for (const [key, value] of entries) sessionStorage.setItem(key, value);
+        }, inFlight);
+      }
+      await reopened.route('**/api/v1/resource-access/agent/agt_contract', (route) =>
+        route.fulfill({
+          json: {
+            capabilities: ['view_details', 'view_history', 'operate_agent'],
+            policy_revision: 1,
+            revalidate_at: null,
+          },
+        }),
+      );
+      await reopened.reload();
+      const retry = reopened.getByRole('button', { name: 'Try stopping again' });
+      await expect(retry).toBeEnabled({ timeout: 5000 });
+      expect(fixture.writes).toEqual([]);
+      expect(fixture.controlReceiptReads.at(-1)).toMatchObject(original);
+      await retry.click();
+      await expect(retry).toHaveCount(0);
+      await expect.poll(() => fixture.reads).toContain('/api/v2/commands/cmd_control');
+      expect(fixture.writes).toEqual([
+        {
+          ...original,
+          path: '/api/v2/agents/agt_contract/responses/resp_1/controls',
+        },
+      ]);
+      clean(fixture);
+    } finally {
+      await held?.abort().catch(() => {});
+      await fixture.close(reopened);
+    }
+  });
+}
 
 test('LOCAL: incomplete snapshots permit input while the tail waits for the final page', async ({
   page,
