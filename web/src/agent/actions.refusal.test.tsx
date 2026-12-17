@@ -1,5 +1,5 @@
 import { deferred } from '../data/testing/deferred.test-support';
-import { isV2InputRefusal } from './controllerError';
+import { errorMessage, isV2InputRefusal } from './controllerError';
 import { SandboxFundingContext } from '../data/sandboxStanding';
 import { fundingRefusal, fundingState } from '../test/sandboxFunding';
 import type { PropsWithChildren } from 'react';
@@ -108,10 +108,10 @@ it.each(['send', 'steer', 'interrupt', 'approval'] as const)(
   },
 );
 
-it.each(['same Agent', 'revoked access', 'another account', 'another Sandbox'] as const)(
+it.each(['same Agent', 'revoked access', 'another account', 'another Sandbox', '403'] as const)(
   'handles a Send waiting on Sandbox proof after %s',
   async (change) => {
-    const input = options();
+    const input = { ...options(), errorMessage };
     const before = deferred<{ allowed: boolean }>();
     const verifyInput = vi.fn().mockReturnValue(before.promise);
     const verifyAgain = vi.fn().mockResolvedValue({ allowed: true });
@@ -149,7 +149,8 @@ it.each(['same Agent', 'revoked access', 'another account', 'another Sandbox'] a
     }
 
     await act(async () => {
-      before.resolve({ allowed: true });
+      if (change === '403') before.reject(new ApiError(403, 'Forbidden'));
+      else before.resolve({ allowed: true });
       await send;
     });
     expect(verifyAgain).toHaveBeenCalledTimes(change === 'same Agent' ? 1 : 0);
@@ -158,6 +159,10 @@ it.each(['same Agent', 'revoked access', 'another account', 'another Sandbox'] a
     if (change === 'revoked access' || change === 'another Sandbox')
       expect(input.setActionError).toHaveBeenLastCalledWith(
         'Your message wasn’t sent. Please try again.',
+      );
+    if (change === '403')
+      expect(input.setActionError).toHaveBeenLastCalledWith(
+        'You do not have access to this Agent.',
       );
   },
 );

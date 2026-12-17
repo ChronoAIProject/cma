@@ -183,12 +183,16 @@ export function useAgentActions({
         !controller.signal.aborted &&
         (currentContext.current === actionContext ||
           (paused?.dispatched() && currentContext.current?.scope === context.scope));
-      const refuseSend = () => {
+      const refuseSend = (error?: unknown) => {
         if (
           actionAbortRef.current === controller &&
           currentContext.current?.scope === context.scope
         )
-          setActionError(MESSAGE_NOT_SENT);
+          setActionError(
+            error !== undefined && sameTarget(stateRef.current)
+              ? errorMessage(error)
+              : MESSAGE_NOT_SENT,
+          );
         onRefused?.();
       };
       try {
@@ -363,7 +367,7 @@ export function useAgentActions({
         // its outcome. Losing the POST stream is no reason to resend a message.
         if (session === undefined && accepted && error instanceof TransportError) return;
         if (ordinarySend && !checked && !ownsDispatch()) {
-          refuseSend();
+          refuseSend(error);
           return;
         }
         if (pausedSendRefused(error)) paused?.settle();
