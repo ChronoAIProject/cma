@@ -18,18 +18,28 @@
   padding-block: 6px;
 }
 
-@media (max-width: 320px) and (441px <= height <= 568px) {
-  .inputStack:has(> .queuedMessages):has(> .unappliedQueuedEdits) {
-    > .unappliedQueuedEdits {
-      flex-shrink: 4;
-      max-block-size: min(144px, 24dvh);
-      overflow-y: auto;
-      overscroll-behavior-y: contain;
-    }
+.inputStack:has(> .queuedMessages):has(> .unappliedQueuedEdits) {
+  overflow-y: clip;
 
-    > .composer {
-      flex-shrink: 0;
-    }
+  > .queuedMessages {
+    flex-shrink: 1;
+  }
+
+  > .unappliedQueuedEdits {
+    flex-shrink: 4;
+    min-block-size: var(--space-8);
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+  }
+
+  > .composer,
+  .composer > form,
+  .composer .composerBox {
+    min-block-size: min-content;
+  }
+
+  .composer .composerDraft {
+    min-block-size: calc(1lh + var(--space-3));
   }
 }
 

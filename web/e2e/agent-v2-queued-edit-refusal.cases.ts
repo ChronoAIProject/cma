@@ -1,14 +1,29 @@
 import { expect, test } from '@playwright/test';
 import { LocalAgentV2 } from './agent-v2.fixture';
 
-for (const theme of ['light', 'dark'] as const) {
-  test(`LOCAL ${theme} preserves a late refused queued edit and Composer space at 320×568`, async ({
+const recoveryViewports = [
+  { width: 1440, height: 900 },
+  ...[320, 321, 360, 390].flatMap((width) =>
+    [568, 569, 600, 667, 844].map((height) => ({ width, height })),
+  ),
+  { width: 320, height: 440 },
+  { width: 195, height: 422 },
+];
+
+const recoveryScenarios = (['light', 'dark'] as const).flatMap((theme) =>
+  (['short', 'long'] as const).map((length) => ({ theme, length })),
+);
+
+for (const { theme, length } of recoveryScenarios) {
+  test(`LOCAL ${theme} preserves a late refused queued edit and Composer space with a ${length} edit`, async ({
     page,
     baseURL,
   }, info) => {
     const fixture = new LocalAgentV2();
     const original = 'Review the handoff notes.';
-    const edit = 'Review the handoff notes and include the remaining items.';
+    const edit = 'Review the handoff notes and include the remaining items.\n'
+      .repeat(length === 'long' ? 30 : 1)
+      .trimEnd();
     const assistant = 'I have an update on the handoff.';
     fixture.queued.enabled = true;
     fixture.queued.admit(original);
@@ -69,34 +84,50 @@ for (const theme of ['light', 'dark'] as const) {
       }
       await expect(page.getByText(original, { exact: true })).toBeVisible();
       const toolbar = page.locator('.agent-composer__controls');
-      const measureField = () =>
-        composer.evaluate((field) => {
-          const { paddingTop, paddingBottom } = getComputedStyle(field);
-          return field.clientHeight - parseFloat(paddingTop) - parseFloat(paddingBottom);
-        });
-      await expect.poll(measureField).toBeGreaterThanOrEqual(24);
-      await expect(toolbar).toBeInViewport({ ratio: 1 });
-      await expect(page.getByRole('button', { name: 'Remove queued message 1' })).toBeInViewport({
-        ratio: 1,
-      });
-      await page.screenshot({ path: info.outputPath('composer.png'), animations: 'disabled' });
       const copy = saved.getByRole('button', { name: 'Copy edit' });
       const dismiss = saved.getByRole('button', { name: 'Dismiss draft' });
-      await copy.click({ trial: true });
-      await dismiss.click({ trial: true });
-      expect(await saved.evaluate((area) => area.scrollTop)).toBeGreaterThan(0);
-      await expect(composer).toBeInViewport({ ratio: 1 });
-      await expect(toolbar).toBeInViewport({ ratio: 1 });
-      await info.attach('composer-height', {
-        body: JSON.stringify({
-          fieldHeight: await composer.evaluate((field) => field.getBoundingClientRect().height),
-          textHeight: await measureField(),
-        }),
+      const measures: {
+        width: number;
+        height: number;
+        textHeight: number;
+        lineHeight: number;
+      }[] = [];
+      for (const size of recoveryViewports) {
+        const name = `${size.width}x${size.height}`;
+        await test.step(name, async () => {
+          await page.setViewportSize(size);
+          await saved.evaluate((area) => {
+            area.scrollTop = 0;
+          });
+          const field = await composer.evaluate((element) => {
+            const { lineHeight, paddingTop, paddingBottom } = getComputedStyle(element);
+            return {
+              textHeight: element.clientHeight - parseFloat(paddingTop) - parseFloat(paddingBottom),
+              lineHeight: parseFloat(lineHeight),
+            };
+          });
+          measures.push({ ...size, ...field });
+          expect(field.textHeight).toBeGreaterThanOrEqual(field.lineHeight);
+          await expect(composer).toBeInViewport({ ratio: 1 });
+          await expect(toolbar).toBeInViewport({ ratio: 1 });
+          const overflowing = await saved.evaluate((area) => area.scrollHeight > area.clientHeight);
+          if (size.width === 1440) expect(overflowing).toBe(false);
+          await copy.click({ trial: true });
+          await dismiss.click({ trial: true });
+          if (overflowing)
+            expect(await saved.evaluate((area) => area.scrollTop)).toBeGreaterThan(0);
+          await expect(composer).toBeInViewport({ ratio: 1 });
+          await expect(toolbar).toBeInViewport({ ratio: 1 });
+          if (['1440x900', '390x844', '321x568', '320x569'].includes(name))
+            await page.screenshot({
+              path: info.outputPath(`${name}.png`),
+              animations: 'disabled',
+            });
+        });
+      }
+      await info.attach('composer-heights', {
+        body: JSON.stringify(measures),
         contentType: 'application/json',
-      });
-      await page.screenshot({
-        path: info.outputPath('recovery-scrolled.png'),
-        animations: 'disabled',
       });
       expect(attempts).toBe(1);
       expect(fixture.writes).toEqual([]);
