@@ -1,7 +1,6 @@
 import { ApiError } from '@cma/client';
 import { useQueuedMessageMutation } from '../data/queuedMessageMutation';
 import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
-import { focusTarget } from '../ui/focus';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '../ui/Button';
@@ -11,6 +10,7 @@ import type { MessageUser } from './MessageIdentity';
 import { IconCloseOutline16 } from '../ui/icons';
 import { QueuedMessageEditor } from './QueuedMessageEditor';
 import { UserMessage } from './UserMessage';
+import { restoreComposerFocus } from './queueFocus';
 import { queuedInputFeedback } from './transport/queuedInputs';
 import styles from './QueuedMessageEditor.module.css';
 import './QueuedMessages.css';
@@ -177,15 +177,7 @@ function QueueRow({
     onEditingChange(false);
   };
   const closeUnavailable = () => {
-    const element = row.current;
-    if (element?.contains(element.ownerDocument.activeElement)) {
-      focusTarget(
-        element
-          .closest('[data-active-conversation]')
-          ?.querySelector<HTMLTextAreaElement>('.agent-composer textarea:not(:disabled)'),
-        { preventScroll: true },
-      );
-    }
+    restoreComposerFocus(row.current);
     close();
   };
   const edit = () => {

@@ -1,10 +1,10 @@
 import { useMemo, useState } from 'react';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { Button, PressButton } from '../ui/Button';
-import { focusTarget } from '../ui/focus';
 import { IconCloseOutline16 } from '../ui/icons';
 import { UserMessage } from './UserMessage';
 import { presentUserMessage } from './attachments';
+import { restoreComposerFocus } from './queueFocus';
 import { queuedOutcomeText, type QueuedInputOutcome } from './transport/queuedCommandOutcomes';
 import type { QueuedInputJournal } from './transport/queuedInputJournal';
 import styles from './QueuedInputOutcomes.module.css';
@@ -84,13 +84,7 @@ export function QueuedInputOutcomes({
                 journal: expiryJournal,
                 keys: new Set([...(hiddenExpiries ?? []), ...expiryKeys]),
               });
-              if (target === target.ownerDocument.activeElement)
-                focusTarget(
-                  target
-                    .closest('[data-active-conversation]')
-                    ?.querySelector<HTMLTextAreaElement>('.agent-composer textarea:not(:disabled)'),
-                  { preventScroll: true },
-                );
+              restoreComposerFocus(target);
             }}
           >
             Dismiss
