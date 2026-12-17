@@ -69,7 +69,7 @@ it.each([
 it.each([undefined, '', ' \n '])('summarizes an expiry with no content (%s)', (text) => {
   render(<QueuedInputOutcomes items={[expired(text)]} onRefresh={vi.fn()} onRestore={vi.fn()} />);
   expect(screen.getByText('Earlier message expired')).toBeVisible();
-  expect(screen.getByRole('button', { name: 'Dismiss', exact: true })).toBeEnabled();
+  expect(screen.getByRole('button', { name: /^Dismiss$/ })).toBeEnabled();
   expect(screen.queryByRole('button', { name: 'Restore to draft' })).not.toBeInTheDocument();
 });
 
@@ -146,7 +146,7 @@ it('dismisses only the shown empty expiries and retains that dismissal after reo
   );
   const first = render(draw());
   expect(screen.getAllByText('Earlier message expired')).toHaveLength(1);
-  fireEvent.click(screen.getByRole('button', { name: 'Dismiss', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: /^Dismiss$/ }));
   expect(screen.queryByText('Earlier message expired')).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Restore to draft' })).toBeEnabled();
   expect(screen.getByText('budget.txt')).toBeVisible();
