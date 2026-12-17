@@ -88,6 +88,10 @@
   border-radius: var(--radius-sm);
 }
 
+.reviewRecoveryQueue.reviewRecoveryQueue {
+  max-height: min(320px, 48dvh);
+}
+
 @media (forced-colors: active) {
   .retainedCard:focus-visible,
   .retainedPreview:focus-visible {

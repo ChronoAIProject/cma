@@ -182,9 +182,10 @@ for (const theme of ['light', 'dark']) {
         (dark) => document.body.toggleAttribute('data-ds-dark-theme', dark),
         theme === 'dark',
       );
+      const recover = recovery.getByRole('button', { name: 'Retry edit', exact: true });
       for (const width of [1440, 390, 320]) {
         await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
-        await saved.scrollIntoViewIfNeeded();
+        await expect(recover).toBeInViewport({ ratio: 1 });
         expect(
           await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
         ).toBe(true);
@@ -196,7 +197,6 @@ for (const theme of ['light', 'dark']) {
       await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
       await recovery.getByRole('button', { name: 'Copy edit', exact: true }).click();
       await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(text);
-      const recover = recovery.getByRole('button', { name: 'Retry edit', exact: true });
       await recover.click();
       await expect.poll(() => edits.length).toBe(2);
       await expect(saved).toHaveValue(text);

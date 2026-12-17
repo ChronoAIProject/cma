@@ -2,7 +2,7 @@ import { ApiError } from '@cma/client';
 import { useQueuedMessageMutation } from '../data/queuedMessageMutation';
 import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
 import { AsyncStatus } from '../ui/AsyncStatus';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Button } from '../ui/Button';
 import { Presence } from '../ui/Presence';
 import { presentUserMessage, type UploadAttachment } from './attachments';
@@ -106,7 +106,7 @@ export function QueuedMessages({
     <Presence>
       {items.length || retained.length ? (
         <section
-          className={`queued-messages ${timeline.queuedMessages}${editingKeys.size || recoveringEdit ? ` ${styles.editingQueue}` : ''}${retained.length ? ` ${styles.retainedQueue}` : ''}`}
+          className={`queued-messages ${timeline.queuedMessages}${editingKeys.size ? ` ${styles.editingQueue}` : ''}${retained.length ? ` ${styles.retainedQueue}` : ''}${recoveringEdit ? ` ${styles.reviewRecoveryQueue}` : ''}`}
           aria-label={items.length ? 'Queued messages' : 'Retained drafts'}
         >
           <h3 className="sr-only">
@@ -167,8 +167,8 @@ function QueueRow({
   }, [unavailable]);
   const row = useRef<HTMLElement>(null);
   const opener = useRef<HTMLDivElement>(null);
-  const visibleEditor =
-    !unavailable && item.needsReview && item.pendingEdit !== undefined ? undefined : editing;
+  const reviewEdit = !unavailable && item.needsReview && item.pendingEdit !== undefined;
+  const visibleEditor = reviewEdit ? undefined : editing;
   const { itemRef } = useFocusRecovery({
     rootRef: row,
     keys: visibleEditor ? ['editor'] : [],
@@ -216,6 +216,27 @@ function QueueRow({
       active.current = false;
     }
   }
+  const recoveryActions = (
+    <>
+      {canRecover ? (
+        <Button
+          size="sm"
+          disabled={busy}
+          title={recovery.description}
+          onClick={() => void run('recover')}
+        >
+          {working.isPending && working.variables === onRecover
+            ? recovery.retrying
+            : recovery.retry}
+        </Button>
+      ) : null}
+      {item.needsReview && onRefresh ? (
+        <Button size="sm" onClick={onRefresh}>
+          Refresh status
+        </Button>
+      ) : null}
+    </>
+  );
   return (
     <article
       ref={row}
@@ -284,9 +305,13 @@ function QueueRow({
           ) : null}
         </Presence>
         {!unavailable && item.needsRecovery && item.pendingEdit !== undefined ? (
-          <PendingQueuedEdit key={item.pendingEdit} text={item.pendingEdit} />
+          <PendingQueuedEdit
+            key={item.pendingEdit}
+            text={item.pendingEdit}
+            actions={reviewEdit ? recoveryActions : undefined}
+          />
         ) : null}
-        {!unavailable && (!visibleEditor || canRecover) ? (
+        {!unavailable && !reviewEdit && (!visibleEditor || canRecover) ? (
           <div className="queued-message__actions">
             {visibleEditor || item.needsReview ? null : (
               <Button
@@ -298,23 +323,7 @@ function QueueRow({
                 onClick={() => void run('remove')}
               />
             )}
-            {canRecover ? (
-              <Button
-                size="sm"
-                disabled={busy}
-                title={recovery.description}
-                onClick={() => void run('recover')}
-              >
-                {working.isPending && working.variables === onRecover
-                  ? recovery.retrying
-                  : recovery.retry}
-              </Button>
-            ) : null}
-            {item.needsReview && onRefresh ? (
-              <Button size="sm" onClick={onRefresh}>
-                Refresh status
-              </Button>
-            ) : null}
+            {recoveryActions}
           </div>
         ) : null}
         {!unavailable && feedback ? (
@@ -327,12 +336,19 @@ function QueueRow({
   );
 }
 
-function PendingQueuedEdit({ text }: { readonly text: string }) {
+function PendingQueuedEdit({
+  text,
+  actions,
+}: {
+  readonly text: string;
+  readonly actions?: ReactNode;
+}) {
   return (
     <SavedQueuedEdit
       text={text}
       label="Edit awaiting confirmation"
       description="The edit is saved in this browser. It has not been confirmed."
+      actions={actions}
     />
   );
 }
@@ -369,15 +385,35 @@ function SavedQueuedEdit({
   description,
   onDismiss,
   canUse,
+  actions,
 }: {
   readonly text: string;
   readonly label: string;
   readonly description: string;
   readonly onDismiss?: () => void;
   readonly canUse?: () => boolean;
+  readonly actions?: ReactNode;
 }) {
   const [copy, setCopy] = useState<'idle' | 'copying' | 'copied' | 'failed'>('idle');
   const [dismissFailed, setDismissFailed] = useState(false);
+  const copyButton = (
+    <Button
+      size="sm"
+      disabled={copy === 'copying'}
+      onClick={async () => {
+        if (canUse?.() === false) return;
+        setCopy('copying');
+        try {
+          await navigator.clipboard.writeText(text);
+          setCopy('copied');
+        } catch {
+          setCopy('failed');
+        }
+      }}
+    >
+      Copy edit
+    </Button>
+  );
   return (
     <div className="queued-message__editor-frame queued-message-editor">
       <label>
@@ -385,22 +421,14 @@ function SavedQueuedEdit({
         <textarea readOnly value={text} rows={3} />
       </label>
       <p>{description}</p>
-      <Button
-        size="sm"
-        disabled={copy === 'copying'}
-        onClick={async () => {
-          if (canUse?.() === false) return;
-          setCopy('copying');
-          try {
-            await navigator.clipboard.writeText(text);
-            setCopy('copied');
-          } catch {
-            setCopy('failed');
-          }
-        }}
-      >
-        Copy edit
-      </Button>
+      {actions ? (
+        <div className="queued-message__actions">
+          {copyButton}
+          {actions}
+        </div>
+      ) : (
+        copyButton
+      )}
       {onDismiss ? (
         <Button
           size="sm"
