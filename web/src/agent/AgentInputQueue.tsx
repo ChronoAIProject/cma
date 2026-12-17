@@ -58,6 +58,7 @@ export function AgentInputQueue({
     <>
       <QueuedInputOutcomes
         items={queue.outcomes}
+        expiryJournal={draftScope?.journal.queuedInputs}
         onRefresh={inputs.refresh}
         error={inputs.error}
         onRestore={readOnly ? undefined : onRestore}
