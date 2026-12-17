@@ -289,7 +289,7 @@ for (const restored of [false, true]) {
     const moreActions = page.getByRole('button', { name: 'More Agent actions', exact: true });
     let submit;
     if (restored) {
-      submit = page.getByRole('button', { name: 'Check request', exact: true });
+      submit = page.getByRole('button', { name: 'Retry delete', exact: true });
     } else {
       await moreActions.click();
       await page.getByRole('menuitem', { name: /^Delete task/ }).click();
