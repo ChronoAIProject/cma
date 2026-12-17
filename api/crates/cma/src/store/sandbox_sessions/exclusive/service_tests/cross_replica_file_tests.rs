@@ -100,10 +100,12 @@ async fn delivered_file_reads_from_both_replicas() {
         },
         sandbox::{
             answer_deliverables::{DeliverableReference, DeliverableResource},
+            lifecycle::{ActiveOpLease, MajorOpKind},
             store::{AgentLogStore, AgentStore},
             AgentLogKind, AgentReadService, AgentStatus, SandboxStatus,
         },
     };
+    use mongodb::bson::{doc, serialize_to_document, DateTime};
     let services = Services::new(true).await;
     let stores = [&services.stores.left, &services.stores.right];
     let mut sandbox = stores[0]
@@ -313,18 +315,62 @@ async fn delivered_file_reads_from_both_replicas() {
     assert!(!status.is_success(), "the bound boot changed");
     assert_eq!(file_reads(), reads_before_boot_change);
     *native.state.boot_id.lock().unwrap() = BOOT;
+
+    let at = layer2_core::now_rfc3339();
+    let at_ms = DateTime::parse_rfc3339_str(&at).unwrap().timestamp_millis();
+    let worker = "fixture-lifecycle-worker";
+    let pause = ActiveOpLease::successor(
+        sandbox.operation_lease(),
+        "fixture-pause".into(),
+        MajorOpKind::PauseSandbox,
+        worker.into(),
+        at_ms,
+    )
+    .unwrap();
     for lifecycle in [
         SandboxStatus::Pausing,
         SandboxStatus::Paused,
         SandboxStatus::Retiring,
     ] {
         let revision = sandbox.revision;
-        sandbox.revision += 1;
-        sandbox.status = lifecycle;
-        stores[holder]
-            .save_sandbox(revision, sandbox.clone())
+        match lifecycle {
+            SandboxStatus::Pausing => sandbox.begin_pause(at.clone(), None, pause.clone()),
+            SandboxStatus::Paused => {
+                sandbox.complete_lifecycle_runtime_suspension(worker, pause.op_fence, at.clone())
+            }
+            SandboxStatus::Retiring => {
+                let retirement = ActiveOpLease::successor(
+                    sandbox.operation_lease(),
+                    "fixture-retire".into(),
+                    MajorOpKind::RetireSandbox,
+                    worker.into(),
+                    at_ms,
+                )
+                .unwrap();
+                sandbox.begin_retirement(at.clone(), retirement)
+            }
+            _ => unreachable!(),
+        }
+        .unwrap();
+
+        let mut fields = crate::store::sandboxes::sandbox_replacement_fields(&sandbox).unwrap();
+        fields.insert(
+            "op_lease",
+            serialize_to_document(sandbox.operation_lease().unwrap()).unwrap(),
+        );
+        let update = stores[holder]
+            .sandboxes
+            .update_one(
+                doc! { "_id": sandbox.id.as_str(), "revision": i64::try_from(revision).unwrap() },
+                doc! { "$set": fields },
+            )
             .await
             .unwrap();
+        assert_eq!(update.matched_count, 1);
+        assert_eq!(
+            stores[other].get_sandbox(&sandbox.id).await.unwrap(),
+            Some(sandbox.clone())
+        );
         let (status, _) =
             deliverable_request(&peer_router, owner, "GET", &download, Body::empty()).await;
         assert!(
