@@ -1,7 +1,7 @@
 use axum::{
     extract::{rejection::JsonRejection, Path, State},
-    http::{HeaderMap, StatusCode},
-    response::Response,
+    http::{header, HeaderMap, HeaderValue, StatusCode},
+    response::{IntoResponse, Response},
     Json,
 };
 use layer2_core::{
@@ -18,6 +18,26 @@ use crate::AuthenticatedResourceCaller;
 
 #[cfg(test)]
 mod tests;
+
+// Existing clients reject unknown fields, including booleans set to false.
+pub(super) fn requested(headers: &HeaderMap) -> bool {
+    headers.get_all("prefer").iter().any(|value| {
+        value.to_str().is_ok_and(|value| {
+            !value.contains('"')
+                && value
+                    .split(',')
+                    .any(|token| token.trim().eq_ignore_ascii_case("cma-send-now"))
+        })
+    })
+}
+
+pub(super) fn observation(value: impl serde::Serialize) -> Response {
+    let mut response = Json(value).into_response();
+    response
+        .headers_mut()
+        .append(header::VARY, HeaderValue::from_static("Prefer"));
+    response
+}
 
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -44,7 +64,8 @@ fn invalid() -> Response {
 }
 
 /// Stop the active turn and run the selected saved input next, ahead of the queue.
-/// Require runtime_support.send_now from GET controls on the active response.
+/// Request both observations with Prefer: cma-send-now. Require runtime_support.send_now
+/// on the active response and send_now_eligible on the selected queued input.
 /// After an uncertain reply retry with the original key and body, never a new input.
 #[utoipa::path(post, path = "/api/v2/agents/{agent_id}/responses/{response_id}/send-now",
     tag = "response controls v2",

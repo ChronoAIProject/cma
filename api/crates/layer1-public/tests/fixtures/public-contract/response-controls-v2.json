@@ -13,7 +13,8 @@
       "response": {
         "status": 200,
         "headers": {
-          "content-type": "application/json"
+          "content-type": "application/json",
+          "vary": "Prefer"
         },
         "body": {
           "object": "cma.response.controls",
@@ -43,7 +44,6 @@
           "runtime_support": {
             "cancel": true,
             "steer": true,
-            "send_now": true,
             "resolve_approval": true
           }
         },
@@ -66,7 +66,8 @@
       "response": {
         "status": 200,
         "headers": {
-          "content-type": "application/json"
+          "content-type": "application/json",
+          "vary": "Prefer"
         },
         "body": {
           "object": "cma.response.controls",
@@ -118,7 +119,8 @@
       "response": {
         "status": 200,
         "headers": {
-          "content-type": "application/json"
+          "content-type": "application/json",
+          "vary": "Prefer"
         },
         "body": {
           "object": "cma.response.controls",

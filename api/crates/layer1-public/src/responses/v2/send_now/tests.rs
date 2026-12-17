@@ -20,9 +20,59 @@ const EDIT: &str = "/api/v2/agents/agt_fixture/responses/resp_queued_send_now/qu
 const PATH: &str = "/api/v2/agents/agt_fixture/responses/resp_queued_send_now/send-now";
 
 async fn get(f: &Fixture, path: &str) -> Value {
-    let (status, result) = call(&f.router, Method::GET, path, "owner-a", None, None).await;
+    let mut req = request(Method::GET, path, "owner-a", None, None);
+    req.headers_mut()
+        .insert("prefer", "cma-send-now".parse().unwrap());
+    let (status, result) = crate::rest::agents_tests::json_response(&f.router, req).await;
     assert_eq!(status, StatusCode::OK, "{result}");
     result
+}
+
+#[tokio::test]
+async fn send_now_prefers_legacy_observations_unless_requested() {
+    let f = send_now_fixture().await;
+    for path in [CONTROLS, LIST] {
+        let (status, legacy) = call(&f.router, Method::GET, path, "owner-a", None, None).await;
+        assert_eq!(status, StatusCode::OK);
+        let mut extended = get(&f, path).await;
+        let field = if path == CONTROLS {
+            extended["runtime_support"]
+                .as_object_mut()
+                .unwrap()
+                .remove("send_now")
+        } else {
+            extended["data"][0]
+                .as_object_mut()
+                .unwrap()
+                .remove("send_now_eligible")
+        };
+        assert_eq!(field, Some(json!(true)));
+        assert_eq!(extended, legacy);
+        let mut req = request(Method::GET, path, "owner-a", None, None);
+        req.headers_mut()
+            .append("prefer", "return=minimal".parse().unwrap());
+        use tower::ServiceExt;
+        let response = f.router.clone().oneshot(req).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()["vary"], "Prefer");
+    }
+}
+
+#[test]
+fn send_now_prefers_only_an_explicit_token() {
+    use axum::http::HeaderMap;
+    let mut headers = HeaderMap::new();
+    for value in [
+        "return=minimal",
+        "cma-send-now=false",
+        "no-cma-send-now",
+        "x=\"a,cma-send-now,b\"",
+    ] {
+        headers.insert("prefer", value.parse().unwrap());
+        assert!(!super::requested(&headers));
+    }
+    headers.append("prefer", "return=minimal, CMA-SEND-NOW".parse().unwrap());
+    assert!(super::requested(&headers));
 }
 
 async fn intent(f: &Fixture) -> Value {

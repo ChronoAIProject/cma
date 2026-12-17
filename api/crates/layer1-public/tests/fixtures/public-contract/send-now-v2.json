@@ -8,12 +8,15 @@
       "request": {
         "method": "GET",
         "path": "/api/v2/agents/agt_fixture/responses/resp_control_source/controls",
-        "headers": {}
+        "headers": {
+          "Prefer": "cma-send-now"
+        }
       },
       "response": {
         "status": 200,
         "headers": {
-          "content-type": "application/json"
+          "content-type": "application/json",
+          "vary": "Prefer"
         },
         "body": {
           "object": "cma.response.controls",
