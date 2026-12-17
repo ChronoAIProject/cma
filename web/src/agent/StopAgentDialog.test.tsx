@@ -115,9 +115,7 @@ it.each([35000, undefined])(
       await act(() => vi.advanceTimersByTimeAsync(0));
       expect(
         screen.getByText(
-          delay
-            ? 'Too many requests. Try again in 35s.'
-            : 'Too many requests. Try again in a minute.',
+          delay ? 'Too many requests. Retry in 35s.' : 'Too many requests. Try again in a minute.',
           { exact: true },
         ),
       ).toBeVisible();
@@ -132,7 +130,7 @@ it.each([35000, undefined])(
           'Too many requests. Retry is temporarily unavailable.',
         );
         await act(() => vi.advanceTimersByTimeAsync(1000));
-        expect(screen.getByText('Too many requests. Try again in 34s.')).toHaveAttribute(
+        expect(screen.getByText('Too many requests. Retry in 34s.')).toHaveAttribute(
           'aria-hidden',
           'true',
         );
@@ -155,3 +153,33 @@ it.each([35000, undefined])(
     }
   },
 );
+
+it('keeps an unconfirmed Stop when the same request is later refused', async () => {
+  vi.useFakeTimers();
+  try {
+    const stop = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('Request timed out'))
+      .mockRejectedValueOnce(new ApiError(429, 'Rate limited', 'rate_limited', undefined, 120000));
+    render(
+      <StopAgentDialog
+        client={agentClient({ stopAgent: stop })}
+        agentId={AGENT_DETAIL.id}
+        requestKey="same-stop"
+        onChanged={vi.fn()}
+        onStopped={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Stop Agent' }));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry stop request' }));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(screen.getByRole('heading', { name: 'Stop request unconfirmed' })).toBeVisible();
+    expect(screen.getByText('Too many requests. Retry in 120s.')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Retry stop request' })).toBeDisabled();
+    expect(stop.mock.calls[1]).toEqual(stop.mock.calls[0]);
+  } finally {
+    vi.useRealTimers();
+  }
+});

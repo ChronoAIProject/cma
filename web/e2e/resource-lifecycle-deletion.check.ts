@@ -181,7 +181,7 @@ for (const outcome of [
         if (outcome === 'late receipt after sign-out') {
           await expect(progress).toHaveCount(0);
         } else {
-          await expect(progress.getByRole('button', { name: 'Check request' })).toBeDisabled();
+          await expect(progress.getByRole('button', { name: 'Retry delete' })).toBeDisabled();
         }
         expect(deletions).toHaveLength(1);
         releaseDelete.release();

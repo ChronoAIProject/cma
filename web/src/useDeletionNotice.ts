@@ -101,7 +101,8 @@ export function useDeletionToast({
   readonly onDismiss: () => void;
 }) {
   const notified = requests.filter(
-    ({ accepted, retryAfterAt }) => accepted || retryAfterAt === undefined,
+    ({ accepted, retryAfterAt, uncertainWrite }) =>
+      accepted || retryAfterAt === undefined || uncertainWrite === true,
   );
   const pending = notified.filter((request) => !isStopped(request));
   const unknown = pending.filter((request) => !request.accepted).length;

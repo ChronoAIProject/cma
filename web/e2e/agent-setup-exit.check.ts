@@ -432,7 +432,7 @@ for (const scenario of [
       ).toBeVisible();
       expect(deletes).toHaveLength(1);
       await page.reload();
-      const retry = page.getByRole('button', { name: 'Check request', exact: true });
+      const retry = page.getByRole('button', { name: 'Retry delete', exact: true });
       await expect(retry).toBeEnabled();
       await expect(page.getByRole('dialog', { name: 'Sandbox deleted', exact: true })).toHaveCount(
         0,

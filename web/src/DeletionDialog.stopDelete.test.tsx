@@ -114,7 +114,7 @@ it('retains both original keys through uncertain Stop, reload and uncertain Dele
   await tick();
   expect(f.stop).toHaveBeenCalledOnce();
   expect(f.remove).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole('button', { name: 'Retry stop request' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Retry stop and delete' }));
   await tick();
   expect(f.stop).toHaveBeenLastCalledWith(AGENT_DETAIL.id, { idempotencyKey: stopKey });
   f.state.status = 'stopped';
@@ -127,7 +127,7 @@ it('retains both original keys through uncertain Stop, reload and uncertain Dele
   render(<DeletionDialog {...f.props} initial={uncertainDelete} restored />);
   await tick();
   expect(f.remove).toHaveBeenCalledOnce();
-  fireEvent.click(screen.getByRole('button', { name: 'Check request' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Retry stop and delete' }));
   await tick();
   expect(f.remove).toHaveBeenCalledTimes(2);
   expect(f.remove.mock.calls[1]).toEqual(f.remove.mock.calls[0]);
@@ -150,8 +150,8 @@ it.each(['failed', 'deleted'] as const)(
     f.state.status = 'stopped';
     render(<DeletionDialog {...f.props} initial={saved} restored />);
     await tick();
-    expect(screen.getByRole('button', { name: 'Check request' })).toBeDisabled();
-    fireEvent.click(screen.getByRole('button', { name: 'Check request' }));
+    expect(screen.getByRole('button', { name: 'Retry stop and delete' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry stop and delete' }));
     await tick();
     expect(f.remove).not.toHaveBeenCalled();
     expect(screen.getByText(/Stopping has not been confirmed/)).toBeInTheDocument();
@@ -288,7 +288,7 @@ it.each(['agent', 'sandbox', 'workspace', 'worktree', '404'] as const)(
     f.read.mockResolvedValue(stopped);
     render(<DeletionDialog {...f.props} initial={blocked} restored />);
     await tick();
-    expect(screen.getByRole('button', { name: 'Check request' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Retry stop and delete' })).toBeDisabled();
     expect(f.remove).not.toHaveBeenCalled();
   },
 );
@@ -366,7 +366,7 @@ it.each(['unmount', 'client', 'viewer', 'permission'] as const)(
     await confirm();
     const finalRead = deferred<AgentDetail>();
     f.read.mockImplementationOnce(() => finalRead.promise);
-    fireEvent.click(screen.getByRole('button', { name: 'Check request' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry stop and delete' }));
     await tick();
     if (change === 'unmount') view.unmount();
     if (change === 'client') view.rerender(<DeletionDialog {...f.props} client={agentClient()} />);
@@ -395,7 +395,7 @@ it('closing after Stop preserves consent and keys but requires an explicit check
   render(<DeletionDialog {...f.props} initial={saved} restored />);
   await tick(3000);
   expect(f.remove).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole('button', { name: 'Check request' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Retry stop and delete' }));
   await tick();
   expect(f.remove).toHaveBeenCalledExactlyOnceWith(AGENT_DETAIL.id, { idempotencyKey: saved.key });
   expect(f.stop).toHaveBeenCalledOnce();
@@ -405,7 +405,7 @@ it('does not upgrade a restored ordinary Delete request into Stop consent', asyn
   const f = fixture();
   render(<DeletionDialog {...f.props} restored />);
   await tick();
-  fireEvent.click(screen.getByRole('button', { name: 'Check request' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Retry delete' }));
   await tick();
   expect(f.stop).not.toHaveBeenCalled();
   expect(f.remove).not.toHaveBeenCalled();
@@ -428,7 +428,7 @@ it('only explicitly retries uncertain Stop when a stopped poll is withdrawn by a
     screen.getByText('The request could not be confirmed. Check its current status.'),
   ).toBeInTheDocument();
   expect(restoreDeletion('owner')).toEqual(original);
-  fireEvent.click(screen.getByRole('button', { name: 'Retry stop request' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Retry stop and delete' }));
   await tick();
   expect(f.stop).toHaveBeenCalledTimes(2);
   expect(f.stop.mock.calls[1]).toEqual(f.stop.mock.calls[0]);
@@ -453,7 +453,7 @@ it('requires an explicit check after an uncertain Stop even when polling later c
   expect(f.stop).toHaveBeenCalledOnce();
   expect(f.remove).not.toHaveBeenCalled();
   expect(restoreDeletion('owner')).toEqual(original);
-  fireEvent.click(screen.getByRole('button', { name: 'Retry stop request' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Retry stop and delete' }));
   await tick();
   expect(f.stop).toHaveBeenCalledOnce();
   expect(f.remove).toHaveBeenCalledExactlyOnceWith(AGENT_DETAIL.id, {
@@ -487,7 +487,7 @@ it.each([
       await tick();
     }
     const expected = delay
-      ? 'Too many requests. Try again in 35s.'
+      ? 'Too many requests. Retry in 35s.'
       : 'Too many requests. Try again in a minute.';
     expect(screen.getByText(expected, { exact: true })).toBeVisible();
     expect(
@@ -549,3 +549,75 @@ it('names the full action after Stop is refused and carries one manual retry thr
   expect(screen.getByText('Too many requests. Try again.', { exact: true })).toBeVisible();
   expect(f.remove).toHaveBeenCalledOnce();
 });
+
+it.each([false, true])(
+  'shows only the failed pre-write check after a refused retry (combined=%s)',
+  async (combined) => {
+    const f = fixture(combined ? 'working' : 'stopped');
+    f.remove.mockRejectedValueOnce(
+      new ApiError(429, 'Rate limited', 'rate_limited', undefined, 1000),
+    );
+    render(<DeletionDialog {...f.props} />);
+    if (combined) {
+      await confirm();
+      f.state.status = 'stopped';
+      await tick(1500);
+    } else {
+      await tick();
+      fireEvent.click(screen.getByRole('checkbox'));
+      fireEvent.click(screen.getByRole('button', { name: 'Delete Agent' }));
+      await tick();
+    }
+    await tick(1000);
+    const retryName = combined ? 'Retry stop and delete' : 'Retry delete';
+    f.read.mockRejectedValueOnce(new ApiError(503, 'Unavailable'));
+    fireEvent.click(screen.getByRole('button', { name: retryName }));
+    await tick();
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+    expect(screen.getByRole('alert')).toHaveTextContent("Couldn't verify Agent status.");
+    expect(screen.queryByText('Too many requests. Try again.')).not.toBeInTheDocument();
+    expect(f.remove).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole('button', { name: retryName }));
+    await tick();
+    expect(f.remove).toHaveBeenCalledTimes(2);
+    expect(f.remove.mock.calls[1]).toEqual(f.remove.mock.calls[0]);
+  },
+);
+
+it.each(['delete', 'combined stop', 'combined delete'] as const)(
+  'keeps the original uncertainty after a timeout and a later 429 on %s',
+  async (step) => {
+    const f = fixture(step === 'delete' ? 'stopped' : 'working');
+    const write = step === 'combined stop' ? f.stop : f.remove;
+    write
+      .mockRejectedValueOnce(new Error('Request timed out'))
+      .mockRejectedValueOnce(new ApiError(429, 'Rate limited', 'rate_limited', undefined, 1000));
+    const view = render(<DeletionDialog {...f.props} />);
+    if (step === 'delete') {
+      await tick();
+      fireEvent.click(screen.getByRole('checkbox'));
+      fireEvent.click(screen.getByRole('button', { name: 'Delete Agent' }));
+      await tick();
+    } else {
+      await confirm();
+      if (step === 'combined delete') {
+        f.state.status = 'stopped';
+        await tick(1500);
+      }
+    }
+
+    const name = step === 'delete' ? 'Retry delete' : 'Retry stop and delete';
+    expect(screen.queryByRole('button', { name: 'Check request' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name }));
+    await tick();
+    const saved = restoreDeletion('owner')!;
+    view.unmount();
+    render(<DeletionDialog {...f.props} initial={saved} restored />);
+    await tick();
+    expect(screen.getByRole('heading', { name: /request unconfirmed/ })).toBeVisible();
+    expect(screen.getByRole('button', { name })).toBeDisabled();
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(write.mock.calls[1]).toEqual(write.mock.calls[0]);
+    expect(restoreDeletion('owner')).toMatchObject({ uncertainWrite: true });
+  },
+);

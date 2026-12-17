@@ -79,7 +79,7 @@ it('reveals a dismissed notice only after a new confirmed deletion and never on 
       within(list).getByRole('button', { name: 'View deletion status for Sandbox 2' }),
     ),
   );
-  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Check request' })));
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Retry delete' })));
   expect(deleteSandbox).toHaveBeenCalledTimes(2);
   expect(deleteSandbox.mock.calls[1]).toEqual(deleteSandbox.mock.calls[0]);
   expect(restoreDeletions('owner')).toContainEqual({ ...original, accepted: true });

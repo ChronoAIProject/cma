@@ -6,9 +6,13 @@ import { useDeletionToast } from './useDeletionNotice';
 import { ToastRegion } from './ui/ToastRegion';
 import { invalidateToasts } from './state/toasts';
 import type { DeletionRequest } from './deletion';
+import { persistDeletion, restoreDeletions } from './deletionRecovery';
 import { sandboxFixture } from './test/hierarchy';
 
-afterEach(() => invalidateToasts({}));
+afterEach(() => {
+  invalidateToasts({});
+  localStorage.clear();
+});
 
 const sentinel = '02468ace13579bdf02468ace13579bdf';
 const rawError = 'SYNTHETIC_RAW_ERROR: upstream deletion failed';
@@ -160,4 +164,19 @@ it('excludes explicit refusals from the toast and counts other unconfirmed reque
   expect(screen.queryByRole('list', { name: 'Current notifications' })).not.toBeInTheDocument();
   view.rerender(<Notice requests={[refused, unknown]} />);
   expect(screen.getByRole('status')).toHaveTextContent(/^We couldn’t confirm 1 deletion request$/);
+  for (const request of [
+    refused,
+    unknown,
+    {
+      ...refused,
+      action: { kind: 'delete_agent', agentId: 'timeout-then-refused' },
+      key: 'timeout-then-refused',
+      uncertainWrite: true,
+    },
+  ] satisfies DeletionRequest[]) {
+    persistDeletion('owner', request);
+  }
+  view.unmount();
+  render(<Notice requests={restoreDeletions('owner')} />);
+  expect(screen.getByRole('status')).toHaveTextContent(/^We couldn’t confirm 2 deletion requests$/);
 });

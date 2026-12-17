@@ -252,7 +252,10 @@ export function DeletionDialog({
               },
             };
       if (submitted.retryAfterAt !== undefined)
-        submitted = { ...submitted, retryAfterAt: undefined };
+        submitted = { ...submitted, retryAfterAt: undefined, uncertainWrite: undefined };
+      const previousAttemptUncertain =
+        started && (request.retryAfterAt === undefined || request.uncertainWrite === true);
+      let sameStep = false;
       let sent = false;
       const markSent = () => {
         sent = writeInFlight.current = true;
@@ -288,6 +291,7 @@ export function DeletionDialog({
             autoDelete.current = true;
             if (source === 'user' && submitted.stop.phase === 'requested') {
               if (persist(submitted)?.accepted) return;
+              sameStep = request.stop?.phase === 'requested' && !deleteMayHaveBeenSent(request);
               markSent();
               await client.stopAgent(submitted.action.agentId, {
                 idempotencyKey: submitted.stop.key,
@@ -320,6 +324,7 @@ export function DeletionDialog({
         autoDelete.current = false;
         if (submitted.stop) submitted = { ...submitted, deleteSent: true };
         if (persist(submitted)?.accepted) return;
+        sameStep = submitted.stop ? deleteMayHaveBeenSent(request) : true;
         markSent();
         await requestDeletion(client, submitted);
         if (!current() || blocked()) {
@@ -349,10 +354,21 @@ export function DeletionDialog({
         const retryAfterAt =
           sent && submitted.action.kind === 'delete_agent' ? agentRequestRetryAt(error) : undefined;
         if (retryAfterAt !== undefined) {
-          persist({ ...submitted, retryAfterAt });
+          persist({
+            ...submitted,
+            retryAfterAt,
+            ...(sameStep && previousAttemptUncertain ? { uncertainWrite: true } : {}),
+          });
           return;
         }
-        setCommandError(deletionCommandError(error));
+        setCommandError(
+          !sent &&
+            request.retryAfterAt !== undefined &&
+            error instanceof ApiError &&
+            error.status === 503
+            ? "Couldn't verify Agent status."
+            : deletionCommandError(error),
+        );
         if (
           submitted.stop &&
           (error instanceof DeletionBlocked ||
@@ -452,14 +468,13 @@ export function DeletionDialog({
     !complete &&
     !observation?.retirementFailed &&
     (!observation?.inProgress || readError !== undefined);
+  const refusedStep = request.stop && request.deleteSent === false ? 'Stop' : 'Delete';
   return (
     <Modal
       open
       title={
         cooldown && !complete
-          ? request.stop && request.deleteSent === false
-            ? 'Stop request refused'
-            : 'Delete request refused'
+          ? `${refusedStep} request ${request.uncertainWrite ? 'unconfirmed' : 'refused'}`
           : needsVerification
             ? 'Sandbox deletion status'
             : deletionStatusTitle(target, complete, observation)
@@ -499,8 +514,11 @@ export function DeletionDialog({
     >
       {cooldown && !complete ? (
         <>
-          <AgentRequestCooldownNotice {...cooldown} />
-          {commandError ? <p role="alert">{commandError}</p> : null}
+          {commandError ? (
+            <p role="alert">{commandError}</p>
+          ) : (
+            <AgentRequestCooldownNotice {...cooldown} />
+          )}
           <DeletionReference request={request} />
         </>
       ) : (

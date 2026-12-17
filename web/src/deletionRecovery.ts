@@ -26,7 +26,7 @@ function decode(raw: string | null, combined = false): DeletionRequest | undefin
       (value.deleteSent !== undefined && typeof value.deleteSent !== 'boolean')
     )
       return undefined;
-    const { retryAfterAt, ...request } = value;
+    const { retryAfterAt, uncertainWrite, ...request } = value;
     const validDelay =
       retryAfterAt === null ||
       (typeof retryAfterAt === 'number' &&
@@ -59,7 +59,11 @@ function decode(raw: string | null, combined = false): DeletionRequest | undefin
             ? action.agentId
             : undefined;
     if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(id)) return undefined;
-    return validDelay ? value : request;
+    return {
+      ...request,
+      ...(validDelay ? { retryAfterAt } : {}),
+      ...(uncertainWrite === true ? { uncertainWrite } : {}),
+    };
   } catch {
     return undefined;
   }

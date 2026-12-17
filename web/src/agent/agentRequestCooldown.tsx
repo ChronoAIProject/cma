@@ -19,9 +19,7 @@ export function useAgentRequestCooldown(retryAt: number | null | undefined) {
   const seconds = Math.max(1, Math.ceil((retryAt - now) / 1000));
   return {
     waiting,
-    message: waiting
-      ? `Too many requests. Try again in ${seconds}s.`
-      : 'Too many requests. Try again.',
+    message: waiting ? `Too many requests. Retry in ${seconds}s.` : 'Too many requests. Try again.',
     announcement: waiting
       ? 'Too many requests. Retry is temporarily unavailable.'
       : 'You can try again now.',

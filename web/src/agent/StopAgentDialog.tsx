@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { CmaWebClient } from '../api/client';
 import { useScheduledRead } from '../data/readScheduler';
 import { resourceScopeId, useResourceAuthority } from '../data/resourceQuery';
-import { readStopRetryDeadline, saveStopRetryDeadline } from '../state/stopRetryDeadline';
+import { readStopRetryState, saveStopRetryState } from '../state/stopRetryDeadline';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
 import {
@@ -34,10 +34,9 @@ export function StopAgentDialog({
   const [accepted, setAccepted] = useState(false);
   const [sending, setSending] = useState(false);
   const [commandError, setCommandError] = useState<string>();
-  const [retryAt, setRetryAt] = useState<number | null | undefined>(() =>
-    readStopRetryDeadline(viewer, agentId),
-  );
-  const cooldown = useAgentRequestCooldown(retryAt);
+  const [retryState, setRetryState] = useState(() => readStopRetryState(viewer, agentId));
+  const [attemptHadUncertainOutcome, setAttemptHadUncertainOutcome] = useState(false);
+  const cooldown = useAgentRequestCooldown(retryState.retryAt);
   const [revision, setRevision] = useState(0);
   const identity = [
     authority.subject ?? null,
@@ -65,14 +64,21 @@ export function StopAgentDialog({
       .then(() => {
         if (!active) return;
         setAccepted(true);
+        setRetryState({});
+        saveStopRetryState(viewer, agentId, {});
         setCommandError(undefined);
         callbacks.current.onChanged();
       })
       .catch((cause: unknown) => {
         if (!active) return;
         const refusedUntil = agentRequestRetryAt(cause);
-        setRetryAt(refusedUntil);
-        saveStopRetryDeadline(viewer, agentId, refusedUntil);
+        const next = {
+          retryAt: refusedUntil,
+          uncertainKey:
+            refusedUntil === undefined || attemptHadUncertainOutcome ? requestKey : undefined,
+        };
+        setRetryState(next);
+        saveStopRetryState(viewer, agentId, next);
         if (refusedUntil === undefined)
           setCommandError(
             cause instanceof Error ? cause.message : 'The stop request could not be confirmed.',
@@ -84,7 +90,7 @@ export function StopAgentDialog({
     return () => {
       active = false;
     };
-  }, [agentId, client, confirmed, requestKey, revision, viewer]);
+  }, [agentId, client, confirmed, requestKey, revision, viewer, attemptHadUncertainOutcome]);
   const { observation, refresh } = useScheduledRead({
     identity,
     resourceClass: 'operation',
@@ -112,6 +118,17 @@ export function StopAgentDialog({
       : status === 'failed' || status === 'deleted'
         ? 'The Agent is unavailable. Stopping has not been confirmed.'
         : undefined;
+  const beginAttempt = () => {
+    if (sending || (retryState.retryAt ?? 0) > Date.now()) return false;
+    const next = {
+      uncertainKey: retryState.uncertainKey === requestKey ? requestKey : undefined,
+    };
+    setAttemptHadUncertainOutcome(next.uncertainKey !== undefined);
+    setRetryState(next);
+    saveStopRetryState(viewer, agentId, next);
+    setSending(true);
+    return true;
+  };
   if (!confirmed)
     return (
       <Modal
@@ -125,11 +142,7 @@ export function StopAgentDialog({
               variant="primary"
               disabled={cooldown?.waiting}
               onClick={() => {
-                if ((retryAt ?? 0) > Date.now()) return;
-                setRetryAt(undefined);
-                saveStopRetryDeadline(viewer, agentId, undefined);
-                setSending(true);
-                setConfirmed(true);
+                if (beginAttempt()) setConfirmed(true);
               }}
             >
               Stop Agent
@@ -147,7 +160,15 @@ export function StopAgentDialog({
   return (
     <Modal
       open
-      title={complete ? 'Agent stopped' : cooldown ? 'Stop request refused' : 'Stopping Agent'}
+      title={
+        complete
+          ? 'Agent stopped'
+          : cooldown
+            ? retryState.uncertainKey === requestKey
+              ? 'Stop request unconfirmed'
+              : 'Stop request refused'
+            : 'Stopping Agent'
+      }
       description={
         cooldown && !complete ? undefined : 'Progress follows the Agent’s confirmed state.'
       }
@@ -162,11 +183,8 @@ export function StopAgentDialog({
             <Button
               disabled={sending || cooldown?.waiting}
               onClick={() => {
-                if (sending || (retryAt ?? 0) > Date.now()) return;
+                if (!beginAttempt()) return;
                 command.current = undefined;
-                setRetryAt(undefined);
-                saveStopRetryDeadline(viewer, agentId, undefined);
-                setSending(true);
                 setCommandError(undefined);
                 setRevision((value) => value + 1);
                 refresh('user');
