@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, TimeoutError, raceWithAbortSignal } from '@cma/client';
 import { useReadLease } from '../data/authorizedObservation';
 import { resourceScopeId, useResourceAuthority } from '../data/resourceQuery';
@@ -47,6 +47,7 @@ export type SandboxResourceAvailability =
 interface SandboxAvailability {
   readonly inputAvailability: SandboxInputAvailability;
   readonly resourceAvailability: SandboxResourceAvailability;
+  readonly requireInputProof: boolean;
   readonly verifyInput: (signal: AbortSignal) => Promise<SandboxInputAvailability>;
   readonly observeTerminal: ReturnType<typeof createPausedSendObservation>['observeTerminal'];
   readonly refreshParent: () => void;
@@ -168,6 +169,13 @@ export function useSandboxInput(
     () => ({ scope: attempt.scope, session: authority.session, enabled, reportedSandboxStatus }),
     [attempt.scope, authority.session, enabled, reportedSandboxStatus],
   );
+  const committedStatusScope = useRef<typeof statusScope>(undefined);
+  useLayoutEffect(() => {
+    committedStatusScope.current = statusScope;
+    return () => {
+      committedStatusScope.current = undefined;
+    };
+  }, [statusScope]);
   const [statusBaseline, setStatusBaseline] = useState(() => ({
     scope: statusScope,
     after: currentSandboxReadVersion(),
@@ -261,14 +269,39 @@ export function useSandboxInput(
   const stale = overdue || (observation.kind === 'error' && !keepingActiveStatus);
   const revalidating = overdue && focused && observation.kind === 'ready';
   const staleReason = revalidating ? 'revalidating' : stale ? 'unavailable' : undefined;
+  const grace = keepingActiveStatus && !overdue && ordinary ? ordinary.value : undefined;
 
   return {
     inputAvailability: inputAvailabilityFor(value, staleReason, queueWhileStarting),
     resourceAvailability: resourceAvailabilityFor(value, staleReason),
+    requireInputProof: grace !== undefined,
     observeTerminal: attempt.observeTerminal,
     refreshParent: () => parent.refresh('event'),
     verifyInput: async (signal) => {
       // The display observation can be a minute old. Admission always needs fresh proof.
+      if (grace) {
+        const after = currentSandboxReadVersion();
+        const unavailable = inputAvailabilityFor(undefined, 'unavailable', queueWhileStarting);
+        const check = ({ value, expectedRevision }: ReadResult<SandboxDetail>) => {
+          signal.throwIfAborted();
+          if (
+            committedStatusScope.current !== statusScope ||
+            expectedRevision !== undefined ||
+            value.status !== 'active' ||
+            value.id !== grace.id ||
+            value.owner !== grace.owner ||
+            value.runtimeVersion !== grace.runtimeVersion
+          )
+            return unavailable;
+          return inputAvailabilityFor(inputValue(value), undefined, queueWhileStarting);
+        };
+        const first = await parent.readFresh(signal);
+        const availability = check(first);
+        if (!availability.allowed || (first.readVersion ?? 0) > after) return availability;
+        // readFresh can join the retry that was already in flight when Send was pressed.
+        const next = await parent.readFresh(signal);
+        return (next.readVersion ?? 0) > after ? check(next) : unavailable;
+      }
       const value = needsScopedProof
         ? (await proof.readFresh(signal)).value
         : inputValue((await parent.readFresh(signal)).value);

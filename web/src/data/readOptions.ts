@@ -141,6 +141,7 @@ export function readOptions<T>(
       const lifetime = authority.signal ? AbortSignal.any([signal, authority.signal]) : signal;
       const previous = state()?.data;
       const read = selectRead();
+      const startedAt = performance.now();
       const result = await raceWithAbortSignal(lifetime, () => {
         if (!permitted()) throw new DOMException('Read unavailable', 'AbortError');
         return read(
@@ -160,10 +161,10 @@ export function readOptions<T>(
       }).catch((error: unknown) => {
         const current = state();
         if (previous && current?.data === previous && !lifetime.aborted) {
-          // A retry may outlast the lease. Grace starts only if the first failure arrived within it.
+          // A read can time out at the lease boundary even though it started while the data was current.
           if (
             current.error === null &&
-            performance.now() < (previous.result.expiresAt ?? -Infinity) &&
+            startedAt < (previous.result.expiresAt ?? -Infinity) &&
             error instanceof Error &&
             classifyReadFailure(error) === 'temporary'
           )

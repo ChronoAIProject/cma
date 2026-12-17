@@ -178,8 +178,12 @@ it('aborts a stalled refresh, recovers on a fresh read and refuses the timed-out
   expect(signal.aborted).toBe(false);
   await act(() => vi.advanceTimersByTimeAsync(1));
   expect(signal.aborted).toBe(true);
-  expect(result.current.allowed).toBe(false);
-  await act(() => vi.advanceTimersByTimeAsync(5000));
+  expect(result.current.allowed).toBe(true);
+  expect(result.current.notice).toBeUndefined();
+  await act(() => vi.advanceTimersByTimeAsync(4999));
+  expect(readSandbox).toHaveBeenCalledTimes(2);
+  expect(result.current.allowed).toBe(true);
+  await act(() => vi.advanceTimersByTimeAsync(1));
   expect(readSandbox).toHaveBeenCalledTimes(3);
   expect(result.current.allowed).toBe(true);
   await act(async () => late?.(busy()));

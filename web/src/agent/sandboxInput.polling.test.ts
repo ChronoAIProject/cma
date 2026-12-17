@@ -39,6 +39,13 @@ it('backs off unchanged lifecycle evidence despite fresh observation clocks', as
   read.mockImplementation(() => new Promise(() => {}));
   await advance(10001);
   expect(read).toHaveBeenCalledTimes(5);
+  expect(hook.result.current.inputAvailability.allowed).toBe(true);
+  expect(hook.result.current.resourceAvailability.state).toBe('live');
+  await advance(4999);
+  expect(read).toHaveBeenCalledTimes(5);
+  expect(hook.result.current.inputAvailability.allowed).toBe(true);
+  await advance(1);
+  expect(read).toHaveBeenCalledTimes(6);
   expect(hook.result.current.inputAvailability.allowed).toBe(false);
   expect(hook.result.current.resourceAvailability.state).toBe('unavailable');
 });
