@@ -188,12 +188,15 @@ function PreparationHost(
   if (!preparing || !detail) {
     const needsDraftBinding = intent && (pendingDraft.text || pendingDraft.error);
     const failedTurn = first?.turnSequence?.toString();
+    const latestTurn = ready?.conversation.latestTurnId;
+    const firstOutcome = failedTurn && ready?.conversation.turnOutcomes?.[failedTurn];
+    const awaitingHistory = ready?.historyLoading || ready?.historyUnavailable;
     const showFirstTaskFailure =
       authorized &&
       firstTaskFailed &&
-      !ready?.conversation.recovery.some(
-        (notice) => notice.runId === failedTurn && notice.title === 'Agent run failed',
-      );
+      !(Number(latestTurn) > (first?.turnSequence ?? 0)) &&
+      firstOutcome === undefined &&
+      (failedTurn === undefined || latestTurn === failedTurn || !awaitingHistory);
     return (
       <ActiveAgentSurface
         {...props}

@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createClient } from '@cma/client';
+import { v2AgentEventHead } from '../api-client/agent-events-v2/types';
 import { CmaClientProvider } from '../api/context';
 import type { AgentLifecycleOperationView } from '../api/client';
 import { createRestWebClient } from '../api/rest';
@@ -13,6 +14,9 @@ import { readPreparationDraft, savePreparationDraft } from '../preparation/prepa
 import { AgentSurface } from './AgentSurface';
 import { controller } from './AgentSurface.fixture';
 import { conversationFromTranscript } from './conversation';
+import type { ConversationState } from './model';
+import { conversationFromHead } from './transport/liveHead';
+import { cursor, incarnation, item } from './transport/controller.fixture';
 import { useAgentDraft } from './draft';
 import { readAgentDraft, saveAgentDraft } from './draftStorage';
 import { retainAgentDraftOwner } from './draftIdentity';
@@ -91,6 +95,7 @@ function fixture(readStatus?: NonNullable<ReturnType<typeof agentClient>['readAg
     authEpoch = 7,
     firstMessage,
     history,
+    conversation,
     paused = false,
     inputAllowed = true,
   }: {
@@ -107,6 +112,7 @@ function fixture(readStatus?: NonNullable<ReturnType<typeof agentClient>['readAg
     readonly authEpoch?: number;
     readonly firstMessage?: FirstMessageState;
     readonly history?: 'loading' | 'unavailable';
+    readonly conversation?: ConversationState;
     readonly paused?: boolean;
     readonly inputAllowed?: boolean;
   }) {
@@ -129,9 +135,9 @@ function fixture(readStatus?: NonNullable<ReturnType<typeof agentClient>['readAg
       workspace: workspaceFixture(),
       historyLoading: history === 'loading',
       historyUnavailable: history === 'unavailable',
-      conversation: conversationFromTranscript(
-        started ? AGENT_TRANSCRIPT : { ...AGENT_TRANSCRIPT, turns: [] },
-      ),
+      conversation:
+        conversation ??
+        conversationFromTranscript(started ? AGENT_TRANSCRIPT : { ...AGENT_TRANSCRIPT, turns: [] }),
     };
     return (
       <CmaClientProvider client={client}>
@@ -411,11 +417,11 @@ it.each([
     const view = reopen();
     const composer = screen.getByRole('textbox', { name: 'Message' });
     expect(composer).toHaveValue(text);
-    expect(screen.getByRole('alert')).toHaveTextContent(
-      turnSequence === undefined
-        ? /^First message failed$/
-        : /^First task failedCheck for partial results before retrying\.$/,
-    );
+    if (turnSequence === undefined) {
+      expect(screen.getByRole('alert')).toHaveTextContent(/^First message failed$/);
+    } else {
+      expect(screen.queryByText('First task failed')).not.toBeInTheDocument();
+    }
     expect(screen.queryByRole('heading', { name: 'Cloud computer ready' })).toBeNull();
     expect(h.create).not.toHaveBeenCalled();
     expect(h.send).not.toHaveBeenCalled();
@@ -451,7 +457,7 @@ it('retains the follow-up when a failed first task moves from setup through Sand
   );
   const composer = await screen.findByRole('textbox', { name: 'Message' });
   await waitFor(() => expect(composer).toHaveValue(text));
-  expect(screen.getByText('First task failed')).toBeVisible();
+  expect(screen.queryByText('First task failed')).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
 
   view.rerender(<h.Host environmentReady firstMessage={firstMessage} history="unavailable" />);
@@ -459,6 +465,65 @@ it('retains the follow-up when a failed first task moves from setup through Sand
   expect(h.create).not.toHaveBeenCalled();
   expect(h.send).not.toHaveBeenCalled();
 });
+
+it.each(['head', 'completed', 'interrupted', 'first interrupted'] as const)(
+  'retires the first-task banner when %s identifies a later turn during replay',
+  (observed) => {
+    sessionStorage.removeItem(journal);
+    const h = fixture();
+    const firstMessage = {
+      purpose: 'task',
+      state: 'failed',
+      queuedAt: queued.accepted_at!,
+      turnSequence: 10,
+    } as const;
+    const view = render(<h.Host environmentReady firstMessage={firstMessage} />);
+    expect(screen.getByText('First task failed')).toBeVisible();
+    const later =
+      observed === 'head'
+        ? conversationFromHead(
+            v2AgentEventHead(
+              {
+                object: 'cma.agent.event_head',
+                schema_version: 1,
+                agent_id: 'agt_1',
+                incarnation,
+                through_cursor: cursor(24),
+                active_turn: {
+                  ...item(20, null),
+                  kind: { type: 'turn_started', turn_sequence: 20 },
+                  response_binding: null,
+                },
+              },
+              'agt_1',
+            ),
+          )
+        : conversationFromTranscript({
+            agentId: 'agt_1',
+            throughSeq: 24,
+            turns: [
+              {
+                turnSequence: observed === 'first interrupted' ? 10 : 20,
+                startedAt: queued.accepted_at!,
+                ownerMessage: '',
+                agentMessages: [],
+                messages: [],
+                outcome: { type: observed === 'first interrupted' ? 'interrupted' : observed },
+              },
+            ],
+          });
+    view.rerender(
+      <h.Host
+        environmentReady
+        firstMessage={firstMessage}
+        history="loading"
+        conversation={later}
+      />,
+    );
+    expect(screen.queryByText('First task failed')).not.toBeInTheDocument();
+    expect(h.send).not.toHaveBeenCalled();
+  },
+);
 
 it('offers navigation to cancellation review inside setup details for a fresh owned Sandbox', () => {
   const h = fixture();
