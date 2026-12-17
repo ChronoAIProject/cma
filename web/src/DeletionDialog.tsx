@@ -92,9 +92,7 @@ export function DeletionDialog({
   const [observationScope, setObservationScope] = useState<object>();
   const [readError, setReadError] = useState<string>();
   const [commandError, setCommandError] = useState<string>();
-  const cooldown = useAgentRequestCooldown(
-    commandError === undefined ? request.retryAfterAt : undefined,
-  );
+  const cooldown = useAgentRequestCooldown(request.retryAfterAt);
   const [revision, setRevision] = useState(0);
   const inFlight = useRef(false);
   const writeInFlight = useRef(false);
@@ -502,6 +500,7 @@ export function DeletionDialog({
       {cooldown && !complete ? (
         <>
           <AgentRequestCooldownNotice {...cooldown} />
+          {commandError ? <p role="alert">{commandError}</p> : null}
           <DeletionReference request={request} />
         </>
       ) : (

@@ -141,8 +141,7 @@ export function StopAgentDialog({
           Stopping this Agent ends its active work. Its conversation history and Worktree are
           retained. Delete remains a separate action.
         </p>
-        <p>{STOP_RESPONSE_GUIDANCE}</p>
-        {cooldown ? <AgentRequestCooldownNotice {...cooldown} /> : null}
+        {cooldown ? <AgentRequestCooldownNotice {...cooldown} /> : <p>{STOP_RESPONSE_GUIDANCE}</p>}
       </Modal>
     );
   return (

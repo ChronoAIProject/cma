@@ -131,3 +131,33 @@ it('keeps status unavailable while another action owns the dialog', () => {
   expect(screen.queryByRole('button', { name: 'Deletion status' })).not.toBeInTheDocument();
   expect(openStatus).not.toHaveBeenCalled();
 });
+
+it('excludes explicit refusals from the toast and counts other unconfirmed requests', () => {
+  const unknown = requests[1]!;
+  const refused: DeletionRequest = {
+    ...unknown,
+    action: { kind: 'delete_agent', agentId: 'rate-limited' },
+    key: 'refused',
+    retryAfterAt: null,
+  };
+  function Notice({ requests }: { readonly requests: readonly DeletionRequest[] }) {
+    useDeletionToast({
+      viewerId: 'owner',
+      authEpoch: 0,
+      authorized: true,
+      requests,
+      retiringSandboxIds: new Set(),
+      isStopped: () => false,
+      eligible: true,
+      disabled: false,
+      onOpen: vi.fn(),
+      onDismiss: vi.fn(),
+    });
+    return <ToastRegion />;
+  }
+
+  const view = render(<Notice requests={[refused]} />);
+  expect(screen.queryByRole('list', { name: 'Current notifications' })).not.toBeInTheDocument();
+  view.rerender(<Notice requests={[refused, unknown]} />);
+  expect(screen.getByRole('status')).toHaveTextContent(/^We couldn’t confirm 1 deletion request$/);
+});

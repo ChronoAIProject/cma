@@ -78,22 +78,29 @@ export function DeletionStatusActions({
   readonly onAbandon: () => void;
   readonly onRefresh: () => void;
 }) {
+  const refused = request.retryAfterAt !== undefined;
+  const retryPlacement = refused ? styles.retryActionPlacement : undefined;
   return (
     <>
-      <Button variant="outline" disabled={sending} onClick={onClose}>
+      <Button variant="outline" placement={retryPlacement} disabled={sending} onClick={onClose}>
         {complete ? 'Done' : 'Close'}
       </Button>
       {!request.accepted && !complete ? (
         <PressButton
           variant="primary"
+          placement={retryPlacement}
           isDisabled={sending || blockedBeforeDelete(request) || !enabled}
           onPress={onRetry}
         >
-          {readyToDelete
-            ? 'Delete Agent'
-            : request.stop?.phase === 'requested' && !deleteMayHaveBeenSent(request)
-              ? 'Retry stop request'
-              : 'Check request'}
+          {refused
+            ? request.stop
+              ? 'Retry stop and delete'
+              : 'Retry delete'
+            : readyToDelete
+              ? 'Delete Agent'
+              : request.stop?.phase === 'requested' && !deleteMayHaveBeenSent(request)
+                ? 'Retry stop request'
+                : 'Check request'}
         </PressButton>
       ) : null}
       {request.stop?.phase === 'blocked' && !request.accepted && !complete ? (

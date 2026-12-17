@@ -496,7 +496,8 @@ it.each([
       ),
     ).not.toBeInTheDocument();
     expect(refused).toHaveBeenCalledOnce();
-    const name = refusedStop ? 'Retry stop request' : 'Check request';
+    const name = combined ? 'Retry stop and delete' : 'Retry delete';
+    expect(screen.queryByRole('button', { name: 'Check request' })).not.toBeInTheDocument();
     if (delay) {
       const retry = screen.getByRole('button', { name });
       expect(retry).toBeDisabled();
@@ -509,6 +510,9 @@ it.each([
       await tick(1);
     }
     expect(refused).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('button', { name: 'Check request' })).not.toBeInTheDocument();
+    if (delay)
+      expect(screen.getByText('Too many requests. Try again.', { exact: true })).toBeVisible();
     const retry = screen.getByRole('button', { name });
     expect(retry).toBeEnabled();
     fireEvent.click(retry);
@@ -517,3 +521,31 @@ it.each([
     expect(refused.mock.calls[1]).toEqual(refused.mock.calls[0]);
   },
 );
+
+it('names the full action after Stop is refused and carries one manual retry through to Delete', async () => {
+  const f = fixture();
+  const refusal = new ApiError(429, 'Rate limited', 'rate_limited', undefined, 35000);
+  f.stop.mockRejectedValueOnce(refusal);
+  f.remove.mockRejectedValueOnce(refusal);
+  render(<DeletionDialog {...f.props} />);
+  await confirm();
+  const retry = screen.getByRole('button', { name: 'Retry stop and delete' });
+  expect(retry).toBeDisabled();
+  await tick(35000);
+  expect(f.stop).toHaveBeenCalledOnce();
+  expect(f.remove).not.toHaveBeenCalled();
+  fireEvent.click(retry);
+  await tick();
+  expect(f.stop).toHaveBeenCalledTimes(2);
+  expect(f.stop.mock.calls[1]).toEqual(f.stop.mock.calls[0]);
+  f.state.status = 'stopped';
+  await tick(1500);
+  expect(f.remove).toHaveBeenCalledExactlyOnceWith(AGENT_DETAIL.id, {
+    idempotencyKey: initial.key,
+  });
+  await tick(35000);
+  expect(screen.getByRole('button', { name: 'Retry stop and delete' })).toBeEnabled();
+  expect(screen.queryByRole('button', { name: 'Check request' })).not.toBeInTheDocument();
+  expect(screen.getByText('Too many requests. Try again.', { exact: true })).toBeVisible();
+  expect(f.remove).toHaveBeenCalledOnce();
+});
