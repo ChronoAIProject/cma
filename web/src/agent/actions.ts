@@ -235,6 +235,7 @@ export function useAgentActions({
               controller.signal,
               requireFunding,
             );
+            if (result === undefined) return;
             acceptControl({
               commandId: result.control.receipt.command_id,
               responseId: result.target.response_id,

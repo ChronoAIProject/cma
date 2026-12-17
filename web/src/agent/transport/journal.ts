@@ -302,7 +302,10 @@ export class AgentTransportJournal {
       (control.commandId !== null && control.commandId !== commandId)
     )
       throw new Error('The action receipt does not match the retained request.');
-    this.save({ ...current, control: { ...control, commandId } });
+    this.save({
+      ...current,
+      control: { key, commandId, responseId: control.responseId, body: control.body },
+    });
     acceptDraftCommand(this.identity.user, this.agent, key, this.storage);
   }
 
@@ -342,6 +345,20 @@ export class AgentTransportJournal {
       // A failed local write must not discard the terminal replay or the retained request.
       return false;
     }
+    return true;
+  }
+
+  updatePendingStop(key: string, next: ControlRecord | null): boolean {
+    const current = this.current();
+    const stop = current?.control;
+    if (
+      !current ||
+      stop?.key !== key ||
+      stop.commandId !== null ||
+      stop.body.command.type !== 'cancel'
+    )
+      return false;
+    this.save({ ...current, control: next });
     return true;
   }
 

@@ -78,7 +78,7 @@ it('uses receipt lookup before an automatic retry of an uncertain Cancel', async
     new AbortController().signal,
   );
 
-  expect(accepted.control.receipt.command_id).toBe('cmd_control');
+  expect(accepted?.control.receipt.command_id).toBe('cmd_control');
   expect(h.control).toHaveBeenCalledOnce();
   expect(h.controlLookup).toHaveBeenCalledOnce();
   expect(h.session.journal.readControl()?.commandId).toBe('cmd_control');

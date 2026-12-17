@@ -184,7 +184,7 @@ export class ResourceAccess {
       this.config,
       `/api/v1/resource-access/${segment(kind)}/${segment(id)}`,
       effectiveAccess,
-      options,
+      { ...options, cache: 'no-store' },
     );
   }
   listShares(kind: string, id: string, options: OperationOptions = {}) {

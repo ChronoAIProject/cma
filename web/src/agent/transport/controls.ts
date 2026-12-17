@@ -5,6 +5,7 @@ import type { AgentV2Session } from './client';
 import type { ControlRecord } from './controlRecord';
 import type { RequestRecovery } from './requestRecovery';
 import { isIdentityChanged } from './identity';
+import { readWithIdentity } from './privateRead';
 
 export class SteeringNotSubmittedError extends Error {
   constructor(cause: unknown) {
@@ -22,7 +23,7 @@ export async function submitV2Control(
   key: string,
   signal: AbortSignal,
   beforeFreshSubmit?: () => void,
-): Promise<V2ResponseControl> {
+): Promise<V2ResponseControl | undefined> {
   return session.withRecovery(
     signal,
     (recovery) =>
@@ -45,7 +46,7 @@ async function submitV2ControlAttempt(
   recovery: RequestRecovery,
   allowRevisionRetry: boolean,
   beforeFreshSubmit?: () => void,
-): Promise<V2ResponseControl> {
+): Promise<V2ResponseControl | undefined> {
   const signal = recovery.signal;
   if (
     command.type !== 'cancel' ||
@@ -85,6 +86,7 @@ async function submitV2ControlAttempt(
       key,
       responseId: target.responseId,
       commandId: null,
+      ...(command.type === 'cancel' ? { sourceCommandId: target.commandId } : {}),
       body: {
         turn_sequence: target.turnSequence,
         expected_agent_revision: observed.agent_revision,
@@ -93,6 +95,7 @@ async function submitV2ControlAttempt(
     };
     intent = retainOnDispatch ? prepared : session.journal.retainControl(prepared);
   }
+  if (intent.stopConflict) return recoverStopConflict(session, intent, recovery);
   try {
     return await send(session, intent, recovery, {
       lookupReceipt: retained?.commandId === null,
@@ -103,13 +106,10 @@ async function submitV2ControlAttempt(
   } catch (error) {
     if (error instanceof FundingDispatchDenied || error instanceof SteeringNotSubmittedError)
       throw error;
-    if (
-      allowRevisionRetry &&
-      !recovery.retried &&
-      error instanceof ApiError &&
-      error.status === 409 &&
-      error.code === 'response_control_not_admitted'
-    ) {
+    if (isPendingStopConflict(session, intent, error))
+      return recoverStopConflict(session, intent, recovery);
+    if (allowRevisionRetry && !recovery.retried && controlNotAdmitted(error)) {
+      if (command.type === 'cancel') return replaceRefusedStop(session, intent, recovery, error);
       session.journal.refusedControl(intent.key);
       session.takeFirstReplyControls();
       return submitV2ControlAttempt(
@@ -141,34 +141,31 @@ export async function observeCancelTarget(
     await session.authorizeCancel(recovery.signal);
     return prior;
   }
-  const attempt = new AbortController();
-  const abort = () => attempt.abort(recovery.signal.reason);
-  recovery.signal.throwIfAborted();
-  recovery.signal.addEventListener('abort', abort, { once: true });
-  try {
-    // Both reads are fresh. Keep the observation private until identity succeeds;
-    // send() still fences the POST and its receipt with separate fresh checks.
-    const [, observed] = await Promise.all([
-      session.authorizeCancel(attempt.signal),
-      Promise.resolve().then(() =>
-        session.responses.observeControls(session.journal.agentId, target.responseId, {
-          signal: attempt.signal,
-          timeoutMs: recovery.timeoutMs,
-        }),
-      ),
-    ]);
-    attempt.signal.throwIfAborted();
-    session.journal.read();
-    if (observed.response.receipt.command_id !== target.commandId)
-      throw new Error(
-        'The response target changed. Review the conversation before sending another input.',
-      );
-    return observed;
-  } finally {
-    recovery.signal.removeEventListener('abort', abort);
-    // A failed read cancels its sibling; Promise.all already handles both errors.
-    attempt.abort();
-  }
+  const observed = await readCancelControls(session, target.responseId, recovery);
+  if (observed.response.receipt.command_id !== target.commandId)
+    throw new Error(
+      'The response target changed. Review the conversation before sending another input.',
+    );
+  return observed;
+}
+
+async function readCancelControls(
+  session: AgentV2Session,
+  responseId: string,
+  recovery: RequestRecovery,
+  timeoutMs = recovery.timeoutMs,
+) {
+  const observed = await readWithIdentity(
+    (signal) => session.authorizeCancel(signal),
+    (signal) =>
+      session.responses.observeControls(session.journal.agentId, responseId, {
+        signal,
+        timeoutMs,
+      }),
+    recovery.signal,
+  );
+  session.journal.read();
+  return observed;
 }
 
 function retainsControl(session: AgentV2Session, intent: ControlRecord) {
@@ -177,6 +174,7 @@ function retainsControl(session: AgentV2Session, intent: ControlRecord) {
     retained?.key === intent.key &&
     retained.responseId === intent.responseId &&
     retained.commandId === intent.commandId &&
+    retained.sourceCommandId === intent.sourceCommandId &&
     JSON.stringify(retained.body) === JSON.stringify(intent.body)
   );
 }
@@ -215,14 +213,132 @@ export async function recoverV2Control(
       const recoverySignal = recovery.signal;
       recoverySignal.throwIfAborted();
       const intent = session.journal.readControl();
-      if (intent?.commandId === null)
+      if (intent?.commandId !== null) return;
+      if (intent.stopConflict) {
+        await recoverStopConflict(session, intent, recovery);
+        return;
+      }
+      try {
         await send(session, intent, recovery, {
           lookupReceipt: true,
           beforeFreshSubmit: requireFunding,
         });
+      } catch (error) {
+        if (!isPendingStopConflict(session, intent, error)) throw error;
+        await recoverStopConflict(session, intent, recovery);
+      }
     },
     cancel,
   );
+}
+
+function isPendingStopConflict(session: AgentV2Session, intent: ControlRecord, error: unknown) {
+  return (
+    isControlConflict(error) &&
+    session.journal.readControl()?.stopConflict === true &&
+    retainsControl(session, intent)
+  );
+}
+
+async function originalStopRevision(
+  session: AgentV2Session,
+  intent: ControlRecord,
+  recovery: RequestRecovery,
+) {
+  const timeoutMs = recovery.timeoutMs ?? 5000;
+  const observed = await readCancelControls(session, intent.responseId, recovery, timeoutMs);
+  if (!retainsControl(session, intent)) return;
+  if (
+    !observed.target_active ||
+    observed.target?.turn_sequence !== intent.body.turn_sequence ||
+    (intent.sourceCommandId !== undefined &&
+      observed.response.receipt.command_id !== intent.sourceCommandId)
+  ) {
+    session.journal.updatePendingStop(intent.key, null);
+    return;
+  }
+  // Older saved Stops can still follow a receipt, but lack the source needed for a reissue.
+  if (intent.sourceCommandId === undefined) return;
+  if (!observed.runtime_support.cancel)
+    throw new Error('This Agent’s runtime does not support stopping this response.');
+  await session.requireStopAccess(recovery.signal, recovery.timeoutMs ?? 5000);
+  recovery.checkDeadline();
+  if (retainsControl(session, intent)) return observed.agent_revision;
+}
+
+async function recoverStopConflict(
+  session: AgentV2Session,
+  intent: ControlRecord,
+  recovery: RequestRecovery,
+) {
+  const { signal } = recovery;
+  await session.authorizeCancel(signal);
+  if (!retainsControl(session, intent)) return;
+  const accepted = await lookupStopReceipt(session, intent, recovery);
+  if (accepted) {
+    await session.authorizeCancel(signal);
+    if (!retainsControl(session, intent)) return;
+    session.journal.acceptedControl(intent.key, accepted.control.receipt.command_id);
+    return accepted;
+  }
+  if ((await originalStopRevision(session, intent, recovery)) === undefined) return;
+
+  // Lookup misses are inconclusive. Only the exact original POST can prove non-admission.
+  try {
+    return await send(session, intent, recovery, {
+      lookupReceipt: false,
+      clearDefinitiveRefusal: false,
+      singleAttempt: true,
+    });
+  } catch (error) {
+    if (!controlNotAdmitted(error)) {
+      if (isDefinitiveRefusal(error) && retainsControl(session, intent))
+        session.journal.refusedControl(intent.key);
+      throw error;
+    }
+    return replaceRefusedStop(session, intent, recovery, error);
+  }
+}
+
+async function replaceRefusedStop(
+  session: AgentV2Session,
+  intent: ControlRecord,
+  recovery: RequestRecovery,
+  refusal: ApiError,
+) {
+  const revision = await originalStopRevision(session, intent, recovery);
+  if (revision === undefined) return;
+  if (revision <= intent.body.expected_agent_revision) throw refusal;
+  const next: ControlRecord = {
+    key: retryKey(),
+    responseId: intent.responseId,
+    sourceCommandId: intent.sourceCommandId,
+    commandId: null,
+    body: { ...intent.body, expected_agent_revision: revision },
+  };
+  // A second conflict belongs to the existing manual recovery, with the new key retained.
+  if (session.journal.updatePendingStop(intent.key, next))
+    return send(session, next, recovery, { lookupReceipt: false, singleAttempt: true });
+}
+
+async function lookupStopReceipt(
+  session: AgentV2Session,
+  { key, responseId, body }: ControlRecord,
+  recovery: RequestRecovery,
+) {
+  if (body.command.type !== 'cancel') return;
+  try {
+    const receipt = await session.responses.lookupControlReceipt(
+      session.journal.agentId,
+      responseId,
+      { ...body, command: body.command },
+      { idempotencyKey: key, signal: recovery.signal, timeoutMs: recovery.timeoutMs ?? 5000 },
+    );
+    if (receipt.state === 'admitted') return receipt.control;
+  } catch (error) {
+    // Older servers and servers with lookup disabled return 404.
+    if (!(error instanceof ApiError && error.status === 404)) throw error;
+  }
 }
 
 function retryKey(): string {
@@ -239,11 +355,24 @@ function authorize(
   return command?.type === 'cancel' ? session.authorizeCancel(signal) : session.authorize(signal);
 }
 
-function isDefinitiveRefusal(error: unknown): error is ApiError {
+function controlNotAdmitted(error: unknown): error is ApiError {
   return (
     error instanceof ApiError &&
-    ((error.status === 409 && error.code === 'response_control_not_admitted') ||
-      (error.status === 422 && error.code === 'invalid_control_request'))
+    error.status === 409 &&
+    error.code === 'response_control_not_admitted'
+  );
+}
+
+function isControlConflict(error: unknown): error is ApiError {
+  return (
+    error instanceof ApiError && error.status === 409 && error.code === 'response_control_conflict'
+  );
+}
+
+function isDefinitiveRefusal(error: unknown): error is ApiError {
+  return (
+    controlNotAdmitted(error) ||
+    (error instanceof ApiError && error.status === 422 && error.code === 'invalid_control_request')
   );
 }
 
@@ -253,14 +382,8 @@ function busyResponseControl(error: unknown): boolean {
   );
 }
 
-export function retryResponseControl(error: unknown, allowConflict = true): boolean {
-  return (
-    busyResponseControl(error) ||
-    (allowConflict &&
-      error instanceof ApiError &&
-      error.status === 409 &&
-      error.code === 'response_control_conflict')
-  );
+export function retryResponseControl(error: unknown): boolean {
+  return busyResponseControl(error) || isControlConflict(error);
 }
 
 async function send(
@@ -271,12 +394,13 @@ async function send(
     lookupReceipt: boolean;
     clearDefinitiveRefusal?: boolean;
     retainOnDispatch?: boolean;
+    singleAttempt?: boolean;
     beforeFreshSubmit?: () => void;
   },
 ) {
   const { signal } = recovery;
   const { body } = intent;
-  const cancel = body.command.type === 'cancel' ? { ...body, command: body.command } : undefined;
+  const cancel = body.command.type === 'cancel';
   const observe = cancel ? session.stopRetry.begin(intent.key) : undefined;
   let lookupReceipt = options.lookupReceipt;
   let busy = false;
@@ -308,18 +432,7 @@ async function send(
       await authorizeRetained();
       if (busy) observe?.({ phase: 'retrying' });
       if (cancel && lookupReceipt) {
-        try {
-          const receipt = await session.responses.lookupControlReceipt(
-            session.journal.agentId,
-            intent.responseId,
-            cancel,
-            { idempotencyKey: intent.key, signal, timeoutMs: recovery.timeoutMs ?? 5000 },
-          );
-          if (receipt.state === 'admitted') accepted = receipt.control;
-        } catch (error) {
-          // Older servers and servers with lookup disabled return 404.
-          if (!(error instanceof ApiError && error.status === 404)) throw error;
-        }
+        accepted = await lookupStopReceipt(session, intent, recovery);
         if (accepted === undefined) await authorizeRetained();
       }
       if (accepted === undefined) {
@@ -335,12 +448,14 @@ async function send(
             {
               idempotencyKey: intent.key,
               signal,
-              timeoutMs: recovery.timeoutMs,
+              timeoutMs: recovery.timeoutMs ?? (options.singleAttempt ? 5000 : undefined),
               beforeDispatch: steer ? beforeDispatch : undefined,
             },
           );
         } catch (error) {
           busy ||= observe !== undefined && busyResponseControl(error);
+          if (cancel && isControlConflict(error))
+            session.journal.updatePendingStop(intent.key, { ...intent, stopConflict: true });
           // Generic conflicts can hide an already-admitted receipt behind a fresh
           // authority/revision fence, including browser transport retries. Only a
           // definitive no-admission code or invalid body permits replacement.
@@ -356,15 +471,15 @@ async function send(
     return accepted;
   };
   try {
-    const result = await recovery.retry(
-      sendAttempt,
-      // A fresh Stop can recover one conflict through the original receipt.
-      // An explicit recovery already checked it and must not replay in a loop.
-      (error) => cancel !== undefined && retryResponseControl(error, !options.lookupReceipt),
-      (retryAt) => {
-        if (busy) observe?.({ phase: 'waiting-to-retry', retryAt });
-      },
-    );
+    const result = options.singleAttempt
+      ? await sendAttempt()
+      : await recovery.retry(
+          sendAttempt,
+          (error) => cancel && busyResponseControl(error),
+          (retryAt) => {
+            if (busy) observe?.({ phase: 'waiting-to-retry', retryAt });
+          },
+        );
     observe?.();
     return result;
   } catch (error) {

@@ -175,6 +175,15 @@ export class AgentV2Session {
     return this.checkIdentity(this.cancelUser, signal);
   }
 
+  async requireStopAccess(signal: AbortSignal, timeoutMs?: number): Promise<void> {
+    const access = await this.sdk.resourceAccess.effective('agent', this.journal.agentId, {
+      signal,
+      timeoutMs,
+    });
+    if (!access.capabilities.includes('operate_agent'))
+      throw new ApiError(403, 'You do not have access to this Agent.');
+  }
+
   private async checkIdentity(currentUser: CurrentUser, signal?: AbortSignal): Promise<void> {
     this.discardEntryHandoff();
     signal?.throwIfAborted();

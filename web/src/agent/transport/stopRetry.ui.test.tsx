@@ -242,6 +242,8 @@ it.each(['admitted', 'unknown', 'absent', 'conflict', 'failed delivery'] as cons
       );
     h.control.mockResolvedValueOnce(conflict());
     if (outcome === 'conflict') h.control.mockResolvedValueOnce(conflict());
+    const lookupReply = deferred<Response>();
+    h.controlLookup.mockReturnValueOnce(lookupReply.promise);
     const view = mount();
     await clickStop(h);
     const retry = () => screen.queryByRole('button', { name: 'Try stopping again' });
@@ -260,11 +262,12 @@ it.each(['admitted', 'unknown', 'absent', 'conflict', 'failed delivery'] as cons
     }
     if (admitted) {
       const control = controlReceipt(target.response_id, JSON.parse(String(original.body)));
-      h.controlLookup.mockResolvedValueOnce(json({ state: 'admitted', control }));
+      await act(async () => lookupReply.resolve(json({ state: 'admitted', control })));
     } else if (outcome !== 'unknown') {
-      h.controlLookup.mockResolvedValueOnce(new Response(null, { status: 404 }));
+      await act(async () => lookupReply.resolve(new Response(null, { status: 404 })));
+    } else {
+      await act(async () => lookupReply.resolve(json({ state: 'unknown' })));
     }
-    await act(() => vi.advanceTimersByTimeAsync(1000));
     expect(h.controlLookup).toHaveBeenCalledOnce();
     const [responseId, lookup] = h.controlLookup.mock.calls[0]!;
     expect(responseId).toBe(target.response_id);
@@ -287,6 +290,47 @@ it.each(['admitted', 'unknown', 'absent', 'conflict', 'failed delivery'] as cons
     view.unmount();
   },
 );
+
+it('keeps one exact Stop intent across five presses while conflict recovery stays uncertain', async () => {
+  const { h, target, mount } = fixture();
+  h.control.mockImplementation(async () =>
+    json(
+      {
+        error: {
+          type: 'invalid_request_error',
+          code: 'response_control_conflict',
+          message: 'Control conflict',
+          param: null,
+        },
+      },
+      409,
+    ),
+  );
+  const view = mount();
+  await clickStop(h);
+  await act(() => vi.advanceTimersByTimeAsync(1000));
+  for (let press = 1; press < 5; press += 1) {
+    const recover = screen.getByRole('button', { name: 'Try stopping again' });
+    expect(recover).toBeEnabled();
+    await act(async () => fireEvent.click(recover));
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+  }
+  await act(() => vi.advanceTimersByTimeAsync(30_000));
+
+  expect(h.controlLookup).toHaveBeenCalledTimes(5);
+  expect(h.observe).toHaveBeenCalledTimes(6);
+  expect(h.control).toHaveBeenCalledTimes(6);
+  const [, original] = h.control.mock.calls[0]!;
+  const key = new Headers(original?.headers).get('Idempotency-Key');
+  expect(key).toBeTruthy();
+  for (const [responseId, request] of h.control.mock.calls) {
+    expect(responseId).toBe(target.response_id);
+    expect(request?.body).toBe(original?.body);
+    expect(new Headers(request?.headers).get('Idempotency-Key')).toBe(key);
+  }
+  expect(screen.getByRole('button', { name: 'Try stopping again' })).toBeEnabled();
+  view.unmount();
+});
 
 it('shows each phase of a busy follow-up Stop and offers original-request recovery after exhaustion', async () => {
   const { h, target, mount } = fixture();
