@@ -1,6 +1,5 @@
 //! Synthetic provider API and receiving-runtime bytes; production ownership transport is unchanged.
 use futures_util::{SinkExt, StreamExt};
-use l3::hosted::{HostedControlTransport, NativeRuntimeTransport, ProviderHostedControlTransport};
 use layer3_adapter as l3;
 use serde_json::{json, Value};
 use sha2::Digest;
@@ -49,7 +48,7 @@ pub(super) struct Counts {
 }
 
 pub(super) struct Runtime {
-    pub transport: Arc<ProviderHostedControlTransport>,
+    pub backend: super::FileBackend,
     pub counts: Arc<Counts>,
     server: tokio::task::JoinHandle<()>,
 }
@@ -85,21 +84,6 @@ impl Runtime {
         )
         .unwrap();
 
-        let transport = Arc::new(
-            ProviderHostedControlTransport::for_agent_sandbox_with_transport(
-                client,
-                NativeRuntimeTransport::KubernetesExec,
-            )
-            .unwrap(),
-        );
-        transport
-            .bind_native_runtime(
-                &l3::RuntimeHandle::new(HANDLE),
-                super::SANDBOX,
-                &"a".repeat(64),
-            )
-            .await
-            .unwrap();
         let counts = Arc::new(Counts::default());
         let observed = counts.clone();
         let server = tokio::spawn(async move {
@@ -116,7 +100,7 @@ impl Runtime {
             }
         });
         Self {
-            transport,
+            backend: super::FileBackend(client),
             counts,
             server,
         }
@@ -139,18 +123,18 @@ async fn serve(mut socket: tokio::net::TcpStream, counts: Arc<Counts>) {
         let body = if header.contains("/sandboxes/claimed ") {
             json!({"apiVersion":"agents.x-k8s.io/v1beta1", "kind":"Sandbox",
                 "metadata":{"name":"claimed", "namespace":"fixture", "uid":"sandbox-uid",
-                    "resourceVersion":"7", "generation":1, "labels":{"cma/control-plane":"fixture"}},
+                    "resourceVersion":"7", "generation":1, "labels":{"cma/control-plane":"fixture"},
+                    "annotations":{"cma/runtime-generation":"1"}},
                 "status":{"conditions":[{"type":"Ready", "status":"True", "observedGeneration":1}]}})
         } else {
             let line = header.lines().next().unwrap();
-            let is_pod_get = line.contains("/pods/claimed-pod ") || line.contains("/pods/claimed-pod?");
-            assert!(is_pod_get || line.contains("/pods?"));
+            assert!(line.contains("/pods/claimed ") || line.contains("/pods/claimed?"), "{line}");
             let hash = "claimed".bytes().fold(2_166_136_261u32, |h, b| (h ^ u32::from(b)).wrapping_mul(16_777_619));
             let restarted = counts.restarted.load(Ordering::SeqCst);
             let image = "sha256:runtime";
-            let pod = json!({
+            json!({
                 "apiVersion":"v1", "kind":"Pod",
-                "metadata":{"name":"claimed-pod", "namespace":"fixture", "uid":"original-pod",
+                "metadata":{"name":"claimed", "namespace":"fixture", "uid":"original-pod",
                     "labels":{"cma/control-plane":"fixture", "agents.x-k8s.io/sandbox-name-hash":format!("{hash:08x}")},
                     "ownerReferences":[{"apiVersion":"agents.x-k8s.io/v1beta1", "kind":"Sandbox",
                         "name":"claimed", "uid":"sandbox-uid", "controller":true}]},
@@ -159,12 +143,7 @@ async fn serve(mut socket: tokio::net::TcpStream, counts: Arc<Counts>) {
                     "containerStatuses":[{"name":"runtime", "image":"runtime", "imageID":image,
                         "ready":true, "restartCount":usize::from(restarted),
                         "containerID":if restarted {"containerd://replacement"} else {"containerd://original"},
-                        "state":{"running":{"startedAt":"2000-01-01T00:00:00Z"}}}]}});
-            if is_pod_get {
-                pod
-            } else {
-                json!({"apiVersion":"v1", "kind":"PodList", "metadata":{"resourceVersion":"8"}, "items":[pod]})
-            }
+                        "state":{"running":{"startedAt":"2000-01-01T00:00:00Z"}}}]}})
         }.to_string();
         socket
             .write_all(response(200, &body).as_bytes())

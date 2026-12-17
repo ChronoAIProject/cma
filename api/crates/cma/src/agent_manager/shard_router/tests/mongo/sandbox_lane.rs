@@ -80,16 +80,29 @@ pub(super) async fn assert_sandbox_lane(scope: &WorkScope<'_>, members: usize) {
         fixture
             .assert_scoped_queries("Sandbox", members, "sandboxes", scope.buckets)
             .await,
-        2,
-        "only the valid pages issue discovery queries"
+        4,
+        "only the two valid pages discover foreign owners and due operations"
     );
 
-    let incumbent = fixture
+    let (incumbent, observed_ms) = fixture
         .store
-        .read_admitted_sandbox_operation(&candidate.id, candidate.shard_id)
+        .admitted_sandbox_operation_with_clock(&candidate.id, candidate.shard_id)
         .await
         .unwrap()
         .unwrap();
+    assert!(observed_ms >= now && observed_ms >= incumbent.lease.lease_until_ms);
+    let reads = fixture.take_commands("sandboxes");
+    assert_eq!(reads.len(), 1);
+    assert_eq!(
+        reads[0]
+            .get_document("projection")
+            .unwrap()
+            .get_document("server_now_ms")
+            .unwrap()
+            .get_str("$toLong")
+            .unwrap(),
+        "$$NOW"
+    );
     let next_epoch = incumbent.owner_epoch + 1;
     let Confirmed::Applied(successor) = phases
         .claim_expired_operation(&incumbent, scope.member_instance_id, next_epoch)
@@ -121,6 +134,18 @@ pub(super) async fn assert_sandbox_lane(scope: &WorkScope<'_>, members: usize) {
         .unwrap()
         .unwrap();
     assert_eq!(persisted, successor);
+    let (current, read_at, held) = fixture
+        .store
+        .receiver_operation_observation(&incumbent)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(current, successor);
+    assert!(read_at >= observed_ms);
+    assert!(
+        held.is_none(),
+        "the predecessor cannot use its successor's grant"
+    );
     fixture.db.drop().await.unwrap();
 }
 

@@ -1,8 +1,6 @@
 use super::*;
 use crate::store::settings_barrier::test_support::{set_ceilings, Pause, Point};
-use layer2_core::{
-    admission::AdmissionCeilings, trigger_domain::LaunchAdmissionPolicy, PlatformSettingsStore,
-};
+use layer2_core::{admission::AdmissionCeilings, trigger_domain::LaunchAdmissionPolicy};
 use std::time::SystemTime;
 
 fn candidate(

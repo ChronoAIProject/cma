@@ -57,6 +57,7 @@ export function Tree({
   onShowAll,
   showAllRef,
   focusFallbackRef,
+  restoreRowFocus = true,
   attention,
   showDeletionProgress = true,
   active = true,
@@ -113,7 +114,7 @@ export function Tree({
   );
   const creation = useTreeCreation(viewerId, visibleItems, active && !refreshError);
   const groupId = useId();
-  const focus = useTreeFocus(active, focusFallbackRef);
+  const focus = useTreeFocus(active && restoreRowFocus, focusFallbackRef);
   const { isExpanded, toggle } = useTreeCollapse(viewerId);
   const actionLabels =
     view === 'sandbox' ? sandboxTreeActionLabels(groups, refreshError, currentTask) : undefined;
@@ -328,7 +329,11 @@ export function Tree({
                           onToggle={childrenAvailable ? () => toggleRow(sandboxNode) : undefined}
                           onAction={(kind) =>
                             kind === 'new_agent'
-                              ? onAction({ kind, sandboxId: sandbox.id })
+                              ? onAction({
+                                  kind,
+                                  sandboxId: sandbox.id,
+                                  sandboxLabel: sandbox.name,
+                                })
                               : onAction({
                                   kind: kind as
                                     | 'new_workspace'
@@ -424,7 +429,7 @@ export function Tree({
                                         ? onAction({
                                             kind,
                                             workspaceId: workspace.id,
-                                            workspaceLabel: workspace.name || workspace.path,
+                                            workspaceLabel: workspace.name,
                                           })
                                         : onAction({
                                             kind: 'remove_workspace',

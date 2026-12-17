@@ -1,12 +1,110 @@
 use super::super::{HeartbeatError, Membership};
 use super::*;
+use std::sync::OnceLock;
 
-type BoundedHeartbeat = Result<Result<Membership, HeartbeatError>, tokio::time::error::Elapsed>;
+type BoundedHeartbeat =
+    Result<Result<(Instant, Membership), HeartbeatError>, tokio::time::error::Elapsed>;
+
+pub(super) enum HeartbeatOutcome {
+    Confirmed(Instant),
+    Timeout,
+    Unavailable,
+    Stale,
+    Invalid,
+    Cancelled,
+}
+
+impl HeartbeatOutcome {
+    pub(super) fn rejected(error: &OwnershipError) -> Self {
+        match error {
+            OwnershipError::Stale => Self::Stale,
+            OwnershipError::Unavailable(_) => Self::Unavailable,
+            OwnershipError::Invalid(_) | OwnershipError::IncompatibleProtocol => Self::Invalid,
+        }
+    }
+}
+
+pub(super) struct HeartbeatObservation {
+    started: Instant,
+    old_until: Instant,
+    policy: MaintenancePolicy,
+    start_offset_ms: u64,
+    outcome: HeartbeatOutcome,
+}
+
+static FIRST_HEARTBEAT_DISPATCH: OnceLock<Instant> = OnceLock::new();
+
+impl HeartbeatObservation {
+    pub(super) fn start(old_until: Instant, policy: MaintenancePolicy) -> Self {
+        let started = Instant::now();
+        let origin = *FIRST_HEARTBEAT_DISPATCH.get_or_init(|| started);
+        Self {
+            started,
+            old_until,
+            policy,
+            start_offset_ms: milliseconds(started.saturating_duration_since(origin)),
+            outcome: HeartbeatOutcome::Cancelled,
+        }
+    }
+
+    pub(super) fn finish(mut self, outcome: HeartbeatOutcome) {
+        self.outcome = outcome;
+    }
+}
+
+impl Drop for HeartbeatObservation {
+    fn drop(&mut self) {
+        let decision = Instant::now();
+        let elapsed = decision.saturating_duration_since(self.started);
+        let remaining = self.old_until.saturating_duration_since(decision);
+        let (outcome, new_remaining_ms) = match self.outcome {
+            HeartbeatOutcome::Confirmed(until) => (
+                "confirmed",
+                Some(milliseconds(until.saturating_duration_since(decision))),
+            ),
+            HeartbeatOutcome::Timeout => ("timeout", None),
+            HeartbeatOutcome::Unavailable => ("unavailable", None),
+            HeartbeatOutcome::Stale => ("stale", None),
+            HeartbeatOutcome::Invalid => ("invalid", None),
+            HeartbeatOutcome::Cancelled => ("cancelled", None),
+        };
+        metrics::histogram!("cma_am_membership_renewal_seconds", "outcome" => outcome)
+            .record(elapsed.as_secs_f64());
+        metrics::histogram!("cma_am_membership_headroom_seconds", "outcome" => outcome)
+            .record(remaining.as_secs_f64());
+        tracing::info!(
+            parent: None,
+            stage = "member_heartbeat",
+            mode = match self.policy {
+                MaintenancePolicy::Legacy => "legacy",
+                MaintenancePolicy::ContainFailures => "contained",
+            },
+            outcome,
+            start_offset_ms = self.start_offset_ms,
+            elapsed_ms = milliseconds(elapsed),
+            old_remaining_at_start_ms =
+                milliseconds(self.old_until.saturating_duration_since(self.started)),
+            old_remaining_at_decision_ms = milliseconds(remaining),
+            new_remaining_ms,
+            "Membership heartbeat timing"
+        );
+    }
+}
+
+fn milliseconds(duration: Duration) -> u64 {
+    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
+}
 
 pub(super) struct RenewalHeartbeat {
     pub(super) started: Instant,
     pub(super) member_deadline: Instant,
     pub(super) membership: Membership,
+}
+
+impl RenewalHeartbeat {
+    pub(super) fn lease_deadline(&self, lease: &OwnershipLease) -> Result<Instant, OwnershipError> {
+        deadline(self.started, self.membership.now_ms, lease.expires_at_ms)
+    }
 }
 
 impl OwnershipCoordinator {
@@ -25,23 +123,61 @@ impl OwnershipCoordinator {
 
     pub(super) async fn refresh_membership(
         &self,
+        on_planned_stop: impl FnOnce(&'static str) -> Result<(), OwnershipError>,
     ) -> Result<Option<RenewalHeartbeat>, OwnershipError> {
         if !self.is_ready() {
+            if self.unexpired_planned_stop() {
+                on_planned_stop("member_readiness")?;
+                return Ok(None);
+            }
             return Err(self.maintenance_error("member_readiness", None, OwnershipError::Stale));
         }
         let started = Instant::now();
         let established_deadline = *self.member_deadline.lock().unwrap();
         let store_until = started + Duration::from_millis(STORE_DEADLINE_MS);
+        let observation =
+            HeartbeatObservation::start(established_deadline, MaintenancePolicy::Legacy);
         let heartbeat = tokio::time::timeout_at(
             store_until,
             self.store
-                .heartbeat_until(&self.instance_id, store_until.min(established_deadline)),
+                .heartbeat_sample_until(&self.instance_id, store_until.min(established_deadline)),
         );
-        let heartbeat = tokio::time::timeout_at(established_deadline, heartbeat)
-            .await
-            .map_err(|_| {
-                self.maintenance_error("member_local_deadline", None, OwnershipError::Stale)
-            })?;
+        let heartbeat = tokio::time::timeout_at(established_deadline, heartbeat).await;
+        let store_rejection = match &heartbeat {
+            Ok(Err(_) | Ok(Err(HeartbeatError::Deadline))) => Some(HeartbeatOutcome::Timeout),
+            Ok(Ok(Err(HeartbeatError::Store(error)))) => Some(HeartbeatOutcome::rejected(error)),
+            _ => None,
+        };
+        let result = self.accept_legacy_heartbeat(
+            established_deadline,
+            store_until,
+            heartbeat,
+            on_planned_stop,
+        );
+        observation.finish(match &result {
+            Ok(Some(accepted)) => HeartbeatOutcome::Confirmed(accepted.member_deadline),
+            Ok(None) => store_rejection.unwrap_or(HeartbeatOutcome::Cancelled),
+            Err(OwnershipError::Unavailable(_)) if Instant::now() >= established_deadline => {
+                HeartbeatOutcome::Stale
+            }
+            Err(error @ OwnershipError::Unavailable(_)) => {
+                store_rejection.unwrap_or_else(|| HeartbeatOutcome::rejected(error))
+            }
+            Err(error) => HeartbeatOutcome::rejected(error),
+        });
+        result
+    }
+
+    fn accept_legacy_heartbeat(
+        &self,
+        established_deadline: Instant,
+        store_until: Instant,
+        heartbeat: Result<BoundedHeartbeat, tokio::time::error::Elapsed>,
+        on_planned_stop: impl FnOnce(&'static str) -> Result<(), OwnershipError>,
+    ) -> Result<Option<RenewalHeartbeat>, OwnershipError> {
+        let heartbeat = heartbeat.map_err(|_| {
+            self.maintenance_error("member_local_deadline", None, OwnershipError::Stale)
+        })?;
         // Preserve the earlier local-lease boundary when the store's own timer wins.
         if established_deadline < store_until
             && Instant::now() >= established_deadline
@@ -54,36 +190,56 @@ impl OwnershipCoordinator {
             ));
         }
         // Neither membership nor any authority is extended by a skipped tick.
-        let Some(membership) = self.heartbeat_membership(heartbeat)? else {
+        let Some((sample_started, membership)) = self.heartbeat_membership(heartbeat)? else {
             return Ok(None);
         };
         membership
             .require_compatible()
             .map_err(|error| self.maintenance_error("member_protocol", None, error))?;
-        let member = membership
+        let mut rows = membership
             .members
             .iter()
-            .find(|member| member.instance_id == self.instance_id)
+            .filter(|member| member.instance_id == self.instance_id);
+        let member = rows
+            .next()
             .ok_or_else(|| self.maintenance_error("member_lookup", None, OwnershipError::Stale))?;
+        if rows.next().is_some() {
+            return Err(self.maintenance_error(
+                "member_lookup",
+                None,
+                OwnershipError::Invalid("duplicate local member incarnation".into()),
+            ));
+        }
         if member.draining {
             return Err(self.maintenance_error("member_drain", None, OwnershipError::Stale));
         }
-        let member_deadline = deadline(started, membership.now_ms, member.expires_at_ms)
+        let member_deadline = deadline(sample_started, membership.now_ms, member.expires_at_ms)
             .map_err(|error| self.maintenance_error("member_store_deadline", None, error))?;
-        {
+        let stopped = {
             let mut current = self.member_deadline.lock().unwrap();
-            if *current <= Instant::now() || self.is_draining() || *self.failed.borrow() {
+            let stopped = self.planned_legacy_stop() && Instant::now() < *current;
+            if !stopped
+                && (*current <= Instant::now() || self.is_draining() || *self.failed.borrow())
+            {
+                drop(current);
                 return Err(self.maintenance_error(
                     "member_local_deadline",
                     None,
                     OwnershipError::Stale,
                 ));
             }
-            self.publish_membership(started, &membership, member_deadline)?;
-            *current = member_deadline;
+            self.publish_membership(sample_started, &membership, member_deadline)?;
+            if !stopped {
+                *current = member_deadline;
+            }
+            stopped
+        };
+        if stopped {
+            on_planned_stop("member_local_deadline")?;
+            return Ok(None);
         }
         Ok(Some(RenewalHeartbeat {
-            started,
+            started: sample_started,
             member_deadline,
             membership,
         }))
@@ -97,11 +253,11 @@ impl OwnershipCoordinator {
     pub(super) fn heartbeat_membership(
         &self,
         heartbeat: BoundedHeartbeat,
-    ) -> Result<Option<Membership>, OwnershipError> {
+    ) -> Result<Option<(Instant, Membership)>, OwnershipError> {
         let (reason, error) = match heartbeat {
-            Ok(Ok(membership)) => {
+            Ok(Ok(sample)) => {
                 self.skipped_heartbeats.store(0, Ordering::Release);
-                return Ok(Some(membership));
+                return Ok(Some(sample));
             }
             Err(_) | Ok(Err(HeartbeatError::Deadline)) => {
                 ("heartbeat_call_timeout", deadline_exceeded())
@@ -230,8 +386,10 @@ impl OwnershipCoordinator {
         if started < *self.membership_sample_started.lock().unwrap() {
             return Ok(());
         }
-        let store_deadline = self.validate_heartbeat(started, &membership)?;
-        self.publish_membership(started, &membership, store_deadline.min(*current))
+        self.live_member_expiry(&membership)?;
+        // A read cannot renew membership. Publication already bounds the view
+        // by every live member, withdrawing it if this read arrived too late.
+        self.publish_membership(started, &membership, *current)
     }
 
     // Call with the member deadline locked so a delayed success cannot undo drain.
@@ -242,7 +400,7 @@ impl OwnershipCoordinator {
         member_deadline: Instant,
     ) -> Result<(), OwnershipError> {
         let mut previous_started = self.membership_sample_started.lock().unwrap();
-        if sample_started_at < *previous_started {
+        if sample_started_at < *previous_started && !self.is_draining() {
             return Ok(());
         }
         membership.require_compatible()?;
@@ -269,6 +427,10 @@ impl OwnershipCoordinator {
                 .checked_add(Duration::from_millis(remaining as u64))
                 .ok_or(OwnershipError::Stale)?;
             valid_until = valid_until.min(expires);
+        }
+        // A stopped tick still checks the receipt, but cannot restore the withdrawn view.
+        if self.is_draining() {
+            return Ok(());
         }
         *previous_started = sample_started_at;
         self.membership_updates.send_modify(|update| {
@@ -333,160 +495,5 @@ fn eligible_ids(membership: &Membership) -> Vec<&str> {
 }
 
 #[cfg(test)]
-mod membership_tests {
-    use super::super::activation::membership_test_support::SampleStore;
-    use super::*;
-
-    fn member(id: &str, expires_at_ms: i64) -> Member {
-        Member {
-            instance_id: id.into(),
-            protocol: super::super::super::PROTOCOL_VERSION,
-            relay_address: "fixture".into(),
-            expires_at_ms,
-            draining: false,
-            owned_agents: 0,
-            max_owned_agents: 16,
-        }
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn membership_counts_implicit_expiry_and_reconfirmation() {
-        let local = member("a", 1000);
-        let coordinator = OwnershipCoordinator::prepare(
-            Arc::new(crate::agent_ownership::test_support::MemoryOwnershipStore::default()),
-            local.clone(),
-        );
-        let updates = coordinator.subscribe_membership();
-        assert_eq!(updates.borrow().counters(), (0, 0));
-        let started = Instant::now();
-        let lease_end = started + Duration::from_secs(1);
-        let mut sample = Membership {
-            now_ms: 0,
-            members: vec![local, member("b", 30)],
-        };
-        coordinator
-            .publish_membership(started, &sample, lease_end)
-            .unwrap();
-        let MembershipUpdate::Confirmed(first) = updates.borrow().clone() else {
-            panic!("expected confirmed membership");
-        };
-        assert_eq!(first.valid_until, started + Duration::from_millis(30));
-        assert_eq!((first.sequence, first.routing_generation), (1, 1));
-
-        sample.members.reverse();
-        sample.members[0].owned_agents = 3;
-        coordinator
-            .publish_membership(started, &sample, lease_end)
-            .unwrap();
-        assert_eq!(updates.borrow().counters(), (2, 1));
-
-        tokio::time::advance(Duration::from_millis(30)).await;
-        sample.now_ms = 30;
-        coordinator
-            .publish_membership(Instant::now(), &sample, lease_end)
-            .unwrap();
-        assert_eq!(updates.borrow().counters(), (3, 3));
-
-        coordinator.stop_admission();
-        assert!(matches!(
-            *updates.borrow(),
-            MembershipUpdate::Unavailable { .. }
-        ));
-        assert_eq!(updates.borrow().counters(), (4, 4));
-    }
-
-    #[tokio::test]
-    async fn membership_refresh_requests_are_coalesced() {
-        let coordinator = OwnershipCoordinator::prepare(
-            Arc::new(crate::agent_ownership::test_support::MemoryOwnershipStore::default()),
-            member("a", 1000),
-        );
-        coordinator.request_membership_refresh();
-        coordinator.request_membership_refresh();
-        coordinator.membership_refresh_requested().await;
-        assert!(
-            tokio::time::timeout(Duration::ZERO, coordinator.membership_refresh_requested())
-                .await
-                .is_err()
-        );
-    }
-
-    fn sample(members: Vec<Member>) -> Membership {
-        Membership { now_ms: 0, members }
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn contradictory_live_membership_refuses_activation_and_withdraws_heartbeat() {
-        let local = member("local", 10_000);
-        let peer = member("peer", 10_000);
-        let contradictory = sample(vec![
-            local.clone(),
-            peer.clone(),
-            Member {
-                draining: true,
-                ..peer.clone()
-            },
-        ]);
-        let invalid_store = SampleStore::new(contradictory.clone());
-        let invalid = OwnershipCoordinator::prepare(invalid_store, local.clone());
-        let updates = invalid.subscribe_membership();
-        assert!(matches!(
-            invalid.activate().await,
-            Err(OwnershipError::Invalid(_))
-        ));
-        assert!(!invalid.is_registered());
-        assert!(matches!(
-            *updates.borrow(),
-            MembershipUpdate::Unavailable { .. }
-        ));
-
-        let store = SampleStore::new(sample(vec![local.clone(), peer]));
-        let coordinator = OwnershipCoordinator::register(store.clone(), local)
-            .await
-            .unwrap();
-        let updates = coordinator.subscribe_membership();
-        assert!(matches!(*updates.borrow(), MembershipUpdate::Confirmed(_)));
-        store.enqueue().send(contradictory).unwrap();
-        assert!(matches!(
-            coordinator.maintain().await,
-            Err(OwnershipError::Invalid(_))
-        ));
-        assert!(!coordinator.is_ready());
-        assert_eq!(updates.borrow().counters(), (2, 2));
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn overlapping_non_batch_heartbeats_cannot_publish_out_of_order() {
-        let local = member("local", 10_000);
-        let store = SampleStore::new(sample(vec![local.clone()]));
-        let coordinator = OwnershipCoordinator::register(store.clone(), local.clone())
-            .await
-            .unwrap();
-        let updates = coordinator.subscribe_membership();
-        let old = store.enqueue();
-        store
-            .enqueue()
-            .send(sample(vec![local.clone(), member("newer", 19_000)]))
-            .unwrap();
-
-        let first = tokio::spawn({
-            let coordinator = coordinator.clone();
-            async move { coordinator.maintain().await }
-        });
-        store.started.acquire().await.unwrap().forget();
-        let mut second = Box::pin(coordinator.maintain());
-        assert!(futures_util::poll!(&mut second).is_pending());
-        assert_eq!(store.started.available_permits(), 0);
-
-        old.send(sample(vec![local, member("older", 13_000)]))
-            .unwrap();
-        first.await.unwrap().unwrap();
-        assert_eq!(updates.borrow().counters(), (2, 2));
-        second.await.unwrap();
-        let MembershipUpdate::Confirmed(current) = updates.borrow().clone() else {
-            panic!("expected confirmed membership");
-        };
-        assert_eq!(eligible_ids(&current.membership), ["local", "newer"]);
-        assert_eq!((current.sequence, current.routing_generation), (3, 3));
-    }
-}
+#[path = "coordinator_membership_tests.rs"]
+mod membership_tests;

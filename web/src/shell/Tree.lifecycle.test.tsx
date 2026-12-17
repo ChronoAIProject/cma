@@ -1,4 +1,3 @@
-import { expandTreeFixtures } from './Tree.test-support';
 import '../test/connectedAccounts';
 import { useState } from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
@@ -9,7 +8,7 @@ import { AgentSurface } from '../agent/AgentSurface';
 import { useAgentController } from '../agent/controller';
 import type { AppRoute } from '../routing/routes';
 import { agentClient } from '../test/agent';
-import { sandboxFixture, workspaceFixture } from '../test/hierarchy';
+import { expandTreeFixtures, sandboxFixture, workspaceFixture } from '../test/hierarchy';
 import { Tree } from './Tree';
 
 afterEach(() => {
@@ -40,11 +39,11 @@ it.each(['minimum', 'maximum', 'changing'] as const)(
     const readSandbox = vi.fn(async () => sandbox);
     const client = agentClient({ readSandbox, runAgent });
     const readHistory = vi.spyOn(client, 'readAgentTranscript');
-    const observeNext = async () => {
+    const observeNext = async (withinMs: number) => {
       const previous = readSandbox.mock.calls.length;
       for (
         let elapsed = 0;
-        elapsed < 5500 && readSandbox.mock.calls.length === previous;
+        elapsed < withinMs && readSandbox.mock.calls.length === previous;
         elapsed += 100
       )
         await act(() => vi.advanceTimersByTimeAsync(100));
@@ -107,12 +106,12 @@ it.each(['minimum', 'maximum', 'changing'] as const)(
       transition('reviving', 'revive_sandbox'),
       transition('active', 'revive_sandbox'),
     ]) {
-      // Exercise unchanged observations up to the maximum backoff before the
-      // next phase, then require its read within the scheduler's jitter bound.
+      // The last accepted sample owns the deadline until the next observation.
       await act(() => vi.advanceTimersByTimeAsync(15000));
+      const withinMs = sandbox.lifecycle?.operation ? 15000 : 60000;
       sandbox = next;
       view.rerender(draw());
-      await observeNext();
+      await observeNext(withinMs);
       expect(screen.getByRole('link', { name: /Agent one/ })).toHaveAttribute(
         'aria-current',
         'page',
@@ -129,7 +128,7 @@ it.each(['minimum', 'maximum', 'changing'] as const)(
     }
     sandbox = sandboxFixture('active');
     view.rerender(draw());
-    await observeNext();
+    await observeNext(15000);
     expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled();
     expect(readHistory).toHaveBeenCalledOnce();
     expect(runAgent).not.toHaveBeenCalled();

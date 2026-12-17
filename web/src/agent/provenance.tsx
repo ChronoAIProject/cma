@@ -21,7 +21,7 @@ export function creationLabel(provenance: ProvenanceState): string {
 }
 
 export function useAgentProvenance(agentId: string, enabled: boolean): ProvenanceState {
-  return useAgentFact(agentId, enabled, useCmaClient().readAgentProvenance);
+  return useAgentFact(agentId, enabled, 'provenance', useCmaClient().readAgentProvenance);
 }
 
 /** Retain only the immutable category; privileged provenance/source facts still revalidate. */

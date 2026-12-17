@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError } from '@cma/client';
 import { IdentityChangedError } from './agent/transport/identity';
@@ -28,6 +28,8 @@ it('preserves multiple owned drafts through a valid shared Agent visit, return a
   await act(async () => vi.dynamicImportSettled());
   for (const [id, text] of drafts) {
     view.rerender(test.show('owner', id));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    await act(async () => vi.dynamicImportSettled());
     await act(() => vi.advanceTimersByTimeAsync(0));
     fireEvent.change(screen.getByRole('textbox', { name: 'Message' }), {
       target: { value: text },
@@ -99,6 +101,7 @@ it.each([
     for (const id of ['agt_1', 'agt_2'])
       expect(sessionStorage.getItem(agentDraftKey('owner', id))).toBeNull();
     test.readAccessible.mockRestore();
+    test.clearShare();
     view.unmount();
     const restored = render(test.show());
     await act(async () => vi.dynamicImportSettled());
@@ -124,7 +127,9 @@ it.each([403, 404])(
     test.readAccessible.mockRejectedValue(new ApiError(status, 'Agent unavailable'));
     view.rerender(test.show('owner', 'agt_unavailable'));
     await act(() => vi.advanceTimersByTimeAsync(0));
-    expect(screen.getByRole('heading', { name: 'Agent unavailable' })).toBeInTheDocument();
+    expect(
+      screen.getByRole('heading', { name: 'Task unavailable in this account' }),
+    ).toBeInTheDocument();
     expect.soft(readAgentDraft('owner', 'agt_1').content).toBe('Unrelated private draft');
     test.readAccessible.mockRestore();
     view.rerender(test.show());
@@ -178,9 +183,9 @@ it.each(['unavailable', 'network', 'timeout'])(
     const messages = [...document.querySelectorAll('article.message')].map((el) => el.textContent);
     expect(messages).toHaveLength(2);
     expect(test.streams.length).toBeGreaterThan(0);
-    if (failure === 'timeout') test.readAccessible.mockImplementation(() => new Promise(() => {}));
+    if (failure === 'timeout') test.readProof.mockImplementation(() => new Promise(() => {}));
     else
-      test.readAccessible.mockRejectedValue(
+      test.readProof.mockRejectedValue(
         failure === 'network'
           ? new TypeError('Failed to fetch')
           : new ApiError(503, 'Temporarily unavailable', 'unavailable'),
@@ -198,7 +203,7 @@ it.each(['unavailable', 'network', 'timeout'])(
     fireEvent.submit(screen.getByRole('form', { name: 'Message Agent' }));
     expect(test.runAgent).not.toHaveBeenCalled();
     expect(test.streams.every((signal) => signal.aborted)).toBe(true);
-    test.readAccessible.mockRestore();
+    test.restoreProof();
     await act(() => vi.advanceTimersByTimeAsync(30_000));
     expect(screen.getByRole('textbox', { name: 'Message' })).toBe(composer);
     expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue(draft);
@@ -230,13 +235,50 @@ it('keeps New agent available while returning to an Agent whose access is being 
   rerender(view('agt_2'));
   await act(() => vi.advanceTimersByTimeAsync(0));
   // Returning to a known Agent rechecks its access; that check never settles here.
-  test.readAccessible.mockImplementation(() => new Promise(() => {}));
+  test.readProof.mockImplementation(() => new Promise(() => {}));
   rerender(view('agt_1'));
   await act(() => vi.advanceTimersByTimeAsync(0));
   expect(screen.getByText(/Checking Agent access/)).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'New agent' })).toBeInTheDocument();
   unmount();
 });
+
+it.each([403, 404])(
+  'uses the same New agent description and announcement for an unavailable task (HTTP %s)',
+  async (status) => {
+    const test = fixture();
+    const onCreate = vi.fn();
+    const guidance = 'Agent creation is unavailable in this view.';
+    test.readProof.mockRejectedValue(new ApiError(status, 'Private upstream details'));
+    render(
+      <CmaClientProvider client={test.client}>
+        <Console
+          user={{
+            id: 'owner',
+            handle: 'owner',
+            visitor: false,
+            capabilities: ['use_own_sandboxes'],
+          }}
+          route={{ kind: 'agent', agentId: 'agt_1' }}
+          onNavigate={vi.fn()}
+          onSignOut={vi.fn()}
+          onCreate={onCreate}
+        />
+      </CmaClientProvider>,
+    );
+
+    await screen.findByRole('heading', { name: 'Task unavailable in this account' });
+    const sidebar = within(screen.getByRole('complementary', { name: 'Application navigation' }));
+    const create = sidebar.getByRole('button', { name: 'New agent' });
+    expect(create).toHaveAttribute('aria-disabled', 'true');
+    expect.soft(create).toHaveAccessibleDescription(guidance);
+    expect(sidebar.queryByText(guidance, { selector: 'p' })).not.toBeInTheDocument();
+    const announcements = sidebar.getAllByRole('status').map((region) => region.textContent);
+    expect(announcements.filter(Boolean)).toEqual([guidance]);
+    fireEvent.click(create);
+    expect(onCreate).not.toHaveBeenCalled();
+  },
+);
 
 it.each([401, 403, 404, 'identity'] as const)(
   'removes retained history on explicit %s refusal and does not resurrect it during a retry',
@@ -249,24 +291,31 @@ it.each([401, 403, 404, 'identity'] as const)(
     fireEvent.change(screen.getByRole('textbox', { name: 'Message' }), {
       target: { value: 'Private draft' },
     });
-    test.readAccessible.mockRejectedValue(new ApiError(503, 'Temporary outage'));
+    test.readProof.mockRejectedValue(new ApiError(503, 'Temporary outage'));
     await act(() => vi.advanceTimersByTimeAsync(30_000));
     expect(screen.getByText('The repository is ready.')).toBeInTheDocument();
-    test.readAccessible.mockRejectedValue(
+    test.readProof.mockRejectedValue(
       refusal === 'identity' ? new IdentityChangedError() : new ApiError(refusal, 'Access removed'),
     );
     await act(() => vi.advanceTimersByTimeAsync(30_000));
-    expect(screen.getByRole('heading', { name: 'Agent unavailable' })).toBeInTheDocument();
+    expect(
+      screen.getByRole('heading', {
+        name:
+          refusal === 403 || refusal === 404
+            ? 'Task unavailable in this account'
+            : 'Agent unavailable',
+      }),
+    ).toBeInTheDocument();
     expect(screen.queryByText('The repository is ready.')).not.toBeInTheDocument();
     expect(screen.queryByRole('textbox', { name: 'Message' })).not.toBeInTheDocument();
     expect(sessionStorage.getItem(agentDraftKey('owner', 'agt_1'))).toBeNull();
-    test.readAccessible.mockImplementation(() => new Promise(() => {}));
+    test.readProof.mockImplementation(() => new Promise(() => {}));
     act(() => window.dispatchEvent(new Event('focus')));
     expect(screen.queryByText('The repository is ready.')).not.toBeInTheDocument();
     expect(screen.queryByRole('textbox', { name: 'Message' })).not.toBeInTheDocument();
     expect(test.runAgent).not.toHaveBeenCalled();
     unmount();
-    test.readAccessible.mockRestore();
+    test.restoreProof();
     const restored = render(test.show('owner', 'agt_1', { ...test.client }));
     await act(() => vi.advanceTimersByTimeAsync(0));
     expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('');
@@ -287,10 +336,10 @@ it.each(['viewer', 'agent', 'client'])(
     fireEvent.change(screen.getByRole('textbox', { name: 'Message' }), {
       target: { value: 'Private original draft' },
     });
-    test.readAccessible.mockRejectedValue(new ApiError(503, 'Temporary outage'));
+    test.readProof.mockRejectedValue(new ApiError(503, 'Temporary outage'));
     await act(() => vi.advanceTimersByTimeAsync(30_000));
     expect(screen.getByText('The repository is ready.')).toBeInTheDocument();
-    test.readAccessible.mockImplementation(() => new Promise(() => {}));
+    test.readProof.mockImplementation(() => new Promise(() => {}));
     rerender(
       test.show(
         scope === 'viewer' ? 'other-owner' : 'owner',

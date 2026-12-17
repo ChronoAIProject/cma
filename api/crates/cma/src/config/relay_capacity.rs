@@ -1,6 +1,6 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct RelayCapacityConfig {
-    pub ordinary_limit: usize,
+    pub ordinary_limit: u16,
     pub control_limit: usize,
     pub observer_limit: usize,
 }
@@ -8,7 +8,7 @@ pub(crate) struct RelayCapacityConfig {
 impl Default for RelayCapacityConfig {
     fn default() -> Self {
         Self {
-            ordinary_limit: 256,
+            ordinary_limit: layer2_core::platform::DEFAULT_ORDINARY_RELAY_REQUESTS,
             control_limit: 84,
             observer_limit: 384,
         }
@@ -24,10 +24,10 @@ impl RelayCapacityConfig {
             ordinary_limit: super::runtime_capacity::number(
                 lookup,
                 "CHRONO_AGENT_MANAGER_RELAY_STREAM_LIMIT",
-                defaults.ordinary_limit,
+                usize::from(defaults.ordinary_limit),
                 1,
-                4096,
-            )?,
+                usize::from(layer2_core::platform::MAX_ORDINARY_RELAY_REQUESTS),
+            )? as u16,
             ..defaults
         })
     }

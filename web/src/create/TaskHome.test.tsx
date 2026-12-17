@@ -1,12 +1,13 @@
 import { selectTaskTemplate } from '../test/taskTemplateSelection';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createClient } from '@cma/client';
 import { createRestWebClient } from '../api/rest';
 import { TaskHome } from './TaskHome';
 import { CreationFlow } from './CreationFlow';
 import { creationClient } from '../test/creation';
-import { taskClient } from './taskHomeTestSupport';
+import { taskClient } from '../test/taskHomeTestSupport';
+import { AVAILABLE_CAPACITY } from '../test/capacity';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -23,11 +24,12 @@ it('keeps ordinary tasks available when the service does not support repository 
       onCreated={() => {}}
     />,
   );
-  expect(screen.getByRole('button', { name: 'Add git repo' })).toBeDisabled();
   fireEvent.change(screen.getByLabelText('Your task'), { target: { value: 'An ordinary task' } });
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Start task' })).toBeEnabled());
+  expect(screen.queryByRole('button', { name: 'Add git repo' })).not.toBeInTheDocument();
   expect(
-    await screen.findByText('Repository tasks are unavailable on this service.'),
-  ).toBeVisible();
+    screen.queryByText('Repository tasks are unavailable on this service.'),
+  ).not.toBeInTheDocument();
   expect(screen.queryByLabelText('GitHub repository')).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Start task' })).toBeEnabled();
 });
@@ -35,7 +37,7 @@ it('keeps ordinary tasks available when the service does not support repository 
 it.each([
   ['blank', ' \n ', true, 'Describe a task before starting.'],
   ['UTF-8 byte limit', '你'.repeat(87382), true, 'Your task exceeds the 262144-byte limit.'],
-  ['permission', 'Compare tools', false, 'You do not have permission to create a new Sandbox.'],
+  ['permission', 'Compare tools', false, ''],
 ])(
   'does not admit a task with invalid %s and explains why',
   async (_name, text, permitted, error) => {
@@ -50,15 +52,18 @@ it.each([
         onCreated={() => {}}
       />,
     );
-    await waitFor(() =>
-      expect(screen.queryByText('Checking task creation…')).not.toBeInTheDocument(),
-    );
-    fireEvent.change(screen.getByLabelText('Your task'), { target: { value: text } });
+    const input = screen.getByLabelText('Your task');
+    if (permitted) {
+      fireEvent.change(input, { target: { value: 'A valid task' } });
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Start task' })).toBeEnabled());
+    }
+    fireEvent.change(input, { target: { value: text } });
     if (_name === 'blank') {
       expect(screen.getByRole('button', { name: 'Start task' })).toBeDisabled();
       fireEvent.submit(screen.getByLabelText('Your task').closest('form')!);
     } else fireEvent.click(screen.getByRole('button', { name: 'Start task' }));
-    expect(screen.queryAllByRole('alert').map((element) => element.textContent)).toContain(error);
+    if (error) expect(screen.getByRole('alert')).toHaveTextContent(error);
+    else expect(screen.getByRole('button', { name: 'Start task' })).toBeDisabled();
     expect(transport).not.toHaveBeenCalled();
   },
 );
@@ -79,7 +84,12 @@ it('explains that an older service cannot start tasks without silently creating 
   vi.stubGlobal('fetch', transport);
   const client = createRestWebClient(createClient({ fetch: transport }));
   render(<TaskHome client={client} viewerId="owner" canCreateSandbox onCreated={() => {}} />);
-  await screen.findByText('Task creation is unavailable on this service.');
+  await waitFor(() => expect(transport).toHaveBeenCalled());
+  fireEvent.change(screen.getByLabelText('Your task'), { target: { value: 'Preserve this task' } });
+  fireEvent.submit(screen.getByLabelText('Your task').closest('form')!);
+  expect(
+    screen.queryByText('Task creation is unavailable on this service.'),
+  ).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Start task' })).toBeDisabled();
   expect(writes).toEqual([]);
 });
@@ -100,7 +110,7 @@ it('opens ordinary contextual creation as editable task templates without admitt
     />,
   );
   expect(screen.getByLabelText('Your task')).toHaveValue('');
-  expect(screen.getByText('Creating in Workspace workspace-owned')).toBeVisible();
+  expect(screen.getByText('In this Workspace')).toBeVisible();
   selectTaskTemplate('Research a topic');
   expect(screen.getByLabelText('Topic')).toHaveValue('');
   await waitFor(() => expect(screen.getByLabelText('Topic')).toHaveFocus());
@@ -108,4 +118,26 @@ it('opens ordinary contextual creation as editable task templates without admitt
     expect(screen.queryByText('Checking task creation…')).not.toBeInTheDocument(),
   );
   expect(transport).not.toHaveBeenCalled();
+});
+
+it('announces pending capacity without adding a row in front of the composer controls', async () => {
+  let accept!: (value: typeof AVAILABLE_CAPACITY) => void;
+  const client = {
+    ...taskClient(vi.fn(), false),
+    readSandboxCapacity: () =>
+      new Promise<typeof AVAILABLE_CAPACITY>((resolve) => {
+        accept = resolve;
+      }),
+  };
+  render(<TaskHome client={client} viewerId="owner" canCreateSandbox onCreated={() => {}} />);
+  const input = screen.getByLabelText('Your task');
+  fireEvent.change(input, { target: { value: 'Keep this task' } });
+  expect(screen.getByText('Checking Sandbox capacity…')).toHaveClass('sr-only');
+  const submit = screen.getByRole('button', { name: 'Start task' });
+  expect(submit).toBeDisabled();
+  await act(async () => {});
+  await act(async () => accept(AVAILABLE_CAPACITY));
+  await waitFor(() => expect(submit).toBeEnabled());
+  expect(screen.queryByText('Checking Sandbox capacity…')).not.toBeInTheDocument();
+  expect(input).toHaveValue('Keep this task');
 });

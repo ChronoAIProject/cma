@@ -72,6 +72,7 @@ export const parseActivitySnapshot = object({
   retention_days: integer,
   limit: integer,
   has_more: boolean,
+  history_available: optional(nullable(boolean)),
 });
 
 export type ActivityDelivery = Output<typeof delivery>;

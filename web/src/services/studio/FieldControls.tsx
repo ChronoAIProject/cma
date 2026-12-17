@@ -91,6 +91,7 @@ export function TextField({
   required,
   secret,
   multiline,
+  textareaClassName,
   hint,
   validationMessage,
   pattern,
@@ -104,6 +105,7 @@ export function TextField({
   required?: boolean;
   secret?: boolean;
   multiline?: boolean;
+  textareaClassName?: string;
   hint?: string;
   validationMessage?: string;
   pattern?: string;
@@ -128,6 +130,7 @@ export function TextField({
         multiline ? (
           <textarea
             {...binding}
+            className={textareaClassName}
             value={revision}
             onChange={onChange ? (e) => onChange(e.target.value) : undefined}
             readOnly={readOnly}
@@ -359,13 +362,20 @@ export function StringList({
             ) : (
               <TextField {...binding} required={requiredItems} maxLength={itemMaxLength} />
             )}
-            <Button onClick={() => list.remove(index)} aria-label={`Remove ${binding.label}`}>
+            <Button
+              variant="danger"
+              size="sm"
+              onClick={() => list.remove(index)}
+              aria-label={`Remove ${binding.label}`}
+            >
               Remove
             </Button>
           </div>
         );
       })}
       <Button
+        variant="outline"
+        size="sm"
         ref={addButton}
         aria-describedby={error ? errorId : undefined}
         disabled={value.length >= max || (select !== undefined && select.next === undefined)}

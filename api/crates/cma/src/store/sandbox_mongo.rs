@@ -136,6 +136,7 @@ pub struct MongoSandboxStore {
         std::sync::Arc<layer2_core::sandbox::task_experience::TaskExperiencePolicy>,
     pub(super) bindings: super::bindings::BindingCollections,
     pub(super) client: Client,
+    pub(super) heartbeat_client: Option<Client>,
     pub(super) transaction_quarantine: Arc<super::transaction_terminal::QuarantineCapacity>,
     pub(super) checkpoint_objects: MongoCheckpointObjectStore,
     pub(super) sandboxes: Collection<Document>,

@@ -18,11 +18,12 @@ test('LOCAL environment reads coalesce, honor Retry-After and stop while hidden 
     await fixture.foreground(page);
     expect(fixture.count('environment')).toBe(before + 1);
     release();
-    await expect(fixture.computer(page)).toContainText('Live screen is not supported');
+    await fixture.recovered(page);
+    await fixture.computer(page).getByRole('tab', { name: 'Files', exact: true }).click();
 
     fixture.faults.set('environment', 429);
     await fixture.advance(page, 30_000);
-    await expect(fixture.computer(page)).toContainText('We couldn’t check screen availability.');
+    await expect(fixture.computer(page)).toContainText('We couldn’t check file availability.');
     const limited = fixture.count('environment');
     fixture.faults.delete('environment');
     await fixture.foreground(page);
@@ -84,14 +85,22 @@ test('LOCAL capability refusals remain distinct and revoke retained files', asyn
     await expect(computer).toContainText('File access is unavailable.');
     await expect(computer).not.toContainText('We couldn’t check file availability.');
     fixture.faults.set('environment', 503);
+    const deniedReads = fixture.count('environment');
     await fixture.foreground(page);
-    await expect(computer).toContainText('We couldn’t check file availability.');
+    await expect(computer).toContainText('File access is unavailable.');
+    expect(fixture.count('environment')).toBe(deniedReads);
+    await computer.getByRole('button', { name: 'Try again', exact: true }).click();
+    await expect.poll(() => fixture.count('environment', 503)).toBe(1);
+    await expect(computer).toContainText('File access is unavailable.');
+    await expect(computer.getByRole('textbox', { name: 'Contents of notes.txt' })).toHaveCount(0);
+    await expect(computer.getByRole('button', { name: 'New file', exact: true })).toHaveCount(0);
     fixture.faults.clear();
     fixture.environment = {
       ...fixture.environment,
       files: { ...fixture.environment.files, state: 'available', writable: true },
     };
     await fixture.advance(page, 30_000);
+    await computer.getByRole('button', { name: 'Try again', exact: true }).click();
     await fixture.recovered(page);
     fixture.assertSafe();
   } finally {

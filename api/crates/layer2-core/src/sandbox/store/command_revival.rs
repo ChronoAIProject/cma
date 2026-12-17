@@ -69,7 +69,14 @@ async fn schedule_command_revival_inner<T: SandboxStore + SandboxTransactionStor
         current
             .validate()
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        let now = std::time::SystemTime::now();
+        let admission = if current.status == SandboxStatus::Paused {
+            store.command_revival_admission(&current).await?
+        } else {
+            None
+        };
+        let now = admission
+            .as_ref()
+            .map_or_else(std::time::SystemTime::now, |(_, at)| *at);
         let at = crate::rfc3339_at(now);
         let at_ms = i64::try_from(
             now.duration_since(std::time::UNIX_EPOCH)
@@ -77,7 +84,7 @@ async fn schedule_command_revival_inner<T: SandboxStore + SandboxTransactionStor
                 .as_millis(),
         )
         .map_err(|_| SandboxStoreError::InvalidTransaction("invalid revival time"))?;
-        let application = plan_revival(current, &at, at_ms)?;
+        let application = plan_revival(current, &at, at_ms, admission.map(|(member, _)| member))?;
         let SandboxLifecycleCommandApplication::Commit {
             expected_revision,
             sandbox,
@@ -126,6 +133,7 @@ pub fn validate_command_revival_transition(
     candidate: &Sandbox,
     at: &str,
     event: &SandboxEventKind,
+    routed_member: Option<String>,
 ) -> Result<(), SandboxStoreError> {
     current
         .validate()
@@ -149,7 +157,7 @@ pub fn validate_command_revival_transition(
         expected_revision,
         sandbox,
         event: expected_event,
-    } = plan_revival(current.clone(), at, at_ms)?
+    } = plan_revival(current.clone(), at, at_ms, routed_member)?
     else {
         return Err(SandboxStoreError::Conflict);
     };
@@ -163,9 +171,10 @@ fn plan_revival(
     current: Sandbox,
     at: &str,
     at_ms: i64,
+    routed_member: Option<String>,
 ) -> Result<SandboxLifecycleCommandApplication, SandboxStoreError> {
     let command = revival(&current, at);
-    let lease = revival_lease(&current, at_ms)?;
+    let lease = revival_lease(&current, at_ms, routed_member)?;
     let fresh = lease.is_some();
     let mut application = apply_sandbox_lifecycle_command(current, &command, lease)?;
     if let (true, SandboxLifecycleCommandApplication::Commit { sandbox, .. }) =
@@ -192,17 +201,17 @@ fn revival(current: &Sandbox, at: &str) -> SandboxLifecycleCommand {
 fn revival_lease(
     current: &Sandbox,
     at_ms: i64,
+    routed_member: Option<String>,
 ) -> Result<Option<ActiveOpLease>, SandboxStoreError> {
     if current.status != SandboxStatus::Paused {
         return Ok(None);
     }
-    // The dispatcher claims the committed operation. The transaction and its
-    // validator derive exactly the same successor from the authorized preimage.
+    // The writer independently resolves placement before accepting the plan.
     ActiveOpLease::successor(
         current.operation_lease(),
         format!("{}:command-revival:{}", current.id, current.revision),
         MajorOpKind::ReviveSandbox,
-        "unclaimed".into(),
+        routed_member.unwrap_or_else(|| "unclaimed".into()),
         at_ms,
     )
     .map(Some)

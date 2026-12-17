@@ -111,7 +111,6 @@ async fn exercise_publication(admin: &Client, uri: &str, prepared: bool, race: P
     let now = SystemTime::now();
     let at = rfc3339_at(now);
     assert_eq!(parent.status, SandboxStatus::Provisioning);
-    workspace.origin = WorkspaceOrigin::SandboxProfile { index: 0 };
     workspace.work.ready_at = at.clone();
     if !prepared {
         workspace.id = layer2_core::WorkspaceId("wks_publication_cold".into());
@@ -296,6 +295,21 @@ async fn exercise_publication(admin: &Client, uri: &str, prepared: bool, race: P
             assert_eq!(parent.status, SandboxStatus::Provisioning);
             assert!(!parent.credential.source.is_managed());
             let at = rfc3339_at(SystemTime::now());
+            // The in-memory provider assigns a handle unrelated to the native
+            // claim. It must remain protected until its exact debt is present.
+            assert!(matches!(
+                peer.admit_operator_retirement(&parent, &at).await,
+                Err(SandboxStoreError::Corrupt(_))
+            ));
+            assert_eq!(
+                peer.get_sandbox(&parent.id).await.unwrap(),
+                Some(parent.clone())
+            );
+            assert_eq!(
+                peer.get_workspace(&workspace.id).await.unwrap(),
+                Some(claimed.clone())
+            );
+            record_migrated_home(&database, &parent).await;
             let retired = peer.admit_operator_retirement(&parent, &at).await.unwrap();
             let retirement = retired.in_flight_operation().unwrap();
             assert_eq!(retirement.op_kind, MajorOpKind::RetireSandbox);
@@ -304,6 +318,10 @@ async fn exercise_publication(admin: &Client, uri: &str, prepared: bool, race: P
             expected_parent = SandboxStatus::Retiring;
             assert_eq!(retired.status, expected_parent);
             assert_eq!(peer.get_sandbox(&parent.id).await.unwrap(), Some(retired));
+            expected_workspace = peer.get_workspace(&workspace.id).await.unwrap().unwrap();
+            assert_eq!(expected_workspace.status, WorkspaceStatus::Removed);
+            assert_eq!(expected_workspace.revision, claimed.revision + 1);
+            assert!(expected_workspace.work.lease.is_none());
         }
         PublicationRace::LeaseExpires | PublicationRace::SuccessorClaims => {
             let mut expiration = doc! {"op_lease.lease_until_ms": 0_i64};
@@ -364,6 +382,12 @@ async fn exercise_publication(admin: &Client, uri: &str, prepared: bool, race: P
         assert_eq!(stored, expected_workspace);
     }
     assert_eq!(ready_events, usize::from(published));
+    assert_eq!(
+        events.iter().filter(|event| {
+            matches!(&event.kind, SandboxEventKind::WorkspaceRemoved { workspace_id } if workspace_id == &workspace.id)
+        }).count(),
+        usize::from(race == PublicationRace::ParentRetires)
+    );
     assert_eq!(agent_wake.as_mut().now_or_never().is_some(), published);
     assert_eq!(parent_wake.as_mut().now_or_never().is_some(), published);
     assert_eq!(access_wake.as_mut().now_or_never().is_some(), published);
@@ -387,6 +411,30 @@ async fn exercise_publication(admin: &Client, uri: &str, prepared: bool, race: P
         expected_parent
     );
     database.drop().await.unwrap();
+}
+
+async fn record_migrated_home(database: &mongodb::Database, parent: &Sandbox) {
+    let fence = parent.in_flight_operation().unwrap().op_fence;
+    let key = layer2_core::DeterministicKeyTree::new(parent.id.as_str(), "", fence)
+        .compensation_debt_key(layer2_core::CompensationDebtKind::HomeStorageRelease);
+    let home = parent.lifecycle.home.as_ref().unwrap();
+    let payload = doc! {
+        "legacy_runtime": mongodb::bson::serialize_to_bson(parent.runtime.as_ref().unwrap()).unwrap(),
+        "legacy_home": mongodb::bson::serialize_to_bson(home).unwrap(),
+        "home_pvc": &home.receipt.as_ref().unwrap().storage_reference,
+    };
+    database
+        .collection::<Document>("outbox_debts")
+        .insert_one(doc! {
+            "_id": &key, "debt_key": &key, "sandbox_id": parent.id.as_str(),
+            "owner_id": parent.owner.as_str(), "kind": "home_storage_release",
+            "op_fence": i64::try_from(fence).unwrap(), "payload": payload,
+            "status": "pending", "attempts": 0_i32,
+            "next_attempt_at_ms": 1_i64, "created_at_ms": 1_i64,
+            "shard_id": i32::from(layer2_core::sandbox_shard_id(parent.id.as_str())),
+        })
+        .await
+        .unwrap();
 }
 
 async fn claim(store: &MongoSandboxStore, workspace: &Workspace, holder: &str) -> Workspace {

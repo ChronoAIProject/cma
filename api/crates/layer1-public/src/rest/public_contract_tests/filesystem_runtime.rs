@@ -164,6 +164,7 @@ impl SandboxAdapter for Files {
                 .ok_or_else(missing)?
                 .clone()
         };
+        drop(files);
         if bytes.len() as u64 > request.max_bytes {
             return Err(AdapterError::Rejected(
                 "file_too_large: bounded read".into(),

@@ -1,8 +1,15 @@
 //! Every worker mutation is conditional on its current, unexpired claim.
-use super::super::creation_outcomes::publication::{claim_fence, live_claim};
+use super::super::creation_outcomes::publication::live_claim;
 use super::*;
-use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck, GuardedWriteError};
-use mongodb::{bson::Document, options::UpdateModifications};
+use mongodb::{
+    bson::Document,
+    options::{ReturnDocument, UpdateModifications},
+};
+
+const LOST_CLAIM: StoreError = StoreError::RevisionConflict {
+    expected: 0,
+    actual: 1,
+};
 
 impl LifecycleLease {
     pub(in crate::store) fn filter(&self) -> Document {
@@ -27,7 +34,7 @@ impl MongoAgentLifecycleStore {
         lease: &LifecycleLease,
         update: Document,
     ) -> Result<(), StoreError> {
-        if super::super::creation_outcomes::write_claimed_outcome(
+        super::super::creation_outcomes::write_claimed_outcome(
             &self.operations.clone_with_type(),
             self.operations.client(),
             &lease.id,
@@ -35,14 +42,8 @@ impl MongoAgentLifecycleStore {
             update,
         )
         .await?
-        {
-            Ok(())
-        } else {
-            Err(StoreError::RevisionConflict {
-                expected: 0,
-                actual: 1,
-            })
-        }
+        .then_some(())
+        .ok_or(LOST_CLAIM)
     }
 
     /// Preserve all immutable input and admitted child IDs across transient
@@ -97,14 +98,10 @@ impl MongoAgentLifecycleStore {
         filter: Document,
         update: impl Into<UpdateModifications>,
     ) -> Result<(), StoreError> {
-        if self.update_claim(filter, update).await? {
-            Ok(())
-        } else {
-            Err(StoreError::RevisionConflict {
-                expected: 0,
-                actual: 1,
-            })
-        }
+        self.update_claim(filter, update)
+            .await?
+            .then_some(())
+            .ok_or(LOST_CLAIM)
     }
 
     async fn update_claim(
@@ -112,38 +109,10 @@ impl MongoAgentLifecycleStore {
         filter: Document,
         update: impl Into<UpdateModifications>,
     ) -> Result<bool, StoreError> {
-        let (Ok(id), Ok(token)) = (filter.get_str("_id"), filter.get_str("lease_token")) else {
-            return Err(StoreError::Malformed(
-                "lifecycle mutation has no claim".into(),
-            ));
-        };
-        let Some(fence) = claim_fence(token) else {
-            return Ok(false);
-        };
-        let operations = self.operations.clone_with_type::<Document>();
-        let mut session = self
-            .operations
-            .client()
-            .start_session()
-            .await
-            .map_err(driver)?;
-        let current = check_fence(&operations, &mut session, id, fence)
-            .await
-            .map_err(|error| match error {
-                GuardedWriteError::Mongo(error) => driver(error),
-                GuardedWriteError::Invalid(error) => StoreError::Malformed(error),
-            })?;
-        if current != FenceCheck::Current {
-            return Ok(false);
-        }
-        // Include the observed fence in the CAS even if custody changes between
-        // the guard read and the write. The caller's predicate checks server-time expiry.
-        operations
-            .update_one(
-                doc! { "$and": [filter, doc! { "op_lease.op_fence": fence as i64 }] },
-                update,
-            )
-            .session(&mut session)
+        // The live claim checks custody and expiry at the write, including
+        // when a new worker acquired it while the command was queued.
+        self.operations
+            .update_one(filter, update)
             .await
             .map(|result| result.matched_count == 1)
             .map_err(driver)
@@ -205,8 +174,38 @@ impl MongoAgentLifecycleStore {
             .await
     }
 
-    /// Adjacent observations share one read/write, never a provisioning effect.
-    /// Keep the batch small and retain the same per-phase replay semantics.
+    pub(crate) async fn parent_ready_budget(
+        &self,
+        lease: &LifecycleLease,
+    ) -> Result<Duration, StoreError> {
+        const BUDGET_MS: i64 = 600_000;
+        let deadline = doc! { "$cond": [
+            { "$eq": [{ "$type": "$parent_ready_deadline_at" }, "missing"] },
+            { "$add": ["$$NOW", BUDGET_MS] },
+            "$parent_ready_deadline_at",
+        ] };
+        let update = vec![doc! { "$set": { "parent_ready_deadline_at": deadline } }];
+        let row = self
+            .operations
+            .clone_with_type::<Document>()
+            .find_one_and_update(lease.filter(), update)
+            .return_document(ReturnDocument::After)
+            .projection(doc! { "_id": 0, "parent_ready_deadline_at": 1, "authority_now": "$$NOW" })
+            .await
+            .map_err(driver)?
+            .ok_or(LOST_CLAIM)?;
+        let [Ok(deadline), Ok(now)] = ["parent_ready_deadline_at", "authority_now"]
+            .map(|field| row.get_datetime(field).map(|date| date.timestamp_millis()))
+        else {
+            return Err(StoreError::Malformed(
+                "invalid parent readiness deadline".into(),
+            ));
+        };
+        Ok(Duration::from_millis(
+            deadline.saturating_sub(now).clamp(0, BUDGET_MS) as u64,
+        ))
+    }
+
     pub(crate) async fn record_progress_many(
         &self,
         lease: &LifecycleLease,
@@ -222,10 +221,7 @@ impl MongoAgentLifecycleStore {
             .find_one(lease.filter())
             .await
             .map_err(driver)?
-            .ok_or(StoreError::RevisionConflict {
-                expected: 0,
-                actual: 1,
-            })?;
+            .ok_or(LOST_CLAIM)?;
         let mut sequence = current
             .events
             .iter()
@@ -266,14 +262,11 @@ impl MongoAgentLifecycleStore {
         );
         let events = mongodb::bson::serialize_to_bson(&appended)
             .map_err(|error| StoreError::Malformed(error.to_string()))?;
-        self.write_matching(
-            filter,
-            doc! {
-                "$set": { "phase": &last.phase, "updated_at": DateTime::now() },
-                "$push": { "events": { "$each": events, "$slice": -MAX_EVENTS } },
-            },
-        )
-        .await
+        let update = doc! {
+            "$set": { "phase": &last.phase, "updated_at": DateTime::now() },
+            "$push": { "events": { "$each": events, "$slice": -MAX_EVENTS } },
+        };
+        self.write_matching(filter, update).await
     }
 
     pub(crate) async fn mark_sandbox(
@@ -292,14 +285,11 @@ impl MongoAgentLifecycleStore {
                 doc! { "canary_admission": { "$exists": false }, "sandbox_id": Bson::Null },
             ],
         );
-        self.write_matching(
-            filter,
-            doc! { "$set": {
-                "sandbox_id": sandbox_id, "updated_at": DateTime::now(),
-                "shard_id": i32::from(layer2_core::operation_keys::sandbox_shard_id(sandbox_id)),
-            } },
-        )
-        .await
+        let update = doc! { "$set": {
+            "sandbox_id": sandbox_id, "updated_at": DateTime::now(),
+            "shard_id": i32::from(layer2_core::operation_keys::sandbox_shard_id(sandbox_id)),
+        } };
+        self.write_matching(filter, update).await
     }
 
     /// Record the immutable public source and its credential-free mode together.
@@ -321,13 +311,8 @@ impl MongoAgentLifecycleStore {
             "public_repository",
             doc! { "$in": [Bson::Null, Bson::Document(pin.clone())] },
         );
-        self.write_matching(
-            filter,
-            doc! {
-                "$set": {"public_repository": pin, "updated_at": DateTime::now()}
-            },
-        )
-        .await
+        let update = doc! { "$set": {"public_repository": pin, "updated_at": DateTime::now()} };
+        self.write_matching(filter, update).await
     }
 
     /// Pin the original probe result before allocating or building profiles.
@@ -342,13 +327,9 @@ impl MongoAgentLifecycleStore {
             "repository_commit",
             doc! { "$in": [Bson::Null, Bson::String(commit.into())] },
         );
-        self.write_matching(
-            filter,
-            doc! {
-                "$set": { "repository_commit": commit, "updated_at": DateTime::now() },
-            },
-        )
-        .await
+        let update =
+            doc! { "$set": { "repository_commit": commit, "updated_at": DateTime::now() } };
+        self.write_matching(filter, update).await
     }
 
     pub(crate) async fn pin_repository_access(
@@ -370,15 +351,12 @@ impl MongoAgentLifecycleStore {
             "repository_commit",
             doc! { "$in": [Bson::Null, Bson::String(pin.commit.clone())] },
         );
-        self.write_matching(
-            filter,
-            doc! { "$set": {
-                "repository_access_pin": value,
-                "repository_commit": &pin.commit,
-                "updated_at": DateTime::now(),
-            } },
-        )
-        .await
+        let update = doc! { "$set": {
+            "repository_access_pin": value,
+            "repository_commit": &pin.commit,
+            "updated_at": DateTime::now(),
+        } };
+        self.write_matching(filter, update).await
     }
 
     pub(crate) async fn mark_agent(

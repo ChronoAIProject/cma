@@ -16,6 +16,7 @@ use layer2_core::sandbox::agent_access_tool::{
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+mod catalog;
 mod computer_recovery;
 mod deliverables;
 mod diagnostics;
@@ -41,6 +42,7 @@ struct AccessState {
     initialize_result: Value,
     tools_list: Value,
     concurrency: tokio::sync::Semaphore,
+    waiters: tokio::sync::Semaphore,
     rate: limits::RateLimit,
 }
 
@@ -94,6 +96,7 @@ pub fn agent_platform_tools_router(
         documents.is_some(),
         deliverables.is_some(),
         computer_recovery.is_some(),
+        admission.supports_catalog_lookup(),
     );
     Router::new()
         .route("/api/v1/agent-tools", post(invoke))
@@ -108,6 +111,7 @@ pub fn agent_platform_tools_router(
             initialize_result,
             tools_list,
             concurrency: tokio::sync::Semaphore::new(32),
+            waiters: tokio::sync::Semaphore::new(128),
             rate: limits::RateLimit::default(),
         }))
 }
@@ -132,10 +136,18 @@ async fn headers(request: Request, next: axum::middleware::Next) -> Response {
 }
 
 async fn invoke(State(state): State<Arc<AccessState>>, request: Request) -> Response {
-    let Ok(_permit) = state.concurrency.try_acquire() else {
+    let deadline = tokio::time::Instant::now() + DEADLINE;
+    let Ok(waiter) = state.waiters.try_acquire() else {
         return busy();
     };
-    match tokio::time::timeout(DEADLINE, Box::pin(accept(&state, request))).await {
+    // Queue before reading any body. Keep the original processing and memory bounds.
+    let Ok(Ok(_permit)) =
+        tokio::time::timeout(Duration::from_secs(2), state.concurrency.acquire()).await
+    else {
+        return busy();
+    };
+    drop(waiter);
+    match tokio::time::timeout_at(deadline, Box::pin(accept(&state, request))).await {
         Ok(response) => response,
         Err(_) => diagnostics::unavailable(diagnostics::UnavailableReason::AcceptTimeout),
     }

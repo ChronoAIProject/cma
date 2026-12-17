@@ -105,6 +105,11 @@ pub(super) async fn prepare_capacity(store: &MongoSandboxStore, mut agent: Agent
         layer2_core::sandbox::agent_capacity_recovery::CapacityRecoveryDisposition::EvidenceRequired,
         "fixture must reach evidence admission"
     );
+    enable_recovery(store, &agent).await;
+    agent
+}
+
+pub(super) async fn enable_recovery(store: &MongoSandboxStore, agent: &Agent) {
     let db = store.client.database(&store.agents.namespace().db);
     schema::migrate(&db).await.unwrap();
     crate::store::migrations::agent_log_source_keys::prepare_for_test(&db).await;
@@ -126,7 +131,6 @@ pub(super) async fn prepare_capacity(store: &MongoSandboxStore, mut agent: Agent
             .unwrap();
     }
     session.commit_transaction().await.unwrap();
-    agent
 }
 
 // Adoption must prove the original Created row. The generic worker fixture

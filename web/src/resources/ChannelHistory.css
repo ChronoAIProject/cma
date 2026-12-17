@@ -4,6 +4,18 @@
   font-size: 13px;
   color: var(--dsw-alias-label-primary);
 }
+.channel-history__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin-bottom: 12px;
+}
+.channel-history__header p {
+  margin: 0;
+  flex: 1 1 200px;
+}
 .channel-history p {
   color: var(--dsw-alias-label-secondary);
 }
@@ -28,4 +40,5 @@
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+  margin-top: 12px;
 }

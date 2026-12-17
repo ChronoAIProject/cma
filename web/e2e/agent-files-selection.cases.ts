@@ -31,7 +31,7 @@ export function registerComputerFilesSelectionCases() {
       await boundary.route(page, baseURL!);
       const filesystem = await files(page, access !== 'reader');
       let accessUnavailable = false;
-      let sharedTitle = 'Shared Agent';
+      const accessPath = '**/api/v1/resource-access/agent/agt_contract';
       let revalidateAt: string | null = null;
       let revalidation: Promise<void> | undefined;
       if (access === 'reader') {
@@ -44,14 +44,14 @@ export function registerComputerFilesSelectionCases() {
             json: {
               access: 'shared',
               id: 'agt_contract',
-              title: sharedTitle,
+              title: 'Shared Agent',
               status: 'ready',
               created_at: localTime,
               updated_at: localTime,
             },
           }),
         );
-        await page.route('**/api/v1/resource-access/agent/agt_contract', (route) =>
+        await page.route(accessPath, (route) =>
           route.fulfill(
             accessUnavailable
               ? {
@@ -149,7 +149,7 @@ export function registerComputerFilesSelectionCases() {
         if (access === 'owner') {
           await page.getByRole('button', { name: 'Show Agent files', exact: true }).click();
         } else {
-          await page.getByRole('button', { name: 'Show Agent computer', exact: true }).click();
+          await page.getByRole('button', { name: 'Show Agent files', exact: true }).click();
           await filesTab.click();
         }
         await expect(filesTab).toHaveAttribute('aria-selected', 'true');
@@ -175,14 +175,24 @@ export function registerComputerFilesSelectionCases() {
             await expect(
               computer.getByRole('button', { name: 'notes.md', exact: true }),
             ).toBeVisible();
-            sharedTitle = `Shared Agent checked at ${width}px`;
-            await page.evaluate(() => window.dispatchEvent(new Event('focus')));
             if (access !== 'owner') {
-              // Observe the published access result before sending another focus event.
-              // Foreground events coalesce while an access read is pending.
+              const [proof] = await Promise.all([
+                page.waitForResponse(
+                  (response) =>
+                    new URL(response.url()).pathname ===
+                    '/api/v1/resource-access/agent/agt_contract',
+                ),
+                page.evaluate(() => window.dispatchEvent(new Event('focus'))),
+              ]);
+              expect(proof.ok()).toBe(true);
+              await proof.finished();
               await expect(
-                page.getByRole('heading', { name: sharedTitle, exact: true }),
-              ).toBeAttached();
+                computer.getByRole('button', { name: 'notes.md', exact: true }),
+              ).toBeVisible();
+              if (access === 'reader') await expect(newFile).toHaveCount(0);
+              else await expect(newFile).toBeEnabled();
+            } else {
+              await page.evaluate(() => window.dispatchEvent(new Event('focus')));
             }
             await expect(computer.getByLabel('Current directory')).toContainText('/home/cma');
           }
@@ -217,11 +227,15 @@ export function registerComputerFilesSelectionCases() {
           };
           await downloadDotfile();
           if (access === 'reader') {
-            const interrupted = 'Download was interrupted. Try downloading the file again.';
-            const notice = page
+            const inlineNotice = page
               .getByRole('main')
               .getByRole('alert')
-              .filter({ hasText: interrupted });
+              .filter({ hasText: 'Download was interrupted. Try downloading the file again.' });
+            const toast = page
+              .getByRole('list', { name: 'Current notifications' })
+              .getByRole('listitem')
+              .filter({ hasText: 'The file could not be downloaded. Try again from Files.' });
+            const notice = inlineNotice.or(toast);
             const holdDownload = hold();
             const holdAccess = hold();
             await page.route(
@@ -233,12 +247,19 @@ export function registerComputerFilesSelectionCases() {
               { times: 1 },
             );
             try {
-              await Promise.all([page.waitForRequest(downloadPath), downloadButton.click()]);
+              const [request] = await Promise.all([
+                page.waitForRequest(downloadPath),
+                downloadButton.click(),
+              ]);
+              const failed = page.waitForEvent('requestfailed', {
+                predicate: (item) => item === request,
+              });
               await expect(computer.getByText('Downloading file…')).toBeVisible();
               revalidateAt = null;
               revalidation = holdAccess.promise;
               await page.clock.fastForward(31_000);
               await expect(computer.getByText('Checking file access…')).toBeVisible();
+              expect((await failed).failure()?.errorText).toContain('ABORTED');
               holdAccess.release();
               await expect(notice).toBeVisible();
               await expect(preview).toHaveValue(dotfile);
@@ -251,7 +272,6 @@ export function registerComputerFilesSelectionCases() {
             const heldResponse = hold();
             const lateResponse = hold();
             const consoleAccess = hold();
-            const consoleRefreshStarted = hold();
             const downloadEvents: string[] = [];
             const recordDownload = (download: Download) =>
               downloadEvents.push(download.suggestedFilename());
@@ -274,31 +294,31 @@ export function registerComputerFilesSelectionCases() {
               const failed = page.waitForEvent('requestfailed', {
                 predicate: (item) => item === request,
               });
-              // Console subscribed to foreground refresh before the shared panels mounted.
               await page.route(
-                '**/api/v1/agents/agt_contract',
+                accessPath,
                 async (route) => {
-                  consoleRefreshStarted.release();
                   await consoleAccess.promise;
                   await route.fallback();
                 },
                 { times: 1 },
               );
               accessUnavailable = true;
-              await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-              await consoleRefreshStarted.promise;
-              await expect(page.getByRole('heading', { name: 'Opening Agent' })).toBeVisible();
-              await expect(computer).toHaveCount(0);
-              expect((await failed).failure()?.errorText).toContain('ABORTED');
+              const [failedAccess] = await Promise.all([
+                page.waitForRequest(accessPath),
+                page.evaluate(() => window.dispatchEvent(new Event('focus'))),
+              ]);
               const unavailableHeading = page.getByRole('heading', { name: 'Agent unavailable' });
               await expect(unavailableHeading).toHaveCount(0);
-              await expect(notice).toBeVisible();
               expect(downloadEvents).toEqual([]);
               consoleAccess.release();
+              expect((await failedAccess.response())?.status()).toBe(503);
+              expect((await failed).failure()?.errorText).toContain('ABORTED');
               await expect(unavailableHeading).toBeVisible();
               await expect(computer).toHaveCount(0);
               await expect(notice).toBeVisible();
-              await expect(notice.getByRole('button', { name: 'Dismiss' })).toBeEnabled();
+              await expect(
+                notice.getByRole('button', { name: /^Dismiss(?: notification)?$/ }),
+              ).toBeEnabled();
               expect(downloadEvents).toEqual([]);
               accessUnavailable = false;
               await page.getByRole('button', { name: 'Try again', exact: true }).click();
@@ -306,7 +326,7 @@ export function registerComputerFilesSelectionCases() {
               await expect(filesTab).toHaveAttribute('aria-selected', 'true');
               await expect(notice).toBeVisible();
               await computer.getByRole('button', { name: 'Close computer', exact: true }).click();
-              await page.getByRole('button', { name: 'Show Agent computer', exact: true }).click();
+              await page.getByRole('button', { name: 'Show Agent files', exact: true }).click();
               await filesTab.click();
               await computer.getByRole('checkbox', { name: 'Show hidden' }).check();
               await computer.getByRole('button', { name: '.dockerignore', exact: true }).click();
@@ -320,7 +340,7 @@ export function registerComputerFilesSelectionCases() {
               expect(downloadEvents).toHaveLength(1);
               await computer.getByRole('button', { name: 'Close computer', exact: true }).click();
               await expect(notice).toHaveCount(0);
-              await page.getByRole('button', { name: 'Show Agent computer', exact: true }).click();
+              await page.getByRole('button', { name: 'Show Agent files', exact: true }).click();
               await filesTab.click();
               await expect(downloadButton).toBeEnabled();
             } finally {
@@ -330,7 +350,17 @@ export function registerComputerFilesSelectionCases() {
             }
             await page.route(
               downloadPath,
-              (route) => route.fulfill({ status: 404, json: { code: 'resource_not_found' } }),
+              (route) =>
+                route.fulfill({
+                  status: 404,
+                  contentType: 'application/problem+json',
+                  json: {
+                    type: 'about:blank',
+                    title: 'File not found',
+                    status: 404,
+                    code: 'resource_not_found',
+                  },
+                }),
               { times: 1 },
             );
             const unexpectedDownloads: string[] = [];
@@ -341,16 +371,13 @@ export function registerComputerFilesSelectionCases() {
             const denied =
               'File access is no longer available. Ask the Agent owner to check your access.';
             await expect(page.getByRole('alert').filter({ hasText: denied })).toBeVisible();
-            await expect(notice).toHaveCount(0);
+            await expect(inlineNotice).toHaveCount(0);
             await expect(preview).toHaveCount(0);
             expect(unexpectedDownloads).toEqual([]);
           }
         }
         await expect(filesTab).toHaveAttribute('aria-selected', 'true');
-        await expect(computer.getByRole('tab', { name: 'Screen' })).toHaveAttribute(
-          'aria-selected',
-          'false',
-        );
+        await expect(computer.getByRole('tab', { name: 'Screen' })).toHaveCount(0);
         expect(filesystem.writes).toEqual([]);
         expect(boundary.writes).toEqual([]);
       } finally {

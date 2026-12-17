@@ -10,6 +10,9 @@ use crate::ids::AgentResponseId;
 use crate::sandbox::AgentOperationDelivery;
 use crate::{AgentId, SubjectId};
 
+#[path = "worker_settlement_tests.rs"]
+mod settlement;
+
 #[derive(Clone)]
 pub(super) enum RenewOutcome {
     Ok,
@@ -34,6 +37,12 @@ pub(super) struct HarnessState {
     pub(super) renew_starts: Vec<Instant>,
     pub(super) reconciles: usize,
     pub(super) releases: usize,
+    read_unavailable: bool,
+    joined_owners: bool,
+    head_status: crate::sandbox::AgentStatus,
+    handoff_after_read: Option<AdmittedAgentCommand>,
+    checked: usize,
+    revoked: bool,
     started: usize,
     pub(super) completed: bool,
 }
@@ -102,6 +111,12 @@ impl ScriptedHarness {
                 renew_starts: Vec::new(),
                 reconciles: 0,
                 releases: 0,
+                read_unavailable: false,
+                joined_owners: true,
+                head_status: crate::sandbox::AgentStatus::Ready,
+                handoff_after_read: None,
+                checked: 0,
+                revoked: false,
                 started: 0,
                 completed: false,
             }),
@@ -136,8 +151,16 @@ impl AgentCommandStore for ScriptedHarness {
         &self,
         id: &AgentCommandId,
     ) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError> {
-        let cmd = &self.state.lock().unwrap().command;
-        Ok((&cmd.receipt.envelope.command_id == id).then(|| cmd.clone()))
+        let mut state = self.state.lock().unwrap();
+        if state.read_unavailable {
+            return Err(CommandLedgerError::Unavailable);
+        }
+        let cmd = &state.command;
+        let observed = (&cmd.receipt.envelope.command_id == id).then(|| cmd.clone());
+        if let Some(successor) = state.handoff_after_read.take() {
+            state.command = successor;
+        }
+        Ok(observed)
     }
     async fn get_response_command(
         &self,
@@ -158,20 +181,47 @@ impl AgentCommandWorkerStore for ScriptedHarness {
             next: None,
         })
     }
+    async fn command_work_page_with_owners(
+        &self,
+        _: &PageRequest,
+    ) -> Result<(Page<AdmittedAgentCommand>, Option<Vec<ReconciliationOwner>>), CommandLedgerError>
+    {
+        let state = self.state.lock().unwrap();
+        Ok((
+            Page {
+                items: vec![state.command.clone()],
+                next: None,
+            },
+            state.joined_owners.then(Vec::new),
+        ))
+    }
     async fn command_reconcile_heads(
         &self,
-        _: &[AgentId],
+        agents: &[AgentId],
     ) -> Result<Vec<CommandReconcileHead>, CommandLedgerError> {
-        Ok(vec![])
+        Ok(agents
+            .iter()
+            .map(|id| CommandReconcileHead {
+                agent_id: id.clone(),
+                sandbox_id: Some(crate::SandboxId(id.as_str().into())),
+                status: self.state.lock().unwrap().head_status,
+                active_turn: None,
+                runtime_generation: Some(1),
+                last_seq: 1,
+                working_without_approval: false,
+            })
+            .collect())
     }
     async fn reject_unclaimed_command(
         &self,
-        _: &AgentCommandId,
-        _: u64,
-        _: CommandFailureCode,
-        _: String,
+        id: &AgentCommandId,
+        revision: u64,
+        code: CommandFailureCode,
+        now: String,
     ) -> Result<(), CommandLedgerError> {
-        Ok(())
+        let mut state = self.state.lock().unwrap();
+        assert_eq!(&state.command.receipt.envelope.command_id, id);
+        state.command.reject_unclaimed(revision, code, now)
     }
     async fn reconcile_command(
         &self,
@@ -254,18 +304,26 @@ impl AgentCommandWorkerStore for ScriptedHarness {
     }
     async fn reject_command(
         &self,
-        _: &CommandClaim,
-        _: CommandFailureCode,
-        _: String,
+        claim: &CommandClaim,
+        code: CommandFailureCode,
+        now: String,
     ) -> Result<AdmittedAgentCommand, CommandLedgerError> {
-        Err(CommandLedgerError::Unavailable)
+        let mut state = self.state.lock().unwrap();
+        state.command.reject_before_dispatch(claim, code, now)?;
+        Ok(state.command.clone())
     }
 }
 
 #[async_trait::async_trait]
 impl AgentCommandExecution for ScriptedHarness {
     async fn check_queued(&self, _: &AdmittedAgentCommand) -> CommandReadiness {
-        CommandReadiness::Ready
+        let mut state = self.state.lock().unwrap();
+        state.checked += 1;
+        if state.revoked {
+            CommandReadiness::Reject(CommandFailureCode::AuthorityRevoked)
+        } else {
+            CommandReadiness::Ready
+        }
     }
     async fn prepare_queued(
         &self,
@@ -294,6 +352,279 @@ impl AgentCommandExecution for ScriptedHarness {
         s.completed = true;
         tracker.0 = true;
         CommandAttempt::Finished
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn paused_revival_precedes_owner_claim_but_delivery_still_requires_the_owner() {
+    use crate::agent_ownership::{
+        test_support::MemoryOwnershipStore, Member, OwnershipCoordinator, PROTOCOL_VERSION,
+    };
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    struct Paused {
+        prepared: AtomicBool,
+        harness: Arc<ScriptedHarness>,
+    }
+    #[async_trait::async_trait]
+    impl AgentCommandExecution for Paused {
+        async fn check_queued(&self, _: &AdmittedAgentCommand) -> CommandReadiness {
+            if self.prepared.load(Ordering::SeqCst) {
+                CommandReadiness::Ready
+            } else {
+                CommandReadiness::NeedsPreparation
+            }
+        }
+        async fn prepare_queued(
+            &self,
+            command: &AdmittedAgentCommand,
+        ) -> Result<(), CommandPreparationError> {
+            assert!(command.work.lease.is_none() && command.work.dispatch.is_none());
+            assert!(!self.prepared.swap(true, Ordering::SeqCst));
+            Ok(())
+        }
+        async fn execute(&self, command: &AdmittedAgentCommand) -> CommandAttempt {
+            self.harness.execute(command).await
+        }
+    }
+
+    let store = Arc::new(MemoryOwnershipStore::at_fixed_time(1));
+    let register = |name: &str| {
+        OwnershipCoordinator::register(
+            store.clone(),
+            Member {
+                instance_id: name.into(),
+                protocol: PROTOCOL_VERSION,
+                relay_address: format!("http://{name}.invalid"),
+                expires_at_ms: 30_000,
+                draining: false,
+                owned_agents: 0,
+                max_owned_agents: 1,
+            },
+        )
+    };
+    let owner = register("owner").await.unwrap();
+    let h = ScriptedHarness::new(Duration::ZERO, [], RenewOutcome::Ok, Some(Duration::ZERO));
+    let id = h.command_id();
+    let agent = h
+        .state
+        .lock()
+        .unwrap()
+        .command
+        .receipt
+        .envelope
+        .agent_id
+        .clone();
+    owner.acquire(&agent).await.unwrap().unwrap();
+    let peer = register("peer").await.unwrap();
+    assert!(peer.acquire(&agent).await.unwrap().is_none());
+    let execution = Arc::new(Paused {
+        prepared: AtomicBool::new(false),
+        harness: h.clone(),
+    });
+    let worker = AgentCommandWorker::new(h.clone(), execution.clone(), "worker".into()).unwrap();
+    let remote = worker.with_ownership(Some(peer));
+    remote.run_scheduled(&id).await.unwrap();
+    assert!(execution.prepared.load(Ordering::SeqCst));
+    remote.run_scheduled(&id).await.unwrap();
+    assert_eq!(h.state.lock().unwrap().started, 0);
+    let local = worker.with_ownership(Some(owner));
+    local.run_scheduled(&id).await.unwrap();
+    local.run_scheduled(&id).await.unwrap();
+    assert_eq!(h.state.lock().unwrap().started, 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn short_local_lease_defers_bearer_check_until_prompt_can_start() {
+    check_prompt_deferral(false).await;
+    check_prompt_deferral(true).await;
+}
+
+async fn check_prompt_deferral(revoke: bool) {
+    use crate::agent_ownership::{
+        test_support::MemoryOwnershipStore, Member, OwnershipCoordinator, HEARTBEAT_INTERVAL_MS,
+        PROTOCOL_VERSION,
+    };
+    let owner = OwnershipCoordinator::register(
+        Arc::new(MemoryOwnershipStore::at_fixed_time(1)),
+        Member {
+            instance_id: "owner".into(),
+            protocol: PROTOCOL_VERSION,
+            relay_address: "http://owner.invalid".into(),
+            expires_at_ms: 30_000,
+            draining: false,
+            owned_agents: 0,
+            max_owned_agents: 1,
+        },
+    )
+    .await
+    .unwrap();
+    let h = ScriptedHarness::new(Duration::ZERO, [], RenewOutcome::Ok, Some(Duration::ZERO));
+    let id = h.command_id();
+    let agent = h
+        .state
+        .lock()
+        .unwrap()
+        .command
+        .receipt
+        .envelope
+        .agent_id
+        .clone();
+    let held = owner.acquire(&agent).await.unwrap().unwrap();
+    let worker = AgentCommandWorker::new(h.clone(), h.clone(), "owner".into())
+        .unwrap()
+        .with_ownership(Some(owner.clone()));
+    let window = Duration::from_millis(HEARTBEAT_INTERVAL_MS);
+    held.renew_until(Instant::now() + window).unwrap();
+    for _ in 0..5 {
+        assert_eq!(worker.run_scheduled(&id).await.unwrap(), window);
+    }
+    {
+        let state = h.state.lock().unwrap();
+        assert_eq!(state.checked, 0);
+        assert_eq!(state.started, 0);
+        assert!(state.command.work.lease.is_none());
+        assert!(state.command.work.dispatch.is_none());
+    }
+    h.state.lock().unwrap().revoked = revoke;
+    held.renew_until(Instant::now() + 2 * window).unwrap();
+    worker.run_scheduled(&id).await.unwrap();
+    {
+        let state = h.state.lock().unwrap();
+        assert_eq!(state.checked, 1);
+        assert_eq!(state.started, usize::from(!revoke));
+        if revoke {
+            assert_eq!(
+                state.command.work.failure.as_ref().unwrap().code,
+                CommandFailureCode::AuthorityRevoked
+            );
+            assert!(state.command.work.dispatch.is_none());
+        }
+    }
+    owner.begin_drain().await;
+    let pending = ScriptedHarness::new(Duration::ZERO, [], RenewOutcome::Ok, Some(Duration::ZERO));
+    let draining = AgentCommandWorker::new(pending.clone(), pending.clone(), "owner".into())
+        .unwrap()
+        .with_ownership(Some(owner));
+    let delay = draining.run_scheduled(&pending.command_id()).await.unwrap();
+    assert!(!delay.is_zero());
+    assert_eq!(pending.state.lock().unwrap().checked, 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn only_preferred_worker_discovers_an_unowned_live_followup() {
+    use crate::agent_ownership::{
+        test_support::MemoryOwnershipStore, Member, OwnershipCoordinator, PROTOCOL_VERSION,
+    };
+    let store = Arc::new(MemoryOwnershipStore::at_fixed_time(1));
+    let h = ScriptedHarness::new(Duration::ZERO, [], RenewOutcome::Ok, Some(Duration::ZERO));
+    let worker =
+        AgentCommandWorker::with_recheck_delay(h.clone(), h.clone(), "fixture".into(), secs(1))
+            .unwrap();
+    let mut owners = Vec::new();
+    for i in 0..5 {
+        let owner = OwnershipCoordinator::register(
+            store.clone(),
+            Member {
+                instance_id: format!("member-{i}"),
+                protocol: PROTOCOL_VERSION,
+                relay_address: format!("http://member-{i}.invalid"),
+                expires_at_ms: 30_000,
+                draining: false,
+                owned_agents: 0,
+                max_owned_agents: 16,
+            },
+        )
+        .await
+        .unwrap();
+        owners.push(owner);
+    }
+    let page = PageRequest::new(10, None).unwrap();
+    let mut selected = Vec::new();
+    for owner in &owners {
+        owner.maintain().await.unwrap();
+        let local = worker.with_ownership(Some(owner.clone()));
+        if !local
+            .discover_scheduled(&page)
+            .await
+            .unwrap()
+            .page
+            .items
+            .is_empty()
+        {
+            selected.push(local);
+        }
+    }
+    assert_eq!(selected.len(), 1);
+    let mut observed = Vec::new();
+    for joined in [true, false] {
+        for status in [
+            crate::sandbox::AgentStatus::Starting,
+            crate::sandbox::AgentStatus::Ready,
+            crate::sandbox::AgentStatus::Working,
+            crate::sandbox::AgentStatus::Paused,
+        ] {
+            {
+                let mut state = h.state.lock().unwrap();
+                state.joined_owners = joined;
+                state.head_status = status;
+            }
+            for delay in [Duration::ZERO, secs(1)] {
+                let worker = AgentCommandWorker::with_recheck_delay(
+                    h.clone(),
+                    h.clone(),
+                    "fixture".into(),
+                    delay,
+                )
+                .unwrap();
+                let mut readers = 0;
+                for owner in &owners {
+                    let scan = worker
+                        .with_ownership(Some(owner.clone()))
+                        .discover_scheduled(&page)
+                        .await
+                        .unwrap();
+                    readers += scan.page.items.len();
+                }
+                observed.push(readers);
+            }
+        }
+    }
+    assert_eq!(observed, [1; 16]);
+    store.partition(true);
+    for owner in &owners {
+        let scan = worker
+            .with_ownership(Some(owner.clone()))
+            .discover_scheduled(&page)
+            .await
+            .unwrap();
+        assert_eq!(scan.page.items.len(), 1);
+    }
+    store.partition(false);
+    let unfiltered = worker.discover_scheduled(&page).await.unwrap();
+    assert_eq!(unfiltered.page.items.len(), 1);
+    selected[0].run_scheduled(&h.command_id()).await.unwrap();
+    {
+        let state = h.state.lock().unwrap();
+        assert_eq!(state.checked, 1);
+        assert_eq!(state.started, 1);
+    }
+    let id = h
+        .state
+        .lock()
+        .unwrap()
+        .command
+        .receipt
+        .envelope
+        .agent_id
+        .clone();
+    let parent = crate::SandboxId(id.as_str().into());
+    let holder = selected[0].ownership.as_ref().unwrap();
+    assert!(holder.local(&id).await.is_some());
+    assert!(!holder.defer_unowned_prompt(&id, &parent));
+    tokio::time::advance(secs(30)).await;
+    for owner in &owners {
+        assert!(!owner.defer_unowned_prompt(&id, &parent));
     }
 }
 

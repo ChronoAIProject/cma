@@ -15,13 +15,10 @@ export function stopStatusText(stop: StopDisplay | undefined, activeConfirmed: b
       return 'Stop is waiting to retry…';
     case 'retrying':
       return 'Retrying Stop…';
-    case 'needs-recovery': {
-      const outcome = activeConfirmed
+    case 'needs-recovery':
+      return activeConfirmed
         ? 'The reply is still running.'
-        : 'The current reply status is unconfirmed.';
-      const retry = stop.automaticRetryEnded ? ' Automatic retry has ended.' : '';
-      return `Stop could not be confirmed.${retry} ${outcome}`;
-    }
+        : 'We couldn’t confirm the reply stopped.';
     case 'overdue':
       return 'Interruption is not confirmed yet.';
     case 'delivery-failed':

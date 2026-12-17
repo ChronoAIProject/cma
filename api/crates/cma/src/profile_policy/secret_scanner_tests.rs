@@ -104,6 +104,30 @@ async fn missing_wrong_version_and_invalid_reports_fail_closed() {
 }
 
 #[tokio::test]
+async fn concurrent_publications_wait_for_capacity_and_scan_each_value() {
+    let executable = Executable::new(
+        "read -r input\ncase \"$input\" in MODE=restricted) printf '[{\"StartLine\":1,\"EndLine\":1}]'; exit 42;; *) printf '[]';; esac",
+    );
+    let scanner = executable.scanner();
+    let scans = (0..100).map(|i| {
+        let scanner = &scanner;
+        async move {
+            let value = if i == 99 { "restricted" } else { "development" };
+            scanner.scan(&[variable("MODE", value)]).await
+        }
+    });
+    let results = futures_util::future::join_all(scans).await;
+    assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 99);
+    assert_eq!(
+        results[99],
+        Err(PublicValueScanError::Secret {
+            variable: "MODE".into(),
+        })
+    );
+    assert_eq!(scanner.slots.available_permits(), 2);
+}
+
+#[tokio::test]
 async fn byte_concurrency_timeout_and_output_limits_fail_closed() {
     let executable = Executable::new("/bin/cat >/dev/null\nprintf '[]'");
     let scanner = executable.scanner();

@@ -108,10 +108,11 @@ pub(super) async fn read(
     store: &MongoSandboxStore,
     owner: &SubjectId,
 ) -> Result<SandboxCapacitySnapshot, SandboxStoreError> {
-    let public_owner_limit = store
-        .public_owner_sandbox_limit(owner, None)
+    use layer2_core::platform_service::SandboxQuotaStore;
+    let (quota, public_owner_limit) = store
+        .read_quota(owner)
         .await
-        .map_err(unavailable)?;
+        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
     // Group every record charged by admission, including unsupported envelopes.
     // Invalid quota facts fail the whole read instead of disappearing from it.
     let pipeline = vec![
@@ -173,6 +174,7 @@ pub(super) async fn read(
     Ok(SandboxCapacitySnapshot {
         counts,
         retiring_released,
+        quota,
         public_owner_limit,
         observed_at: layer2_core::now_rfc3339(),
     })

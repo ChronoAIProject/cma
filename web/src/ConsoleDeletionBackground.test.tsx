@@ -1,3 +1,4 @@
+import { ToastRegion } from './ui/ToastRegion';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
@@ -40,6 +41,7 @@ it('keeps accepted cleanup optional across navigation and allows deleting anothe
         onNavigate={vi.fn()}
         onSignOut={vi.fn()}
       />
+      <ToastRegion />
     </CmaClientProvider>
   );
   const view = render(draw('first'));
@@ -56,23 +58,27 @@ it('keeps accepted cleanup optional across navigation and allows deleting anothe
   await remove();
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   expect(screen.queryByRole('treeitem', { name: /first/ })).not.toBeInTheDocument();
-  expect(screen.getByText('Cleaning up 1 sandbox')).toBeInTheDocument();
+  expect(screen.getByText('1 deletion needs checking')).toBeInTheDocument();
   view.rerender(draw('second'));
   await act(async () => {});
   expect(screen.getByRole('button', { name: 'Pause' })).toBeEnabled();
   await remove();
   expect(deleteSandbox.mock.calls.map(([id]) => id)).toEqual(['first', 'second']);
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-  expect(screen.getByText('Cleaning up 2 sandboxes')).toBeInTheDocument();
+  expect(screen.getByText('2 deletions need checking')).toBeInTheDocument();
+  expect(screen.getByRole('list', { name: 'Current notifications' })).toHaveTextContent(
+    '2 environment deletions unverified',
+  );
   view.unmount();
   render(draw('second'));
   await act(async () => {});
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-  await actor.click(screen.getByRole('button', { name: 'View deletion status' }));
+  await actor.click(screen.getByRole('button', { name: 'Deletion status' }));
   const progress = screen.getByRole('dialog', { name: 'Deletion progress' });
-  const second = within(progress).getByText('second', { selector: 'code' }).closest('li')!;
-  await actor.click(within(second).getByRole('button'));
-  expect(screen.getByRole('dialog', { name: 'Deleting Sandbox' })).toBeInTheDocument();
+  await actor.click(
+    within(progress).getByRole('button', { name: 'View deletion status for Sandbox 2' }),
+  );
+  expect(screen.getByRole('dialog', { name: 'Sandbox deletion status' })).toBeInTheDocument();
   expect(deleteSandbox).toHaveBeenCalledTimes(2);
 });
 
@@ -105,18 +111,22 @@ it.each([
         onNavigate={vi.fn()}
         onSignOut={vi.fn()}
       />
+      <ToastRegion />
     </CmaClientProvider>
   );
   const view = render(draw(false));
-  expect(await screen.findByRole('region', { name: 'Deletion request' })).toHaveTextContent(
-    'Deleting 1 environment',
+  await waitFor(() =>
+    expect(screen.getByRole('list', { name: 'Current notifications' })).toHaveTextContent(
+      openProgress ? 'Deleting 1 environment' : '1 environment deletion unverified',
+    ),
   );
   view.rerender(draw(true));
   await act(async () => {});
   expect(restoreDeletions('owner')).toEqual([request]);
-  expect(screen.getByText('Cleaning up 1 sandbox')).toBeInTheDocument();
+  const label = openProgress ? 'Cleaning up 1 sandbox' : '1 deletion needs checking';
+  expect(screen.getByText(label)).toBeInTheDocument();
   if (openProgress) {
-    const opener = screen.getByRole('button', { name: 'View deletion status' });
+    const opener = screen.getByRole('button', { name: 'Deletion status' });
     opener.focus();
     fireEvent.click(opener);
     expect(screen.getByRole('dialog', { name: 'Deletion progress' })).toBeVisible();
@@ -126,8 +136,8 @@ it.each([
   if (returns) view.rerender(draw(false));
   await waitFor(
     () => {
-      expect(screen.queryByRole('region', { name: 'Deletion request' })).not.toBeInTheDocument();
-      expect(screen.queryByText('Cleaning up 1 sandbox')).not.toBeInTheDocument();
+      expect(screen.queryByRole('list', { name: 'Current notifications' })).not.toBeInTheDocument();
+      expect(screen.queryByText(label)).not.toBeInTheDocument();
       expect(screen.queryByRole('dialog', { name: 'Deletion progress' })).not.toBeInTheDocument();
       expect(restoreDeletions('owner')).toEqual([]);
       expect(listSandboxes.mock.calls.length).toBeGreaterThan(listReads);

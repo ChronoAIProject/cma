@@ -5,11 +5,60 @@ import {
   observeAgentOpening,
   agentOpeningTimings,
   agentOpeningResources,
+  renderedReadinessMark,
 } from './agent-open-measurements';
 import { writeFile } from 'node:fs/promises';
 import { bindOpeningBuild } from './agent-open-binding';
 
 const firstTextSendEnabled = process.env.CMA_OPEN_FIRST_TEXT_SEND === '1';
+const openingBudgetMs = 1000;
+const savedOpeningDraft = 'Saved opening measurement draft';
+
+for (const blocker of ['hidden answer', 'aria-disabled Send', 'disabled fieldset'] as const) {
+  test(`LOCAL opening readiness waits for ${blocker}`, async ({ page }) => {
+    const answer = `<p ${blocker === 'hidden answer' ? 'hidden data-opening-blocker' : ''}>
+      Previous recorded answer</p>`;
+    const editor = `<textarea aria-label="Message">${savedOpeningDraft}</textarea>`;
+    const send = '<button aria-label="Send message">Send</button>';
+    await observeAgentOpening(page, savedOpeningDraft);
+    await page.route('**/opening-readiness-fixture', (route) =>
+      route.fulfill({
+        contentType: 'text/html',
+        body: `<!doctype html>
+          <a href="/agents/agt_contract">Open Agent</a>
+          <main class="agent-surface" hidden>
+            <article data-message-key="answer">
+              <span>Assistant</span>
+              <div class="agent-content">${answer}</div>
+            </article>
+            ${blocker === 'disabled fieldset' ? `<fieldset disabled data-opening-blocker>${editor}</fieldset>` : editor}
+            ${blocker === 'aria-disabled Send' ? `<div aria-disabled="true" data-opening-blocker>${send}</div>` : send}
+          </main>`,
+      }),
+    );
+    await page.goto('/opening-readiness-fixture');
+    await page.getByRole('link', { name: 'Open Agent' }).evaluate((link, delay) => {
+      if (!(link instanceof HTMLAnchorElement)) throw new Error('Missing Agent opener link');
+      const surface = document.querySelector<HTMLElement>('.agent-surface');
+      const blocked = surface?.querySelector('[data-opening-blocker]');
+      if (!surface || !blocked) throw new Error('Incomplete readiness fixture');
+      link.addEventListener('click', (event) => event.preventDefault(), { once: true });
+      link.click();
+      surface.hidden = false;
+      setTimeout(() => {
+        blocked.removeAttribute('hidden');
+        blocked.removeAttribute('aria-disabled');
+        blocked.removeAttribute('disabled');
+      }, delay);
+    }, openingBudgetMs + 200);
+    await page.waitForFunction(
+      (mark) => performance.getEntriesByName(mark, 'mark').length > 0,
+      renderedReadinessMark,
+    );
+    const { renderedReady } = await agentOpeningTimings(page);
+    expect(renderedReady, `Readiness must wait for ${blocker}`).toBeGreaterThan(openingBudgetMs);
+  });
+}
 
 for (const mode of [
   'cold',
@@ -20,13 +69,41 @@ for (const mode of [
   'slow-sandbox',
   'slow-connections',
 ] as const) {
-  test(`LOCAL Agent opening ${mode}`, async ({ page, baseURL }, info) => {
+  test(`LOCAL Agent opening ${mode}`, async ({ page, baseURL, browserName }, info) => {
     const fixture = new LocalAgentV2();
+    const measureRenderedReadiness =
+      mode === 'cold' ||
+      (browserName === 'firefox' && mode === 'list') ||
+      (browserName === 'webkit' && (mode === 'list' || mode === 'hover' || mode === 'retained'));
     let openingCheckFinished = false;
     const observed = new PerformanceObserver(page);
     const recordBinding = await bindOpeningBuild(page);
     try {
-      await observeAgentOpening(page);
+      if (measureRenderedReadiness) {
+        await page.addInitScript(
+          ({ owner, text }) => {
+            const agentId = 'agt_contract';
+            const storageKey = `cma:agent-draft:${JSON.stringify([location.origin, owner, agentId])}`;
+            sessionStorage.setItem(
+              storageKey,
+              JSON.stringify({
+                version: 1,
+                owner,
+                agentId,
+                revision: 'opening',
+                text,
+                attachments: [],
+              }),
+            );
+          },
+          { owner: fixture.owner, text: savedOpeningDraft },
+        );
+      }
+      await observeAgentOpening(
+        page,
+        measureRenderedReadiness ? savedOpeningDraft : undefined,
+        mode === 'cold',
+      );
       fixture.append({ type: 'message', role: 'assistant', content: 'Previous recorded answer' });
       await fixture.route(page, baseURL!);
       await page.route('**/api/v2/ui/task-experience', (route) =>
@@ -117,6 +194,13 @@ for (const mode of [
           ),
       );
       observed.mark('meaningfulPaint');
+      if (measureRenderedReadiness) {
+        await page.waitForFunction(
+          (mark) => performance.getEntriesByName(mark, 'mark').length > 0,
+          renderedReadinessMark,
+          { timeout: 5000 },
+        );
+      }
       await input.fill('Unsent opening measurement');
       await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeEnabled();
       if (firstTextSendEnabled && mode === 'slow-connections')
@@ -199,10 +283,18 @@ for (const mode of [
       await info.attach('opening', { path: openingPath, contentType: 'application/json' });
       // Injected two-second dependencies exercise behavior, not the warm fixture
       // budget. Preserve their full timings without redefining completion.
-      if (!mode.startsWith('slow-'))
+      if (measureRenderedReadiness) {
+        const elapsed = timings.renderedReady;
+        if (elapsed === undefined) throw new Error('Missing rendered readiness timing');
+        expect(
+          elapsed,
+          `${browserName} ${mode} rendered readiness took ${elapsed.toFixed(2)} ms (budget ${openingBudgetMs} ms)`,
+        ).toBeLessThanOrEqual(openingBudgetMs);
+      } else if (!mode.startsWith('slow-')) {
         expect(observed.marks.openingComplete! - observed.marks.openStart!).toBeLessThanOrEqual(
-          1000,
+          openingBudgetMs,
         );
+      }
     } finally {
       try {
         await recordBinding(info);
@@ -259,10 +351,14 @@ test('LOCAL first text Send waits for its action check and the server receipt', 
       body: { input: message, stream: true },
     });
     expect(fixture.writes[0]?.key).toBeTruthy();
-    await expect(page.getByText('Sending…', { exact: true })).toBeVisible();
-    await expect(page.getByText('Sent', { exact: true })).toHaveCount(0);
+    const delivery = page
+      .getByRole('article')
+      .filter({ has: page.getByText(message, { exact: true }) })
+      .locator('.message__delivery');
+    await expect(delivery).toBeVisible();
+    await expect(delivery).toHaveText('Sending…');
     fixture.acceptInput();
-    await expect(page.getByText('Sent', { exact: true })).toHaveCount(1);
+    await expect(delivery).toHaveText('Sent');
     await expect(draft).toHaveValue('');
     expect(fixture.writes).toHaveLength(1);
     expect(fixture.boundary.writes).toEqual([]);

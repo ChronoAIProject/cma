@@ -4,6 +4,20 @@ use layer2_core::diagnostic_context::DiagnosticContext;
 
 const TOKEN: &str = "must-not-leak-access-token";
 
+fn assert_verifications(f: &Fixture, before: usize, cookie: bool, count: usize) {
+    // Browser requests need a profile. A normal bearer uses only introspection.
+    let profiles = if cookie { count } else { 0 };
+    assert_eq!(
+        f.control.introspection_requests.load(Ordering::SeqCst),
+        count
+    );
+    assert_eq!(f.control.userinfo_requests.load(Ordering::SeqCst), profiles);
+    assert_eq!(
+        f.control.requests.load(Ordering::SeqCst),
+        before + count + profiles
+    );
+}
+
 async fn request(
     f: &Fixture,
     state: &SubjectAuthState,
@@ -38,7 +52,7 @@ async fn local_capacity_survives_cookie_and_bearer_public_projection(cookie: boo
     let (result, failure) = capture(request(&f, &state, cookie)).await;
     assert!(result.unwrap().is_some());
     assert_eq!(failure, None);
-    assert_eq!(f.control.requests.load(Ordering::SeqCst), before + 2);
+    assert_verifications(&f, before, cookie, 1);
     f.assert_unchanged(&state).await;
 }
 
@@ -135,24 +149,23 @@ async fn shared_failure_is_retained_in_each_callers_own_context(cookie: bool, ma
     }
     gate.release.notify_one();
     let (first, second) = tokio::join!(first, second);
+    let expected_failure = if malformed {
+        Failure::new(Dependency::IdentityProvider, Reason::InvalidEvidence)
+    } else {
+        Failure::new(Dependency::Local, Reason::AuthorityChanged)
+    };
     for ((result, failure, hash), expected) in [(first, "leader-hash"), (second, "waiter-hash")] {
         assert!(matches!(result, Err(StoreError::Unavailable(_))));
         assert_eq!(hash.as_ref(), expected);
-        assert_eq!(
-            failure,
-            Some(Failure::new(
-                Dependency::IdentityProvider,
-                Reason::InvalidEvidence
-            ))
-        );
+        assert_eq!(failure.as_ref(), Some(&expected_failure));
     }
-    assert_eq!(f.control.requests.load(Ordering::SeqCst), before + 2);
+    assert_verifications(&f, before, cookie, 1);
     f.control.introspection.write().await.gate = None;
     f.control.introspection.write().await.body = normal_body;
     let (result, failure) = capture(request(&f, &state, cookie)).await;
     assert!(result.unwrap().is_some());
     assert_eq!(failure, None);
-    assert_eq!(f.control.requests.load(Ordering::SeqCst), before + 4);
+    assert_verifications(&f, before, cookie, 2);
 }
 
 #[tokio::test]

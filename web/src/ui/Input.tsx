@@ -1,4 +1,6 @@
 import type { ComponentPropsWithRef, ReactNode } from 'react';
+import { Input as AriaInput } from 'react-aria-components/Input';
+import styles from './Input.module.css';
 import './Input.css';
 
 /**
@@ -37,4 +39,10 @@ export function Input({ icon, placement, ...rest }: InputProps) {
       <input className="input__control" {...rest} />
     </span>
   );
+}
+
+export function SearchInput(
+  props: Omit<ComponentPropsWithRef<typeof AriaInput>, 'className' | 'type'>,
+) {
+  return <AriaInput {...props} type="search" className={styles.search} />;
 }

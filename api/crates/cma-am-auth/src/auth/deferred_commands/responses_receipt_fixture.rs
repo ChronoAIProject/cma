@@ -9,6 +9,7 @@ use axum::{
     middleware, Router,
 };
 use layer1_public::{agent_page::AgentPageOrigin, responses::v2};
+use layer2_core::account_deletion::AccountStanding;
 use layer2_core::resource_access::ResourceAccessService;
 use layer2_core::sandbox::agent_io::{
     AgentCommandService, AgentCommandWorkerStore, CommandFailureCode,
@@ -58,8 +59,25 @@ impl ResponsesHarness {
     pub(super) fn with_read_only_input_receipts(
         enabled: bool,
     ) -> Pin<Box<dyn Future<Output = (Self, SubjectAuthState)>>> {
+        Self::configured(enabled, false, None)
+    }
+
+    pub(super) fn with_standing(
+        standing: Arc<dyn AccountStanding>,
+    ) -> Pin<Box<dyn Future<Output = (Self, SubjectAuthState)>>> {
+        Self::configured(false, true, Some(standing))
+    }
+
+    fn configured(
+        enabled: bool,
+        runtime: bool,
+        standing: Option<Arc<dyn AccountStanding>>,
+    ) -> Pin<Box<dyn Future<Output = (Self, SubjectAuthState)>>> {
         Box::pin(async move {
-            let auth_fixture = DeferredFixture::new().await;
+            let mut auth_fixture = DeferredFixture::new().await;
+            if let Some(standing) = standing {
+                Arc::get_mut(&mut auth_fixture.auth).unwrap().standing = standing;
+            }
             let state = auth_fixture.seed().await;
             let session = "browser-session-fixture";
             auth_fixture
@@ -100,11 +118,18 @@ impl ResponsesHarness {
             );
             agent.conversation.conversation_id = Some("conv_fixture".into());
             agent.conversation.runtime_generation = Some(1);
+            if runtime {
+                agent.conversation.last_seq = 0;
+                agent.capabilities = layer2_core::RuntimeCapabilities::new([
+                    layer2_core::RuntimeCapability::Conversation,
+                    layer2_core::RuntimeCapability::Interrupt,
+                ]);
+            }
             sandbox_store.create_agent(agent).await.unwrap();
-            let access = Arc::new(ResourceAccessService::new(
-                sandbox_store.clone(),
-                auth_fixture.auth.clone(),
-            ));
+            let access = Arc::new(
+                ResourceAccessService::new(sandbox_store.clone(), auth_fixture.auth.clone())
+                    .with_account_standing(auth_fixture.auth.standing.clone()),
+            );
             let commands = AgentCommandService::new(
                 sandbox_store.clone(),
                 access.clone(),

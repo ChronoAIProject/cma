@@ -7,7 +7,7 @@ import { SandboxRuntimeUpdate } from './SandboxRuntimeUpdate';
 
 afterEach(() => vi.useRealTimers());
 
-const icon = () => document.querySelector('.sandbox-recovery__icon .statedot');
+const icon = () => screen.getByRole('region', { name: 'Runtime' }).querySelector('.statedot');
 
 const available: Update = {
   currentVersion: 'registry.example/runtime@sha256:old',
@@ -58,7 +58,10 @@ describe('owner runtime update control', () => {
           }}
         />,
       );
-      expect(screen.getByRole('alert')).toHaveTextContent(message);
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        canUpdate ? 'Retry the runtime update to continue.' : 'Contact the deployment operator',
+      );
+      expect(screen.getByRole('alert')).not.toHaveTextContent(message);
       expect(screen.getByRole('alert')).not.toHaveTextContent(/paused safely/i);
       const retry = screen.getByRole('button', { name: 'Retry runtime update' });
       if (canUpdate) expect(retry).toBeEnabled();
@@ -138,8 +141,9 @@ describe('owner runtime update control', () => {
     const retry = screen.getByRole('button', { name: 'Retry runtime update' });
     retry.focus();
     fireEvent.click(retry);
-    const dialog = screen.getByRole('dialog', { name: 'Confirm runtime retry' });
-    expect(dialog).toHaveTextContent(available.latestVersion);
+    const dialog = screen.getByRole('dialog', { name: 'Confirm software update retry' });
+    expect(dialog).toHaveTextContent('Software version: Not reported');
+    expect(dialog).not.toHaveTextContent(available.latestVersion);
     expect(updateSandboxRuntime).not.toHaveBeenCalled();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(retry).toHaveFocus());
@@ -151,6 +155,32 @@ describe('owner runtime update control', () => {
       expect.anything(),
     );
   });
+
+  it('asks the owner to review the new version when the retry target changes in the dialog', () => {
+    const updateSandboxRuntime = vi.fn();
+    const input = {
+      ...props(),
+      client: agentClient({ updateSandboxRuntime }),
+      update: {
+        ...available,
+        state: 'failed' as const,
+        retryTargetVersion: available.latestVersion,
+      },
+    };
+    const view = render(<SandboxRuntimeUpdate {...input} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Retry runtime update' }));
+    view.rerender(
+      <SandboxRuntimeUpdate
+        {...input}
+        update={{ ...input.update, retryTargetVersion: 'registry.example/runtime@sha256:newer' }}
+      />,
+    );
+    const dialog = within(screen.getByRole('dialog', { name: 'Confirm software update retry' }));
+    expect(dialog.getByRole('alert')).toHaveTextContent(/Close this dialog and retry the update/);
+    expect(dialog.getByRole('button', { name: 'Confirm retry' })).toBeDisabled();
+    expect(updateSandboxRuntime).not.toHaveBeenCalled();
+  });
+
   it('does not admit an update on navigation and submits the exact displayed target on click', async () => {
     const receipt = {
       runtimeUpdate: { ...available, state: 'queued' as const, canUpdate: false },
@@ -160,6 +190,7 @@ describe('owner runtime update control', () => {
     const input = { ...props(), client: agentClient({ updateSandboxRuntime }) };
     render(<SandboxRuntimeUpdate {...input} />);
     expect(updateSandboxRuntime).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText('Technical details', { selector: 'summary' }));
     expect(screen.getByText(available.currentVersion!)).toBeVisible();
     expect(screen.getByText('Start the update when you’re ready.')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Update runtime' })).toBeEnabled();
@@ -207,7 +238,10 @@ describe('owner runtime update control', () => {
           update={{ ...update, latestVersion: 'registry.example/runtime@sha256:newer' }}
         />,
       );
-      expect(screen.getByText('Requested runtime')).toBeVisible();
+      const runtime = screen.getByText('Requested runtime');
+      expect(runtime).not.toBeVisible();
+      fireEvent.click(screen.getByText('Technical details', { selector: 'summary' }));
+      expect(runtime).toBeVisible();
       await act(async () =>
         fireEvent.click(screen.getByRole('button', { name: 'Retry update request' })),
       );
@@ -238,7 +272,7 @@ describe('owner runtime update control', () => {
     view.rerender(<SandboxRuntimeUpdate {...input} />);
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Update runtime' })));
     expect(screen.getByRole('alert')).toHaveTextContent(
-      'available runtime or Sandbox status changed',
+      'The update couldn’t start. Check the Sandbox status before trying again.',
     );
     view.rerender(
       <SandboxRuntimeUpdate
@@ -283,10 +317,12 @@ describe('owner runtime update control', () => {
         act(async () => fireEvent.click(screen.getByRole('button', { name: 'Confirm retry' })));
 
       open();
-      expect(screen.getByRole('dialog')).toHaveTextContent(available.latestVersion);
+      expect(screen.getByRole('dialog')).not.toHaveTextContent(available.latestVersion);
       await confirm();
       expect(
-        screen.getByText('The available Runtime image changed. Review and confirm the new image.'),
+        screen.getByText(
+          'A different software version is now available. Review it before updating.',
+        ),
       ).toBeVisible();
       expect(screen.getByRole('button', { name: 'Retry runtime update' })).toBeDisabled();
 
@@ -310,7 +346,7 @@ describe('owner runtime update control', () => {
       );
       expect(screen.getByRole('button', { name: 'Retry runtime update' })).toBeEnabled();
       open();
-      expect(screen.getByRole('dialog')).toHaveTextContent(available.latestVersion);
+      expect(screen.getByRole('dialog')).not.toHaveTextContent(available.latestVersion);
       expect(updateSandboxRuntime).toHaveBeenCalledOnce();
       await confirm();
       const [first, second] = updateSandboxRuntime.mock.calls;
@@ -345,10 +381,10 @@ describe('owner runtime update control', () => {
       act(async () => fireEvent.click(screen.getByRole('button', { name: 'Confirm retry' })));
 
     open();
-    expect(screen.getByRole('dialog')).toHaveTextContent(available.latestVersion);
+    expect(screen.getByRole('dialog')).not.toHaveTextContent(available.latestVersion);
     await confirm();
     expect(
-      screen.getByText('The available Runtime image changed. Review and confirm the new image.'),
+      screen.getByText('A different software version is now available. Review it before updating.'),
     ).toBeVisible();
     expect(screen.getByRole('button', { name: 'Retry runtime update' })).toBeDisabled();
 
@@ -360,7 +396,7 @@ describe('owner runtime update control', () => {
     );
     expect(updateSandboxRuntime).toHaveBeenCalledOnce();
     open();
-    expect(screen.getByRole('dialog')).toHaveTextContent(nextImage);
+    expect(screen.getByRole('dialog')).not.toHaveTextContent(nextImage);
     expect(updateSandboxRuntime).toHaveBeenCalledOnce();
     await confirm();
     expect(updateSandboxRuntime.mock.calls.map(([, target]) => target)).toEqual([
@@ -406,8 +442,10 @@ describe('owner runtime update control', () => {
         }}
       />,
     );
+    fireEvent.click(screen.getByText('Technical details', { selector: 'summary' }));
     expect(screen.getByText('Not reported')).toBeVisible();
-    expect(screen.getByRole('alert')).toHaveTextContent('Restore needs attention.');
+    expect(screen.getByRole('alert')).toHaveTextContent('Contact the deployment operator');
+    expect(screen.getByRole('alert')).not.toHaveTextContent('Restore needs attention.');
     expect(icon()).toHaveAttribute('data-state', 'error');
     view.rerender(
       <SandboxRuntimeUpdate
@@ -422,6 +460,10 @@ describe('owner runtime update control', () => {
     );
     expect(screen.getByRole('status')).toHaveTextContent('Runtime updated');
     expect(icon()).toHaveAttribute('data-state', 'done');
-    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    const copy = screen.getByRole('button', { name: 'Copy technical details' });
+    expect(screen.getAllByRole('button')).toEqual([copy]);
+    expect(copy).toBeVisible();
+    fireEvent.click(screen.getByText('Technical details', { selector: 'summary' }));
+    expect(copy).not.toBeVisible();
   });
 });

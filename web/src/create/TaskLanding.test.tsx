@@ -39,7 +39,7 @@ async function ready() {
 
 it('validates, normalizes, edits and removes a repository while preserving the task draft', async () => {
   const actor = userEvent.setup();
-  const { create } = draw();
+  const { container, create } = draw();
   await ready();
   await actor.type(screen.getByLabelText('Your task'), 'Preserve this task');
   const trigger = screen.getByRole('button', { name: 'Add git repo' });
@@ -62,7 +62,7 @@ it('validates, normalizes, edits and removes a repository while preserving the t
   await actor.type(within(dialog).getByLabelText('Repository ref'), 'feature/demo{Enter}');
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   expect(create).not.toHaveBeenCalled();
-  expect(screen.getByText('feature/demo')).toBeVisible();
+  expect(within(container).getByText('feature/demo', { exact: true })).toBeVisible();
   const key = taskDraftStorageKey('owner');
   expect(JSON.parse(sessionStorage.getItem(key)!)).toMatchObject({
     repositoryUrl: 'https://github.com/owner/repo',
@@ -93,8 +93,9 @@ it.each([false, true])(
     );
     const { create } = draw({ readTaskRepositorySupport: async () => false }, { workspaceId });
     await ready();
-    expect(screen.getByRole('button', { name: 'owner/repo' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'owner/repo' })).toHaveAccessibleDescription(
+    expect(screen.getByText('owner/repo')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'owner/repo' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Remove repository' })).toHaveAccessibleDescription(
       contextual ? /inherited/ : /unavailable/,
     );
     expect(screen.getByText('default')).toBeVisible();
@@ -102,8 +103,11 @@ it.each([false, true])(
     expect(screen.getByRole('alert')).toHaveTextContent('Repository tasks are unavailable');
     expect(create).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Remove repository' }));
-    expect(screen.getByRole('button', { name: 'Add git repo' })).toBeDisabled();
+    const add = screen.queryByRole('button', { name: 'Add git repo' });
+    if (contextual) expect(add).toBeDisabled();
+    else expect(add).not.toBeInTheDocument();
     expect(screen.getByLabelText('Your task')).toHaveValue('Retained task');
+    await waitFor(() => expect(screen.getByLabelText('Your task')).toHaveFocus());
   },
 );
 
@@ -156,13 +160,21 @@ it.each(['queued', 'running', 'failed', 'waiting_for_connection', 'succeeded'])(
         ? 'Setup needs attention'
         : status === 'waiting_for_connection'
           ? 'Waiting for connection'
-          : 'Preparing';
+          : status === 'succeeded'
+            ? 'Preparing your Agent'
+            : 'Getting its cloud computer ready';
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(expected));
-    expect(screen.getByText('Request accepted')).toBeVisible();
     expect(screen.getAllByRole('status')).toHaveLength(1);
     expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
-    expect(screen.getByRole('region', { name: 'Agent provisioning progress' })).toBeVisible();
-    expect(screen.getByText('Setup details').closest('details')).not.toHaveAttribute('open');
+    const details = screen.getByText('Setup details').closest('details')!;
+    expect(details).not.toHaveAttribute('open');
+    expect(screen.queryByRole('region', { name: 'Agent provisioning progress' })).toBeNull();
+    details.open = true;
+    fireEvent(details, new Event('toggle'));
+    expect(screen.getByText('Request accepted')).toBeVisible();
+    expect(
+      await screen.findByRole('region', { name: 'Agent provisioning progress' }),
+    ).toBeVisible();
   },
 );
 
@@ -225,8 +237,10 @@ it.each([true, false])(
     await act(async () => resolve(supported));
     if (supported) expect(add).toBeEnabled();
     else {
-      expect(add).toBeDisabled();
-      expect(add).toHaveAccessibleDescription('Repository tasks are unavailable on this service.');
+      expect(add).not.toBeInTheDocument();
+      expect(
+        screen.queryByText('Repository tasks are unavailable on this service.'),
+      ).not.toBeInTheDocument();
     }
     expect(create).not.toHaveBeenCalled();
   },
@@ -270,9 +284,7 @@ it('does not call a pending repository check unsupported when submitting a retai
 
 it('treats an absent repository support reader as unsupported immediately', () => {
   draw({ readTaskRepositorySupport: undefined });
-  expect(screen.getByRole('button', { name: 'Add git repo' })).toHaveAccessibleDescription(
-    'Repository tasks are unavailable on this service.',
-  );
+  expect(screen.queryByRole('button', { name: 'Add git repo' })).not.toBeInTheDocument();
   expect(screen.queryByText('Checking repository support…')).not.toBeInTheDocument();
 });
 
@@ -313,7 +325,7 @@ it('keeps contextual task entry compact and describes the existing Sandbox truth
     screen.queryByRole('heading', { name: 'What should your Agent work on?' }),
   ).not.toBeInTheDocument();
   expect(screen.queryByText('New agent', { exact: true })).not.toBeInTheDocument();
-  expect(screen.getByText('Creating in Workspace workspace-owned')).toBeVisible();
+  expect(screen.getByText('In this Workspace')).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: /^Cloud computer/ }));
   expect(screen.getByRole('menuitemradio', { name: 'Cloud computer' })).toHaveAccessibleDescription(
     "This Sandbox's existing Linux machine",
@@ -321,11 +333,17 @@ it('keeps contextual task entry compact and describes the existing Sandbox truth
   fireEvent.keyDown(document, { key: 'Escape' });
   fireEvent.change(screen.getByLabelText('Your task'), { target: { value: 'Use this workspace' } });
   fireEvent.click(screen.getByRole('button', { name: 'Start task' }));
-  await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Preparing'));
+  await waitFor(() =>
+    expect(screen.getByRole('status')).toHaveTextContent('Getting its cloud computer ready'),
+  );
   expect(screen.getByRole('region', { name: 'Original request' })).toHaveTextContent(
     'Use this workspace',
   );
-  expect(screen.getByText('Acceptance time unavailable')).toBeVisible();
+  const details = screen.getByText('Setup details').closest('details')!;
+  details.open = true;
+  fireEvent(details, new Event('toggle'));
+  expect(screen.getByText('Request accepted')).toBeVisible();
+  expect(details.querySelector('time')).toBeNull();
 });
 
 it.each([

@@ -64,7 +64,7 @@ it('withdraws expired pause evidence during outage and requires a fresh Active o
   await act(() => vi.advanceTimersByTimeAsync(0));
   expect(view.result.current.resourceAvailability.state).toBe('paused');
   outage = true;
-  await act(() => vi.advanceTimersByTimeAsync(15_001));
+  await act(() => vi.advanceTimersByTimeAsync(60_001));
   expect(view.result.current.resourceAvailability.state).toBe('unavailable');
   sandbox = sandboxFixture('active');
   outage = false;

@@ -38,10 +38,11 @@ mod answer_deliverables;
 mod answer_deliverables_tests;
 pub use answer_deliverables::answer_deliverables_router;
 mod agent_attachments;
+mod transfer_budget;
 pub use agent_attachments::agent_attachments_router;
 mod agent_filesystem;
 pub mod binding_media;
-pub use agent_filesystem::agent_filesystem_router;
+pub use agent_filesystem::{agent_filesystem_router, FileQuery as AgentFileQuery};
 mod agent_list_shapes;
 mod agent_observation_shapes;
 mod agent_openapi_shapes;
@@ -72,7 +73,7 @@ mod owner_agent_restart;
 mod suggestion_shapes;
 mod suggestions;
 pub use agent_channel_usage::agent_channel_usage_router;
-pub use agent_skills::AgentSkillRuntimeSupport;
+pub use agent_skills::{AgentSkillRuntimeSupport, RetainedSkillStatus};
 #[cfg(test)]
 mod agent_channel_usage_tests;
 mod agent_provenance;
@@ -82,6 +83,8 @@ mod agent_original_request;
 #[cfg(test)]
 mod agent_provenance_inventory_tests;
 mod agent_reads;
+mod conversation_json;
+pub use conversation_json::ConversationBytes;
 mod agent_reply_preview;
 pub(crate) mod agent_retained_output;
 mod agent_shared_shapes;
@@ -200,6 +203,7 @@ pub use sandbox_commands::sandbox_commands_router;
 mod sandbox_capacity;
 mod sandboxes;
 mod service_connections;
+mod trigger_button;
 mod trigger_entry;
 mod trigger_openapi_shapes;
 mod trigger_placements;
@@ -422,7 +426,11 @@ pub fn trigger_assets_router(state: TriggerAssetsState) -> Router {
     Router::new()
         .route(
             "/api/v1/triggers/public/{public_id}/open/{placement_id}",
-            get(trigger_entry::open),
+            get(trigger_entry::open).post(trigger_button::open),
+        )
+        .route(
+            "/api/v1/triggers/public/{public_id}/button/{placement_id}",
+            get(trigger_button::read),
         )
         .route(
             "/api/v1/triggers/public/{public_id}/entry-intent",

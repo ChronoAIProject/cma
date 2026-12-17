@@ -20,6 +20,7 @@ impl AgentReadService {
                     id,
                     ResourceCapability::ViewHistory,
                     crate::RuntimeCapability::Conversation,
+                    None,
                 )
                 .await?;
             let agent = held

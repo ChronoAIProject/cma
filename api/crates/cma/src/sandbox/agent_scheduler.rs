@@ -256,7 +256,7 @@ enum TaskKind {
 }
 
 enum TaskOutput {
-    Due(Vec<Candidate>),
+    Due(Vec<Candidate>, bool),
     Completed(usize),
     Agent(ScheduleOutcome),
     Reconciled(bool),
@@ -304,6 +304,7 @@ struct ScheduledWork {
     tasks: JoinSet<TaskResult>,
     kinds: HashMap<Id, TaskMetadata>,
     in_flight: BTreeSet<AgentId>,
+    due_while_in_flight: BTreeSet<AgentId>,
     queued: VecDeque<Candidate>,
     enqueued_at: Instant,
     queued_discovery_id: Option<Uuid>,
@@ -342,6 +343,7 @@ impl ScheduledWork {
             tasks: JoinSet::new(),
             kinds: HashMap::new(),
             in_flight: BTreeSet::new(),
+            due_while_in_flight: BTreeSet::new(),
             queued: VecDeque::new(),
             enqueued_at: Instant::now(),
             queued_discovery_id: None,
@@ -441,7 +443,7 @@ impl ScheduledWork {
                     let Some(view) = routing.snapshot(started).filter(|current| {
                         current.placement_revision() == view.placement_revision()
                     }) else {
-                        return Ok(TaskOutput::Due(Vec::new()));
+                        return Ok(TaskOutput::Due(Vec::new(), false));
                     };
                     let result = crate::worker_supervision::discover(
                         activity,
@@ -456,12 +458,12 @@ impl ScheduledWork {
                     diagnostics::discovered(
                         &attempt,
                         started.elapsed(),
-                        result.as_ref().ok().map(Vec::len),
+                        result.as_ref().ok().map(|(rows, _)| rows.len()),
                         rediscovery_hint
                             .map(|hint| (hint.id, started.duration_since(hint.submitted))),
                     );
                     result
-                        .map(TaskOutput::Due)
+                        .map(|(rows, more)| TaskOutput::Due(rows, more))
                         .map_err(|error| attempt.store(Origin::Discovery, error))
                 }));
             self.kinds.insert(task.id(), metadata);

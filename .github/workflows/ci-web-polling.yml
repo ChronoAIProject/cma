@@ -1,0 +1,23 @@
+name: "Web hierarchy polling"
+on:
+  workflow_call: {}
+permissions:
+  contents: read
+jobs:
+  observations:
+    name: "Hierarchy polling (${{ matrix.browser }})"
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
+    uses: "./.github/workflows/ci-web-browser.yml"
+    with:
+      shard: "polling-${{ matrix.browser }}"
+      config: ui-performance
+      browser: "${{ matrix.browser }}"
+      project: "${{ matrix.browser }}"
+      server: preview
+      port: 4367
+      specs: hierarchy-polling
+      # Two serial 12-minute observations, with headroom for each 13-minute test.
+      minutes: 30

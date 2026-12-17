@@ -1,5 +1,6 @@
 use super::*;
 use crate::store::agent_log_segments::transaction_scope::TransactionScope;
+use crate::store::sandbox_controls::atomic_pause_revive::retained_command_epoch;
 use crate::store::sandbox_transactions::{atomic_update::ActiveImageUpdate, ApplyError};
 use crate::store::{AuthEncryptionKey, MongoAgentAccessToolSource};
 use base64::Engine as _;
@@ -107,6 +108,17 @@ async fn revived_setup_resolves_before_image_update_admission() {
     assert!(queued.work.dispatch.is_none());
     assert_eq!(f.sends.load(Ordering::SeqCst), 0);
 
+    // Both admissions must use the receiver elected by Revive. A stale
+    // epoch would mask the unresolved setup command in the first attempt.
+    let row = f
+        .store
+        .sandboxes
+        .find_one(doc! {"_id": revived.id.as_str()})
+        .await
+        .unwrap()
+        .unwrap();
+    let epoch = retained_command_epoch(&row).unwrap();
+    assert!(epoch > 0);
     let at = layer2_core::now_rfc3339();
     let mut session = f.client.start_session().await.unwrap();
     let scope = TransactionScope::start(&mut session).await.unwrap();
@@ -118,7 +130,7 @@ async fn revived_setup_resolves_before_image_update_admission() {
         .unwrap();
     assert!(matches!(
         f.store
-            .stage_active_image_update_with_agents(scope, &revived, update_request(now, &at))
+            .stage_active_image_update_with_agents(scope, &revived, update_request(now, &at, epoch))
             .await,
         Err(ApplyError::Domain(SandboxStoreError::Conflict))
     ));
@@ -233,7 +245,7 @@ async fn revived_setup_resolves_before_image_update_admission() {
     let scope = TransactionScope::start(&mut session).await.unwrap();
     let (commit, rotating, lease, target) = f
         .store
-        .stage_active_image_update_with_agents(scope, &current, update_request(now, &at))
+        .stage_active_image_update_with_agents(scope, &current, update_request(now, &at, epoch))
         .await
         .unwrap();
     commit.commit_transaction().await.unwrap();
@@ -250,13 +262,13 @@ async fn revived_setup_resolves_before_image_update_admission() {
     f.close().await;
 }
 
-fn update_request(now: i64, at: &str) -> ActiveImageUpdate<'_> {
+fn update_request(now: i64, at: &str, owner_epoch: u64) -> ActiveImageUpdate<'_> {
     ActiveImageUpdate {
         request_id: "fixture-revived-setup-update",
         operation_id: "fixture-revived-setup-update-operation",
         target_image: TARGET,
         owner_member: "fixture-member",
-        owner_epoch: 1,
+        owner_epoch,
         admitted_at_ms: now,
         at,
     }

@@ -28,7 +28,7 @@ for (const scenario of ['receipt', 'pending', 'recovery-required', 'expired-fenc
       expect(await flow.stored()).toBeNull();
     } else {
       await expect(page.getByRole('button', { name: 'Try again', exact: true })).toBeEnabled();
-      await expect(page.getByRole('alert')).toContainText(
+      await expect(page.getByRole('main').getByRole('alert')).toContainText(
         scenario === 'pending' ? 'still processing' : 'Contact your CMA administrator',
       );
       expect(flow.posts[1]?.status).toBe(409);
@@ -55,7 +55,9 @@ for (const scenario of ['receipt', 'pending', 'recovery-required', 'expired-fenc
         await page.reload();
         expect(await flow.documentId()).not.toBe(currentDocument);
         expect(await page.evaluate(() => Date.now())).toBe(original.expiresAt + 1);
-        await expect(page.getByRole('alert')).toContainText('Your original request is saved');
+        await expect(page.getByRole('main').getByRole('alert')).toContainText(
+          'Your original request is saved',
+        );
         await expect(page.getByRole('button', { name: 'Try it', exact: true })).toBeDisabled();
         await expect(page.getByRole('button', { name: 'Try again', exact: true })).toBeDisabled();
         expect(flow.posts).toHaveLength(2);

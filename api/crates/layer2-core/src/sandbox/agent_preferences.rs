@@ -167,7 +167,7 @@ impl AgentOperationService {
         self.require_owner_authority(caller)?;
         update.validate()?;
         for _ in 0..super::agent_operation_service::MAX_OPERATION_COMMIT_RETRIES {
-            let current = self.owned_agent(caller, id).await?;
+            let (current, parent_snapshot) = self.owned_agent(caller, id).await?;
             if current.conversation.preferences.revision != update.expected_revision() {
                 return Err(AgentOperationError::PreferencesRevisionMismatch);
             }
@@ -198,7 +198,7 @@ impl AgentOperationService {
                             status: current.status,
                         });
                     }
-                    let (parent, _) = self.parent_admission(&current).await?;
+                    let (parent, _) = self.parent_admission(&current, parent_snapshot).await?;
                     let mut next = current.clone();
                     next.conversation.preferences.title = Some(title.clone());
                     next.conversation.preferences.revision =

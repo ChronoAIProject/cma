@@ -104,7 +104,8 @@ impl ControlPlaneComposition {
             Arc::new(layer2_core::sandbox::colors::SystemColorRandom::new()),
         ));
         let (recorder, activity_worker) = activity::compose(config, &activity, &stores);
-        let profile_authoring = profiles::authoring_router(config, &auth, authoring_bounds)?;
+        let profile_authoring =
+            profiles::authoring_router(config, &auth, authoring_bounds, &broker)?;
         let credential_authority =
             credentials::managed_credential_authority(config, auth.clone(), &stores);
         let credentials::SandboxCredentials {
@@ -158,7 +159,7 @@ impl ControlPlaneComposition {
             config,
             &agent_manager,
             &sandbox_lifecycle,
-            stores.sandbox_model.clone(),
+            &stores,
             adapters.owner_controls,
             (
                 auth.clone(),
@@ -193,7 +194,6 @@ impl ControlPlaneComposition {
             .sandbox_model
             .install_post_commit_wake(wake.clone())
             .map_err(|error| error.to_string())?;
-        wake.spawn_startup_peer_refresh();
         let admin = runtime_inventory::admin_state_for_mode(
             config.features,
             Arc::clone(&settings),
@@ -311,6 +311,7 @@ impl ControlPlaneComposition {
                 public_origin: config.public_url.clone(),
                 task_experience: config.task_experience.clone(),
                 github_connection_approval: config.features.github_connection_approval,
+                requestable_service_catalog: config.features.requestable_service_catalog_v1,
                 runtime_adapter: adapter.clone(),
                 computer_recovery_enabled: config.features.computer_recovery_enabled,
                 recovery_desktop_admitted: config.agent_manager_replicas.is_some(),
@@ -424,7 +425,7 @@ impl ControlPlaneComposition {
             browser_connections,
             auth.clone(),
             recorder,
-            (limits, config),
+            (limits, config, &stores.settings),
             (
                 routes::health(&stores, &workers, config).await?,
                 tool_routes,
@@ -436,6 +437,7 @@ impl ControlPlaneComposition {
             provider_verification: verification,
             creation_outcomes,
             activity_worker,
+            concurrency_settings: stores.settings.clone(),
             runtime_switch_refresh,
             workers,
             document_reclaimer,

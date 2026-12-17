@@ -17,7 +17,7 @@ use super::super::agent_capacity_recovery::source::{capture_segmented, fence_fil
 use super::super::agent_log::scan_complete_log_with_session;
 use super::super::agent_log_integrity::{prepare_append, AppendCapacity, LogSummary};
 use super::super::agent_log_segments::capture::CapturedLog;
-use super::super::agents::agent_replacement_fields;
+use super::super::agents::{agent_replacement_fields, revive_child_lease};
 use super::super::lifecycle_execution::load_sandbox_agents;
 use super::super::sandbox_mongo::{is_duplicate_key, record_bson, signed, MongoSandboxStore};
 use super::telemetry::{self, measure};
@@ -37,9 +37,6 @@ pub(in crate::store) async fn settle_reopen_agents<'session>(
     use crate::store::agent_capacity_recovery::source::capture_segmented_scoped;
     use crate::store::agent_log_integrity::TransactionLogError;
     let error = |error| match error {
-        ApplyError::EventSequenceConflict => {
-            TransactionLogError::Domain(SandboxStoreError::SequenceConflict)
-        }
         ApplyError::Domain(error) => TransactionLogError::Domain(error),
         ApplyError::Driver(error) => TransactionLogError::Driver(error),
     };
@@ -95,8 +92,7 @@ pub(super) fn native_revive_lease<'a>(
     })
 }
 
-/// Match retained Revive admission's initial child fence and retain any
-/// already allocated child authority in the publication and its readback.
+/// Bind each parked child to this Revive at its own lifecycle fence.
 pub(super) fn prepare_revive_children(
     mutation: &mut SandboxRuntimeLossMutation,
     evidence: &[(Agent, u64)],
@@ -106,20 +102,6 @@ pub(super) fn prepare_revive_children(
         return Ok(());
     };
     let conflict = || ApplyError::Domain(SandboxStoreError::Conflict);
-    let duration =
-        i64::try_from(revive.op_kind.hard_deadline().as_millis()).map_err(|_| conflict())?;
-    let admitted_at = revive
-        .deadline_at_ms
-        .checked_sub(duration)
-        .ok_or_else(conflict)?;
-    let initial = ActiveOpLease::successor(
-        None,
-        revive.op_id.clone(),
-        revive.op_kind,
-        revive.owner_member.clone(),
-        admitted_at,
-    )
-    .ok_or_else(conflict)?;
     for change in &mut mutation.agents {
         if change.agent.status != AgentStatus::Paused {
             continue;
@@ -128,31 +110,41 @@ pub(super) fn prepare_revive_children(
             .iter()
             .find(|(agent, _)| agent.id == change.agent.id)
             .ok_or_else(conflict)?;
-        if current.operation_fence() == 0 {
-            change.agent.hydrate_operation_lease(Some(initial.clone()));
-        } else {
-            change
-                .agent
-                .hydrate_operation_lease(current.operation_lease().cloned());
-        }
+        let child = revive_child_lease(current, revive, None).map_err(ApplyError::Domain)?;
+        change.agent.hydrate_operation_lease(Some(child));
     }
     Ok(())
 }
 
-fn stage_initial_revive_child(
+fn stage_recovery_lease(
     current: &Agent,
     next: &Agent,
     filter: &mut Document,
     fields: &mut Document,
 ) -> Result<(), ApplyError> {
-    if current.operation_fence() == 0 && next.status == AgentStatus::Paused {
+    if let (Some(previous), Some(recovered)) = (current.operation_lease(), next.operation_lease()) {
+        // Retained startup and cleanup keep their operation but must reclaim its fence.
+        if recovered.lease_until_ms == 0 && previous.lease_until_ms != 0 {
+            if !previous.renews(recovered) {
+                return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+            }
+            filter.insert("op_lease.op_id", &previous.op_id);
+            filter.insert(
+                "op_lease.op_fence",
+                signed(previous.op_fence, "recovered child operation fence")
+                    .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error)))?,
+            );
+            filter.insert("op_lease.lease_until_ms", previous.lease_until_ms);
+            fields.insert("op_lease.lease_until_ms", 0_i64);
+        }
+    } else if current.operation_lease().is_none() && next.status == AgentStatus::Paused {
         if let Some(lease) = next
             .operation_lease()
             .filter(|lease| lease.op_kind == MajorOpKind::ReviveSandbox)
         {
             *filter = cma_am_mongo_primitives::guarded::lifecycle_admission_filter(
                 current.id.as_str(),
-                None,
+                (current.operation_fence() != 0).then_some(current.operation_fence()),
                 current.status.as_str(),
                 std::mem::take(filter),
             )?;
@@ -303,7 +295,7 @@ pub(super) async fn publish_agents(
 
                 let mut fields =
                     agent_replacement_fields(&next_agent).map_err(ApplyError::Domain)?;
-                stage_initial_revive_child(&current, &next_agent, &mut filter, &mut fields)?;
+                stage_recovery_lease(&current, &next_agent, &mut filter, &mut fields)?;
                 if let Some(receipt) =
                     settle_retired_stop(&current, &next_agent, &mut filter, &mut fields)?
                 {
@@ -497,4 +489,55 @@ async fn bounded_source(
         Ok(result)
     })
     .await
+}
+
+#[cfg(test)]
+#[test]
+fn loss_revive_advances_a_settled_child_and_replays_only_its_live_operation() {
+    use crate::store::sandbox_maintenance::mongo_integration_tests::{active_sandbox, ready_agent};
+
+    let parent = active_sandbox("sbx_loss");
+    let mut child = ready_agent(&parent, "agt_loss");
+    child.hydrate_operation_fence(7);
+    let initial = ActiveOpLease::successor(
+        None,
+        "revive-home".into(),
+        MajorOpKind::ReviveSandbox,
+        "member".into(),
+        1000,
+    )
+    .unwrap();
+    let next = revive_child_lease(&child, &initial, None).unwrap();
+    assert_eq!(next.op_fence, 8);
+    child.hydrate_operation_lease(Some(next.clone()));
+    assert_eq!(revive_child_lease(&child, &initial, None).unwrap(), next);
+    let mut different = initial.clone();
+    different.op_id = "other-revive".into();
+    assert!(matches!(
+        revive_child_lease(&child, &different, None),
+        Err(SandboxStoreError::Conflict)
+    ));
+    assert_eq!(child.operation_lease(), Some(&next));
+    assert_eq!(
+        revive_child_lease(&child, &different, Some(&different)),
+        Err(SandboxStoreError::Conflict)
+    );
+    let readmitted = revive_child_lease(&child, &different, Some(&initial)).unwrap();
+    assert_eq!(readmitted.op_fence, 9);
+    child.hydrate_operation_lease(Some(readmitted.clone()));
+    assert_eq!(
+        revive_child_lease(&child, &different, Some(&initial)).unwrap(),
+        readmitted
+    );
+    child.hydrate_operation_fence(10);
+    assert_eq!(
+        revive_child_lease(&child, &different, Some(&initial)),
+        Err(SandboxStoreError::Conflict)
+    );
+    child.hydrate_operation_lease(None);
+    child.hydrate_operation_fence(i64::MAX as u64);
+    assert_eq!(
+        revive_child_lease(&child, &different, Some(&initial)),
+        Err(SandboxStoreError::Conflict)
+    );
 }

@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { LocalStartup, localTime } from './agent-startup-fixtures';
+import { LocalStartup, localTime, routeAccessRequestCatalog } from './agent-startup-fixtures';
 import { capture } from './agent-settings-layout.fixture';
 
 for (const width of [390, 1600]) {
@@ -32,7 +32,7 @@ for (const width of [390, 1600]) {
         await page.goto('/agents/agt_contract');
 
         const composer = page.getByRole('form', { name: 'Message Agent' });
-        await composer.getByRole('button', { name: /^Agent settings:/ }).click();
+
         const permission = composer.getByRole('button', { name: 'Permission mode' });
         await expect(permission).toHaveText('Autonomous');
         await permission.click();
@@ -192,7 +192,9 @@ test('LOCAL access approval survives reload and OAuth readiness still waits for 
   baseURL,
 }, info) => {
   const boundary = new LocalStartup();
+  boundary.agent = { ...boundary.agent, reach: ['chrono-llm-public', 'ornn-api'] };
   await boundary.route(page, baseURL!);
+  await routeAccessRequestCatalog(page);
   let status = 'pending';
   const access = () => ({
     id: 'access-browser',
@@ -221,21 +223,17 @@ test('LOCAL access approval survives reload and OAuth readiness still waits for 
     },
   );
   await page.goto('/agents/agt_contract');
-  const dialog = page.getByRole('dialog', { name: 'Agent key access' });
+  const dialog = page.getByRole('dialog', { name: 'Allow service access?' });
   await expect(dialog).toHaveCount(1);
   await expect(dialog).toBeVisible();
-  await expect(
-    dialog.getByRole('checkbox', { name: 'chrono-llm-public Required', exact: true }),
-  ).toBeDisabled();
-  await expect(
-    dialog.getByRole('checkbox', { name: 'ornn-api Required', exact: true }),
-  ).toBeChecked();
+  await expect(dialog.getByRole('list', { name: 'Services to approve' })).toContainText('GitHub');
   await capture(page, info, 'access-request');
   await dialog.getByRole('button', { name: 'Approve', exact: true }).click();
-  await expect(dialog.getByRole('button', { name: 'Retry access decision' })).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Retry same decision' })).toBeVisible();
   await page.reload();
-  await dialog.getByRole('button', { name: 'Retry access decision' }).click();
-  await expect(dialog.getByText(/Verifying the updated Agent key/)).toBeVisible();
+  await dialog.getByRole('button', { name: 'Retry same decision' }).click();
+  const saved = page.getByRole('dialog', { name: /^(Approval saved|Applying access)$/ });
+  await expect(saved.getByText('Service details unavailable.')).toBeVisible();
   expect(decisions).toHaveLength(2);
   expect(decisions[1]).toEqual(decisions[0]);
   expect(decisions[0]?.key).toBeTruthy();
@@ -243,11 +241,13 @@ test('LOCAL access approval survives reload and OAuth readiness still waits for 
     services: expect.arrayContaining(['chrono-llm-public', 'ornn-api', 'api-github']),
   });
   await page.keyboard.press('Escape');
-  await page.getByRole('button', { name: 'Review access request' }).click();
-  await expect(dialog.getByText(/Verifying the updated Agent key/)).toBeVisible();
+  await expect(saved).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Review access request' })).toHaveCount(0);
+  await page.reload();
+  await expect(saved.getByText('Service details unavailable.')).toBeVisible();
   expect(decisions).toHaveLength(2);
   status = 'succeeded';
-  await expect(dialog).toHaveCount(0);
+  await expect(saved).toHaveCount(0);
   expect(boundary.writes).toEqual([]);
   expect(boundary.unexpected).toEqual([]);
   expect(boundary.errors).toEqual([]);

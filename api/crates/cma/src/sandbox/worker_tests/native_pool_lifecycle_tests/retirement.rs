@@ -104,7 +104,10 @@ pub(super) async fn exercise(interruption: &'static str) {
         token.clone(),
         fixture.custody.clone(),
     );
-    let pools = pools_with_store(store.clone(), &[interruption, "cleanup"]);
+    let late_claim = interruption == "late-claim";
+    let faults = [interruption, "cleanup"];
+    let pools = pools_with_store(store.clone(), &faults[usize::from(late_claim)..]);
+    pools.delay_claim.store(late_claim, Ordering::SeqCst);
     let mut policy = home_tests::home_policy();
     policy.mode = layer3_adapter::HomeVolumeMode::NativeVctFullHomeV2;
     policy.template_name.clear();
@@ -126,6 +129,11 @@ pub(super) async fn exercise(interruption: &'static str) {
     tokio::pin!(execution);
     let interrupted = async {
         token.entered.notified().await;
+        if late_claim {
+            pools.entered.notified().await;
+            assert!(pools.claim.lock().unwrap().is_none());
+            return;
+        }
         loop {
             if pools.failures.lock().unwrap().front() == Some(&"cleanup") {
                 return;
@@ -145,13 +153,7 @@ pub(super) async fn exercise(interruption: &'static str) {
     assert!(pending.runtime.is_none());
     let home = pending.lifecycle.home.as_ref().unwrap();
     assert!(home.receipt.is_none());
-    let original_claim = pools.assign_unpublished_member();
-    assert_eq!(
-        original_claim.request,
-        home.native_pool.as_ref().unwrap().request
-    );
-    let disk = pools.disk.lock().unwrap().clone().unwrap();
-    assert_eq!(disk.receipt.storage_generation, "pvc-uid");
+    let original_claim = (!late_claim).then(|| pools.assign_unpublished_member());
     let now = DateTime::now().timestamp_millis();
     let RetirementOutcome::Sealed(receipt) = store
         .seal_retirement(&RetireRequest {
@@ -182,12 +184,17 @@ pub(super) async fn exercise(interruption: &'static str) {
         RetirementPublication::Pending
     );
 
+    if late_claim {
+        assert!(pools.claim.lock().unwrap().is_none());
+        pools.resume.notify_one();
+    }
     token.released.notify_one();
     let result = tokio::time::timeout(Duration::from_secs(8), &mut execution)
         .await
         .unwrap();
     let error = result.err().expect("sealed Create must refuse completion");
     match interruption {
+        "late-claim" => assert!(matches!(error, PhaseBError::CustodyLost), "{error:?}"),
         "claim" => assert!(
             matches!(error, PhaseBError::RetryAfter(_) | PhaseBError::CustodyLost),
             "{interruption}: {error:?}"
@@ -200,6 +207,13 @@ pub(super) async fn exercise(interruption: &'static str) {
             "{interruption}: {error:?}"
         ),
     }
+    let original_claim = original_claim.unwrap_or_else(|| pools.assign_unpublished_member());
+    assert_eq!(
+        original_claim.request,
+        home.native_pool.as_ref().unwrap().request
+    );
+    let disk = pools.disk.lock().unwrap().clone().unwrap();
+    assert_eq!(disk.receipt.storage_generation, "pvc-uid");
     assert_eq!(calls.plans.load(Ordering::SeqCst), 1);
     assert_eq!(calls.mints.load(Ordering::SeqCst), 0);
     assert!(fixture.custody.list(&created.id).await.unwrap().is_empty());

@@ -1,13 +1,40 @@
+#[cfg(test)]
+use super::sandbox_phase_filter;
 use super::{
-    cold_allocation_dispatch_forms, cold_home_dispatch, sandbox_phase_filter, MongoSandboxStore,
-    OperationContext, Sandbox, SandboxStoreError, ALLOCATION_DISPATCH, HOME_DISPATCH,
+    cold_allocation_dispatch_forms, MongoSandboxStore, OperationContext, Sandbox,
+    SandboxStoreError, ALLOCATION_DISPATCH,
 };
 use crate::store::warm_pools_v2::detached_home::DETACHED_AUTHORITY;
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
-use mongodb::bson::{Bson, Document};
+use mongodb::bson::Document;
+#[cfg(test)]
 use mongodb::options::ReadConcern;
 
 impl MongoSandboxStore {
+    /// Decode only the row held by receiver_operation_observation for this phase.
+    pub(crate) fn create_receiver_from_row(
+        ctx: &OperationContext,
+        row: &Document,
+    ) -> Result<Sandbox, SandboxStoreError> {
+        match ctx.lease.phase {
+            OpExecPhase::Executing => crate::store::sandboxes::read_sandbox(row),
+            OpExecPhase::FencingRollback => {
+                Self::rollback_create_from_row(ctx, row).map(|(parent, _)| parent)
+            }
+        }
+    }
+
+    pub(crate) fn cold_create_receiver_from_row(
+        ctx: &OperationContext,
+        row: &Document,
+    ) -> Result<Option<Sandbox>, SandboxStoreError> {
+        if ctx.lease.op_kind != MajorOpKind::ProvisionSandbox {
+            return Ok(None);
+        }
+        qualify_cold_receiver(row, &cold_allocation_dispatch_forms(ctx)?, ctx)
+    }
+
+    #[cfg(test)]
     pub(crate) async fn read_executing_cold_create_receiver(
         &self,
         ctx: &OperationContext,
@@ -20,14 +47,11 @@ impl MongoSandboxStore {
 
     /// Qualify native receiver custody under the current Create phase, including
     /// rollback after the executing deadline closes.
+    #[cfg(test)]
     pub(crate) async fn read_cold_create_receiver(
         &self,
         ctx: &OperationContext,
     ) -> Result<Option<Sandbox>, SandboxStoreError> {
-        if ctx.lease.op_kind != MajorOpKind::ProvisionSandbox {
-            return Ok(None);
-        }
-        let expected = cold_allocation_dispatch_forms(ctx)?;
         let row = match ctx.lease.phase {
             OpExecPhase::Executing => self.executing_create_row(ctx).await?,
             OpExecPhase::FencingRollback => {
@@ -40,7 +64,7 @@ impl MongoSandboxStore {
             }
         };
         row.as_ref()
-            .map(|row| qualify_cold_receiver(row, &expected, ctx))
+            .map(|row| Self::cold_create_receiver_from_row(ctx, row))
             .transpose()
             .map(Option::flatten)
     }
@@ -63,24 +87,7 @@ fn qualify_cold_receiver(
         };
     }
 
-    let parent = crate::store::sandboxes::read_sandbox(row)?;
-    if ctx.lease.phase == OpExecPhase::FencingRollback {
-        // Match read_rollback_create's optional Home dispatch proof on this row.
-        match row.get(HOME_DISPATCH) {
-            None => {}
-            Some(Bson::Document(marker)) => {
-                let home = parent
-                    .lifecycle
-                    .home
-                    .as_deref()
-                    .ok_or(SandboxStoreError::Conflict)?;
-                if marker != &cold_home_dispatch(ctx, &home.request)? {
-                    return Err(SandboxStoreError::Conflict);
-                }
-            }
-            Some(_) => return Err(SandboxStoreError::Conflict),
-        }
-    }
+    let parent = MongoSandboxStore::create_receiver_from_row(ctx, row)?;
     let Some(home) = parent
         .lifecycle
         .home
@@ -142,6 +149,7 @@ fn invalid_detached_authority() -> SandboxStoreError {
 
 #[cfg(test)]
 mod tests {
+    use super::super::{cold_home_dispatch, HOME_DISPATCH};
     use super::*;
     use crate::sandbox::worker::fenced_timeout::{RollbackCause, TimeoutPersistence};
     use crate::store::sandbox_mongo_integration_tests::{
@@ -150,7 +158,7 @@ mod tests {
     use crate::store::warm_pools_v2::adapter_contract::DetachedHomeAuthority;
     use cma_am_mongo_primitives::guarded::TransitionOutcome;
     use layer2_core::sandbox::{RuntimeBinding, SandboxStatus};
-    use mongodb::bson::{self, doc, DateTime};
+    use mongodb::bson::{self, doc, Bson, DateTime};
 
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
@@ -250,6 +258,17 @@ mod tests {
             .unwrap();
         assert_eq!(observed.runtime, bound.runtime);
         assert_eq!(observed.lifecycle.home, bound.lifecycle.home);
+        let (current, now, held) = store
+            .receiver_operation_observation(&ctx)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(now < current.lease.deadline_at_ms);
+        let held = held.unwrap();
+        let receiver = MongoSandboxStore::cold_create_receiver_from_row(&current, &held)
+            .unwrap()
+            .unwrap();
+        assert_eq!(receiver, observed);
 
         for key in authority.keys() {
             let mut damaged = authority.clone();
@@ -287,6 +306,21 @@ mod tests {
         ));
         let mut rollback = ctx.clone();
         rollback.lease.phase = OpExecPhase::FencingRollback;
+        let (_, _, superseded) = store
+            .receiver_operation_observation(&ctx)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(superseded.is_none());
+        let (current, _, held) = store
+            .receiver_operation_observation(&rollback)
+            .await
+            .unwrap()
+            .unwrap();
+        let receiver = MongoSandboxStore::cold_create_receiver_from_row(&current, &held.unwrap())
+            .unwrap()
+            .unwrap();
+        assert_eq!(receiver.runtime, bound.runtime);
         assert!(store
             .read_executing_cold_create_receiver(&ctx)
             .await

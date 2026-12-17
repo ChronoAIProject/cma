@@ -1,5 +1,6 @@
 //! Gateway-owned Mongo records and the portal browser session composition.
 use crate::effective_config::{self as capture, registry};
+use crate::startup::{Refusal, StartupCheck};
 use crate::{
     auth, records, service_auth, Config, CMAEG_MONGODB_DATABASE, CMAEG_MONGODB_URI,
     CMAEG_NYXID_CLIENT_ID, CMAEG_NYXID_CLIENT_SECRET,
@@ -83,29 +84,27 @@ pub(crate) async fn compose(
         return Err("worker tracking, owner keys, and Channel create cancellation require Gateway-owned Mongo storage".into());
     }
     let (records, creator_auth, browser, mongo_options) = if independent_store_enabled {
-        let mongo_uri = capture::protected(&registry::CMAEG_MONGODB_URI).map_err(|_| {
-            format!("{CMAEG_MONGODB_URI} is required when independent Gateway storage is enabled")
-        })?;
+        let mongo_uri =
+            capture::protected(&registry::CMAEG_MONGODB_URI).check(CMAEG_MONGODB_URI)?;
         let database_name =
-            capture::protected(&registry::CMAEG_MONGODB_DATABASE).map_err(|_| {
-                format!(
-                "{CMAEG_MONGODB_DATABASE} is required when independent Gateway storage is enabled"
-            )
-            })?;
-        let client_id = capture::protected(&registry::CMAEG_NYXID_CLIENT_ID).map_err(|_| {
-            format!(
-                "{CMAEG_NYXID_CLIENT_ID} is required when independent Gateway storage is enabled"
-            )
-        })?;
+            capture::protected(&registry::CMAEG_MONGODB_DATABASE).check(CMAEG_MONGODB_DATABASE)?;
+        let client_id =
+            capture::protected(&registry::CMAEG_NYXID_CLIENT_ID).check(CMAEG_NYXID_CLIENT_ID)?;
         let client_secret = capture::protected(&registry::CMAEG_NYXID_CLIENT_SECRET)
-            .map_err(|_| format!("{CMAEG_NYXID_CLIENT_SECRET} is required when independent Gateway storage is enabled"))?;
-        let options = mongodb::options::ClientOptions::parse(mongo_uri).await?;
-        let mongo = mongodb::Client::with_options(options.clone())?;
+            .check(CMAEG_NYXID_CLIENT_SECRET)?;
+        let options = mongodb::options::ClientOptions::parse(mongo_uri)
+            .await
+            .check("parse CMAEG_MONGODB_URI")?;
+        let mongo =
+            mongodb::Client::with_options(options.clone()).check("open CMAEG_MONGODB_URI")?;
         let database_handle = mongo.database(&database_name);
-        let authority = crate::serve_storage::mongo_authority()?;
-        let database =
-            records::mongo::MongoRecords::open_with_authority(database_handle.clone(), authority)
-                .await?;
+        let authority = crate::serve_storage::mongo_authority().map_err(Refusal::reason)?;
+        let database = records::mongo::MongoRecords::open_with_authority(
+            database_handle.clone(),
+            authority,
+        )
+        .await
+        .check("verify base record store (CMAEG_MONGODB_DATABASE, CMAEG_MONGODB_AUTHORITY_MODE)")?;
         let service_identity = cma_service_auth::NyxIdAuth::new(
             &config.management.nyxid_base_url,
             cma_service_auth::Service::EventGateway,

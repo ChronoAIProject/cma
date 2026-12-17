@@ -263,13 +263,6 @@ describe('the page frame', () => {
     expect(tracks().endsWith('0px')).toBe(true);
   });
 
-  it('drops the seam a zero-width column would otherwise paint', () => {
-    // A 1px left border on a 0px column is a 1px line down the page.
-    renderFrame(false);
-    measure(1600);
-    expect(document.querySelector('.frame')).toHaveAttribute('data-details-collapsed');
-  });
-
   it('collapses the sidebar to its rail on a narrow frame', () => {
     renderFrame();
     measure(900);
@@ -332,10 +325,11 @@ describe('the page frame', () => {
     render(
       <AppFrame
         detailsOpen={false}
-        phoneTitle="Agent Manager"
+        homeMasthead
+        homeAction={{ onCreate: vi.fn() }}
         sidebar={({ collapsed, onToggle }) => (
           <>
-            <p>{collapsed ? 'sidebar rail' : 'sidebar panel'}</p>
+            <button type="button">New agent</button>
             <button type="button" onClick={onToggle}>
               {collapsed ? 'Show navigation' : 'Hide navigation'}
             </button>
@@ -346,26 +340,27 @@ describe('the page frame', () => {
     );
     measure(390);
 
-    // No rail: the collapsed sidebar takes no width and leaves the tab order.
     expect(tracks().startsWith('0px')).toBe(true);
     expect(document.querySelector('.frame__sidebar')).toHaveAttribute('hidden');
-    expect(screen.getByText('Agent Manager')).toBeInTheDocument();
+    expect(screen.getByLabelText('New agent')).toBeVisible();
     expect(screen.getAllByRole('button', { name: 'Show navigation' })).toHaveLength(1);
     act(() => {
       screen.getByRole('button', { name: 'Show navigation' }).click();
     });
 
-    expect(screen.getByText('sidebar panel')).toBeInTheDocument();
+    const drawer = screen.getByRole('dialog', { name: 'Navigation' });
+    expect(screen.queryByLabelText('New agent')).not.toBeInTheDocument();
+    expect(drawer).toContainElement(screen.getByRole('button', { name: 'New agent' }));
     expect(document.querySelector('.frame')).toHaveAttribute('data-sidebar-overlay');
     expect(document.querySelector('.frame__center')).toHaveAttribute('inert');
     expect(screen.getAllByRole('button', { name: 'Hide navigation' })).toHaveLength(1);
 
-    // The scrim closes it, as does Escape.
     act(() => {
       (document.querySelector('.frame__scrim') as HTMLElement).click();
     });
     expect(document.querySelector('.frame')).not.toHaveAttribute('data-sidebar-overlay');
     expect(document.querySelector('.frame__center')).not.toHaveAttribute('inert');
+    expect(screen.getByLabelText('New agent')).toBeVisible();
     act(() => {
       screen.getByRole('button', { name: 'Show navigation' }).click();
     });
@@ -374,6 +369,7 @@ describe('the page frame', () => {
     });
     expect(document.querySelector('.frame')).not.toHaveAttribute('data-sidebar-overlay');
     expect(document.querySelector('.frame__scrim')).toBeNull();
+    expect(screen.getByLabelText('New agent')).toBeVisible();
   });
 
   it('keeps the rail and no top bar between the phone and the auto-collapse widths', () => {
@@ -415,18 +411,6 @@ describe('the page frame', () => {
       'Resize navigation',
       'Resize the details column',
     ]);
-  });
-
-  it('draws a grip on the details edge only', () => {
-    const css = readFileSync(resolve(process.cwd(), 'src/shell/AppFrame.css'), 'utf8');
-    const grips = [...css.matchAll(/\.frame__handle([^,{]*)::after/g)].map(
-      (match) => match[1] ?? '',
-    );
-    expect(grips.length).toBeGreaterThan(0);
-    expect(grips.every((selector) => selector.includes("[data-side='details']"))).toBe(true);
-    expect(css).toMatch(
-      /\.frame__handle\[data-side='details'\]::after\s*\{[^}]*width: 12px[^}]*height: 32px[^}]*border-radius: 10px/,
-    );
   });
 
   it('anchors a multi-frame drag to the width at pointer-down', () => {

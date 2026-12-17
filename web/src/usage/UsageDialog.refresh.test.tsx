@@ -90,6 +90,15 @@ it.each([true, false])(
   },
 );
 
+it('leaves focus in the search field when the user moves away during Agent revalidation', async () => {
+  const { refresh, report } = await setup();
+  const search = screen.getByRole('searchbox', { name: 'Sandbox name or ID starts with' });
+  search.focus();
+  await act(async () => refresh.resolve(report));
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Refresh usage' })).toBeEnabled());
+  expect(search).toHaveFocus();
+});
+
 it.each([
   'owner',
   'authenticated subject',

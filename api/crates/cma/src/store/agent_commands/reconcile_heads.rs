@@ -25,8 +25,9 @@ pub(super) async fn read(
         .agents
         .find(doc! { "_id": { "$in": ids.iter().map(AgentId::as_str).collect::<Vec<_>>() } })
         .projection(doc! { "status": 1, "document_schema_version": 1,
+        "sandbox_id": 1, "record.sandbox_id": 1, "shard_id": 1,
         "record.conversation.last_seq": 1, "record.conversation.runtime_generation": 1,
-        "record.conversation.active_turn": 1 })
+        "record.conversation.active_turn": 1, "record.conversation.turn_timeout.approval": 1 })
         .limit(MAX_COMMAND_RECONCILE_HEADS as i64)
         .max_time(Duration::from_millis(500))
         .await
@@ -52,10 +53,11 @@ fn unsigned(value: &Bson) -> Option<u64> {
     }
 }
 
-fn optional_unsigned(value: &Bson) -> Option<Option<u64>> {
+// ConversationState omits absent options when serializing a stored Agent.
+fn optional_unsigned(value: Option<&Bson>) -> Option<Option<u64>> {
     match value {
-        Bson::Null => Some(None),
-        value => unsigned(value).map(Some),
+        None | Some(Bson::Null) => Some(None),
+        Some(value) => unsigned(value).map(Some),
     }
 }
 
@@ -74,10 +76,30 @@ fn decode(row: &Document) -> Option<CommandReconcileHead> {
         .ok()?;
     Some(CommandReconcileHead {
         agent_id: AgentId(agent_id.into()),
+        sandbox_id: row
+            .get_str("sandbox_id")
+            .ok()
+            .filter(|id| {
+                !id.is_empty()
+                    && row
+                        .get_document("record")
+                        .ok()
+                        .and_then(|record| record.get_str("sandbox_id").ok())
+                        == Some(*id)
+                    && row.get("shard_id").and_then(unsigned)
+                        == Some(u64::from(layer2_core::sandbox_shard_id(id)))
+            })
+            .map(|id| layer2_core::SandboxId(id.to_owned())),
         last_seq: unsigned(conversation.get("last_seq")?)?,
-        live: status.is_live(),
-        runtime_generation: optional_unsigned(conversation.get("runtime_generation")?)?,
-        active_turn: optional_unsigned(conversation.get("active_turn")?)?,
+        status,
+        working_without_approval: status == AgentStatus::Working
+            && match conversation.get("turn_timeout") {
+                None | Some(Bson::Null) => true,
+                Some(Bson::Document(policy)) => !policy.contains_key("approval"),
+                _ => false,
+            },
+        runtime_generation: optional_unsigned(conversation.get("runtime_generation"))?,
+        active_turn: optional_unsigned(conversation.get("active_turn"))?,
     })
 }
 

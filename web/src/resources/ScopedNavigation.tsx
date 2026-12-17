@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useState, type ReactNode, type Ref } from 'react';
 import type { NavigationScopeChoices } from './NavigationScope';
 import type { ResourceViewsClient } from './client';
 import type { AppRoute } from '../routing/routes';
@@ -9,6 +9,8 @@ import { SharedAgentNavigation } from './SharedAgentNavigation';
 import { SandboxTree } from './SandboxTree';
 import { AccessStatusPanel } from './AccessStatusPanel';
 import { Button } from '../ui/Button';
+import { IconChevronLeftOutline14 } from '../ui/icons';
+import styles from './ScopedNavigation.module.css';
 
 export function ScopedNavigation({
   client,
@@ -19,6 +21,8 @@ export function ScopedNavigation({
   route,
   view = 'sandbox',
   statusFilter = 'all',
+  onReturnToPersonal,
+  returnToPersonalRef,
 }: {
   readonly client?: ResourceViewsClient;
   readonly view?: 'agent' | 'sandbox';
@@ -28,6 +32,8 @@ export function ScopedNavigation({
   readonly scope: string;
   readonly choices: NavigationScopeChoices;
   readonly onNavigate: (route: AppRoute) => void;
+  readonly onReturnToPersonal?: () => void;
+  readonly returnToPersonalRef?: Ref<HTMLButtonElement>;
 }) {
   const [accessOpen, setAccessOpen] = useState(false);
   const [accessReviewed, setAccessReviewed] = useState(false);
@@ -42,6 +48,7 @@ export function ScopedNavigation({
             <p>Organization choices are unavailable. Personal navigation remains available.</p>
           ) : null}
           <Button
+            variant="outline"
             size="sm"
             onClick={() => {
               setAccessReviewed(true);
@@ -56,15 +63,34 @@ export function ScopedNavigation({
         <AccessStatusPanel choices={choices} scope={scope} onClose={() => setAccessOpen(false)} />
       ) : null}
       {view === 'agent' && (shared || organization) ? (
-        <SharedAgentNavigation
-          key={`${scope}:${statusFilter}`}
-          client={client}
-          route={route}
-          organization={organization}
-          shared={shared === true}
-          statusFilter={statusFilter}
-          onNavigate={onNavigate}
-        />
+        <div className={styles.tasks}>
+          <div className={styles.scopeRow} role="group" aria-label="Task scope">
+            <span className={styles.scopeName}>
+              {shared ? 'Shared' : selected?.display_name?.trim() || 'Organization'}
+            </span>
+            {onReturnToPersonal ? (
+              <Button
+                ref={returnToPersonalRef}
+                size="sm"
+                placement={styles.control}
+                aria-label="Back to Personal"
+                icon={<IconChevronLeftOutline14 />}
+                onClick={onReturnToPersonal}
+              >
+                Personal
+              </Button>
+            ) : null}
+          </div>
+          <SharedAgentNavigation
+            key={`${scope}:${statusFilter}`}
+            client={client}
+            route={route}
+            organization={organization}
+            shared={shared === true}
+            statusFilter={statusFilter}
+            onNavigate={onNavigate}
+          />
+        </div>
       ) : shared === true ? (
         <SandboxTree
           statusFilter={statusFilter}

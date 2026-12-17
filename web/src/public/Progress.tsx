@@ -1,9 +1,13 @@
+import styles from './Preparation.module.css';
 import { useBootstrapRead } from '../data/bootstrapRead';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { Presence } from '../ui/Presence';
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import type { Launch, TriggerPreview } from '@cma/client';
+import { AgentMascot } from '../brand/AgentMascot';
+import type { AgentVisualAction } from '../brand/agentVisual';
 import { Alert } from '../ui/Alert';
+import progressStyles from './Progress.module.css';
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
 import { SkeletonRows } from '../ui/Skeleton';
@@ -20,16 +24,47 @@ import type { ConnectionTarget } from '../connections/client';
 import { useRecordedProgress } from './useRecordedProgress';
 import { createIntent } from './intent';
 import { LaunchProgress } from './LaunchProgress';
+import { Details } from './Details';
+import { WhatHappensNext } from './WhatHappensNext';
+
+export function PreparationHeading({
+  title,
+  subtitle,
+  action = 'preparing',
+  reserveSubtitle = false,
+}: {
+  readonly title: string;
+  readonly subtitle?: string;
+  readonly action?: AgentVisualAction;
+  readonly reserveSubtitle?: boolean;
+}) {
+  // Entry and Progress are keyed by route. Polling must not restart the motion.
+  const scope = useMemo(() => ({}), []);
+  return (
+    <header className={styles.heading} data-reserve-subtitle={reserveSubtitle || undefined}>
+      <AgentMascot
+        size={96}
+        decorative
+        visual={{ action, label: title }}
+        playback={{ scope, enabled: action === 'preparing' }}
+      />
+      <h1>{title}</h1>
+      {subtitle === undefined ? null : <p>{subtitle}</p>}
+    </header>
+  );
+}
 
 export function Progress({
   client,
   id,
   owner,
+  entry,
   onNavigate,
 }: {
   readonly client: PublicClient;
   readonly id: string;
   readonly owner?: string;
+  readonly entry?: { readonly publicId: string; readonly preview: TriggerPreview };
   readonly onNavigate: AppRouter['navigate'];
 }) {
   const read = useBootstrapRead();
@@ -37,15 +72,28 @@ export function Progress({
   const record = progress.record;
   const [preview, setPreview] = useState<TriggerPreview>();
   const [copyStatus, setCopyStatus] = useState<string>();
+  const tone = record === undefined ? 'active' : summaryTone(record);
+  const title =
+    progress.error === undefined ? heading(record, tone) : publicCopy.progressUnavailable;
+  const action = progress.error === undefined ? mascotActions[tone] : 'rest';
+  const header = (
+    <PreparationHeading
+      title={title}
+      action={action}
+      reserveSubtitle={tone === 'active'}
+      subtitle={action === 'preparing' && record !== undefined ? publicCopy.automatic : undefined}
+    />
+  );
   useEffect(() => {
-    document.title = publicCopy.pageTitle(publicCopy.title);
-  }, []);
+    document.title = publicCopy.pageTitle(title);
+  }, [title]);
   const publicId = record?.public_id;
+  const description = entry?.publicId === publicId ? entry?.preview : undefined;
   const draft = record?.state === 'draft';
   const blocked = record?.blocked_reason;
   const agentId =
     record?.resolution.agent.state === 'pending' ? undefined : record?.resolution.agent.id;
-  useEffect(() => {
+  useLayoutEffect(() => {
     if ((record?.state === 'ready' || record?.state === 'completed') && agentId !== undefined)
       onNavigate({ kind: 'agent', agentId }, { replace: true });
   }, [record?.state, agentId, onNavigate]);
@@ -81,22 +129,25 @@ export function Progress({
   };
   if (record === undefined)
     return (
-      <>
-        <h1>{publicCopy.title}</h1>
+      <section className={styles.preparation}>
+        {header}
         {progress.error === undefined ? (
           <SkeletonRows label={publicCopy.loading} />
         ) : (
           <Alert
             tone="error"
-            actions={<Button onClick={progress.refresh}>{publicCopy.retry}</Button>}
+            actions={
+              <Button variant="outline" size="sm" onClick={progress.refresh}>
+                {publicCopy.retry}
+              </Button>
+            }
           >
             {progress.error}
           </Alert>
         )}
-      </>
+      </section>
     );
   const summary = blocked === undefined ? requestStates[record.state] : blockedStates[blocked.type];
-  const tone = summaryTone(record);
   const connectionTarget: ConnectionTarget = { type: 'launch', id: record.id };
   const copy = async () => {
     try {
@@ -107,31 +158,8 @@ export function Progress({
     }
   };
   return (
-    <section className="public-progress">
-      <h1>{publicCopy.title}</h1>
-      <Badge tone={tone} live>
-        {summary}
-      </Badge>
-      <LaunchProgress record={record} />
-      {progress.observedAt === undefined ? null : (
-        <p className="public-observed">
-          {progress.error === undefined
-            ? publicCopy.observation(new Date(progress.observedAt).toLocaleTimeString())
-            : publicCopy.offline(new Date(progress.observedAt).toLocaleTimeString())}
-        </p>
-      )}
-      <Presence>
-        {progress.error === undefined ? null : (
-          <div className="public-alert">
-            <Alert
-              tone="warning"
-              actions={<Button onClick={progress.refresh}>{publicCopy.checkAgain}</Button>}
-            >
-              {progress.error}
-            </Alert>
-          </div>
-        )}
-      </Presence>
+    <section className={`public-progress ${styles.preparation} ${styles.progress}`}>
+      {header}
       {blocked?.type === 'connection_required' ? (
         <ConnectionWizard
           presentation="dialog"
@@ -142,19 +170,32 @@ export function Progress({
       ) : null}
       <Presence>
         {record.failure === undefined ? null : (
-          <div className="public-alert">
+          <div className={`public-alert ${styles.alertRow}`}>
             <Alert
+              placement={progressStyles.alertPlacement}
               tone="error"
               actions={
                 <>
-                  <Button onClick={progress.refresh}>{publicCopy.checkAgain}</Button>
                   {agentId === undefined ? null : (
-                    <Button onClick={() => onNavigate({ kind: 'agent', agentId })}>
+                    <Button
+                      variant="primary"
+                      onClick={() => onNavigate({ kind: 'agent', agentId })}
+                    >
                       {publicCopy.continue}
                     </Button>
                   )}
-                  <Button onClick={() => startOver(record)}>{publicCopy.startOver}</Button>
-                  <Button icon={<IconCopyOutline16 />} onClick={() => void copy()}>
+                  <Button variant="outline" size="sm" onClick={progress.refresh}>
+                    {publicCopy.checkAgain}
+                  </Button>
+                  <Button variant="outline" size="sm" onClick={() => startOver(record)}>
+                    {publicCopy.startOver}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    icon={<IconCopyOutline16 />}
+                    onClick={() => void copy()}
+                  >
                     {publicCopy.copySupport}
                   </Button>
                 </>
@@ -175,9 +216,43 @@ export function Progress({
       {record.state === 'cancelled' ? (
         <>
           <p>{publicCopy.cancelled}</p>
-          <Button onClick={() => startOver(record)}>{publicCopy.startOver}</Button>
+          <Button
+            variant="outline"
+            placement={styles.restartPlacement}
+            onClick={() => startOver(record)}
+          >
+            {publicCopy.startOver}
+          </Button>
         </>
       ) : null}
+      <LaunchProgress record={record} />
+      <Badge tone={tone} live>
+        {summary}
+      </Badge>
+      {progress.observedAt === undefined ? null : (
+        <p className={`public-observed ${styles.observed}`}>
+          {progress.error === undefined
+            ? publicCopy.observation(new Date(progress.observedAt).toLocaleTimeString())
+            : publicCopy.offline(new Date(progress.observedAt).toLocaleTimeString())}
+        </p>
+      )}
+      <Presence>
+        {progress.error === undefined ? null : (
+          <div className={`public-alert ${styles.updateNotice}`}>
+            <Alert
+              placement={progressStyles.alertPlacement}
+              tone="warning"
+              actions={
+                <Button variant="outline" onClick={progress.refresh}>
+                  {publicCopy.checkAgain}
+                </Button>
+              }
+            >
+              {progress.error}
+            </Alert>
+          </div>
+        )}
+      </Presence>
       <Presence>
         {draft ? (
           <ReviewCard
@@ -191,8 +266,40 @@ export function Progress({
           />
         ) : null}
       </Presence>
+      {!draft && description !== undefined ? (
+        <section className={styles.context} aria-label={description.title}>
+          <h2>{description.title}</h2>
+          <p className={styles.publisher}>{publicCopy.from(description.publisher_display_name)}</p>
+          {description.description ? <p>{description.description}</p> : null}
+          {description.what_happens.length > 0 ? (
+            <WhatHappensNext sentences={description.what_happens} />
+          ) : null}
+          <Details preview={description} />
+        </section>
+      ) : null}
     </section>
   );
+}
+
+const mascotActions = {
+  active: 'preparing',
+  neutral: 'ready',
+  warning: 'question',
+  muted: 'rest',
+  error: 'failed',
+} as const satisfies Record<StatusTone, AgentVisualAction>;
+
+function heading(record: Launch | undefined, tone: StatusTone): string {
+  if (record === undefined) return publicCopy.title;
+  if (tone === 'error') return publicCopy.failed;
+  if (tone === 'warning')
+    return record.state === 'draft' ? publicCopy.review : publicCopy.attention;
+  if (tone === 'muted')
+    return record.state === 'cancelled' ? publicCopy.cancelledTitle : publicCopy.paused;
+  if (tone === 'neutral') return publicCopy.ready;
+  if (record.resolution.agent.state === 'reused') return publicCopy.resuming;
+  if (record.blocked_reason?.type === 'sandbox_paused_reviving') return publicCopy.waking;
+  return publicCopy.title;
 }
 
 const stateTones = {

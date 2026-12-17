@@ -83,6 +83,7 @@ async fn instrument(fixture: &Fixture) -> Arc<Probe> {
     assert!(state.native_http.is_empty());
     state.native_http_telemetry = Some(Pool::new(
         probe.clone(),
+        fixture.transport.native_sessions.limit,
         native_pool::session::effective_session_reserve(
             fixture
                 .transport

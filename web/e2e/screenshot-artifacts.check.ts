@@ -5,7 +5,19 @@ import { test } from './screenshot-regression.fixture';
 test.describe('Artifacts', () => {
   test.beforeEach(async ({ page, baseURL, appearance }) => {
     await new LocalDocuments().route(page, baseURL!);
-    await page.goto('/artifacts');
+    // The document load event can precede the lazy app and Artifacts modules on a cold server.
+    const [list] = await Promise.all([
+      page.waitForResponse((response) => {
+        const url = new URL(response.url());
+        return (
+          url.origin === baseURL &&
+          url.pathname === '/api/v1/documents' &&
+          response.request().method() === 'GET'
+        );
+      }),
+      page.goto('/artifacts'),
+    ]);
+    expect(list.status()).toBe(200);
     await expect(page.locator('body[data-ds-dark-theme]')).toHaveCount(
       appearance === 'dark' ? 1 : 0,
     );
@@ -16,8 +28,16 @@ test.describe('Artifacts', () => {
     await page.getByRole('searchbox', { name: 'Search artifacts' }).fill('missing');
     await expect(page.getByText('No matching documents', { exact: true })).toBeVisible();
     const reset = page.getByRole('button', { name: 'Clear search', exact: true });
-    await page.locator('.documents-page__empty').scrollIntoViewIfNeeded();
+    await reset.evaluate((button) => {
+      const margin = button.style.scrollMarginBlockEnd;
+      button.style.scrollMarginBlockEnd = '1px';
+      button.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+      button.style.scrollMarginBlockEnd = margin;
+    });
     await expect(reset).toBeInViewport({ ratio: 1 });
+    await expect(page.getByRole('heading', { name: 'Artifacts', exact: true })).toBeInViewport({
+      ratio: 1,
+    });
     await capture('artifacts-search-empty');
   });
 

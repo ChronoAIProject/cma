@@ -1,3 +1,4 @@
+import styles from './SandboxCapacityPanel.module.css';
 import type { SandboxStatus } from '@cma/client';
 import { useEffect, useState } from 'react';
 import type { CmaWebClient } from '../api/client';
@@ -12,7 +13,6 @@ import { statusLabel } from '../vocabulary/status';
 import { IconWarningOutline16 } from '../ui/icons';
 import { sandboxLifecycleLabel } from './lifecycle';
 import type { useSandboxCapacity } from './useSandboxCapacity';
-import './SandboxCapacityPanel.css';
 
 export function SandboxCapacityPanel({
   client,
@@ -35,12 +35,12 @@ export function SandboxCapacityPanel({
     const near = !capacity.error && value?.available === 1;
     return (
       <section
-        className="sandbox-capacity-home"
+        className={styles['sandbox-capacity-home']}
         data-state={capacity.error ? 'unknown' : near ? 'near' : value ? 'full' : 'loading'}
         aria-label="Sandbox capacity"
       >
         {capacity.error ? (
-          <div className="sandbox-capacity-home__message" role="alert">
+          <div className={styles['sandbox-capacity-home__message']} role="alert">
             <IconWarningOutline16 />
             <div>
               <strong>Capacity could not be checked</strong>
@@ -55,11 +55,11 @@ export function SandboxCapacityPanel({
         ) : !value ? (
           <p role="status">Checking Sandbox capacity…</p>
         ) : near ? (
-          <p className="sandbox-capacity-home__near">
+          <p className={styles['sandbox-capacity-home__near']}>
             <span>1 slot left</span>
           </p>
         ) : (
-          <div className="sandbox-capacity-home__message">
+          <div className={styles['sandbox-capacity-home__message']}>
             <IconWarningOutline16 />
             <div>
               <strong>Environment limit reached</strong>
@@ -70,7 +70,7 @@ export function SandboxCapacityPanel({
           </div>
         )}
         {!near ? (
-          <div className="sandbox-capacity__actions">
+          <div className={styles['sandbox-capacity__actions']}>
             <Button variant="outline" size="sm" onClick={onEnvironments ?? (() => setManage(true))}>
               Environments
             </Button>
@@ -84,7 +84,12 @@ export function SandboxCapacityPanel({
                 Check again
               </Button>
             ) : (
-              <Button size="sm" disabled={capacity.loading} onClick={() => void capacity.refresh()}>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={capacity.loading}
+                onClick={() => void capacity.refresh()}
+              >
                 Refresh Sandbox capacity
               </Button>
             )}
@@ -95,7 +100,7 @@ export function SandboxCapacityPanel({
     );
   }
   return (
-    <section className="card sandbox-capacity" aria-label="Sandbox capacity">
+    <section className="card" aria-label="Sandbox capacity">
       {capacity.error ? (
         <p className="notice__detail" role="alert">
           {capacity.error}. {value ? 'The last observation is stale.' : ''}
@@ -135,11 +140,16 @@ export function SandboxCapacityPanel({
           ) : null}
         </>
       ) : null}
-      <div className="sandbox-capacity__actions">
+      <div className={styles['sandbox-capacity__actions']}>
         <Button variant="outline" size="sm" onClick={() => setManage(true)}>
           Manage environments
         </Button>
-        <Button size="sm" disabled={capacity.loading} onClick={() => void capacity.refresh()}>
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={capacity.loading}
+          onClick={() => void capacity.refresh()}
+        >
           Refresh Sandbox capacity
         </Button>
         <DocsLink view="environments-and-capacity">Help with environments and capacity</DocsLink>
@@ -185,7 +195,9 @@ function EnvironmentInventory({
           <Button variant="outline" onClick={() => setRevision((value) => value + 1)}>
             Refresh environments
           </Button>
-          <Button onClick={onClose}>Done</Button>
+          <Button variant="primary" onClick={onClose}>
+            Done
+          </Button>
         </>
       }
       description="These are your Sandbox environments, including those with no Agents. Open an environment to review its contents and available actions, or create an Agent in an existing eligible environment."

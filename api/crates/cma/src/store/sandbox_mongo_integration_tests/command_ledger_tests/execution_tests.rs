@@ -33,6 +33,7 @@ pub(in crate::store) mod request_budget;
 #[path = "reconcile_pacing_tests.rs"]
 mod reconcile_pacing_tests;
 
+mod authorization_retry_tests;
 mod bounded_admission_tests;
 mod bounded_audit_tests;
 mod bounded_compatibility_tests;
@@ -42,8 +43,9 @@ pub(super) use bounded_fixtures::prepare_history as prepare_log_fixture;
 mod bounded_message_tests;
 mod bounded_read_proof_tests;
 mod bounded_receipt_tests;
-mod cancel_wake_tests;
+pub(super) mod cancel_wake_tests;
 mod fleet_activation_tests;
+mod interrupt_readiness_tests;
 mod legacy_session_ceilings_tests;
 mod operator_stop_execution_tests;
 mod ownership_tests;
@@ -261,8 +263,8 @@ pub(super) fn fixture_interruptible_command_execution(
     (execution, sends)
 }
 
-fn command_execution(
-    store: &Arc<MongoSandboxStore>,
+fn command_execution<S>(
+    store: &Arc<S>,
     agent: &Agent,
     credentials: Arc<dyn SandboxCredentialPrerequisite>,
     input: Option<ConversationInputSender>,
@@ -271,7 +273,16 @@ fn command_execution(
     Arc<crate::commands::ResourceCommandExecution>,
     Arc<Authority>,
     Arc<AtomicUsize>,
-) {
+)
+where
+    S: layer2_core::sandbox::store::AgentServiceStore
+        + layer2_core::sandbox::store::SandboxServiceStore
+        + layer2_core::sandbox::store::WorkspaceServiceStore
+        + AgentOperationStore
+        + AgentCommandWorkerStore
+        + ResourceShareStore
+        + 'static,
+{
     let caller = Caller::new(
         agent.owner.clone(),
         Authorization::new([Capability::UseOwnSandboxes]),

@@ -53,7 +53,9 @@ export function useChannelDraftGuard(retained: boolean, pending: boolean, editin
       onClose={() => confirmation?.stay()}
       footer={
         <>
-          <Button onClick={() => confirmation?.stay()}>Stay</Button>
+          <Button variant="outline" onClick={() => confirmation?.stay()}>
+            Stay
+          </Button>
           <Button variant="primary" onClick={() => confirmation?.leave()}>
             {pending ? 'Leave anyway' : 'Leave without saving'}
           </Button>

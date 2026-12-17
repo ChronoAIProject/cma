@@ -4,6 +4,7 @@ import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
 import type { OperatorFailure } from './failure';
 import { FailureNotice } from './records';
+import styles from './WarmPools.module.css';
 
 /**
  * Single confirmation dialog for resolving `target_watermark_drift`.
@@ -64,9 +65,11 @@ export function WarmPoolWatermarkModal({
       recoverFocusOnContentChange
       footer={
         <div className="operator-actions">
-          <Button onClick={onClose}>Cancel</Button>
+          <Button variant="outline" onClick={onClose}>
+            Cancel
+          </Button>
           {live === undefined || needsReview ? (
-            <Button disabled={busy} onClick={onReread}>
+            <Button variant="outline" disabled={busy} onClick={onReread}>
               Read current target
             </Button>
           ) : null}
@@ -90,7 +93,7 @@ export function WarmPoolWatermarkModal({
     >
       {live === undefined ? (
         <>
-          <p>
+          <p className={styles.confirmation}>
             Pool {pool.id} ({label}) has watermark drift: recorded desired target is{' '}
             {pool.target_replicas}, and the live provider target is currently unknown.
           </p>
@@ -101,7 +104,7 @@ export function WarmPoolWatermarkModal({
         </>
       ) : (
         <>
-          <p>
+          <p className={styles.confirmation}>
             Pool {pool.id} ({label}) has watermark drift: recorded desired target is{' '}
             {pool.target_replicas}, while the live provider target is {live}.
           </p>
@@ -111,9 +114,9 @@ export function WarmPoolWatermarkModal({
             running.
           </p>
           {knownPositive ? (
-            <fieldset className="warm-pool-watermark-choices">
+            <fieldset className={styles.choices}>
               <legend>Recovery target</legend>
-              <label className="warm-pool-watermark-option">
+              <label>
                 <input
                   type="radio"
                   name={radioName}
@@ -124,7 +127,7 @@ export function WarmPoolWatermarkModal({
                 />
                 <span>Adopt live provider count ({live})</span>
               </label>
-              <label className="warm-pool-watermark-option">
+              <label>
                 <input
                   type="radio"
                   name={radioName}

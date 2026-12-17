@@ -45,6 +45,7 @@ export class LocalAgentV2 {
   loseControl = false;
   controlConflict = false;
   holdSnapshot = false;
+  streamKeepAliveMs?: number;
   snapshots = 0;
   private pendingInput?: ServerResponse;
   private readonly admittedInputs: CapturedWrite[] = [];
@@ -169,7 +170,12 @@ export class LocalAgentV2 {
       this.frame(stream, 'cma.agent.event', { ...item, agent_id: agent, incarnation }, item.cursor);
   }
 
-  live(kind: 'text_delta' | 'reasoning_summary_delta', delta: string, turnSequence = 1) {
+  live(
+    kind: 'text_delta' | 'reasoning_summary_delta',
+    delta: string,
+    turnSequence = 1,
+    observedAt?: string,
+  ) {
     for (const stream of this.streams)
       this.frame(stream, 'cma.agent.live', {
         agent_id: agent,
@@ -179,6 +185,7 @@ export class LocalAgentV2 {
         message_id: kind === 'text_delta' ? 'live_text' : 'live_reasoning',
         kind,
         delta,
+        observed_at: observedAt,
       });
   }
 
@@ -429,7 +436,14 @@ export class LocalAgentV2 {
             item.cursor,
           );
         this.streams.add(response);
-        response.on('close', () => this.streams.delete(response));
+        const keepAlive =
+          this.streamKeepAliveMs === undefined
+            ? undefined
+            : setInterval(() => response.write(': keep-alive\n\n'), this.streamKeepAliveMs);
+        response.on('close', () => {
+          clearInterval(keepAlive);
+          this.streams.delete(response);
+        });
         return;
       }
       if (path === `/api/v2/agents/${agent}/responses/resp_1/controls`)

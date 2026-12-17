@@ -1,4 +1,5 @@
 use super::super::types::{CaseClass, CaseSpec, FaultKind, Row};
+use super::REVIVE_LIMIT_MS;
 use std::time::Duration;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -32,10 +33,10 @@ const fn metric(key: &'static str, p50_ms: u64, p95_ms: u64, cap_ms: u64) -> Met
 }
 
 const PAUSE: &[Metric] = &[metric("e2e", 1_500, 4_000, 30_000)];
-const REVIVE: &[Metric] = &[metric("e2e", 4_000, 10_000, 90_000)];
+const REVIVE: &[Metric] = &[metric("e2e", 4_000, 10_000, REVIVE_LIMIT_MS)];
 const UPDATE: &[Metric] = &[metric("e2e", 12_000, 30_000, 120_000)];
 const PAUSED_UPDATE: &[Metric] = &[
-    metric("revive_leg", 4_000, 10_000, 90_000),
+    metric("revive_leg", 4_000, 10_000, REVIVE_LIMIT_MS),
     metric("update_leg", 12_000, 30_000, 120_000),
 ];
 const RETIRE: &[Metric] = &[

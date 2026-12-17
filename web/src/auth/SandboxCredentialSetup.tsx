@@ -74,7 +74,7 @@ export function SandboxCredentialSetup({
   };
   return (
     <section className="sandbox-credential-setup" aria-label="CMA sign-in required">
-      <Button onClick={open} disabled={busy}>
+      <Button variant="primary" size="sm" onClick={open} disabled={busy}>
         Sign in to CMA
       </Button>
       {blocked ? (
@@ -86,7 +86,7 @@ export function SandboxCredentialSetup({
         </>
       ) : null}
       {opened ? (
-        <Button onClick={check} disabled={busy}>
+        <Button variant="outline" size="sm" onClick={check} disabled={busy}>
           {busy ? 'Checking account' : 'Check signed-in account'}
         </Button>
       ) : null}

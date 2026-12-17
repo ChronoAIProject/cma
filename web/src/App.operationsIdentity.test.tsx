@@ -89,7 +89,7 @@ it.each(['account', 'sign-in epoch', 'capability'])(
     expect(screen.queryByRole('button', { name: 'Private Alice Sandbox' })).not.toBeInTheDocument();
     if (transition === 'sign-in epoch') {
       identity = alice();
-      fireEvent.click(screen.getByRole('button', { name: 'Recheck test identity' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Get Started' }));
       await screen.findByRole('tab', { name: 'Sandboxes & Usage' });
     }
     await act(async () =>
@@ -109,7 +109,7 @@ function CapacityProbe({ client }: { client: CmaWebClient }) {
 }
 
 it('pauses protected navigation reads through an uncertain session and resumes once authenticated', async () => {
-  window.history.replaceState(null, '', '/operations?tab=activity');
+  window.history.replaceState(null, '', '/operations');
   const account = alice();
   if (account.status !== 'authenticated') throw new Error('Expected authenticated fixture');
   const authenticated: AuthState = {
@@ -170,19 +170,31 @@ it('pauses protected navigation reads through an uncertain session and resumes o
 
   hasCookie = true;
   await act(async () => resolveIdentity(authenticated));
-  const activity = await screen.findByRole('tab', { name: 'Activity' }, { timeout: 5000 });
+  const dashboard = await screen.findByRole(
+    'tab',
+    { name: 'Sandboxes & Usage' },
+    { timeout: 5000 },
+  );
   const operationsTabs = () => {
-    fireEvent.click(screen.getByRole('tab', { name: 'Sandboxes & Usage' }));
+    expect(screen.queryByRole('tab', { name: 'Activity' })).toBeNull();
     fireEvent.click(screen.getByRole('tab', { name: 'Platform Settings' }));
-    fireEvent.click(screen.getByRole('link', { name: 'Warm pools' }));
-    fireEvent.click(activity);
+    fireEvent.click(screen.getByRole('link', { name: 'Warm Pools' }));
+    fireEvent.click(dashboard);
   };
   await waitFor(() => expect(paths.map((path) => calls.get(path))).toEqual([1, 1, 1]));
   operationsTabs();
   expect(paths.map((path) => calls.get(path))).toEqual([1, 1, 1]);
 
+  function returnToVisibleTab() {
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    fireEvent(document, new Event('visibilitychange', { bubbles: true }));
+    visibility.mockReturnValue('visible');
+    fireEvent(document, new Event('visibilitychange', { bubbles: true }));
+    visibility.mockRestore();
+  }
+
   hasCookie = false;
-  fireEvent(document, new Event('visibilitychange', { bubbles: true }));
+  returnToVisibleTab();
   operationsTabs();
   await act(async () =>
     resolveIdentity({
@@ -191,7 +203,7 @@ it('pauses protected navigation reads through an uncertain session and resumes o
       reason: 'identity_unavailable',
     }),
   );
-  fireEvent(document, new Event('visibilitychange', { bubbles: true }));
+  returnToVisibleTab();
   operationsTabs();
   expect(paths.map((path) => calls.get(path))).toEqual([1, 1, 1]);
   expect(anonymousRequests).toBe(0);

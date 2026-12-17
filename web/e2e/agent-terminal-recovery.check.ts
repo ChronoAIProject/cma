@@ -83,7 +83,7 @@ for (const theme of ['light', 'dark']) {
       });
       await expect(wait).toHaveCount(0);
       await expect(review).toHaveCount(0);
-      await expect(progress.getByText('Working', { exact: true })).toBeVisible();
+      await expect(progress.getByRole('status')).toHaveText('Working');
       fixture.append({ ...request, revision: 3 });
       await expect(wait).toHaveCount(0);
       fixture.append({ ...request, approval_id: 'ea_browser_second' });
@@ -94,7 +94,7 @@ for (const theme of ['light', 'dark']) {
         failure: { class: 'approval_timeout', detail: 'Synthetic server terminal' },
       });
       await expect(
-        page.getByText('The approval wait timed out. This turn has ended.', { exact: true }),
+        page.getByText('Send a new message if you still need the action.', { exact: true }),
       ).toBeVisible();
       fixture.gap(1, 'reconnected');
       fixture.append({ ...request, revision: 4 });
@@ -253,7 +253,7 @@ for (const theme of ['light', 'dark']) {
           detail: 'Synthetic detail must not select the copy',
         },
       });
-      const terminal = page.getByText('This turn reached its time limit and has ended.', {
+      const terminal = page.getByText('Review what finished before sending another message.', {
         exact: true,
       });
       await expect(terminal).toBeVisible();
@@ -267,7 +267,6 @@ for (const theme of ['light', 'dark']) {
       ).toBeVisible();
       await page.reload();
       await expect(terminal).toBeVisible();
-      await expect(page.getByText(/Repeating a task may repeat effects/)).toBeVisible();
       const retry = page.getByRole('button', { name: 'Review and retry', exact: true });
       await expect(retry).toBeVisible();
       await page.evaluate(
@@ -332,16 +331,20 @@ for (const theme of ['light', 'dark']) {
       ).toBe(true);
       fixture.gap(1, 'reconnected');
       await expect(progress).toBeVisible();
-      fixture.live('text_delta', 'Visible synthetic partial reply');
-      await expect(
-        page.getByText('Visible synthetic partial reply', { exact: true }),
-      ).toBeVisible();
+      fixture.live('text_delta', 'Unverified synthetic reply suffix');
+      const partialNotice = page.getByText('Partial reply · The beginning may be missing.', {
+        exact: true,
+      });
+      const unverifiedSuffix = page.getByText('Unverified synthetic reply suffix', { exact: true });
+      await expect(partialNotice).toHaveCount(0);
+      await expect(unverifiedSuffix).toHaveCount(0);
       await expect(progress).toHaveCount(0);
       const recoverySlot = page.locator('.message-stream__live-recovery-slot');
       const refreshing = recoverySlot.getByText(
         'Live reply may be incomplete. Waiting for recorded output.',
         { exact: true },
       );
+      await expect(refreshing).toHaveCount(0);
       fixture.gap(1);
       await expect(refreshing).toHaveCount(1);
       await expect(refreshing).toBeVisible();
@@ -357,10 +360,9 @@ for (const theme of ['light', 'dark']) {
       fixture.append({ type: 'status_changed', from: 'working', to: 'ready' });
       fixture.gap(null, 'reconnected');
       fixture.gap(null);
-      await expect(page.getByText('Incomplete live output', { exact: true })).toHaveCount(1);
-      await expect(
-        page.getByText('Visible synthetic partial reply', { exact: true }),
-      ).toBeVisible();
+      await expect(page.getByText('Reply incomplete', { exact: true })).toHaveCount(1);
+      await expect(partialNotice).toHaveCount(0);
+      await expect(unverifiedSuffix).toHaveCount(0);
       await expect(recoverySlot).toBeEmpty();
       await expect(page.locator('[data-streaming]')).toHaveCount(0);
       await page.reload();

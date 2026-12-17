@@ -52,9 +52,10 @@ for (const scenario of [
     expect(await initialRead).toMatchObject({ id: boundary.agent.id, status: scenario.initial });
     const toolbarStatus = page.locator('.agent-toolbar__status');
     await expect(toolbarStatus.getByText(scenario.before, { exact: true })).toBeVisible();
-    await expect(toolbarStatus.locator('[data-sandbox-status="active"]')).toHaveText(
-      'Sandbox · Live',
-    );
+    const sandbox = toolbarStatus.getByRole('link', { name: 'Sandbox · Running', exact: true });
+    await expect(sandbox).toHaveText('Sandbox · Running');
+    await expect(sandbox).toHaveAttribute('data-sandbox-status', 'active');
+    await expect(sandbox).toHaveAttribute('href', `/sandboxes/${boundary.sandbox.id}`);
     const taskRow = page
       .locator(`[data-node-id="agent:${boundary.agent.id}"]`)
       .filter({ visible: true });
@@ -210,9 +211,7 @@ for (const scope of ['Shared', 'Synthetic research (Organization)']) {
     }
     titleReads.length = 0;
     await choose(page, 'Agent status filter', 'Preparing');
-    await expect(
-      page.getByText('No Agents match this scope and status on this page.'),
-    ).toBeVisible();
+    await expect(page.getByText('No matching tasks')).toBeVisible();
     expect(requests.at(-1)?.searchParams.get('task_status')).toBe('starting');
     expect(requests.at(-1)?.searchParams.has('status')).toBe(false);
     expect(titleReads).toEqual([]);
@@ -256,6 +255,15 @@ for (const scenario of [
       ready_at: undefined,
       title: 'Preparing Agent',
       sandbox: { ...boundary.agent.sandbox, status: scenario.status },
+      ...(scenario.entry === 'panel'
+        ? {
+            first_message: {
+              state: 'queued',
+              purpose: 'task',
+              queued_at: boundary.agent.created_at,
+            },
+          }
+        : {}),
     };
     boundary.workspace = {
       ...boundary.workspace,
@@ -297,6 +305,11 @@ for (const scenario of [
         },
       });
     });
+    await page.route('**/api/v1/agents/agt_sibling/skills', (route) =>
+      route.request().method() === 'GET'
+        ? route.fulfill({ json: { items: [], pending: false, can_install: true } })
+        : route.fallback(),
+    );
     await page.route('**/api/v1/agents/agt_sibling/channel-usage', (route) =>
       route.fulfill({
         json: {
@@ -350,10 +363,17 @@ for (const scenario of [
       return route.fulfill({ status: 202, json: boundary.sandbox });
     });
     await page.goto(`/agents/${boundary.agent.id}`);
-    const panel = page.getByRole('region', { name: 'Cancel Agent setup' });
-    await expect(panel).toContainText('This removes the environment and all Agents inside it.');
+    const preparation = page.getByRole('region', { name: 'Task preparation' });
+    await expect(page.getByText(/removes the environment and all Agents/)).toHaveCount(0);
     if (scenario.entry === 'panel') {
-      await panel.getByRole('button', { name: 'Cancel setup…', exact: true }).click();
+      const cancellation = preparation.getByRole('button', {
+        name: 'View cancellation options',
+        exact: true,
+      });
+      await expect(preparation.getByText('Setup details', { exact: true })).toBeVisible();
+      await expect(cancellation).toHaveCount(0);
+      await preparation.getByText('Setup details', { exact: true }).click();
+      await cancellation.click();
     } else {
       if (scenario.entry === 'header') {
         await page.getByRole('button', { name: 'More Agent actions', exact: true }).click();
@@ -370,7 +390,7 @@ for (const scenario of [
         await page.getByRole('button', { name: 'Options for Preparing Agent' }).click();
       }
       const review = page.getByRole('menuitem', { name: /^Review environment/ });
-      await expect(review).toContainText('all Agents inside it');
+      await expect(review).toHaveAccessibleName('Review environment');
       await review.click();
     }
     await expect(page).toHaveURL(`/sandboxes/${boundary.sandbox.id}`);
@@ -406,7 +426,9 @@ for (const scenario of [
         'not been confirmed',
       );
       await expect(
-        page.getByRole('alert').filter({ hasText: 'Delete response unavailable' }),
+        page.getByRole('alert').filter({
+          hasText: 'The request could not be confirmed. Check its current status.',
+        }),
       ).toBeVisible();
       expect(deletes).toHaveLength(1);
       await page.reload();
@@ -418,7 +440,9 @@ for (const scenario of [
       expect(deletes).toHaveLength(1);
       await retry.click();
     }
-    await expect(page.getByText('Deleting 1 environment')).toBeVisible();
+    await expect(
+      page.getByRole('list', { name: 'Current notifications' }).getByText('Deleting 1 environment'),
+    ).toBeVisible();
     expect(deletes).toHaveLength(scenario.uncertain ? 2 : 1);
     expect(deletes[0]!.key).toBeTruthy();
     if (scenario.uncertain) expect(deletes[1]).toEqual(deletes[0]);
@@ -428,8 +452,11 @@ for (const scenario of [
     // before the reopened status dialog observes retirement.
     await page.goto('/agent-manager');
     await page.reload();
-    await page.getByRole('button', { name: 'View deletion status', exact: true }).click();
-    const reopen = page.getByRole('button', { name: /View Sandbox deletion status/ });
+    await page
+      .getByRole('list', { name: 'Current notifications' })
+      .getByRole('button', { name: 'Deletion status', exact: true })
+      .click();
+    const reopen = page.getByRole('button', { name: /View deletion status for Sandbox/ });
     await expect(reopen).toBeEnabled();
     if (detailFirst) await page.clock.pauseAt(new Date(Date.now() + 500));
     await reopen.press('Enter');

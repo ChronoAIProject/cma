@@ -11,6 +11,15 @@ const SANDBOX: &str = "/api/v1/sandboxes/fixture";
 const WORKSPACE: &str = "/api/v1/workspaces/fixture";
 pub(super) const READS: [&str; 3] = ["/auth/session", SANDBOX, WORKSPACE];
 
+fn outage_endpoint(fixture: &Fixture, cookie: bool) -> &RwLock<Reply> {
+    // All bearer routes introspect. Ordinary reads skip userinfo.
+    if cookie {
+        &fixture.control.userinfo
+    } else {
+        &fixture.control.introspection
+    }
+}
+
 pub(super) fn application(auth: Arc<AuthState>, calls: Arc<AtomicUsize>) -> Router {
     async fn protected(AuthenticatedCaller(caller): AuthenticatedCaller) -> StatusCode {
         if caller.authorization.allows(Capability::UseOwnSandboxes) {
@@ -130,9 +139,10 @@ async fn protected_reads_preserve_classified_timeouts_and_upstream_outages_then_
             let credentials = credentials(&fixture, cookie).await;
             let calls = Arc::new(AtomicUsize::new(0));
             let app = application(fixture.auth.clone(), calls.clone());
-            let original = fixture.control.userinfo.read().await.clone();
+            let endpoint = outage_endpoint(&fixture, cookie);
+            let original = endpoint.read().await.clone();
             {
-                let mut reply = fixture.control.userinfo.write().await;
+                let mut reply = endpoint.write().await;
                 match fault {
                     "headers_timeout" => reply.delay = Duration::from_secs(1),
                     "http_502" => reply.status = StatusCode::BAD_GATEWAY,
@@ -140,23 +150,28 @@ async fn protected_reads_preserve_classified_timeouts_and_upstream_outages_then_
                 }
             }
             for path in READS {
-                let before = fixture.control.requests.load(Ordering::SeqCst);
-                assert_transient(request(&app, &credentials, Method::GET, path).await, 3);
-                let attempted = fixture.control.requests.load(Ordering::SeqCst) - before;
-                assert!(
-                    (1..=6).contains(&attempted),
-                    "existing three-attempt budget: {attempted}"
+                use super::protected_outage_counts::{dispatches, measured};
+                let (response, metrics) =
+                    measured(request(&app, &credentials, Method::GET, path)).await;
+                assert_transient(response, 3);
+                assert_eq!(
+                    dispatches(&metrics),
+                    3 * (1 + u64::from(cookie || path == "/auth/session")),
+                    "cookie={cookie} fault={fault} path={path}"
                 );
                 assert_eq!(calls.load(Ordering::SeqCst), 0, "{fault} {path}");
             }
-            *fixture.control.userinfo.write().await = original;
+            *endpoint.write().await = original;
             for path in READS {
                 let before = fixture.control.requests.load(Ordering::SeqCst);
                 assert_eq!(
                     request(&app, &credentials, Method::GET, path).await.0,
                     StatusCode::OK
                 );
-                assert_eq!(fixture.control.requests.load(Ordering::SeqCst) - before, 2);
+                assert_eq!(
+                    fixture.control.requests.load(Ordering::SeqCst) - before,
+                    1 + usize::from(cookie || path == "/auth/session")
+                );
             }
             assert_eq!(calls.load(Ordering::SeqCst), READS.len());
             fixture.assert_unchanged(&retained).await;
@@ -198,14 +213,7 @@ async fn protected_failure(cookie: bool, fault: &str) {
     let calls = Arc::new(AtomicUsize::new(0));
     let app = application(fixture.auth.clone(), calls.clone());
     {
-        // Every bearer route uses introspection. Cookie verification also
-        // compares userinfo to the retained owner.
-        let endpoint = if cookie {
-            &fixture.control.userinfo
-        } else {
-            &fixture.control.introspection
-        };
-        let mut reply = endpoint.write().await;
+        let mut reply = outage_endpoint(&fixture, cookie).write().await;
         match fault {
             "malformed" => reply.body = "{".into(),
             "partial" => {
@@ -311,7 +319,8 @@ async fn two_replicas_reject_outages_and_revocation_without_reusing_prior_succes
             );
         }
         calls.store(0, Ordering::SeqCst);
-        fixture.control.userinfo.write().await.status = StatusCode::SERVICE_UNAVAILABLE;
+        let endpoint = outage_endpoint(&fixture, cookie);
+        endpoint.write().await.status = StatusCode::SERVICE_UNAVAILABLE;
         for app in &apps {
             assert_transient(request(app, &credentials, Method::GET, WORKSPACE).await, 3);
             for method in [Method::POST, Method::PATCH, Method::DELETE] {
@@ -320,7 +329,7 @@ async fn two_replicas_reject_outages_and_revocation_without_reusing_prior_succes
         }
         assert_eq!(calls.load(Ordering::SeqCst), 0);
         for status in [StatusCode::UNAUTHORIZED, StatusCode::FORBIDDEN] {
-            fixture.control.userinfo.write().await.status = status;
+            endpoint.write().await.status = status;
             for app in &apps {
                 assert_eq!(
                     request(app, &credentials, Method::GET, WORKSPACE).await.0,
@@ -328,7 +337,7 @@ async fn two_replicas_reject_outages_and_revocation_without_reusing_prior_succes
                 );
             }
         }
-        fixture.control.userinfo.write().await.status = StatusCode::OK;
+        endpoint.write().await.status = StatusCode::OK;
         *fixture.control.introspection.write().await =
             Reply::json(json!({"active": true, "sub": "owner", "permissions": []}));
         for app in &apps {

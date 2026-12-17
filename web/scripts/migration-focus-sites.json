@@ -25,15 +25,15 @@
     "metric": "focus",
     "anchor": "focusTarget ( inputRef . current , { preventScroll : true } )",
     "owner": "caller",
-    "reason": "Editing a suggestion gives focus to the editor input. A restored editable suggestion returns focus to the editor input. A new suggestion selection retains focus on the editor input.",
-    "count": 3
+    "reason": "Editing or restoring a suggestion and undoing a replacement return focus to the editor input.",
+    "count": 2
   },
   {
     "path": "agent/DeliverablePreview.tsx",
     "metric": "focus",
-    "anchor": "focusTarget ( root . current ?. querySelector ( 'button' ) , { preventScroll : true } )",
+    "anchor": "focusTarget ( closeButton . current , { preventScroll : true } )",
     "owner": "caller",
-    "reason": "The preview selects its first control on entry."
+    "reason": "The preview focuses Close when opened."
   },
   {
     "path": "agent/DeliverablePreviewFrame.tsx",
@@ -41,13 +41,6 @@
     "anchor": "focusTarget ( returnFocus . current , { preventScroll : true } )",
     "owner": "caller",
     "reason": "The preview frame restores focus to its opening control."
-  },
-  {
-    "path": "agent/Details.tsx",
-    "metric": "focus",
-    "anchor": "focusTarget ( previous )",
-    "owner": "caller",
-    "reason": "Closing Agent details restores its previous element."
   },
   {
     "path": "agent/EffortSlider.tsx",
@@ -165,9 +158,9 @@
   {
     "path": "operator/Operations.tsx",
     "metric": "focus",
-    "anchor": "focusElement ( tabButtons . current . get ( selectedView . id ) )",
+    "anchor": "focusElement ( tabButtons . current . get ( selectedView . id ) ?? heading . current )",
     "owner": "caller",
-    "reason": "Operations chooses the selected view button after reconfiguration."
+    "reason": "Operations restores focus to the selected tab or the page heading when that tab is absent."
   },
   {
     "path": "preparation/PreparationView.tsx",
@@ -190,14 +183,6 @@
     "anchor": "focusElement ( document . getElementById ( resultId ) )",
     "owner": "caller",
     "reason": "The picker moves from search to the selected result."
-  },
-  {
-    "path": "resources/SharedAgentDetails.tsx",
-    "metric": "focus",
-    "anchor": "focusElement ( previous )",
-    "owner": "caller",
-    "reason": "Closing shared Agent details restores its previous control.",
-    "lint": true
   },
   {
     "path": "routing/RouteBoundary.tsx",
@@ -355,38 +340,37 @@
     "reason": "Closing Sandbox details restores focus and scrolls the row button into view."
   },
   {
-    "path": "usage/metrics/MetricsDashboard.tsx",
+    "path": "usage/metrics/MetricFilters.tsx",
     "metric": "focus",
-    "anchor": "focusTarget ( refreshButtonRef . current , { preventScroll : true } )",
+    "anchor": "focusTarget ( agentField . current , { preventScroll : true } )",
     "owner": "caller",
-    "reason": "The dashboard restores the refresh control after a completed refresh. The dashboard restores the refresh control when switching status panels.",
-    "count": 2
+    "reason": "The Agent filter group holds focus while the report updates its choices."
+  },
+  {
+    "path": "usage/metrics/MetricFilters.tsx",
+    "metric": "focus",
+    "anchor": "focusTarget ( disclosure , { preventScroll : true } )",
+    "owner": "caller",
+    "reason": "The Agent filter returns focus to its picker when the report is ready."
   },
   {
     "path": "usage/metrics/MetricsDashboard.tsx",
     "metric": "focus",
-    "anchor": "focusTarget ( signInLinkRef . current , { preventScroll : true } )",
+    "anchor": "focusTarget ( filtersRef . current , { preventScroll : true } )",
     "owner": "caller",
-    "reason": "The dashboard chooses the sign-in link when refresh detects missing authorization."
+    "reason": "Selecting a Sandbox owner returns focus to the updated report filters."
   },
   {
     "path": "usage/metrics/MetricsDashboard.tsx",
     "metric": "focus",
-    "anchor": "focusTarget ( retryButton , { preventScroll : true } )",
+    "anchor": "focusTarget ( target , { preventScroll : true } )",
     "owner": "caller",
-    "reason": "The dashboard chooses the Retry control after an unsuccessful refresh."
-  },
-  {
-    "path": "usage/metrics/MetricsDashboard.tsx",
-    "metric": "focus",
-    "anchor": "focusTarget ( refreshButton , { preventScroll : true } )",
-    "owner": "caller",
-    "reason": "The dashboard uses Refresh when the Retry control is absent."
+    "reason": "After refresh the dashboard restores the appropriate refresh, retry or sign-in control."
   },
   {
     "path": "usage/metrics/ReportSelector.tsx",
     "metric": "focus",
-    "anchor": "focusTarget ( event . currentTarget . querySelector ( 'button' ) , { preventScroll : true } )",
+    "anchor": "focusTarget ( triggerRef . current , { preventScroll : true } )",
     "owner": "caller",
     "reason": "The selector returns focus to its own button after changing the report selection."
   }

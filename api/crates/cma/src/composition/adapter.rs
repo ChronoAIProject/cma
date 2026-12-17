@@ -75,10 +75,11 @@ pub(super) fn desktop_creation(
     adapter: Arc<dyn layer3_adapter::SandboxAdapter>,
     stores: &crate::store::MongoStores,
 ) -> Result<Arc<layer2_core::sandbox::desktop_creation::DesktopCreationService>, String> {
-    layer2_core::sandbox::desktop_creation::DesktopCreationService::with_runtime_hydrator(
+    layer2_core::sandbox::desktop_creation::DesktopCreationService::with_retained_images(
         adapter.clone(),
         stores.released_runtime.clone(),
         config.desktop_verified_runtime_image.clone(),
+        config.desktop_retained_runtime_images.clone(),
         Some(crate::sandbox::runtime_attachment::RuntimeHydrator::shared(
             adapter,
             &config.deployment_id,
@@ -294,14 +295,9 @@ pub(super) async fn production_adapter(
         .with_shared_runtime_output(config.features.shared_runtime_output)
         .with_native_close_agent_lane(config.features.native_close_agent_lane);
         let transport = match &config.runtime.stale_turn_runtime_digest {
-            Some(digest)
-                if config.features.stale_turn_reconciliation
-                    && config.features.stale_turn_terminal =>
-            {
-                transport
-                    .with_qualified_stale_turn_image(digest.clone())
-                    .map_err(|error| error.to_string())?
-            }
+            Some(digest) if config.features.stale_turn_reconciliation => transport
+                .with_qualified_stale_turn_image(digest.clone())
+                .map_err(|error| error.to_string())?,
             _ => transport,
         };
         let transport = match &config.runtime.staging_sandbox.open_reply_loss {

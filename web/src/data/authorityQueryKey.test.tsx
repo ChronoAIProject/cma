@@ -1,16 +1,18 @@
 import type { AgentBrowserClient } from '@cma/client';
-import { act } from '@testing-library/react';
+import { act, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
+import type { CmaWebClient } from '../api/client';
 import { AGENT_DETAIL, agentClient } from '../test/agent';
 import { renderWithQueryClient } from '../test/query';
 import { useOriginalRequestRead } from './agentAuxiliary/originalRequest';
 import { useBrowserControlPolling } from './agentDetails/browserControlPolling';
 import { useBrowserObservation } from './agentDetails/browserObservation';
 import { useBootstrapRead } from './bootstrapRead';
-import { useProfilePages as usePickerPages } from './profileReads';
-import { useProfilePages, useProfileRead } from './profiles/queries';
+import { useProfilePages, useProfileRead } from './profileReads';
+import { QueryIdentityProvider } from './QueryIdentityProvider';
 import { QueryAuthorityEpoch, QueryIdentityReady } from './queryIdentity';
 import { useRetainedHistory } from './retainedAgentHistory';
+import { deferred } from './testing/deferred.test-support';
 import { useTaskExperience } from './taskExperience';
 import { useTransientRead } from './transientRead';
 
@@ -48,19 +50,19 @@ const protectedReads = [
   {
     name: 'profile detail',
     useRead: () => {
-      useProfileRead(client, ['draft', 'profile'], read);
+      useProfileRead(undefined, client, ['draft', 'profile'], read);
     },
   },
   {
     name: 'profile list',
     useRead: () => {
-      useProfilePages(client, ['owned'], list);
+      useProfilePages(undefined, client, ['owned'], list);
     },
   },
   {
     name: 'profile picker',
     useRead: (viewerId: string) => {
-      usePickerPages(viewerId, client, ['owned'], list);
+      useProfilePages(viewerId, client, ['owned'], list);
     },
   },
   {
@@ -78,12 +80,6 @@ const protectedReads = [
           sandboxId: 'sandbox',
         },
       });
-    },
-  },
-  {
-    name: 'task experience',
-    useRead: (viewerId: string) => {
-      useTaskExperience(client, viewerId);
     },
   },
   {
@@ -164,11 +160,107 @@ it.each(protectedReads)(
   },
 );
 
+it('scopes task experience to viewer and epoch and cancels the previous session on the same key', async () => {
+  type Read = NonNullable<CmaWebClient['taskExperience']>['read'];
+  type Policy = Awaited<ReturnType<Read>>;
+  const first = deferred<Policy>();
+  const second = deferred<Policy>();
+  const third = deferred<Policy>();
+  const fourth = deferred<Policy>();
+  const read = vi
+    .fn<Read>()
+    .mockReturnValueOnce(first.promise)
+    .mockReturnValueOnce(second.promise)
+    .mockReturnValueOnce(third.promise)
+    .mockReturnValueOnce(fourth.promise);
+  const source = agentClient({ taskExperience: { read } });
+  let current: ReturnType<typeof useTaskExperience>;
+  function Consumer({ viewer }: { viewer: string }) {
+    current = useTaskExperience(source, viewer);
+    return null;
+  }
+  function view(viewer: string, epoch: number, lifetime: AbortController) {
+    session.user = viewer;
+    session.signal = lifetime.signal;
+    return (
+      <QueryIdentityProvider epoch={epoch}>
+        <Consumer viewer={viewer} />
+      </QueryIdentityProvider>
+    );
+  }
+  const policy = (viewer: string, admitted: boolean): Policy => ({
+    object: 'cma.ui.task_experience',
+    schema_version: 1,
+    account_id: viewer,
+    capabilities: {
+      task_home_admission: admitted,
+      suggested_followup_admission: false,
+      desktop_enable: false,
+      browser_takeover: false,
+      replay_presentation: false,
+    },
+  });
+  let lifetime = new AbortController();
+  const rendered = renderWithQueryClient(view('viewer-a', 4, lifetime));
+  const key = (viewer: string, epoch: number) => {
+    const scoped = rendered.queryClient
+      .getQueryCache()
+      .getAll()
+      .find(
+        ({ queryKey }) =>
+          queryKey[0] === viewer && queryKey[1] === epoch && queryKey[6] === 'task-experience',
+      )?.queryKey;
+    expect(scoped).toEqual([
+      viewer,
+      epoch,
+      'scheduled-read',
+      'manager',
+      'account',
+      viewer,
+      'task-experience',
+      expect.any(Number),
+    ]);
+    return scoped;
+  };
+  await waitFor(() => expect(read).toHaveBeenCalledOnce());
+  const a4 = key('viewer-a', 4);
+  await act(async () => lifetime.abort());
+  expect(read.mock.calls[0]?.[0]?.signal?.aborted).toBe(true);
+
+  lifetime = new AbortController();
+  rendered.rerender(view('viewer-b', 4, lifetime));
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+  expect(key('viewer-b', 4)).not.toEqual(a4);
+  await act(async () => first.resolve(policy('viewer-a', true)));
+  expect(current!).toMatchObject({ confirmed: false, task_home_admission: false });
+  await act(async () => lifetime.abort());
+  expect(read.mock.calls[1]?.[0]?.signal?.aborted).toBe(true);
+
+  lifetime = new AbortController();
+  rendered.rerender(view('viewer-a', 5, lifetime));
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(3));
+  const a5 = key('viewer-a', 5);
+  expect(a5).not.toEqual(a4);
+  await act(async () => lifetime.abort());
+  expect(read.mock.calls[2]?.[0]?.signal?.aborted).toBe(true);
+
+  rendered.rerender(view('viewer-a', 5, new AbortController()));
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(4));
+  expect(key('viewer-a', 5)).toEqual(a5);
+  await act(async () => {
+    second.resolve(policy('viewer-b', true));
+    third.resolve(policy('viewer-a', true));
+  });
+  expect(current!).toMatchObject({ confirmed: false, task_home_admission: false });
+  await act(async () => fourth.resolve(policy('viewer-a', false)));
+  expect(current!).toMatchObject({ confirmed: true, task_home_admission: false });
+});
+
 it('gives the same profile read independent keys across API sources', () => {
   session.user = 'viewer-a';
   session.signal = new AbortController().signal;
   function View({ source }: { source: object }) {
-    useProfileRead(source, ['draft', 'profile'], read);
+    useProfileRead(undefined, source, ['draft', 'profile'], read);
     return null;
   }
   const { queryClient } = renderWithQueryClient(

@@ -350,6 +350,7 @@ async fn admin_idempotency_reuses_operation_claims_for_three_state_lifecycle() {
         assert_eq!(
             store
                 .tx_transition_pool_status(&PoolStatusTransitionInput {
+                    expected_selected: None,
                     pool_id: "cold-agent-1".into(),
                     expected_revision: store
                         .get_target("cold-agent-1")

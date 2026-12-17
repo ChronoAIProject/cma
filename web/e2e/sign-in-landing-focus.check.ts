@@ -97,9 +97,12 @@ for (const width of [390, 1600]) {
 
       try {
         await page.goto('/');
-        const loading = page.getByRole('status').filter({ hasText: /^Loading$/ });
+        const loading = page.getByRole('status', { name: 'Loading', exact: true });
         await expect(loading).toBeInViewport({ ratio: 1 });
-        await expect(loading.locator('img, canvas')).toHaveCount(0);
+        await expect(loading.locator('canvas, .agent-mascot')).toHaveCount(0);
+        await expect(loading.locator('.shell-loading__brand img:visible')).toHaveCount(
+          width === 390 ? 0 : 1,
+        );
         expect(await loading.evaluate((node) => node.getAnimations({ subtree: true }))).toEqual([]);
         await page.screenshot({ path: info.outputPath('auth-check.png') });
       } finally {

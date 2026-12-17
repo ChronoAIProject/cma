@@ -15,7 +15,7 @@ pub(super) trait AgentScheduleWork: Send + Sync {
         now: SystemTime,
         limit: u16,
         scope: &WorkScope<'_>,
-    ) -> Result<Vec<Candidate>, SandboxStoreError>;
+    ) -> Result<(Vec<Candidate>, bool), SandboxStoreError>;
     async fn workspace_wait_retry_superseded(&self, _id: &AgentId, _revision: u64) -> bool {
         false
     }
@@ -54,12 +54,12 @@ impl AgentScheduleWork for AgentWorker {
         now: SystemTime,
         limit: u16,
         scope: &WorkScope<'_>,
-    ) -> Result<Vec<Candidate>, SandboxStoreError> {
+    ) -> Result<(Vec<Candidate>, bool), SandboxStoreError> {
         let result = layer2_core::diagnostic_context::DiagnosticContext::background("scheduler")
-            .scope(self.due_work_in(now, limit, scope))
+            .scope(self.due_page_in(now, limit, scope))
             .await;
         let outcome = match &result {
-            Ok(rows) => {
+            Ok((rows, _)) => {
                 metrics::counter!("cma_worker_discovery_rows_total", "worker" => "agent")
                     .increment(rows.len() as u64);
                 "ok"
@@ -167,6 +167,7 @@ impl ScheduledWork {
                 TaskKind::Agent(candidate) => {
                     let id = &candidate.id;
                     self.in_flight.remove(id);
+                    let offered_while_busy = self.due_while_in_flight.remove(id);
                     if admitted.is_some()
                         && scope.as_ref().is_some_and(|scope| scope.accepts(candidate))
                     {
@@ -185,7 +186,17 @@ impl ScheduledWork {
                         }
                         Ok((_, Ok(TaskOutput::Agent(ScheduleOutcome::Completed)))) => {
                             self.claim_retries.finish(id);
-                            ("completed", "none", None)
+                            if offered_while_busy {
+                                // A page offered this Agent while its operation held
+                                // the slot and spent that wake. The operation is done,
+                                // so ask for the page again. An attempt that did no
+                                // work asks for nothing: it cannot have made work due.
+                                let (wake, hint_id) =
+                                    self.submit_rediscovery(&task.attempt, admitted);
+                                ("completed", wake, hint_id)
+                            } else {
+                                ("completed", "none", None)
+                            }
                         }
                         Ok((
                             _,
@@ -230,16 +241,25 @@ impl ScheduledWork {
                     }
                 }
             }
-            Ok((_, Ok(TaskOutput::Due(candidates)))) => {
+            Ok((_, Ok(TaskOutput::Due(candidates, more)))) => {
                 let Some(scope) = scope else { return };
                 if !metadata.as_ref().is_some_and(|task| matches!(task.kind, TaskKind::Due(revision) if revision == scope.placement_revision)) { return; }
+                if let Some(wake) = admitted.filter(|_| more) {
+                    wake.notify_one();
+                }
                 self.enqueued_at = Instant::now();
                 self.queued_discovery_id = metadata.as_ref().map(|task| task.attempt.id());
-                self.queued = candidates
-                    .into_iter()
-                    .take(usize::from(MAX_PAGE_SIZE))
-                    .filter(|candidate| scope.accepts(candidate) && !self.in_flight.contains(&candidate.id))
-                    .collect();
+                self.queued.clear();
+                for candidate in candidates.into_iter().take(usize::from(MAX_PAGE_SIZE)) {
+                    if !scope.accepts(&candidate) {
+                        continue;
+                    }
+                    if self.in_flight.contains(&candidate.id) {
+                        self.due_while_in_flight.insert(candidate.id);
+                    } else {
+                        self.queued.push_back(candidate);
+                    }
+                }
             }
             Ok((_, Ok(TaskOutput::Completed(completed)))) => {
                 if metadata.as_ref().is_some_and(|task| {

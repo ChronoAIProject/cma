@@ -307,6 +307,54 @@ pub(super) fn workspace_admission(workspace: Workspace) -> WorkspaceAdmission {
     }
 }
 
+pub(in crate::store) async fn publish_fixture_workspace_ready(
+    store: &crate::store::MongoSandboxStore,
+    parent: &layer2_core::sandbox::Sandbox,
+    id: &layer2_core::WorkspaceId,
+) -> layer2_core::sandbox::Workspace {
+    use layer2_core::sandbox::store::{
+        ClaimedWork, SandboxStore, WorkAuthority, WorkspaceStore, WorkspaceWorkerStore,
+        WORK_LEASE_SECONDS,
+    };
+    use std::time::{Duration, SystemTime};
+
+    let current = store.get_sandbox(&parent.id).await.unwrap().unwrap();
+    assert_eq!(current.owner, parent.owner);
+    let parent = &current;
+    let begun = tokio::time::Instant::now();
+    let clock = SystemTime::now();
+    let now = layer2_core::rfc3339_at(clock);
+    let expires = layer2_core::rfc3339_at(clock + Duration::from_secs(WORK_LEASE_SECONDS));
+    let claimed = store
+        .claim_workspace_work(id, "fixture-workspace-worker", now.clone(), expires.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    let authority = WorkAuthority::new(ClaimedWork::Workspace(Box::new(claimed.clone())), begun)
+        .with_parent(parent.clone())
+        .unwrap();
+    let published = store
+        .scope_workspace_publication(Box::pin(authority.run(
+            async {
+                let (lease, _) = store.workspace_operation(&claimed).await?;
+                store
+                    .pin_workspace_effect_target(&claimed, &lease, parent, &[])
+                    .await?;
+                let mut initialized = claimed.clone();
+                initialized.record_resolved_commit("a".repeat(40)).unwrap();
+                let ready = store
+                    .publish_workspace_initialization(&claimed, parent, &lease, initialized, &now)
+                    .await?;
+                Ok(ready.status == layer2_core::sandbox::WorkspaceStatus::Ready)
+            },
+            || store.renew_workspace_authority(&claimed, &now, &expires),
+        )))
+        .await
+        .unwrap();
+    assert!(published);
+    store.get_workspace(id).await.unwrap().unwrap()
+}
+
 pub(in crate::store) fn ready_workspace(parent: &Sandbox, id: &str, name: &str) -> Workspace {
     let mut workspace = workspace(parent, id, name);
     workspace.resolved_commit = Some("a".repeat(40));

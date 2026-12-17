@@ -3,6 +3,7 @@ import { Presence } from '../ui/Presence';
 import { useEffect, useRef, useState } from 'react';
 import type { TriggerDocument, TriggerPlacement } from '@cma/client';
 import type { CommandOptions } from '../api/client';
+import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
 import { FormField } from '../ui/forms/FormField';
@@ -50,7 +51,10 @@ export function Placements({
   readonly onEdit: (value: SourceDraft) => void;
   readonly onValidation: (error?: SourceError) => void;
   readonly disabled: boolean;
-  readonly prepareDraftSave: () => (options: CommandOptions) => Promise<TriggerDocument>;
+  readonly prepareDraftSave: () => (
+    options: CommandOptions,
+    progress: (document: TriggerDocument) => void,
+  ) => Promise<TriggerDocument>;
   readonly onCreateWithSource?: () => void;
   readonly onChange: (document: TriggerDocument) => void;
   readonly onSavedDraft: (document: TriggerDocument) => void;
@@ -99,12 +103,11 @@ export function Placements({
     const saveDraft = prepareDraftSave();
     const source = { ...sourceDraft };
     void command.submit(async (options, report) => {
-      const saved = await saveDraft({
-        ...options,
-        idempotencyKey: `${options.idempotencyKey}:draft`,
-      });
+      const saved = await saveDraft(
+        { ...options, idempotencyKey: `${options.idempotencyKey}:draft` },
+        report,
+      );
       options.signal?.throwIfAborted();
-      if (saved !== document) report(saved);
       const next = await appendSource(client, saved, source, options);
       return { document: next, added: true };
     });
@@ -144,6 +147,8 @@ export function Placements({
               />
             ) : (
               <Button
+                variant="ghost"
+                size="sm"
                 icon={<IconTrashOutline16 />}
                 aria-label={`Remove ${placement.label || placement.source_url}`}
                 title="Remove placement"
@@ -194,24 +199,47 @@ export function Placements({
           );
         })}
       </div>
-      <Button icon={<IconPlusOutline16 />} disabled={locked || sources.length >= 32} onClick={add}>
-        Add source URL
-      </Button>
-      {hasDraft ? (
-        <Button ref={itemRef('discard')} disabled={locked} onClick={() => onEdit(emptySourceDraft)}>
-          Discard pending source
+      <div className="trigger-inline-actions">
+        <Button
+          variant="outline"
+          size="sm"
+          icon={<IconPlusOutline16 />}
+          disabled={locked || sources.length >= 32}
+          onClick={add}
+        >
+          Add source URL
         </Button>
-      ) : null}
+        {hasDraft ? (
+          <Button
+            ref={itemRef('discard')}
+            variant="outline"
+            size="sm"
+            disabled={locked}
+            onClick={() => onEdit(emptySourceDraft)}
+          >
+            Discard pending source
+          </Button>
+        ) : null}
+      </div>
       <Presence>
         {command.failure === undefined || command.failure.conflict ? null : (
-          <div role="alert">
-            <p>{command.failure.message}</p>
-            {command.failure.uncertain ? (
-              <Button disabled={command.pending} onClick={command.retry}>
-                Retry original request
-              </Button>
-            ) : null}
-          </div>
+          <Alert
+            tone="error"
+            actions={
+              command.failure.uncertain ? (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={command.pending}
+                  onClick={command.retry}
+                >
+                  Retry original request
+                </Button>
+              ) : undefined
+            }
+          >
+            {command.failure.message}
+          </Alert>
         )}
       </Presence>
       <p className="trigger-caption">

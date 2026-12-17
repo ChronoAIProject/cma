@@ -50,6 +50,7 @@ export function PlanCard({
   const { completed, currentIndex, multiple, known, summary } = reportedPlanProgress(plan);
   const acceptance = taskAcceptanceLabel(taskAcceptance);
   const reason = taskAcceptanceReason(taskAcceptance);
+  const showOutcome = !active && (acceptance !== undefined || outcome !== 'interrupted');
   return (
     <section
       className="plan-card"
@@ -63,7 +64,7 @@ export function PlanCard({
           Plan
         </span>
         <AsyncStatus className="plan-card__status" live="polite" aria-atomic="true">
-          {active ? null : (
+          {showOutcome ? (
             <span className="plan-card__summary">
               {acceptance
                 ? [acceptance, reason].filter(Boolean).join(' · ')
@@ -75,12 +76,10 @@ export function PlanCard({
                       : 'Turn ended · Check plan progress and output.'
                   : outcome === 'failed'
                     ? 'Response failed'
-                    : outcome === 'interrupted'
-                      ? 'Response cancelled'
-                      : 'Outcome unknown'}
+                    : 'Outcome unknown'}
             </span>
-          )}
-          {active || !known || completed !== plan.entries.length ? (
+          ) : null}
+          {!showOutcome || !known || completed !== plan.entries.length ? (
             <span className="plan-card__summary">{summary}</span>
           ) : null}
           {known ? null : <span className="plan-card__current">Progress unknown</span>}

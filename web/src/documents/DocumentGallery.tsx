@@ -43,14 +43,19 @@ export function DocumentGallery({
               </small>
             </div>
           </a>
-          {deletionAvailable && document.access === 'owner' && document.owner_subject === viewer ? (
-            <Button
-              size="sm"
-              aria-label={`Delete ${document.title}`}
-              onClick={() => onDelete(document)}
-            >
-              Delete
-            </Button>
+          {deletionAvailable ? (
+            <div className="document-gallery__actions">
+              {document.access === 'owner' && document.owner_subject === viewer ? (
+                <Button
+                  variant="danger"
+                  size="sm"
+                  aria-label={`Delete ${document.title}`}
+                  onClick={() => onDelete(document)}
+                >
+                  Delete
+                </Button>
+              ) : null}
+            </div>
           ) : null}
         </div>
       ))}

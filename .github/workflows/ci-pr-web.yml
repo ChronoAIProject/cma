@@ -21,6 +21,16 @@ jobs:
   changes:
     name: "4.1 Select changes"
     uses: "./.github/workflows/ci-track-selection.yml"
+  web:
+    name: "4.2 Required Web tests"
+    needs: ["changes"]
+    if: "needs.changes.outputs.web == 'true'"
+    uses: "./.github/workflows/ci-web-required.yml"
+  web-qualification:
+    name: "4.4 Web qualification"
+    needs: ["changes"]
+    if: "needs.changes.outputs.web == 'true'"
+    uses: "./.github/workflows/ci-web.yml"
   web-images:
     name: "4.3 Web image"
     needs:
@@ -36,6 +46,7 @@ jobs:
     name: "CI / Web"
     needs:
       - "changes"
+      - "web"
       - "web-images"
     if: "always()"
     runs-on: "ubuntu-latest"
@@ -43,6 +54,9 @@ jobs:
     steps:
       -
         uses: "actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09"
+      -
+        name: "Validate Web qualification wiring"
+        run: "ruby .github/scripts/web-ci-workflow-contract.rb check"
       -
         name: "Validate track result"
         env:

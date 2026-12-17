@@ -29,7 +29,7 @@ const permissions = {
   exportHistory: true,
 };
 
-it('retains accepted status and hierarchy through older reads, using the existing refresh loop', async () => {
+it('retains accepted status and hierarchy through older reads, through the shared lifecycle reader', async () => {
   vi.useFakeTimers();
   let sandbox: SandboxDetail = { ...sandboxFixture(), owner: 'owner', runtimeUpdate: update };
   const readSandbox = vi.fn(async () => sandbox);
@@ -55,8 +55,8 @@ it('retains accepted status and hierarchy through older reads, using the existin
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Update runtime' })));
   expect(screen.getByText('Runtime update queued')).toBeVisible();
   expect(screen.getByRole('link', { name: 'Agent one', hidden: true })).toBe(agent);
-  expect(readSandbox).toHaveBeenCalledTimes(1);
-  await act(() => vi.advanceTimersByTimeAsync(5000));
+  expect(readSandbox).toHaveBeenCalledTimes(2);
+  await act(() => vi.advanceTimersByTimeAsync(1999));
   expect(screen.getByText('Runtime update queued')).toBeVisible();
   expect(readSandbox).toHaveBeenCalledTimes(2);
   sandbox = {
@@ -65,11 +65,11 @@ it('retains accepted status and hierarchy through older reads, using the existin
     revision: 7,
     runtimeUpdate: { ...update, state: 'updating', canUpdate: false },
   };
-  await act(() => vi.advanceTimersByTimeAsync(5000));
+  await act(() => vi.advanceTimersByTimeAsync(1));
   expect(screen.getByText('Updating your runtime')).toBeVisible();
   expect(screen.getByRole('link', { name: 'Agent one', hidden: true })).toBe(agent);
   expect(readSandbox).toHaveBeenCalledTimes(3);
-  await act(() => vi.advanceTimersByTimeAsync(1500));
+  await act(() => vi.advanceTimersByTimeAsync(2000));
   expect(readSandbox).toHaveBeenCalledTimes(4);
 });
 
@@ -91,7 +91,7 @@ it('does not expose runtime update controls to a viewer who is not the owner', a
     />,
   );
   await act(async () => {});
-  fireEvent.click(screen.getByRole('tab', { name: 'Machine' }));
+  expect(screen.getByRole('heading', { name: 'Sandbox unavailable' })).toBeVisible();
   expect(screen.queryByRole('region', { name: 'Runtime' })).not.toBeInTheDocument();
   expect(updateSandboxRuntime).not.toHaveBeenCalled();
 });
@@ -141,7 +141,7 @@ it('allows retry of the retained failed target while the Sandbox remains rotatin
   expect(screen.getByRole('link', { name: 'Agent one', hidden: true })).toBe(agent);
 });
 
-it('keeps a parked conversation paused through a refused retry and shows the owner request ID', async () => {
+it('keeps a parked conversation paused through a refused retry without rendering the owner request ID', async () => {
   const parent = sandboxFixture('active');
   const parked = {
     ...parent,
@@ -212,9 +212,9 @@ it('keeps a parked conversation paused through a refused retry and shows the own
   expect(runtime.getByRole('alert')).toHaveTextContent(
     'Recovery could not start. Contact your deployment operator if retry keeps failing.',
   );
-  expect(runtime.getByText('request-recovery')).not.toBeVisible();
+  expect(runtime.queryByText('request-recovery')).not.toBeInTheDocument();
   fireEvent.click(runtime.getByText('Technical details', { selector: 'summary' }));
-  expect(runtime.getByText('request-recovery')).toBeVisible();
+  expect(runtime.queryByText('request-recovery')).not.toBeInTheDocument();
   expect(runtime.getByText('Current runtime').nextElementSibling).toHaveTextContent(
     update.currentVersion!,
   );
@@ -334,14 +334,14 @@ it.each([
         screen.queryByText('Your existing home disk, files and conversations are preserved.'),
       ).not.toBeInTheDocument();
     if (status === 'retired') expect(runtime).toHaveTextContent('no longer running');
-    expect(screen.getByText('sbx_1', { selector: 'code' })).not.toBeVisible();
+    expect(screen.queryByText('sbx_1', { selector: 'code' })).not.toBeInTheDocument();
     expect(
       screen
         .getAllByText(update.latestVersion, { selector: 'code' })
         .every((node) => !node.closest('details')?.open),
     ).toBe(true);
     fireEvent.click(screen.getByText('Technical details', { selector: 'summary' }));
-    expect(screen.getByText('sbx_1', { selector: 'code' })).toBeVisible();
+    expect(screen.queryByText('sbx_1', { selector: 'code' })).not.toBeInTheDocument();
     expect(updateSandboxRuntime).not.toHaveBeenCalled();
   },
 );
@@ -351,12 +351,12 @@ it('removes the healthy runtime claim after a read fails and retains diagnostic 
   const readSandbox = vi
     .fn()
     .mockResolvedValueOnce({ ...sandboxFixture(), owner: 'owner', runtimeUpdate: currentRuntime })
-    .mockRejectedValue(new Error('Read unavailable'));
+    .mockRejectedValue(new ApiError(503, 'Read unavailable'));
   render(ownerPage(agentClient({ readSandbox })));
   await act(async () => {});
   fireEvent.click(screen.getByRole('tab', { name: 'Machine' }));
   expect(screen.getByText('Runtime updated')).toBeVisible();
-  await act(() => vi.advanceTimersByTimeAsync(5000));
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
   expect(screen.getByText('Runtime status unavailable')).toBeVisible();
   expect(screen.queryByText('Runtime updated')).not.toBeInTheDocument();
   expect(
@@ -366,6 +366,42 @@ it('removes the healthy runtime claim after a read fails and retains diagnostic 
   expect(
     screen.getAllByText(update.latestVersion).every((node) => node.closest('details')?.open),
   ).toBe(true);
+});
+
+it('resumes observing an admitted owner update after a status connection loss', async () => {
+  vi.useFakeTimers();
+  const original = { ...sandboxFixture(), owner: 'owner', runtimeUpdate: update };
+  let disconnect!: (error: TypeError) => void;
+  const readSandbox = vi
+    .fn()
+    .mockResolvedValueOnce(original)
+    .mockImplementationOnce(
+      () =>
+        new Promise<SandboxDetail>((_resolve, reject) => {
+          disconnect = reject;
+        }),
+    )
+    .mockResolvedValue({ ...original, revision: 7, runtimeUpdate: currentRuntime });
+  const updateSandboxRuntime = vi.fn().mockResolvedValue({
+    revision: 6,
+    runtimeUpdate: { ...update, state: 'queued', canUpdate: false },
+  });
+  render(ownerPage(agentClient({ readSandbox, updateSandboxRuntime })));
+  await act(async () => {});
+  fireEvent.click(screen.getByRole('tab', { name: 'Machine' }));
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Update runtime' })));
+  expect(screen.getByText('Runtime update queued')).toBeVisible();
+  expect(readSandbox).toHaveBeenCalledTimes(2);
+
+  await act(() => vi.advanceTimersByTimeAsync(5000));
+  await act(async () => disconnect(new TypeError('Connection lost')));
+  expect(screen.getByText(/Reconnecting to status updates/)).toBeVisible();
+  expect(screen.queryByText('Runtime updated')).not.toBeInTheDocument();
+
+  await act(() => vi.advanceTimersByTimeAsync(5000));
+  expect(screen.getByText('Runtime updated')).toBeVisible();
+  expect(readSandbox.mock.calls.map(([id]) => id)).toEqual(['sbx_1', 'sbx_1', 'sbx_1']);
+  expect(updateSandboxRuntime).toHaveBeenCalledTimes(1);
 });
 
 it('retains an unconfirmed update through retirement and retries only the original target and key', async () => {
@@ -385,9 +421,11 @@ it('retains an unconfirmed update through retirement and retries only the origin
     revision: 7,
     runtimeUpdate: { ...currentRuntime, latestVersion: 'registry.example/runtime:newer' },
   };
-  await act(() => vi.advanceTimersByTimeAsync(5000));
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
   expect(screen.getByText('Environment retired')).toBeVisible();
-  expect(screen.getByRole('alert')).toHaveTextContent('The update request is not yet confirmed.');
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    'We couldn’t confirm the update. Check its status again.',
+  );
   view.rerender(ownerPage(client, true));
   expect(screen.getByRole('button', { name: 'Retry update request' })).toBeDisabled();
   view.rerender(ownerPage(client));

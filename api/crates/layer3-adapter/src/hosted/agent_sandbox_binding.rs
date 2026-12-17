@@ -7,6 +7,30 @@ use std::time::Duration;
 
 pub(super) const MAX_ASSIGNMENTS: usize = 1024;
 
+#[derive(Clone, Copy)]
+pub(super) enum Readiness<'a> {
+    Standard,
+    Revive,
+    Upgrade(&'a crate::agent_sandbox::TargetStartupExpectation),
+}
+
+impl<'a> Readiness<'a> {
+    fn wait(
+        self,
+    ) -> (
+        Duration,
+        Option<&'a crate::agent_sandbox::TargetStartupExpectation>,
+    ) {
+        match self {
+            // Node provisioning, retained disk attachment and the pinned image
+            // pull can run serially before the original conversations reopen.
+            Self::Revive => (Duration::from_secs(420), None),
+            Self::Standard => (Duration::from_secs(180), None),
+            Self::Upgrade(target) => (Duration::from_secs(180), Some(target)),
+        }
+    }
+}
+
 pub(super) struct Assignment {
     pub(super) pod: PodBinding,
     pub(super) request: ProviderSandboxRequest,
@@ -25,7 +49,10 @@ impl PartialEq for Assignment {
 impl Eq for Assignment {}
 
 impl Assignment {
-    fn for_request(pod: &PodBinding, request: &ProviderSandboxRequest) -> Result<Option<Self>> {
+    pub(super) fn for_request(
+        pod: &PodBinding,
+        request: &ProviderSandboxRequest,
+    ) -> Result<Option<Self>> {
         if pod
             .runtime_container_id
             .as_deref()
@@ -74,7 +101,8 @@ impl AgentSandboxBackend {
                 Err(error) => return Err(error),
             }
         } else {
-            self.wait_ready_with_breaker(handle, None, None).await?
+            self.wait_ready_with_breaker(handle, Readiness::Standard, None)
+                .await?
         };
         timing.completed("wait_ready");
         if let Some(until) = request.funded_until {
@@ -191,7 +219,7 @@ impl AgentSandboxBackend {
                 "fallback_readiness",
                 timed(
                     Stage::NativeReadiness,
-                    self.wait_ready_with_breaker(handle, None, None),
+                    self.wait_ready_with_breaker(handle, Readiness::Standard, None),
                 ),
             )
             .await?;
@@ -305,17 +333,13 @@ impl AgentSandboxBackend {
     pub(super) async fn wait_ready_with_breaker(
         &self,
         handle: &RuntimeHandle,
-        target: Option<&crate::agent_sandbox::TargetStartupExpectation>,
+        readiness: Readiness<'_>,
         resumed_generation: Option<u64>,
     ) -> Result<(DynamicObject, Pod, PodBinding)> {
+        let (timeout, target) = readiness.wait();
         match self
             .client
-            .wait_ready_for_target_generation(
-                handle,
-                Duration::from_secs(180),
-                target,
-                resumed_generation,
-            )
+            .wait_ready_for_target_generation(handle, timeout, target, resumed_generation)
             .await?
         {
             crate::agent_sandbox::WaitReadyOutcome::Ready(ready) => Ok(ready),

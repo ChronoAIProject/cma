@@ -82,6 +82,7 @@ impl EncodedBatch {
         })
     }
 
+    #[cfg(test)]
     pub fn new(head: &Head, entries: &[AgentLogEntry]) -> Result<Self, SandboxStoreError> {
         Self::for_turn(head, entries, None)
     }
@@ -205,9 +206,10 @@ pub(super) fn plan(
 pub(in crate::store) fn needs_normal_rollover(
     head: &Head,
     entries: &[AgentLogEntry],
+    active_turn: Option<u64>,
 ) -> Result<bool, SandboxStoreError> {
     head.validate()?;
-    let batch = EncodedBatch::new(head, entries)?;
+    let batch = EncodedBatch::for_turn(head, entries, active_turn)?;
     if !fits(0, 0, &batch, AppendCapacity::Normal) {
         return Err(capacity());
     }

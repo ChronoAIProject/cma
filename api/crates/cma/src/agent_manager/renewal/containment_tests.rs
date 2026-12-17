@@ -2,6 +2,123 @@ use super::*;
 use layer2_core::agent_ownership::{MaintenancePolicy, RetirementIntent};
 
 #[tokio::test(start_paused = true)]
+async fn membership_renewal_starts_at_three_seconds_in_both_modes() {
+    for policy in [
+        MaintenancePolicy::Legacy,
+        MaintenancePolicy::ContainFailures,
+    ] {
+        let store = DelayedStore::new(Duration::ZERO);
+        let coordinator =
+            OwnershipCoordinator::register_with_policy(store.clone(), test_member(), false, policy)
+                .await
+                .unwrap();
+        let started = Instant::now();
+        let mut renewal = Box::pin(run(coordinator, |_| async { Ok(()) }));
+        assert!(futures_util::poll!(&mut renewal).is_pending());
+        tokio::time::advance(Duration::from_millis(2_999)).await;
+        assert!(futures_util::poll!(&mut renewal).is_pending());
+        assert_eq!(store.heartbeat_attempts(), 0);
+        tokio::time::advance(Duration::from_millis(1)).await;
+        assert!(futures_util::poll!(&mut renewal).is_pending());
+        assert_eq!(
+            *store.heartbeat_starts.lock().unwrap(),
+            [started + Duration::from_secs(3)]
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn batch_drain_settles_a_refused_acquisition_without_publishing_its_owner() {
+    let store = DelayedStore::new(Duration::ZERO);
+    let coordinator = OwnershipCoordinator::prepare_with_policy_options(
+        store.clone(),
+        test_member(),
+        false,
+        MaintenancePolicy::ContainFailures,
+        true,
+    );
+    coordinator.activate().await.unwrap();
+    let id = AgentId("pending".into());
+    let target = store.placement_target(&id).await.unwrap().unwrap();
+    store
+        .inner
+        .set_parent(id.clone(), layer2_core::SandboxId("changed".into()));
+    assert!(matches!(
+        coordinator.acquire_target(&target).await,
+        Err(OwnershipError::Stale)
+    ));
+    // The caller disconnects just after the coordinator takes custody.
+    {
+        let pending = coordinator.acquire_target(&target);
+        tokio::pin!(pending);
+        assert!(futures_util::poll!(&mut pending).is_pending());
+    }
+    coordinator.stop_admission();
+    coordinator
+        .quiesce_drain(Instant::now() + Duration::from_secs(1))
+        .await
+        .unwrap();
+    assert!(store.owner(&id).await.unwrap().is_none());
+    assert!(coordinator.owned().await.is_empty());
+    assert!(matches!(
+        coordinator.acquire(&id).await,
+        Err(OwnershipError::Stale)
+    ));
+}
+
+#[tokio::test(start_paused = true)]
+async fn recovery_keeps_the_renewal_receipt_but_an_aborted_write_stays_unconfirmed() {
+    use layer2_core::sandbox::store::InMemorySandboxStore;
+
+    for abort in [false, true] {
+        let store = DelayedStore::new(Duration::from_millis(250));
+        let coordinator = OwnershipCoordinator::register_with_policy(
+            store.clone(),
+            test_member(),
+            false,
+            MaintenancePolicy::ContainFailures,
+        )
+        .await
+        .unwrap();
+        let manager = AgentManager::for_test(
+            coordinator.clone(),
+            Arc::new(InMemorySandboxStore::default()),
+            Arc::new(LiveAgentRegistry::default()),
+        );
+        manager
+            .register_lifecycle(crate::agent_lifecycle::LifecycleDrain::new(1))
+            .unwrap();
+        let id = AgentId("recovering".into());
+        let authority = coordinator.acquire(&id).await.unwrap().unwrap();
+        tokio::time::advance(Duration::from_millis(HEARTBEAT_INTERVAL_MS)).await;
+        // Drop the supervisor's waiter after the heartbeat, during renewal.
+        assert!(
+            tokio::time::timeout(Duration::from_millis(100), coordinator.maintain())
+                .await
+                .is_err()
+        );
+        manager.stop_admission();
+        let until = Instant::now() + Duration::from_secs(2);
+        if abort {
+            coordinator.abort_operations_until(until).await.unwrap();
+        }
+        manager.join_recovering_supervisor(until).await.unwrap();
+        let result = coordinator.quiesce_drain(until).await;
+        assert_eq!(result.is_err(), abort);
+        assert_eq!(
+            store.calls.lock().unwrap().contains_key(id.as_str()),
+            !abort
+        );
+        assert!(!authority.is_current());
+        assert!(coordinator.local(&id).await.is_none());
+        assert_eq!(
+            store.owner(&id).await.unwrap().unwrap().token,
+            authority.token
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn periodic_cleanup_progresses_while_heartbeat_is_unavailable() {
     let store = DelayedStore::new(Duration::from_millis(25));
     store.unavailable_heartbeats.store(20, Ordering::SeqCst);
@@ -58,14 +175,15 @@ async fn periodic_cleanup_progresses_while_heartbeat_is_unavailable() {
     tokio::time::sleep(Duration::from_millis(9_001)).await;
     let observations = observations.lock().unwrap().clone();
     assert!(observations.len() >= 3);
-    assert_eq!(observations[0].0 - started, Duration::from_secs(3));
+    let period = Duration::from_millis(HEARTBEAT_INTERVAL_MS);
+    assert_eq!(observations[0].0 - started, period);
     let seen: std::collections::BTreeSet<_> = observations
         .iter()
         .flat_map(|(_, ids)| ids.iter().cloned())
         .collect();
     assert_eq!(seen.len(), 9);
     for pair in observations.windows(2) {
-        assert!(pair[1].0 - pair[0].0 <= Duration::from_secs(3));
+        assert!(pair[1].0 - pair[0].0 <= period);
     }
     assert!(coordinator.is_ready());
     assert!(pending.iter().all(|authority| !authority.is_current()));

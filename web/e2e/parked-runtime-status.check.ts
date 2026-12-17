@@ -156,8 +156,14 @@ for (const purpose of ['image_rotation', 'revive'] as const) {
       });
     }
     await runtime.getByRole('button', { name: 'Retry runtime update', exact: true }).click();
-    const confirmation = page.getByRole('dialog', { name: 'Confirm runtime retry' });
-    await expect(confirmation).toContainText('image-newer');
+    const confirmation = page.getByRole('dialog', {
+      name: 'Confirm software update retry',
+      exact: true,
+    });
+    await expect(
+      confirmation.getByText('Software version: Not reported', { exact: true }),
+    ).toBeVisible();
+    await expect(confirmation).not.toContainText('image-newer');
     expect(writes).toEqual([]);
     await confirmation.getByRole('button', { name: 'Confirm retry', exact: true }).click();
     await runtime.getByRole('button', { name: 'Retry update request', exact: true }).click();
@@ -174,10 +180,16 @@ for (const purpose of ['image_rotation', 'revive'] as const) {
       runtime_update: {
         ...boundary.sandbox.runtime_update!,
         state: 'up_to_date',
+        current_version: 'image-newer',
+        target_version: 'image-newer',
+        update_available: false,
         completed_at: localTime,
       },
     };
-    await expect(page.getByRole('main').getByText('Live', { exact: true })).toBeVisible();
+    await expect(
+      page.getByRole('main').locator('header').getByText('Running', { exact: true }),
+    ).toBeVisible();
+    await expect(runtime.getByRole('status')).toHaveText('Runtime updated');
     expect(boundary.writes).toEqual([]);
     expect(boundary.unexpected).toEqual([]);
     expect(boundary.errors).toEqual([]);

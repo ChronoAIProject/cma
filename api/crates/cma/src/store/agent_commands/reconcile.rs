@@ -8,6 +8,7 @@ use layer2_core::sandbox::AgentOperationDelivery;
 use mongodb::bson::doc;
 use mongodb::ClientSession;
 
+use super::super::agent_conversation_store::ConversationReceipt;
 use super::super::agent_log_integrity::TransactionLogError;
 use super::super::agent_log_segments::command_evidence::{self, ReadError};
 use super::super::agents::read_agent;
@@ -16,8 +17,12 @@ use super::reconcile_park::{self, Reason};
 use super::targeted_control;
 use super::{lane_records, records, worker_apply, ApplyError};
 
+mod ended_interrupt;
 #[path = "reconcile_legacy.rs"]
 mod legacy;
+mod published_response;
+pub(super) use ended_interrupt::retire_ended_interrupt;
+pub(in crate::store) use published_response::settle_published_response;
 
 #[cfg(test)]
 pub(in crate::store) async fn apply(
@@ -38,28 +43,50 @@ pub(in crate::store) async fn settle_interrupted_first_message(
     session: &mut ClientSession,
 ) -> Result<(), ApplyError> {
     use layer2_core::sandbox::{AgentLogKind, FirstMessageDelivery};
-    let Some(first) = &current.conversation.first_message else {
+    if !logs.iter().any(|entry| {
+        matches!(
+            entry.kind,
+            AgentLogKind::FirstMessageChanged {
+                state: FirstMessageDelivery::Failed,
+                ..
+            }
+        )
+    }) {
+        return Ok(());
+    }
+    settle_bound_interruption(store, current, &[], session).await
+}
+
+pub(super) async fn settle_bound_interruption(
+    store: &MongoSandboxStore,
+    current: &layer2_core::sandbox::Agent,
+    pending: &[AdmittedAgentCommand],
+    session: &mut ClientSession,
+) -> Result<(), ApplyError> {
+    use layer2_core::sandbox::agent_io::{AgentResponseStatus, CommandFailureCode};
+    let Some(first) = current
+        .conversation
+        .first_message
+        .as_ref()
+        .filter(|first| !first.is_terminal())
+    else {
         return Ok(());
     };
     let Some(binding) = first.common_binding.as_ref() else {
         return Ok(());
     };
-    if first.is_terminal()
-        || !logs.iter().any(|entry| {
-            matches!(
-                entry.kind,
-                AgentLogKind::FirstMessageChanged {
-                    state: FirstMessageDelivery::Failed,
-                    ..
-                }
-            )
-        })
+    let id = &binding.receipt().envelope.command_id;
+    if let Some(command) = pending
+        .iter()
+        .find(|c| &c.receipt.envelope.command_id == id)
     {
+        binding.require_command(command)?;
+        if command.work.dispatch.as_ref().map(|d| d.turn_sequence) != first.turn_sequence {
+            return Err(CommandLedgerError::Conflict.into());
+        }
         return Ok(());
     }
-    use layer2_core::sandbox::agent_io::{AgentResponseStatus, CommandFailureCode};
-    let (command, outcome) =
-        apply_observed(store, &binding.receipt().envelope.command_id, session).await?;
+    let (command, outcome) = Box::pin(apply_observed(store, id, session)).await?;
     binding.require_command(&command)?;
     let cancelled =
         command.status == AgentResponseStatus::Cancelled && command.work.failure.is_none();
@@ -89,7 +116,7 @@ pub(in crate::store) async fn settle_interrupted_first_message(
             .await?
             .ok_or(CommandLedgerError::Conflict)?;
         let agent = read_agent(&row).map_err(domain_error)?;
-        let (evidence, _) = load_evidence(store, &agent, &row, &command, session)
+        let (evidence, _) = load_evidence(store, &agent, &row, &command, None, session)
             .await
             .map_err(|error| match error {
                 EvidenceError::Apply(error) => error,
@@ -113,7 +140,17 @@ pub(super) async fn apply_observed(
         .session(&mut *session)
         .await?
         .ok_or(CommandLedgerError::NotFound)?;
-    let mut command = records::read(&document)?;
+    let command = records::read(&document)?;
+    reconcile_record(store, document, command, None, session).await
+}
+
+async fn reconcile_record(
+    store: &MongoSandboxStore,
+    document: mongodb::bson::Document,
+    mut command: AdmittedAgentCommand,
+    publication: Option<&ConversationReceipt>,
+    session: &mut ClientSession,
+) -> Result<(AdmittedAgentCommand, Outcome), ApplyError> {
     let cancel =
         targeted_control::checked_cancel(store, &document, &command, Some(&mut *session)).await?;
     let recheck_target_loss = reconcile_park::stop_response_recheck(&document);
@@ -216,7 +253,7 @@ pub(super) async fn apply_observed(
         }
         Err(error) => return Err(error.into()),
     };
-    let evidence = load_evidence(store, &agent, &agent_row, &command, session).await;
+    let evidence = load_evidence(store, &agent, &agent_row, &command, publication, session).await;
     let (evidence, legacy) = match evidence {
         Ok(evidence) => evidence,
         Err(EvidenceError::LegacyContradiction(sequence)) => {
@@ -240,6 +277,16 @@ pub(super) async fn apply_observed(
         }
         Err(EvidenceError::Apply(error)) => return Err(error),
     };
+    if cancel.is_some() {
+        if let Some(cutoff) = evidence.verified_missed_interrupt(&command, &agent) {
+            if let Some(settled) =
+                targeted_control::recover_missed_interrupt(store, &agent, cutoff, &command, session)
+                    .await?
+            {
+                return Ok((settled, Outcome::Settled));
+            }
+        }
+    }
     let source_deferred = evidence.has_source_deferred();
     let retry_proof = if source_deferred {
         // The ledger fold can run anywhere. Only this branch writes the Agent,
@@ -274,12 +321,18 @@ pub(super) async fn apply_observed(
         None
     };
     let revision = command.revision;
-    let written = match evidence.apply_with_continuation_retry(
-        &mut command,
-        &mut lane,
-        &agent,
-        retry_proof.is_some(),
-    ) {
+    let original_lane = lane.clone();
+    let applied = if cancel.is_some() {
+        evidence.apply_pending_interrupt(&mut command, &mut lane, &agent)
+    } else {
+        evidence.apply_with_continuation_retry(
+            &mut command,
+            &mut lane,
+            &agent,
+            retry_proof.is_some(),
+        )
+    };
+    let written = match applied {
         Err(CommandLedgerError::Corrupt) => {
             let reason = if source_deferred {
                 Reason::ContinuationFold
@@ -314,8 +367,7 @@ pub(super) async fn apply_observed(
             });
     if let Some(original) = recheck_target_loss.filter(|_| !definitive_failure) {
         let outcome = if reconcile_park::unchecked_predecessor_park(&document) {
-            reconcile_park::confirm_stop_response_failure_checked(store, &document, session)
-                .await?;
+            reconcile_park::confirm_stop_response_checked(store, &document, session).await?;
             Outcome::Unchanged
         } else {
             Outcome::Blocked(
@@ -337,10 +389,6 @@ pub(super) async fn apply_observed(
         if let Some(block) = parked {
             return Ok((records::read(&document)?, Outcome::Blocked(block)));
         }
-    }
-    // A fenced Stop Response completes when its cutoff is published atomically.
-    if cancel.is_some() && command.status == AgentResponseStatus::Completed {
-        return Ok((records::read(&document)?, Outcome::Unchanged));
     }
     if source_deferred {
         if !worker_apply::write_parent_fence(store, &agent, session).await? {
@@ -373,7 +421,13 @@ pub(super) async fn apply_observed(
         if !source_deferred && !worker_apply::fence_parent(store, Some(&agent), session).await? {
             return Err(CommandLedgerError::Conflict.into());
         }
-        worker_apply::write(store, &command, revision, &lane, session).await?;
+        // Cursor progress often leaves an already released lane unchanged.
+        // The parent fence and command revision still guard the same transaction.
+        if lane == original_lane {
+            worker_apply::write_command(store, &command, revision, session).await?;
+        } else {
+            worker_apply::write(store, &command, revision, &lane, session).await?;
+        }
     }
     let outcome = if !written {
         Outcome::Unchanged
@@ -396,12 +450,13 @@ async fn load_evidence(
     agent: &layer2_core::sandbox::Agent,
     row: &mongodb::bson::Document,
     command: &AdmittedAgentCommand,
+    publication: Option<&ConversationReceipt>,
     session: &mut ClientSession,
 ) -> Result<(CommandEvidence, bool), EvidenceError> {
     match command_evidence::read_transaction(store, agent, row, command, session).await {
         Ok(Some(evidence)) => Ok((evidence, false)),
         // The segmented reader returns None exclusively for legacy roots.
-        Ok(None) => legacy::read(store, agent, row, command, session)
+        Ok(None) => legacy::read(store, agent, row, command, publication, session)
             .await
             .map(|evidence| (evidence, true)),
         Err(ReadError::Read(error)) => Err(evidence_error(error)),
@@ -439,7 +494,7 @@ fn evidence_error(error: TransactionLogError) -> EvidenceError {
     }
 }
 
-fn domain_error(error: SandboxStoreError) -> CommandLedgerError {
+pub(super) fn domain_error(error: SandboxStoreError) -> CommandLedgerError {
     match error {
         SandboxStoreError::Conflict
         | SandboxStoreError::SequenceConflict

@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
   type ReactNode,
+  type Ref,
 } from 'react';
 import type { Cma, UsageMetricReport, UsageMetricRow } from '@cma/client';
 import { focusLostToDocument, focusTarget } from '../../ui/focus';
@@ -34,12 +35,11 @@ import {
   anonymousReportOwner,
   type UsageReportOwner,
 } from './reportOwner';
-import type { MetricsFailure } from './failure';
+import { invalidatesUsageReport, type MetricsFailure } from './failure';
 import type { Group, Metric, MetricsClient, Selection } from './model';
 import { allocationSelection } from '../../state/usageSelection';
 import { SelectedResourceLabels } from './selectedResourceLabel';
 import './Metrics.css';
-
 export function MetricsDashboard(props: Parameters<typeof MetricsDashboardContent>[0]) {
   return (
     <UsageReportOwnerContext value={props.principal ?? anonymousReportOwner}>
@@ -52,7 +52,6 @@ export function MetricsDashboard(props: Parameters<typeof MetricsDashboardConten
     </UsageReportOwnerContext>
   );
 }
-
 function MetricsDashboardContent({
   api,
   history,
@@ -64,6 +63,8 @@ function MetricsDashboardContent({
   active = true,
   measured = false,
   actions,
+  overview: Overview,
+  ownerPanel,
   agentPicker,
 }: {
   readonly api: MetricsClient;
@@ -75,7 +76,18 @@ function MetricsDashboardContent({
   readonly onSelection: (value: Selection) => void;
   readonly active?: boolean;
   readonly measured?: boolean;
-  readonly actions?: (row: UsageMetricRow, disabled: boolean, identity?: string) => ReactNode;
+  readonly actions?: (
+    row: UsageMetricRow,
+    disabled: boolean,
+    identity?: string,
+    close?: () => void,
+  ) => ReactNode;
+  readonly overview?: (props: {
+    busy: boolean;
+    onRefresh: () => void;
+    refreshButtonRef: Ref<HTMLButtonElement>;
+  }) => ReactNode;
+  readonly ownerPanel?: (owner: string) => ReactNode;
   readonly agentPicker?: (
     draft: Selection,
     update: (value: Selection) => void,
@@ -115,6 +127,13 @@ function MetricsDashboardContent({
   const [group, setGroup] = useState<Group>('total');
   const [metric, setMetric] = useState<Metric>('cpu');
   const [allocationMetric, setAllocationMetric] = useState<Metric>('cpu');
+  const [view, setView] = useState<'sandboxes' | 'resources'>('sandboxes');
+  const filtersRef = useRef<HTMLDivElement>(null);
+  const selectOwner = (owner: string) => {
+    onSelection({ ...effectiveSelection, owner, sandbox: '', search: '', agent: '' });
+    filtersRef.current?.scrollIntoView?.({ block: 'start' });
+    focusTarget(filtersRef.current, { preventScroll: true });
+  };
   const [detail, setDetail] = useState<{
     api: MetricsClient;
     scope: string;
@@ -174,7 +193,6 @@ function MetricsDashboardContent({
     [api, authority, principal.cacheKey, reportId],
   );
   const failure = blocked?.report === reportId ? blocked?.failure : undefined;
-  // A replacement snapshot in the same selection can update an open detail in place.
   const detailScope = reportKey(effectiveSelection, admin, principal.cacheKey);
   const agentReportScope = JSON.stringify([
     subject,
@@ -185,7 +203,18 @@ function MetricsDashboardContent({
     resourceScopeId(api),
     detailScope,
   ]);
-  const report = !failure ? displayedReport : undefined;
+  const report = !failure && !invalidatesUsageReport(state.error) ? displayedReport : undefined;
+  const inventoryScope =
+    !preview &&
+    report &&
+    report.scope.admin === admin &&
+    (subject === undefined || report.scope.principal === subject) &&
+    (principal.principal === undefined || report.scope.principal === principal.principal)
+      ? {
+          key: JSON.stringify([agentReportScope, report.scope.principal]),
+          expiresAt: Number(report.expires_at) * 1000,
+        }
+      : undefined;
   if (
     detail &&
     (detail.api !== api || detail.scope !== detailScope || (authority.ready && !report))
@@ -229,35 +258,26 @@ function MetricsDashboardContent({
       focusIntentRef.current = null;
       return;
     }
-    if (settledCount === intent.baselineSettled) {
-      if (intent.kind === 'retry' && !usageBusy && focusLostToDocument()) {
-        focusTarget(refreshButtonRef.current, { preventScroll: true });
-      }
-      return;
-    }
-    focusIntentRef.current = null;
-    if (currentFailure) {
-      if (currentFailure.signInRequired) {
-        if (focusLostToDocument()) focusTarget(signInLinkRef.current, { preventScroll: true });
-        return;
-      }
+    const lost = focusLostToDocument();
+    const settled = settledCount !== intent.baselineSettled;
+    if (settled) focusIntentRef.current = null;
+    else if (intent.kind !== 'retry' || usageBusy) return;
+    let target: HTMLElement | null = lost ? refreshButtonRef.current : null;
+    if (settled && currentFailure?.signInRequired) {
+      target = lost ? signInLinkRef.current : null;
+    } else if (settled && currentFailure) {
       const retryButton = retryButtonRef.current;
       const refreshButton = refreshButtonRef.current;
       if (
         intent.kind === 'retry' &&
         retryButton &&
         !retryButton.disabled &&
-        (focusLostToDocument() || document.activeElement === refreshButton)
-      ) {
-        focusTarget(retryButton, { preventScroll: true });
-      } else if (refreshButton && !refreshButton.disabled && focusLostToDocument()) {
-        focusTarget(refreshButton, { preventScroll: true });
-      }
-      return;
+        (lost || document.activeElement === refreshButton)
+      )
+        target = retryButton;
+      else if (refreshButton?.disabled) return;
     }
-    if (focusLostToDocument()) {
-      focusTarget(refreshButtonRef.current, { preventScroll: true });
-    }
+    if (target) focusTarget(target, { preventScroll: true });
   }, [currentFailure, detailScope, settledCount, usageBusy]);
   if (state.error?.signInRequired)
     return (
@@ -286,13 +306,14 @@ function MetricsDashboardContent({
             : '';
   const reportStale = state.stale || Boolean(preview) || Boolean(state.error);
   const safeActions = actions
-    ? (row: UsageMetricRow, identity?: string, revalidating = false) =>
-        actions(row, state.busy || reportStale || revalidating, identity)
+    ? (row: UsageMetricRow, identity?: string, revalidating = false, close?: () => void) =>
+        actions(row, state.busy || reportStale || revalidating, identity, close)
     : undefined;
   const resourceDetails = report && (
     <>
       <MetricSummary
         report={report}
+        compact={!admin || !!Overview}
         measured={measured}
         selectedMetric={admin ? undefined : metric}
         onMetric={admin ? undefined : setMetric}
@@ -332,13 +353,30 @@ function MetricsDashboardContent({
         preview ? 'preview' : state.error || failure ? 'error' : report ? 'committed' : 'pending'
       }
     >
-      {admin ? (
-        <OpsMetricFilters
-          api={api}
-          selection={effectiveSelection}
-          active={visible}
-          onApply={onSelection}
+      {admin && Overview && (
+        <Overview busy={usageBusy} onRefresh={handleRefresh} refreshButtonRef={refreshButtonRef} />
+      )}
+      {!admin && (
+        <UsageOverviewHeader
+          personal
+          report={report}
+          generatedAt={state.generatedAt ?? preview?.generatedAt}
+          busy={usageBusy}
+          refreshing={!preview && state.refreshing}
+          stale={!preview && state.stale}
+          onRefresh={handleRefresh}
+          refreshButtonRef={refreshButtonRef}
         />
+      )}
+      {admin ? (
+        <div ref={filtersRef} tabIndex={-1}>
+          <OpsMetricFilters
+            api={api}
+            selection={effectiveSelection}
+            active={visible}
+            onApply={onSelection}
+          />
+        </div>
       ) : (
         <MetricFilters
           api={api}
@@ -379,22 +417,29 @@ function MetricsDashboardContent({
                       {agentPicker(draft, update, authorized, agentReportScope)}
                     </Fragment>
                   ) : (
-                    <p>Choose a Sandbox and apply filters to select an Agent.</p>
+                    <p>Choose a Sandbox to select an Agent.</p>
                   );
                 }
               : undefined
           }
         />
       )}
-      <UsageOverviewHeader
-        report={report}
-        generatedAt={state.generatedAt ?? preview?.generatedAt}
-        busy={usageBusy}
-        refreshing={!preview && state.refreshing}
-        stale={!preview && state.stale}
-        onRefresh={handleRefresh}
-        refreshButtonRef={refreshButtonRef}
-      />
+      {admin &&
+        authority.ready &&
+        effectiveSelection.owner &&
+        ownerPanel?.(effectiveSelection.owner)}
+      {admin && (
+        <UsageOverviewHeader
+          compact={!!Overview}
+          report={report}
+          generatedAt={state.generatedAt ?? preview?.generatedAt}
+          busy={usageBusy}
+          refreshing={!preview && state.refreshing}
+          stale={!preview && state.stale}
+          onRefresh={handleRefresh}
+          refreshButtonRef={refreshButtonRef}
+        />
+      )}
       <AsyncStatus
         className={showProgress ? undefined : 'sr-only'}
         live="polite"
@@ -431,14 +476,17 @@ function MetricsDashboardContent({
       )}
       {report && (
         <section className="usage-report" aria-busy={(state.busy && !preview) || undefined}>
-          {!admin && <UsageAllocationOverview value={report.summary?.allocated_period ?? null} />}
-          {admin && resourceDetails}
+          {admin && !Overview && resourceDetails}
           <MetricTable
             key={detailScope}
             api={api}
             reportId={report.report_id}
+            personalSandboxCount={
+              !admin && inventoryScope && !reportStale ? report.summary?.sandbox_count : undefined
+            }
             initialPage={initialPage}
-            reportCoverage={report.summary?.allocated_period}
+            inventoryScope={inventoryScope}
+            reportCoverage={admin && Overview ? undefined : report.summary?.allocated_period}
             sort={effectiveSelection.sort}
             order={effectiveSelection.order}
             admin={admin}
@@ -448,6 +496,25 @@ function MetricsDashboardContent({
             allocationMetric={allocationMetric}
             onAllocationMetricChange={setAllocationMetric}
             focusedMetric={admin || !measured ? undefined : metric}
+            operations={
+              !admin || Overview
+                ? {
+                    view,
+                    setView,
+                    selectOwner: admin ? selectOwner : undefined,
+                    resourceDetails: (
+                      <>
+                        {resourceDetails}
+                        {!admin && (
+                          <UsageAllocationOverview
+                            value={report.summary?.allocated_period ?? null}
+                          />
+                        )}
+                      </>
+                    ),
+                  }
+                : undefined
+            }
             onSort={(sort) =>
               onSelection({
                 ...effectiveSelection,
@@ -465,7 +532,6 @@ function MetricsDashboardContent({
             onFailure={onFailure}
             actions={safeActions}
           />
-          {!admin && resourceDetails}
           {detail && (
             <MetricDetail
               key={detail.sandbox}
@@ -479,7 +545,7 @@ function MetricsDashboardContent({
               active={visible}
               admin={admin}
               onClose={closeDetail}
-              onOwner={(owner) => onSelection({ ...selection, owner, sandbox: '', agent: '' })}
+              onOwner={selectOwner}
               onFailure={onFailure}
               actions={safeActions}
             />

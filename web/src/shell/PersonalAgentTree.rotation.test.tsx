@@ -197,7 +197,7 @@ describe('Agent navigation during environment updates', () => {
     (taskStatus) => {
       render(tree({ items: items({ taskStatus }) }));
       const row = within(screen.getByRole('group', { name: 'Earlier' })).getByRole('treeitem');
-      expect(row).toHaveTextContent(taskStatus === 'failed' ? 'Failed' : 'Response interrupted');
+      expect(row).toHaveTextContent(taskStatus === 'failed' ? 'Failed' : 'Turn ended');
       expect(row).toHaveTextContent('Runtime update failed');
       expect(screen.queryByRole('group', { name: 'Active' })).not.toBeInTheDocument();
     },
@@ -228,7 +228,7 @@ describe('Agent navigation during environment updates', () => {
       const row = within(screen.getByRole('group', { name: 'Updating environment' })).getByRole(
         'treeitem',
       );
-      expect(row).toHaveTextContent('Updating runtime');
+      expect(row).toHaveTextContent('Updating environment');
       expect(row).toHaveTextContent('Turn ended');
       expect(screen.queryByText('Runtime update failed')).not.toBeInTheDocument();
     },
@@ -271,6 +271,8 @@ describe('Agent navigation during environment updates', () => {
       expect(screen.queryByRole('treeitem')).not.toBeInTheDocument();
       expect(screen.queryByRole('group', { name: 'Needs attention' })).not.toBeInTheDocument();
       if (state === 'retired') expect(screen.queryByText(/Cleaning up/)).not.toBeInTheDocument();
+      else if (state === 'accepted')
+        expect(screen.getByText('1 deletion needs checking')).toBeInTheDocument();
       else expect(screen.getByText(/Cleaning up/)).toBeInTheDocument();
     },
   );

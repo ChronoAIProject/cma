@@ -129,11 +129,16 @@ pub(in crate::store) async fn insert_agent(
     agent: &Agent,
     appended_at: &str,
 ) {
-    store
-        .agents
-        .insert_one(agent_document(agent).unwrap())
-        .await
-        .unwrap();
+    let mut row = agent_document(agent).unwrap();
+    if let Some(lease) = agent.operation_lease() {
+        row.insert("op_lease", mongodb::bson::serialize_to_bson(lease).unwrap());
+    } else if agent.operation_fence() > 0 {
+        row.insert(
+            "op_lease",
+            mongodb::bson::doc! {"op_fence": i64::try_from(agent.operation_fence()).unwrap()},
+        );
+    }
+    store.agents.insert_one(row).await.unwrap();
     let entry = AgentLogEntry {
         agent_id: agent.id.clone(),
         seq: 1,

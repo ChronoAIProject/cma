@@ -11,6 +11,8 @@ mod authority;
 mod enablement;
 #[path = "console/hygiene.rs"]
 mod hygiene;
+#[path = "console/login_admission.rs"]
+mod login_admission;
 #[path = "console/memory.rs"]
 mod memory;
 #[path = "console/memory_routing.rs"]
@@ -56,6 +58,8 @@ mod summary_bounds;
 #[path = "console/support.rs"]
 pub mod support;
 
+#[path = "console/shared_admission.rs"]
+mod shared_admission;
 #[path = "console/shared_faults.rs"]
 mod shared_faults;
 #[path = "console/shared_outcomes.rs"]

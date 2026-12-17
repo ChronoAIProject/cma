@@ -6,6 +6,7 @@ import { test, expect } from '@playwright/test';
 import { binding, cursor, LocalAgentV2 } from './agent-v2.fixture';
 
 import { desktopBoundary } from './desktop-rfb.fixture';
+import { registerDesktopWorkspaceTabsCase } from './desktop-workspace-tabs.cases';
 
 // Exercise the same assertions under slower CI scheduling without changing timeouts.
 const cpuRate = Number(process.env.CMA_E2E_CPU_RATE ?? '1');
@@ -58,6 +59,83 @@ test('LOCAL a starting Machine connects when ready without a page reload', async
     expect(
       await page.locator('.agent-surface').evaluate((node, original) => node === original, surface),
     ).toBe(true);
+    expect(fixture.writes).toEqual([]);
+    expect(fixture.boundary.writes).toEqual([]);
+  } finally {
+    await fixture.close(page);
+  }
+});
+
+test('LOCAL a paused Machine reconnects after message-driven resume without reopening the Agent', async ({
+  page,
+  baseURL,
+}) => {
+  const fixture = new LocalAgentV2();
+  const ready = { ...fixture.boundary.agent, desktop: true };
+  const active = fixture.boundary.sandbox;
+  fixture.boundary.agent = {
+    ...ready,
+    status: 'paused',
+    sandbox: { ...ready.sandbox, status: 'paused' },
+  };
+  fixture.boundary.sandbox = {
+    ...active,
+    status: 'paused',
+    lifecycle: { pause: { allowed: false, reason: 'not_active' }, revive: { allowed: true } },
+  };
+  try {
+    await fixture.route(page, baseURL!);
+    const stream = await desktopBoundary(page);
+    await page.route('**/api/v2/agents/agt_contract/events/head', (route) =>
+      route.fulfill({
+        json: {
+          object: 'cma.agent.event_head',
+          schema_version: 1,
+          agent_id: 'agt_contract',
+          incarnation: 'a'.repeat(64),
+          through_cursor: cursor(fixture.items.length),
+          active_turn: null,
+        },
+      }),
+    );
+    await page.goto('/agents/agt_contract');
+    await page.getByRole('button', { name: 'Show Agent computer', exact: true }).click();
+    const computer = page.getByRole('complementary', { name: 'Agent computer' });
+    await expect(computer.getByText(/Sandbox paused/)).toBeVisible();
+    await expect.poll(() => fixture.streams.size).toBe(1);
+    expect(stream.connections).toHaveLength(0);
+    const message = page.getByRole('textbox', { name: 'Message', exact: true });
+    await message.fill('Keep this draft during resume');
+    const composer = await message.elementHandle();
+
+    const reads: string[] = [];
+    page.on('request', (request) => reads.push(new URL(request.url()).pathname));
+    const parentReads = () => reads.filter((path) => path === '/api/v1/sandboxes/sbx_route');
+    // A replayed transition no newer than the paused snapshot must not wake the parent.
+    fixture.append({ type: 'status_changed', from: 'paused', to: 'ready' }, null, ready.updated_at);
+    fixture.append({ type: 'message', role: 'assistant', content: 'Retained message.' });
+    await expect(page.getByText('Retained message.', { exact: true })).toBeVisible();
+    expect(parentReads()).toHaveLength(0);
+    // A queued message resumes the parent without a manual Resume action in this tab.
+    fixture.boundary.agent = ready;
+    fixture.boundary.sandbox = { ...active, owner: fixture.owner };
+    fixture.append({ type: 'status_changed', from: 'paused', to: 'ready' });
+    fixture.append({ type: 'message', role: 'assistant', content: 'Conversation resumed.' });
+    await expect(page.getByText('Conversation resumed.', { exact: true })).toBeVisible();
+    const desktop = page.getByRole('region', { name: 'Machine desktop', exact: true });
+    await expect(desktop).toBeVisible({ timeout: 10_000 });
+    await expect(desktop.getByRole('status')).toContainText('Desktop is idle');
+    expect(stream.connections).toHaveLength(1);
+    expect(parentReads()).toHaveLength(1);
+    expect(reads.filter((path) => path === '/api/v1/agents/agt_contract')).toHaveLength(1);
+    expect(reads.filter((path) => path === '/api/v1/workspaces/wks_route')).toHaveLength(1);
+    expect(
+      reads.filter((path) =>
+        /agt_contract\/(transcript|usage|events\/(head|snapshot))$/.test(path),
+      ),
+    ).toEqual([]);
+    expect(await message.evaluate((node, original) => node === original, composer)).toBe(true);
+    await expect(message).toHaveValue('Keep this draft during resume');
     expect(fixture.writes).toEqual([]);
     expect(fixture.boundary.writes).toEqual([]);
   } finally {
@@ -283,73 +361,7 @@ for (const width of [1600, 1024, 390]) {
 
 registerDesktopMotionCases();
 
-test('LOCAL Workspace tabs and the 1180px sidebar threshold respect keyboard and manual choices', async ({
-  page,
-  baseURL,
-}) => {
-  const fixture = new LocalAgentV2();
-  fixture.boundary.agent = { ...fixture.boundary.agent, desktop: true };
-  try {
-    await page.setViewportSize({ width: 1180, height: 900 });
-    await fixture.route(page, baseURL!);
-    await desktopBoundary(page);
-    await page.route('**/api/v2/agents/agt_contract/events/head', (route) =>
-      route.fulfill({
-        json: {
-          object: 'cma.agent.event_head',
-          schema_version: 1,
-          agent_id: 'agt_contract',
-          incarnation: 'a'.repeat(64),
-          through_cursor: cursor(fixture.items.length),
-          active_turn: null,
-        },
-      }),
-    );
-    await page.goto('/agents/agt_contract');
-    await page.getByRole('button', { name: 'Show Agent computer', exact: true }).click();
-    const sidebar = page.getByRole('complementary', {
-      name: 'Application navigation',
-      exact: true,
-    });
-    const computer = page.getByRole('complementary', { name: 'Agent computer', exact: true });
-    const screen = computer.getByRole('tab', { name: 'Screen', exact: true });
-    const files = computer.getByRole('tab', { name: 'Files', exact: true });
-    await expect(screen).toHaveAttribute('aria-selected', 'true');
-    await expect(screen).toHaveAttribute('tabindex', '0');
-    await expect(files).toHaveAttribute('tabindex', '-1');
-    await expect(computer.getByRole('tab', { name: 'Operations' })).toHaveCount(0);
-    await screen.focus();
-    await page.keyboard.press('End');
-    await expect(files).toBeFocused();
-    await expect(files).toHaveAttribute('aria-selected', 'true');
-    await expect(screen).toHaveAttribute('tabindex', '-1');
-    await expect(computer.getByRole('button', { name: 'Reconnect' })).toHaveCount(0);
-    await page.keyboard.press('Home');
-    await expect(screen).toBeFocused();
-    await expect(computer.getByRole('button', { name: 'Reconnect' })).toBeVisible();
-    await expect(sidebar).not.toHaveClass(/sidebar--collapsed/);
-    await page.setViewportSize({ width: 1179, height: 900 });
-    await expect(sidebar).toHaveClass(/sidebar--collapsed/);
-    await page.getByRole('button', { name: 'Show sidebar', exact: true }).click();
-    await expect(sidebar).not.toHaveClass(/sidebar--collapsed/);
-    await page.setViewportSize({ width: 1100, height: 900 });
-    await expect(sidebar).not.toHaveClass(/sidebar--collapsed/);
-    await sidebar.getByRole('button', { name: 'Hide navigation', exact: true }).click();
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await expect(sidebar).toHaveClass(/sidebar--collapsed/);
-    const conversation = page.locator('.agent-surface');
-    expect((await conversation.boundingBox())!.width).toBeGreaterThanOrEqual(420);
-    expect(
-      (await page.locator('.agent-toolbar__heading').boundingBox())!.width,
-    ).toBeGreaterThanOrEqual(96);
-    await computer.getByRole('button', { name: 'Close computer' }).click();
-    await page.getByRole('button', { name: 'Show Agent computer' }).click();
-    await expect(screen).toHaveAttribute('aria-selected', 'true');
-    expect(fixture.writes).toEqual([]);
-  } finally {
-    await fixture.close(page);
-  }
-});
+registerDesktopWorkspaceTabsCase();
 
 test('LOCAL running desktop takeover confirms and waits for the public cancelled-turn event before input', async ({
   page,

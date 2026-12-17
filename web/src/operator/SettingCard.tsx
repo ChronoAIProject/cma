@@ -1,8 +1,11 @@
-import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { StoredPlatformSettings } from '@cma/client';
 import { focusWhenUnclaimed } from '../ui/focusWhenUnclaimed';
+import { SettingPopover } from './SettingPopover';
+import { IconEditOutline16 } from '../ui/icons';
 import { Button } from '../ui/Button';
 import { Timestamp } from './records';
+import { settingsLinkTitle } from './settingsSections';
 import type { Setting } from './settingsInventory';
 
 type Change = NonNullable<StoredPlatformSettings['setting_changes']>[string];
@@ -10,17 +13,18 @@ type Change = NonNullable<StoredPlatformSettings['setting_changes']>[string];
 export function SettingsOverview({ inventory }: { readonly inventory: readonly Setting[] }) {
   return (
     <nav className="operator-settings-overview" aria-label="Settings overview">
-      <h3>Settings overview</h3>
-      <dl>
-        {inventory.map(({ id, title, value }) => (
-          <div key={id}>
-            <dt>
-              <a href={'#setting-' + id}>{title}</a>
-            </dt>
-            <dd>{value}</dd>
-          </div>
-        ))}
-      </dl>
+      <SettingPopover trigger="Overview" label="Settings overview" title="Saved values">
+        <dl className="operator-settings-index">
+          {inventory.map(({ id, title, value }) => (
+            <div key={id}>
+              <dt>
+                <a href={'#setting-' + id}>{settingsLinkTitle(title)}</a>
+              </dt>
+              <dd>{value}</dd>
+            </div>
+          ))}
+        </dl>
+      </SettingPopover>
     </nav>
   );
 }
@@ -58,7 +62,6 @@ export function SettingCard({
   readonly children?: ReactNode;
 }) {
   const [editing, setEditing] = useState(false);
-  const [showItems, setShowItems] = useState(false);
   const editButtonRef = useRef<HTMLButtonElement>(null);
   const restoreEditFocus = useRef(false);
   const heading = 'setting-' + setting.id;
@@ -66,13 +69,12 @@ export function SettingCard({
   useLayoutEffect(() => {
     if (!hidden && window.location.hash === '#' + heading) focusWhenUnclaimed(headingRef.current);
   }, [heading, hidden]);
-  const focusEditor = useCallback((editor: HTMLDivElement | null) => {
-    editor?.focus();
-  }, []);
+  const editorRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    if (editing || !restoreEditFocus.current) return;
+    if (!editing && !restoreEditFocus.current) return;
     restoreEditFocus.current = false;
-    editButtonRef.current?.focus();
+    const target = editing ? editorRef.current : editButtonRef.current;
+    target?.focus();
   }, [editing]);
   const cancel = () => {
     if (disabled || !onCancel) return;
@@ -87,11 +89,13 @@ export function SettingCard({
           <h3 ref={headingRef} id={heading} tabIndex={-1}>
             {setting.title}
           </h3>
-          <p className="operator-setting-value">{setting.value}</p>
+          <p className="operator-notice">{setting.description}</p>
         </div>
+        <span className="operator-setting-value">{setting.value}</span>
         {children != null && !editing && (
           <Button
             ref={editButtonRef}
+            icon={setting.readOnly ? undefined : <IconEditOutline16 />}
             variant="outline"
             size="sm"
             disabled={disabled}
@@ -102,30 +106,29 @@ export function SettingCard({
           </Button>
         )}
       </header>
-      <p className="operator-notice">{setting.description}</p>
       {setting.fields && <Values fields={setting.fields} />}
       {!!setting.items?.length && (
-        <details onToggle={(event) => setShowItems(event.currentTarget.open)}>
-          <summary aria-label={`${setting.title} configured values`}>Configured values</summary>
-          {showItems && (
-            <ul className="operator-setting-items">
-              {setting.items.map(({ label, fields }) => (
-                <li key={label}>
-                  <strong>{label}</strong>
-                  <Values fields={fields} />
-                </li>
-              ))}
-            </ul>
-          )}
-        </details>
+        <SettingPopover
+          trigger="Configured values"
+          label={`${setting.title} configured values`}
+          title={setting.title}
+        >
+          <ul className="operator-setting-items">
+            {setting.items.map(({ label, fields }) => (
+              <li key={label}>
+                <strong>{label}</strong>
+                <Values fields={fields} />
+              </li>
+            ))}
+          </ul>
+        </SettingPopover>
       )}
       {setting.details && (
-        <details>
-          <summary aria-label={`${setting.title} details`}>Details</summary>
-          <p className="operator-notice">{setting.details}</p>
-        </details>
+        <SettingPopover trigger="Details" label={`${setting.title} details`} title={setting.title}>
+          <p>{setting.details}</p>
+        </SettingPopover>
       )}
-      <p className="operator-setting-audit">
+      <p className="operator-setting-audit" data-recorded={canReadAudit && !!change}>
         {!canReadAudit ? (
           'Last change requires activity-log permission.'
         ) : change ? (
@@ -141,7 +144,7 @@ export function SettingCard({
       {editing && (
         <div
           className="operator-setting-editor"
-          ref={focusEditor}
+          ref={editorRef}
           tabIndex={-1}
           onKeyDown={(event) => {
             if (

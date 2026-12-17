@@ -32,6 +32,40 @@ pub(in crate::store) fn live_request(
     value
 }
 
+/// Reproduce an older publisher committing its real output while leaving the
+/// pre-publication command and lane for the next worker to reconcile.
+pub(in crate::store::sandbox_mongo_integration_tests) async fn with_legacy_command_rows(
+    store: &MongoSandboxStore,
+    id: &AgentCommandId,
+    publish: impl std::future::Future<Output = ()>,
+) {
+    let command_key = doc! {"_id": id.as_str()};
+    let command = store
+        .agent_commands
+        .find_one(command_key.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    let lane_key = doc! {"_id":command.get_str("agent_id").unwrap()};
+    let lane = store
+        .agent_command_orders
+        .find_one(lane_key.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    publish.await;
+    store
+        .agent_commands
+        .replace_one(command_key, command)
+        .await
+        .unwrap();
+    store
+        .agent_command_orders
+        .replace_one(lane_key, lane)
+        .await
+        .unwrap();
+}
+
 pub(super) fn message_mutation(
     agent: &Agent,
     parent: &Sandbox,
@@ -342,7 +376,26 @@ async fn identical_control_logs_do_not_prove_a_different_command_committed() {
             state: AgentOperationDelivery::DispatchFenced,
         }],
     };
-    let logs = store.commit_agent_conversation(mutation).await.unwrap();
+    use layer2_core::sandbox::agent_io::InterruptBindReject;
+    let expired = "2000-01-01T00:00:00Z";
+    let elapsed = InterruptBindReject::observe(
+        claim.command_id.as_str(),
+        expired,
+        store.commit_agent_conversation(mutation.clone()),
+    )
+    .await;
+    assert!(matches!(elapsed, Err(SandboxStoreError::Conflict)));
+    assert_eq!(
+        store.get_command(&claim.command_id).await.unwrap(),
+        Some(claimed.clone())
+    );
+    let logs = InterruptBindReject::observe(
+        "unrelated",
+        expired,
+        store.commit_agent_conversation(mutation),
+    )
+    .await
+    .unwrap();
     let bound = store.get_command(&claim.command_id).await.unwrap().unwrap();
     let receipt = ConversationReceipt {
         segmented: None,

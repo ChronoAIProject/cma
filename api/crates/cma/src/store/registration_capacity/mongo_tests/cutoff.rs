@@ -18,7 +18,6 @@ async fn operator_cutoff_restarts_registration_even_with_room_and_before_activat
             assert!(control.admit(&SubjectId::new("existing")).await.unwrap());
         }
         if !active && !missing {
-            use layer2_core::PlatformSettingsStore;
             crate::store::MongoPlatformSettingsStore::open(&client, &name)
                 .await
                 .unwrap()
@@ -71,7 +70,6 @@ async fn operator_cutoff_restarts_registration_even_with_room_and_before_activat
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "requires a disposable Mongo replica set"]
 async fn activation_invalidates_an_old_untracked_registration_snapshot() {
-    use layer2_core::PlatformSettingsStore;
     let (client, name, _) = fixture(false).await;
     let settings = crate::store::MongoPlatformSettingsStore::open(&client, &name)
         .await

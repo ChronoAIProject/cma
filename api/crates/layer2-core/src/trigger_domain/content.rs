@@ -232,6 +232,8 @@ impl TriggerInlineAgent {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TriggerInlineTarget {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub machine_included: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image: Option<TriggerImage>,
     pub agent: TriggerInlineAgent,
@@ -241,6 +243,12 @@ pub struct TriggerInlineTarget {
 
 impl TriggerInlineTarget {
     pub fn validate(&self) -> Result<(), TriggerError> {
+        if self.machine_included && self.image.is_some() {
+            return Err(TriggerError::new(
+                "machine_image_conflict",
+                "target.inline.image",
+            ));
+        }
         if let Some(image) = &self.image {
             image.validate()?
         }
@@ -275,6 +283,12 @@ pub struct TriggerTarget {
 }
 
 impl TriggerTarget {
+    pub fn machine_included(&self) -> bool {
+        self.inline
+            .as_ref()
+            .is_some_and(|inline| inline.machine_included)
+    }
+
     fn validate(&self) -> Result<(), TriggerError> {
         if let Some(inline) = &self.inline {
             inline.validate()?;

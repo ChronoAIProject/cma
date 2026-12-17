@@ -93,6 +93,19 @@ it('clears a failed turn refresh and never appends another on later idle gaps', 
   expect(view.queryByText('Thinking')).not.toBeInTheDocument();
 });
 
+it('waits for a live update when only an earlier turn retained partial output', () => {
+  const earlier = event(partial(start()), 2, terminal('turn_cancelled'));
+  expect(earlier.messages).toEqual([
+    expect.objectContaining({ runId: '1', liveOnly: true, content: 'Visible partial reply' }),
+  ]);
+
+  const later = event(earlier, 3, { type: 'turn_started', turn_sequence: 3 });
+  const interrupted = gap(later, 3);
+  expect(interrupted.recovery.filter((notice) => notice.clearsOn !== undefined)).toEqual([
+    expect.objectContaining({ runId: '3', clearsOn: 'live-update' }),
+  ]);
+});
+
 it.each(terminals)('retains partial output and finite diagnostics after %s', (type) => {
   let state = gap(gap(partial(start()), 1), 1, 'reconnected');
   state = event(state, 2, { type: 'history_gap', frames: 1 });
@@ -108,15 +121,13 @@ it.each(terminals)('retains partial output and finite diagnostics after %s', (ty
   expect(state.liveGapRuns?.has('1')).not.toBe(true);
   expect(state.messages[0]?.content).toBe('Visible partial reply');
   expect(state.recovery.filter((notice) => notice.clearsOn)).toHaveLength(0);
-  expect(state.recovery.filter((notice) => notice.title === 'Incomplete live output')).toHaveLength(
-    1,
-  );
+  expect(state.recovery.filter((notice) => notice.title === 'Reply incomplete')).toHaveLength(1);
   expect(state.recovery).toContainEqual(
     expect.objectContaining({ title: 'Incomplete conversation history' }),
   );
   const view = render(<MessageStream conversation={state} onApproval={vi.fn()} />);
   expect(view.getByText('Visible partial reply')).toBeVisible();
-  expect(view.getByText('Incomplete live output')).toBeVisible();
+  expect(view.getByText('Reply incomplete')).toBeVisible();
   expect(view.container.querySelector('[data-streaming]')).toBeNull();
   expect(view.container.querySelector('[data-streaming-caret]')).toBeNull();
   expect(view.container.querySelector('.message-stream__live-recovery-slot')).toBeEmptyDOMElement();
@@ -142,7 +153,8 @@ it.each(terminals)('reconciles terminal %s snapshots without losing partial outp
   let state = gap(partial(start()), 1, 'reconnected');
   const advance = { type: 'status_changed', from: 'ready', to: 'working' } as const;
   state = event(state, 2, advance);
-  expect(state.recovery).toContainEqual(expect.objectContaining({ title: activeNotice }));
+  expect(state.recovery).toEqual([]);
+  expect(state.liveGapRuns).toEqual(new Set(['1']));
   const snapshot = event(event(start(), 2, advance), 3, terminal(type));
   state = mergeTranscriptSnapshot(state, snapshot);
   state = mergeTranscriptSnapshot(state, snapshot);
@@ -152,12 +164,10 @@ it.each(terminals)('reconciles terminal %s snapshots without losing partial outp
   expect(state.liveGapRuns?.has('1')).not.toBe(true);
   expect(state.messages[0]?.content).toBe('Visible partial reply');
   expect(state.recovery.filter((notice) => notice.clearsOn)).toHaveLength(0);
-  expect(state.recovery.filter((notice) => notice.title === 'Incomplete live output')).toHaveLength(
-    1,
-  );
+  expect(state.recovery.filter((notice) => notice.title === 'Reply incomplete')).toHaveLength(1);
   const view = render(<MessageStream conversation={state} onApproval={vi.fn()} />);
   expect(view.getByText('Visible partial reply')).toBeVisible();
-  expect(view.getByText('Incomplete live output')).toBeVisible();
+  expect(view.getByText('Reply incomplete')).toBeVisible();
   expect(view.container.querySelector('[data-streaming], [data-streaming-caret]')).toBeNull();
   expect(view.container.querySelector('.message-stream__live-recovery-slot')).toBeEmptyDOMElement();
   const reloaded = gap(snapshot);
@@ -175,7 +185,7 @@ it('keeps the activity row on recorded tool state while a live gap notice is sho
   expect(state.messages[0]).toMatchObject({ liveOnly: true, status: 'streaming' });
   // Gap mode drops later live text, so the frozen live-only reply is no phase.
   expect(turnStatus(state)).toBe('activity');
-  expect(recordedTurnActivity(state).phase).toBe('Waiting for more activity');
+  expect(recordedTurnActivity(state).phase).toBe('Working');
 
   state = event(state, 2, {
     type: 'tool_started',
@@ -208,7 +218,7 @@ it('keeps the activity row on recorded tool state while a live gap notice is sho
   expect(slot()).toHaveTextContent(activeNotice);
   expect(turnStatus(state)).toBe('activity');
   expect(recordedTurnActivity(state).phase).toBe('Waiting for more activity');
-  expect(row()).toHaveTextContent('Working');
+  expect(row()).toHaveTextContent('Waiting for more activity');
   expect(row()).not.toHaveTextContent('Responding');
   expect(view.getByRole('button', { name: 'View activity' })).toBeVisible();
 });
@@ -220,4 +230,57 @@ it('deduplicates idle connection gaps without claiming a reply is being restored
   expect(state.recovery).toEqual([expect.objectContaining({ title: 'Live updates interrupted' })]);
   state = event(state, 2, { type: 'turn_started', turn_sequence: 2 });
   expect(state.recovery).toEqual([]);
+});
+
+it('isolates reused live message ids across an interrupted turn and its replacement', () => {
+  const first = partial(start());
+  const ended = event(first, 2, terminal('turn_cancelled'));
+  const replacement = event(ended, 3, { type: 'turn_started', turn_sequence: 3 });
+  const live = (state: ConversationState, turn: number, delta: string) =>
+    foldV2Frame(
+      state,
+      {
+        type: 'cma.agent.live',
+        data: {
+          agent_id: agent,
+          incarnation,
+          turn_sequence: turn,
+          after_sequence: state.cursor,
+          message_id: 'partial',
+          kind: 'text_delta',
+          delta,
+        },
+      },
+      agent,
+    );
+  expect(live(replacement, 1, 'Late old text')).toBe(replacement);
+  const next = live(replacement, 3, 'New reply');
+  expect(next.messages).toMatchObject([
+    { runId: '1', content: 'Visible partial reply', status: 'error' },
+    { runId: '3', content: 'New reply', status: 'streaming' },
+  ]);
+  expect(new Set(next.messages.map(({ id }) => id)).size).toBe(2);
+});
+
+it('attributes a late recorded opener to its command while the next turn is active', () => {
+  let state = start();
+  state = event(state, 2, { type: 'turn_completed', turn_sequence: 1 });
+  state = event(state, 3, { type: 'turn_started', turn_sequence: 3 });
+  state = foldV2Item(state, {
+    sequence: 4,
+    cursor: `ag1.${incarnation}.4` as V2AgentCursor,
+    appended_at: at,
+    kind: { type: 'message', role: 'user', content: 'Repeat the same request' },
+    message_command_id: 'cmd_1',
+    response_binding: null,
+  });
+  state = event(state, 5, {
+    type: 'message',
+    role: 'user',
+    content: 'Repeat the same request',
+  });
+  expect(state.messages).toMatchObject([
+    { runId: '1', commandId: 'cmd_1', responseId: 'resp_1' },
+    { runId: '3', commandId: 'cmd_3', responseId: 'resp_3' },
+  ]);
 });

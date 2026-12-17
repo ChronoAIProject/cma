@@ -1,21 +1,31 @@
 use super::*;
 use mongodb::options::{ReadConcern, ReadPreference, SelectionCriteria};
+use tokio::time::{timeout_at, Instant};
 
 const READ_BUDGET: Duration = Duration::from_secs(2);
-const COMMAND_BUDGET: Duration = Duration::from_millis(750);
 
 pub(super) async fn erasing(
     store: &MongoAccountDeletionStore,
     subject: &SubjectId,
 ) -> Result<bool, AccountDeletionError> {
-    tokio::time::timeout(READ_BUDGET, read(store, subject))
+    let until = Instant::now() + READ_BUDGET;
+    timeout_at(until, read(store, subject, until))
         .await
         .map_err(|_| AccountDeletionError::Unavailable)?
+}
+
+fn remaining(until: Instant) -> Result<Duration, AccountDeletionError> {
+    // Zero maxTimeMS would disable the server-side limit.
+    let budget = until.saturating_duration_since(Instant::now());
+    (budget >= Duration::from_millis(1))
+        .then_some(budget)
+        .ok_or(AccountDeletionError::Unavailable)
 }
 
 async fn read(
     store: &MongoAccountDeletionStore,
     subject: &SubjectId,
+    until: Instant,
 ) -> Result<bool, AccountDeletionError> {
     // Each invocation starts without operationTime: Mongo does not permit
     // afterClusterTime on the first, linearizable read.
@@ -38,7 +48,7 @@ async fn read(
         .find_one(doc! {"_id":subject.as_str()})
         .read_concern(ReadConcern::linearizable())
         .selection_criteria(SelectionCriteria::ReadPreference(ReadPreference::Primary))
-        .max_time(COMMAND_BUDGET)
+        .max_time(remaining(until)?)
         .projection(doc! {"_id":1})
         .session(&mut session)
         .await
@@ -53,10 +63,23 @@ async fn read(
         .find_one(subject_erasing_filter(subject))
         .read_concern(ReadConcern::majority())
         .selection_criteria(SelectionCriteria::ReadPreference(ReadPreference::Primary))
-        .max_time(COMMAND_BUDGET)
+        .max_time(remaining(until)?)
         .projection(doc! {"_id":0,"subject_hash":1,"active_subject_hash":1,"status":1})
         .session(&mut session)
         .await
         .map(|row| row.is_some())
         .map_err(driver)
+}
+
+#[cfg(test)]
+#[tokio::test(start_paused = true)]
+async fn standing_reads_share_one_deadline_and_never_dispatch_unbounded_commands() {
+    let until = Instant::now() + READ_BUDGET;
+    assert_eq!(remaining(until).unwrap(), READ_BUDGET);
+    tokio::time::advance(Duration::from_millis(1_100)).await;
+    assert_eq!(remaining(until).unwrap(), Duration::from_millis(900));
+    tokio::time::advance(Duration::from_micros(899_001)).await;
+    assert_eq!(remaining(until), Err(AccountDeletionError::Unavailable));
+    tokio::time::advance(Duration::from_secs(1)).await;
+    assert_eq!(remaining(until), Err(AccountDeletionError::Unavailable));
 }

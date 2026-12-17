@@ -7,6 +7,9 @@ import { agentHeaderMenu } from './headerActions';
 import type { TreePermissions } from '../shell/Tree';
 import { sandboxFixture } from '../test/hierarchy';
 
+const { announce } = vi.hoisted(() => ({ announce: vi.fn() }));
+vi.mock('@react-aria/live-announcer', () => ({ announce }));
+
 const permissions: TreePermissions = {
   createWorkspace: true,
   createAgent: true,
@@ -35,6 +38,25 @@ it('shows the compact title immediately with no pin or hover strip', () => {
   expect(screen.queryByRole('button', { name: /Agent details/i })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: /Pin header/ })).not.toBeInTheDocument();
   expect(document.querySelector('.agent-header__strip')).toBeNull();
+});
+
+it('announces loading activity and Ready through the shared polite channel', () => {
+  vi.useFakeTimers();
+  announce.mockClear();
+  try {
+    const { rerender } = render(draw({ activityStatus: 'loading' }));
+    act(() => vi.advanceTimersByTime(100));
+    expect(announce).toHaveBeenNthCalledWith(1, 'Loading activity', 'polite');
+    rerender(draw({ activityStatus: 'completed' }));
+    act(() => vi.advanceTimersByTime(100));
+    expect(announce).toHaveBeenNthCalledWith(2, 'Ready', 'polite');
+    rerender(draw({ status: 'working' }));
+    act(() => vi.advanceTimersByTime(100));
+    expect(announce).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.clearAllTimers();
+    vi.useRealTimers();
+  }
 });
 
 it('uses the recorded active start and clears the elapsed display when access is uncertain', () => {

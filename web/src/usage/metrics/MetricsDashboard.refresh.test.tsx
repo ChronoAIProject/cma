@@ -1,10 +1,16 @@
 import { act, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import type { UsageMetricReport, UsageMetricSeries } from '@cma/client';
+import {
+  ApiError,
+  type UsageMetricPage,
+  type UsageMetricReport,
+  type UsageMetricSeries,
+} from '@cma/client';
 import { renderWithQueryClient as render } from '../../test/query';
 import { MetricsDashboard } from './MetricsDashboard';
 import { defaultSelection, type Metric } from './model';
-import { metricsClient, reportFixture, seriesFixture } from './testFixtures';
+import { metricRow, metricsClient, reportFixture, seriesFixture } from './testFixtures';
+import { QueryIdentity } from '../../data/queryIdentity';
 import { formatUsageDateTime } from './UsageOverviewHeader';
 
 const selection = {
@@ -78,6 +84,8 @@ it.each(['dashboard', 'Sandbox detail'] as const)(
       />,
     );
     await act(async () => {});
+    if (surface === 'dashboard')
+      fireEvent.click(screen.getByRole('tab', { name: 'Resource usage' }));
     fireEvent.click(
       screen.getByRole('button', {
         name: surface === 'dashboard' ? 'Home PVC disk' : 'Research Sandbox',
@@ -121,5 +129,87 @@ it.each(['dashboard', 'Sandbox detail'] as const)(
     expectRetained();
     expect(within(table).getAllByRole('cell', { name: '2 GiB' })).toHaveLength(50);
     mounted.unmount();
+  },
+);
+
+it.each(['selection', 'session'] as const)(
+  'discards the rendered inventory when %s changes during replacement',
+  async (boundary) => {
+    vi.useFakeTimers();
+    const api = metricsClient();
+    const first = reportFixture();
+    const refreshed = { ...first, report_id: 'replacement' };
+    const bundled = {
+      report_id: first.report_id,
+      as_of: first.as_of,
+      items: [{ ...metricRow, name: 'Bundled Sandbox' }],
+      next: null,
+      total_count: 1,
+    };
+    const initialResponse = {
+      view: {
+        report: first,
+        generated_at: first.as_of,
+        stale: false,
+        refresh: { state: 'idle' as const, report_id: null, retry_after_seconds: 0 },
+      },
+      initial: {
+        projection: { first_page: { sort: selection.sort, order: selection.order, limit: 50 } },
+        rows: bundled,
+        charts: [],
+      },
+    };
+    const source = Object.assign(api, {
+      createInitial: vi.fn(),
+      initialReport: vi.fn(),
+      latestInitial: vi
+        .fn()
+        .mockResolvedValueOnce(initialResponse)
+        .mockRejectedValue(new ApiError(501, 'Initial view unavailable', 'report_view_disabled')),
+    });
+    api.create.mockResolvedValue(refreshed);
+    let finish!: (result: UsageMetricPage) => void;
+    api.sandboxes
+      .mockImplementationOnce(
+        () =>
+          new Promise<UsageMetricPage>((resolve) => {
+            finish = resolve;
+          }),
+      )
+      .mockResolvedValue({ ...bundled, items: [], report_id: refreshed.report_id });
+    const controller = new AbortController();
+    const dashboard = (nextSelection = selection) => (
+      <QueryIdentity
+        value={{
+          epoch: 1,
+          ready: true,
+          canRead: () => !controller.signal.aborted,
+          sessionSignal: controller.signal,
+        }}
+      >
+        <MetricsDashboard
+          api={source}
+          history={{ events: vi.fn() }}
+          admin={false}
+          selection={nextSelection}
+          onSelection={vi.fn()}
+        />
+      </QueryIdentity>
+    );
+    const view = render(dashboard());
+    await act(async () => vi.advanceTimersByTimeAsync(10));
+    const prior = screen.getByRole('button', { name: 'Bundled Sandbox' });
+    expect(api.sandboxes).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh usage' }));
+    await act(async () => vi.advanceTimersByTimeAsync(10));
+    expect(finish).toBeTypeOf('function');
+    expect(prior).toBeInTheDocument();
+    expect(prior).toHaveAttribute('aria-disabled', 'true');
+    if (boundary === 'selection') view.rerender(dashboard({ ...selection, search: 'new scope' }));
+    else await act(async () => controller.abort());
+    expect(prior).not.toBeInTheDocument();
+    await act(async () => finish({ ...bundled, report_id: refreshed.report_id }));
+    expect(prior).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Bundled Sandbox' })).not.toBeInTheDocument();
   },
 );

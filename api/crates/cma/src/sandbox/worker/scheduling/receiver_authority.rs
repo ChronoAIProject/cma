@@ -115,9 +115,10 @@ impl ReceiverScope {
         else {
             return Ok(None);
         };
-        let mut expected = claim.clone();
-        expected.lease.lease_until_ms = committed.lease.lease_until_ms;
-        Ok((committed == expected && self.accepts_placement()).then_some(committed))
+        Ok(
+            (acquire::renews_operation(&committed, claim) && self.accepts_placement())
+                .then_some(committed),
+        )
     }
 
     async fn confirm_committed_receiver(
@@ -157,13 +158,9 @@ impl ReceiverScope {
         if receiver.handle != *handle || receiver.acknowledgement.owner.runtime != *identity {
             return Ok(None);
         }
-        let status = persisted_sandbox_status(committed.lease.op_kind)?;
-        let phases = self.store.sandbox_phases(status.as_str());
-        let valid = matches!(
-            phases.confirm_claim(committed).await?,
-            Confirmed::Applied(()) | Confirmed::Replayed(())
-        ) && self.accepts_placement();
-        Ok(valid.then_some(receiver))
+        // Fresh custody already checked the live phase and binding after the
+        // acknowledgement. Only the cached initial receiver needs a new read.
+        Ok(self.accepts_placement().then_some(receiver))
     }
 
     async fn confirm_receiver(
@@ -202,29 +199,17 @@ impl ReceiverScope {
         receiver: &ConfirmedSandboxReceiver,
         previous: Instant,
     ) -> Option<Instant> {
-        let mut observed_grant: Option<(i64, Instant)> = None;
-        for attempt in 0..2 {
+        let mut retry = None;
+        loop {
             let Some(placement_until) = self.ensure_renewal_placement(previous).await else {
                 return self.renewal_ended(receiver, "placement or lease expired", None);
             };
-            let current = match self.read_matching_operation(committed).await {
-                Ok(Some(current)) => current,
-                Ok(None) => {
-                    return self.renewal_ended(receiver, "admitted operation changed", None);
-                }
-                Err(error) => {
-                    return self.renewal_ended(receiver, "operation read failed", Some(error));
-                }
-            };
-            if observed_grant.is_some_and(|(prev_lease, prev_placement)| {
-                current.lease.lease_until_ms <= prev_lease && placement_until <= prev_placement
-            }) {
-                return self.renewal_ended(receiver, "grant was not proved again", None);
-            }
-            observed_grant = Some((current.lease.lease_until_ms, placement_until));
+            // Confirmation observes the live operation under this pin. Read
+            // separately only to establish that a retry has a newer grant.
+            let current = retry.as_ref().unwrap_or(committed);
             match self
                 .confirm_committed_receiver(
-                    &current,
+                    current,
                     &receiver.handle,
                     &receiver.acknowledgement.owner.runtime,
                 )
@@ -245,9 +230,31 @@ impl ReceiverScope {
                         None,
                     );
                 }
-                Ok(None) if attempt == 0 => {
-                    self.refresh_renewal_grant(&current).await;
-                    continue;
+                Ok(None) if retry.is_none() => {
+                    self.refresh_renewal_grant(current).await;
+                    let refreshed = match self.read_matching_operation(committed).await {
+                        Ok(Some(next)) => next,
+                        Ok(None) => {
+                            return self.renewal_ended(
+                                receiver,
+                                "admitted operation changed",
+                                None,
+                            );
+                        }
+                        Err(error) => {
+                            return self.renewal_ended(
+                                receiver,
+                                "operation read failed",
+                                Some(error),
+                            );
+                        }
+                    };
+                    if refreshed.lease.lease_until_ms <= committed.lease.lease_until_ms
+                        && self.placement_deadline() <= Some(placement_until)
+                    {
+                        return self.renewal_ended(receiver, "grant was not proved again", None);
+                    }
+                    retry = Some(refreshed);
                 }
                 Ok(None) => {
                     return self.renewal_ended(receiver, "grant was not proved again", None);
@@ -257,7 +264,6 @@ impl ReceiverScope {
                 }
             }
         }
-        None
     }
 
     fn renewal_ended(

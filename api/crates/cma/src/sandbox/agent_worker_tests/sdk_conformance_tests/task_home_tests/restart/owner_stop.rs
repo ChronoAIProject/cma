@@ -9,7 +9,6 @@ mod history;
 mod replay;
 #[path = "owner_stop_scheduler.rs"]
 mod scheduler;
-pub(super) use replay::replay_retained_history;
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at an isolated local replica set"]
@@ -79,8 +78,29 @@ async fn exercise_owner_stop_restart(
     })
     .unwrap();
     let name = format!("cma_owner_stop_restart_{}", uuid::Uuid::new_v4().simple());
-    let mut options = mongodb::options::ClientOptions::parse(uri).await.unwrap();
+    let mut options = mongodb::options::ClientOptions::parse(&uri).await.unwrap();
     options.app_name = Some(name.clone());
+    let causal_stop_read = Arc::new(AtomicBool::new(false));
+    if matches!(scheduler_fault, Some(scheduler::Fault::LostCommitReply)) {
+        use mongodb::event::{command::CommandEvent, EventHandler};
+        let observed = causal_stop_read.clone();
+        options.command_event_handler = Some(EventHandler::callback(move |event| {
+            if let CommandEvent::Started(event) = event {
+                if event.command_name == "find"
+                    && event
+                        .command
+                        .get_document("filter")
+                        .is_ok_and(|filter| filter.contains_key("agent_stop_finality"))
+                    && event.command.get_document("readConcern").is_ok_and(|read| {
+                        read.get_str("level").ok() == Some("majority")
+                            && read.get_timestamp("afterClusterTime").is_ok()
+                    })
+                {
+                    observed.store(true, Ordering::SeqCst);
+                }
+            }
+        }));
+    }
     let client = mongodb::Client::with_options(options).unwrap();
     let database = client.database(&name);
     crate::store::MongoOperationStore::open_for_test(&client, database.name())
@@ -96,7 +116,19 @@ async fn exercise_owner_stop_restart(
             .await
             .unwrap(),
     );
-    let coordinator = scheduler::register(&store, "stop-worker").await;
+    let coordinator = if matches!(scheduler_fault, Some(scheduler::Fault::LostCommitReply)) {
+        // Confine lost commit replies to the Stop writer. Releasing ownership
+        // after the causal read is a separate transaction on the same database.
+        let client = mongodb::Client::with_uri_str(&uri).await.unwrap();
+        scheduler::register(&store.with_isolated_client(&client), "stop-worker").await
+    } else {
+        scheduler::register(&store, "stop-worker").await
+    };
+    let mut maintenance = tokio::task::JoinSet::new();
+    // The peer case starts its heartbeat after the targeted transaction failpoint is disarmed.
+    if scheduler_fault.is_none() {
+        scheduler::serve(&mut maintenance, coordinator.clone());
+    }
     let skills = Arc::new(EmptyAgentSkillResolver);
     let mut harness =
         Harness::with_store_services_home(store.clone(), skills.clone(), 1, None, true).await;
@@ -218,15 +250,27 @@ async fn exercise_owner_stop_restart(
             &caller,
             &sandbox,
             &coordinator,
-            &restart_supported,
+            &runtime_boundary,
             &budget,
             fault,
         )
         .await;
-        runtime_boundary.assert_stopped(&harness.runtime, &sandbox, &working);
+        if matches!(fault, scheduler::Fault::LostCommitReply) {
+            assert!(
+                causal_stop_read.load(Ordering::SeqCst),
+                "lost Stop commit requires a causal majority read"
+            );
+        }
         runtime_boundary.assert_restarted(&harness.runtime, &sandbox, &working, &worktree.path);
         // Confirm the durable interruption is published once after scheduler recovery.
         let history = store.agent_log(&agent.id, 0, 100).await.unwrap();
+        assert_eq!(
+            history
+                .iter()
+                .filter(|row| matches!(row.kind, AgentLogKind::Stopped { .. }))
+                .count(),
+            1,
+        );
         assert_eq!(
             history.iter().filter(|row| matches!(
                 row.kind, AgentLogKind::TurnInterrupted { turn_sequence, .. } if turn_sequence == turn
@@ -453,6 +497,7 @@ async fn exercise_owner_stop_restart(
             ready.conversation.last_seq,
             stopped.conversation.last_seq + 2
         );
+        runtime_boundary.wait_for_restart_replay().await;
         let checkpoint = store
             .agent_message_checkpoint(&agent.id)
             .await
@@ -495,5 +540,6 @@ async fn exercise_owner_stop_restart(
     )).count(), 1);
     runtime_boundary.assert_stopped(&harness.runtime, &sandbox, &stopped);
     runtime_boundary.assert_restarted(&harness.runtime, &sandbox, &stopped, &worktree.path);
+    scheduler::finish_serving(maintenance).await;
     database.drop().await.unwrap();
 }

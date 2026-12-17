@@ -10,6 +10,7 @@ import { useReadVisible as useUsageVisible } from '../data/readScope';
 import { MetricsNotice } from './metrics/MetricsNotice';
 import { IconChevronDownOutline14 } from '../ui/icons';
 import { resourceLabelKey, useSelectedResourceLabel } from './metrics/selectedResourceLabel';
+import styles from './metrics/MetricFilters.module.css';
 
 interface AgentPickerProps {
   readonly client: UsageClient;
@@ -40,7 +41,7 @@ function AuthorizedAgentChoices(props: AgentPickerProps) {
   return authorized || settled ? (
     <AgentChoices {...props} />
   ) : (
-    <p>Choose a Sandbox and apply filters to select an Agent.</p>
+    <p>Choose a Sandbox to select an Agent.</p>
   );
 }
 
@@ -84,7 +85,14 @@ function AgentChoices({
       : (selected.name ?? 'Loading Agent…');
   return (
     <div className="usage-metric-selector">
-      <span className="usage-filter-label">Agent</span>
+      <div className={styles.header}>
+        <span className="usage-filter-label">Agent</span>
+        {value && (
+          <Button variant="outline" size="sm" onClick={() => onChange('')}>
+            Clear Agent
+          </Button>
+        )}
+      </div>
       <Button
         size="md"
         variant="outline"
@@ -98,11 +106,6 @@ function AgentChoices({
         </span>
         <IconChevronDownOutline14 />
       </Button>
-      {value && (
-        <Button size="sm" onClick={() => onChange('')}>
-          Clear Agent
-        </Button>
-      )}
       <MetricsNotice
         failure={selected.error}
         onRetry={selected.retry}
@@ -150,24 +153,28 @@ function AgentChoices({
                 }}
               />
               {data.items.length === 0 && <p>No Agents in this Sandbox.</p>}
-              <Button
-                size="sm"
-                disabled={!authorized || cursors.length === 1}
-                onClick={() => setCursors((previous) => previous.slice(0, -1))}
-              >
-                Previous Agents
-              </Button>
-              <Button
-                size="sm"
-                disabled={!authorized || !data.next}
-                onClick={() => {
-                  const next = data.next;
-                  if (next && !cursors.includes(next))
-                    setCursors((previous) => [...previous, next]);
-                }}
-              >
-                Next Agents
-              </Button>
+              <div className="usage-metric-actions">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={!authorized || cursors.length === 1}
+                  onClick={() => setCursors((previous) => previous.slice(0, -1))}
+                >
+                  Previous Agents
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={!authorized || !data.next}
+                  onClick={() => {
+                    const next = data.next;
+                    if (next && !cursors.includes(next))
+                      setCursors((previous) => [...previous, next]);
+                  }}
+                >
+                  Next Agents
+                </Button>
+              </div>
             </>
           )}
         </>

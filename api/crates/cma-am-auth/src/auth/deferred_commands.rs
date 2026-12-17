@@ -7,7 +7,8 @@ use std::time::{Duration, SystemTime};
 use layer2_core::sandbox::agent_io::{
     AgentActor, AgentAuthorizationRevision, AgentCommandAdmissionAuthority, AgentCommandAuthorizer,
     AgentCommandEnvelope, AgentOwner, CommandAuthorizationError, CommandExecutionAuthorization,
-    PersonalCommandAdmissionAuthority, ResourceCommandAuthorizationError,
+    PersonalCommandAdmissionAuthority, QueuedCommandAuthorization,
+    ResourceCommandAuthorizationError,
 };
 use layer2_core::{Caller, Capability};
 use sha2::{Digest as _, Sha256};
@@ -151,7 +152,7 @@ impl AgentCommandAdmissionAuthority for AuthState {
         }
         // Resource policy was independently checked by AgentCommandService.
         // Capture only this actual human's custody; the owner supplies no login.
-        self.personal_command_authority(&context.caller, credential)
+        self.bind_personal_command(&context.caller, credential, Some(context))
             .await
     }
 }
@@ -183,16 +184,46 @@ impl PersonalCommandAdmissionAuthority for AuthState {
         caller: &Caller,
         credential: &str,
     ) -> Result<AgentAuthorizationRevision, CommandAuthorizationError> {
+        self.bind_personal_command(caller, credential, None).await
+    }
+}
+
+impl AuthState {
+    async fn bind_personal_command(
+        &self,
+        caller: &Caller,
+        credential: &str,
+        context: Option<&layer2_core::resource_access::CallerContext>,
+    ) -> Result<AgentAuthorizationRevision, CommandAuthorizationError> {
         if !super::identity_lifetime::request_opening_standing_covers(self, &caller.subject) {
             self.require_command_account(&caller.subject).await?;
         }
         tokio::time::timeout(VERIFICATION_TIMEOUT, async {
-            let mut state = self
-                .store
-                .subject(&caller.subject)
-                .await
-                .map_err(|_| CommandAuthorizationError::Unavailable)?
-                .ok_or(CommandAuthorizationError::Revoked)?;
+            let admission = context.zip(super::identity_lifetime::request_browser_command(self));
+            let mut state = if let Some((context, proof)) = &admission {
+                use layer2_core::resource_access::CredentialSource;
+                if context.credential_source != CredentialSource::Retained
+                    || !proof.authorizes(context)
+                    || !caller.authorization.allows(Capability::UseOwnSandboxes)
+                {
+                    return Err(CommandAuthorizationError::Revoked);
+                }
+                proof
+                    .current_session(self, context)
+                    .await
+                    .map_err(|status| match status {
+                        axum::http::StatusCode::SERVICE_UNAVAILABLE => {
+                            CommandAuthorizationError::Unavailable
+                        }
+                        _ => CommandAuthorizationError::Revoked,
+                    })?
+            } else {
+                self.store
+                    .subject(&caller.subject)
+                    .await
+                    .map_err(|_| CommandAuthorizationError::Unavailable)?
+                    .ok_or(CommandAuthorizationError::Revoked)?
+            };
             if state.subject != caller.subject
                 || !state.tokens.as_ref().is_some_and(|tokens| {
                     tokens.access_token.expose() == credential
@@ -208,6 +239,11 @@ impl PersonalCommandAdmissionAuthority for AuthState {
             if super::refresh::due(&state) {
                 return Err(CommandAuthorizationError::RenewalRequired);
             }
+            // Only this request's admission can reuse ingress permissions after
+            // rechecking live custody. Deferred execution always reauthenticates.
+            if admission.is_some_and(|(_, proof)| proof.recent()) {
+                return Ok(authority);
+            }
             self.verify_human_state(&mut state).await?;
             if self.command_authority_revision(&state)? != authority {
                 return Err(CommandAuthorizationError::Revoked);
@@ -220,9 +256,7 @@ impl PersonalCommandAdmissionAuthority for AuthState {
         .await
         .map_err(|_| CommandAuthorizationError::Unavailable)?
     }
-}
 
-impl AuthState {
     fn command_authority_revision(
         &self,
         state: &SubjectAuthState,
@@ -291,9 +325,30 @@ impl AgentCommandAuthorizer for AuthState {
         access: &layer2_core::resource_access::ResourceAccessService,
         envelope: &AgentCommandEnvelope,
     ) -> Result<CommandExecutionAuthorization, ResourceCommandAuthorizationError> {
+        let result = tokio::time::timeout(
+            VERIFICATION_TIMEOUT,
+            self.retained_resource_command(access, envelope, None),
+        )
+        .await
+        .map_err(|_| CommandAuthorizationError::Unavailable)??;
+        match result {
+            QueuedCommandAuthorization::Execute(proof) => Ok(proof),
+            QueuedCommandAuthorization::Revive(_) => Err(CommandAuthorizationError::Revoked.into()),
+        }
+    }
+
+    async fn authorize_queued_command(
+        &self,
+        access: &layer2_core::resource_access::ResourceAccessService,
+        command: &layer2_core::sandbox::agent_io::AdmittedAgentCommand,
+    ) -> Result<QueuedCommandAuthorization, ResourceCommandAuthorizationError> {
         tokio::time::timeout(
             VERIFICATION_TIMEOUT,
-            self.retained_resource_command(access, envelope),
+            super::identity_lifetime::command_scope(
+                self,
+                self.retained_resource_command(access, &command.receipt.envelope, Some(command)),
+                || CommandAuthorizationError::Unavailable.into(),
+            ),
         )
         .await
         .map_err(|_| CommandAuthorizationError::Unavailable)?

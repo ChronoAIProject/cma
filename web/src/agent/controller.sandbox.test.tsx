@@ -72,7 +72,7 @@ it('guards sends and approvals during capture, missing metadata and stale reads 
       },
     });
   }
-  await act(() => vi.advanceTimersByTimeAsync(5000));
+  await act(() => vi.advanceTimersByTimeAsync(6000));
   await act(() => result.current.send('Explicit retry'));
   await act(() => result.current.approve('approval-local', 'allow'));
   expect(runAgent).toHaveBeenCalledTimes(2);
@@ -106,7 +106,8 @@ it('does not interrupt or abort pending admission, then allows Stop after a real
   );
   const interruptAgent = vi.fn().mockResolvedValue(undefined);
   const client = agentClient({ runAgent, interruptAgent });
-  const { result } = renderHook(() => useAgentController(client, 'agt_1'));
+  const onHierarchyChange = vi.fn();
+  const { result } = renderHook(() => useAgentController(client, 'agt_1', { onHierarchyChange }));
   await waitFor(() => expect(result.current.inputAvailability.allowed).toBe(true));
   act(() => {
     void result.current.send('Await admission');
@@ -115,10 +116,12 @@ it('does not interrupt or abort pending admission, then allows Stop after a real
   await act(() => result.current.interrupt());
   expect(interruptAgent).not.toHaveBeenCalled();
   expect(runSignal?.aborted).toBe(false);
+  expect(onHierarchyChange).not.toHaveBeenCalled();
   act(() => onEvent?.({ type: 'RUN_STARTED', threadId: 'agt_1', runId: '5', cursor: 5 }));
   await act(() => result.current.interrupt());
   expect(interruptAgent).toHaveBeenCalledOnce();
   expect(runSignal?.aborted).toBe(true);
+  expect(onHierarchyChange).toHaveBeenCalledOnce();
 });
 
 it.each(['saving', 'pausing', 'read_failed'] as const)(

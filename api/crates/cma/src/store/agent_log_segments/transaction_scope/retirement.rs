@@ -56,6 +56,31 @@ impl<'session> TransactionScope<'session> {
 }
 
 impl TransactionScope<'_> {
+    pub(in crate::store) async fn exclusive_failed_bootstrap(
+        &mut self,
+        store: &MongoSandboxStore,
+        lease: &crate::store::LifecycleLease,
+        owner: &layer2_core::SubjectId,
+    ) -> Result<Option<(Sandbox, Option<String>)>, ApplyError> {
+        crate::store::sandbox_transactions::repository_failure::exclusive_failed_bootstrap(
+            store,
+            self.session,
+            lease,
+            owner,
+        )
+        .await
+    }
+
+    pub(in crate::store) async fn check_operator_retirement(
+        &mut self,
+        store: &MongoSandboxStore,
+        expected: &Sandbox,
+    ) -> Result<(), ApplyError> {
+        store
+            .check_operator_retirement(self.session, expected)
+            .await
+    }
+
     pub(in crate::store) async fn prepare_retirement_seal(
         &mut self,
         store: &MongoSandboxStore,
@@ -161,6 +186,26 @@ impl TransactionScope<'_> {
             event,
         )
         .await
+    }
+
+    pub(in crate::store) async fn seal_operator_admission(
+        &mut self,
+        store: &MongoSandboxStore,
+        target: &crate::sandbox::native_retire::RetireTarget<'_>,
+        now_ms: i64,
+    ) -> Result<RetirementOutcome, ApplyError> {
+        use crate::store::sandbox_transactions::atomic_retire::operator_recovery::prepare;
+        let pending = match prepare(store, self.session, target, now_ms).await? {
+            ControlFlow::Break(receipt) => return Ok(RetirementOutcome::Replayed(receipt)),
+            ControlFlow::Continue(pending) => pending,
+        };
+        let member = store.agent_manager_instance().ok_or(ApplyError::Domain(
+            SandboxStoreError::InvalidTransaction("retirement worker has no manager identity"),
+        ))?;
+        pending
+            .finish(store, self, now_ms, member)
+            .await
+            .map(|(outcome, _)| outcome)
     }
 
     pub(in crate::store) async fn prepare_reviewed_retirement(

@@ -1,13 +1,23 @@
+import { fundingActionMessage, type FundingActionMessage } from '../data/fundingActionMessage';
+import { useFundingDispatchGuard } from '../data/useFundingDispatchGuard';
 import { useRetryCooldown } from '../ui/useRetryCooldown';
 import { refreshSandboxCapacity } from '../sandbox/useSandboxCapacity';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ProtocolError } from '@cma/client';
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { ProtocolError, SandboxFundingError } from '@cma/client';
+import {
+  checkCreateAccount,
+  CreateAccountError,
+  type CreateAccountFailureKind,
+} from '../auth/createAccount';
+import { SandboxFundingContext } from '../data/sandboxStanding';
 import { readGate, retryLifecycleRead } from '../api/readRetry';
 import { BusinessReadError } from '../api/rest/businessReadProblem';
 import { AgentLifecycleCreateError } from '../api/client';
 import { recordPreparationObservation } from '../preparation/preparationObservation';
-import { discardSubmittedTaskDraft } from './taskDraft';
+import { discardSubmittedTaskDraft, renewSubmittedTaskDraft } from './taskDraft';
 import { lifecycleFailure, type LifecycleFailure } from './lifecycleFailure';
+import { taskDraftStorageKey } from './taskDraftStorage';
+import { holdTaskCreateRecord, releaseTaskCreateRecord } from '../state/persisted';
 import type {
   AgentLifecycleCreateInput,
   AgentLifecycleOperationView,
@@ -19,6 +29,8 @@ import {
   loadLifecycleIntent,
   hasPendingLifecycleIntent,
   retainLifecycleIntent,
+  isCurrentLifecycleIntent,
+  lifecycleIntentKey,
   type Intent,
   type AgentBinding,
 } from './lifecycleIntentStorage';
@@ -32,9 +44,12 @@ export function useLifecycleIntent(
   enabled = true,
   authorizedReadStartedAt?: number,
 ) {
+  const funding = useContext(SandboxFundingContext);
+  const canSpend = useFundingDispatchGuard();
   const boundAgentId = binding?.agentId;
   const storageScope = { owner, workspaceId, sandboxId };
   const scope = JSON.stringify([owner ?? null, workspaceId ?? null, sandboxId ?? null, binding]);
+  const generation = useMemo(() => ({ scope, client, enabled }), [scope, client, enabled]);
   const [loadedScope, setLoadedScope] = useState(scope);
   const [saved, setSaved] = useState(() => loadLifecycleIntent(storageScope, binding));
   const current = useRef(saved.intent);
@@ -42,10 +57,23 @@ export function useLifecycleIntent(
   const submitVersion = useRef(0);
   const observedWait = useRef<AgentLifecycleOperationView | undefined>(undefined);
   const [pending, setPending] = useState(false);
-  const [failure, setFailure] = useState<LifecycleFailure>();
+  const [failure, setFailure] = useState<LifecycleFailure | FundingActionMessage>();
   const retryAt = failure?.kind === 'limit' ? failure.retryAt : undefined;
   const coolingDown = useRetryCooldown(retryAt);
-  const [operation, setOperation] = useState<AgentLifecycleOperationView>();
+  const [observation, setObservation] = useState<{
+    generation: typeof generation;
+    requestKey: string | undefined;
+    value: AgentLifecycleOperationView;
+    kind: 'verified' | 'body-timeout';
+  }>();
+  const currentObservation =
+    observation?.generation.client === client &&
+    observation.generation.scope === scope &&
+    observation.requestKey === saved.intent?.key &&
+    observation.value.id === saved.intent?.receipt?.id
+      ? observation
+      : undefined;
+  const operation = currentObservation?.kind === 'verified' ? currentObservation.value : undefined;
   const [connection, setConnection] = useState<AgentLifecycleOperationView['connection']>();
   const statusRead = useRef<{ retry: () => void; recover: (startedAt: number) => void }>(undefined);
   const interruption = useRef<{
@@ -64,7 +92,7 @@ export function useLifecycleIntent(
     setSaved(loadLifecycleIntent(storageScope, binding));
     setPending(false);
     setFailure(undefined);
-    setOperation(undefined);
+    setObservation(undefined);
     setConnection(undefined);
   }
   useLayoutEffect(() => {
@@ -72,7 +100,6 @@ export function useLifecycleIntent(
   }, [saved.intent]);
   // An unsettled request belongs to the scope that sent it. Leaving that scope
   // abandons only its response; its key stays retained there for recovery.
-  const generation = useMemo(() => ({ scope, client, enabled }), [scope, client, enabled]);
   const live = useRef<typeof generation | undefined>(undefined);
   useLayoutEffect(() => {
     live.current = generation.enabled ? generation : undefined;
@@ -143,7 +170,7 @@ export function useLifecycleIntent(
         }
         interruption.current = undefined;
         recordPreparationObservation(value, client, owner);
-        setOperation(value);
+        setObservation({ generation, requestKey, value, kind: 'verified' });
         observedWait.current =
           version === submitVersion.current &&
           !active.current &&
@@ -170,9 +197,19 @@ export function useLifecycleIntent(
           lifecycleFailure(error, 'status', current.current?.body.initial_message !== undefined),
         );
         if (!retryLifecycleRead(error, abort.signal)) {
-          // Lost access or identity invalidates the visible observation, but
-          // never erases the retained command or submits a replacement.
-          setOperation(undefined);
+          const keepTimeline =
+            error instanceof BusinessReadError &&
+            error.status === 503 &&
+            error.problem.bodyTimedOut;
+          setObservation((previous) =>
+            keepTimeline &&
+            previous?.generation.client === client &&
+            previous.generation.scope === scope &&
+            previous.requestKey === requestKey &&
+            previous.value.id === receipt.id
+              ? { ...previous, generation, kind: 'body-timeout' }
+              : undefined,
+          );
           setConnection(undefined);
           if (
             boundAgentId !== undefined &&
@@ -244,36 +281,83 @@ export function useLifecycleIntent(
       saved.error
     )
       return;
+    if ((body || current.current?.admission === 'unadmitted') && !canSpend()) return;
     // A delayed connection action may only continue the request it was opened for.
     if (body ? current.current : saved.intent?.key !== current.current?.key) return;
+    const previous = current.current;
     const intent =
-      current.current ??
+      previous ??
       (body
-        ? { key: crypto.randomUUID(), body, ...(draftRevision ? { draftRevision } : {}) }
+        ? {
+            key: draftRevision ?? crypto.randomUUID(),
+            body,
+            ...(draftRevision ? { draftRevision } : {}),
+          }
         : undefined);
-    if (!intent || !retain(current.current, intent)) return;
+    if (!intent) return;
+    const attempted: Intent =
+      intent.admission === undefined ? intent : { ...intent, admission: undefined };
+    if (!retain(previous, attempted)) return;
     const abort = new AbortController();
     active.current = abort;
     submitVersion.current += 1;
     observedWait.current = undefined;
     setPending(true);
     setFailure(undefined);
+    const draftKey = taskDraftStorageKey(owner, workspaceId, sandboxId);
+    const requestKey = lifecycleIntentKey(storageScope, attempted);
     try {
-      const result = await client.createAgentLifecycle(intent.body, {
-        idempotencyKey: intent.key,
+      const readCreateAccount = client.readCreateAccount;
+      if (readCreateAccount) {
+        let accountFailure: CreateAccountFailureKind | undefined;
+        try {
+          // Hold the owner-scoped records while the account read is in flight.
+          holdTaskCreateRecord(draftKey);
+          if (previous) holdTaskCreateRecord(requestKey);
+          await checkCreateAccount(readCreateAccount, owner, abort.signal);
+        } catch (error) {
+          accountFailure = error instanceof CreateAccountError ? error.kind : 'account-unconfirmed';
+        }
+        if (abort.signal.aborted || live.current !== generation) return;
+        const currentIntent =
+          current.current === attempted && isCurrentLifecycleIntent(storageScope, attempted);
+        const failureKind = currentIntent ? accountFailure : 'account-unconfirmed';
+        if (failureKind) {
+          if (currentIntent) retain(attempted, previous);
+          setConnection(undefined);
+          setFailure({ kind: failureKind });
+          return;
+        }
+      }
+      const result = await client.createAgentLifecycle(attempted.body, {
+        idempotencyKey: attempted.key,
         signal: abort.signal,
       });
       if (!abort.signal.aborted) {
         if (intent.receipt && result.id !== intent.receipt.id)
           throw new Error('Agent setup identity changed. Your original request has been saved.');
-        setOperation(undefined);
-        retain(intent, { ...intent, receipt: result });
+        setObservation(undefined);
+        if (retain(attempted, { ...attempted, receipt: result }) && readCreateAccount) {
+          releaseTaskCreateRecord(draftKey);
+          releaseTaskCreateRecord(requestKey);
+        }
       }
     } catch (error: unknown) {
       if (abort.signal.aborted) return;
-      if (error instanceof AgentLifecycleCreateError && error.connection)
-        setConnection(error.connection);
-      else {
+      if (error instanceof SandboxFundingError) {
+        funding?.reportRefusal(error);
+        setFailure({
+          kind: 'sandbox-funding-refusal',
+          status: error.status,
+          action: 'start',
+          scope: funding?.scope,
+        });
+        if (body && !intent.receipt) retain(attempted);
+        else if (intent.admission === 'unadmitted') retain(attempted, intent);
+      } else if (error instanceof AgentLifecycleCreateError && error.connection) {
+        if (attempted.receipt || retain(attempted, { ...attempted, admission: 'unadmitted' }))
+          setConnection(error.connection);
+      } else {
         setFailure(lifecycleFailure(error, 'submit', intent.body.initial_message !== undefined));
         if (
           error instanceof AgentLifecycleCreateError &&
@@ -281,7 +365,7 @@ export function useLifecycleIntent(
             (error.status === 429 && error.failure !== undefined)) &&
           !intent.receipt
         )
-          retain(intent);
+          retain(attempted);
         if (
           owner &&
           error instanceof AgentLifecycleCreateError &&
@@ -307,12 +391,28 @@ export function useLifecycleIntent(
     operation.connection?.target.type === 'sandbox_profile'
       ? saved.intent
       : undefined;
+  const visibleFailure: LifecycleFailure | undefined =
+    failure?.kind === 'sandbox-funding-refusal'
+      ? {
+          kind: 'message',
+          message:
+            fundingActionMessage(failure, funding?.enabled ? funding.scope : undefined) ??
+            'The task could not be started. Your draft is saved.',
+        }
+      : failure;
   return {
     intent: saved.intent,
     pending,
     failure:
-      saved.error === undefined ? failure : { kind: 'message' as const, message: saved.error },
+      saved.error === undefined
+        ? visibleFailure
+        : { kind: 'message' as const, message: saved.error },
     operation,
+    timelineOperation:
+      operation ??
+      (enabled && currentObservation?.generation === generation
+        ? currentObservation.value
+        : undefined),
     connection,
     setConnection: (value: AgentLifecycleOperationView['connection']) => {
       if (live.current === generation && saved.intent?.key === current.current?.key)
@@ -341,16 +441,20 @@ export function useLifecycleIntent(
       )
         return false;
       observedWait.current = undefined;
-      setOperation(undefined);
+      setObservation(undefined);
       setConnection(undefined);
       return true;
     },
     clear: () => {
       const intent = saved.intent;
-      if (!intent || !retain(intent)) return false;
+      if (!intent) return false;
+      const renewDraft =
+        owner && operation?.status === 'failed' && operation.id === intent.receipt?.id
+          ? () => renewSubmittedTaskDraft(owner, intent.body, intent.draftRevision)
+          : undefined;
+      if (!retain(intent, undefined, renewDraft)) return false;
       if (
         owner &&
-        intent &&
         !hasPendingLifecycleIntent(storageScope) &&
         operation?.status === 'succeeded' &&
         operation.id === intent.receipt?.id &&

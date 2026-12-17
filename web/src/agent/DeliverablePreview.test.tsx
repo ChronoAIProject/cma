@@ -89,6 +89,43 @@ const opaque = (body: string) =>
   new Response(body, { headers: { 'content-type': 'application/octet-stream' } });
 const panel = () => within(screen.getByRole('complementary', { name: 'Deliverable preview' }));
 
+it('preserves the returned conversation position as the preview column closes', async () => {
+  const body = 'Verified answer file';
+  const item = await delivery('result.txt', body);
+  harness([item], async () => opaque(body));
+  const trigger = await screen.findByRole('button', { name: 'Preview result.txt' });
+  const scroller = trigger.closest('.agent-surface__conversation');
+  const frame = trigger.closest('.frame');
+  if (!(scroller instanceof HTMLElement) || !(frame instanceof HTMLElement))
+    throw new Error('Expected the deliverable inside the conversation frame');
+  let finishTransition = () => {};
+  const finished = new Promise<void>((resolve) => {
+    finishTransition = resolve;
+  });
+  Object.defineProperty(frame, 'getAnimations', {
+    value: () => [{ transitionProperty: 'grid-template-columns', finished }],
+  });
+  scroller.style.overflowAnchor = 'auto';
+  scroller.scrollTop = 3277;
+  fireEvent.click(trigger);
+  expect(await panel().findByRole('textbox', { name: 'Contents of result.txt' })).toHaveValue(body);
+  scroller.scrollTop = 3844;
+  fireEvent.keyDown(screen.getByRole('button', { name: 'Close preview' }), { key: 'Escape' });
+
+  expect(trigger).toHaveFocus();
+  expect(scroller.scrollTop).toBe(3277);
+
+  for (const reflow of [258, 258]) {
+    if (scroller.style.overflowAnchor !== 'none') scroller.scrollTop -= reflow;
+  }
+  expect(scroller.scrollTop).toBe(3277);
+
+  scroller.scrollTop = 3300;
+  await act(async () => finishTransition());
+  expect(scroller.style.overflowAnchor).toBe('auto');
+  expect(scroller.scrollTop).toBe(3300);
+});
+
 it('keeps Retry and verification copy out of a loaded unchecked HTML preview', async () => {
   vi.stubEnv('VITE_HTML_PREVIEW_ENABLED', 'true');
   const body = '<h1>Weekly report</h1>';
@@ -155,8 +192,8 @@ it('renders Markdown without activating untrusted links, images, HTML or SVG', a
   expect(panel().queryByRole('link')).toBeNull();
   expect(panel().queryByRole('img')).toBeNull();
   expect(
-    screen
-      .getByRole('complementary', { name: 'Deliverable preview' })
+    panel()
+      .getByRole('region', { name: 'Preview content' })
       .querySelector('script, svg, iframe, object, embed'),
   ).toBeNull();
 });
@@ -170,15 +207,18 @@ it('clears restricted preview bytes when independent resource permission is revo
     async () => opaque(body),
     (current) => (denied ? { ...current, status: 'denied' } : current),
   );
-  fireEvent.click(await screen.findByRole('button', { name: 'Preview private.txt' }));
+  const opener = await screen.findByRole('button', { name: 'Preview private.txt' });
+  fireEvent.click(opener);
   expect(await panel().findByRole('textbox', { name: 'Contents of private.txt' })).toHaveValue(
     body,
   );
   denied = true;
   fireEvent.focus(window);
-  expect(await panel().findByText('Access unavailable')).toBeVisible();
-  expect(panel().queryByRole('textbox')).toBeNull();
-  expect(panel().queryByRole('button', { name: 'Save' })).toBeNull();
+  await waitFor(() => {
+    expect(screen.queryByRole('complementary', { name: 'Deliverable preview' })).toBeNull();
+    expect(screen.queryByRole('textbox', { name: 'Contents of private.txt' })).toBeNull();
+    expect(opener).toHaveFocus();
+  });
 });
 
 it('applies the existing 1 MiB preview bound before requesting any file body', async () => {
@@ -214,7 +254,6 @@ it('offers a download fallback for PDF without opening an active document or fet
 it.each([
   ['missing', 'File deleted'],
   ['changed', 'File changed since this answer'],
-  ['denied', 'Access unavailable'],
   ['not_ready', 'Not ready'],
   ['too_large', 'Exceeds the resource limit'],
   ['unavailable', 'Download unavailable; retry'],
@@ -231,6 +270,67 @@ it.each([
     expect(download).not.toHaveBeenCalled();
   },
 );
+
+it.each([401, 403, 404])('dismisses when the preview download returns %i', async (status) => {
+  const item = await delivery('result.txt', 'abc');
+  const download = vi.fn(async () => Response.json({ detail: 'Access lost' }, { status }));
+  harness([item], download);
+  const opener = await screen.findByRole('button', { name: 'Preview result.txt' });
+  fireEvent.click(opener);
+  await waitFor(() => expect(download).toHaveBeenCalledOnce());
+  await waitFor(() => {
+    expect(screen.queryByRole('complementary', { name: 'Deliverable preview' })).toBeNull();
+    expect(opener).toHaveFocus();
+  });
+});
+
+it('dismisses an initially denied item without requesting its bytes', async () => {
+  const item = await delivery('result.txt', 'abc');
+  const download = vi.fn(async () => opaque('abc'));
+  harness([item], download, (current) => ({ ...current, status: 'denied' }));
+  const opener = await screen.findByRole('button', { name: 'Preview result.txt' });
+  fireEvent.click(opener);
+  await waitFor(() => {
+    expect(screen.queryByRole('complementary', { name: 'Deliverable preview' })).toBeNull();
+    expect(opener).toHaveFocus();
+  });
+  expect(download).not.toHaveBeenCalled();
+});
+
+it('aborts a pending download when the selected item becomes denied', async () => {
+  const body = 'Delivery bytes';
+  const item = await delivery('result.txt', body);
+  let denied = false;
+  let signal: AbortSignal | null | undefined;
+  let release!: (response: Response) => void;
+  const hold = new Promise<Response>((resolve) => {
+    release = resolve;
+  });
+  const download = vi
+    .fn<(item: AnswerDeliverable, signal?: AbortSignal | null) => Promise<Response>>()
+    .mockResolvedValueOnce(opaque(body))
+    .mockImplementation(async (_item, request) => {
+      signal = request;
+      return hold;
+    });
+  const save = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  harness([item], download, (current) => (denied ? { ...current, status: 'denied' } : current));
+  const opener = await screen.findByRole('button', { name: 'Preview result.txt' });
+  fireEvent.click(opener);
+  await panel().findByRole('textbox', { name: 'Contents of result.txt' });
+  fireEvent.click(panel().getByRole('button', { name: 'Download result.txt' }));
+  await waitFor(() => expect(download).toHaveBeenCalledTimes(2));
+  denied = true;
+  fireEvent.focus(window);
+  await waitFor(() => {
+    expect(screen.queryByRole('complementary', { name: 'Deliverable preview' })).toBeNull();
+    expect(signal?.aborted).toBe(true);
+    expect(opener).toHaveFocus();
+  });
+  await act(async () => release(opaque(body)));
+  expect(save).not.toHaveBeenCalled();
+  expect(screen.queryByRole('textbox', { name: 'Contents of result.txt' })).toBeNull();
+});
 
 it('cancels A when selecting B and ignores A bytes arriving afterward', async () => {
   const first = await delivery('first.txt', 'abc');

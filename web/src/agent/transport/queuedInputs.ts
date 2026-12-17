@@ -22,7 +22,6 @@ export async function sendQueuedInputIntent(
   intent: QueuedInputIntent,
   signal: AbortSignal,
 ) {
-  await session.authorize(signal);
   const body = {
     source_command_id: intent.commandId,
     expected_command_revision: intent.revision,
@@ -67,7 +66,17 @@ export async function sendQueuedInputIntent(
     throw error;
   }
   await session.authorize(signal);
-  session.journal.queuedInputs.settle(intent);
+  session.journal.queuedInputs.settle(
+    intent,
+    'command_revision' in result
+      ? {
+          commandId: result.target.source_command_id,
+          responseId: result.target.response_id,
+          revision: result.command_revision,
+          text: result.text,
+        }
+      : undefined,
+  );
   return {
     response: result.response,
     row:

@@ -487,3 +487,6 @@ include!("executor_tests/worker_and_authority.rs");
 include!("executor_tests/pre_purge_and_publication.rs");
 include!("executor_tests/restart_and_residue.rs");
 include!("executor_tests/interrupted_pages.rs");
+
+#[path = "executor_tests/prepared_claim.rs"]
+mod prepared_claim;

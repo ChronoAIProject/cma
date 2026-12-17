@@ -1,0 +1,20 @@
+/* Keep the pending dialog out of the background route's layout, just like its portal. */
+.status {
+  position: fixed;
+  z-index: 10;
+  inset-inline: var(--space-4);
+  inset-block-start: var(--space-4);
+  margin-inline: auto;
+  width: fit-content;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--dsw-alias-bg-layer-1);
+  text-align: center;
+  pointer-events: none;
+}
+
+@media (max-width: 767px) {
+  .status {
+    inset-block-start: 6rem;
+  }
+}

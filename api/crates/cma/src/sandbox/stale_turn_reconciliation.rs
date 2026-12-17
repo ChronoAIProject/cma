@@ -43,13 +43,14 @@ const HOLD_INTERVAL: Duration = Duration::from_secs(60);
 #[cfg(test)]
 mod partial_tests;
 #[cfg(test)]
-pub(crate) use partial_tests::assert_partial_does_not_request_stop;
+pub(crate) use partial_tests::assert_unsealed_probe;
 
 pub(super) struct Worker {
     store: StaleTurnStore,
     ownership: Arc<OwnershipCoordinator>,
     registry: Arc<LiveAgentRegistry>,
     terminal_adapter: Option<Arc<dyn SandboxAdapter>>,
+    automatic_stops: bool,
     owned_position: OwnedPosition,
     work: BackgroundWork,
     reported: HashMap<Candidate, (&'static str, Instant)>,
@@ -67,10 +68,16 @@ impl Worker {
             ownership,
             registry,
             terminal_adapter,
+            automatic_stops: true,
             owned_position: OwnedPosition::default(),
             work: BackgroundWork::new(background::shared(), NAME, SWEEP_DEADLINE, INTERVAL),
             reported: HashMap::new(),
         }
+    }
+
+    pub(super) fn with_automatic_stops(mut self, enabled: bool) -> Self {
+        self.automatic_stops = enabled;
+        self
     }
 
     pub(super) fn spawn(
@@ -192,14 +199,18 @@ impl Worker {
             let Some(candidate) = Candidate::from_row(row, now) else {
                 continue;
             };
-            if let Some(reason) = Candidate::early_hold(row) {
+            // A requested Stop is authorized by its own durable control. An
+            // ordinary quiet turn still needs the separate automatic-stop opt-in.
+            let can_stop = self.terminal_adapter.is_some()
+                && (self.automatic_stops || candidate.interrupt.is_some());
+            if let Some(reason) = Candidate::early_hold(row, can_stop) {
                 self.report_hold(candidate, reason);
                 continue;
             }
             investigations += 1;
             let mut budget = ProofBudget::default();
             let observation = tokio::time::timeout_at(stop_investigating, async {
-                if self.terminal_adapter.is_some() {
+                if can_stop {
                     self.store
                         .observe_for_terminal(&candidate, now, &mut budget)
                         .await
@@ -234,7 +245,10 @@ impl Worker {
                             target,
                             evidence,
                             &mut budget,
-                            |runtime| self.terminal_adapter.as_ref()?.stale_turn_producer(runtime),
+                            |runtime| {
+                                can_stop.then_some(())?;
+                                self.terminal_adapter.as_ref()?.stale_turn_producer(runtime)
+                            },
                         ),
                     )
                     .await;
@@ -292,6 +306,23 @@ impl Worker {
                 let stop_key = stop_operation_key(&evidence.command)?;
                 let producer =
                     producer_for(&expected.runtime).ok_or("producer_seal_unavailable")?;
+                let awaiting_input = candidate.interrupt.is_none()
+                    && !evidence
+                        .command
+                        .work
+                        .lease
+                        .as_ref()
+                        .is_some_and(|lease| lease.live_at(&layer2_core::now_rfc3339()))
+                    && expected.stream_id.is_some()
+                    && StaleTurnSettlement::awaiting_input(
+                        &evidence.snapshot.agent,
+                        &evidence.command,
+                    )
+                    && evidence
+                        .snapshot
+                        .checkpoint
+                        .as_ref()
+                        .is_some_and(|cp| cp.assembly.is_empty());
                 // Reserve the response allowance even if decoding fails or the
                 // probe is cancelled after reading part of the body.
                 let allowance = budget.remaining().min(MAX_SEAL_BYTES as i64);
@@ -299,10 +330,41 @@ impl Worker {
                     return Err("proof_byte_budget");
                 }
                 budget.charge(allowance).map_err(|error| error.outcome())?;
-                let producer_evidence = match producer
-                    .observe_stale_turn_seal(&expected, allowance as usize)
-                    .await
-                {
+                let declined = if awaiting_input {
+                    let request = StaleTurnStopRequest {
+                        rt_op_id: stop_key.to_string(),
+                        target: expected.clone(),
+                    };
+                    match producer
+                        .decline_unwritten(&request, allowance as usize)
+                        .await
+                    {
+                        Ok(proof) => Some(proof),
+                        Err(StaleTurnHold::CanonicalResult) => return Err("canonical_result"),
+                        Err(StaleTurnHold::Unsupported) if evidence.prewrite_only => {
+                            return Err("producer_seal_unavailable")
+                        }
+                        Err(StaleTurnHold::Unsupported | StaleTurnHold::Unconfirmed) => None,
+                    }
+                } else {
+                    None
+                };
+                let is_refusal = declined.is_some();
+                let observed = if let Some(receipt) = declined {
+                    Ok(receipt)
+                } else {
+                    // An early probe cannot stop a running prompt.
+                    if evidence.prewrite_only {
+                        return Err("producer_seal_unconfirmed");
+                    }
+                    if awaiting_input {
+                        budget.charge(allowance).map_err(|error| error.outcome())?;
+                    }
+                    producer
+                        .observe_stale_turn_seal(&expected, allowance as usize)
+                        .await
+                };
+                let producer_evidence = match observed {
                     Ok(evidence) => evidence,
                     Err(StaleTurnHold::Unsupported) => return Err("producer_seal_unavailable"),
                     Err(StaleTurnHold::CanonicalResult) => return Err("canonical_result"),
@@ -319,7 +381,7 @@ impl Worker {
                         }
                         let fresh = self
                             .store
-                            .observe(candidate, now, budget)
+                            .observe_for_terminal(candidate, now, budget)
                             .await
                             .map_err(|error| error.outcome())?;
                         let Observation::Quiet {
@@ -363,7 +425,12 @@ impl Worker {
                     }
                 };
                 let seal = producer_evidence.seal;
-                if !seal.matches_admitted_stop(&expected, stop_key.as_str()) {
+                let valid = if is_refusal {
+                    seal.matches_unwritten(&expected) && seal.stop_receipt_id == stop_key.as_str()
+                } else {
+                    seal.matches_admitted_stop(&expected, stop_key.as_str())
+                };
+                if !valid {
                     return Err("producer_seal_unconfirmed");
                 }
                 let seal_bytes = serde_json::to_vec(&seal)
@@ -398,13 +465,14 @@ impl Worker {
                 {
                     return Err("recorder_unavailable");
                 }
-                let settlement = StaleTurnSettlement::prepare(
+                let settlement = StaleTurnSettlement::prepare_with_stop(
                     evidence.snapshot,
                     evidence.parent,
                     evidence.command,
                     authority.token.clone(),
                     seal,
                     layer2_core::now_rfc3339(),
+                    candidate.interrupt.clone(),
                 )
                 .map_err(|_| "terminal_evidence_unavailable")?;
                 Box::pin(self.store.settle(&settlement, budget))

@@ -1,3 +1,8 @@
+import { deferred } from '../data/testing/deferred.test-support';
+import { isV2InputRefusal } from './controllerError';
+import { SandboxFundingContext } from '../data/sandboxStanding';
+import { fundingRefusal, fundingState } from '../test/sandboxFunding';
+import type { PropsWithChildren } from 'react';
 import { act, renderHook } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { ApiError } from '@cma/client';
@@ -113,4 +118,142 @@ it('retains the server guidance for a temporarily unavailable Agent', async () =
     'ApiError: Wait for this Agent to become ready.',
     undefined,
   );
+});
+
+it('blocks dispatch when fresh paused-Sandbox proof fails', async () => {
+  const input = options();
+  const dispatch = vi.fn();
+  const verifyInput = vi.fn().mockResolvedValue({
+    allowed: false,
+    notice: 'Checking Sandbox status.',
+    onPausedDispatch: dispatch,
+  });
+  const view = renderHook(() => useAgentActions({ ...input, verifyInput }));
+  await act(() => view.result.current.run('Keep my draft'));
+  expect(verifyInput).toHaveBeenCalledOnce();
+  expect(input.client.runAgent).not.toHaveBeenCalled();
+  expect(dispatch).not.toHaveBeenCalled();
+});
+
+it.each([
+  { status: 403, settled: 1 },
+  { status: 503, settled: 0 },
+])(
+  'settles paused-Sandbox observation only on definite refusal ($status)',
+  async ({ status, settled }) => {
+    const input = options();
+    const settle = vi.fn();
+    const onPausedDispatch = vi.fn(() => ({ settle, identify: vi.fn() }));
+    const verifyInput = vi.fn().mockResolvedValue({ allowed: true, onPausedDispatch });
+    const run = vi.mocked(input.client.runAgent).mockImplementationOnce(async () => {
+      expect(onPausedDispatch).toHaveBeenCalledOnce();
+      throw new ApiError(status, 'Send failed');
+    });
+    const view = renderHook(() => useAgentActions({ ...input, verifyInput }));
+    await act(() => view.result.current.run('Keep my draft'));
+    expect(run).toHaveBeenCalledOnce();
+    expect(settle).toHaveBeenCalledTimes(settled);
+  },
+);
+
+it('guards the captured Send callback with current funding after settings or connections settle', async () => {
+  const input = options();
+  let funding = fundingState('eligible');
+  const wrapper = ({ children }: PropsWithChildren) => (
+    <SandboxFundingContext value={funding}>{children}</SandboxFundingContext>
+  );
+  const hook = renderHook(() => useAgentActions(input), { wrapper });
+  const send = hook.result.current.run;
+  funding = fundingState('restricted');
+  hook.rerender();
+  const refused = vi.fn();
+  await act(() => send('Keep this draft', undefined, undefined, refused));
+  expect(refused).toHaveBeenCalledOnce();
+  expect(input.client.runAgent).not.toHaveBeenCalled();
+});
+
+it.each([402, 503] as const)(
+  'keeps the paired funding refusal unconfirmed in the UI and journal (%s)',
+  (status) => {
+    const refusal = fundingRefusal(status);
+    expect(isV2InputRefusal(refusal, 'send')).toBe(true);
+    expect(isV2InputRefusal(refusal, 'interrupt')).toBe(false);
+    expect(isV2InputRefusal(refusal, 'steer')).toBe(false);
+  },
+);
+
+it.each(['discovery pending', 'eligible'] as const)(
+  'applies a Restart 402 before a second dispatch with %s',
+  async (state) => {
+    const input = options();
+    const ready = input.stateRef.current;
+    if (ready.status !== 'ready') throw new Error('Expected a ready Agent');
+    input.stateRef.current = {
+      ...ready,
+      detail: { ...ready.detail, status: 'stopped', restartAvailable: true },
+    };
+    let allowed = true;
+    const reportRefusal = vi.fn((error: unknown) => {
+      if (error === refusal) allowed = false;
+    });
+    const refusal = fundingRefusal();
+    const operation = vi.fn().mockRejectedValueOnce(refusal).mockResolvedValue(undefined);
+    const funding = {
+      ...fundingState(state === 'eligible' ? 'eligible' : 'off'),
+      canSpend: () => allowed,
+      reportRefusal,
+    };
+    const { result } = renderHook(() => useAgentActions(input), {
+      wrapper: ({ children }: PropsWithChildren) => (
+        <SandboxFundingContext value={funding}>{children}</SandboxFundingContext>
+      ),
+    });
+    await act(async () => {
+      await result.current.command('restart', operation);
+      await result.current.command('restart', operation);
+    });
+    expect(reportRefusal).toHaveBeenCalledExactlyOnceWith(refusal);
+    expect(operation).toHaveBeenCalledOnce();
+    expect(allowed).toBe(false);
+  },
+);
+
+it('does not forward a Restart refusal from the previous owner to the current standing', async () => {
+  const input = options();
+  const ready = input.stateRef.current;
+  if (ready.status !== 'ready') throw new Error('Expected a ready Agent');
+  input.stateRef.current = {
+    ...ready,
+    detail: { ...ready.detail, status: 'stopped', restartAvailable: true },
+  };
+  const pending = deferred<void>();
+  const operation = vi.fn(() => pending.promise);
+  const firstRefusal = vi.fn();
+  const nextRefusal = vi.fn();
+  let funding = { ...fundingState('eligible'), reportRefusal: firstRefusal };
+  const hook = renderHook(
+    (owner: string) => useAgentActions({ ...input, options: { viewerId: owner } }),
+    {
+      initialProps: 'alice',
+      wrapper: ({ children }: PropsWithChildren) => (
+        <SandboxFundingContext value={funding}>{children}</SandboxFundingContext>
+      ),
+    },
+  );
+  let action: Promise<void> | undefined;
+  act(() => {
+    action = hook.result.current.command('restart', operation);
+  });
+  await act(async () => {
+    await Promise.resolve();
+  });
+  expect(operation).toHaveBeenCalledOnce();
+  funding = { ...fundingState('eligible'), reportRefusal: nextRefusal };
+  hook.rerender('another-owner');
+  await act(async () => {
+    pending.reject(fundingRefusal());
+    await action;
+  });
+  expect(firstRefusal).not.toHaveBeenCalled();
+  expect(nextRefusal).not.toHaveBeenCalled();
 });

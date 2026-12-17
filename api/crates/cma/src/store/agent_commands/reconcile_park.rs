@@ -151,6 +151,10 @@ pub(super) fn blocked(row: &Document) -> bool {
     })
 }
 
+pub(super) fn parked(row: &Document) -> bool {
+    current_marker(row).is_some_and(|marker| marker.get_bool("parked").ok() == Some(true))
+}
+
 fn current_marker(row: &Document) -> Option<&Document> {
     row.get_document(FIELD).ok().filter(|marker| {
         marker.get_i32("version").ok() == Some(1)
@@ -166,8 +170,11 @@ fn current_marker(row: &Document) -> Option<&Document> {
 
 fn unchecked_target_loss(marker: &Document) -> Option<Reason> {
     let reason = marker.get_str("reason").ok()?;
+    // Predecessors checked only failed writes. Retain the original reason
+    // after the complete check, including on a permanent target-loss park.
     if marker.get_bool("parked").ok() != Some(true)
-        || marker.get_bool(STOP_RESPONSE_FAILURE_CHECKED).ok() == Some(true)
+        || (marker.get_bool(STOP_RESPONSE_FAILURE_CHECKED).ok() == Some(true)
+            && marker.get_str(STOP_RESPONSE_RECHECK).ok() == Some(reason))
     {
         return None;
     }
@@ -195,20 +202,29 @@ pub(super) fn blocks_discovery() -> Document {
     doc! {"$and": [active(), {"$not": [{"$and": [
         {"$eq": [format!("${FIELD}.parked"), true]},
         {"$in": [format!("${FIELD}.reason"), STOP_RESPONSE_TARGET_LOSS.map(Reason::code)]},
-        {"$ne": [{"$ifNull": [format!("${FIELD}.{STOP_RESPONSE_FAILURE_CHECKED}"), false]}, true]},
+        {"$or": [
+            {"$ne": [{"$ifNull": [format!("${FIELD}.{STOP_RESPONSE_FAILURE_CHECKED}"), false]}, true]},
+            {"$ne": [{"$ifNull": [format!("${FIELD}.{STOP_RESPONSE_RECHECK}"), null]}, format!("${FIELD}.reason")]},
+        ]},
     ]}]}]}
 }
 
-pub(super) async fn confirm_stop_response_failure_checked(
+pub(super) async fn confirm_stop_response_checked(
     store: &MongoSandboxStore,
     row: &Document,
     session: &mut ClientSession,
 ) -> Result<(), ApplyError> {
+    let reason = current_marker(row)
+        .and_then(unchecked_target_loss)
+        .ok_or(CommandLedgerError::Conflict)?;
     let updated = store
         .agent_commands
         .update_one(
             exact(row)?,
-            doc! {"$set": {format!("{FIELD}.{STOP_RESPONSE_FAILURE_CHECKED}"): true}},
+            doc! {"$set": {
+                format!("{FIELD}.{STOP_RESPONSE_FAILURE_CHECKED}"): true,
+                format!("{FIELD}.{STOP_RESPONSE_RECHECK}"): reason.code(),
+            }},
         )
         .session(session)
         .await?;
@@ -248,6 +264,7 @@ fn marker(
     }
     if block.reason.stop_response_target_loss() {
         marker.insert(STOP_RESPONSE_FAILURE_CHECKED, true);
+        marker.insert(STOP_RESPONSE_RECHECK, block.reason.code());
     } else if let Some(original) = stop_response_recheck(row) {
         marker.insert(STOP_RESPONSE_RECHECK, original.code());
     }

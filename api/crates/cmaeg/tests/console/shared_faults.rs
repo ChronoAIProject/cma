@@ -17,6 +17,8 @@ pub struct Faults {
     pub lose_completion: AtomicBool,
     pub fail_readback: AtomicBool,
     pub lose_claim: AtomicBool,
+    pub lookup_gate: Mutex<Option<Arc<ResponseGate>>>,
+    pub observations: tokio::sync::Semaphore,
     pub completion_gate: Mutex<Option<Arc<ResponseGate>>>,
     pub observation_delay_ms: AtomicU64,
 }
@@ -29,6 +31,8 @@ impl Faults {
             lose_completion: AtomicBool::new(false),
             fail_readback: AtomicBool::new(false),
             lose_claim: AtomicBool::new(false),
+            lookup_gate: Mutex::new(None),
+            observations: tokio::sync::Semaphore::new(0),
             completion_gate: Mutex::new(None),
             observation_delay_ms: AtomicU64::new(0),
         })
@@ -55,11 +59,20 @@ impl SessionBackend for Faults {
             if self.unavailable.load(Ordering::SeqCst) {
                 return Err(StoreError::Unavailable);
             }
+            if touch {
+                let gate = self.lookup_gate.lock().unwrap().clone();
+                if let Some(gate) = gate {
+                    gate.hold().await;
+                }
+            }
             let result = self.inner.load(id, touch).await;
             tokio::time::sleep(std::time::Duration::from_millis(
                 self.observation_delay_ms.load(Ordering::SeqCst),
             ))
             .await;
+            if !touch {
+                self.observations.add_permits(1);
+            }
             result
         })
     }

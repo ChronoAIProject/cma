@@ -172,3 +172,7 @@ async fn public_service(
 mod cancel_output;
 #[path = "onboarding_first_message_tests.rs"]
 mod onboarding_first_message;
+
+#[path = "targeted_control_source_tests.rs"]
+mod source;
+pub(super) use source::ControlPost;

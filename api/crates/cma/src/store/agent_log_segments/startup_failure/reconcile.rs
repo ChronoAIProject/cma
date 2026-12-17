@@ -30,7 +30,8 @@ pub(super) async fn open_quarantined_admitted_session(
         Ok(result) => result.map_err(AdmittedOpenError::into_conflict)?,
         Err(_) => return Err(SandboxStoreError::Conflict),
     };
-    let (session, quarantine) = QuarantinedSession::with_admission(session, epoch, slot, admission);
+    let (session, quarantine) =
+        QuarantinedSession::with_admission(session.disarm(), epoch, slot, admission);
     Ok((session, isolated, quarantine))
 }
 

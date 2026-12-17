@@ -18,31 +18,74 @@ const unknown: ToolCall = {
   id: 'unknown',
   title: 'Read fixture',
   kind: 'read',
-  finishedAt: start,
+  finishedAt: undefined,
 };
 
-it('shows unavailable group timing while retaining known row timing and successful outcomes', () => {
-  render(
-    <ToolCallGroup
-      group={{ kind: 'tools', id: 'tools:timed', items: [timed, unknown], failed: false }}
-    />,
-  );
+function renderGroup(items: readonly ToolCall[]) {
+  render(<ToolCallGroup group={{ kind: 'tools', id: 'tools:timed', items, failed: false }} />);
+}
+
+it('shows partial group timing coverage and omits unrecorded row timing', () => {
+  renderGroup([timed, unknown]);
   const toggle = screen.getByRole('button', {
-    name: /Ran 1 command · Read 1 file.*Duration unavailable/,
+    name: 'Ran 1 command · Read 1 file <0.1s · 1/2 timed',
   });
+  expect(within(toggle).getByTitle('Sum of recorded tool intervals · 1/2 timed')).toHaveTextContent(
+    /^<0\.1s · 1\/2 timed$/,
+  );
   fireEvent.click(toggle);
   const known = screen.getByRole('article', { name: 'Tool call: Check fixture' });
   const missing = screen.getByRole('article', { name: 'Tool call: Read fixture' });
   expect(within(known).getByText('<0.1s')).toBeVisible();
-  expect(within(missing).getByText('Duration unavailable')).toBeVisible();
+  expect(within(missing).queryByTitle('Recorded tool interval')).not.toBeInTheDocument();
   for (const row of [known, missing])
     expect(within(row).getByRole('img', { name: 'Completed' })).toBeVisible();
   expect(document.body).not.toHaveTextContent('0.0s');
 });
 
+it.each([
+  ['invalid', '2026-02-29T14:33:00.020Z'],
+  ['reversed', '2026-11-05T14:32:59.999Z'],
+])('excludes a call with %s timing from the coverage count', (_name, finishedAt) => {
+  renderGroup([timed, { ...unknown, finishedAt }]);
+  const toggle = screen.getByRole('button', {
+    name: 'Ran 1 command · Read 1 file <0.1s · 1/2 timed',
+  });
+  expect(within(toggle).getByTitle('Sum of recorded tool intervals · 1/2 timed')).toBeVisible();
+});
+
+it('omits group timing when all intervals are missing', () => {
+  renderGroup([{ ...timed, startedAt: undefined }, unknown]);
+  const toggle = screen.getByRole('button', { name: /^Ran 1 command · Read 1 file$/ });
+  expect(within(toggle).queryByTitle(/recorded tool intervals/i)).not.toBeInTheDocument();
+});
+
+it('uses the existing duration and title when every call is timed', () => {
+  renderGroup([timed, { ...unknown, finishedAt: '2026-11-05T14:33:00.500Z' }]);
+  const toggle = screen.getByRole('button', { name: /^Ran 1 command · Read 1 file 0\.5s$/ });
+  expect(within(toggle).getByTitle('Sum of recorded tool intervals')).toHaveTextContent(/^0\.5s$/);
+});
+
+it.each([
+  ['Browser', 'cma-browser navigate https://example.test'],
+  ['Desktop', 'xdotool click 1'],
+])('qualifies a partial %s interval as a recorded screen span', (application, title) => {
+  renderGroup([
+    { ...timed, title },
+    { ...unknown, kind: 'execute', title },
+  ]);
+  const toggle = screen.getByRole('button', {
+    name: `Checked it in ${application} · 2 steps <0.1s · 1/2 timed`,
+  });
+  expect(
+    within(toggle).getByTitle('Recorded interval from earliest start to latest finish · 1/2 timed'),
+  ).toHaveTextContent(/^<0\.1s · 1\/2 timed$/);
+});
+
 it('uses the same recorded timing in Operations without changing tool outcomes', () => {
   render(<OperationOutput active toolCalls={[timed, { ...unknown, kind: 'execute' }]} />);
   expect(screen.getByText('<0.1s')).toBeVisible();
-  expect(screen.getByText('Duration unavailable')).toBeVisible();
+  const missing = screen.getByRole('article', { name: 'Operation: Read fixture' });
+  expect(within(missing).queryByTitle('Recorded tool interval')).not.toBeInTheDocument();
   expect(screen.getAllByText('Completed')).toHaveLength(2);
 });

@@ -1,28 +1,14 @@
-import { createCreationClient } from './creation';
 import type { Cma } from '@cma/client';
-import type { ProfileViewsClient } from '../profiles/ProfileViews';
-import { agentContent, sandboxContent, workspaceContent } from './rest/profile-content';
-import { profileEditor, profileSummary } from './rest/profile-documents';
+import type { ProfileViewsClient } from '../profiles/client';
+import { sandboxContent, workspaceContent } from './rest/profile-content';
+import { agentProfileAuthoring, profileReader } from './rest/profile-documents';
 import { marketplaceClient } from './rest/marketplace';
 
 export function createProfileViewsClient(sdk: Cma): ProfileViewsClient {
-  const resources = {
-    agent: sdk.agentProfiles,
-    workspace: sdk.workspaceProfiles,
-    sandbox: sdk.sandboxProfiles,
-  };
   return {
-    eventWorkers: sdk.eventWorkerProfiles,
-    creation: createCreationClient(sdk),
-    profiles: {
-      listProfiles: async (kind, options) => {
-        const page = await resources[kind].list(options);
-        return { items: page.items.map(profileSummary), next: page.next };
-      },
-    },
-    agent: profileEditor(sdk.agentProfiles, agentContent),
-    workspace: profileEditor(sdk.workspaceProfiles, workspaceContent),
-    sandbox: profileEditor(sdk.sandboxProfiles, sandboxContent),
+    agent: agentProfileAuthoring(sdk.agentProfiles),
+    workspace: profileReader(sdk.workspaceProfiles, workspaceContent.decode),
+    sandbox: profileReader(sdk.sandboxProfiles, sandboxContent.decode),
     marketplace: marketplaceClient(sdk),
     authoring: {
       readCapacityBounds: async (options) => {
@@ -42,6 +28,18 @@ export function createProfileViewsClient(sdk: Cma): ProfileViewsClient {
           name: entry.name,
           description: entry.description,
         })),
+      listRequestableServices: async (options) => {
+        const catalog = await sdk.profileAuthoring.requestableServices(options);
+        if (catalog.kind === 'unsupported') return catalog;
+        return {
+          kind: 'complete',
+          items: catalog.items.map(({ id, catalog_id, name }) => ({
+            id,
+            catalogId: catalog_id,
+            name,
+          })),
+        };
+      },
       searchSkills: (query, options) =>
         sdk.profileAuthoring.searchSkills({ q: query, cursor: options?.cursor }, options),
       resolveRepository: ({ url, reference }, options) =>

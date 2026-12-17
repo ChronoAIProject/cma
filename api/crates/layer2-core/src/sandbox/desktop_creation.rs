@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{collections::BTreeSet, sync::Arc};
 
 use layer3_adapter::{
     AgentSlot, BrowserOperation, BrowserRequest, BrowserState, RuntimeHandle, SandboxAdapter,
@@ -48,6 +48,7 @@ pub struct DesktopCreationService {
     adapter: Arc<dyn SandboxAdapter>,
     released: Arc<dyn layer3_adapter::ReleasedRuntimeSource>,
     verified_image: Option<String>,
+    retained_images: BTreeSet<String>,
     runtime_hydrator: Option<Arc<dyn super::RetainedRuntimeHydrator>>,
 }
 
@@ -82,7 +83,23 @@ impl DesktopCreationService {
         verified_image: Option<String>,
         runtime_hydrator: Option<Arc<dyn super::RetainedRuntimeHydrator>>,
     ) -> Result<Arc<Self>, &'static str> {
-        if verified_image.as_ref().is_some_and(|image| {
+        Self::with_retained_images(
+            adapter,
+            released,
+            verified_image,
+            BTreeSet::new(),
+            runtime_hydrator,
+        )
+    }
+
+    pub fn with_retained_images(
+        adapter: Arc<dyn SandboxAdapter>,
+        released: Arc<dyn layer3_adapter::ReleasedRuntimeSource>,
+        verified_image: Option<String>,
+        retained_images: BTreeSet<String>,
+        runtime_hydrator: Option<Arc<dyn super::RetainedRuntimeHydrator>>,
+    ) -> Result<Arc<Self>, &'static str> {
+        if verified_image.iter().chain(&retained_images).any(|image| {
             image.rsplit_once("@sha256:").is_none_or(|(name, digest)| {
                 name.is_empty()
                     || digest.len() != 64
@@ -97,6 +114,7 @@ impl DesktopCreationService {
             adapter,
             released,
             verified_image,
+            retained_images,
             runtime_hydrator,
         }))
     }
@@ -148,19 +166,15 @@ impl DesktopCreationService {
             return result;
         }
         let default_image = self.released.snapshot().agent;
-        let image = parent
-            .and_then(|sandbox| {
-                sandbox
-                    .runtime
-                    .as_ref()
-                    .map(|runtime| runtime.runtime_version.as_str())
-            })
-            .or(selected_image)
-            .unwrap_or(&default_image);
-        if image != verified {
+        let Some(image) = qualified_image(
+            verified,
+            &self.retained_images,
+            parent,
+            selected_image.unwrap_or(&default_image),
+        ) else {
             result.reason = "This image is not verified for desktop creation. Existing Sandboxes require an explicit upgrade; they will not restart automatically.".into();
             return result;
-        }
+        };
         let capacity = parent
             .map(|sandbox| SandboxCapacity {
                 cpu_millis: sandbox.profile.content.cpu_millis,
@@ -217,6 +231,20 @@ impl DesktopCreationService {
     }
 }
 
+fn qualified_image<'a>(
+    primary: &str,
+    retained: &BTreeSet<String>,
+    parent: Option<&'a Sandbox>,
+    selected: &'a str,
+) -> Option<&'a str> {
+    // Only the parent's runtime binding can qualify a retained image.
+    let bound = parent
+        .and_then(|sandbox| sandbox.runtime.as_ref())
+        .map(|runtime| runtime.runtime_version.as_str());
+    let image = bound.unwrap_or(selected);
+    (image == primary || bound.is_some_and(|value| retained.contains(value))).then_some(image)
+}
+
 pub async fn prepare_desktop(
     adapter: &dyn SandboxAdapter,
     agent: &Agent,
@@ -263,4 +291,32 @@ pub async fn prepare_desktop(
         return Err(unavailable);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retained_desktop_qualification_requires_the_exact_parent_binding() {
+        let current = format!("registry.example/runtime@sha256:{}", "a".repeat(64));
+        let old = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
+        let retained = BTreeSet::from([old.clone()]);
+        let mut parent = crate::sandbox::lifecycle_test_support::sandbox();
+        parent.runtime.as_mut().unwrap().runtime_version = old.clone();
+        assert!(qualified_image(&current, &BTreeSet::new(), Some(&parent), &current).is_none());
+        assert_eq!(
+            qualified_image(&current, &retained, Some(&parent), &current),
+            Some(old.as_str())
+        );
+        assert!(qualified_image(&current, &retained, None, &old).is_none());
+        assert_eq!(
+            qualified_image(&current, &retained, None, &current),
+            Some(current.as_str())
+        );
+        parent.runtime.as_mut().unwrap().runtime_version = old.replace("runtime", "different");
+        assert!(qualified_image(&current, &retained, Some(&parent), &current).is_none());
+        parent.runtime = None;
+        assert!(qualified_image(&current, &retained, Some(&parent), &old).is_none());
+    }
 }

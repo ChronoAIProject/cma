@@ -7,25 +7,11 @@
     "reason": "The shell selects the Agent Manager main region when switching service."
   },
   {
-    "path": "App.tsx",
-    "metric": "focus",
-    "anchor": "focusTarget ( document . querySelector < HTMLTextAreaElement > ( '.task-home textarea' ) )",
-    "owner": "navigation",
-    "reason": "The New Task shortcut selects the task composer."
-  },
-  {
     "path": "agent/AgentDetailFailure.tsx",
     "metric": "focus",
     "anchor": "focusTarget ( heading . current , { preventScroll : true } )",
     "owner": "navigation",
     "reason": "The failure screen directs initial focus to its heading."
-  },
-  {
-    "path": "agent/Details.tsx",
-    "metric": "focus",
-    "anchor": "focusTarget ( heading . current )",
-    "owner": "navigation",
-    "reason": "Opening Agent details moves to the section heading."
   },
   {
     "path": "agent/environment/OperationOutput.tsx",
@@ -82,41 +68,6 @@
     "lint": true
   },
   {
-    "path": "profiles/AgentProfileEditor.tsx",
-    "metric": "focus",
-    "anchor": "focusElement ( heading . current )",
-    "owner": "navigation",
-    "reason": "The loaded Agent profile editor selects its heading."
-  },
-  {
-    "path": "profiles/ProfileEditor.tsx",
-    "metric": "focus",
-    "anchor": "focusElement ( heading . current )",
-    "owner": "navigation",
-    "reason": "The loaded profile editor selects its heading."
-  },
-  {
-    "path": "profiles/ProfilesHome.tsx",
-    "metric": "focus",
-    "anchor": "focusWhenUnclaimed ( heading . current )",
-    "owner": "navigation",
-    "reason": "The profiles home chooses its heading when focus is unclaimed."
-  },
-  {
-    "path": "profiles/marketplace/Marketplace.tsx",
-    "metric": "focus",
-    "anchor": "focusWhenUnclaimed ( heading . current )",
-    "owner": "navigation",
-    "reason": "Marketplace entry selects its heading when focus is unclaimed."
-  },
-  {
-    "path": "profiles/marketplace/ProfileDetail.tsx",
-    "metric": "focus",
-    "anchor": "focusWhenUnclaimed ( heading . current )",
-    "owner": "navigation",
-    "reason": "Opening a resolved Marketplace profile selects its heading when focus is unclaimed."
-  },
-  {
     "path": "public/Landing.tsx",
     "metric": "focus",
     "anchor": "focusWhenUnclaimed ( register && ! register . disabled ? register : signupMessage . current )",
@@ -130,14 +81,6 @@
     "anchor": "focusElement ( heading . current )",
     "owner": "navigation",
     "reason": "The owner's workspace view selects its heading.",
-    "lint": true
-  },
-  {
-    "path": "resources/SharedAgentDetails.tsx",
-    "metric": "focus",
-    "anchor": "focusElement ( heading . current )",
-    "owner": "navigation",
-    "reason": "Opening shared Agent details moves to its heading.",
     "lint": true
   },
   {

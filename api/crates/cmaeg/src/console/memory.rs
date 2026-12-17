@@ -71,8 +71,9 @@ pub struct ConsoleMemory {
     pub(super) reader: Arc<dyn ChannelReader>,
     heads: Arc<dyn RecordHeads>,
     schedule: Schedule,
-    /// Owners re-listed within the last [`RECONCILE_EVERY`].
-    reconciled: Cache<String, ()>,
+    /// A completed listing suppresses refresh until expiry. A cancelled listing
+    /// releases only its owner's guard and leaves the next refresh eligible.
+    reconciled: Cache<String, Arc<tokio::sync::Mutex<bool>>>,
     /// `(owner, record)` reads that found no record of theirs, so probing
     /// unknown records cannot turn into a stream of CMA reads.
     pub(super) misses: Cache<(String, cmaeg_core::ids::RecordId), ()>,
@@ -223,12 +224,13 @@ impl ConsoleMemory {
     /// Re-list `auth`'s records from CMA, at most once per
     /// [`RECONCILE_EVERY`] per owner; true when it listed.
     pub async fn reconcile(&self, auth: &Authorized) -> bool {
-        let fresh = self
+        let listing = self
             .reconciled
-            .entry(auth.owner().to_owned())
-            .or_insert(())
-            .is_fresh();
-        if !fresh {
+            .get_with(auth.owner().to_owned(), Arc::default);
+        let Ok(mut completed) = listing.try_lock() else {
+            return false;
+        };
+        if *completed {
             return false;
         }
         let since = self.index.begin(false);
@@ -245,10 +247,11 @@ impl ConsoleMemory {
         )
         .await;
         match listed {
-            Ok(_) => self.index.retire(since, Some(auth)),
+            Ok(_) => {
+                self.index.retire(since, Some(auth));
+                *completed = true;
+            }
             Err(error) => {
-                // Let the next access try again.
-                self.reconciled.invalidate(auth.owner());
                 tracing::warn!(%error, "console owner reconcile failed");
             }
         }

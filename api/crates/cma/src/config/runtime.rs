@@ -297,11 +297,11 @@ impl RuntimeConfig {
 
         let stale_turn_runtime_digest = lookup("CHRONO_STALE_TURN_RUNTIME_DIGEST")?;
         if let Some(digest) = &stale_turn_runtime_digest {
-            if !digest
-                .strip_prefix("sha256:")
-                .is_some_and(layer3_adapter::runtime_ledger_maintenance::valid_sha256)
-            {
-                return Err("CHRONO_STALE_TURN_RUNTIME_DIGEST must name a SHA-256 digest".into());
+            if !layer3_adapter::stale_turn::valid_image_digests(digest) {
+                return Err(
+                    "CHRONO_STALE_TURN_RUNTIME_DIGEST requires comma-separated SHA-256 digests"
+                        .into(),
+                );
             }
         }
         let runtime_pointer = crate::runtime_pointer::RuntimePointerConfig::from_lookup(

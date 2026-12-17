@@ -1,7 +1,7 @@
 //! Renewal deadlines progress independently of retirement and receiver IO.
 use super::*;
 use layer2_core::agent_ownership::{
-    Authority, MembershipUpdate, OwnershipError, HEARTBEAT_INTERVAL_MS,
+    Authority, MembershipUpdate, OwnershipError, HEARTBEAT_INTERVAL_MS, MEMBER_LEASE_MS,
 };
 use std::future::Future;
 
@@ -12,6 +12,12 @@ struct RenewalFailure {
 }
 
 pub(super) fn spawn(manager: &Arc<AgentManager>) -> tokio::task::JoinHandle<Result<(), ()>> {
+    tracing::info!(
+        parent: None,
+        member_lease_ms = MEMBER_LEASE_MS,
+        heartbeat_interval_ms = HEARTBEAT_INTERVAL_MS,
+        "Agent Manager membership timing"
+    );
     let weak = Arc::downgrade(manager);
     let dependency = crate::startup::Dependency::current();
     let coordinator = manager.coordinator.clone();
@@ -107,6 +113,17 @@ where
     let (latest, mut changes) = tokio::sync::watch::channel(Vec::new());
     let renewing = async {
         let period = Duration::from_millis(HEARTBEAT_INTERVAL_MS);
+        // A store timeout can coincide with membership expiry. The supervisor
+        // must report lost ownership once the local lease no longer permits work.
+        let failure = |error| RenewalFailure {
+            phase: "ownership_maintenance",
+            error: match error {
+                OwnershipError::Unavailable(_) if coordinator.membership_expired() => {
+                    OwnershipError::Stale
+                }
+                error => error,
+            },
+        };
         if coordinator.contains_failures() {
             let mut next_at = Instant::now() + period;
             loop {
@@ -120,13 +137,7 @@ where
                 }
                 use layer2_core::agent_ownership::MaintenanceStep;
                 let started = Instant::now();
-                match coordinator
-                    .maintain_step()
-                    .await
-                    .map_err(|error| RenewalFailure {
-                        phase: "ownership_maintenance",
-                        error,
-                    })? {
+                match coordinator.maintain_step().await.map_err(failure)? {
                     MaintenanceStep::Confirmed {
                         hints,
                         next_at: next,
@@ -148,20 +159,17 @@ where
                 return Ok(());
             }
             let started = Instant::now();
-            let candidates =
-                match coordinator
-                    .maintain_legacy_confirmed()
-                    .await
-                    .map_err(|error| RenewalFailure {
-                        phase: "ownership_maintenance",
-                        error,
-                    })? {
-                    Some(candidates) => {
-                        confirmed(started);
-                        candidates
-                    }
-                    None => Vec::new(),
-                };
+            let candidates = match coordinator
+                .maintain_legacy_confirmed()
+                .await
+                .map_err(failure)?
+            {
+                Some(candidates) => {
+                    confirmed(started);
+                    candidates
+                }
+                None => Vec::new(),
+            };
             latest.send_replace(candidates);
         }
     };
@@ -240,7 +248,8 @@ async fn maintain_membership_view(
 /// and `claim_operation` enters execution with as little as 2s remaining without
 /// forcing an extra round-trip. Tick at 1s (matching the 1/5 lease ratio used for
 /// 15s member heartbeats); idle ticks exit immediately without touching MongoDB.
-const LIFECYCLE_RENEWAL_INTERVAL: Duration = Duration::from_secs(1);
+const LIFECYCLE_RENEWAL_INTERVAL: Duration =
+    layer2_core::sandbox::lifecycle::ActiveOpLease::RENEWAL_INTERVAL;
 
 async fn maintain_lifecycle_leases(
     coordinator: &OwnershipCoordinator,

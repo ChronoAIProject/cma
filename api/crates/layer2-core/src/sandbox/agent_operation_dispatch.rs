@@ -258,6 +258,7 @@ impl AgentOperationService {
         &self,
         current: Agent,
         parent: SandboxMutationGuard,
+        timing: &mut super::agent_io::InterruptTiming<'_>,
     ) -> Result<PreparedAgentOperation, AgentOperationError> {
         let turn_sequence = active_turn(&current)?;
         let target = runtime_target(&current)?;
@@ -265,7 +266,8 @@ impl AgentOperationService {
             RuntimeCapability::Conversation,
             RuntimeCapability::Interrupt,
         ];
-        self.require_runtime(&target, &required).await?;
+        let lookup = self.require_runtime(&target, &required);
+        timing.lookup(lookup).await?;
         let at = now_rfc3339();
         let operation_sequence = next_sequence(current.conversation.last_seq)?;
         let was_waiting = current.status == AgentStatus::WaitingApproval;
@@ -286,11 +288,16 @@ impl AgentOperationService {
                 to: AgentStatus::Working,
             });
         }
-        self.commit_admission(&current, next, logs, at, parent)
-            .await?;
+        let commit = self.commit_admission(&current, next, logs, at, parent);
+        let (_, committed) = timing.bind(commit).await?;
         Ok(PreparedAgentOperation {
             target,
-            operation_sequence,
+            operation_sequence: committed
+                .first()
+                .ok_or_else(|| {
+                    AgentOperationError::Corrupt("interrupt fence receipt is empty".into())
+                })?
+                .seq,
             turn_sequence,
             required,
             input: ConversationInput::Cancel,
@@ -407,7 +414,7 @@ impl AgentOperationService {
                     self.runtimes.recover_missing_attachment(target).await;
                     return Err(AgentOperationError::RuntimeAttachmentUnavailable(error));
                 }
-                return Err(runtime_error(error));
+                return Err(AgentOperationError::RuntimeUnavailable(error.to_string()));
             }
         };
         connection
@@ -490,8 +497,4 @@ fn runtime_decision(decision: super::AgentApprovalDecision) -> PermissionDecisio
         super::AgentApprovalDecision::Deny => PermissionDecision::Deny,
         super::AgentApprovalDecision::Abort => PermissionDecision::Abort,
     }
-}
-
-fn runtime_error(error: super::AgentRuntimeError) -> AgentOperationError {
-    AgentOperationError::RuntimeUnavailable(error.to_string())
 }

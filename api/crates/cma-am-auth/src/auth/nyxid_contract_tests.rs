@@ -104,6 +104,112 @@ async fn discovery_identity_and_permission_contract_bind_one_credential() {
 }
 
 #[tokio::test]
+async fn session_retry_honors_a_new_refusal_from_either_identity_endpoint() {
+    use axum::{body::Body, http::Request, middleware::from_fn_with_state};
+    use tower::ServiceExt as _;
+
+    for refuse_profile in [true, false] {
+        let mut peer = Peer::start().await;
+        let auth = auth(&peer.origin);
+        let app = router(auth.clone()).layer(from_fn_with_state(auth, attach_subject));
+        let request = Request::get("/auth/session")
+            .header(header::AUTHORIZATION, "Bearer contract-bearer")
+            .body(Body::empty())
+            .unwrap();
+        let session = tokio::spawn(app.oneshot(request));
+        peer.next().await.json(metadata(&peer.origin));
+
+        // Reply to the successful half first on both attempts.
+        let in_order = |[a, b]: [Exchange; 2]| {
+            if a.uri.path() == "/oauth/userinfo" {
+                (a, b)
+            } else {
+                (b, a)
+            }
+        };
+        let profile = json!({"sub":"contract-owner","name":"Private fixture name"});
+        let active =
+            json!({"active":true,"sub":"contract-owner","permissions":["cma:sandbox:use"]});
+        let (userinfo, introspection) = in_order(pair(&mut peer).await);
+        if refuse_profile {
+            userinfo.json(profile.clone());
+            introspection.respond_with_headers(429, &[("Retry-After", "0")]);
+        } else {
+            introspection.json(active.clone());
+            userinfo.respond_with_headers(429, &[("Retry-After", "0")]);
+        }
+        let (userinfo, introspection) = in_order(pair(&mut peer).await);
+        if refuse_profile {
+            introspection.json(active);
+            userinfo.respond(401, "");
+        } else {
+            userinfo.json(profile);
+            introspection.json(json!({"active":false}));
+        }
+        let response = finish(session).await.unwrap();
+        assert_eq!(response.status(), axum::http::StatusCode::UNAUTHORIZED);
+        let bytes = axum::body::to_bytes(response.into_body(), 4096)
+            .await
+            .unwrap();
+        let body: Value = serde_json::from_slice(&bytes).unwrap();
+        assert!(body.get("display_name").is_none());
+        assert!(body.get("capabilities").is_none());
+        assert_eq!(peer.count_route("GET", "/oauth/userinfo"), 2);
+        assert_eq!(peer.count_route("POST", "/oauth/introspect"), 2);
+    }
+}
+
+#[tokio::test]
+async fn two_userinfo_throttles_still_require_live_identity_and_permissions() {
+    async fn check(refused: bool) {
+        let mut peer = Peer::start().await;
+        let auth = auth(&peer.origin);
+        let metadata = serde_json::from_value(metadata(&peer.origin)).unwrap();
+        let verification = identity_retry::verify(
+            &auth,
+            Some(&metadata),
+            "contract-bearer",
+            None,
+            Some("contract-owner"),
+            identity_retry::DEADLINE,
+        );
+        let provider = async {
+            for attempt in 0..3 {
+                let [a, b] = pair(&mut peer).await;
+                let (userinfo, introspection) = if a.uri.path() == "/oauth/userinfo" {
+                    (a, b)
+                } else {
+                    (b, a)
+                };
+                introspection.json(json!({
+                    "active":true,"sub":"contract-owner","permissions":["cma:sandbox:use"]
+                }));
+                if attempt < 2 {
+                    userinfo.respond_with_headers(429, &[("Retry-After", "1")]);
+                } else if refused {
+                    userinfo.respond(401, "");
+                } else {
+                    userinfo.json(json!({"sub":"contract-owner"}));
+                }
+            }
+        };
+        let start = tokio::time::Instant::now();
+        let (verified, ()) = tokio::join!(verification, provider);
+        assert!(start.elapsed() >= Duration::from_secs(2));
+        assert_eq!(peer.count(), 6);
+        if refused {
+            assert!(matches!(
+                verified,
+                Err(verification_error::ProviderVerificationError::Rejected(_))
+            ));
+        } else {
+            assert!(verified.is_ok());
+        }
+    }
+    tokio::join!(check(false), check(true));
+}
+
+#[tokio::test]
 async fn identity_503_is_three_attempts_then_typed_unavailable_without_cached_success() {
     let mut peer = Peer::start().await;
     let auth = auth(&peer.origin);

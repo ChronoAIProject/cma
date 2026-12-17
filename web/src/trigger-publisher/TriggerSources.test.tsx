@@ -1,10 +1,10 @@
 import { useState } from 'react';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError, type TriggerDocument } from '@cma/client';
 import type { AppRoute } from '../routing/routes';
-import { draft, publisherFixture } from './fixtures';
+import { draft, publisherFixture, renderPublisher as render } from './fixtures';
 import { blankContent } from './model';
 import { TriggerPublisherPage } from './TriggerPublisherPage';
 import { PublisherCommandProvider } from './PublisherCommandScope';

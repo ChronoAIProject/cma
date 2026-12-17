@@ -6,6 +6,7 @@ import globals from 'globals';
 import tseslint from 'typescript-eslint';
 import reactHooks from 'eslint-plugin-react-hooks';
 import requireActionHandle from './scripts/eslint/require-action-handle.mjs';
+import noBareFetch from './scripts/eslint/no-bare-fetch.mjs';
 import noLocalFocusRecovery from './scripts/eslint/no-local-focus-recovery.mjs';
 import noAdHocLiveRegion from './scripts/eslint/no-ad-hoc-live-region.mjs';
 import { guardConfig } from './scripts/ui-contracts/inventory.mjs';
@@ -57,8 +58,8 @@ const formOwners = [
   'src/services/{studio/session.ts,channelForm/**/*.{ts,tsx}}',
   'src/connections/{ConnectionWizard*,RepositoryConnectionRepair*,GithubScopeAssessment*}.{ts,tsx}',
   'src/bots/{BotCreate*,BotPolicy*}.{ts,tsx}',
-  'src/profiles/{AgentProfileEditor*,EditorActions*,Field*,ChoiceGroup*,validation*,pickers/**/*,event-workers/Editor*}.{ts,tsx}',
-  'src/operator/{PlatformSettings*,SettingsFields*,settingsDraft*,settingsEditors*,settingsInventory*,SettingCard*,OwnerPolicyFields*,ValidatedNumberInput*,SpendControls*,SpendField*,SpendPolicyLists*,SpendStatus*,spendAvailability*,spendBudget*,spendValidation*,DefaultProfilePicker*}.{ts,tsx}',
+  'src/profiles/{ChoiceGroup*,validation*,pickers/**/*}.{ts,tsx}',
+  'src/operator/{PlatformSettings*,SettingsFields*,settingsDraft*,settingsEditors*,settingsInventory*,SettingCard*,OwnerPolicyFields*,ValidatedNumberInput*,SpendControls*,SpendField*,SpendPolicyLists*,SpendStatus*,spendAvailability*,spendBudget*,spendValidation*}.{ts,tsx}',
 ];
 const queryProviderWiring = ['src/App.tsx', 'src/test/query.tsx'];
 
@@ -80,6 +81,7 @@ function restrictImports(files, boundaries) {
 const uiContracts = {
   rules: {
     'no-wire-enum-in-ui': noWireEnumInUi,
+    'no-bare-fetch': noBareFetch,
     ...migrationRules,
     'no-restricted-dynamic-imports': noRestrictedDynamicImports,
     'no-local-focus-recovery': noLocalFocusRecovery,
@@ -253,6 +255,7 @@ export default tseslint.config(
     languageOptions: { parserOptions: { projectService: true } },
   },
   restrictImports([appSource], importBoundaries),
+  { files: [appSource], rules: { 'ui-contracts/no-bare-fetch': 'error' } },
   {
     files: [appSource],
     ignores: ['src/api-client/**', '**/*.test.*'],
@@ -329,7 +332,6 @@ export default tseslint.config(
       'src/agent/StreamEntry.tsx',
       'src/operator/SandboxDetail.tsx',
       'src/operator/AutoPauseControls.tsx',
-      'src/profiles/AgentProfileEditor.tsx',
       'src/profiles/marketplace/RevisionContents.tsx',
       'src/trigger-publisher/InlineTarget*.tsx',
       'src/usage/metrics/MetricSummary.tsx',

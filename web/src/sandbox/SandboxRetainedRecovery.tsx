@@ -3,6 +3,7 @@ import type { CmaWebClient } from '../api/client';
 import type { SandboxLifecycle } from '../api/types';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
+import { Section } from '../ui/Section';
 import { useRetainedRecovery } from './useRetainedRecovery';
 
 export function SandboxRetainedRecovery({
@@ -101,10 +102,18 @@ export function SandboxRetainedRecovery({
     confirmation?.sandboxId === sandboxId &&
     confirmation.ownerId === ownerId &&
     confirmation.revision === failureRevision;
+  const feedback = command.storageError
+    ? 'The recovery request could not be saved. Check that your browser allows local storage.'
+    : command.busy
+      ? undefined
+      : command.intent?.refused
+        ? 'We couldn’t start recovery. Refresh the Sandbox to check what you can do next.'
+        : pending
+          ? 'We couldn’t confirm recovery. Check its status again.'
+          : message;
   if (!failed && !command.intent) return null;
   return (
-    <section className="sandbox-page__band" aria-label="Retained recovery">
-      <h2>Recover your Sandbox</h2>
+    <Section title="Recover your Sandbox">
       <p>
         Reopen your original conversations on the same saved environment, keeping its image, files
         and history.
@@ -115,6 +124,7 @@ export function SandboxRetainedRecovery({
         </p>
       ) : (
         <Button
+          variant="primary"
           disabled={unavailable}
           onClick={
             pending
@@ -133,9 +143,7 @@ export function SandboxRetainedRecovery({
                 : 'Recover on the same image'}
         </Button>
       )}
-      {command.storageError || message || command.intent?.message ? (
-        <p role="status">{command.storageError ?? command.intent?.message ?? message}</p>
-      ) : null}
+      {feedback ? <p role="status">{feedback}</p> : null}
       <Modal
         open={confirmation !== undefined}
         onClose={() => setConfirmation(undefined)}
@@ -143,7 +151,9 @@ export function SandboxRetainedRecovery({
         description="Your home, files, image and original conversations will be preserved."
         footer={
           <>
-            <Button onClick={() => setConfirmation(undefined)}>Cancel</Button>
+            <Button variant="ghost" onClick={() => setConfirmation(undefined)}>
+              Cancel
+            </Button>
             <Button
               variant="primary"
               disabled={unavailable || !consentIsCurrent}
@@ -166,6 +176,6 @@ export function SandboxRetainedRecovery({
           <p>The Sandbox changed. Close this dialog and check recovery again.</p>
         ) : null}
       </Modal>
-    </section>
+    </Section>
   );
 }

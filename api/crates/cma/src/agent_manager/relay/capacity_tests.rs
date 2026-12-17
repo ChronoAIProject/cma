@@ -62,6 +62,7 @@ async fn owner_call_capacity_stays_typed_and_recoverable_across_http() {
                     reason: RuntimeCapacityReason::Exhausted,
                 }
                 .into(),
+                Refusal::ControlExchangeFailed,
             )
         }),
     );

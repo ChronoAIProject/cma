@@ -6,7 +6,8 @@ import { AsyncStatus } from '../ui/AsyncStatus';
 import { useAsyncAction } from '../ui/actions/useAsyncAction';
 import type { ActionOutcome } from '../ui/actions/types';
 import type { OperatorClient } from './client';
-import './BindingHolds.css';
+import { IconRefreshOutline16 } from '../ui/icons';
+import styles from './BindingHolds.module.css';
 
 export function BindingHolds({ client }: { readonly client: OperatorClient }) {
   const query = useBindingObservations(client);
@@ -64,6 +65,8 @@ export function BindingHolds({ client }: { readonly client: OperatorClient }) {
     unknownMessage: 'The binding observations refresh did not complete.',
     reportUnexpectedError: () => console.warn('Unexpected binding observations refresh failure.'),
   });
+  const incomplete =
+    data && (data.unavailable_reporters > 0 || data.truncated || !data.registered_reporters);
   const statusAnnouncement = showVisibleBusy
     ? explicit
       ? 'Refreshing binding observations…'
@@ -73,21 +76,29 @@ export function BindingHolds({ client }: { readonly client: OperatorClient }) {
       : error
         ? 'Binding observations refresh failed.'
         : data
-          ? `Binding observations updated: ${data.observed_sandboxes} held (${data.reports.length} of ${data.registered_reporters} reporters, read at ${formatObservationTime(data.observed_at)}).${data.unavailable_reporters > 0 || data.truncated ? ' Some reporters unavailable.' : ''}`
+          ? `Binding observations updated: ${data.observed_sandboxes} held (${reporterCount(data)}, read at ${formatObservationTime(data.observed_at)}).${incomplete ? ' Incomplete observation.' : ''}`
           : '';
   return (
-    <section className="binding-holds" aria-label="Deferred runtime bindings">
-      <header className="binding-holds__header">
-        <h2>Deferred runtime bindings</h2>
-        <div className="operator-actions">
-          <ActionButton action={refreshAction}>Refresh binding observations</ActionButton>
+    <section className={styles.panel} aria-label="Deferred runtime bindings">
+      <header className={styles.header}>
+        <div>
+          <h3>
+            {data
+              ? `${data.observed_sandboxes} ${data.observed_sandboxes === 1 ? 'Sandbox' : 'Sandboxes'} with deferred bindings`
+              : 'Deferred runtime bindings'}
+          </h3>
+          {incomplete && <p className={styles.meta}>Incomplete observation</p>}
         </div>
+        <ActionButton
+          action={refreshAction}
+          aria-label="Refresh binding observations"
+          icon={<IconRefreshOutline16 />}
+          placement={styles.refreshPlacement}
+          variant="outline"
+        >
+          Refresh
+        </ActionButton>
       </header>
-      <p className="operator-notice">
-        This diagnostic counts only Sandboxes whose runtime binding has been deferred. Registered
-        reporters may omit starting or unreachable processes. Reading this panel does not retry a
-        binding.
-      </p>
       <AsyncStatus
         as="p"
         id={statusId}
@@ -105,68 +116,57 @@ export function BindingHolds({ client }: { readonly client: OperatorClient }) {
       )}
       {data && (
         <>
-          <p>
-            <strong>
-              {data.observed_sandboxes} {data.observed_sandboxes === 1 ? 'Sandbox' : 'Sandboxes'}{' '}
-              with deferred bindings
-            </strong>{' '}
-            · {data.reports.length} of {data.registered_reporters} sampled reporters answered.
-          </p>
-          <p className="operator-notice">
-            Read at <ObservationTime value={data.observed_at} />. Refresh for a new observation.
-          </p>
-          {(data.unavailable_reporters > 0 || data.truncated) && (
-            <p className="binding-holds__incomplete">
-              Incomplete observation. {data.unavailable_reporters} sampled reporters were
-              unavailable.
-              {data.truncated
-                ? ' The result reached a reporting limit or omitted unavailable records.'
-                : ''}
-            </p>
-          )}
           {data.observed_sandboxes === 0 ? (
             <p>No held bindings were observed in the returned samples.</p>
           ) : (
-            <ul className="binding-holds__groups">
+            <ul className={styles.groups}>
               {groupHolds(data).map((group) => (
                 <li key={group.id}>
-                  <h3>Sandbox {group.id}</h3>
-                  <ul className="binding-holds__observations">
+                  <h4>Sandbox {group.id}</h4>
+                  <ul className={styles.observations}>
                     {group.observations.map(({ reporter, observedAt, hold }) => (
                       <li key={reporter}>
-                        <h4>Reporter {reporter}</h4>
-                        <p className="operator-notice">
-                          Captured <ObservationTime value={observedAt} />
-                        </p>
-                        <dl>
-                          <dt>Owner</dt>
-                          <dd>{hold.owner_name ?? 'Name unavailable'}</dd>
-                          <dt>Hold reason</dt>
-                          <dd>{reasons[hold.reason]}</dd>
-                          <dt>First held in this process</dt>
-                          <dd>
-                            <ObservationTime value={hold.first_held_at} />
-                          </dd>
-                          <dt>Attempts in this process</dt>
-                          <dd>{hold.attempts}</dd>
-                          <dt>Retry</dt>
-                          <dd>
-                            {hold.phase === 'retrying' ? (
-                              'Retrying at observation time'
-                            ) : (
-                              <>
-                                Eligible no earlier than{' '}
-                                <ObservationTime value={hold.retry_not_before!} />
-                              </>
-                            )}
-                          </dd>
-                          <dt>Last adapter error class</dt>
-                          <dd>
-                            {hold.adapter_error_class === 'unavailable'
-                              ? 'Unavailable'
-                              : 'Not recorded'}
-                          </dd>
+                        <dl className={styles.facts}>
+                          <div>
+                            <dt>Owner</dt>
+                            <dd>{hold.owner_name ?? 'Name unavailable'}</dd>
+                          </div>
+                          <div>
+                            <dt>Hold reason</dt>
+                            <dd>{reasons[hold.reason]}</dd>
+                          </div>
+                          <div>
+                            <dt>Retry</dt>
+                            <dd>
+                              {hold.phase === 'retrying' ? (
+                                'Retrying at observation time'
+                              ) : (
+                                <>
+                                  Eligible no earlier than{' '}
+                                  <ObservationTime value={hold.retry_not_before!} />
+                                </>
+                              )}
+                            </dd>
+                          </div>
                         </dl>
+                        <div className={styles.meta}>
+                          <p>
+                            Reporter {reporter} · Captured <ObservationTime value={observedAt} />
+                          </p>
+                          <p>
+                            First held <ObservationTime value={hold.first_held_at} /> ·{' '}
+                            {hold.attempts} {hold.attempts === 1 ? 'attempt' : 'attempts'} in this
+                            process
+                          </p>
+                          <p>
+                            Last adapter error class ·{' '}
+                            <span>
+                              {hold.adapter_error_class === 'unavailable'
+                                ? 'Unavailable'
+                                : 'Not recorded'}
+                            </span>
+                          </p>
+                        </div>
                       </li>
                     ))}
                   </ul>
@@ -174,10 +174,36 @@ export function BindingHolds({ client }: { readonly client: OperatorClient }) {
               ))}
             </ul>
           )}
+          <footer className={styles.meta}>
+            <p>
+              Read at <ObservationTime value={data.observed_at} /> · {reporterCount(data)}
+              {data.registered_reporters > 0 ? ' responded.' : '.'}
+            </p>
+            {data.unavailable_reporters > 0 && (
+              <p>
+                {data.unavailable_reporters === 1
+                  ? '1 reporter was unavailable.'
+                  : `${data.unavailable_reporters} reporters were unavailable.`}
+              </p>
+            )}
+            {data.truncated && (
+              <p>The result reached a reporting limit or omitted unavailable records.</p>
+            )}
+            <p>
+              This count includes only Sandboxes with deferred bindings. Registered reporters may
+              omit starting or unreachable processes. Refreshing does not retry a binding.
+            </p>
+          </footer>
         </>
       )}
     </section>
   );
+}
+
+function reporterCount(data: BindingHoldOverview) {
+  if (data.registered_reporters === 0) return 'No reporters registered';
+  if (data.registered_reporters === 1) return data.reports.length ? '1 reporter' : 'No reporters';
+  return `${data.reports.length} of ${data.registered_reporters} reporters`;
 }
 
 const reasons: Record<BindingHold['reason'], string> = {

@@ -13,6 +13,22 @@ pub enum SandboxRuntimeImageOrigin {
 }
 
 impl Sandbox {
+    pub fn trigger_machine_image(&self) -> Option<&str> {
+        if matches!(self.origin, SandboxOrigin::Trigger { .. })
+            && self.lifecycle.runtime_image_origin
+                == Some(SandboxRuntimeImageOrigin::ManagedMachine)
+            && self.profile.content.runtime_image.is_none()
+            && self.lifecycle.custom_runtime.is_none()
+        {
+            self.lifecycle
+                .trigger_machine_image
+                .as_deref()
+                .filter(|image| !image.is_empty())
+        } else {
+            None
+        }
+    }
+
     pub fn has_managed_runtime_image(&self) -> bool {
         self.managed_runtime_lane().is_some()
     }
@@ -48,6 +64,12 @@ impl Sandbox {
     }
 
     pub(super) fn validate_runtime_image_origin(&self) -> Result<(), SandboxModelError> {
+        if self.lifecycle.trigger_machine_image.is_some() {
+            return self
+                .trigger_machine_image()
+                .map(|_| ())
+                .ok_or_else(|| SandboxModelError::invalid_value("sandbox.trigger_machine_image"));
+        }
         if self.lifecycle.runtime_image_origin.is_some()
             && (!matches!(self.origin, SandboxOrigin::Lifecycle { .. })
                 || self

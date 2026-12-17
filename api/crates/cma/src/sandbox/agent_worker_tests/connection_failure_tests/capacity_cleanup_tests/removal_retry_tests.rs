@@ -41,7 +41,10 @@ async fn removal_retry_case(full: bool) {
     let routing = DispatchRouting::fixture();
     let placement = routing.snapshot(tokio::time::Instant::now()).unwrap();
     let work_scope = placement.work_scope().unwrap();
+    let mut expected = initial.conversation.clone();
+    expected.last_seq += 1;
     for (index, delay) in [30, 60, 120, 240, 300, 300].into_iter().enumerate() {
+        scope.coordinator.maintain().await.unwrap();
         receiver.refuse(
             ReceiverEffect::Purge,
             AdapterError::Unavailable("synthetic purge refusal".into()),
@@ -51,7 +54,20 @@ async fn removal_retry_case(full: bool) {
         let due = hold::due(&current);
         assert_eq!(current.work.attempts, index as u32 + 1);
         assert_eq!(current.status, AgentStatus::Deleting);
-        assert_eq!(current.conversation, initial.conversation);
+        assert_eq!(current.conversation, expected);
+        if full {
+            assert_capacity_marker(&h.store, &current).await;
+        } else {
+            let tail = h
+                .store
+                .agent_log_entry(&initial.id, expected.last_seq)
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(
+                matches!(tail.kind, AgentLogKind::ControlOperationFailed { op_id, .. } if op_id == original.op_id)
+            );
+        }
         assert_eq!(scope.lease(&initial.id).await.op_id, original.op_id);
         assert_eq!(
             due.duration_since(SystemTime::UNIX_EPOCH)
@@ -83,10 +99,7 @@ async fn removal_retry_case(full: bool) {
     scope.run(&candidate).await;
     let uncertain = h.stored(&initial.id).await;
     assert_eq!(uncertain.status, AgentStatus::Deleting);
-    assert_eq!(
-        uncertain.conversation.last_seq,
-        initial.conversation.last_seq
-    );
+    assert_eq!(uncertain.conversation, expected);
     assert!(!scope
         .row(&initial.id)
         .await

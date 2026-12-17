@@ -458,3 +458,100 @@ async fn deadline_after_response_headers_retains_the_http_status() {
 
 #[path = "provider_ownership_retirement_tests.rs"]
 mod retirement;
+
+#[tokio::test]
+async fn retained_boot_requires_the_current_owner_on_the_successor_receiver() {
+    for (expected_boot, confirm) in [('a', true), ('b', true), ('a', false)] {
+        let api = listener().await;
+        let (_fixture, transport, endpoint) =
+            native_transport::tests::Fixture::forward_to(api.local_addr().unwrap()).await;
+        let (handle, pod) = endpoint.native_binding().unwrap();
+        let request = crate::RuntimeStatusRequest {
+            sandbox_id: "sandbox-fixture".into(),
+            generation: 1,
+            home_identity: "h".repeat(43),
+        };
+        let authority = TestAuthority::new(2);
+        let owner = authority.owner();
+        let server = tokio::spawn(async move {
+            let mut confirmed = false;
+            loop {
+                let (mut socket, _) = api.accept().await.unwrap();
+                let wire = request_text(read_request(&mut socket).await);
+                let (headers, body) = wire.split_once("\r\n\r\n").unwrap();
+                let route = headers.lines().next().unwrap();
+                let reply = if route.contains("/challenge ") {
+                    json_response(&serde_json::json!({
+                        "protocol": OWNER_PROTOCOL_VERSION, "nonce": uuid::Uuid::new_v4(),
+                        "valid_for_ms": RECEIVER_LEASE_MS
+                    }))
+                } else if route.contains("/confirm ") {
+                    let confirmation: crate::owner_protocol::OwnerConfirmation =
+                        serde_json::from_str(body).unwrap();
+                    assert_eq!(confirmation.owner, owner);
+                    if !confirm {
+                        socket
+                            .write_all(&http_response(
+                                "409 Conflict",
+                                &[("Content-Length", "0".into())],
+                                &[],
+                            ))
+                            .await
+                            .unwrap();
+                        return false;
+                    }
+                    confirmed = true;
+                    json_response(
+                        &serde_json::json!({"protocol": OWNER_PROTOCOL_VERSION, "owner": owner}),
+                    )
+                } else {
+                    assert!(route.contains("/runtime/control "));
+                    assert!(headers.contains(&owner.header().unwrap()));
+                    let RequestFrame::RuntimeStatus(status) = serde_json::from_str(body).unwrap()
+                    else {
+                        panic!("boot proof must request runtime status")
+                    };
+                    let reply = if confirmed {
+                        serde_json::json!({
+                            "t": "runtime_status", "sandbox_id": status.sandbox_id, "generation": status.generation,
+                            "home_identity": status.home_identity, "boot_id": "a".repeat(32),
+                            "installation_ready":true, "credential_ready":true, "restore_pending":false,"agent_processes":1
+                        })
+                    } else {
+                        serde_json::json!({"t":"failure","operation":"runtime_status","code":"manager_ownership_stale",
+                            "detail":"receiver lease is absent","retryable":false})
+                    };
+                    socket.write_all(&json_response(&reply)).await.unwrap();
+                    return confirmed;
+                };
+                socket.write_all(&reply).await.unwrap();
+            }
+        });
+        let result = scope(
+            authority,
+            transport.prove_native_runtime_boot(
+                handle,
+                pod,
+                &"a".repeat(64),
+                &request,
+                &expected_boot.to_string().repeat(32),
+            ),
+        )
+        .await;
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(3), server)
+                .await
+                .expect("receiver must observe the terminal request")
+                .unwrap(),
+            confirm,
+            "an owned boot proof must confirm the receiver before Status"
+        );
+        match (confirm, expected_boot) {
+            (true, 'a') => result.expect("a fresh lease must admit the successor boot"),
+            (true, _) => assert!(
+                matches!(result, Err(AdapterError::Rejected(detail)) if detail.contains("boot or Pod changed"))
+            ),
+            (false, _) => assert!(result.is_err()),
+        }
+    }
+}

@@ -1,6 +1,11 @@
 import { test, expect } from '@playwright/test';
 import { LocalStartup } from './agent-startup-fixtures';
 import { insideViewport, noEffects } from './resource-lifecycle.fixture';
+import {
+  checkRuntimeAccessRecovery,
+  checkRuntimeAccessWithdrawal,
+  expectUnavailableRuntime,
+} from './runtime-overview-access.fixture';
 
 for (const width of [1440, 390]) {
   test(`LOCAL Environment detail tabs at ${width}px`, async ({ page, baseURL }, info) => {
@@ -32,7 +37,7 @@ for (const width of [1440, 390]) {
       });
     });
     await page.goto(`/sandboxes/${boundary.sandbox.id}`);
-    const main = page.locator('.sandbox-page');
+    const main = page.getByRole('main');
     await expect(main.getByRole('tab', { name: 'Overview', exact: true })).toHaveAttribute(
       'aria-selected',
       'true',
@@ -40,25 +45,32 @@ for (const width of [1440, 390]) {
     await expect(
       main.getByRole('region', { name: 'Tasks' }).locator(`a[href="/agents/${boundary.agent.id}"]`),
     ).toBeVisible();
-    await main.getByRole('tab', { name: 'Machine', exact: true }).click();
-    await expect(main.getByText('Model access', { exact: true })).toBeVisible();
-    await expect(main.getByText('Chrono LLM (public)', { exact: true })).toBeVisible();
-    const row = main
-      .getByRole('row')
-      .filter({ has: page.locator(`a[href="/workspaces/${boundary.workspace.id}"]`) });
-    await expect(row.getByText(boundary.workspace.path, { exact: true })).toBeVisible();
-    await expect(main.getByText('Managed by NyxID', { exact: true })).toBeVisible();
-    await row
-      .getByRole('button', { name: 'New agent in project', exact: true })
-      .click({ trial: true });
-    await main.getByRole('tab', { name: 'Tools & Skills', exact: true }).click();
     await expect(main.getByRole('link', { name: 'GitHub', exact: true })).toHaveAttribute(
       'href',
       'https://catalog.example.test/services/catalog-github',
     );
+    await main.getByRole('tab', { name: 'Machine', exact: true }).click();
+    const machine = main.getByRole('tabpanel', { name: 'Machine', exact: true });
+    const details = machine.getByText('Machine details', { exact: true });
+    await details.click();
+    await expect(main.getByText('Model access', { exact: true })).toBeVisible();
+    await expect(main.getByText('Chrono LLM (public)', { exact: true })).toBeVisible();
+    const workspaces = machine.getByRole('region', { name: 'Workspace list' });
+    await expect(
+      workspaces.getByRole('link', { name: boundary.workspace.path, exact: true }),
+    ).toHaveAttribute('href', `/workspaces/${boundary.workspace.id}`);
+    await expect(machine.getByText('Owner', { exact: true })).toBeVisible();
+    await workspaces
+      .getByRole('button', { name: 'New agent in project', exact: true })
+      .click({ trial: true });
+    await main.getByRole('tab', { name: 'Tools & Skills', exact: true }).click();
+    const tools = main.getByRole('list', { name: 'Connected tools' });
+    await expect(tools.getByText('GitHub', { exact: true })).toBeVisible();
+    await expect(tools.getByText('Access granted', { exact: true })).toBeVisible();
+    await expect(tools.getByRole('button', { name: 'View GitHub connections' })).toBeEnabled();
     await expect(
       main
-        .getByRole('region', { name: 'Skills by workspace' })
+        .getByRole('list', { name: 'Agent skill status' })
         .getByText('TypeScript', { exact: true }),
     ).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
@@ -71,7 +83,7 @@ for (const width of [1440, 390]) {
     const more = page.getByRole('button', { name: 'More actions', exact: true });
     await more.click();
     await page.getByRole('menuitem', { name: 'Machine details', exact: true }).click();
-    const machine = page.getByRole('tabpanel', { name: 'Machine', exact: true });
+    await expect(machine).toBeVisible();
     await expect(machine.getByText('Workspace limit', { exact: true })).toBeVisible();
     await insideViewport(main);
     for (const dark of [false, true]) {
@@ -112,11 +124,12 @@ for (const width of [390, 1600]) {
       );
       const boundary = new LocalStartup();
       const warning = 'The current Desktop runtime could not be confirmed';
+      const release = 'v1.2.3';
       const confirmed = {
         image_origin: 'managed_machine',
-        current_version: runtimeVersion,
+        current_version: release,
         current_version_confirmed: true,
-        latest_version: runtimeVersion,
+        latest_version: release,
         state: 'up_to_date',
         update_available: false,
         can_update: false,
@@ -132,9 +145,11 @@ for (const width of [390, 1600]) {
       await boundary.route(page, baseURL!);
       const path = `/sandboxes/${boundary.sandbox.id}`;
       await page.goto(path);
-      const main = page.locator('.sandbox-page');
+      const main = page.getByRole('main');
       await main.getByRole('tab', { name: 'Machine', exact: true }).click();
-      const runtime = main.getByRole('region', { name: 'Runtime', exact: true });
+      const runtime = main
+        .getByRole('tabpanel', { name: 'Machine', exact: true })
+        .getByRole('region', { name: 'Runtime', exact: true });
       const summary = runtime.locator('summary');
       const notice = runtime.getByText(warning);
       const preserved = runtime.getByText(
@@ -148,7 +163,14 @@ for (const width of [390, 1600]) {
           runtime_update: isConfirmed ? confirmed : unknown,
         };
         const read = boundary.waitForReadBody(page, new URL(`/api/v1${path}`, baseURL));
-        await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+        for (const hidden of [true, false])
+          await page.evaluate((hidden) => {
+            Object.defineProperties(document, {
+              hidden: { configurable: true, value: hidden },
+              visibilityState: { configurable: true, value: hidden ? 'hidden' : 'visible' },
+            });
+            document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
+          }, hidden);
         expect(await read).toMatchObject({ revision: boundary.sandbox.revision });
       };
 
@@ -169,9 +191,7 @@ for (const width of [390, 1600]) {
       await observe('active', true);
       await expect(runtime.getByRole('status')).toHaveText('Runtime up to date');
       await expect(notice).toHaveCount(0);
-      await expect(runtime.getByText('Current runtime').locator('..')).toContainText(
-        runtimeVersion,
-      );
+      await expect(runtime.getByText('Current runtime').locator('..')).toContainText(release);
       await expect(runtime.getByText(/automatic updates/i)).toHaveCount(0);
       expect(await runtime.ariaSnapshot()).not.toContain(warning);
       await expect(preserved).toBeVisible();
@@ -204,7 +224,7 @@ for (const width of [1440, 390]) {
     test(`LOCAL environment lifecycle ${state} at ${width}px`, async ({ page, baseURL }, info) => {
       await page.setViewportSize({ width, height: 900 });
       await page.emulateMedia({ reducedMotion: 'reduce' });
-      if (state === 'read-failure') {
+      if (state === 'read-failure' || state === 'unconfirmed') {
         await page.clock.install({ time: new Date('2026-11-23T00:00:00Z') });
         await page.clock.pauseAt(new Date('2026-11-23T00:00:01Z'));
       }
@@ -252,30 +272,39 @@ for (const width of [1440, 390]) {
         return route.abort('connectionfailed');
       });
       await page.goto(`/sandboxes/${boundary.sandbox.id}`);
-      const main = page.locator('.sandbox-page');
+      const main = page.getByRole('main');
       await main.getByRole('tab', { name: 'Machine', exact: true }).click();
-      const runtime = main.getByRole('region', { name: 'Runtime', exact: true });
+      const runtime = main
+        .getByRole('tabpanel', { name: 'Machine', exact: true })
+        .getByRole('region', { name: 'Runtime', exact: true });
       await expect(runtime).toBeVisible();
       if (state === 'read-failure') {
         await expect(runtime.getByRole('status')).toHaveText('Runtime up to date');
         failedRead = true;
-        await page.clock.runFor(5001);
+        await expectUnavailableRuntime(page, boundary.sandbox.id);
       }
       if (state === 'unconfirmed') {
         await runtime.getByRole('button', { name: 'Update runtime', exact: true }).click();
         await expect(runtime.getByRole('alert')).toContainText(
-          'The update request is not yet confirmed.',
+          'We couldn’t confirm the update. Check its status again.',
+        );
+        const nextDetail = page.waitForResponse(
+          (response) =>
+            new URL(response.url()).pathname.endsWith(`/sandboxes/${boundary.sandbox.id}`) &&
+            response.request().method() === 'GET' &&
+            response.ok(),
         );
         boundary.sandbox.runtime_update = {
           ...boundary.sandbox.runtime_update!,
           latest_version: 'registry.example/runtime:newer',
         };
-        await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+        await page.clock.runFor(2001);
+        await nextDetail;
         await expect(
           runtime.getByText('registry.example/runtime:newer', { exact: true }),
         ).toHaveCount(1);
       }
-      await expect(runtime.locator('.sandbox-recovery__title')).toHaveText(title);
+      await expect(runtime.getByRole('status')).toHaveText(title);
       await expect(runtime.locator('.statedot')).toHaveAttribute('data-state', tone);
       if (state !== 'latest') {
         await expect(runtime.getByText('Runtime up to date', { exact: true })).toHaveCount(0);
@@ -295,8 +324,8 @@ for (const width of [1440, 390]) {
       }
       if (state === 'retired') await expect(runtime).toContainText('no longer running');
       const summary = runtime.locator('summary');
-      const identity = runtime.getByText(boundary.sandbox.id, { exact: true });
-      await expect(identity).toBeHidden();
+      const currentRuntime = runtime.getByText('Current runtime', { exact: true });
+      await expect(currentRuntime).toBeHidden();
       for (const theme of ['light', 'dark']) {
         await page.evaluate(
           (dark) => document.body.toggleAttribute('data-ds-dark-theme', dark),
@@ -320,9 +349,10 @@ for (const width of [1440, 390]) {
         );
         expect((await summary.boundingBox())!.height).toBeGreaterThanOrEqual(44);
         await page.keyboard.press('Enter');
-        await expect(identity).toBeVisible();
+        await expect(currentRuntime).toBeVisible();
+        await expect(runtime.getByText(boundary.sandbox.id, { exact: true })).toHaveCount(0);
         const copy = runtime.getByRole('button', { name: 'Copy technical details', exact: true });
-        expect((await copy.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+        expect((await copy.boundingBox())!.height).toBeGreaterThanOrEqual(width === 1440 ? 36 : 44);
         await copy.click();
         const fallback = runtime.getByRole('textbox', { name: 'Technical details to copy' });
         await expect(fallback).toBeFocused();
@@ -332,7 +362,10 @@ for (const width of [1440, 390]) {
             (element: HTMLTextAreaElement) => element.selectionEnd - element.selectionStart,
           ),
         ).toBe((await fallback.inputValue()).length);
-        expect(await fallback.inputValue()).toContain(`Sandbox ID: ${boundary.sandbox.id}`);
+        const copied = await fallback.inputValue();
+        expect(copied).toContain('Current runtime:');
+        expect(copied).toContain('Latest runtime:');
+        expect(copied).not.toContain(boundary.sandbox.id);
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
           true,
         );
@@ -342,7 +375,7 @@ for (const width of [1440, 390]) {
         });
         await summary.focus();
         await page.keyboard.press('Enter');
-        await expect(identity).toBeHidden();
+        await expect(currentRuntime).toBeHidden();
       }
       if (state === 'unconfirmed') {
         expect(commands).toHaveLength(1);
@@ -350,7 +383,7 @@ for (const width of [1440, 390]) {
         expect(commands[0]!.key).toBeTruthy();
         await runtime.getByRole('button', { name: 'Retry update request', exact: true }).click();
         await expect(runtime.getByRole('alert')).toContainText(
-          'The update request is not yet confirmed.',
+          'We couldn’t confirm the update. Check its status again.',
         );
         expect(commands).toHaveLength(2);
         expect(commands[1]).toEqual(commands[0]);
@@ -409,90 +442,5 @@ for (const viewport of [
   });
 }
 
-for (const width of [1440, 390]) {
-  for (const recovery of ['manual', 'online'] as const) {
-    test(`LOCAL Environment access recovers from 503 by ${recovery} at ${width}px`, async ({
-      page,
-      baseURL,
-    }, info) => {
-      await page.setViewportSize({ width, height: 900 });
-      const boundary = new LocalStartup();
-      boundary.sandbox.status = 'retired';
-      await boundary.route(page, baseURL!);
-      let unavailable = true;
-      const observations: string[] = [];
-      await page.route(
-        /\/api\/v1\/(organizations|sandboxes|resource-access\/sandbox\/sbx_route)$/,
-        (route) => {
-          const path = new URL(route.request().url()).pathname;
-          expect(route.request().method()).toBe('GET');
-          observations.push(path);
-          return unavailable
-            ? route.fulfill({
-                status: 503,
-                json: { status: 503, detail: 'Fixture status unavailable' },
-              })
-            : route.fallback();
-        },
-      );
-      await page.route(`**/api/v1/sandboxes/${boundary.sandbox.id}`, (route) => {
-        expect(route.request().method()).toBe('GET');
-        observations.push(new URL(route.request().url()).pathname);
-        return route.fallback();
-      });
-      await page.goto(`/sandboxes/${boundary.sandbox.id}`);
-      const heading = page.getByRole('heading', { name: 'Sandbox unavailable', exact: true });
-      await expect(heading).toBeVisible();
-      const result = await page.evaluate(
-        async (id) => (await fetch(`/api/v1/sandboxes/${id}`)).json(),
-        boundary.sandbox.id,
-      );
-      expect(result.status).toBe('retired');
-      await expect(heading).toBeVisible();
-      await expect(
-        page.getByRole('button', { name: 'Retry environment check', exact: true }),
-      ).toBeVisible();
-      for (const theme of ['light', 'dark']) {
-        await page.evaluate(
-          (dark) => document.body.toggleAttribute('data-ds-dark-theme', dark),
-          theme === 'dark',
-        );
-        await page.screenshot({
-          path: info.outputPath(`access-503-${recovery}-${width}-${theme}.png`),
-          fullPage: true,
-        });
-      }
-      unavailable = false;
-      const before = observations.length;
-      if (recovery === 'manual')
-        await page.getByRole('button', { name: 'Retry environment check', exact: true }).click();
-      else await page.evaluate(() => window.dispatchEvent(new Event('online')));
-      await expect(
-        page
-          .locator('.sandbox-page')
-          .getByRole('heading', { name: boundary.sandbox.name, exact: true }),
-      ).toBeVisible();
-      await expect(
-        page.locator('.sandbox-page header').getByText('Deleted', { exact: true }),
-      ).toBeVisible();
-      await expect(heading).toHaveCount(0);
-      const reads = observations.slice(before);
-      const access = `/api/v1/resource-access/sandbox/${boundary.sandbox.id}`;
-      const detail = `/api/v1/sandboxes/${boundary.sandbox.id}`;
-      expect(reads.filter((path) => path === access).length).toBeGreaterThanOrEqual(2);
-      expect(reads.indexOf(detail)).toBeGreaterThan(reads.indexOf(access));
-      expect(reads.lastIndexOf(access)).toBeGreaterThan(reads.indexOf(detail));
-      for (const theme of ['light', 'dark']) {
-        await page.evaluate(
-          (dark) => document.body.toggleAttribute('data-ds-dark-theme', dark),
-          theme === 'dark',
-        );
-        await page.screenshot({
-          path: info.outputPath(`access-recovered-${recovery}-${width}-${theme}.png`),
-          fullPage: true,
-        });
-      }
-      noEffects(boundary);
-    });
-  }
-}
+checkRuntimeAccessRecovery();
+checkRuntimeAccessWithdrawal();

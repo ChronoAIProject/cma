@@ -1,4 +1,5 @@
 //! Narrow binding-event file publication and immutable supplementary input.
+use super::transfer_budget::TransferBudget;
 use crate::AuthenticatedResourceCaller;
 use async_trait::async_trait;
 use axum::{
@@ -15,7 +16,6 @@ use layer2_core::sandbox::{
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{sync::Arc, time::Duration};
-use tokio::sync::Semaphore;
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct BindingMediaPath {
@@ -79,13 +79,13 @@ pub trait BindingMediaService: Send + Sync {
 }
 struct MediaState {
     service: Arc<dyn BindingMediaService>,
-    uploads: Semaphore,
+    uploads: TransferBudget,
 }
 pub fn binding_media_router(service: Arc<dyn BindingMediaService>) -> Router {
     Router::new()
         .route("/api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}/events/{event_id}/media/{attachment_index}/attachment", post(upload).get(attachment))
         .route("/api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}/events/{event_id}/media/{attachment_index}/supplement", post(supplement))
-        .with_state(Arc::new(MediaState { service, uploads: Semaphore::new(2) }))
+        .with_state(Arc::new(MediaState { service, uploads: TransferBudget::new() }))
 }
 #[utoipa::path(post,operation_id="upload_binding_event_attachment",path="/api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}/events/{event_id}/media/{attachment_index}/attachment",tag="provider bindings",
     params(("binding_id"=String,Path),("conversation_id"=String,Path),("event_id"=String,Path),("attachment_index"=u8,Path),("name"=String,Query),("sha256"=String,Query),("event_expires_at"=i64,Query),("gateway_binding_generation"=Option<u64>,Query)),
@@ -129,7 +129,11 @@ async fn upload(
         Ok(value) => value,
         Err(value) => return error(value),
     };
-    let Ok(_permit) = state.uploads.try_acquire() else {
+    let Some(_permit) = state
+        .uploads
+        .acquire(Some(size as usize), MAX_ATTACHMENT_BYTES)
+        .await
+    else {
         return (
             StatusCode::TOO_MANY_REQUESTS,
             [(header::CACHE_CONTROL, "private, no-store")],
@@ -139,7 +143,7 @@ async fn upload(
     };
     let bytes = match tokio::time::timeout(
         Duration::from_secs(45),
-        axum::body::to_bytes(body, MAX_ATTACHMENT_BYTES),
+        axum::body::to_bytes(body, size as usize),
     )
     .await
     {

@@ -1,8 +1,17 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { createClient } from '@cma/client';
 import { expect, it, vi } from 'vitest';
+import { managerAccess } from '../auth/accessPolicy';
+import type { User } from '../auth/types';
 import type { AppRoute } from '../routing/routes';
 import { useConsoleScope } from './useConsoleScope';
+
+const viewer: User = {
+  id: 'person',
+  handle: 'person',
+  capabilities: ['use_own_sandboxes'],
+  visitor: false,
+};
 
 function fixture() {
   const fetch = vi.fn(async (input: RequestInfo | URL) => {
@@ -96,10 +105,49 @@ it('does not infer scope or allow creation from denied owner metadata', async ()
   const hook = renderHook(() =>
     useConsoleScope(test.client, 'person', { kind: 'agent', agentId: 'agt_private' }),
   );
-  await waitFor(() => expect(test.fetch).toHaveBeenCalledOnce());
+  await waitFor(() =>
+    expect(hook.result.current.scopeAccess).toEqual({ kind: 'refused', status: 403 }),
+  );
   expect(hook.result.current.value).toBe('');
   expect(hook.result.current.ready).toBe(false);
 });
+
+it.each([
+  [401, 'Sign in again to create an Agent.'],
+  [403, 'You don’t have access to this view.'],
+  [404, 'Agent creation is unavailable in this view.'],
+  [503, 'CMA could not verify your access.'],
+])(
+  'settles the Sidebar check when the scope endpoint returns HTTP %s',
+  async (status, guidance) => {
+    const test = fixture();
+    test.fetch.mockResolvedValue(Response.json({ detail: 'private upstream details' }, { status }));
+    const hook = renderHook(() => {
+      const scope = useConsoleScope(test.client, viewer.id, {
+        kind: 'agent',
+        agentId: 'agt_private',
+      });
+      const access = managerAccess(
+        viewer,
+        {
+          epoch: 1,
+          navigationScope: scope.value,
+          scopeAccess: scope.scopeAccess,
+          accessUncertain: false,
+        },
+        true,
+      );
+      return access;
+    });
+    expect(hook.result.current.checkingCreationAccess).toBe(true);
+    await waitFor(() => expect(hook.result.current.newAgentUnavailable).toBe(guidance));
+    expect(hook.result.current).toMatchObject({
+      canStartNewAgent: true,
+      checkingCreationAccess: false,
+      canCreateInScope: false,
+    });
+  },
+);
 
 it('selects incoming personal shares from current ownership and clears scope across viewers', async () => {
   const test = fixture();

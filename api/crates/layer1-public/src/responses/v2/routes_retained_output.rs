@@ -23,7 +23,7 @@ pub(in crate::responses::v2) async fn read(
     };
     let id = AgentResponseId(id);
     let (authority, status) =
-        match authorize(&state, &auth, &id, None, ReadPolicy::RetainedOutput).await {
+        match authorize(&state, &auth, &id, None, None, ReadPolicy::RetainedOutput).await {
             Ok(value) => value,
             Err(value) => return *value,
         };

@@ -13,21 +13,18 @@ pub(super) async fn working(
     Agent,
     AdmittedAgentCommand,
 ) {
-    let (client, name, store, agent) = super::super::retained_assessment::fixture(suffix).await;
-    assert!(store
-        .due_agent_work(NOW, 20)
-        .await
-        .unwrap()
-        .contains(&agent.id));
+    let (client, name, store, agent) =
+        super::super::retained_assessment::adopted_starting_fixture(suffix).await;
+    let agent = super::super::worker_discovery::publish_adopted_startup(&store, &agent).await;
     let (working, command) = begin_working(&store, agent).await;
     (client, name, store, working, command)
 }
 
 pub(super) async fn begin_working(
     store: &MongoSandboxStore,
-    agent: Agent,
+    ready: Agent,
 ) -> (Agent, AdmittedAgentCommand) {
-    let ready = super::super::worker_discovery::finish_legacy_connection(store, agent).await;
+    assert!(ready.work.is_settled());
     let parent = store.get_sandbox(&ready.sandbox_id).await.unwrap().unwrap();
     let command = record(
         store

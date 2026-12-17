@@ -11,6 +11,7 @@ use std::time::Duration;
 struct Execution {
     steps: Mutex<Vec<&'static str>>,
     error: Option<PhaseBError>,
+    revive_delay: Option<Duration>,
     pending: bool,
     lost: Option<Confirmed<RollbackCause>>,
     retry_result: Option<Confirmed<()>>,
@@ -96,6 +97,9 @@ impl SandboxOperationEffects for Execution {
     }
 
     async fn revive(&self, _: &OperationContext) -> Result<Self::Receipt, PhaseBError> {
+        if let Some(delay) = self.revive_delay {
+            tokio::time::sleep(delay).await;
+        }
         self.phase_b("revive")
     }
 
@@ -280,6 +284,44 @@ async fn rollback_requires_current_custody_and_zero_pods() {
         };
         let dispatcher = SandboxOperationDispatcher::new(&execution, &|| 100, &execution);
         assert_eq!(dispatcher.run(&op).await.unwrap(), expected);
+        assert_eq!(execution.steps.into_inner().unwrap(), steps);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn cold_revival_allows_slow_completion_but_fences_timeout_and_refusal() {
+    let mut op = operation(MajorOpKind::ReviveSandbox);
+    op.lease = ActiveOpLease::successor(
+        None,
+        "revive-original".into(),
+        MajorOpKind::ReviveSandbox,
+        "member-a".into(),
+        0,
+    )
+    .unwrap();
+    for (delay, error, elapsed, outcome, steps) in [
+        (195, None, 195, Outcome::Published, &["revive", "c"][..]),
+        (345, None, 345, Outcome::Published, &["revive", "c"]),
+        (479, None, 479, Outcome::Published, &["revive", "c"]),
+        (540, None, 480, Outcome::RolledBack, &["r1", "r2", "r3"]),
+        (
+            3,
+            Some(PhaseBError::Fatal),
+            3,
+            Outcome::RolledBack,
+            &["revive", "r1", "r2", "r3"],
+        ),
+    ] {
+        let execution = Execution {
+            revive_delay: Some(Duration::from_secs(delay)),
+            error,
+            ..Execution::default()
+        };
+        let start = tokio::time::Instant::now();
+        let clock = || i64::try_from(start.elapsed().as_millis()).unwrap();
+        let dispatcher = SandboxOperationDispatcher::new(&execution, &clock, &execution);
+        assert_eq!(dispatcher.run(&op).await.unwrap(), outcome);
+        assert_eq!(start.elapsed(), Duration::from_secs(elapsed));
         assert_eq!(execution.steps.into_inner().unwrap(), steps);
     }
 }

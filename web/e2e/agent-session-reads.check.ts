@@ -1,5 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { expect, test, type Page } from '@playwright/test';
+import { emulateHidden } from './fe-auth-reads.fixture';
 import { LocalStartup, localTime } from './agent-startup-fixtures';
 
 test.skip(({ browserName }) => browserName !== 'chromium', 'Uses Chromium lifecycle controls');
@@ -35,32 +36,27 @@ async function setup(page: Page, baseURL: string, content = answerText) {
     { seq: 4, appended_at: localTime, kind: { type: 'turn_completed', turn_sequence: 1 } },
   ];
   await fixture.route(page, baseURL);
-  const started = gate();
   const resume = gate();
   let armed = false;
+  let renewalRead = false;
   await page.route('**/auth/session', async (route) => {
     if (armed) {
       armed = false;
-      started.release();
+      expect(route.request().method()).toBe('GET');
+      renewalRead = true;
       await Promise.all([delay(350), resume.pending]);
     }
     await route.fallback();
   });
   async function refocus(check: () => Promise<void>) {
-    const cdp = await page.context().newCDPSession(page);
     try {
-      await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: false });
-      await cdp.send('Page.setWebLifecycleState', { state: 'frozen' });
+      await emulateHidden(page, true);
       armed = true;
-      await cdp.send('Page.setWebLifecycleState', { state: 'active' });
-      await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
-      // Headless activation does not reliably emit the OS window focus event.
-      await page.evaluate(() => window.dispatchEvent(new FocusEvent('focus')));
-      await started.pending;
+      await emulateHidden(page, false);
+      await expect.poll(() => renewalRead).toBe(true);
       await check();
     } finally {
       resume.release();
-      await cdp.detach();
     }
   }
   return { refocus, fixture };
@@ -131,7 +127,8 @@ test('resumes an interrupted share-link list in the same dialog', async ({ page,
   const release = gate();
   let reads = 0;
   await page.route('**/api/v1/organizations', (route) => route.fulfill({ json: { items: [] } }));
-  await page.route('**/api/v1/agents/agt_contract/share-links**', async (route) => {
+  await page.route(`**/api/v1/agents/${agent}/share-links`, async (route) => {
+    expect(route.request().method()).toBe('GET');
     if (++reads === 1) {
       initial.release();
       await release.pending;
@@ -146,13 +143,14 @@ test('resumes an interrupted share-link list in the same dialog', async ({ page,
   await page.getByRole('option', { name: 'Organization members', exact: true }).click();
   try {
     await refocus(async () => {
-      await expect(page.getByText('Checking Agent access.', { exact: false })).toBeVisible();
+      await expect(dialog).toBeHidden();
       expect(reads).toBe(1);
     });
     await expect(dialog.getByText('No active links.')).toBeVisible();
     await expect(dialog.getByRole('button', { name: 'Share audience' })).toHaveText(
       'Organization members',
     );
+    await expect(dialog.getByRole('button', { name: 'Share permission' })).toHaveText('View only');
     expect(reads).toBe(2);
   } finally {
     release.release();

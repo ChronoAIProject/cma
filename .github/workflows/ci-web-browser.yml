@@ -1,0 +1,84 @@
+name: "Run Web browser shard"
+on:
+  workflow_call:
+    inputs:
+      shard: {type: string, required: true}
+      config: {type: string, required: true}
+      browser: {type: string, default: chromium}
+      project: {type: string, default: ""}
+      profile: {type: string, default: default}
+      server: {type: string, default: ""}
+      port: {type: number, default: 0}
+      specs: {type: string, default: ""}
+      focus: {type: string, default: ""}
+      minutes: {type: number, default: 5}
+permissions:
+  contents: read
+jobs:
+  browser:
+    name: "Web browser (${{ inputs.shard }})"
+    runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright@sha256:65cefd09a5e943921ecd3a6e5414c603db2eb161e9eb48f2e2ccc63486dc7dc0
+      options: --shm-size=1g
+    timeout-minutes: ${{ inputs.minutes > 5 && 45 || 17 }}
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: "24.15.0"
+          package-manager-cache: false
+      - run: npm ci
+      - name: "Install the lockfile-pinned browser"
+        env:
+          # Firefox requires a home owned by the container's root user.
+          HOME: /root
+          BROWSER: "${{ inputs.browser }}"
+        run: node scripts/ci-pinned-browser.mjs "$BROWSER"
+      - name: "Download matching compiled preview"
+        id: download-preview
+        timeout-minutes: 2
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: web-preview-${{ inputs.profile }}
+          path: web/dist
+      - name: "Retry download of matching compiled preview"
+        if: "steps.download-preview.outcome == 'failure'"
+        id: retry-preview
+        timeout-minutes: 2
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: web-preview-${{ inputs.profile }}
+          path: web/dist
+      - name: "Report exhausted Web preview download"
+        if: "failure() && steps.retry-preview.outcome == 'failure'"
+        run: |
+          echo "::error title=Web preview unavailable::both attempts failed. Each attempt is limited to 2 minutes"
+          exit 1
+      - name: "Execute and verify browser shard"
+        env:
+          HOME: /root
+          WEB_SHARD: "${{ inputs.shard }}"
+          WEB_CONFIG: "${{ inputs.config }}"
+          WEB_PROJECT: "${{ inputs.project }}"
+          WEB_SERVER: "${{ inputs.server }}"
+          WEB_PORT: "${{ inputs.port }}"
+          WEB_SPECS: "${{ inputs.specs }}"
+          WEB_FOCUS: "${{ inputs.focus }}"
+          WEB_MINUTES: "${{ inputs.minutes }}"
+          CMA_OPEN_FIRST_TEXT_SEND: "${{ inputs.profile == 'opening' && '1' || '0' }}"
+          PLAYWRIGHT_NO_COPY_PROMPT: "1"
+        run: node scripts/ci-browser.mjs
+      - name: "Upload browser failure evidence"
+        if: "failure()"
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: web-browser-${{ inputs.shard }}-${{ github.run_attempt }}
+          path: "${{ runner.temp }}/web-browser-${{ inputs.shard }}/"
+          retention-days: 1

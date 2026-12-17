@@ -46,6 +46,8 @@ mod queued_cancellations_tests;
 mod queued_inputs;
 #[cfg(test)]
 mod queued_inputs_tests;
+#[cfg(test)]
+mod sandbox_quotas_tests;
 mod suggestions;
 use events::{append_sandbox_event, bounded_events};
 mod custom_runtime;
@@ -97,12 +99,20 @@ impl SandboxStore for InMemorySandboxStore {
         capacity::read(self, owner)
     }
 
-    async fn failed_lifecycle_admission(
+    async fn lifecycle_result_admission(
         &self,
         sandbox: &Sandbox,
     ) -> Result<Option<crate::sandbox::SandboxLifecycleAdmission>, SandboxStoreError> {
         use crate::sandbox::SandboxLifecycleAdmission;
         let state = self.lock();
+        if let Some(id) = SandboxLifecycleAdmission::executing_command(sandbox) {
+            let record = state
+                .sandbox_controls
+                .get(&crate::ids::SandboxCommandId(id.into()));
+            return Ok(
+                record.and_then(|record| SandboxLifecycleAdmission::from_applied(sandbox, record))
+            );
+        }
         if state.sandboxes.get(&sandbox.id) != Some(sandbox) {
             return Ok(None);
         }

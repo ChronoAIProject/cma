@@ -107,54 +107,48 @@ pub async fn create_channel(
         Err(error) => return management_error(error),
     };
     let fingerprint = body.fingerprint();
-    // Keep keyed creates serialized until their response is cached, so concurrent
-    // requests on one replica cannot allocate two records for the same key.
-    let mut cache_guard = if key.is_some() {
-        Some(state.idempotency.lock().await)
-    } else {
-        None
-    };
-    if let (Some(key), Some(cache)) = (&key, cache_guard.as_mut()) {
-        cache.retain(|_, entry| entry.expires_at > std::time::Instant::now());
-        if let Some(entry) = cache.get(&(creator.subject.clone(), key.clone())).cloned() {
-            if entry.fingerprint != fingerprint {
-                return problem(
-                    StatusCode::CONFLICT,
-                    ProblemCode::Conflict,
-                    "Idempotency-Key was used for another request",
-                );
-            }
-            drop(cache_guard);
-            if let Some(record_id) = &body.record_id {
-                // A different replica can retire this identity while this
-                // replica still has its original successful response.
-                let retained =
-                    match crate::channels::creation::load_record(&state, &creator, record_id).await
-                    {
-                        Ok(retained) => Some(retained),
-                        Err(ManagementError::NotFound) => None,
-                        Err(error) => return management_error(error),
-                    };
-                if !retained.is_some_and(|current| {
-                    entry.body["channel_id"].as_str() == Some(current.channel_id.as_str())
-                        && current.create_replayable()
-                }) {
-                    return problem(
-                        StatusCode::CONFLICT,
-                        ProblemCode::Conflict,
-                        "Idempotency-Key no longer has a ready channel for this record_id",
-                    );
-                }
-            }
-            return no_store((StatusCode::CREATED, Json(entry.body)).into_response());
-        }
-        if cache.len() >= 10_000 {
+    let cache_guard = if let Some(key) = key {
+        let Some(slot) = state.idempotency.lock((creator.subject.clone(), key)).await else {
             return problem(
                 StatusCode::SERVICE_UNAVAILABLE,
                 ProblemCode::ProviderUnavailable,
                 "idempotency cache is full",
             );
+        };
+        Some(slot)
+    } else {
+        None
+    };
+    if let Some(entry) = cache_guard.as_deref().and_then(Option::as_ref).cloned() {
+        if entry.fingerprint != fingerprint {
+            return problem(
+                StatusCode::CONFLICT,
+                ProblemCode::Conflict,
+                "Idempotency-Key was used for another request",
+            );
         }
+        drop(cache_guard);
+        if let Some(record_id) = &body.record_id {
+            // A different replica can retire this identity while this
+            // replica still has its original successful response.
+            let retained =
+                match crate::channels::creation::load_record(&state, &creator, record_id).await {
+                    Ok(retained) => Some(retained),
+                    Err(ManagementError::NotFound) => None,
+                    Err(error) => return management_error(error),
+                };
+            if !retained.is_some_and(|current| {
+                entry.body["channel_id"].as_str() == Some(current.channel_id.as_str())
+                    && current.create_replayable()
+            }) {
+                return problem(
+                    StatusCode::CONFLICT,
+                    ProblemCode::Conflict,
+                    "Idempotency-Key no longer has a ready channel for this record_id",
+                );
+            }
+        }
+        return no_store((StatusCode::CREATED, Json(entry.body)).into_response());
     }
     let created = match management::create(&state, &creator, body).await {
         Ok(created) => created,
@@ -182,15 +176,12 @@ pub async fn create_channel(
         Ok(body) => body,
         Err(error) => return management_error(ManagementError::Internal(error.to_string())),
     };
-    if let (Some(key), Some(cache)) = (key, cache_guard.as_mut()) {
-        cache.insert(
-            (creator.subject.clone(), key),
-            crate::channels::state::CachedResponse {
-                expires_at: std::time::Instant::now() + std::time::Duration::from_secs(600),
-                body: body.clone(),
-                fingerprint,
-            },
-        );
+    if let Some(mut slot) = cache_guard {
+        *slot = Some(crate::channels::state::CachedResponse {
+            expires_at: std::time::Instant::now() + std::time::Duration::from_secs(600),
+            body: body.clone(),
+            fingerprint,
+        });
     }
     no_store((StatusCode::CREATED, Json(body)).into_response())
 }

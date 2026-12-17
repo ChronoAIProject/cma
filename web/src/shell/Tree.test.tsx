@@ -1,4 +1,5 @@
-import { screen, within } from '@testing-library/react';
+import { ToastRegion } from '../ui/ToastRegion';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { navigationFixture } from '../test/hierarchy';
@@ -275,7 +276,13 @@ describe('Sandbox navigation tree', () => {
       });
       expect(screen.queryByRole('treeitem')).not.toBeInTheDocument();
       expect(screen.queryByText('Agent one')).not.toBeInTheDocument();
-      await userEvent.setup().click(screen.getByText('Cleaning up 1 sandbox'));
+      await userEvent
+        .setup()
+        .click(
+          screen.getByText(
+            status === 'retiring' ? 'Cleaning up 1 sandbox' : '1 deletion needs checking',
+          ),
+        );
       await userEvent.setup().click(screen.getByRole('button', { name: 'View status for Atlas' }));
       expect(
         screen.getByText(status === 'retiring' ? 'Deleting' : 'Deletion requested'),
@@ -290,10 +297,11 @@ describe('Sandbox navigation tree', () => {
     const onAction = vi.fn();
     const onViewDeletion = vi.fn();
     renderTree({ items: navigationFixture('retiring'), onAction, onViewDeletion });
+    render(<ToastRegion />);
     await user.click(screen.getByText('Cleaning up 1 sandbox'));
-    await user.click(screen.getByRole('button', { name: 'Copy identifier for Atlas' }));
+    await user.click(screen.getByRole('button', { name: 'Copy support reference for Atlas' }));
     expect(write).toHaveBeenCalledExactlyOnceWith('sbx_1');
-    expect(screen.getByRole('status')).toHaveTextContent('Identifier copied.');
+    expect(screen.getByRole('status')).toHaveTextContent('Support reference copied.');
     expect(onAction).not.toHaveBeenCalled();
     expect(onViewDeletion).not.toHaveBeenCalled();
     write.mockRestore();
@@ -421,14 +429,12 @@ describe('Sandbox navigation tree', () => {
     const actions: TreeAction[] = [];
     const actor = userEvent.setup({ delay: null });
     renderTree({ groupDirectories: true, onAction: (action) => actions.push(action) });
-
     await actor.click(withinTreeRow('Atlas').getByRole('button', { name: 'Options for Atlas' }));
     const sandboxMenu = withinActions('Atlas');
     expect(sandboxMenu.getByRole('menuitem', { name: 'Pause' })).toBeInTheDocument();
     expect(sandboxMenu.getByRole('menuitem', { name: 'Delete' })).toBeInTheDocument();
     await actor.click(sandboxMenu.getByRole('menuitem', { name: 'New workspace' }));
     expect(actions).toEqual([{ kind: 'new_workspace', sandboxId: 'sbx_1' }]);
-
     await actor.click(
       withinTreeRow('/workspaces/chrono-bot').getByRole('button', {
         name: 'Options for /workspaces/chrono-bot',
@@ -442,10 +448,13 @@ describe('Sandbox navigation tree', () => {
       workspaceId: 'wsp_1',
       workspaceLabel: 'chrono-bot',
     });
-
     await actor.click(withinTreeRow('Atlas').getByRole('button', { name: 'Options for Atlas' }));
     await actor.click(withinActions('Atlas').getByRole('menuitem', { name: 'New agent' }));
-    expect(actions.at(-1)).toEqual({ kind: 'new_agent', sandboxId: 'sbx_1' });
+    expect(actions.at(-1)).toEqual({
+      kind: 'new_agent',
+      sandboxId: 'sbx_1',
+      sandboxLabel: 'Atlas',
+    });
 
     await actor.click(
       withinTreeRow('Agent one').getByRole('button', { name: 'Options for Agent one' }),

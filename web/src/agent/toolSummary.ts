@@ -22,7 +22,10 @@ export function diffCounts(text: string) {
     removed: lines.filter((line) => line.startsWith('-') && !line.startsWith('---')).length,
   };
 }
-export function summarizeTools(tools: readonly ToolCall[]): {
+export function summarizeTools(
+  tools: readonly ToolCall[],
+  timingCalls: readonly ToolCall[] = tools,
+): {
   label: string;
   added?: number;
   removed?: number;
@@ -36,8 +39,8 @@ export function summarizeTools(tools: readonly ToolCall[]): {
     const app = screens.every((step) => step.application === 'Browser') ? 'Browser' : 'Desktop';
     return {
       label: `Checked it in ${app} · ${tools.length} step${tools.length === 1 ? '' : 's'}`,
-      duration: toolGroupTimingLabel(tools, true),
-      durationTitle: 'Recorded interval from the first step to the last step',
+      duration: toolGroupTimingLabel(timingCalls, true),
+      durationTitle: 'Recorded interval from earliest start to latest finish',
     };
   }
   const count = (category: ReturnType<typeof toolCategory>) =>
@@ -95,7 +98,7 @@ export function summarizeTools(tools: readonly ToolCall[]): {
     countsUnavailable,
     added,
     removed,
-    duration: toolGroupTimingLabel(tools, false),
+    duration: toolGroupTimingLabel(timingCalls, false),
     durationTitle: 'Sum of recorded tool intervals',
   };
 }

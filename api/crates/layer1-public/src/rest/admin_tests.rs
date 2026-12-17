@@ -69,6 +69,15 @@ impl ActivityStore for MemoryActivity {
                     .as_ref()
                     .is_none_or(|actor| record.actor.as_ref() == Some(actor))
                     && query.action.is_none_or(|action| record.action == action)
+                    && (!query.requests_only
+                        || (record
+                            .detail
+                            .get(layer2_core::DetailKey::RequestMethod)
+                            .is_some()
+                            && record
+                                .detail
+                                .get(layer2_core::DetailKey::RequestRoute)
+                                .is_some()))
                     && !(query.exclude_successful_reads
                         && matches!(
                             record.action,
@@ -89,12 +98,16 @@ impl ActivityStore for MemoryActivity {
 }
 
 pub(crate) struct MemorySettings {
+    reads: std::sync::atomic::AtomicUsize,
+    activity: Arc<MemoryActivity>,
     stored: Mutex<StoredPlatformSettings>,
 }
 
 impl Default for MemorySettings {
     fn default() -> Self {
         Self {
+            reads: Default::default(),
+            activity: Default::default(),
             stored: Mutex::new(StoredPlatformSettings {
                 changes: Default::default(),
                 revision: 0,
@@ -107,23 +120,17 @@ impl Default for MemorySettings {
 #[async_trait]
 impl PlatformSettingsStore for MemorySettings {
     async fn read(&self) -> Result<StoredPlatformSettings, StoreError> {
+        self.reads
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Ok(self.stored.lock().unwrap().clone())
     }
 
-    async fn replace(
-        &self,
-        expected_revision: u64,
-        settings: &PlatformSettings,
-    ) -> Result<StoredPlatformSettings, StoreError> {
-        self.replace_with_changes(expected_revision, settings, &Default::default())
-            .await
-    }
-
-    async fn replace_with_changes(
+    async fn replace_audited(
         &self,
         expected_revision: u64,
         settings: &PlatformSettings,
         changes: &layer2_core::PlatformSettingChanges,
+        audit: &layer2_core::ActivityRecord,
     ) -> Result<StoredPlatformSettings, StoreError> {
         let mut stored = self.stored.lock().unwrap();
         if stored.revision != expected_revision {
@@ -132,6 +139,7 @@ impl PlatformSettingsStore for MemorySettings {
                 actual: stored.revision,
             });
         }
+        self.activity.records.lock().unwrap().push(audit.clone());
         *stored = StoredPlatformSettings {
             changes: changes.clone(),
             revision: expected_revision + 1,
@@ -194,13 +202,14 @@ pub(crate) fn fixture_with_configure(
     pools: Option<Arc<dyn warm_pools::WarmPoolAdministration>>,
     configure: impl FnOnce(AdminState, &Arc<InMemorySandboxStore>) -> AdminState,
 ) -> Fixture {
-    let activity = Arc::new(MemoryActivity::default());
+    let store = Arc::new(MemorySettings::default());
+    let activity = store.activity.clone();
     let activity_service = ActivityService::new(activity.clone());
-    let settings = Arc::new(PlatformSettingsService::new(
-        Arc::new(MemorySettings::default()),
-        Arc::clone(&activity_service),
-    ));
     let sandboxes = Arc::new(InMemorySandboxStore::default());
+    let settings = Arc::new(
+        PlatformSettingsService::new(store, Arc::clone(&activity_service))
+            .with_sandbox_quotas(sandboxes.clone()),
+    );
     let profiles = Arc::new(InMemoryProfileStore::default());
     let retirement = Arc::new(StoredSandboxRetirement::new(sandboxes.clone()));
     let operators = Arc::new(
@@ -418,5 +427,7 @@ mod route_contract_1;
 mod route_contract_2;
 #[path = "admin/runtime_migration_tests.rs"]
 mod runtime_migration_tests;
+#[path = "admin/sandbox_quotas_tests.rs"]
+mod sandbox_quotas_tests;
 #[path = "admin/settings_limits_tests.rs"]
 mod settings_limits_tests;

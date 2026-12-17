@@ -108,15 +108,15 @@ it('retains Stop response when Retry-After is longer than the action budget', as
   unmount();
 });
 
-it.each(['cancel', 'approval'] as const)(
-  'recovers unknown %s on its original response, revision, turn, body and key after reload',
+it.each(['unmatched Stop', 'settled Stop', 'approval'] as const)(
+  'reconciles an unknown %s only against its original response after reload',
   async (kind) => {
     const h = activeHarness();
     h.control.mockRejectedValueOnce(new TypeError('lost receipt'));
     const first = renderHook(() => useAgentController(h.client, 'agt_1'));
     await waitFor(() => expect(first.result.current.inputAvailability.allowed).toBe(true));
     await act(() =>
-      kind === 'cancel'
+      kind !== 'approval'
         ? first.result.current.interrupt()
         : first.result.current.approve('approval_original', 'deny'),
     );
@@ -127,7 +127,11 @@ it.each(['cancel', 'approval'] as const)(
       json(
         page(
           [
-            item(1, { type: 'turn_started', turn_sequence: 1 }, binding),
+            item(
+              1,
+              { type: 'turn_started', turn_sequence: 1 },
+              kind === 'unmatched Stop' ? { ...binding, response_id: 'resp_other' } : binding,
+            ),
             item(2, { type: 'turn_completed', turn_sequence: 1 }),
             item(
               3,
@@ -150,6 +154,17 @@ it.each(['cancel', 'approval'] as const)(
         historyUnavailable: false,
       }),
     );
+    if (kind === 'settled Stop') {
+      expect(second.result.current.pendingControl).toBe(false);
+      expect(second.result.current.actionError).toBeUndefined();
+      expect(h.control).toHaveBeenCalledOnce();
+      expect(second.result.current.state).toMatchObject({
+        conversation: { activeRunId: '3', responseBinding: { responseId: 'resp_new' } },
+      });
+      second.unmount();
+      return;
+    }
+    expect(second.result.current.pendingControl).toBe(true);
     await act(() => second.result.current.recoverPending!());
     expect(h.control).toHaveBeenCalledTimes(2);
     const [originalTarget, original] = h.control.mock.calls[0]!;
@@ -174,6 +189,68 @@ it.each(['cancel', 'approval'] as const)(
     second.unmount();
   },
 );
+
+it.each(['ended', 'running'] as const)(
+  'checks the exact %s Stop target across a multi-turn snapshot',
+  async (state) => {
+    const h = state === 'ended' ? activeHarness() : activeHarness(3, 'resp_other');
+    h.control.mockRejectedValueOnce(new TypeError('lost receipt'));
+    const first = renderHook(() => useAgentController(h.client, 'agt_1'));
+    await waitFor(() => expect(first.result.current.inputAvailability.allowed).toBe(true));
+    await act(() => first.result.current.interrupt());
+    expect(first.result.current.pendingControl).toBe(true);
+    first.unmount();
+    h.snapshot.mockImplementation(async () =>
+      json(
+        page(
+          [
+            item(1, { type: 'turn_started', turn_sequence: 1 }, binding),
+            item(2, { type: 'turn_cancelled', turn_sequence: 1 }),
+            item(
+              3,
+              { type: 'turn_started', turn_sequence: 3 },
+              { ...binding, response_id: 'resp_other', turn_sequence: 3 },
+            ),
+            ...(state === 'ended' ? [item(4, { type: 'turn_completed', turn_sequence: 3 })] : []),
+          ],
+          state === 'ended' ? 4 : 3,
+        ),
+      ),
+    );
+    const opened = renderHook(() => useAgentController(h.client, 'agt_1'));
+    await waitFor(() =>
+      expect(opened.result.current.state).toMatchObject({
+        historyLoading: false,
+        historyUnavailable: false,
+        conversation: { turnOutcomes: { '1': 'interrupted' } },
+      }),
+    );
+    expect(opened.result.current.pendingControl).toBe(state === 'running');
+    expect(h.control).toHaveBeenCalledOnce();
+    opened.unmount();
+  },
+);
+
+it.each([401, 403])('preserves an access error (%i) when a Stop target closes', async (status) => {
+  const h = activeHarness();
+  h.control.mockResolvedValueOnce(
+    json(
+      {
+        error: { type: 'invalid_request_error', code: 'denied', message: 'No access', param: null },
+      },
+      status,
+    ),
+  );
+  const view = renderHook(() => useAgentController(h.client, 'agt_1'));
+  await waitFor(() => expect(h.streaming).toBe(true));
+  await act(() => view.result.current.interrupt());
+  const error = view.result.current.actionError;
+  expect(error).toMatch(/sign-in has expired|do not have access/);
+  await act(async () => h.durable(2, { type: 'turn_completed', turn_sequence: 1 }));
+  expect(view.result.current.pendingControl).toBe(false);
+  expect(view.result.current.actionError).toBe(error);
+  view.unmount();
+});
 
 it('re-observes once and retries a stale revision while the same turn is active', async () => {
   const h = activeHarness();
@@ -286,9 +363,9 @@ it('retains an unknown control when a fresh observation conflict prevents receip
   second.unmount();
 });
 
-it('treats a generic conflict on the first JS invocation as uncertain because browsers may retry transport', async () => {
+it('retains the exact Stop after both automatic attempts conflict', async () => {
   const h = activeHarness();
-  h.control.mockResolvedValueOnce(
+  const conflict = () =>
     json(
       {
         error: {
@@ -299,20 +376,26 @@ it('treats a generic conflict on the first JS invocation as uncertain because br
         },
       },
       409,
-    ),
-  );
+    );
+  h.control.mockResolvedValueOnce(conflict()).mockResolvedValueOnce(conflict());
   const { result, unmount } = renderHook(() => useAgentController(h.client, 'agt_1'));
   await waitFor(() => expect(result.current.inputAvailability.allowed).toBe(true));
   await act(() => result.current.interrupt());
   expect(result.current.pendingControl).toBe(true);
+  expect(h.controlLookup).toHaveBeenCalledOnce();
+  expect(h.control).toHaveBeenCalledTimes(2);
   await act(() => result.current.recoverPending!());
   expect(result.current.pendingControl).toBe(false);
+  expect(h.controlLookup).toHaveBeenCalledTimes(2);
+  expect(h.control).toHaveBeenCalledTimes(3);
   const first = h.control.mock.calls[0]![1]!;
-  const second = h.control.mock.calls[1]![1]!;
-  expect(second.body).toBe(first.body);
-  expect(new Headers(second.headers).get('idempotency-key')).toBe(
-    new Headers(first.headers).get('idempotency-key'),
-  );
+  for (const [responseId, retry] of h.control.mock.calls.slice(1)) {
+    expect(responseId).toBe('resp_1');
+    expect(retry?.body).toBe(first.body);
+    expect(new Headers(retry?.headers).get('idempotency-key')).toBe(
+      new Headers(first.headers).get('idempotency-key'),
+    );
+  }
   expect(h.observe).toHaveBeenCalledOnce();
   unmount();
 });

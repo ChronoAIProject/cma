@@ -18,6 +18,19 @@ export function recorded<T>(file: string, id: string): T {
 }
 
 export const localTime = '2026-09-05T00:00:00Z';
+
+export function routeAccessRequestCatalog(page: Page) {
+  return page.route('**/api/v1/profile-authoring/services?view=requestable', (route) =>
+    route.fulfill({
+      json: {
+        view: 'requestable',
+        complete: true,
+        items: [{ id: 'api-github', catalog_id: 'catalog-github', name: 'GitHub' }],
+      },
+    }),
+  );
+}
+
 export interface LocalEvent {
   seq: number;
   appended_at: string;
@@ -39,6 +52,25 @@ export class LocalStartup {
   private creation?: unknown;
   private createdWorkspace?: WorkspaceDetail;
   private readBodies?: WeakMap<Request, string>;
+
+  async addSiblingDirectory(page: Page) {
+    const sibling = {
+      ...this.workspace,
+      id: 'wks_sibling',
+      name: 'Sibling',
+      path: '/home/cma/sibling',
+      agents: [],
+      agent_count: 0,
+      worktrees: [],
+    };
+    this.sandbox = {
+      ...this.sandbox,
+      workspaces: [...this.sandbox.workspaces, sibling],
+    };
+    await page.route(`**/api/v1/workspaces/${sibling.id}`, (route) =>
+      route.fulfill({ json: sibling }),
+    );
+  }
 
   async waitForReadBody(page: Page, url: URL): Promise<unknown> {
     const bodies = (this.readBodies ??= new WeakMap());
@@ -82,6 +114,8 @@ export class LocalStartup {
           display_name: 'Local owner',
           capabilities: ['use_own_sandboxes', 'create_sandbox', 'delete_own_sandbox'],
         });
+      if (url.pathname === '/api/v1/account/sandbox-standing' && request.method() === 'GET')
+        return reply({ enabled: false });
       if (url.pathname === '/auth/connections/check')
         return reply({ owner: 'local-owner', ready: true, checked_at: localTime, services: [] });
       if (url.pathname === '/openapi.json')
@@ -195,6 +229,15 @@ export class LocalStartup {
         );
       }
       switch (url.pathname.replace(agent.id, 'agt_contract')) {
+        case '/api/v1/admin/sandboxes/overview':
+          return reply({
+            observed_at: localTime,
+            running: 12,
+            paused: 4,
+            transitioning: 1,
+            retiring: 2,
+            failed: 1,
+          });
         case '/api/v1/build-info':
           return reply({ version: '0.1.0', source_sha: 'b'.repeat(40) });
         case '/api/v1/admin/settings/runtime-switches':

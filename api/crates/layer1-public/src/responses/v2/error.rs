@@ -263,16 +263,35 @@ pub(super) fn admission_aborted() -> Response {
     )
 }
 
-pub(super) fn admission(value: CommandAdmissionError) -> Response {
-    tracing::debug!(error = %value, "Responses v2 command request refused");
-    if let CommandAdmissionError::Ledger(error) = &value {
-        // Stable categories distinguish stale observations from closed admission
-        // at production log levels without recording input, keys or credentials.
-        tracing::info!(
-            reason = error.code(),
-            "Responses v2 command admission refused"
-        );
+// Closed categories only. The HTTP response deliberately conceals which
+// credential, membership or resource lookup could not be completed.
+fn admission_reason(value: &CommandAdmissionError) -> &'static str {
+    use CommandAdmissionError::{Access, Authority, Input, Ledger, ModelMismatch};
+    use ResourceAccessError::{Membership, Store};
+    match value {
+        Ledger(error) => error.code(),
+        Authority(CommandAuthorizationError::Unavailable) => "command_authority_unavailable",
+        Authority(CommandAuthorizationError::RenewalRequired) => "session_renewal_required",
+        Authority(CommandAuthorizationError::Revoked) => "command_authority_revoked",
+        Access(Store(ResourceAccessStoreError::Conflict)) => "resource_snapshot_conflict",
+        Access(Store(ResourceAccessStoreError::Corrupt)) => "resource_snapshot_corrupt",
+        Access(Store(ResourceAccessStoreError::Unavailable)) => "resource_store_unavailable",
+        Access(Membership(MembershipError::Unavailable)) => "membership_unavailable",
+        Access(ResourceAccessError::Access(AccessError::RevalidationRequired)) => {
+            "revalidation_required"
+        }
+        Access(ResourceAccessError::AccountDeletionInProgress) => "account_deletion_in_progress",
+        Access(_) => "resource_access_refused",
+        Input(_) => "input_refused",
+        ModelMismatch => "model_mismatch",
     }
+}
+
+pub(super) fn admission(value: CommandAdmissionError) -> Response {
+    tracing::info!(
+        reason = admission_reason(&value),
+        "Responses v2 command admission refused"
+    );
     match value {
         CommandAdmissionError::Ledger(CommandLedgerError::SessionCapacityUnavailable)
         | CommandAdmissionError::Input(
@@ -391,6 +410,39 @@ fn model_funding(reason: layer2_core::sandbox::model_credit::FundingError) -> Re
     // A funding outcome cannot authorize resending an uncertain original intent.
     response.headers_mut().remove("retry-after");
     response
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn unavailable_admission_reasons_stay_distinct_and_private() {
+    for (failure, reason) in [
+        (
+            CommandAuthorizationError::Unavailable.into(),
+            "command_authority_unavailable",
+        ),
+        (
+            CommandLedgerError::Unavailable.into(),
+            "agent_command_ledger_unavailable",
+        ),
+        (
+            ResourceAccessError::Store(ResourceAccessStoreError::Unavailable).into(),
+            "resource_store_unavailable",
+        ),
+        (
+            ResourceAccessError::Membership(MembershipError::Unavailable).into(),
+            "membership_unavailable",
+        ),
+    ] {
+        assert_eq!(admission_reason(&failure), reason);
+        let response = admission(failure);
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let body = axum::body::to_bytes(response.into_body(), 4096)
+            .await
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["error"]["code"], "response_unavailable");
+        assert!(!body.to_string().contains(reason));
+    }
 }
 
 #[cfg(test)]

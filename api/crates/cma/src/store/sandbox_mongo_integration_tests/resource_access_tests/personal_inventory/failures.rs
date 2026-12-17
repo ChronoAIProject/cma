@@ -4,6 +4,49 @@ use public::request;
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn sandbox_inventory_batches_executing_receipts_and_refuses_a_corrupt_match() {
+    use layer2_core::sandbox::store::{SandboxStore, SandboxStoreError};
+    let f = fixture::Fixture::new(1, true).await;
+    let roots = (0..20)
+        .map(|index| {
+            let mut root = sandbox(&format!("sbx_{index}"));
+            let mut lease = operation_lease(
+                root.id.as_str(),
+                layer2_core::sandbox::lifecycle::MajorOpKind::PauseSandbox,
+                NOW,
+            );
+            lease.op_id = format!("scmd_{index:064x}");
+            root.status = layer2_core::sandbox::SandboxStatus::Pausing;
+            root.hydrate_operation_lease(Some(lease));
+            root
+        })
+        .collect::<Vec<_>>();
+    let page = roots.iter().collect::<Vec<_>>();
+    f.meter.take();
+    assert!(f
+        .store
+        .lifecycle_result_admissions(&page)
+        .await
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        f.meter.take().commands.get("sandbox_controls/find"),
+        Some(&1)
+    );
+    f.store
+        .sandbox_controls
+        .insert_one(doc! {"_id":format!("scmd_{:064x}", 19)})
+        .await
+        .unwrap();
+    assert!(matches!(
+        f.store.lifecycle_result_admissions(&page).await,
+        Err(SandboxStoreError::Corrupt(_))
+    ));
+    f.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn personal_agent_list_keeps_missing_sandbox_and_deleted_rows_paginated() {
     let f = fixture::Fixture::new(3, true).await;
     let orphan = "agt_list_0001";
@@ -12,7 +55,10 @@ async fn personal_agent_list_keeps_missing_sandbox_and_deleted_rows_paginated() 
         .agents
         .update_many(
             doc! {"_id":{"$in":[orphan, healthy_deleted]}},
-            doc! {"$set":{"status":"deleted","record.status":"deleted","record.deleted_at":NOW}},
+            doc! {"$set":{
+                "status":"deleted","work_pending":false,
+                "record.status":"deleted","record.deleted_at":NOW
+            }},
         )
         .await
         .unwrap();

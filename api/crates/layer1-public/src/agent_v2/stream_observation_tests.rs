@@ -3,6 +3,124 @@ use crate::observation_test_support::{attach, custody};
 use layer2_core::sandbox::agent_observation::observation_scope;
 use std::sync::Mutex;
 
+#[tokio::test]
+async fn absent_agent_during_event_open_preserves_not_found() {
+    let mut f = fixture(true, true).await;
+    let agent = f
+        .store
+        .get_agent(&AgentId("agt_fixture".into()))
+        .await
+        .unwrap()
+        .unwrap();
+    let (reads, facts) = attach(&f.state.reads, f.store.clone());
+    f.state.reads = reads;
+    facts
+        .missing
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let response = observation_scope(
+        custody(&agent),
+        crate::agent_v2::router(f.state).oneshot(request(
+            Method::GET,
+            &format!("{EVENTS}?follow=false"),
+            "owner-a",
+            None,
+            None,
+        )),
+    )
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn lost_observer_during_event_open_only_recovers_personal_history_with_capacity() {
+    use std::sync::atomic::Ordering;
+    let mut f = fixture(true, true).await;
+    let _share = share(&f).await;
+    let agent = f
+        .store
+        .get_agent(&AgentId("agt_fixture".into()))
+        .await
+        .unwrap()
+        .unwrap();
+    let (reads, facts) = attach(&f.state.reads, f.store.clone());
+    f.state.reads = reads.clone();
+    let app = crate::agent_v2::router(f.state);
+    let event_read = |subject: &str, follow| {
+        observation_scope(
+            custody(&agent),
+            app.clone().oneshot(request(
+                Method::GET,
+                &format!("{EVENTS}?follow={follow}"),
+                subject,
+                None,
+                None,
+            )),
+        )
+    };
+    facts.unavailable.store(true, Ordering::SeqCst);
+    assert_eq!(
+        event_read("reader", false).await.unwrap().status(),
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    assert_eq!(
+        event_read("other", false).await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
+    let full =
+        crate::observation_test_support::fill_observers(&reads, &agent, &context("owner-a")).await;
+    assert_eq!(
+        event_read("owner-a", true).await.unwrap().status(),
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    drop(full);
+    for follow in [false, true] {
+        let response = event_read("owner-a", follow).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+
+        let mut body = response.into_body().into_data_stream();
+        let first = body.next().await.unwrap().unwrap();
+        assert!(std::str::from_utf8(&first)
+            .unwrap()
+            .contains("cma.agent.event"));
+        drop(body);
+        drop(
+            crate::observation_test_support::fill_observers(&reads, &agent, &context("owner-a"))
+                .await,
+        );
+    }
+}
+
+#[tokio::test]
+async fn relay_authorization_only_applies_to_its_caller_and_agent() {
+    let f = fixture(true, true).await;
+    let held = f
+        .reads()
+        .authorize_event_stream(&context("owner-a"), None, &AgentId("agt_fixture".into()))
+        .await
+        .unwrap();
+    for (path, caller, status) in [
+        (EVENTS, "owner-a", StatusCode::OK),
+        (EVENTS, "other", StatusCode::NOT_FOUND),
+        (
+            "/api/v2/agents/agt_missing/events",
+            "owner-a",
+            StatusCode::NOT_FOUND,
+        ),
+    ] {
+        let mut req = request(
+            Method::GET,
+            &format!("{path}?follow=false"),
+            caller,
+            None,
+            None,
+        );
+        req.extensions_mut().insert(held.clone());
+        let response = f.router.clone().oneshot(req).await.unwrap();
+        assert_eq!(response.status(), status);
+    }
+}
+
 #[derive(Clone)]
 struct LogWriter(Arc<Mutex<Vec<u8>>>);
 
@@ -22,6 +140,8 @@ async fn terminal_observation_keeps_distinct_stream_release_attempts() {
     terminal_observation::enable("fixture");
     let logs = Arc::new(Mutex::new(Vec::new()));
     let writer = logs.clone();
+    // Include this subscriber when a parallel test first registers a shared callsite.
+    let _other_dispatch = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
     let _subscriber = tracing::subscriber::set_default(
         tracing_subscriber::fmt()
             .with_env_filter("cma::agent_output::terminal=debug")

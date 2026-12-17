@@ -28,6 +28,11 @@ impl LaunchService {
             return Err(LaunchServiceError::NotStartable);
         }
         let revision = self.launch_revision(&launch).await?;
+        if revision.content.target.machine_included()
+            && !self.policy.allows_machine(&caller.subject)
+        {
+            return Err(LaunchServiceError::Forbidden);
+        }
         let consent_recorded = !launch.confirmations.is_empty();
         if consent_recorded && revision.content.consent.always_review {
             return Err(LaunchServiceError::Corrupt(

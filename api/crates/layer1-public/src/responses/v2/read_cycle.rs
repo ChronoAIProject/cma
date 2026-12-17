@@ -7,32 +7,17 @@ use layer2_core::sandbox::{
     AgentEventStreamAuthorization, AgentReadError, AgentResponseObservationError,
 };
 use sha2::{Digest, Sha256};
-use std::{future::Future, pin::Pin, sync::Arc};
-use tokio::{
-    sync::{OwnedSemaphorePermit, Semaphore},
-    time::Instant,
-};
+use std::{future::Future, pin::Pin};
+use tokio::time::Instant;
 
-pub(super) fn acquire_durable_permit(
-    slots: &Arc<Semaphore>,
-    authorization: &mut AgentEventStreamAuthorization,
-) -> Option<OwnedSemaphorePermit> {
-    let permit = slots.clone().try_acquire_owned().ok()?;
-    authorization.use_personal_durable_reads().then_some(permit)
-}
-
-pub(super) fn acquire_durable_recovery(
-    slots: &Arc<Semaphore>,
+pub(crate) fn recover_after_custody_loss(
     authorization: &mut AgentEventStreamAuthorization,
     observation: Option<&AgentObservationSubscription>,
     error: &AgentReadError,
-) -> Option<OwnedSemaphorePermit> {
-    if !matches!(error, AgentReadError::Unavailable(_))
-        || !observation.is_some_and(AgentObservationSubscription::custody_lost)
-    {
-        return None;
-    }
-    acquire_durable_permit(slots, authorization)
+) -> bool {
+    matches!(error, AgentReadError::Unavailable(_))
+        && observation.is_some_and(AgentObservationSubscription::custody_lost)
+        && authorization.use_personal_durable_reads()
 }
 
 type ReadAttempt<'a, T> = Pin<Box<dyn Future<Output = Result<T, ReadFailure>> + Send + 'a>>;
@@ -40,10 +25,15 @@ type ReadAttempt<'a, T> = Pin<Box<dyn Future<Output = Result<T, ReadFailure>> + 
 pub(super) fn indexed_read_key(
     reading: &AgentResponseReading,
     next: Option<u64>,
-    personal: bool,
+    authorization: &AgentEventStreamAuthorization,
 ) -> Result<[u8; 32], ReadFailure> {
-    let input =
-        serde_json::to_vec(&(reading, next, personal)).map_err(|_| ReadFailure::Projection)?;
+    let input = serde_json::to_vec(&(
+        reading,
+        next,
+        authorization.is_personal_owner(),
+        authorization.includes_bound_response_tools(),
+    ))
+    .map_err(|_| ReadFailure::Projection)?;
     Ok(Sha256::digest(input).into())
 }
 
@@ -273,6 +263,7 @@ impl ObservationFailures {
         recovery: Option<&'static str>,
         deadlines: Option<(Instant, Option<Instant>)>,
     ) {
+        let rejected = layer2_core::dependency_diagnostics::response_integrity::take();
         let disposition = if recovery.is_some() {
             if self.recovery_recorded {
                 return;
@@ -283,6 +274,8 @@ impl ObservationFailures {
             "closing"
         };
         let failure = failure.into();
+        let rejected = rejected
+            .filter(|_| failure.stage == "source_projection" && failure.category == "integrity");
         let instance = std::env::var("HOSTNAME")
             .ok()
             .map(|name| format!("{:x}", Sha256::digest(name.as_bytes()))[..24].to_owned());
@@ -300,6 +293,9 @@ impl ObservationFailures {
             next,
             stage = failure.stage,
             category = failure.category,
+            proof_branch = rejected.map(|site| tracing::field::debug(site.branch)),
+            proof_file = rejected.map(|site| site.file),
+            proof_line = rejected.map(|site| site.line),
             release_category = failure.release,
             custody,
             disposition,
@@ -315,7 +311,64 @@ impl ObservationFailures {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{collections::VecDeque, time::Duration};
+    use std::{collections::VecDeque, sync::Arc, time::Duration};
+
+    #[tokio::test]
+    async fn only_source_integrity_failures_report_the_first_proof_without_its_payload() {
+        use layer2_core::dependency_diagnostics::response_integrity::{scope, Branch};
+        #[derive(Clone, Default)]
+        struct Log(Arc<std::sync::Mutex<Vec<u8>>>);
+        impl std::io::Write for Log {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let log = Log::default();
+        let writer = log.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .json()
+            .with_writer(move || writer.clone())
+            .finish();
+        scope(async {
+            tracing::subscriber::with_default(subscriber, || {
+                let mut failures = ObservationFailures::new(None, true, None);
+                let corrupt = || AgentReadError::Corrupt("private synthetic detail".into());
+                for failure in [
+                    ReadFailure::Release(corrupt()),
+                    ReadFailure::Source(corrupt()),
+                ] {
+                    Branch::Checkpoint.record();
+                    Branch::Projection.record();
+                    failures.record("paged", 5, failure.diagnostic(), "held", None, None);
+                }
+                failures.record(
+                    "paged",
+                    6,
+                    ReadFailure::Source(corrupt()).diagnostic(),
+                    "held",
+                    None,
+                    None,
+                );
+            });
+        })
+        .await;
+        let text = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+        assert!(!text.contains("private synthetic detail"));
+        let rows: Vec<serde_json::Value> = text
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(rows.len(), 3);
+        assert!(rows[0]["fields"]["proof_branch"].is_null());
+        assert_eq!(rows[1]["fields"]["proof_branch"], "Checkpoint");
+        assert_eq!(rows[1]["fields"]["proof_file"], "read_cycle.rs");
+        assert!(rows[1]["fields"]["proof_line"].is_u64());
+        assert!(rows[2]["fields"]["proof_branch"].is_null());
+    }
 
     fn advanced() -> ReadFailure {
         ReadFailure::Source(AgentReadError::CaptureAdvanced)

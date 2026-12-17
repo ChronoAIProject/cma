@@ -13,15 +13,9 @@
 //! dropped commit was already of unknown outcome to its caller; killing the
 //! session resolves it to either committed or aborted.
 //!
-//! The kill runs on the session's own client on purpose: its implicit session
-//! takes the cancelled lsid back off the LIFO pool, so no other operation can
-//! reuse that lsid while the kill is in flight. A same-client operation may
-//! still take the lsid first, before the kill checks out a session: a
-//! transaction or retryable write then aborts the stranded transaction with
-//! its newer txnNumber, while a plain read does not. Either way the late kill
-//! interrupts that one operation once (11601), which its caller sees as an
-//! ordinary store failure. Closing that window for unowned drops needs the
-//! driver to send the terminal command from its own drop path (#3288).
+//! The cleanup holds the cancelled session through the server response.
+//! Returning its lsid to the driver first lets a late kill interrupt an
+//! unrelated operation that has reused the same lsid (11601).
 //! Deadline-bounded transactions instead reserve a bounded slot immediately
 //! from [`QuarantineCapacity`] and run on an isolated driver client epoch
 //! owned by [`QuarantinedSession`] so one owner schedules at most one
@@ -32,7 +26,7 @@
 use std::{
     collections::BTreeMap,
     future::Future,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
     time::Duration,
 };
 
@@ -78,6 +72,11 @@ impl AdmittedScope {
 tokio::task_local! {
     static TERMINAL_CLEANUP: Arc<Mutex<Vec<JoinHandle<()>>>>;
     static ADMITTED_SESSION: AdmittedScope;
+}
+
+#[cfg(test)]
+tokio::task_local! {
+    static PAUSE_CLEANUP: Arc<tokio::sync::Notify>;
 }
 
 pub(super) fn admitted_permit_id(session: &Document) -> Option<u64> {
@@ -141,19 +140,19 @@ pub(crate) struct AdmittedTransaction {
 }
 
 impl AdmittedTransaction {
-    pub(crate) fn new(permit: MemberPermit, session: &ClientSession) -> Self {
+    pub(crate) fn new(permit: MemberPermit, session: &GuardedSession) -> Self {
         Self::with_permits(vec![permit], session)
     }
 
-    pub(super) fn with_permit(permit: Option<MemberPermit>, session: &ClientSession) -> Self {
+    pub(super) fn with_permit(permit: Option<MemberPermit>, session: &GuardedSession) -> Self {
         Self::with_permits(permit.into_iter().collect(), session)
     }
 
-    pub(crate) fn with_permits(permits: Vec<MemberPermit>, session: &ClientSession) -> Self {
+    pub(crate) fn with_permits(permits: Vec<MemberPermit>, session: &GuardedSession) -> Self {
         Self {
             session_id: session.id().clone(),
             guard: KillOnDrop {
-                armed: Some((session.client(), session.id().clone())),
+                admitted: Some(session.admitted.get_or_init(Arc::default).clone()),
                 permits,
             },
         }
@@ -164,7 +163,7 @@ impl AdmittedTransaction {
         Self {
             session_id,
             guard: KillOnDrop {
-                armed: None,
+                admitted: None,
                 permits,
             },
         }
@@ -181,7 +180,7 @@ impl AdmittedTransaction {
 
     fn into_scope_and_permits(mut self) -> (AdmittedScope, Vec<MemberPermit>) {
         let scope = AdmittedScope::from_permits(self.session_id.clone(), &self.guard.permits);
-        self.guard.armed = None;
+        self.guard.admitted = None;
         let permits = std::mem::take(&mut self.guard.permits);
         (scope, permits)
     }
@@ -271,10 +270,10 @@ pub(crate) trait GuardedTerminal {
 #[allow(clippy::disallowed_methods)]
 impl GuardedTerminal for ClientSession {
     async fn abort_guarded(&mut self) -> Result<()> {
-        let guard = KillOnDrop::arm(self);
+        let guard = TerminalSession::borrow(self).await?;
         // The driver's convenience abort suppresses some command failures.
-        let mut timing = CommandTiming::start("driver_abort_transaction", Some(self.id()));
-        let result = self.abort_transaction().await;
+        let mut timing = CommandTiming::start("driver_abort_transaction", Some(guard.session.id()));
+        let result = guard.session.abort_transaction().await;
         if let Some(timing) = &mut timing {
             timing.finish(&result, None);
         }
@@ -283,9 +282,9 @@ impl GuardedTerminal for ClientSession {
     }
 
     async fn commit_guarded(&mut self) -> Result<()> {
-        let guard = KillOnDrop::arm(self);
-        let mut timing = CommandTiming::start("commit_transaction", Some(self.id()));
-        let result = self.commit_transaction().await;
+        let guard = TerminalSession::borrow(self).await?;
+        let mut timing = CommandTiming::start("commit_transaction", Some(guard.session.id()));
+        let result = guard.session.commit_transaction().await;
         if let Some(timing) = &mut timing {
             timing.finish(&result, None);
         }
@@ -315,53 +314,160 @@ fn acknowledged_kill_reply(reply: &Document) -> bool {
             || matches!(reply.get("ok"), Some(Bson::Double(value)) if *value == 1.0))
 }
 
-pub(super) struct KillOnDrop {
-    armed: Option<(Client, Document)>,
+struct KillOnDrop {
+    admitted: Option<Arc<AdmittedCleanup>>,
     permits: Vec<MemberPermit>,
 }
 
-impl KillOnDrop {
-    pub(super) fn arm(session: &ClientSession) -> Self {
-        // The whole-attempt guard or an owning quarantine scope already owns
-        // cancellation for this session.
-        let covered = ADMITTED_SESSION
-            .try_with(|scope| scope.session_id == *session.id())
-            .unwrap_or(false)
-            || quarantine::session_is_quarantined(session.id());
+/// The future using the session and the admission guard may be dropped in
+/// either order. Only the last owner can release the session or its permits.
+#[derive(Default)]
+struct AdmittedCleanup {
+    session: OnceLock<Box<ClientSession>>,
+    permits: OnceLock<Vec<MemberPermit>>,
+}
+
+impl Drop for AdmittedCleanup {
+    fn drop(&mut self) {
+        if let (Some(session), Some(permits)) = (self.session.take(), self.permits.take()) {
+            spawn_session_kill(session, permits);
+        }
+    }
+}
+
+/// An outer guard for the first server operation, before the driver can
+/// guarantee that dropping the session also aborts the transaction.
+pub(crate) struct GuardedSession {
+    session: Option<Box<ClientSession>>,
+    armed: Option<Document>,
+    admitted: OnceLock<Arc<AdmittedCleanup>>,
+}
+
+impl GuardedSession {
+    pub(super) fn new(session: ClientSession, arm: bool) -> Self {
         Self {
-            armed: (!covered).then(|| (session.client(), session.id().clone())),
-            permits: Vec::new(),
+            armed: (arm && !KillOnDrop::covered(&session)).then(|| session.id().clone()),
+            session: Some(Box::new(session)),
+            admitted: OnceLock::new(),
         }
     }
 
+    pub(super) fn disarm(mut self) -> ClientSession {
+        *self.session.take().expect("guard owns session")
+    }
+}
+
+impl From<ClientSession> for GuardedSession {
+    fn from(session: ClientSession) -> Self {
+        Self::new(session, false)
+    }
+}
+
+// MongoDB action builders accept impl Into<&mut ClientSession>.
+impl<'a> From<&'a mut GuardedSession> for &'a mut ClientSession {
+    fn from(session: &'a mut GuardedSession) -> Self {
+        session
+    }
+}
+
+impl std::ops::Deref for GuardedSession {
+    type Target = ClientSession;
+    fn deref(&self) -> &Self::Target {
+        self.session.as_deref().expect("guard owns session")
+    }
+}
+
+impl std::ops::DerefMut for GuardedSession {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.session.as_deref_mut().expect("guard owns session")
+    }
+}
+
+impl Drop for GuardedSession {
+    fn drop(&mut self) {
+        let Some(retained) = self.session.take() else {
+            return;
+        };
+        if let Some(admitted) = self.admitted.take() {
+            let _ = admitted.session.set(retained);
+        } else if let Some(lsid) = self.armed.take() {
+            // A cancelled nested terminal command already owns the original.
+            if *retained.id() == lsid {
+                spawn_session_kill(retained, Vec::new());
+            }
+        }
+    }
+}
+
+/// On cancellation retain the actual session, not just its server identity.
+/// Checking out the replacement is local to the driver and sends no command.
+pub(super) struct TerminalSession<'a> {
+    pub(super) session: &'a mut ClientSession,
+    spare: Option<Box<ClientSession>>,
+}
+
+impl<'a> TerminalSession<'a> {
+    pub(super) async fn borrow(session: &'a mut ClientSession) -> Result<Self> {
+        let spare = if KillOnDrop::covered(session) {
+            None
+        } else {
+            Some(Box::new(session.client().start_session().await?))
+        };
+        Ok(Self { session, spare })
+    }
     pub(super) fn disarm(mut self) {
-        self.armed = None;
+        self.spare = None;
+    }
+}
+
+impl Drop for TerminalSession<'_> {
+    fn drop(&mut self) {
+        if let Some(mut retained) = self.spare.take() {
+            std::mem::swap(self.session, retained.as_mut());
+            spawn_session_kill(retained, Vec::new());
+        }
+    }
+}
+
+impl KillOnDrop {
+    fn covered(session: &ClientSession) -> bool {
+        // The whole-attempt guard or an owning quarantine scope already owns
+        // cancellation for this session.
+        ADMITTED_SESSION
+            .try_with(|scope| scope.session_id == *session.id())
+            .unwrap_or(false)
+            || quarantine::session_is_quarantined(session.id())
+    }
+
+    fn disarm(mut self) {
+        self.admitted = None;
     }
 }
 
 impl Drop for KillOnDrop {
     fn drop(&mut self) {
-        let Some((client, lsid)) = self.armed.take() else {
-            return;
-        };
-        let permits = std::mem::take(&mut self.permits);
-        let permit_id = permits.first().and_then(MemberPermit::diagnostic_id);
-        spawn_unowned_session_kill(client, lsid, permits, permit_id);
+        if let Some(admitted) = self.admitted.take() {
+            let _ = admitted.permits.set(std::mem::take(&mut self.permits));
+        }
     }
 }
 
-fn spawn_unowned_session_kill(
-    client: Client,
-    lsid: Document,
-    permits: Vec<MemberPermit>,
-    permit_id: Option<u64>,
-) {
+fn spawn_session_kill(retained: Box<ClientSession>, permits: Vec<MemberPermit>) {
+    let client = retained.client();
+    let lsid = retained.id().clone();
+    let permit_id = permits.first().and_then(MemberPermit::diagnostic_id);
     let Ok(runtime) = tokio::runtime::Handle::try_current() else {
         tracing::warn!("cancelled transaction terminal command has no runtime to end its session");
         return;
     };
+    #[cfg(test)]
+    let pause = PAUSE_CLEANUP.try_with(Arc::clone).ok();
     let cleanup = runtime.spawn(
         async move {
+            #[cfg(test)]
+            if let Some(pause) = pause {
+                pause.notified().await;
+            }
             let mut timing = CommandTiming::start("kill_session", Some(&lsid));
             if let Some(timing) = &mut timing {
                 timing.set_permit(permit_id);
@@ -385,6 +491,7 @@ fn spawn_unowned_session_kill(
                     "ending the session of a cancelled terminal command exceeded its deadline"
                 ),
             }
+            drop(retained);
             drop(permits);
         }
         .in_current_span(),

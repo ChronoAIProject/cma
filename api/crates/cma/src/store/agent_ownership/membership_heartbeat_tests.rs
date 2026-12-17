@@ -11,32 +11,101 @@ use tokio::time::Instant;
 const MEMBER: &str = "heartbeat-test";
 const WRITE: &str = "findAndModify";
 
+#[path = "membership_heartbeat_contention_tests.rs"]
+mod contention;
+
+#[derive(Clone, Default)]
+struct HeartbeatEvents(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for HeartbeatEvents {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl HeartbeatEvents {
+    fn capture(&self) -> tracing::subscriber::DefaultGuard {
+        let output = self.clone();
+        tracing::subscriber::set_default(
+            tracing_subscriber::fmt()
+                .without_time()
+                .with_ansi(false)
+                .with_max_level(tracing::Level::WARN)
+                .with_writer(move || output.clone())
+                .finish(),
+        )
+    }
+
+    fn check(&self, expected: &[&str]) {
+        let bytes = self.0.lock().unwrap();
+        let lines: Vec<_> = std::str::from_utf8(&bytes)
+            .unwrap()
+            .lines()
+            .filter(|line| line.contains("Membership heartbeat was not confirmed"))
+            .collect();
+        assert_eq!(lines.len(), expected.len(), "{lines:?}");
+        for (line, expected) in lines.into_iter().zip(expected) {
+            assert!(line.contains(expected), "{line}");
+            for field in ["budget_ms=", "elapsed_ms=", "phase_ms=", "remaining_ms="] {
+                assert!(line.contains(field), "{line}");
+            }
+            assert!(!line.contains(MEMBER));
+            assert!(!line.contains("synthetic write concern"));
+        }
+    }
+}
+
 struct Fixture {
     admin: Client,
     store: MongoAgentOwnership,
     app: String,
     commands: Arc<Mutex<Vec<(String, Document)>>>,
+    heartbeat_commands: Arc<Mutex<(Option<Instant>, Option<Instant>)>>,
 }
 
 impl Fixture {
     async fn new() -> Self {
+        Self::with_pool_size(None).await
+    }
+
+    async fn with_pool_size(pool_size: Option<u32>) -> Self {
         let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI")
             .expect("requires a disposable failpoint-enabled Mongo replica set");
         let admin = Client::with_uri_str(&uri).await.unwrap();
         let app = format!("deadline_{}", uuid::Uuid::new_v4().simple());
         let commands = Arc::new(Mutex::new(Vec::new()));
         let mut options = ClientOptions::parse(&uri).await.unwrap();
+        if let Some(size) = pool_size {
+            options.max_pool_size = Some(size);
+            options.min_pool_size = Some(size);
+        }
         options.app_name = Some(app.clone());
         let seen = commands.clone();
+        let heartbeat_commands = Arc::new(Mutex::new((None, None)));
+        let observed = heartbeat_commands.clone();
         options.command_event_handler = Some(EventHandler::callback(move |event| {
+            if let CommandEvent::Succeeded(reply) = &event {
+                if reply.command_name == WRITE {
+                    observed.lock().unwrap().0 = Some(Instant::now());
+                }
+            }
             if let CommandEvent::Started(event) = event {
+                if event.command_name == "find" {
+                    observed.lock().unwrap().1 = Some(Instant::now());
+                }
                 seen.lock()
                     .unwrap()
                     .push((event.command_name, event.command));
             }
         }));
-        let client = Client::with_options(options).unwrap();
+        let client = Client::with_options(options.clone()).unwrap();
         let mut store = MongoAgentOwnership::open(&client, &app).await.unwrap();
+        store.heartbeat_client = Some(MongoAgentOwnership::heartbeat_client(options).unwrap());
         store
             .register(Member {
                 instance_id: MEMBER.into(),
@@ -56,19 +125,34 @@ impl Fixture {
             store,
             app,
             commands,
+            heartbeat_commands,
         }
     }
 
-    async fn fault(&self, command: &str, mut effect: Document) {
+    async fn fault(&self, command: &str, effect: Document) -> i64 {
+        self.fault_commands(&[command], effect).await
+    }
+
+    async fn fault_commands(&self, commands: &[&str], mut effect: Document) -> i64 {
         effect.insert("appName", self.app.as_str());
-        effect.insert("failCommands", vec![command]);
-        self.admin
+        effect.insert("failCommands", commands.to_vec());
+        // A retryable insert can read the server's own transaction table.
+        // Only delay the application-level membership command.
+        if !commands.contains(&"killSessions") {
+            effect.insert("namespace", self.store.members.namespace().to_string());
+        }
+        let reply = self
+            .admin
             .database("admin")
             .run_command(doc! {
-                "configureFailPoint": "failCommand", "mode": {"times": 1_i32}, "data": effect,
+                "configureFailPoint": "failCommand", "mode": {"times": commands.len() as i32}, "data": effect,
             })
             .await
             .unwrap();
+        reply
+            .get_i64("count")
+            .or_else(|_| reply.get_i32("count").map(i64::from))
+            .unwrap()
     }
 
     async fn finish(self) {
@@ -115,8 +199,75 @@ impl Fixture {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI"]
+async fn a_live_heartbeat_reads_the_clock_with_its_majority_membership_view() {
+    let fixture = Fixture::new().await;
+    let view = fixture.heartbeat(1200).await.unwrap();
+    let commands = fixture.take_commands();
+    assert_eq!(view.members.len(), 1);
+    assert!(view.members[0].expires_at_ms > view.now_ms);
+    assert_eq!(commands.iter().filter(|(name, _)| name == WRITE).count(), 1);
+    assert!(commands.iter().all(|(name, _)| name != "hello"));
+    let reads: Vec<_> = commands.iter().filter(|(name, _)| name == "find").collect();
+    assert_eq!(reads.len(), 1);
+    let find = &reads[0].1;
+    assert_eq!(
+        find.get_document("projection")
+            .unwrap()
+            .get_str("server_now")
+            .unwrap(),
+        "$$NOW"
+    );
+    assert_eq!(
+        find.get_document("readConcern")
+            .unwrap()
+            .get_str("level")
+            .unwrap(),
+        "majority"
+    );
+    // The projected expiry uses the clock returned by the majority read.
+    // Bound that sample between acknowledgement of the write and dispatch of the read.
+    use layer2_core::agent_ownership::{
+        MaintenancePolicy, MaintenanceStep, MembershipUpdate, OwnershipCoordinator,
+    };
+    let mut member = view.members[0].clone();
+    member.instance_id = "readback-clock".into();
+    let manager = OwnershipCoordinator::register_with_policy(
+        Arc::new(fixture.store.clone()),
+        member,
+        false,
+        MaintenancePolicy::ContainFailures,
+    )
+    .await
+    .unwrap();
+    *fixture.heartbeat_commands.lock().unwrap() = (None, None);
+    assert!(matches!(
+        manager.maintain_step().await.unwrap(),
+        MaintenanceStep::Confirmed { .. }
+    ));
+    let MembershipUpdate::Confirmed(confirmed) = manager.subscribe_membership().borrow().clone()
+    else {
+        panic!("a live heartbeat must publish confirmed membership");
+    };
+    let (Some(acknowledged), Some(dispatched)) = *fixture.heartbeat_commands.lock().unwrap() else {
+        panic!("expected an acknowledged heartbeat and a membership query");
+    };
+    assert!(
+        (acknowledged..=dispatched).contains(&confirmed.sample_started_at),
+        "membership sample must start between write acknowledgement and majority read dispatch"
+    );
+    fixture.store.members.delete_many(doc! {}).await.unwrap();
+    let empty = fixture.store.membership().await.unwrap();
+    assert!(empty.members.is_empty());
+    assert!(empty.now_ms >= view.now_ms);
+    fixture.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI"]
 async fn acknowledged_heartbeat_timeout_releases_admission_and_next_heartbeat_confirms() {
     let fixture = Fixture::new().await;
+    let events = HeartbeatEvents::default();
+    let _guard = events.capture();
     let confirmed_until = Instant::now() + Duration::from_secs(2);
     fixture.fault(WRITE, doc! {"errorCode": 50_i32}).await;
     let failed = join_cleanup(fixture.heartbeat(1200)).await;
@@ -144,12 +295,22 @@ async fn acknowledged_heartbeat_timeout_releases_admission_and_next_heartbeat_co
         Some("majority")
     );
     assert!(commands.iter().all(|(name, _)| name != "killSessions"));
+    events.check(&[r#"phase="write" outcome="server_deadline" driver_code=50"#]);
 }
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI"]
 async fn ambiguous_heartbeat_reply_and_dropped_write_both_end_the_guarded_session() {
     let fixture = Fixture::new().await;
+    let events = HeartbeatEvents::default();
+    let _guard = events.capture();
+    // Even a timeout reply cannot be recovered without a matching post-image.
+    fixture
+        .store
+        .members
+        .update_one(doc! {"_id": MEMBER}, doc! {"$set": {"draining": true}})
+        .await
+        .unwrap();
     fixture
         .fault(
             WRITE,
@@ -158,6 +319,7 @@ async fn ambiguous_heartbeat_reply_and_dropped_write_both_end_the_guarded_sessio
         .await;
     let ambiguous = fixture.heartbeat_with_pending_cleanup(1200).await;
     let ambiguous_commands = fixture.take_commands();
+    assert!(ambiguous_commands.iter().all(|(name, _)| name != "find"));
     fixture
         .fault(
             WRITE,
@@ -173,6 +335,10 @@ async fn ambiguous_heartbeat_reply_and_dropped_write_both_end_the_guarded_sessio
         Err(HeartbeatError::Store(OwnershipError::Unavailable(_)))
     ));
     assert_eq!(cancelled, Err(HeartbeatError::Deadline));
+    events.check(&[
+        r#"phase="write" outcome="store_unavailable" driver_code=50"#,
+        r#"phase="write" outcome="deadline""#,
+    ]);
     for commands in [ambiguous_commands, cancelled_commands] {
         let (_, write) = commands.iter().find(|(name, _)| name == WRITE).unwrap();
         let (_, cleanup) = commands
@@ -188,21 +354,47 @@ async fn ambiguous_heartbeat_reply_and_dropped_write_both_end_the_guarded_sessio
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI"]
-async fn exhausted_queue_budget_dispatches_nothing_and_late_confirmation_is_unavailable() {
+async fn local_heartbeat_confirms_while_a_business_permit_is_still_held() {
     let fixture = Fixture::new().await;
-    let permit = fixture
+    let busy = fixture
         .store
         .admit_member_write(
             MEMBER,
-            Instant::now() + Duration::from_secs(1),
+            Instant::now() + Duration::from_secs(2),
             "publish_connection",
         )
         .await
         .unwrap()
         .unwrap();
-    let expired = fixture.heartbeat(80).await;
+    let view = fixture.heartbeat(1200).await.unwrap();
+    let commands = fixture.take_commands();
+    drop(busy);
+    fixture.finish().await;
+
+    assert!(view.members.iter().any(|member| {
+        member.instance_id == MEMBER && !member.draining && member.is_live(view.now_ms)
+    }));
+    assert_eq!(commands.iter().filter(|(name, _)| name == WRITE).count(), 1);
+    assert!(commands.iter().any(|(name, _)| name == "find"));
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI"]
+async fn exhausted_queue_budget_dispatches_nothing_and_late_confirmation_is_unavailable() {
+    let fixture = Fixture::new().await;
+    let events = HeartbeatEvents::default();
+    let _guard = events.capture();
+    let permit = fixture
+        .store
+        .admit_member_write(MEMBER, Instant::now() + Duration::from_secs(1), "heartbeat")
+        .await
+        .unwrap()
+        .unwrap();
+    let expired = fixture.heartbeat(550).await;
     let queued_commands = fixture.take_commands();
     drop(permit);
+    fixture.heartbeat(550).await.unwrap();
+    fixture.take_commands();
 
     fixture
         .fault(
@@ -220,6 +412,10 @@ async fn exhausted_queue_budget_dispatches_nothing_and_late_confirmation_is_unav
     assert!(late_commands.iter().any(|(name, _)| name == WRITE));
     assert!(late_commands.iter().any(|(name, _)| name == "find"));
     assert!(late_commands.iter().all(|(name, _)| name != "killSessions"));
+    events.check(&[
+        r#"phase="member_admission" outcome="deadline""#,
+        r#"phase="membership_read" outcome="deadline""#,
+    ]);
 }
 
 #[tokio::test]
@@ -264,7 +460,7 @@ async fn serving_heartbeat_honors_the_cutoff_with_or_without_admission() {
         fixture
             .fault(
                 WRITE,
-                doc! {"writeConcernError": {"code": 50_i32, "errmsg": "synthetic write concern"}},
+                doc! {"writeConcernError": {"code": 64_i32, "errmsg": "synthetic write concern"}},
             )
             .await;
         let ambiguous = join_cleanup(fixture.heartbeat(1200)).await;

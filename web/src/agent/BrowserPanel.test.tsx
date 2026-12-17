@@ -3,10 +3,30 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createClient, type AgentEnvironment } from '@cma/client';
 import { CmaClientProvider } from '../api/context';
-import { agentClient } from '../test/agent';
+import { agentClient, AGENT_DETAIL } from '../test/agent';
 import { AgentSidePanel } from './AgentSidePanel';
 import { AgentComputerObservation } from './environment/observation';
+import { conversationFromTranscript } from './conversation';
 import { taskExperience } from '../test/taskExperience';
+
+function browserHistory(agentId: string) {
+  return {
+    ...conversationFromTranscript({ agentId, throughSeq: 0, turns: [] }),
+    toolCalls: [
+      {
+        id: 'browser-command',
+        title: 'cma-browser navigate',
+        kind: 'execute',
+        status: 'completed',
+      },
+    ] satisfies NonNullable<Parameters<typeof AgentSidePanel>[0]['conversation']>['toolCalls'],
+  };
+}
+
+async function publishInitialFrame() {
+  await act(() => vi.advanceTimersByTimeAsync(2));
+  await act(() => vi.advanceTimersByTimeAsync(2));
+}
 
 const browserObservation = () =>
   within(screen.getByRole('region', { name: 'Browser observation' }));
@@ -49,6 +69,8 @@ it('releases hidden and closed observation, reconnects without enablement, and w
         viewerId="owner"
         agentId="agent-a"
         shared={false}
+        detail={{ ...AGENT_DETAIL, id: 'agent-a', desktop: true }}
+        conversation={browserHistory('agent-a')}
         panel={open ? 'browser' : undefined}
         onClose={() => {}}
         onAccessChanged={() => {}}
@@ -56,7 +78,7 @@ it('releases hidden and closed observation, reconnects without enablement, and w
     </CmaClientProvider>
   );
   const { rerender } = render(view(true));
-  await act(() => vi.advanceTimersByTimeAsync(1));
+  await publishInitialFrame();
   fireEvent.load(screen.getByAltText('Agent browser page'));
   expect(screen.getByRole('figure', { name: 'Live browser page' })).toBeInTheDocument();
   expect(screen.getByLabelText('Browser location')).toHaveTextContent('Local page');
@@ -127,13 +149,15 @@ it('keeps the live Browser observer across pending environment reads and clears 
         viewerId="owner"
         agentId="agent-a"
         shared={false}
+        detail={{ ...AGENT_DETAIL, id: 'agent-a', desktop: true }}
+        conversation={browserHistory('agent-a')}
         panel="browser"
         onClose={() => {}}
         onAccessChanged={() => {}}
       />
     </CmaClientProvider>,
   );
-  await act(() => vi.advanceTimersByTimeAsync(1));
+  await publishInitialFrame();
   fireEvent.load(screen.getByAltText('Agent browser page'));
   expect(screen.getByRole('figure', { name: 'Live browser page' })).toBeInTheDocument();
   await act(() => vi.advanceTimersByTimeAsync(4000));
@@ -202,15 +226,15 @@ it('shows ordered frames, rejects delayed A, loses Live on disconnect, and resum
         viewerId="owner"
         agentId="agent-a"
         shared={false}
+        detail={{ ...AGENT_DETAIL, id: 'agent-a', desktop: true }}
+        conversation={browserHistory('agent-a')}
         panel="browser"
         onClose={() => {}}
         onAccessChanged={() => {}}
       />
     </CmaClientProvider>,
   );
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(1);
-  });
+  await publishInitialFrame();
   const first = screen.getByAltText('Agent browser page');
   const initial = first.getAttribute('src');
   expect(screen.getByLabelText('Browser location')).toHaveTextContent('localhost:5173');
@@ -262,6 +286,8 @@ it('shows ordered frames, rejects delayed A, loses Live on disconnect, and resum
         viewerId="owner"
         agentId="agent-b"
         shared={false}
+        detail={{ ...AGENT_DETAIL, id: 'agent-b', desktop: true }}
+        conversation={browserHistory('agent-b')}
         panel="browser"
         onClose={() => {}}
         onAccessChanged={() => {}}
@@ -271,69 +297,48 @@ it('shows ordered frames, rejects delayed A, loses Live on disconnect, and resum
   expect(screen.queryByAltText('Agent browser page')).not.toBeInTheDocument();
 });
 
-it('enables only after owner action, exposes failure, and preserves the explicitly selected Files tab', async () => {
+it('keeps Desktop Files selected until explicitly opening the available browser', async () => {
   vi.useFakeTimers();
-  let enabled = false;
-  let fail = true;
-  const fetch = vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
-    if (String(input).endsWith('/environment'))
-      return Response.json(environment(enabled ? 'available' : 'not_enabled'));
-    if (options?.method === 'PUT') {
-      expect(JSON.parse(String(options.body))).toEqual({
-        runtime_incarnation: 'incarnation',
-        enabled: true,
-      });
-      if (fail) return Response.json({ title: 'Unavailable', status: 503 }, { status: 503 });
-      enabled = true;
-      return Response.json({ ...observation(1), state: 'loading', frame: null });
-    }
-    return Response.json(observation(2));
-  });
+  const fetch = vi.fn(async (input: RequestInfo | URL, options?: RequestInit) =>
+    Response.json(
+      String(input).endsWith('/environment')
+        ? environment('available')
+        : observation(options?.method === 'DELETE' ? 1 : 2),
+    ),
+  );
   const sdk = createClient({ baseUrl: 'https://fixture.invalid', fetch });
   const client = agentClient({
     taskExperience: taskExperience('owner'),
-    files: {
-      ...emptyFiles,
-      environment: (agent, options) => sdk.agentFiles.environment(agent, options),
-    },
+    files: { ...emptyFiles, environment: (id, options) => sdk.agentFiles.environment(id, options) },
     browser: sdk.agentBrowser,
   });
-  const onSelect = vi.fn();
-  const view = (panel: 'browser' | 'files') => (
+  const select = vi.fn();
+  const view = (panel: 'files' | 'browser') => (
     <CmaClientProvider client={client}>
       <AgentSidePanel
-        viewerId="owner"
         agentId="agent-a"
+        viewerId="owner"
         shared={false}
+        detail={{ ...AGENT_DETAIL, id: 'agent-a', desktop: true }}
+        conversation={browserHistory('agent-a')}
         panel={panel}
-        onSelect={onSelect}
-        onClose={() => {}}
-        onAccessChanged={() => {}}
+        onSelect={select}
+        onClose={vi.fn()}
+        onAccessChanged={vi.fn()}
       />
     </CmaClientProvider>
   );
-  const first = render(view('browser'));
-  await act(() => vi.advanceTimersByTimeAsync(1));
-  expect(fetch.mock.calls.every(([input]) => String(input).endsWith('/environment'))).toBe(true);
-  fireEvent.click(screen.getByRole('button', { name: 'Enable browser' }));
-  await act(() => vi.advanceTimersByTimeAsync(1));
-  expect(screen.getByRole('alert')).toHaveTextContent('Browser could not be enabled. Try again.');
-  expect(screen.queryByAltText('Agent browser page')).not.toBeInTheDocument();
-  fail = false;
-  fireEvent.click(screen.getByRole('button', { name: 'Enable browser' }));
-  await act(() => vi.advanceTimersByTimeAsync(1));
-  expect(screen.getByAltText('Agent browser page')).toBeInTheDocument();
-  first.unmount();
-  render(view('files'));
-  await act(() => vi.advanceTimersByTimeAsync(1));
-  expect(onSelect).not.toHaveBeenCalled();
+  const mounted = render(view('files'));
+  await publishInitialFrame();
   expect(screen.getByRole('tab', { name: 'Files' })).toHaveAttribute('aria-selected', 'true');
-  expect(screen.queryByRole('tab', { name: 'Operations' })).not.toBeInTheDocument();
+  expect(screen.queryByAltText('Agent browser page')).toBeNull();
+  expect(select).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('tab', { name: 'Screen' }));
-  fireEvent(window, new Event('focus'));
-  await act(() => vi.advanceTimersByTimeAsync(1));
-  expect(onSelect.mock.calls).toEqual([['browser']]);
-  expect(fetch.mock.calls.filter(([, options]) => options?.method === 'PUT')).toHaveLength(2);
+  expect(select).toHaveBeenCalledExactlyOnceWith('browser');
+  mounted.rerender(view('browser'));
+  await publishInitialFrame();
+  expect(screen.getByAltText('Agent browser page')).toBeVisible();
+  expect(fetch.mock.calls.some(([, options]) => options?.method === 'PUT')).toBe(false);
 });
 
 it('keeps an explicit Operations jump when an enabled browser becomes available', async () => {
@@ -432,7 +437,7 @@ function observation(sequence: number) {
   };
 }
 
-it('returns to Screen when a selected Operations tab is unavailable for the next task', async () => {
+it('returns to Files when a selected Standard Operations tab is unavailable for the next task', async () => {
   const client = agentClient();
   const selected = new AgentComputerObservation({ client, subject: 'owner', agentId: 'agent-a' });
   selected.publish([]);
@@ -453,6 +458,6 @@ it('returns to Screen when a selected Operations tab is unavailable for the next
   );
   await act(async () => {});
   expect(screen.queryByRole('tab', { name: 'Operations' })).not.toBeInTheDocument();
-  expect(screen.getByRole('tab', { name: 'Screen' })).toHaveAttribute('aria-selected', 'true');
-  expect(onSelect).toHaveBeenCalledExactlyOnceWith('browser', 'activity');
+  expect(screen.getByRole('tab', { name: 'Files' })).toHaveAttribute('aria-selected', 'true');
+  expect(onSelect).toHaveBeenCalledExactlyOnceWith('files', 'activity');
 });

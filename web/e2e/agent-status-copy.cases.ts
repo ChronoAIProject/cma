@@ -58,16 +58,16 @@ for (const width of [390, 1600]) {
         const field = setup.getByRole('textbox', { name: 'Follow-up message' });
         const expectStopped = async () => {
           await expect(setup.getByRole('heading', { name: 'Setup needs attention' })).toBeVisible();
-          await expect(setup.getByText('Task hasn’t started', { exact: true })).toBeVisible();
           await expect(field).toHaveAccessibleDescription(/Setup stopped\. Sending is unavailable/);
           await expect(field).toHaveAttribute('placeholder', 'Keep or copy your draft');
           await expect(setup.getByRole('button', { name: 'Send', exact: true })).toBeDisabled();
         };
         await expectStopped();
+        await setup.getByText('Setup details', { exact: true }).click();
         const progress = setup.getByRole('region', { name: 'Recorded setup progress' });
         await expect(
           progress.getByRole('listitem').filter({ hasText: 'Creating worktree' }),
-        ).toContainText("Didn't work");
+        ).toContainText('Needs attention');
         await expect(setup.getByText(/Review the selected profile/)).toBeVisible();
         await field.fill('Retain this draft after setup stops');
         await field.press('Control+Enter');
@@ -128,6 +128,7 @@ for (const width of [390, 1600]) {
               },
             }),
           );
+          await page.clock.install();
           await page.goto('/agents/agt_contract');
           await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
           const field = page.getByRole('textbox', { name: 'Message', exact: true });
@@ -136,6 +137,14 @@ for (const width of [390, 1600]) {
           await field.fill('Draft during pause');
           await expect(queue).toBeEnabled();
           updateSandbox('pausing');
+          const nextSandbox = page.waitForResponse(
+            (response) =>
+              new URL(response.url()).pathname === '/api/v1/sandboxes/sbx_route' &&
+              response.request().method() === 'GET' &&
+              response.ok(),
+          );
+          await page.clock.runFor(61_000);
+          expect(await (await nextSandbox).json()).toMatchObject({ status: 'pausing' });
           await expect(queue).toBeDisabled({ timeout: 15_000 });
           await expect(field).toHaveAccessibleDescription(
             /Messages cannot be sent while the Sandbox is changing state/,

@@ -11,6 +11,8 @@ impl OwnershipCoordinator {
         &self,
         id: &AgentId,
         target: Option<&AgentPlacementTarget>,
+        wait_for_publication: bool,
+        observed: Option<&OwnershipToken>,
     ) -> Result<Option<Arc<Authority>>, OwnershipError> {
         if !self.is_ready() {
             acquisition_refused("coordinator_not_ready");
@@ -19,12 +21,27 @@ impl OwnershipCoordinator {
         if let Some(authority) = self.local(id).await {
             return Self::match_acquired_parent(authority, target);
         }
+        let until = Instant::now() + Duration::from_millis(STORE_DEADLINE_MS);
+        let (_agent_lock, joined) = match self.agent_acquisitions.try_lock(id) {
+            Some(lock) => (lock, false),
+            None if wait_for_publication => {
+                let Ok(lock) =
+                    tokio::time::timeout_at(until, self.agent_acquisitions.lock(id)).await
+                else {
+                    return Ok(None);
+                };
+                if observed.is_none() && !self.is_ready() {
+                    return Ok(None);
+                }
+                (lock, true)
+            }
+            None => {
+                acquisition_refused("agent_acquisition_busy");
+                return Ok(None);
+            }
+        };
         let Ok(_admission) = self.acquisition.try_read() else {
             acquisition_refused("acquisition_admission_busy");
-            return Ok(None);
-        };
-        let Some(_agent_lock) = self.agent_acquisitions.try_lock(id) else {
-            acquisition_refused("agent_acquisition_busy");
             return Ok(None);
         };
         if !self.is_ready() {
@@ -71,9 +88,13 @@ impl OwnershipCoordinator {
                     &operation,
                     completion.as_deref_mut(),
                     false,
-                    Instant::now() + Duration::from_millis(STORE_DEADLINE_MS),
+                    observed,
+                    until,
                 )
                 .await;
+        }
+        if joined {
+            return Ok(None);
         }
         if self.skipped_heartbeats.load(Ordering::Acquire) > 0 {
             acquisition_refused("heartbeat_skipped");
@@ -93,14 +114,8 @@ impl OwnershipCoordinator {
         let Some(operation) = self.start_acquisition_for(id, old.as_ref(), target) else {
             return Ok(None);
         };
-        self.join_acquisition(
-            id,
-            &operation,
-            completion.as_deref_mut(),
-            true,
-            Instant::now() + Duration::from_millis(STORE_DEADLINE_MS),
-        )
-        .await
+        self.join_acquisition(id, &operation, completion.as_deref_mut(), true, None, until)
+            .await
     }
 
     pub(super) fn match_acquired_parent(
@@ -174,21 +189,64 @@ impl OwnershipCoordinator {
         operation: &Arc<LeaseWrite>,
         completion: Option<&mut CleanupState>,
         may_publish: bool,
+        observed: Option<&OwnershipToken>,
         until: Instant,
     ) -> Result<Option<Arc<Authority>>, OwnershipError> {
         let outcome = match operation.join_until(until).await {
             Ok(outcome) => outcome,
             Err(OwnershipError::Unavailable(_)) if self.contains_failures() => {
+                if may_publish && completion.is_none() {
+                    operation
+                        .acquisition_wait_timed_out
+                        .store(true, Ordering::Release);
+                }
                 acquisition_refused("acquisition_wait_unavailable");
                 return Ok(None);
             }
             Err(error) => return Err(error),
         };
+        // Only a timed-out first waiter leaves a grant eligible for readback.
+        // Cancellation retains custody for cleanup. Never extend the original deadline.
+        let may_publish = may_publish
+            || match observed {
+                Some(token) => matches!(
+                    &outcome,
+                    WriteOutcome::Acquired { lease: Some(lease), .. } if &lease.token == token
+                ),
+                None => {
+                    completion.is_none()
+                        && self
+                            .confirm_late_grant(id, operation, &outcome, until)
+                            .await
+                }
+            };
         // A waiter may run out of time without dropping the store task. Only
         // reconcile an uncertain result after that task has actually stopped.
         let outcome = self.reconcile_acquisition(id, outcome, until).await?;
         self.join_replaced_renewal(id, &outcome, until).await?;
         self.apply_acquisition(id, operation, outcome, completion, may_publish)
+    }
+
+    pub(super) async fn confirm_late_grant(
+        &self,
+        id: &AgentId,
+        operation: &LeaseWrite,
+        outcome: &WriteOutcome,
+        until: Instant,
+    ) -> bool {
+        let WriteOutcome::Acquired {
+            lease: Some(lease), ..
+        } = outcome
+        else {
+            return false;
+        };
+        operation.acquisition_wait_timed_out.load(Ordering::Acquire)
+            && self.is_ready()
+            && matches!(
+                tokio::time::timeout_at(until, self.store.owner(id)).await,
+                Ok(Ok(Some(current))) if current.token == lease.token
+                    && current.expires_at_ms >= lease.expires_at_ms
+            )
     }
 
     pub(super) async fn reconcile_acquisition(
@@ -317,6 +375,9 @@ impl OwnershipCoordinator {
                     owned.remove(id);
                 }
                 return match error {
+                    // The store refused this exact attempt without committing.
+                    // Withdrawal still owns any earlier authority in the slot.
+                    OwnershipError::Stale if !may_publish && self.is_draining() => Ok(None),
                     OwnershipError::Unavailable(_) if self.contains_failures() => {
                         acquisition_refused("acquisition_not_issued");
                         Ok(None)
@@ -381,7 +442,13 @@ impl OwnershipCoordinator {
         };
         let epoch = token.epoch;
         let authority = if let Some(until) = publish_until {
-            Authority::with_store_policy(token, until, self.store.clone(), self.policy)
+            Authority::with_store_policy(
+                token,
+                until,
+                self.store.clone(),
+                self.policy,
+                Some(self.member_deadline.clone()),
+            )
         } else {
             Authority::unpublished(token, self.store.clone(), self.policy)
         };
@@ -400,7 +467,7 @@ impl OwnershipCoordinator {
         drop(member_until);
         drop(owned);
         if published.is_some() {
-            self.notify_acquired(id);
+            self.notify_ownership_change(id);
         }
         Ok(published)
     }

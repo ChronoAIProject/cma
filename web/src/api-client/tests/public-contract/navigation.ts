@@ -6,6 +6,8 @@ export const browserOperations = new Set([
   'GET /auth/login',
   'POST /auth/logout',
   'GET /auth/callback',
+  'GET /api/v1/triggers/public/{public_id}/button/{placement_id}',
+  'POST /api/v1/triggers/public/{public_id}/open/{placement_id}',
   'GET /api/v1/triggers/public/{public_id}/open/{placement_id}',
   'GET /api/v1/agents/{id}/desktop/ws',
 ]);
@@ -46,6 +48,35 @@ export async function verifyNavigation(
         : [`cma_session=; Path=/; HttpOnly${secure}; SameSite=Lax; Max-Age=0`]),
       `cma_signed_out=1000; Path=/; HttpOnly${secure}; SameSite=Lax; Max-Age=2592000`,
     ]);
+  } else if (
+    fixture.operation === 'GET /api/v1/triggers/public/{public_id}/button/{placement_id}' ||
+    fixture.operation === 'POST /api/v1/triggers/public/{public_id}/open/{placement_id}'
+  ) {
+    expect(fixture.response.headers['cache-control']).toBe('private, no-store');
+    if (fixture.response.status === 403) {
+      expect(fixture.response.bodyKind).toBe('empty');
+      expect(response.headers.has('location')).toBe(false);
+      expect(response.headers.has('set-cookie')).toBe(false);
+      return;
+    }
+    if (fixture.request.method === 'GET') {
+      expect(fixture.response.status).toBe(200);
+      expect(fixture.response.bodyKind).toBe('text');
+      expect(response.headers.get('content-type')).toContain('text/html');
+      expect(response.headers.get('content-security-policy')).toContain(
+        'frame-ancestors https://docs.example;',
+      );
+      expect(response.headers.has('set-cookie')).toBe(false);
+      expect(fixture.response.body).toContain('target="_top"');
+      expect(fixture.response.body).toContain(
+        'action="' + url.pathname.replace('/button/', '/open/') + '"',
+      );
+      return;
+    }
+    expect(response.headers.getSetCookie()).toEqual([
+      '__Host-cma_entry_pub_example=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict; Secure',
+    ]);
+    expect(fixture.response.headers.location).toBe('/t/pub_example/plc_readme');
   } else if (fixture.operation === 'GET /api/v1/triggers/public/{public_id}/open/{placement_id}') {
     const parts = url.pathname.split('/');
     expect(parts[5]).toBeTruthy();

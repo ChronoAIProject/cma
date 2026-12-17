@@ -4,19 +4,20 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { App } from './App';
 import { CmaClientProvider } from './api/context';
 import { AuthContextProvider } from './auth/context';
-import { createMockAuthProvider } from './auth/mock';
+import { createMockAuthProvider } from './test/mock';
 import { agentClient } from './test/agent';
 import { renderAgentRoute } from './test/renderAgentRoute';
 import { metricsClient, reportFixture } from './usage/metrics/testFixtures';
-import './test/connectedAccounts';
+import { mockConnectedAccount } from './test/connectedAccounts';
 // These assertions exercise navigation and retention, with the real Usage view loaded.
 import './usage/UsageDialog';
 
 vi.mock('./usage/metrics/MetricChart', () => ({ MetricChart: () => <p>Measured chart</p> }));
 afterEach(() => window.history.replaceState(null, '', '/'));
 it.each([false, true])(
-  'keeps the Agent editor and stream with measured visibility=%s across Usage navigation',
+  'keeps the Agent editor and resumes the stream with measured visibility=%s across Usage',
   async (measured) => {
+    mockConnectedAccount('mock-subject');
     window.history.replaceState(null, '', '/agents/agt_1');
     const actor = userEvent.setup();
     const metrics = metricsClient(false);
@@ -59,17 +60,18 @@ it.each([false, true])(
       ),
     );
     const editor = await screen.findByRole('textbox', { name: 'Message' });
-    const settings = await screen.findByRole('button', { name: /^Agent settings:/ });
-    await waitFor(() =>
-      expect(settings).toHaveAccessibleDescription(expect.stringContaining('120 input')),
+    const context = await screen.findByRole('button', { name: /^Context usage:/ });
+    await waitFor(() => expect(context).toHaveAccessibleDescription(/120 input/));
+    expect(context).toHaveAccessibleDescription(/400 \/ 1,000/);
+    expect(screen.getByText('Settings unavailable')).toBeVisible();
+    expect(screen.queryByRole('button', { name: /^Model and reasoning effort:/ })).toBeNull();
+    expect(context).not.toHaveAttribute('title');
+    act(() => context.focus());
+    expect(await screen.findByRole('dialog', { name: 'Composer usage' })).toHaveTextContent(
+      '400 / 1,000',
     );
-    expect(settings).toHaveAccessibleDescription(expect.stringContaining('Context: 400 / 1,000'));
-    expect(settings).not.toHaveAttribute('title');
-    expect(settings).toHaveAttribute('aria-disabled', 'true');
-    act(() => settings.focus());
-    await actor.keyboard('{Enter}');
-    expect(settings).toHaveFocus();
-    expect(screen.queryByRole('button', { name: 'Context usage' })).not.toBeInTheDocument();
+    await actor.keyboard('{Escape}');
+    expect(context).toHaveFocus();
     fireEvent.change(editor, { target: { value: 'Preserve this unsent draft' } });
     const trigger = screen.getByRole('button', { name: /Account menu for/ });
     await actor.click(trigger);
@@ -77,10 +79,13 @@ it.each([false, true])(
       await actor.click(screen.getByRole('menuitem', { name: 'Usage' }));
     });
     const dialog = await screen.findByRole('dialog', { name: 'Your usage' });
+    expect(replay).toHaveBeenCalledTimes(1);
+    expect(replay.mock.calls[0]![1].signal?.aborted).toBe(true);
     expect(window.location.pathname).toBe('/usage');
     const saved = window.history.state;
     await within(dialog).findByRole('button', { name: 'Research Sandbox' });
     expect(within(dialog).getByRole('heading', { name: 'Allocation overview' })).toBeVisible();
+    await actor.click(within(dialog).getByRole('tab', { name: 'Resource usage' }));
     const allocation = within(dialog).getByRole('region', { name: 'Allocated resource-hours' });
     expect(allocation).toHaveTextContent('CPU (core-hours)');
     expect(allocation).toHaveTextContent('Disk (GiB-hours)');
@@ -88,7 +93,7 @@ it.each([false, true])(
       within(dialog).getByRole('region', { name: 'Allocation comparison chart' }),
     ).toHaveTextContent('1 of 25,001 Sandboxes on this page.');
     expect(dialog).not.toHaveTextContent('Total tokens:');
-    expect(settings).toBeInTheDocument();
+    expect(context).toBeInTheDocument();
     expect(metrics.create).toHaveBeenCalledTimes(1);
     expect(adminMetrics.create).not.toHaveBeenCalled();
     if (measured)
@@ -104,6 +109,7 @@ it.each([false, true])(
     }
     expect(metrics.create).toHaveBeenCalledTimes(1);
     expect(editor).toBeInTheDocument();
+    await actor.click(within(dialog).getByRole('tab', { name: 'Sandboxes' }));
     const sandboxRow = within(dialog).getByRole('button', { name: 'Research Sandbox' });
     await actor.click(sandboxRow);
     await within(dialog).findByRole('region', { name: 'Sandbox usage details' });
@@ -118,13 +124,12 @@ it.each([false, true])(
     await waitFor(() => expect(window.location.pathname).toBe('/agents/agt_1'));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(screen.getByRole('textbox', { name: 'Message' })).toBe(editor);
-    expect(screen.getByRole('button', { name: /^Agent settings:/ })).toBe(settings);
-    expect(settings).toHaveAccessibleDescription(expect.stringContaining('120 input'));
-    expect(screen.queryByRole('button', { name: 'Context usage' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Context usage:/ })).toBe(context);
+    expect(context).toHaveAccessibleDescription(/120 input/);
     expect(editor).toHaveValue('Preserve this unsent draft');
     expect(trigger).toHaveFocus();
-    expect(replay).toHaveBeenCalledTimes(1);
-    expect(replay.mock.calls[0]![1].signal?.aborted).toBe(false);
+    await waitFor(() => expect(replay).toHaveBeenCalledTimes(2));
+    expect(replay.mock.calls[1]![1].signal?.aborted).toBe(false);
     expect(run).not.toHaveBeenCalled();
     act(() => {
       window.history.replaceState(saved, '', '/usage');
@@ -132,6 +137,7 @@ it.each([false, true])(
     });
     await screen.findByRole('dialog', { name: 'Your usage' });
     expect(editor).toHaveValue('Preserve this unsent draft');
-    expect(replay).toHaveBeenCalledTimes(1);
+    expect(replay).toHaveBeenCalledTimes(2);
+    expect(replay.mock.calls[1]![1].signal?.aborted).toBe(true);
   },
 );

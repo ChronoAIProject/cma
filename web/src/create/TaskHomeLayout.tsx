@@ -6,10 +6,10 @@ import type { AppRoute } from '../routing/routes';
 import type { TaskTemplate } from './taskTemplateModel';
 import type { AssistantReplyPreview } from '../api/replyPreview';
 import { AgentMascot } from '../brand/AgentMascot';
-import { DocsLink } from '../services/DocsLink';
 import { TaskCrew } from './TaskCrew';
 import { selectTaskHomePresentation } from './taskHomePresentation';
 import { HomeRuntimeAttention } from './HomeRuntimeAttention';
+import styles from './TaskHome.module.css';
 
 function revealTaskComposer({ target }: FocusEvent<HTMLElement>) {
   if (target instanceof HTMLTextAreaElement)
@@ -21,7 +21,10 @@ export interface TaskHomeOverview {
   readonly scope?: string;
   readonly onRetry?: () => void;
   readonly onNavigate?: (route: AppRoute) => void;
-  readonly onSetupHandoff?: (operation: AgentLifecycleOperationView) => void;
+  readonly onSetupHandoff?: (
+    operation: AgentLifecycleOperationView,
+    composerHeight?: number,
+  ) => void;
   readonly onEnvironments?: () => void;
   readonly onReviewRuntime?: () => void;
   readonly attention?: RuntimeAttention;
@@ -51,10 +54,9 @@ export function TaskHomeLayout({
   readonly children: ReactNode;
 }) {
   const [hour] = useState(() => new Date().getHours());
-  const personal = !home?.scope;
-  const navigation = personal ? home?.navigation : undefined;
+  const navigation = home?.scope ? undefined : home?.navigation;
   const overview = !contextual && !template && !submitted;
-  const personalOverview = personal && overview;
+  const personalOverview = !home?.scope && overview;
   const { empty, crew } = selectTaskHomePresentation({ navigation, contextual });
   const first = overview && empty;
   const templateHeadlines = {
@@ -75,7 +77,7 @@ export function TaskHomeLayout({
           : 'What should your Agent work on?';
   return (
     <section
-      className="task-home"
+      className={submitted && !contextual ? `task-home ${styles.setup}` : 'task-home'}
       data-task-home
       data-contextual={contextual || undefined}
       data-first-visit={first || undefined}
@@ -103,7 +105,6 @@ export function TaskHomeLayout({
                 : 'What should your Agent work on? It gets its own cloud computer.'}
             </p>
           ) : null}
-          {personalOverview ? null : <DocsLink view="start-a-task">Help starting a task</DocsLink>}
         </header>
       )}
       {personalOverview ? (
@@ -114,7 +115,7 @@ export function TaskHomeLayout({
           environment.
         </p>
       ) : null}
-      <div className="task-home__content">{children}</div>
+      <div className={`task-home__content ${styles.content}`}>{children}</div>
       {personalOverview && !first ? (
         <TaskCrew
           navigation={navigation}
@@ -123,7 +124,6 @@ export function TaskHomeLayout({
           previews={previews}
         />
       ) : null}
-      {personalOverview ? <DocsLink view="start-a-task">Help starting a task</DocsLink> : null}
     </section>
   );
 }

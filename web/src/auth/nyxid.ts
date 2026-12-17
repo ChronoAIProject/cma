@@ -20,7 +20,8 @@ import {
   type SignInOptions,
 } from './types';
 import { isCapability } from './types';
-import { canonicalReturnRoute, classifyReturnTarget } from './returnTarget';
+import { canonicalReturnRoute, classifyLoginReturnTarget } from './returnTarget';
+import { parseTaskPrefill, taskPrefillSignInTarget } from '../routing/taskPrefill';
 import { authHttpRetry, authTransportRetry } from './retryMetadata';
 import { MAX_LOGIN_URL_BYTES, retryAfterMilliseconds } from '@cma/client';
 import { retainFatherDraftForSignIn } from '../bots/fatherDraft';
@@ -120,7 +121,7 @@ export function handleFor(subject: string, displayName?: string, email?: string)
 function loginTarget(returnTo?: string, options?: SignInOptions): URL {
   const target = new URL(LOGIN_ENDPOINT, window.location.origin);
   if (returnTo !== undefined) {
-    const destination = classifyReturnTarget(returnTo);
+    const destination = classifyLoginReturnTarget(returnTo);
     if (destination.kind === 'reject')
       throw new Error('The sign-in destination is not a CMA page.');
     target.searchParams.set('return_to', destination.target);
@@ -142,19 +143,20 @@ export function signInPath(returnTo?: string, options?: SignInOptions): string {
  *
  * Only addresses the control plane accepts as a sign-in return target qualify:
  * a refused target would strand the person on an error rather than the page
- * they opened. Only defined, non-authorizing setup/tab query state is restored. Fragments
+ * they opened. Only defined, non-authorizing query state is restored. Fragments
  * stay in the browser because they may carry share credentials.
  * Visitor journeys and share links run their own sign-in, which retains the
  * link's authority across the round trip.
  */
-export function silentReturnTarget(location: {
-  readonly pathname: string;
-  readonly search: string;
-  readonly hash: string;
-}): string | undefined {
+export function silentReturnTarget(
+  location: { readonly pathname: string; readonly search: string; readonly hash: string },
+  allowTaskPrefill = true,
+): string | undefined {
   const { pathname } = location;
   if (location.hash !== '') return undefined;
-  const route = canonicalReturnRoute(pathname + location.search);
+  const relative = pathname + location.search;
+  const prefill = allowTaskPrefill ? parseTaskPrefill(relative) : undefined;
+  const route = canonicalReturnRoute(prefill ? pathname : relative);
   if (route === undefined) return undefined;
   switch (route.kind) {
     case 'home':
@@ -171,9 +173,10 @@ export function silentReturnTarget(location: {
     case 'triggers':
     case 'trigger':
     case 'trigger_embed': {
-      const target = loginTarget(pathname + location.search);
+      const destination = prefill?.returnTo ?? relative;
+      const target = loginTarget(destination);
       target.searchParams.set('prompt', 'none');
-      return target.href.length <= MAX_LOGIN_URL_BYTES ? pathname + location.search : undefined;
+      return target.href.length <= MAX_LOGIN_URL_BYTES ? destination : undefined;
     }
     default:
       return undefined;
@@ -244,18 +247,21 @@ export function createNyxidAuthProvider(): AuthProvider {
       if (!response.ok) {
         const problem = (await response.json().catch(() => undefined)) as
           { code?: unknown } | undefined;
-        const retry = authHttpRetry(response.status, problem, retryAfterMilliseconds(response));
+        const retryAfterMs = retryAfterMilliseconds(response);
+        const retry = authHttpRetry(response.status, problem, retryAfterMs);
         if (response.status === 503 && problem?.code === 'identity_unavailable') {
           return {
             status: 'error',
             reason: 'identity_unavailable',
             retry,
+            retryAfterMs,
             message: 'The identity service is temporarily unavailable. Retrying shortly.',
           };
         }
         return {
           status: 'error',
           retry,
+          retryAfterMs,
           // Auth-store failures include upstream limits and malformed evidence.
           // Do not turn those into automatic browser retries of a NyxID 429.
           reason:
@@ -362,7 +368,10 @@ export function createNyxidAuthProvider(): AuthProvider {
 
     signInSilently(): boolean {
       if (!silentSignInOffered || setupGeneration !== handoffGeneration()) return false;
-      const returnTo = silentReturnTarget(window.location);
+      const prefill = taskPrefillSignInTarget();
+      const returnTo =
+        (prefill && silentReturnTarget(new URL(prefill, window.location.origin))) ||
+        silentReturnTarget(window.location, false);
       const botSetup = window.location.pathname === '/bots/new';
       if (
         botSetup &&

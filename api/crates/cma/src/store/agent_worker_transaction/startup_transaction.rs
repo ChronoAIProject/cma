@@ -141,10 +141,11 @@ async fn run_attempts<C: Sync, T: Send>(
             },
             None => None,
         };
-        let mut session = match timeout_at(deadline, client.start_session()).await {
+        let session = match timeout_at(deadline, client.start_session()).await {
             Ok(result) => result.map_err(unavailable)?,
             Err(_) => return Ok(deadline_outcome(last_abort)),
         };
+        let mut session = crate::store::transaction_terminal::GuardedSession::from(session);
         if Instant::now() >= deadline {
             return Ok(deadline_outcome(last_abort));
         }

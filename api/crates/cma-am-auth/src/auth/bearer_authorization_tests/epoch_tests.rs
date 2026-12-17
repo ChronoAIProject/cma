@@ -1,6 +1,320 @@
 //! Hold a completed flight at its existing release boundary, before consumption.
 use super::*;
 
+async fn sign_in(
+    auth: &AuthState,
+    subject: &str,
+    access: &str,
+) -> Result<(), layer2_core::StoreError> {
+    auth.store_sign_in(
+        layer2_core::SubjectId::new(subject),
+        crate::DurableSubjectTokens {
+            access_token: crate::SecretValue::new(access.into()),
+            refresh_token: None,
+            expires_at: std::time::SystemTime::now() + Duration::from_secs(3600),
+        },
+        layer2_core::Authorization::none(),
+        crate::profile::Profile::default(),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn unrelated_sign_in_does_not_revoke_a_pending_bearer_read() {
+    let f = Fixture::new().await;
+    let gate = f.block().await;
+    let pending = f.verify("fixture-access");
+    f.arrived(1).await;
+    sign_in(&f.auth, "another-owner", "another-access")
+        .await
+        .unwrap();
+    gate.release.add_permits(1);
+    let result = pending.await.unwrap().unwrap();
+    assert!(current(&f, &result));
+    assert_eq!(f.control.introspection_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(f.control.userinfo_calls.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn fresh_sign_in_does_not_join_an_invalidated_bearer_check() {
+    let f = Fixture::new().await;
+    sign_in(&f.auth, "fixture-owner", "fixture-access")
+        .await
+        .unwrap();
+    let gate = f.block().await;
+    let prior = f.verify("fixture-access");
+    f.arrived(1).await;
+    sign_in(&f.auth, "fixture-owner", "fixture-access")
+        .await
+        .unwrap();
+    *f.control.gate.write().await = None;
+    let fresh = f.verify("fixture-access");
+    let result = tokio::time::timeout(Duration::from_secs(1), fresh).await;
+    gate.release.add_permits(1);
+    assert!(matches!(
+        prior.await.unwrap(),
+        Err(ProviderVerificationError::Unavailable(_))
+    ));
+    assert!(result
+        .expect("fresh sign-in waits for the old check")
+        .unwrap()
+        .is_ok());
+    assert_eq!(f.control.introspection_calls.load(Ordering::SeqCst), 2);
+    assert_eq!(f.control.userinfo_calls.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn sign_in_fences_prior_and_incoming_credentials() {
+    for (old, new) in [
+        ("fixture-access", "replacement"),
+        ("previous", "fixture-access"),
+        ("fixture-access", "fixture-access"),
+    ] {
+        let f = Fixture::new().await;
+        sign_in(&f.auth, "fixture-owner", old).await.unwrap();
+        let gate = f.block().await;
+        let pending = f.verify("fixture-access");
+        f.arrived(1).await;
+        sign_in(&f.auth, "fixture-owner", new).await.unwrap();
+        gate.release.add_permits(1);
+        assert!(matches!(
+            pending.await.unwrap(),
+            Err(ProviderVerificationError::Unavailable(_))
+        ));
+        assert_eq!(f.control.introspection_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(f.control.userinfo_calls.load(Ordering::SeqCst), 0);
+    }
+}
+
+#[tokio::test]
+async fn failed_sign_in_keeps_existing_receipts_and_a_real_revocation_still_wins() {
+    use crate::auth::persistence::MemoryAuthStore;
+    let f = Fixture::new().await;
+    let store = Arc::new(MemoryAuthStore::default());
+    let auth = AuthState::with_store(f.auth.mode.clone(), None, store.clone());
+    sign_in(&auth, "fixture-owner", "original").await.unwrap();
+    let key = auth.identity_store.key("original");
+    let receipt = auth.identity_store.token_epoch(&key).unwrap();
+    store.set_unavailable(true);
+    assert!(sign_in(&auth, "fixture-owner", "replacement")
+        .await
+        .is_err());
+    assert!(auth.identity_store.token_current(&key, &receipt));
+    auth.identity_store.invalidate_token("original");
+    assert!(!auth.identity_store.token_current(&key, &receipt));
+}
+
+#[tokio::test]
+async fn sign_in_rechecks_the_prior_credential_when_a_concurrent_write_wins() {
+    use crate::auth::persistence::{AuthStore, MemoryAuthStore};
+    let f = Fixture::new().await;
+    let entered = Arc::new(Semaphore::new(0));
+    let release = Arc::new(Semaphore::new(0));
+    let store = Arc::new(MemoryAuthStore::default().with_refresh_completion_gate(
+        2,
+        entered.clone(),
+        release.clone(),
+    ));
+    let auth = AuthState::with_store(f.auth.mode.clone(), None, store.clone());
+    let owner = layer2_core::SubjectId::new("fixture-owner");
+    sign_in(&auth, owner.as_str(), "original").await.unwrap();
+    let keys = ["original", "concurrent", "replacement", "unrelated"]
+        .map(|token| auth.identity_store.key(token));
+    let receipts = keys.map(|key| auth.identity_store.token_epoch(&key).unwrap());
+    let task = sign_in(&auth, owner.as_str(), "replacement");
+    tokio::pin!(task);
+    tokio::select! {
+        _ = &mut task => panic!("replacement must wait at the write"),
+        _ = entered.acquire() => {}
+    }
+    let mut other = store.subject(&owner).await.unwrap().unwrap();
+    other.revision += 1;
+    other.token_generation += 1;
+    other.tokens.as_mut().unwrap().access_token = crate::SecretValue::new("concurrent".into());
+    store.put_subject(other).await.unwrap();
+    release.add_permits(1);
+    task.await.unwrap();
+    assert_eq!(store.subject(&owner).await.unwrap().unwrap().revision, 3);
+    for (index, (key, receipt)) in keys.iter().zip(&receipts).enumerate() {
+        assert_eq!(auth.identity_store.token_current(key, receipt), index == 3);
+    }
+}
+
+#[tokio::test]
+async fn profile_waiter_takes_over_cancelled_bearer_lookup_and_obeys_its_own_deadline() {
+    for cancel in [true, false] {
+        let f = Fixture::new().await;
+        let gate = f.block().await;
+        let first = f.verify("fixture-access");
+        f.arrived(1).await;
+        let waiter = crate::auth::identity_retry::verify(
+            &f.auth,
+            Some(&f.metadata),
+            "fixture-access",
+            None,
+            Some("fixture-owner"),
+            if cancel {
+                Duration::from_secs(2)
+            } else {
+                Duration::from_millis(50)
+            },
+        );
+        tokio::pin!(waiter);
+        assert!(futures_util::poll!(&mut waiter).is_pending());
+        if cancel {
+            first.abort();
+            assert!(first.await.is_err_and(|error| error.is_cancelled()));
+            gate.release.add_permits(2);
+            assert!(waiter.await.is_ok());
+            assert_eq!(f.control.introspection_calls.load(Ordering::SeqCst), 2);
+        } else {
+            assert!(matches!(
+                waiter.await,
+                Err(ProviderVerificationError::Unavailable(_))
+            ));
+            assert_eq!(f.control.introspection_calls.load(Ordering::SeqCst), 1);
+            gate.release.add_permits(1);
+            // The entire verification expired. A late provider reply cannot
+            // restore the invalidated authority, even for another caller.
+            assert!(matches!(
+                first.await.unwrap(),
+                Err(ProviderVerificationError::Unavailable(_))
+            ));
+            *f.control.gate.write().await = None;
+            assert!(f.verify("fixture-access").await.unwrap().is_ok());
+            assert_eq!(f.control.introspection_calls.load(Ordering::SeqCst), 2);
+        }
+        assert_eq!(f.auth.verification_slots.available_permits(), 64);
+    }
+}
+
+#[tokio::test]
+async fn caller_timeout_drops_only_its_wait_for_shared_introspection() {
+    let f = Fixture::new().await;
+    let gate = f.block().await;
+    let first = f.verify("fixture-access");
+    f.arrived(1).await;
+    assert!(
+        tokio::time::timeout(Duration::from_millis(50), retained(&f))
+            .await
+            .is_err()
+    );
+    assert_eq!(f.control.introspection_calls.load(Ordering::SeqCst), 1);
+    gate.release.add_permits(1);
+    assert!(first.await.unwrap().is_ok());
+    assert_eq!(f.auth.verification_slots.available_permits(), 64);
+}
+
+#[tokio::test]
+async fn invalidating_a_pending_bearer_forces_a_fresh_profile_lookup() {
+    for (status, remains_current) in [(200, true), (400, true), (401, false), (403, false)] {
+        let f = Fixture::new().await;
+        let gate = f.block().await;
+        let first = f.verify("fixture-access");
+        f.arrived(1).await;
+        f.auth.identity_store.invalidate_token("fixture-access");
+        *f.control.gate.write().await = None;
+        let fresh = retained(&f).await;
+        assert_eq!(f.control.introspection_calls.load(Ordering::SeqCst), 2);
+        assert!(current(&f, &fresh));
+        f.control.status.store(status, Ordering::SeqCst);
+        gate.release.add_permits(1);
+        let error = first
+            .await
+            .unwrap()
+            .err()
+            .expect("old verification refused");
+        assert_eq!(
+            matches!(error, ProviderVerificationError::Rejected(_)),
+            !remains_current
+        );
+        assert_eq!(
+            current(&f, &fresh),
+            remains_current,
+            "late response {status}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn invalidating_a_shared_lookup_fences_both_callers_during_retry() {
+    let f = Fixture::new().await;
+    let gate = f.block().await;
+    f.control.status.store(503, Ordering::SeqCst);
+    let first = f.verify("fixture-access");
+    f.arrived(1).await;
+    let second = crate::auth::identity_retry::verify(
+        &f.auth,
+        Some(&f.metadata),
+        "fixture-access",
+        None,
+        Some("fixture-owner"),
+        crate::auth::identity_retry::DEADLINE,
+    );
+    tokio::pin!(second);
+    assert!(futures_util::poll!(&mut second).is_pending());
+    gate.release.add_permits(1);
+    tokio::select! {
+        _ = &mut second => panic!("profile must wait for retry"),
+        _ = f.arrived(1) => {}
+    }
+    f.auth.identity_store.invalidate_token("fixture-access");
+    f.control.status.store(200, Ordering::SeqCst);
+    gate.release.add_permits(4);
+    let (one, two) = tokio::join!(first, second);
+    for result in [one.unwrap(), two] {
+        assert!(matches!(
+            result,
+            Err(ProviderVerificationError::Unavailable(_))
+        ));
+    }
+}
+
+#[tokio::test]
+async fn mixed_profile_and_bearer_reads_share_one_introspection_then_recheck_revocation() {
+    for profile_first in [true, false] {
+        let f = Fixture::new().await;
+        let gate = f.block().await;
+        let verify = |profile: bool| {
+            crate::auth::identity_retry::verify_detailed_with_profile(
+                &f.auth,
+                Some(&f.metadata),
+                "fixture-access",
+                None,
+                profile.then_some("fixture-owner"),
+                crate::auth::identity_retry::DEADLINE,
+                profile,
+            )
+        };
+        let first = verify(profile_first);
+        let second = verify(!profile_first);
+        tokio::pin!(first, second);
+        tokio::select! {
+            _ = &mut first => panic!("first verification completed before reply"),
+            _ = f.arrived(1) => {}
+        }
+        assert!(futures_util::poll!(&mut second).is_pending());
+        gate.release.add_permits(2);
+        let (one, two) = tokio::join!(first, second);
+        let (one, two) = (one.unwrap(), two.unwrap());
+        assert_eq!(one.subject, two.subject);
+        assert!(!Arc::ptr_eq(&one, &two));
+        assert_eq!(f.control.introspection_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(f.control.userinfo_calls.load(Ordering::SeqCst), 1);
+        *f.control.gate.write().await = None;
+        f.control.active.store(false, Ordering::SeqCst);
+        assert!(matches!(
+            verify(false).await,
+            Err(VerificationFailure {
+                error: ProviderVerificationError::Rejected(_),
+                ..
+            })
+        ));
+        assert_eq!(f.control.introspection_calls.load(Ordering::SeqCst), 2);
+        assert!(!current(&f, &one) && !current(&f, &two));
+    }
+}
+
 #[tokio::test]
 async fn equivalent_live_success_preserves_receipt_before_bearer_consumption() {
     let f = Fixture::new().await;
@@ -12,13 +326,13 @@ async fn equivalent_live_success_preserves_receipt_before_bearer_consumption() {
     let flight = entries.get(&key).unwrap().upgrade().unwrap();
     gate.release.add_permits(1);
     tokio::time::timeout(Duration::from_secs(2), async {
-        while !flight.initialized() {
+        while !flight.result.initialized() {
             tokio::task::yield_now().await;
         }
     })
     .await
     .unwrap();
-    let receipt = flight.get().unwrap().as_ref().unwrap().clone();
+    let receipt = flight.result.get().unwrap().as_ref().unwrap().clone();
     *f.control.gate.write().await = None;
     // Start an independent live verification while A waits to release its
     // completed flight. No completed result is borrowed by this caller.

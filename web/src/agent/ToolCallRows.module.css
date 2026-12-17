@@ -1,0 +1,239 @@
+.group {
+  width: 100%;
+  margin-block-end: 12px;
+  color: var(--dsw-alias-workspace-secondary);
+}
+
+.group > .summaryPlacement {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) minmax(0, max-content) max-content;
+  grid-template-areas: 'chevron label timing result';
+  align-items: center;
+  width: 100%;
+  height: auto;
+  min-height: 2.875rem;
+  text-align: start;
+}
+
+.chevron {
+  grid-area: chevron;
+  display: inline-flex;
+  margin-inline-end: var(--space-2);
+}
+
+.label {
+  grid-area: label;
+}
+
+.label,
+.literal,
+.outcomeText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.label,
+.metadata {
+  font-variant-numeric: tabular-nums;
+}
+
+.metadata {
+  grid-area: timing;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.metadata > span + span {
+  margin-inline-start: var(--space-2);
+}
+
+.metadata:not(:empty),
+.summaryPlacement > .failure {
+  margin-inline-start: var(--space-2);
+}
+
+.summaryPlacement > .failure {
+  grid-area: result;
+  white-space: nowrap;
+}
+
+@container agent-conversation (max-width: 30rem) {
+  .group > .summaryPlacement {
+    grid-template-columns: auto minmax(0, max-content) max-content minmax(0, 1fr);
+    grid-template-areas:
+      'chevron label label label'
+      '. timing result .';
+    grid-template-rows: repeat(2, 1.25rem);
+    align-content: center;
+    min-height: 3.875rem;
+    padding-inline: var(--space-2);
+  }
+
+  .metadata:not(:empty) {
+    margin-inline-start: 0;
+  }
+}
+
+.rows,
+.liveRow {
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: 14px;
+  background: var(--dsw-alias-bg-layer-1);
+}
+
+.rows {
+  margin-top: 4px;
+}
+
+.liveRow {
+  margin-block: 8px;
+}
+
+.row {
+  min-width: 0;
+}
+
+.row + .row {
+  border-top: 1px solid var(--dsw-alias-border-l1);
+}
+
+.line,
+.screenLine {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  min-height: 2.5rem;
+  font: var(--dsw-alias-workspace-tool-font);
+}
+
+.line > .detailsPlacement {
+  flex: 1;
+  justify-content: start;
+  gap: var(--space-2);
+  min-width: 0;
+  height: auto;
+  min-height: inherit;
+}
+
+.literal {
+  flex: 1;
+  text-align: start;
+  font: var(--dsw-alias-workspace-tool-font);
+  color: var(--dsw-alias-workspace-secondary);
+}
+
+.icon {
+  display: inline-flex;
+  flex: none;
+  width: 16px;
+}
+
+.duration,
+.screenLine time {
+  flex: none;
+  color: var(--dsw-alias-workspace-weak);
+}
+
+.outcome {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  max-width: 40%;
+  min-width: 0;
+  color: var(--dsw-alias-label-tertiary);
+  font: var(--dsw-font-xs-13);
+}
+
+.row[data-outcome='running'] .outcome,
+.group [data-change='added'],
+.output [data-change='added'] {
+  color: var(--dsw-alias-brand-text);
+}
+
+.row[data-outcome='failed'] .outcome,
+.failure,
+.group [data-change='removed'],
+.output [data-change='removed'] {
+  color: var(--dsw-alias-state-error-primary);
+}
+
+.output,
+.liveOutput {
+  margin-block: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  background: var(--dsw-alias-markdown-code-block);
+  border-radius: 9px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: var(--dsw-alias-workspace-tool-font);
+}
+
+.inlineDetails {
+  padding-inline: var(--space-3);
+}
+
+.liveOutput {
+  margin-inline: var(--space-3);
+  max-height: 100px;
+  overflow: auto;
+}
+
+.failure {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.screenLine {
+  gap: var(--space-3);
+  padding-inline: var(--space-3);
+  font: var(--dsw-font-xs-13);
+}
+
+.screenLine > span,
+.screenLine time {
+  white-space: nowrap;
+}
+
+@media (pointer: coarse), (max-width: 30rem) {
+  .line,
+  .screenLine,
+  .line > button,
+  .screenLine > button {
+    min-height: 44px;
+  }
+}
+
+@container agent-conversation (max-width: 16rem) {
+  .liveRow .line > .detailsPlacement {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    grid-template-areas:
+      'literal literal'
+      'duration outcome';
+    gap: 0 var(--space-1);
+    padding-inline: var(--space-2);
+  }
+
+  .liveRow .icon {
+    display: none;
+  }
+
+  .liveRow .literal {
+    grid-area: literal;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .liveRow .duration {
+    grid-area: duration;
+  }
+
+  .liveRow .outcome {
+    grid-area: outcome;
+    max-width: 100%;
+  }
+}

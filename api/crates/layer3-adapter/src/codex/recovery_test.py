@@ -630,6 +630,27 @@ class Proc(unittest.TestCase):
                     self.assertEqual(m.stdin_owner(40, 20, [20, 40])["writer"], "socket:[456]")
 
     def test_direct_rust_bridge_two_process_topology_and_live_validation(self):
+        # Retained homes can still run any of these published musl binaries.
+        releases = {
+            "127045dbecc9": (
+                "59277d4b6c029c342b8c8596e080ed5529650fdab278beae3e929a5fc29a81f2",
+                "5454fb58c9437c30395d0eea87a5b524be99386c7dbdedff88f85769afc7807e",
+            ),
+            "71dd0da24a45": (
+                "2e9fa83e46bd4b1fb7c60987e1e8cc9378739d46848eabcd6d6e2044ddd1769f",
+                "9fd08665fe8318bb176c3a7ca12a4713ffb4df523b9c136f96fa10337d6bf082",
+            ),
+            "b297793476ee": (
+                "e05a8deb55ea4618c74c6673739490be3699f42eb243192975027496d8c8571c",
+                "687c42cbaca48861097d0ce58da0d707fa2577f0f744c62c2cb6c65564c9c32e",
+            ),
+        }
+        for release, (amd64, arm64) in releases.items():
+            for arch, digest in (("amd64", amd64), ("arm64", arm64)):
+                with self.subTest(release=release, arch=arch):
+                    self._assert_direct_rust_bridge(digest)
+
+    def _assert_direct_rust_bridge(self, native_hash):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
             proc = root / "proc"
@@ -639,7 +660,6 @@ class Proc(unittest.TestCase):
             bridge_bin = root / "codex-acp"
             bridge_bin.write_bytes(b"ELF-rust-codex-acp")
             bridge_hash = m.sha(b"ELF-rust-codex-acp")
-            native_hash = next(iter(m.FORK_NATIVES))
             supervisor = {"pid": 1, "start": 10, "ppid": 0, "sid": 1, "commandSha256": m.sha(b"sup"), "exeSha256": m.sha(b"sup")}
             bridge_proc = {"pid": 20, "start": 200, "ppid": 1, "sid": 20, "commandSha256": m.sha(b"/usr/local/bin/codex-acp\0"), "exeSha256": bridge_hash}
             native_proc = {"pid": 30, "start": 300, "ppid": 20, "sid": 20, "commandSha256": m.sha(b"/usr/local/bin/codex-native\0app-server\0"), "exeSha256": native_hash}
@@ -708,4 +728,7 @@ class Proc(unittest.TestCase):
 
 
 if __name__ == "__main__":
+    # Both the runtime recipe and the backend suite use this entry point.
+    from recovery_custodian_test import SlotCustodian
+
     unittest.main()

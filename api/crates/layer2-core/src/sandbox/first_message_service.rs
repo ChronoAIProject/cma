@@ -157,7 +157,7 @@ impl AgentOperationService {
                 .first_message
                 .as_ref()
                 .and_then(|record| record.turn_sequence);
-            let (parent, _) = self.parent_admission(&current).await?;
+            let (parent, _) = self.parent_admission(&current, None).await?;
             let mut next = current.clone();
             let record = next.conversation.first_message.as_mut().ok_or_else(|| {
                 AgentOperationError::InvalidRequest("agent has no first message to recover".into())
@@ -234,7 +234,7 @@ impl AgentOperationService {
             };
         }
         let target = runtime_target(&current)?;
-        let (parent, _) = self.parent_admission(&current).await?;
+        let (parent, _) = self.parent_admission(&current, None).await?;
         let connection = self
             .runtimes
             .resolve(&target)

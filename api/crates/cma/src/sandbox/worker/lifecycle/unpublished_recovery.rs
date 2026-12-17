@@ -352,16 +352,8 @@ impl SandboxWorker {
         let unavailable = |error: layer2_core::sandbox::store::SandboxStoreError| {
             AdapterError::Unavailable(error.to_string())
         };
-        match store
-            .retained_revive_rollback_permit(ctx, sandbox, None)
-            .await
-            .map_err(unavailable)?
-        {
-            Confirmed::Applied(Some(permit)) | Confirmed::Replayed(Some(permit)) => {
-                return Ok(Some(permit));
-            }
-            Confirmed::Applied(None) | Confirmed::Replayed(None) => {}
-            Confirmed::StaleFence | Confirmed::Superseded => return Ok(None),
+        if !super::home_recovery::rollback_provider_placement(ctx)? {
+            return Ok(None);
         }
         let key = ctx
             .keys()

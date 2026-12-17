@@ -9,12 +9,9 @@ use crate::wire::v4::StaleTurnStopRequest;
 const SEAL_DEADLINE: Duration = Duration::from_secs(3);
 
 impl ProviderHostedControlTransport {
-    /// The caller supplies the immutable digest only after qualifying the shipped image.
+    /// The caller supplies only digests of independently qualified runtime images.
     pub fn with_qualified_stale_turn_image(mut self, digest: String) -> crate::Result<Self> {
-        if !digest
-            .strip_prefix("sha256:")
-            .is_some_and(super::super::reply::valid_sha256)
-        {
+        if !crate::stale_turn::valid_image_digests(&digest) {
             return Err(AdapterError::Rejected(
                 "invalid qualified stale-turn image digest".into(),
             ));
@@ -78,11 +75,7 @@ impl ProviderHostedControlTransport {
                 .receiver_incarnation(handle, binding)
                 .await
                 .map_err(|_| StaleTurnHold::Unconfirmed)?;
-            let observed_digest = running
-                .image_id
-                .rsplit_once('@')
-                .map_or(running.image_id.as_str(), |(_, digest)| digest);
-            if observed_digest != image_digest {
+            if !crate::stale_turn::image_is_qualified(image_digest, &running.image_id) {
                 return Err(StaleTurnHold::Unsupported);
             }
             let url = endpoint
@@ -131,6 +124,38 @@ impl ProviderHostedControlTransport {
 
 #[async_trait::async_trait]
 impl StaleTurnProducer for ProviderHostedControlTransport {
+    async fn decline_unwritten(
+        &self,
+        request: &StaleTurnStopRequest,
+        max_evidence_bytes: usize,
+    ) -> Result<StaleTurnEvidence, StaleTurnHold> {
+        if !super::super::reply::valid_sha256(&request.rt_op_id)
+            || request.target.stream_id.is_none()
+        {
+            return Err(StaleTurnHold::Unconfirmed);
+        }
+        let (status, body) = self
+            .stale_turn_exchange(
+                &request.target,
+                "decline",
+                request,
+                MAX_SEAL_BYTES.min(max_evidence_bytes),
+            )
+            .await?;
+        if status != http::StatusCode::OK {
+            return Err(StaleTurnHold::Unconfirmed);
+        }
+        let seal: StaleTurnSeal =
+            serde_json::from_slice(&body).map_err(|_| StaleTurnHold::Unconfirmed)?;
+        if !seal.matches_unwritten(&request.target) || seal.stop_receipt_id != request.rt_op_id {
+            return Err(StaleTurnHold::Unconfirmed);
+        }
+        Ok(StaleTurnEvidence {
+            seal,
+            bytes_read: body.len(),
+        })
+    }
+
     async fn request_stale_turn_stop(
         &self,
         request: &StaleTurnStopRequest,
@@ -187,7 +212,7 @@ mod tests {
         wire::v4::StaleTurnStopRequest,
     };
     use std::net::SocketAddr;
-    use tokio::io::AsyncWriteExt as _;
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
     use tokio::{
         io::{AsyncBufReadExt, BufReader},
         net::{TcpListener, TcpStream},
@@ -212,6 +237,72 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(line(control).await, response);
+    }
+
+    #[tokio::test]
+    async fn older_runtime_refusing_the_new_probe_never_proves_an_unwritten_message() {
+        for status in ["404 Not Found", "501 Not Implemented"] {
+            let runtime = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let (transport, relay, stopped) = hosted_transport(runtime.local_addr().unwrap()).await;
+            let server = tokio::spawn(async move {
+                let (socket, _) = runtime.accept().await.unwrap();
+                let mut request = BufReader::new(socket);
+                let first = line(&mut request).await;
+                assert!(first.starts_with("POST /runtime/agents/agent-1/stale-turn/decline "));
+                let mut length = None;
+                loop {
+                    let header = line(&mut request).await;
+                    if header == "\r\n" {
+                        break;
+                    }
+                    if let Some((name, value)) = header.split_once(':') {
+                        if name.eq_ignore_ascii_case("content-length") {
+                            length = Some(value.trim().parse::<usize>().unwrap());
+                        }
+                    }
+                }
+                let mut body = vec![0; length.unwrap()];
+                request.read_exact(&mut body).await.unwrap();
+                let _: StaleTurnStopRequest = serde_json::from_slice(&body).unwrap();
+                let reply = format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\n\r\n");
+                request.get_mut().write_all(reply.as_bytes()).await.unwrap();
+                request
+            });
+            let runtime = RuntimeHandle::new("agent-sandbox:claimed:sandbox-uid");
+            transport
+                .bind_runtime(&runtime, "sandbox-test")
+                .await
+                .unwrap();
+            let request = StaleTurnStopRequest {
+                rt_op_id: "c".repeat(64),
+                target: StaleTurnTarget {
+                    runtime,
+                    sandbox_id: "sandbox-test".into(),
+                    slot: crate::AgentSlot::new("agent-1"),
+                    runtime_boot: "a".repeat(32),
+                    runtime_generation: 1,
+                    conversation_generation: 1,
+                    conversation_id: "conversation".into(),
+                    command_id: "command".into(),
+                    operation_sequence: 10,
+                    turn_sequence: 11,
+                    writer_epoch: 3,
+                    stream_id: Some("66666666-6666-4666-8666-666666666666".into()),
+                },
+            };
+            let result = scope(
+                TestAuthority::new(3),
+                transport.decline_unwritten(&request, MAX_SEAL_BYTES),
+            )
+            .await;
+            let _connection = tokio::time::timeout(Duration::from_secs(2), server)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(result.err(), Some(StaleTurnHold::Unsupported));
+            assert!(!stopped.load(std::sync::atomic::Ordering::SeqCst));
+            relay.abort();
+        }
     }
 
     async fn exercise(receiver: &std::ffi::OsStr) {

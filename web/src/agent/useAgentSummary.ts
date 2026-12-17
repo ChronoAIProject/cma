@@ -18,18 +18,17 @@ export function useAgentSummary(
     queueMicrotask(() => {
       if (cancelled) return;
       setState((current) => {
-        if (
-          current.status !== 'ready' ||
-          !sameAgent(current.detail, summary) ||
-          !(Date.parse(summary.updatedAt) >= Date.parse(current.detail.updatedAt))
-        )
-          return current;
-        const status =
-          Date.parse(summary.updatedAt) > Date.parse(current.detail.updatedAt)
-            ? summary.status
-            : current.detail.status;
+        if (current.status !== 'ready' || !sameAgent(current.detail, summary)) return current;
+        const summaryUpdatedAt = Date.parse(summary.updatedAt);
+        const detailUpdatedAt = Date.parse(current.detail.updatedAt);
+        if (!(summaryUpdatedAt >= detailUpdatedAt)) return current;
+        const newer = summaryUpdatedAt > detailUpdatedAt;
+        const status = newer ? summary.status : current.detail.status;
         const ownerTitle = summary.ownerTitle ?? current.detail.ownerTitle;
-        const title = summary.title?.trim() ? summary.title : current.detail.title;
+        const title =
+          (newer || !current.detail.title?.trim()) && summary.title?.trim()
+            ? summary.title
+            : current.detail.title;
         const runtimeMetadata = mergeRuntimeMetadata(
           current.detail.runtimeMetadata,
           summary.runtimeMetadata,

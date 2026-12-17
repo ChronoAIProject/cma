@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
+import { createClient } from '@cma/client';
 import { agentFilesClient } from './agentFiles';
 
 const content = { path: 'a.txt', size_bytes: 2, sha256: 'a'.repeat(64), content_base64: 'aGk=' };
@@ -23,7 +24,7 @@ it('preserves file refusal metadata with safe presentation', async () => {
     'fetch',
     vi.fn(async () => refused()),
   );
-  const error = await agentFilesClient()
+  const error = await agentFilesClient(createClient().agentFiles)
     .read('agent', 'a.txt')
     .catch((error: unknown) => error);
   expect(error).toMatchObject({
@@ -43,7 +44,7 @@ it('waits for the file floor only when explicitly retried and dispatches once', 
     .mockResolvedValueOnce(refused())
     .mockResolvedValueOnce(new Response(JSON.stringify(content)));
   vi.stubGlobal('fetch', fetcher);
-  const client = agentFilesClient();
+  const client = agentFilesClient(createClient().agentFiles);
   await expect(client.read('agent', 'a.txt')).rejects.toMatchObject({ status: 503 });
   await vi.advanceTimersByTimeAsync(1000);
   expect(fetcher).toHaveBeenCalledOnce();
@@ -68,7 +69,7 @@ it('keeps long floors across the unchanged four-second preview deadline', async 
     )
     .mockResolvedValueOnce(new Response(JSON.stringify(content)));
   vi.stubGlobal('fetch', fetcher);
-  const client = agentFilesClient();
+  const client = agentFilesClient(createClient().agentFiles);
   await expect(client.read('agent', 'a.txt')).rejects.toMatchObject({ status: 429 });
   for (let attempt = 0; attempt < 2; attempt++) {
     const failed = expect(client.read('agent', 'a.txt')).rejects.toMatchObject({
@@ -100,7 +101,7 @@ it('shares a floor across file selections, but isolates Agents and clients', asy
       return new Response(JSON.stringify({ ...content, path }));
     });
   vi.stubGlobal('fetch', fetcher);
-  const client = agentFilesClient();
+  const client = agentFilesClient(createClient().agentFiles);
   await expect(client.read('agent', 'a.txt')).rejects.toMatchObject({ status: 503 });
   const owner = new AbortController();
   const first = expect(
@@ -110,7 +111,7 @@ it('shares a floor across file selections, but isolates Agents and clients', asy
   owner.abort();
   await first;
   await client.read('other-agent', 'a.txt');
-  await agentFilesClient().read('agent', 'a.txt');
+  await agentFilesClient(createClient().agentFiles).read('agent', 'a.txt');
   expect(fetcher).toHaveBeenCalledTimes(3);
   const next = client.read('agent', 'b.txt');
   await vi.advanceTimersByTimeAsync(2499);
@@ -134,7 +135,7 @@ it('cancels a refused preview body and retains the already received floor', asyn
     )
     .mockResolvedValueOnce(new Response(JSON.stringify(content)));
   vi.stubGlobal('fetch', fetcher);
-  const client = agentFilesClient();
+  const client = agentFilesClient(createClient().agentFiles);
   const owner = new AbortController();
   const failed = expect(
     client.read('agent', 'a.txt', { signal: owner.signal }),
@@ -157,7 +158,7 @@ it('does not apply the preview floor or retry scheduling to list/download/mutati
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'] });
   const fetcher = vi.fn(async () => refused());
   vi.stubGlobal('fetch', fetcher);
-  const client = agentFilesClient();
+  const client = agentFilesClient(createClient().agentFiles);
   for (const attempt of [
     () => client.read('agent', 'a.txt'),
     () => client.list('agent', ''),
@@ -179,7 +180,9 @@ it.each(['null', '[]', '"unexpected"', '{'])(
       'fetch',
       vi.fn(async () => new Response(body)),
     );
-    await expect(agentFilesClient().read('agent', 'a.txt')).rejects.toMatchObject({
+    await expect(
+      agentFilesClient(createClient().agentFiles).read('agent', 'a.txt'),
+    ).rejects.toMatchObject({
       name: 'ProtocolError',
     });
   },
@@ -190,8 +193,20 @@ it.each([
   [404, 'resource_not_found', 'File access is no longer available.'],
   [503, 'file_unavailable', 'Download failed. Try downloading the file again.'],
 ])('decodes a file download refusal with HTTP %i', async (status, code, message) => {
-  vi.stubGlobal('fetch', async () => Response.json({ code }, { status }));
-  await expect(agentFilesClient().download('agent', 'a.txt')).rejects.toMatchObject({
+  vi.stubGlobal('fetch', async () =>
+    Response.json(
+      {
+        code,
+        title: 'File unavailable',
+        detail: 'Download failed. Try downloading the file again.',
+        status,
+      },
+      { status },
+    ),
+  );
+  await expect(
+    agentFilesClient(createClient().agentFiles).download('agent', 'a.txt'),
+  ).rejects.toMatchObject({
     status,
     code,
     message: expect.stringContaining(message),
@@ -202,7 +217,9 @@ it('rejects HTML at the file download endpoint without accepting redirects', asy
   const headers = { 'content-type': 'text/html' };
   const fetcher = vi.fn(async () => new Response('<html>Sign in</html>', { headers }));
   vi.stubGlobal('fetch', fetcher);
-  await expect(agentFilesClient().download('agent', 'a.txt')).rejects.toMatchObject({
+  await expect(
+    agentFilesClient(createClient().agentFiles).download('agent', 'a.txt'),
+  ).rejects.toMatchObject({
     code: 'invalid_file_download',
   });
   expect(fetcher).toHaveBeenCalledWith(
@@ -223,7 +240,9 @@ it('refuses a download whose declared size exceeds 32 MiB', async () => {
   );
   vi.stubGlobal('fetch', fetcher);
 
-  await expect(agentFilesClient().download('agent', 'a.txt')).rejects.toMatchObject({
+  await expect(
+    agentFilesClient(createClient().agentFiles).download('agent', 'a.txt'),
+  ).rejects.toMatchObject({
     code: 'file_download_failed',
   });
 });
@@ -250,7 +269,7 @@ it('includes late headers and metadata cancellation in the four-second preview b
     )
     .mockResolvedValueOnce(new Response(JSON.stringify(content)));
   vi.stubGlobal('fetch', fetcher);
-  const client = agentFilesClient();
+  const client = agentFilesClient(createClient().agentFiles);
   const failed = expect(client.read('agent', 'a.txt')).rejects.toMatchObject({
     code: 'file_preview_timeout',
   });

@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
+import { createClient } from '@cma/client';
 import { agentFilesClient } from './agentFiles';
 import { PREVIEW_DEADLINE_MS } from './previewDeadline';
 
@@ -16,14 +17,16 @@ it('bounds stalled headers, aborts I/O and allows an explicit fresh retry', asyn
     return new Promise<Response>(() => {});
   });
   vi.stubGlobal('fetch', fetcher);
-  const read = agentFilesClient().read('agent', 'a.txt');
+  const read = agentFilesClient(createClient().agentFiles).read('agent', 'a.txt');
   const failed = expect(read).rejects.toMatchObject({ status: 408, code: 'file_preview_timeout' });
   await vi.advanceTimersByTimeAsync(PREVIEW_DEADLINE_MS);
   await failed;
   expect(signal?.aborted).toBe(true);
   expect(fetcher).toHaveBeenCalledTimes(1);
   fetcher.mockResolvedValueOnce(new Response(JSON.stringify(receipt)));
-  await expect(agentFilesClient().read('agent', 'a.txt')).resolves.toEqual(receipt);
+  await expect(agentFilesClient(createClient().agentFiles).read('agent', 'a.txt')).resolves.toEqual(
+    receipt,
+  );
   expect(fetcher).toHaveBeenCalledTimes(2);
   expect(vi.getTimerCount()).toBe(0);
 });
@@ -34,7 +37,9 @@ it('includes stalled body consumption in the deadline', async () => {
     'fetch',
     vi.fn(async () => new Response(new ReadableStream({ start() {} }))),
   );
-  const failed = expect(agentFilesClient().read('agent', 'a.txt')).rejects.toMatchObject({
+  const failed = expect(
+    agentFilesClient(createClient().agentFiles).read('agent', 'a.txt'),
+  ).rejects.toMatchObject({
     code: 'file_preview_timeout',
   });
   await vi.advanceTimersByTimeAsync(PREVIEW_DEADLINE_MS);
@@ -47,7 +52,9 @@ it('preserves access refusals and does not retry', async () => {
     async () => new Response(JSON.stringify({ code: 'resource_not_found' }), { status: 404 }),
   );
   vi.stubGlobal('fetch', fetcher);
-  await expect(agentFilesClient().read('agent', 'a.txt')).rejects.toMatchObject({
+  await expect(
+    agentFilesClient(createClient().agentFiles).read('agent', 'a.txt'),
+  ).rejects.toMatchObject({
     status: 404,
     code: 'resource_not_found',
   });
@@ -69,8 +76,10 @@ it('cancels obsolete reads without publishing a late response', async () => {
   vi.stubGlobal('fetch', fetcher);
   const owner = new AbortController();
   const failed = expect(
-    agentFilesClient().read('agent', 'a.txt', { signal: owner.signal }),
+    agentFilesClient(createClient().agentFiles).read('agent', 'a.txt', { signal: owner.signal }),
   ).rejects.toMatchObject({ name: 'AbortError' });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(fetcher).toHaveBeenCalledOnce();
   owner.abort();
   await failed;
   expect(requestSignal?.aborted).toBe(true);
@@ -78,7 +87,7 @@ it('cancels obsolete reads without publishing a late response', async () => {
   await vi.advanceTimersByTimeAsync(0);
   expect(vi.getTimerCount()).toBe(0);
   await expect(
-    agentFilesClient().read('agent', 'a.txt', { signal: owner.signal }),
+    agentFilesClient(createClient().agentFiles).read('agent', 'a.txt', { signal: owner.signal }),
   ).rejects.toMatchObject({ name: 'AbortError' });
   expect(fetcher).toHaveBeenCalledTimes(1);
 });

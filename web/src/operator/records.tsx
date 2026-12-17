@@ -10,6 +10,7 @@ import {
   IconRefreshOutline16,
 } from '../ui/icons';
 import type { OperatorFailure } from './failure';
+import styles from './ActivityRecords.module.css';
 
 export function FailureNotice({ failure }: { readonly failure?: OperatorFailure }) {
   return (
@@ -57,8 +58,10 @@ export function RecordControls({
   return (
     <div className="operator-actions">
       <ActionButton
+        variant="outline"
         action={refresh}
         ref={refreshRef}
+        placement={styles.refreshPlacement}
         size="sm"
         icon={<IconRefreshOutline16 />}
         showPendingLabel
@@ -75,7 +78,7 @@ export function RecordControls({
         icon={<IconChevronRightOutline14 />}
         navigate={loading ? undefined : next}
       />
-      {position}
+      <div className={styles.position}>{position}</div>
     </div>
   );
 }
@@ -92,6 +95,7 @@ function PageButton({
   const unavailable = navigate === undefined;
   return (
     <Button
+      variant="outline"
       size="sm"
       aria-label={label}
       title={label}

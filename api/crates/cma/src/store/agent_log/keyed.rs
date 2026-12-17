@@ -213,8 +213,12 @@ async fn source(
         let head = segments::read_head(store, &row, &mut snapshot, true)
             .await
             .map_err(domain)?;
-        writer_plan::needs_normal_rollover(&head, std::slice::from_ref(&entry))?
-            .then_some(AdmissionKind::Rollover)
+        writer_plan::needs_normal_rollover(
+            &head,
+            std::slice::from_ref(&entry),
+            current.conversation.active_turn,
+        )?
+        .then_some(AdmissionKind::Rollover)
     } else {
         Some(AdmissionKind::Activation)
     };

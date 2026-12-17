@@ -1,16 +1,17 @@
 import { useCallback, useLayoutEffect, useRef, type RefCallback, type RefObject } from 'react';
-import { canRecoverFocusWithin, focusable, isFocusAvailable } from '../plate';
+import { canRecoverFocusWithin, focusable, isFocusAvailable, recoverFocus } from '../plate';
 import { recoveryOrder } from './recoveryPolicy';
 
-export interface FocusRecoveryOptions<K extends string> {
+export interface FocusRecoveryOptions<K> {
   readonly rootRef: RefObject<HTMLElement | null>;
   readonly keys: readonly K[];
-  readonly fallbackRef: RefObject<HTMLElement | null>;
+  readonly fallbackRef?: RefObject<HTMLElement | null>;
   readonly active?: boolean;
 }
 
-export interface FocusRecovery<K extends string> {
+export interface FocusRecovery<K> {
   readonly itemRef: (key: K) => RefCallback<HTMLElement>;
+  readonly focusFallback: () => boolean;
 }
 
 interface FocusOwner<K> {
@@ -19,7 +20,7 @@ interface FocusOwner<K> {
   readonly order: readonly K[];
 }
 
-export function useFocusRecovery<K extends string>({
+export function useFocusRecovery<K>({
   rootRef,
   keys,
   fallbackRef,
@@ -46,6 +47,12 @@ export function useFocusRecovery<K extends string>({
     binding.current = undefined;
     owner.current = undefined;
   }, []);
+
+  function focusFallback() {
+    const fallback = fallbackRef?.current;
+    if (!active || !fallback || !rootRef.current?.contains(fallback)) return false;
+    return recoverFocus(fallback);
+  }
 
   useLayoutEffect(() => {
     committedKeys.current = keys;
@@ -83,15 +90,16 @@ export function useFocusRecovery<K extends string>({
         return;
       }
 
-      owner.current = undefined;
       if (
         !canRecoverFocusWithin(root) ||
         (focused &&
           focused !== document.body &&
           focused !== document.documentElement &&
           focused !== previous.element)
-      )
+      ) {
+        owner.current = undefined;
         return;
+      }
 
       for (const key of recoveryOrder(previous.key, previous.order, keys)) {
         const item = items.current.get(key);
@@ -100,16 +108,16 @@ export function useFocusRecovery<K extends string>({
           (element) => !element.closest('[aria-disabled="true"]'),
         );
         if (target) {
+          owner.current = undefined;
           target.focus();
           if (document.activeElement === target) return;
         }
       }
 
-      const fallback = fallbackRef.current;
-      if (fallback && root.contains(fallback) && isFocusAvailable(fallback)) {
-        fallback.focus();
-        if (document.activeElement === fallback) return;
-      }
+      if (!fallbackRef && keys.includes(previous.key)) return;
+      owner.current = undefined;
+      if (!fallbackRef) return;
+      if (focusFallback()) return;
       if (import.meta.env.DEV)
         throw new Error('Focus recovery requires a connected, focusable fallback within its root.');
       root.focus();
@@ -146,5 +154,5 @@ export function useFocusRecovery<K extends string>({
 
   useLayoutEffect(() => releaseBinding, [releaseBinding]);
 
-  return { itemRef };
+  return { itemRef, focusFallback };
 }

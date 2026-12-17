@@ -311,7 +311,10 @@ pub(in crate::agent_manager::relay) async fn serve_runtime_update(
     if !valid_hint(&hint) {
         return StatusCode::BAD_REQUEST;
     }
-    if let Err(status) = inbound.owns(&relay, sandbox_shard_id(hint.sandbox_id.as_str())) {
+    if let Err(status) = inbound
+        .owns(&relay, sandbox_shard_id(hint.sandbox_id.as_str()))
+        .await
+    {
         return status;
     }
     if !inbound.wake.runtime_updates.enqueue_local(hint) {

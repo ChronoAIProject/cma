@@ -30,7 +30,7 @@ impl StaleTurnProducer for ProducerWithoutReceipt {
     }
 }
 
-pub(crate) async fn assert_partial_does_not_request_stop(
+pub(crate) async fn assert_unsealed_probe(
     store: Arc<MongoSandboxStore>,
     manager: Arc<OwnershipCoordinator>,
     owner: &Arc<Authority>,
@@ -49,7 +49,7 @@ pub(crate) async fn assert_partial_does_not_request_stop(
         .await
         .unwrap()
     else {
-        panic!("expected a partial candidate eligible for a receipt read");
+        panic!("expected a candidate eligible for a receipt read");
     };
     let agent = evidence.snapshot.agent.clone();
     let (_send, receive) = tokio::sync::mpsc::channel(1);
@@ -73,15 +73,18 @@ pub(crate) async fn assert_partial_does_not_request_stop(
         .unwrap();
 
     let producer = ProducerWithoutReceipt::default();
-    assert_eq!(
-        worker
-            .try_terminal(candidate, now, target, evidence, &mut budget, |_| {
-                Some(&producer)
-            })
-            .await,
-        Err("output_uncommitted")
-    );
+    let result = worker
+        .try_terminal(candidate, now, target, evidence, &mut budget, |_| {
+            Some(&producer)
+        })
+        .await;
+    if candidate.interrupt.is_some() {
+        assert_eq!(result, Err("producer_stop_pending"));
+        assert_eq!(producer.stops.load(Ordering::Relaxed), 1);
+    } else {
+        assert_eq!(result, Err("output_uncommitted"));
+        assert_eq!(producer.stops.load(Ordering::Relaxed), 0);
+    }
     assert_eq!(producer.reads.load(Ordering::Relaxed), 1);
-    assert_eq!(producer.stops.load(Ordering::Relaxed), 0);
     assert_eq!(store.get_agent(&agent.id).await.unwrap().unwrap(), agent);
 }

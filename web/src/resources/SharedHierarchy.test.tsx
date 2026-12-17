@@ -8,12 +8,14 @@ import { agentClient } from '../test/agent';
 import { renderAgentRoute } from '../test/renderAgentRoute';
 import { WIRE_SANDBOX_DETAIL } from '../test/rest';
 import { chooseOption, expandNavigationFilters } from '../test/select';
+import { renderWithQueryClient } from '../test/query';
 import { loadSandbox, loadWorkspace } from './loadHierarchy';
 import { ScopedNavigation as ScopedNavigationTree } from './ScopedNavigation';
 import { useNavigationScope } from './NavigationScope';
 import { useState, type ComponentProps } from 'react';
 import type { AppRoute } from '../routing/routes';
 import { SandboxAccessPage } from './SandboxAccessPage';
+import { WorkspaceContents } from './WorkspaceContents';
 import { agent, at, fixture, sandbox, workspace, worktree } from './SharedHierarchy.fixture';
 
 it('opens a shared Sandbox using safe metadata and loads a Workspace only when expanded', async () => {
@@ -276,7 +278,7 @@ it('pages shared navigation without parent reads and clears it on revocation', a
       personal={<p>Personal tree</p>}
     />,
   );
-  await screen.findByText('No Agents match this scope and status on this page.');
+  await screen.findByText('No shared tasks');
   const user = userEvent.setup();
   await user.click(screen.getByRole('button', { name: 'Next Agents' }));
   await screen.findByRole('link', { name: /Narrow shared Agent/ });
@@ -284,7 +286,7 @@ it('pages shared navigation without parent reads and clears it on revocation', a
   tree.getByRole('treeitem', { name: /Narrow shared Agent/ }).focus();
   await user.keyboard('r');
   expect(tree.getByRole('treeitem', { name: /Review Agent/ })).toHaveFocus();
-  expect(screen.getByRole('link', { name: 'All authorized Agents' })).toHaveAttribute(
+  expect(screen.getByRole('link', { name: 'View all shared tasks' })).toHaveAttribute(
     'href',
     '/shared/agents',
   );
@@ -297,7 +299,7 @@ it('pages shared navigation without parent reads and clears it on revocation', a
   revoked = true;
   await user.click(screen.getByRole('button', { name: 'Refresh Agents' }));
   expect(screen.queryByText('Narrow shared Agent')).not.toBeInTheDocument();
-  await screen.findByText('Access removed');
+  await screen.findByText('Couldn’t load tasks');
 });
 
 it('shows an Agent-only share only in Agents view while preserving shared Sandbox children', async () => {
@@ -406,16 +408,27 @@ it('uses the Personal tree rows for organization links, selected state and keybo
   expect(screen.queryByRole('button', { name: /Options for/ })).not.toBeInTheDocument();
 });
 
-it('collapses a revoked Workspace after rechecking its parent without retrying the denied branch', async () => {
+it('withdraws a revoked Workspace from a collapsed branch and refreshes its parent once', async () => {
   const test = fixture();
   const original = test.fetch.getMockImplementation()!;
+  const sibling = {
+    ...workspace,
+    id: 'wks_sibling',
+    name: 'Sibling directory',
+    status: 'preparing',
+  };
   let workspaceDenied = false;
   let deniedReads = 0;
+  let parentReads = 0;
   test.fetch.mockImplementation(async (input) => {
-    if (
-      workspaceDenied &&
-      new URL(String(input)).pathname === `/api/v1/resource-access/workspace/${workspace.id}`
-    ) {
+    const path = new URL(String(input)).pathname;
+    if (path === `/api/v1/sandboxes/${sandbox.id}`) {
+      parentReads++;
+      return Response.json({ ...sandbox, workspaces: [workspace, sibling] });
+    }
+    if (path === `/api/v1/workspaces/${sibling.id}`)
+      return Response.json({ ...sibling, agents: [], worktrees: [] });
+    if (workspaceDenied && path === `/api/v1/resource-access/workspace/${workspace.id}`) {
       deniedReads += 1;
       return Response.json(
         { code: 'resource_not_found', detail: 'Workspace access removed' },
@@ -424,25 +437,36 @@ it('collapses a revoked Workspace after rechecking its parent without retrying t
     }
     return original(input);
   });
-  render(
-    <ScopedNavigation
-      client={test.sdk}
-      scope="organization:org_research"
-      personal={<p>Personal tree</p>}
-      onNavigate={test.navigate}
-    />,
+  const { container } = renderWithQueryClient(
+    <>
+      <ScopedNavigation
+        client={test.sdk}
+        scope="organization:org_research"
+        personal={<p>Personal tree</p>}
+        onNavigate={test.navigate}
+      />
+      <WorkspaceContents client={test.sdk} id={workspace.id} onNavigate={test.navigate} />
+    </>,
   );
   const actor = userEvent.setup();
   await actor.click(await screen.findByRole('button', { name: `Expand ${sandbox.name}` }));
-  await screen.findByRole('link', { name: new RegExp(agent.title) });
-  await actor.click(screen.getByRole('button', { name: `Collapse ${sandbox.name}` }));
+  const nav = within(screen.getByRole('tree'));
+  await nav.findByRole('link', { name: new RegExp(workspace.name) });
+  const collapse = nav.queryByRole('button', { name: `Collapse ${workspace.name}` });
+  if (collapse) await actor.click(collapse);
+  expect(nav.getByRole('button', { name: `Expand ${workspace.name}` })).toBeInTheDocument();
+  expect(parentReads).toBe(1);
   workspaceDenied = true;
-  await actor.click(screen.getByRole('button', { name: `Expand ${sandbox.name}` }));
-  await screen.findByRole('button', { name: `Expand ${workspace.name}` });
-  expect(deniedReads).toBe(1);
-  expect(screen.queryByRole('link', { name: new RegExp(agent.title) })).not.toBeInTheDocument();
-  expect(screen.getByRole('link', { name: new RegExp(sandbox.name) })).toBeInTheDocument();
-  await actor.click(screen.getByRole('button', { name: 'Refresh organization' }));
-  await screen.findByRole('button', { name: `Expand ${workspace.name}` });
+  await actor.click(await screen.findByRole('button', { name: 'Refresh Workspace access' }));
+  await screen.findByRole('heading', { name: 'Workspace unavailable' });
+  await waitFor(() => expect(parentReads).toBe(2));
+  expect(container.innerHTML).not.toContain(workspace.name);
+  expect(container.innerHTML).not.toContain(agent.title);
+  expect(nav.getByRole('link', { name: new RegExp(sandbox.name) })).toBeInTheDocument();
+  expect(nav.getByRole('link', { name: new RegExp(sibling.name) })).toBeInTheDocument();
+  await actor.click(nav.getByRole('button', { name: `Collapse ${sandbox.name}` }));
+  await actor.click(nav.getByRole('button', { name: `Expand ${sandbox.name}` }));
+  await nav.findByRole('link', { name: new RegExp(sibling.name) });
+  expect(container.innerHTML).not.toContain(workspace.name);
   expect(deniedReads).toBe(1);
 });

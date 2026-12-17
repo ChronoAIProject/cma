@@ -127,13 +127,20 @@ it('handles dispatch winning a removal race without falling back to an active-tu
   const h = queuedHarness();
   const view = await open(h);
   h.cancelQueued.mockResolvedValueOnce(problem('queued_response_cancellation_not_admitted'));
-  h.listQueued.mockImplementation(async () => emptyQueue());
+  let publishEmptyQueue!: (response: Response) => void;
+  const discovery = new Promise<Response>((resolve) => {
+    publishEmptyQueue = resolve;
+  });
+  const reads = h.listQueued.mock.calls.length;
+  h.listQueued.mockImplementation(() => discovery);
   await act(async () => {
     await expect(
       view.result.current.queuedInputs!.remove(view.result.current.queuedInputs!.items[0]!),
     ).rejects.toThrow('queued_response_cancellation_not_admitted');
   });
   expect(view.result.current.queuedInputs?.items[0]?.needsRecovery).toBe(false);
+  await waitFor(() => expect(h.listQueued.mock.calls.length).toBeGreaterThan(reads));
+  await act(async () => publishEmptyQueue(emptyQueue()));
   await waitFor(() => expect(view.result.current.queuedInputs?.items).toHaveLength(0));
   expect(h.cancelQueued).toHaveBeenCalledOnce();
   expect(h.control).not.toHaveBeenCalled();
@@ -155,3 +162,25 @@ it('checks current identity before retaining or sending a queued removal', async
   expect(Object.keys(sessionStorage).some((key) => key.includes(':queued-inputs:'))).toBe(false);
   view.unmount();
 });
+
+it.each(['bob', undefined])(
+  'discards a queued removal receipt if the account becomes %s during dispatch',
+  async (account) => {
+    const h = queuedHarness();
+    const view = await open(h);
+    h.cancelQueued.mockImplementationOnce(async (id, init) => {
+      h.currentUser.mockResolvedValue(account);
+      return json(queuedReceipt(id, JSON.parse(String(init?.body))));
+    });
+    await act(async () => {
+      await expect(
+        view.result.current.queuedInputs!.remove(view.result.current.queuedInputs!.items[0]!),
+      ).rejects.toThrow();
+    });
+    expect(h.cancelQueued).toHaveBeenCalledOnce();
+    expect(view.result.current.state.status).toBe('error');
+    expect(view.result.current.state).not.toHaveProperty('conversation');
+    expect(sessionStorage.length).toBe(0);
+    view.unmount();
+  },
+);

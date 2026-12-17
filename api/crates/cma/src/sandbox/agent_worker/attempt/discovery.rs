@@ -135,19 +135,29 @@ impl StartupDiscovery {
 }
 
 impl AgentWorker {
+    #[cfg(test)]
     pub(crate) async fn due_work_in(
         &self,
         now: SystemTime,
         limit: u16,
         scope: &WorkScope<'_>,
     ) -> Result<Vec<ScopedCandidate<AgentId>>, SandboxStoreError> {
+        self.due_page_in(now, limit, scope).await.map(|page| page.0)
+    }
+
+    pub(in crate::sandbox) async fn due_page_in(
+        &self,
+        now: SystemTime,
+        limit: u16,
+        scope: &WorkScope<'_>,
+    ) -> Result<(Vec<ScopedCandidate<AgentId>>, bool), SandboxStoreError> {
         if limit == 0 || limit > layer2_core::sandbox::store::MAX_PAGE_SIZE {
             return Err(SandboxStoreError::InvalidPage);
         }
         let mut discovery = self.startup_discovery.lock().await;
         if scope.buckets.is_empty() {
             *discovery = StartupDiscovery::default();
-            return Ok(Vec::new());
+            return Ok((Vec::new(), false));
         }
         discovery.enter(scope);
         let operations = self
@@ -166,54 +176,44 @@ impl AgentWorker {
             startup: StartupWorkFilter::All,
             acquisition_cooldowns: (!cooldowns.is_empty()).then_some(&cooldowns),
         };
-        // Rotate the first lane so single-slot polls also service every kind
-        // of work. A larger page reserves one slot for each unvisited lane.
-        let mut lanes = DISCOVERY_LANES;
-        lanes.rotate_left(discovery.next_lane);
-        discovery.next_lane = (discovery.next_lane + 1) % lanes.len();
-        let mut due = Vec::with_capacity(usize::from(limit));
-        let mut seen = std::collections::BTreeSet::new();
-        for (index, lane) in lanes.into_iter().enumerate() {
-            let remaining = usize::from(limit) - due.len();
-            if remaining == 0 {
-                break;
-            }
-            let reserved = lanes.len() - index - 1;
-            let allowance = u16::try_from(remaining.saturating_sub(reserved).max(1))
-                .map_err(|_| SandboxStoreError::InvalidPage)?;
-            let candidates = match lane {
+        // Advance before each read so a failed or timed-out lane cannot
+        // monopolize discovery. Hand off ready work before the next read.
+        let first = discovery.next_lane;
+        let count = DISCOVERY_LANES.len();
+        for index in first..first + count {
+            discovery.next_lane = (index + 1) % count;
+            let candidates = match DISCOVERY_LANES[index % count] {
                 DiscoveryLane::Control => {
                     operations
                         .effects
                         .controls
-                        .due_control_in(scope, now, allowance, &Default::default())
+                        .due_control_in(scope, now, limit, &Default::default())
                         .await?
                 }
                 DiscoveryLane::Startup => {
                     discovery
-                        .startup_page(self, scope, now, allowance, startup_filter)
+                        .startup_page(self, scope, now, limit, startup_filter)
                         .await?
                 }
                 DiscoveryLane::Skill => {
                     self.dependencies
                         .store
-                        .due_skills_in(scope, now, allowance, &holds)
+                        .due_skills_in(scope, now, limit, &holds)
                         .await?
                 }
             };
-            if candidates.len() > usize::from(allowance)
+            if candidates.len() > usize::from(limit)
                 || candidates.iter().any(|candidate| !scope.accepts(candidate))
             {
                 return Err(SandboxStoreError::InvalidTransaction(
                     "Invalid scoped Agent work page",
                 ));
             }
-            due.extend(
-                candidates
-                    .into_iter()
-                    .filter(|candidate| seen.insert(candidate.id.clone())),
-            );
+            if !candidates.is_empty() {
+                // A continuation can only move forward within one sweep.
+                return Ok((candidates, index + 1 < count));
+            }
         }
-        Ok(due)
+        Ok((Vec::new(), false))
     }
 }

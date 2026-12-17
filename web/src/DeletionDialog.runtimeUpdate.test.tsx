@@ -63,7 +63,9 @@ it('confirms a freshly read parked update using the existing deletion command', 
   );
   await actor.click(confirm);
   expect(deleteSandbox).toHaveBeenCalledExactlyOnceWith('sbx_1', { idempotencyKey: initial.key });
-  expect(await screen.findByRole('dialog', { name: 'Deleting Sandbox' })).toBeInTheDocument();
+  expect(
+    await screen.findByRole('dialog', { name: 'Sandbox deletion status' }),
+  ).toBeInTheDocument();
   expect(screen.queryByRole('dialog', { name: 'Sandbox deleted' })).not.toBeInTheDocument();
   expect(updateSandboxRuntime).not.toHaveBeenCalled();
 });
@@ -142,7 +144,9 @@ it.each([
   const actor = userEvent.setup();
   await actor.click(await screen.findByRole('checkbox'));
   await actor.click(screen.getByRole('button', { name: 'Request deletion' }));
-  expect(await screen.findByRole('alert')).toHaveTextContent(failure.message);
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'The request could not be confirmed. Check its current status.',
+  );
   expect(restoreDeletion('owner')).toEqual(initial);
   expect(deleteSandbox).toHaveBeenCalledOnce();
   expect(screen.queryByRole('dialog', { name: 'Sandbox deleted' })).not.toBeInTheDocument();

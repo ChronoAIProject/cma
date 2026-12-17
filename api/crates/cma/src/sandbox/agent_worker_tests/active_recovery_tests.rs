@@ -15,7 +15,7 @@ async fn fixture(
     chunks: u64,
     bounded: bool,
     policy: Policy,
-    hold_handshake: bool,
+    hold_ready: bool,
 ) -> (
     Harness,
     Agent,
@@ -23,14 +23,14 @@ async fn fixture(
     Arc<transport::Journal>,
     tokio::task::JoinHandle<()>,
 ) {
-    fixture_with_settings(chunks, bounded, policy, hold_handshake, false).await
+    fixture_with_settings(chunks, bounded, policy, hold_ready, false).await
 }
 
 async fn fixture_with_settings(
     chunks: u64,
     bounded: bool,
     policy: Policy,
-    hold_handshake: bool,
+    hold_ready: bool,
     configured: bool,
 ) -> (
     Harness,
@@ -160,7 +160,7 @@ async fn fixture_with_settings(
         .registry
         .published_target_is_attached(&Harness::target(&agent)));
     let (backend, journal, server) =
-        transport::start(&h, agent.clone(), chunks, bounded, policy, hold_handshake).await;
+        transport::start(&h, agent.clone(), chunks, bounded, policy, hold_ready).await;
     h.adapter = super::ledger_hold_tests::receiver_adapter(&h, backend.clone()).await;
     (h, agent, backend, journal, server)
 }
@@ -273,6 +273,15 @@ async fn start_recovery(
     agent: &Agent,
     fence: u64,
 ) -> tokio::task::JoinHandle<Result<(), String>> {
+    start_recovery_before_publish(h, agent, fence, std::future::ready(())).await
+}
+
+async fn start_recovery_before_publish(
+    h: &Harness,
+    agent: &Agent,
+    fence: u64,
+    before_publish: impl std::future::Future<Output = ()> + Send + 'static,
+) -> tokio::task::JoinHandle<Result<(), String>> {
     let target = Harness::target(agent);
     let (request, mut identity) = attachment_request(h, agent, fence).await;
     identity.stream_id = Some(uuid::Uuid::parse_str(transport::STREAM).unwrap());
@@ -308,6 +317,7 @@ async fn start_recovery(
             if let Some(settings) = settings {
                 channel.input.send(settings.runtime_input()).await?;
             }
+            before_publish.await;
             Ok::<_, AdapterError>(channel)
         };
         let channel = tokio::select! {
@@ -351,7 +361,7 @@ async fn active_recovery_drains_retained_backlog_with_the_worker_consumer() {
             .unwrap();
         tokio::time::timeout(Duration::from_secs(5), async {
             loop {
-                if journal.acked.lock().unwrap().last() == Some(&(chunks + 3)) {
+                if journal.acked.lock().unwrap().last() == Some(&(chunks + 1)) {
                     break;
                 }
                 tokio::task::yield_now().await;
@@ -379,7 +389,7 @@ async fn active_recovery_drains_retained_backlog_with_the_worker_consumer() {
         assert_eq!(first.state, FirstMessageDelivery::Completed);
         assert_eq!(
             *journal.acked.lock().unwrap(),
-            (1..=chunks + 3).collect::<Vec<_>>()
+            (1..=chunks + 1).collect::<Vec<_>>()
         );
         let logs = h.store.agent_log(&original.id, 0, 200).await.unwrap();
         assert_eq!(
@@ -409,7 +419,7 @@ async fn active_recovery_drains_retained_backlog_with_the_worker_consumer() {
 async fn acknowledged(journal: &transport::Journal) {
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
-            if journal.acked.lock().unwrap().last() == Some(&(journal.chunks + 3)) {
+            if journal.acked.lock().unwrap().last() == Some(&(journal.chunks + 1)) {
                 break;
             }
             tokio::task::yield_now().await;
@@ -458,7 +468,7 @@ async fn active_recovery_keeps_pending_record_through_handoff_and_commit_retry()
         );
         assert_eq!(
             *journal.acked.lock().unwrap(),
-            (1..=chunks + 3).collect::<Vec<_>>()
+            (1..=chunks + 1).collect::<Vec<_>>()
         );
         use layer3_adapter::hosted::HostedControlTransport as _;
         backend.transport.retire(&h.runtime).await.unwrap();
@@ -503,7 +513,13 @@ async fn active_recovery_cancellation_and_fence_leave_output_for_the_successor()
     for cancel in [true, false] {
         let (mut h, original, backend, journal, server) = fixture(600, true, Legacy, false).await;
         let gate = recorder::install(&mut h, 1, 1);
-        let run = start_recovery(&h, &original, recovery_fence(&original)).await;
+        let run = start_recovery_before_publish(
+            &h,
+            &original,
+            recovery_fence(&original),
+            std::future::pending(),
+        )
+        .await;
         tokio::time::timeout(Duration::from_secs(5), gate.entered.notified())
             .await
             .unwrap();
@@ -550,7 +566,7 @@ async fn active_recovery_consumes_backlog_while_replaying_persisted_settings() {
         .unwrap()
         .unwrap();
     tokio::time::timeout(Duration::from_secs(5), async {
-        while journal.acked.lock().unwrap().last() != Some(&606) {
+        while journal.acked.lock().unwrap().last() != Some(&604) {
             tokio::task::yield_now().await;
         }
     })
@@ -559,7 +575,6 @@ async fn active_recovery_consumes_backlog_while_replaying_persisted_settings() {
     assert_eq!(
         *journal.requests.lock().unwrap(),
         [
-            "session/set_mode",
             "session/set_model",
             "session/set_config_option",
             "session/set_mode"

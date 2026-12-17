@@ -9,6 +9,7 @@ import {
 } from '@cma/client';
 import { AsyncStatus } from '../../ui/AsyncStatus';
 import { Button } from '../../ui/Button';
+import actions from '../ServiceActions.module.css';
 import { Form } from '../../ui/Form';
 import { recoverFocus } from '../../ui/plate';
 import { object, records, text, type Fields } from '../channelForm/model';
@@ -306,6 +307,8 @@ export function Wizard({
                 <li key={index} id={summaryId + '-' + index}>
                   {pointer ? (
                     <Button
+                      variant="ghost"
+                      size="sm"
                       onClick={() =>
                         show(owningStep(pointer), {
                           path: pointer,
@@ -351,9 +354,11 @@ export function Wizard({
                     </AsyncStatus>
                   )}
                   {['missing', 'unavailable'].includes(defaultModel.status) && (
-                    <AsyncStatus as="div" live="polite">
+                    <AsyncStatus as="div" live="polite" className={actions.retryNotice}>
                       Choose a model to continue.
-                      <Button onClick={defaultModel.retry}>Retry default model</Button>
+                      <Button variant="outline" size="sm" onClick={defaultModel.retry}>
+                        Retry default model
+                      </Button>
                     </AsyncStatus>
                   )}
                 </>
@@ -372,13 +377,20 @@ export function Wizard({
           </ValidationMessageScope>
         </fieldset>
         {feedback}
-        {pending && !busy && onCancel && <Button onClick={onCancel}>Cancel</Button>}
+        {pending && !busy && onCancel && (
+          <Button variant="outline" onClick={onCancel}>
+            Cancel
+          </Button>
+        )}
       </div>
       <div className="studio-wizard__footer">
         {step === 'connect' ? (
-          <Button onClick={onCancel}>Cancel</Button>
+          <Button variant="outline" onClick={onCancel}>
+            Cancel
+          </Button>
         ) : (
           <Button
+            variant="outline"
             disabled={pending || busy}
             onClick={() => show(step === 'agent' ? 'connect' : 'agent')}
           >

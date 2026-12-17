@@ -131,20 +131,6 @@ impl Harness {
         self.store.get_sandbox(id).await.unwrap().unwrap()
     }
 
-    pub(super) async fn run(&self, id: &SandboxId, now: SystemTime) {
-        assert!(self.worker.run_one(id, now).await.unwrap());
-    }
-
-    pub(super) async fn drive_active(&self, id: &SandboxId, now: SystemTime) -> Sandbox {
-        loop {
-            let sandbox = self.stored(id).await;
-            if sandbox.status == SandboxStatus::Active {
-                return sandbox;
-            }
-            self.run(id, now).await;
-        }
-    }
-
     pub(super) fn worker_with_policy_source(
         &self,
         holder: &str,
@@ -272,14 +258,17 @@ pub(in crate::sandbox) mod fenced_mongo {
                 .server_time_ms()
                 .await
                 .unwrap();
+            let kind = MajorOpKind::ReviveSandbox;
             let admitted_ms = match timing {
                 LeaseTiming::ActiveBudget => now_ms,
-                LeaseTiming::ElapsedBudget | LeaseTiming::ExpiredLease => now_ms - 91_000,
+                LeaseTiming::ElapsedBudget | LeaseTiming::ExpiredLease => {
+                    now_ms - i64::try_from(kind.hard_deadline().as_millis()).unwrap() - 1_000
+                }
             };
             let mut lease = ActiveOpLease::successor(
                 None,
                 "revive-fixture".into(),
-                MajorOpKind::ReviveSandbox,
+                kind,
                 "fixture-owner-a".into(),
                 admitted_ms,
             )

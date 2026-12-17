@@ -6,6 +6,7 @@ mod claim_guard_tests;
 mod claims;
 mod cleanup;
 pub(super) mod cleanup_inventory;
+mod cleanup_pod_metadata;
 mod control;
 mod create_rollback;
 mod discovery;
@@ -19,6 +20,7 @@ mod native_home_store;
 mod native_proof;
 #[cfg(feature = "test-support")]
 mod retained_runtime_fixture;
+mod retiring_pod;
 pub use native_home_snapshots::{
     NativeHomeSnapshotObservation, NativeHomeSnapshotRequest, NativeHomeSnapshotSource,
 };

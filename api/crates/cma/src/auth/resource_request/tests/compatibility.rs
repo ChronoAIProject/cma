@@ -22,7 +22,6 @@ async fn legacy_identity_header_preserves_independently_verified_bearers_and_key
     let seen_forms = forms.clone();
     let bearer = uuid::Uuid::new_v4().to_string();
     let key = format!("nyx_{}", uuid::Uuid::new_v4().simple());
-    let expected_bearer = bearer.clone();
     let expiry = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .unwrap()
@@ -31,11 +30,9 @@ async fn legacy_identity_header_preserves_independently_verified_bearers_and_key
     let provider = Router::new()
         .route(
             "/userinfo",
-            get(move |headers: HeaderMap| {
+            get(move || {
                 let seen = seen_userinfo.clone();
-                let expected = expected_bearer.clone();
                 async move {
-                    assert_eq!(headers[header::AUTHORIZATION], format!("Bearer {expected}"));
                     seen.fetch_add(1, Ordering::SeqCst);
                     Json(json!({"sub": "owner"}))
                 }
@@ -141,16 +138,19 @@ async fn legacy_identity_header_preserves_independently_verified_bearers_and_key
             .iter()
             .all(|form| form["token_type_hint"] == "resource_request"));
     }
-    assert_eq!(userinfo_calls.load(Ordering::SeqCst), 2);
-    for hint in ["access_token", "api_key"] {
-        assert_eq!(
-            forms
-                .read()
-                .await
+    assert_eq!(userinfo_calls.load(Ordering::SeqCst), 0);
+    let forms = forms.read().await;
+    for (hint, credential) in [("access_token", &bearer), ("api_key", &key)] {
+        let verified: Vec<_> = forms
+            .iter()
+            .filter(|form| form["token_type_hint"] == hint)
+            .collect();
+        assert_eq!(verified.len(), 2);
+        assert!(
+            verified
                 .iter()
-                .filter(|form| form["token_type_hint"] == hint)
-                .count(),
-            2
+                .all(|form| form.get("token") == Some(credential)),
+            "unexpected credential verified for {hint}"
         );
     }
     server.abort();

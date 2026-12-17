@@ -421,7 +421,7 @@ pub(in crate::store) async fn retirement_inventory(
         .map_err(debt_writer_error)?;
     }
     let detached = detached_home::unpublished(parent, &sandbox, adopted_pool_claim.as_deref())?;
-    inventory.home = historical.unpaid_homes(&sandbox, detached.as_ref())?;
+    inventory.home = historical.unpaid_homes(&sandbox, detached.as_ref(), parent)?;
     Ok(inventory)
 }
 

@@ -159,7 +159,7 @@ impl AgentWorker {
                     Ok(installed)
                 }
                 Err(AttachmentFailure::Store(SandboxStoreError::Conflict)) => Ok(false),
-                Err(AttachmentFailure::InspectionUnavailable(_)) if authority.is_current() => {
+                Err(AttachmentFailure::RetryAttachment(_)) if authority.is_current() => {
                     self.record_retained_refusal(
                         store,
                         retry,

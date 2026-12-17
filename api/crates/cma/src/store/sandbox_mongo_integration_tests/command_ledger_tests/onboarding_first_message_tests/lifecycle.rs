@@ -82,6 +82,7 @@ impl LifecycleHarness {
                 .await
                 .unwrap(),
         );
+        store.install_sandbox_admission_routing_fixture().unwrap();
         let operations = Arc::new(
             crate::store::MongoAgentLifecycleStore::open(db)
                 .await
@@ -201,6 +202,7 @@ impl LifecycleHarness {
             bound_at: now.clone(),
         });
         sandbox.lifecycle.runtime_generation_high_water = 1;
+        fixture::bind_fixture_runtime(&mut sandbox);
         assert_eq!(sandbox.status, SandboxStatus::Provisioning);
         sandbox.revision = previous.checked_add(1).unwrap();
         sandbox.updated_at.clone_from(&now);
@@ -208,21 +210,42 @@ impl LifecycleHarness {
             .save_sandbox(previous, sandbox.clone())
             .await
             .unwrap();
+        // Create owns the first Workspace until publication. A separate
+        // Workspace worker cannot claim this reserved profile child.
+        use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
+        use layer2_core::sandbox::store::WorkspaceStore;
+        use layer2_core::sandbox::WorkspaceStatus;
         let mut workspace = self
             .store
             .get_workspace(&agent.workspace_id)
             .await
             .unwrap()
             .unwrap();
-        let previous = workspace.revision;
+        let mut session = self.db.client().start_session().await.unwrap();
+        start_transaction(&mut session).await.unwrap();
+        let parent = self
+            .store
+            .sandboxes
+            .find_one(doc! {"_id": sandbox.id.as_str()})
+            .session(&mut session)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(MongoSandboxStore::create_owns_workspace(
+            &parent, &workspace
+        ));
         workspace.record_resolved_commit("a".repeat(40)).unwrap();
         workspace
             .transition(WorkspaceStatus::Ready, now.clone(), None)
             .unwrap();
         self.store
-            .save_workspace(previous, workspace)
+            .publish_cold_workspace(&mut session, &parent, &workspace)
             .await
             .unwrap();
+        assert!(matches!(
+            commit_transaction(&mut session).await,
+            CommitOutcome::Committed
+        ));
         let previous = sandbox.revision;
         sandbox
             .transition(SandboxStatus::Active, now, None)

@@ -7,6 +7,7 @@ import type {
   CmaWebClient,
 } from '../api/client';
 import { ConnectionWizard, RepositoryConnectionRepair } from '../connections/ConnectionWizard';
+import { connectionCopy } from '../vocabulary/connect';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
 import { IconAgentPresetOutline16 } from '../ui/icons';
@@ -60,8 +61,8 @@ function AgentLifecycleForm({
   // The action that opened this dialog fixes its destination. The global action
   // always provisions a new Sandbox; contextual actions keep their exact parent.
   const lifecycle = useLifecycleIntent(client, viewerId, workspaceId, sandboxId);
-  const capacity = useSandboxCapacity(client, viewerId);
   const newEnvironment = !workspaceId && !sandboxId;
+  const capacity = useSandboxCapacity(client, viewerId, newEnvironment);
   const [checkingCapacity, setCheckingCapacity] = useState(false);
   const mounted = useRef(true);
   useEffect(() => {
@@ -383,6 +384,7 @@ function AgentLifecycleForm({
           target={connectionRequest.target}
           expectedOwner={viewerId}
           presentation="dialog"
+          description={connectionCopy.continueAutomatically}
           onReady={() => {
             lifecycle.setConnection(undefined);
             void lifecycle.submit();

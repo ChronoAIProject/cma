@@ -40,7 +40,7 @@ it('retains an unsaved file draft when write access is withdrawn but read access
     },
   });
   test.show();
-  await userEvent.click(await screen.findByRole('button', { name: 'Show Agent computer' }));
+  await userEvent.click(await screen.findByRole('button', { name: 'Show Agent files' }));
   await userEvent.click(screen.getByRole('tab', { name: 'Files' }));
   await userEvent.click(await screen.findByRole('button', { name: 'notes.txt' }));
   const editor = await screen.findByRole('textbox', { name: 'Contents of notes.txt' });
@@ -68,6 +68,7 @@ it('opens a narrow shared deep link without private ancestry, runtime or persona
   expect(screen.getByRole('note')).toHaveTextContent('Shared by Alex Chen');
   expect(screen.getByRole('note')).toHaveTextContent('View-only access');
   expect(screen.queryByRole('button', { name: 'Permission mode' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /^Model and reasoning effort:/ })).toBeNull();
   for (const read of [
     test.readAgent,
     test.readWorkspace,
@@ -96,21 +97,22 @@ it('allows a writable shared Agent to change settings and checks current access 
   });
   test.show();
   const user = userEvent.setup();
-  await user.click(await screen.findByRole('button', { name: /^Agent settings:/ }));
+  const permission = await screen.findByRole('button', { name: 'Permission mode' });
   expect(screen.getByRole('note')).toHaveTextContent('View and write access');
-  await user.click(screen.getByRole('button', { name: 'Permission mode' }));
+  await user.click(permission);
   await user.click(screen.getByRole('menuitemradio', { name: 'Guarded' }));
   await user.click(screen.getByRole('button', { name: 'Apply settings' }));
   await screen.findByText('Settings applied to this Agent.');
   expect(update).toHaveBeenCalledOnce();
   expect(update.mock.calls[0]?.[1]).toMatchObject({ permission_mode: 'guarded' });
-  await user.click(screen.getByRole('button', { name: 'Permission mode' }));
+  await user.click(permission);
   await user.click(screen.getByRole('menuitemradio', { name: 'Autonomous' }));
   test.state.capabilities = ['view_details', 'view_history'];
   await user.click(screen.getByRole('button', { name: 'Apply settings' }));
   await screen.findByText(/Your current access does not allow interaction/);
   expect(update).toHaveBeenCalledOnce();
   expect(screen.queryByRole('button', { name: 'Permission mode' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /^Model and reasoning effort:/ })).toBeNull();
 });
 
 it('allows current admin interaction through the public SDK and removes it on downgrade', async () => {
@@ -118,6 +120,10 @@ it('allows current admin interaction through the public SDK and removes it on do
   test.show();
   const user = userEvent.setup();
   const composer = await screen.findByRole('textbox', { name: 'Message' });
+  const form = within(screen.getByRole('form', { name: 'Message Agent' }));
+  expect(form.getByRole('button', { name: /^Context usage:/ })).toBeVisible();
+  expect(form.queryByRole('button', { name: /^Model and reasoning effort:/ })).toBeNull();
+  expect(form.queryByRole('button', { name: 'Permission mode' })).toBeNull();
   await user.type(composer, 'Review as the current admin');
   await user.click(screen.getByRole('button', { name: 'Send message' }));
   await waitFor(() =>
@@ -145,7 +151,9 @@ it('clears a revoked shared page and aborts its open stream without signing out'
   await waitFor(() => expect(streams.length).toBe(1));
   test.state.revoked = true;
   await userEvent.setup().click(await screen.findByRole('button', { name: 'Refresh access' }));
-  expect(await screen.findByRole('heading', { name: 'Agent unavailable' })).toBeInTheDocument();
+  expect(
+    await screen.findByRole('heading', { name: 'Task unavailable in this account' }),
+  ).toBeInTheDocument();
   expect(screen.queryByText(detail.title)).not.toBeInTheDocument();
   expect(streams.every((signal) => signal.aborted)).toBe(true);
   expect(screen.getByRole('button', { name: 'Account menu for Reader' })).toBeInTheDocument();
@@ -187,11 +195,10 @@ it('shares the authorized conversation observation with the computer and clears 
     replayAgent,
   });
   test.show();
-  await userEvent.click(await screen.findByRole('button', { name: 'Show Agent computer' }));
-  await userEvent.click(screen.getByRole('tab', { name: 'Operations' }));
+  await userEvent.click(await screen.findByRole('button', { name: /Ran 1 command/i }));
+  await userEvent.click(await screen.findByRole('button', { name: 'View in Operations' }));
   expect(await screen.findByText('shared-proof', { exact: true })).toBeInTheDocument();
-  await userEvent.click(screen.getByRole('tab', { name: 'Screen' }));
-  await userEvent.click(screen.getByRole('tab', { name: 'Operations' }));
+  expect(screen.queryByRole('tab', { name: 'Screen' })).toBeNull();
   expect(replayAgent).toHaveBeenCalledOnce();
   test.state.capabilities = ['view_details'];
   test.state.policy += 1;
@@ -281,10 +288,28 @@ it('refuses a send after shared access is revoked while history is still pending
   await user.type(composer, 'Do not submit after revocation');
   test.state.revoked = true;
   await user.click(screen.getByRole('button', { name: 'Send message' }));
-  await screen.findByRole('heading', { name: 'Agent unavailable' });
+  await screen.findByRole('heading', { name: 'Task unavailable in this account' });
   expect(test.fetch.mock.calls.some(([url]) => String(url).endsWith('/input'))).toBe(false);
   expect(screen.queryByRole('textbox', { name: 'Message' })).not.toBeInTheDocument();
   expect(historySignal?.aborted).toBe(true);
+});
+
+it('preserves the draft and withholds upstream details when a shared Agent command fails', async () => {
+  const test = fixture(['view_details', 'view_history', 'interact']);
+  const upstreamDetail = 'agent-1234567890abcdef1234567890abcdef: invalid authority';
+  vi.spyOn(test.sdk.agents, 'input').mockRejectedValueOnce(new Error(upstreamDetail));
+  test.show();
+  const user = userEvent.setup();
+  const composer = await screen.findByRole('textbox', { name: 'Message' });
+  await user.type(composer, 'Keep my draft');
+  await user.click(screen.getByRole('button', { name: 'Send message' }));
+  expect(
+    await screen.findByText(
+      'The action didn’t complete. Refresh the conversation to check its status.',
+    ),
+  ).toBeVisible();
+  expect(screen.queryByText(upstreamDetail)).not.toBeInTheDocument();
+  expect(composer).toHaveValue('Keep my draft');
 });
 
 registerSharedAgentReplayCases();

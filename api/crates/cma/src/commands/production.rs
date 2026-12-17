@@ -3,10 +3,7 @@ use std::sync::Arc;
 
 use layer2_core::{
     resource_access::ResourceAccessService,
-    sandbox::{
-        agent_io::{AgentCommandAuthorizer, AgentCommandWorkerStore},
-        AgentContextService, AgentOperationService,
-    },
+    sandbox::{agent_io::AgentCommandAuthorizer, AgentContextService, AgentOperationService},
 };
 
 use super::ResourceCommandExecution;
@@ -15,7 +12,7 @@ pub(crate) struct ProductionCommandDependencies {
     pub source_guard: Option<Arc<dyn layer2_core::sandbox::agent_io::CommandSourceGuard>>,
     pub authority: Arc<dyn AgentCommandAuthorizer>,
     pub access: Arc<ResourceAccessService>,
-    pub store: Arc<dyn AgentCommandWorkerStore>,
+    pub store: Arc<crate::store::MongoSandboxStore>,
     pub operations: Arc<AgentOperationService>,
     pub context: Arc<AgentContextService>,
 }

@@ -21,12 +21,12 @@ pub(super) fn plan_from(
         return vec![doc! {"$match":{"_id":{"$in":[]}}}];
     }
     let limit = agents.len();
-    let filter = ids(agents.iter().map(|agent| agent.id.as_str()));
     let mut pipeline = if captured {
         // These Agents were fully decoded from the preceding query in this
         // very same snapshot session. Fetch complete ancestry/evidence only.
         vec![doc! {"$match":{"_id":{"$in":[]}}}]
     } else {
+        let filter = ids(agents.iter().map(|agent| agent.id.as_str()));
         let mut rows = selection(filter, limit);
         rows.extend(frame("agent"));
         rows
@@ -34,6 +34,14 @@ pub(super) fn plan_from(
     // These identifiers are candidate hints only. Complete current records are
     // fetched on this snapshot; every Agent must still equal its selected row,
     // and every parent relationship is revalidated before anything is released.
+    let mut parents: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for agent in agents {
+        parents
+            .entry(agent.sandbox_id.as_str())
+            .or_default()
+            .push(agent.id.as_str());
+    }
+    let sandbox_ids = doc! {"_id":{"$in":parents.keys().copied().collect::<Vec<_>>()}};
     for (kind, filter, collection) in [
         (
             "worktree",
@@ -45,27 +53,12 @@ pub(super) fn plan_from(
             ids(agents.iter().map(|a| a.workspace_id.as_str())),
             store.workspaces,
         ),
-        (
-            "sandbox",
-            ids(agents.iter().map(|a| a.sandbox_id.as_str())),
-            store.sandboxes,
-        ),
-        (
-            "policy",
-            ids(agents.iter().map(|a| a.sandbox_id.as_str())),
-            store.resource_policies,
-        ),
+        ("sandbox", sandbox_ids.clone(), store.sandboxes),
+        ("policy", sandbox_ids, store.resource_policies),
     ] {
         let mut branch = selection(filter, limit);
         branch.extend(frame(kind));
         pipeline.push(doc! {"$unionWith":{"coll":collection.name(),"pipeline":branch}});
-    }
-    let mut parents: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-    for agent in agents {
-        parents
-            .entry(agent.sandbox_id.as_str())
-            .or_default()
-            .push(agent.id.as_str());
     }
     let mut shares = selection(
         share_filter(parents),

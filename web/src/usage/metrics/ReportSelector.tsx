@@ -1,6 +1,6 @@
 import { focusTarget } from '../../ui/focus';
 import { AsyncStatus } from '../../ui/AsyncStatus';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { ProtocolError, type UsageMetricReport } from '@cma/client';
 import { Button } from '../../ui/Button';
 import { IconChevronDownOutline14 } from '../../ui/icons/IconChevronDownOutline14';
@@ -11,6 +11,7 @@ import { useUsageResourceOptions } from '../../data/usageMembers';
 import { MetricsNotice } from './MetricsNotice';
 import type { MetricsClient, Selection } from './model';
 import { resourceLabelKey, useSelectedResourceLabel } from './selectedResourceLabel';
+import styles from './MetricFilters.module.css';
 
 /** Discovery is bounded and server-searched; no current table page defines the available choices. */
 export function ReportSelector({
@@ -35,6 +36,7 @@ export function ReportSelector({
   readonly unavailable?: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const [search, setSearch] = useState('');
   const [appliedSearch, setAppliedSearch] = useState('');
   const applySearch = () => setAppliedSearch(search.trim());
@@ -99,11 +101,19 @@ export function ReportSelector({
         event.preventDefault();
         event.stopPropagation();
         setOpen(false);
-        focusTarget(event.currentTarget.querySelector('button'), { preventScroll: true });
+        focusTarget(triggerRef.current, { preventScroll: true });
       }}
     >
-      <span className="usage-filter-label">{label}</span>
+      <div className={styles.header}>
+        <span className="usage-filter-label">{label}</span>
+        {kind === 'sandbox' && value && (
+          <Button variant="outline" size="sm" onClick={() => onChange('')}>
+            Clear Sandbox
+          </Button>
+        )}
+      </div>
       <Button
+        ref={triggerRef}
         variant="outline"
         placement="usage-discovery-control"
         aria-label={`${label}: ${selectedName}`}
@@ -116,11 +126,6 @@ export function ReportSelector({
         </span>
         <IconChevronDownOutline14 />
       </Button>
-      {kind === 'sandbox' && value && (
-        <Button size="sm" onClick={() => onChange('')}>
-          Clear Sandbox
-        </Button>
-      )}
       {kind === 'sandbox' && !unavailable && (
         <MetricsNotice
           failure={selected.error}
@@ -129,7 +134,7 @@ export function ReportSelector({
         />
       )}
       {open && (
-        <div>
+        <div className="usage-selector-panel">
           <Input
             aria-label={`Search ${label.toLowerCase()} choices`}
             value={search}
@@ -142,18 +147,21 @@ export function ReportSelector({
             maxLength={200}
             placeholder={kind === 'owner' ? 'Owner subject prefix' : 'Sandbox name or ID'}
           />
-          <Button size="sm" onClick={applySearch}>
-            Search {label.toLowerCase()} choices
-          </Button>
-          <Button
-            size="sm"
-            onClick={() => {
-              onChange('');
-              setOpen(false);
-            }}
-          >
-            {all}
-          </Button>
+          <div className="usage-metric-actions">
+            <Button variant="outline" size="sm" onClick={applySearch}>
+              Search {label.toLowerCase()} choices
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                onChange('');
+                setOpen(false);
+              }}
+            >
+              {all}
+            </Button>
+          </div>
           <MetricsNotice failure={report.error} onRetry={report.refresh} />
           {report.busy && (
             <AsyncStatus as="p" live="polite">
@@ -237,23 +245,27 @@ function ChoicePage({
               No matching {kind} choices.
             </AsyncStatus>
           )}
-          <Button
-            size="sm"
-            disabled={cursors.length === 1}
-            onClick={() => setCursors((previous) => previous.slice(0, -1))}
-          >
-            Previous choices
-          </Button>
-          <Button
-            size="sm"
-            disabled={!page.data.next}
-            onClick={() => {
-              const next = page.data?.next;
-              if (next && !cursors.includes(next)) setCursors((previous) => [...previous, next]);
-            }}
-          >
-            Next choices
-          </Button>
+          <div className="usage-metric-actions">
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={cursors.length === 1}
+              onClick={() => setCursors((previous) => previous.slice(0, -1))}
+            >
+              Previous choices
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={!page.data.next}
+              onClick={() => {
+                const next = page.data?.next;
+                if (next && !cursors.includes(next)) setCursors((previous) => [...previous, next]);
+              }}
+            >
+              Next choices
+            </Button>
+          </div>
         </>
       )}
     </>

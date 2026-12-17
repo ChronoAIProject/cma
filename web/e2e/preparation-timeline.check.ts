@@ -1,3 +1,5 @@
+import { createServer } from 'node:http';
+import { setTimeout as delay } from 'node:timers/promises';
 import { expect, test } from '@playwright/test';
 import { acceptedAt, preparationFixture } from './preparation-simplification.fixture';
 
@@ -13,8 +15,8 @@ for (const theme of ['light', 'dark'] as const) {
     test(`LOCAL setup elapsed survives status interruption and Agent retry at ${width}px in ${theme}`, async ({
       page,
       baseURL,
-    }) => {
-      await page.setViewportSize({ width, height: 900 });
+    }, info) => {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
       await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
       await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
       await page.clock.install({ time: at(7) });
@@ -33,6 +35,8 @@ for (const theme of ['light', 'dark'] as const) {
       await page.getByLabel('Your task', { exact: true }).fill('Synthetic setup recovery');
       await page.getByRole('button', { name: 'Start task', exact: true }).press('Enter');
       const preparation = page.getByRole('region', { name: 'Task preparation', exact: true });
+      const setupDetails = preparation.getByText('Setup details', { exact: true });
+      await setupDetails.click();
       const elapsed = preparation.getByText(/^Setup elapsed:/);
       await expect(elapsed).toBeVisible();
       local.bind();
@@ -40,29 +44,53 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(
         preparation.getByText('Synthetic setup recovery', { exact: true }),
       ).toBeVisible();
+      await setupDetails.click();
       await page.clock.fastForward(209_000);
       await expect
         .poll(async () => secondsOfElapsed(await elapsed.textContent()))
         .toBeGreaterThanOrEqual(216);
       const before = secondsOfElapsed(await elapsed.textContent());
 
-      local.readError(true);
-      await page.clock.runFor(2_000);
       const frozen = preparation.getByText(/^Setup elapsed at interruption:/);
-      await expect(frozen).toBeVisible();
-      const atInterruption = secondsOfElapsed(await frozen.textContent());
-      expect(atInterruption).toBeGreaterThanOrEqual(before);
-      await page.clock.runFor(4_000);
-      expect(secondsOfElapsed(await frozen.textContent())).toBe(atInterruption);
+      const lastProgress = preparation.getByText(/^Last progress/).locator('time');
+      await expect(lastProgress).toHaveAttribute('datetime', at(7));
+      const statusPath = '/api/agent-manager/v1/agent-lifecycle/preparation-operation';
+      const statusURL = new URL(statusPath, baseURL).href;
+      await using slowStatus = createServer((_request, response) => {
+        response.writeHead(503, { 'Content-Type': 'application/json', 'Content-Length': '22' });
+        response.write('{"code":');
+      });
+      await new Promise<void>((resolve) => slowStatus.listen(0, '127.0.0.1', resolve));
+      const address = slowStatus.address();
+      if (!address || typeof address === 'string') throw new Error('Missing local fixture port');
+      let atInterruption: number;
+      try {
+        await page.route(statusURL, (route) =>
+          route.continue({ url: `http://127.0.0.1:${address.port}${statusPath}` }),
+        );
+        await expect(
+          preparation.getByRole('heading', { name: 'Setup updates interrupted' }),
+        ).toBeVisible();
+        await expect(frozen).toBeVisible();
+        atInterruption = secondsOfElapsed(await frozen.textContent());
+        expect(atInterruption).toBeGreaterThanOrEqual(before);
+        await delay(1_100);
+        expect(secondsOfElapsed(await frozen.textContent())).toBe(atInterruption);
+        await expect(lastProgress).toHaveAttribute('datetime', at(7));
+        await page.screenshot({ path: info.outputPath('timeline-interrupted.png') });
+      } finally {
+        await page.unroute(statusURL);
+        slowStatus.closeAllConnections();
+      }
 
       unavailable = true;
       await page.reload();
       await expect(page.getByRole('heading', { name: 'Agent unavailable' })).toBeVisible();
       await expect(preparation.getByText(/^Setup elapsed/)).toHaveCount(0);
-      local.readError(false);
       unavailable = false;
       await page.getByRole('button', { name: 'Try again', exact: true }).press('Enter');
       await expect(page).toHaveURL(agentPath);
+      await setupDetails.click();
       await expect(preparation.locator(`time[datetime="${acceptedAt}"]`)).toBeVisible();
       await expect
         .poll(async () => secondsOfElapsed(await elapsed.textContent()))
@@ -118,9 +146,12 @@ for (const theme of ['light', 'dark'] as const) {
         await page.getByRole('button', { name: 'Start task', exact: true }).click();
         await expect(page).toHaveURL(new RegExp(`/agents/${local.boundary.agent.id}$`));
         const preparation = page.getByRole('region', { name: 'Task preparation' });
-        const summary = preparation.getByRole('list', { name: 'Task preparation steps' });
+        const disclosure = preparation.locator('details').filter({
+          has: page.getByText('Setup details', { exact: true }),
+        });
+        await disclosure.locator('summary').click();
         const detail = preparation.getByRole('region', { name: 'Agent provisioning progress' });
-        await expect(summary.getByText('Cloud computer ready')).toBeVisible();
+        await expect(disclosure.getByText('Cloud computer ready', { exact: true })).toBeVisible();
         await expect(detail.getByRole('status')).toHaveText('Starting the Agent.');
         const rows = detail.getByRole('list', { name: 'Agent setup steps' });
         for (const [label, seconds] of [
@@ -138,7 +169,7 @@ for (const theme of ['light', 'dark'] as const) {
         const elapsedSeconds = async () =>
           Number((await elapsed.textContent())?.match(/(\d+)s$/)?.[1]);
         await expect.poll(elapsedSeconds).toBeGreaterThanOrEqual(longest);
-        const time = summary.locator(`time[datetime="${acceptedAt}"]`);
+        const time = disclosure.locator(`time[datetime="${acceptedAt}"]`);
         await time.focus();
         const before = await elapsedSeconds();
         await expect(page.locator('body[data-ds-dark-theme]')).toHaveCount(
@@ -147,13 +178,13 @@ for (const theme of ['light', 'dark'] as const) {
         await page.screenshot({ path: info.outputPath('timeline-running.png'), fullPage: true });
         await page.evaluate(() => {
           Object.defineProperty(document, 'hidden', { configurable: true, value: true });
-          document.dispatchEvent(new Event('visibilitychange'));
+          document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
         });
         await page.clock.setSystemTime(at(-3600));
         await page.clock.runFor(4_000);
         await page.evaluate(() => {
           Object.defineProperty(document, 'hidden', { configurable: true, value: false });
-          document.dispatchEvent(new Event('visibilitychange'));
+          document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
           window.dispatchEvent(new Event('focus'));
         });
         await expect.poll(elapsedSeconds).toBeGreaterThanOrEqual(before + 3);
@@ -168,7 +199,7 @@ for (const theme of ['light', 'dark'] as const) {
         const beforeLateStartup = await startupSeconds();
         const late = at(longest + 1);
         local.report('agent_startup', 'running', late);
-        await expect(summary.locator(`time[datetime="${late}"]`)).toBeVisible();
+        await expect(disclosure.locator(`time[datetime="${late}"]`)).toBeVisible();
         expect(await elapsedSeconds()).toBeGreaterThanOrEqual(beforeLateProgress);
         expect(await startupSeconds()).toBeGreaterThanOrEqual(beforeLateStartup);
         await page.clock.runFor(7_000);

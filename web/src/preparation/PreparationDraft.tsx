@@ -1,5 +1,9 @@
-import { useId } from 'react';
+import { useId, useRef, type Ref } from 'react';
+import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
+import { useAutosizeTextarea } from '../ui/useAutosizeTextarea';
+import sizing from '../ui/AutosizeTextarea.module.css';
+import styles from './PreparationFrame.module.css';
 
 export interface PreparationDraftValue {
   readonly text: string;
@@ -11,19 +15,25 @@ export interface PreparationDraftValue {
 export function PreparationDraft({
   draft,
   stopped = false,
+  boxRef,
   unavailableReason,
 }: {
   readonly draft: PreparationDraftValue;
   readonly stopped?: boolean;
+  readonly boxRef?: Ref<HTMLDivElement>;
   readonly unavailableReason?: string;
 }) {
   const reasonId = useId();
+  const input = useRef<HTMLTextAreaElement>(null);
+  useAutosizeTextarea(input, draft.text);
   const reason = stopped
     ? 'Setup stopped. Sending is unavailable. Keep this draft here or copy it to use after resolving the setup issue.'
     : (unavailableReason ?? 'Sending opens when the cloud computer is ready.');
   return (
-    <div className="preparation-draft">
+    <div ref={boxRef} className={styles.draft} data-preparation-composer="">
       <textarea
+        className={sizing.field}
+        ref={input}
         aria-label="Follow-up message"
         aria-describedby={reasonId}
         value={draft.text}
@@ -36,15 +46,25 @@ export function PreparationDraft({
         }
       />
       <p id={reasonId}>{reason}</p>
-      <Button disabled aria-describedby={reasonId}>
-        Send
-      </Button>
+      <div className={styles.actions}>
+        <Button variant="primary" size="sm" disabled aria-describedby={reasonId}>
+          Send
+        </Button>
+      </div>
       {draft.error ? (
-        <div role="alert">
-          <p>{draft.error}</p>
-          {draft.retryStorage ? (
-            <Button onClick={draft.retryStorage}>Retry saving draft</Button>
-          ) : null}
+        <div className={styles.draftError}>
+          <Alert
+            tone="error"
+            actions={
+              draft.retryStorage ? (
+                <Button variant="outline" size="sm" onClick={draft.retryStorage}>
+                  Retry saving draft
+                </Button>
+              ) : undefined
+            }
+          >
+            {draft.error}
+          </Alert>
         </div>
       ) : null}
     </div>

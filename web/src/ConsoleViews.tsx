@@ -1,13 +1,21 @@
+import { ProfileMenu } from './profile/ProfileMenu';
+import { navigateFromSidebar } from './ConsoleLinks';
 import { AgentMascot } from './brand/AgentMascot';
 import { Button } from './ui/Button';
 import { Alert } from './ui/Alert';
-import { Presence } from './ui/Presence';
 import { IconNewChatOutline16 } from './ui/icons';
+import { TriggerPublisherPage } from './ConsolePages';
+import type { ConsoleProps } from './ConsoleTypes';
+import type { usePublisherClient } from './api/context';
 import type { useConsoleAgentAccess } from './resources/consoleAgentAccess';
-import type { AppRoute } from './routing/routes';
-import { useContext } from 'react';
+import { routePath, type AppRoute } from './routing/routes';
+import { useContext, useEffect, useLayoutEffect, useRef } from 'react';
+import { useDraftAccess } from './agent/useDraftAccess';
+import { historyExportFailed, historyExportTimedOut } from './agent/useHistoryExport';
+import type { AgentResourceState } from './agent/controller';
 import { RouteNavigationContext } from './routing/RouteNavigation';
 import { useDocumentTitle } from './ui/useDocumentTitle';
+import { invalidateToasts, publishToast, setToastScope } from './state/toasts';
 
 export function useConsoleTitle(route: AppRoute, agentAvailable: boolean) {
   const navigation = useContext(RouteNavigationContext);
@@ -23,47 +31,80 @@ export function useConsoleTitle(route: AppRoute, agentAvailable: boolean) {
   );
 }
 
-/**
- * The centre column's plain states: a view that cannot open for this
- * caller, an address that matches nothing, and Agent Manager home. Kept out
- * of the console's routing so the routing reads as routing.
- */
-
-function ConsoleActionError({ error }: { readonly error?: string }) {
-  return (
-    <Presence>
-      {error === undefined ? null : (
-        <p className="console__action-error" role="alert">
-          {error}
-        </p>
-      )}
-    </Presence>
-  );
+export function useConsoleDraftAccess(
+  viewerId: string,
+  access: ReturnType<typeof useConsoleAgentAccess>,
+  agent: AgentResourceState,
+  recoveryBlocked?: boolean,
+) {
+  const { agentAccess, accessUncertain } = access;
+  const agentId = access.selectedAgent;
+  const deleted =
+    agent.status === 'ready' && agent.detail.id === agentId && agent.detail.status === 'deleted';
+  useDraftAccess(viewerId, agentId, agentAccess.state, deleted);
+  useEffect(() => {
+    if (!accessUncertain && agent.status === 'ready') agent.v2?.journal.reconcileDraft();
+  }, [accessUncertain, agent, recoveryBlocked]);
 }
 
-export function ConsoleNotices({
-  error,
-  fileDownload,
+function useConsoleErrorToast(
+  viewerId: string,
+  authEpoch: number,
+  route: string,
+  kind: string,
+  failure: string | undefined,
+  message: string,
+) {
+  const previousFailure = useRef<{ failure: string; route: string }>(undefined);
+  useLayoutEffect(() => {
+    if (!failure) {
+      previousFailure.current = undefined;
+      return;
+    }
+    const previous = previousFailure.current;
+    if (previous?.failure === failure && previous.route !== route) return;
+    previousFailure.current = { failure, route };
+    const scope = {
+      viewerId,
+      authEpoch,
+      resource: `console:${kind}:${route}`,
+      stateRevision: route,
+    };
+    setToastScope(scope);
+    publishToast({ id: scope.resource, scope, tone: 'error', message });
+    return () => invalidateToasts(scope);
+  }, [viewerId, authEpoch, route, kind, failure, message]);
+}
+
+export function useConsoleFeedback(
+  { viewerId, authEpoch, route }: { viewerId: string; authEpoch: number; route: AppRoute },
+  error: string | undefined,
+) {
+  const resource = routePath(route);
+  const actionMessage =
+    error === historyExportFailed || error === historyExportTimedOut
+      ? error
+      : 'We couldn’t confirm your request. Check its status before trying again.';
+  useConsoleErrorToast(viewerId, authEpoch, resource, 'action', error, actionMessage);
+}
+
+export function ConsoleDownloadInterruption({
+  notice,
 }: {
-  readonly error?: string;
-  readonly fileDownload: ReturnType<typeof useConsoleAgentAccess>['fileDownload'];
+  readonly notice: ReturnType<typeof useConsoleAgentAccess>['fileDownload']['notice'];
 }) {
+  if (!notice) return null;
   return (
-    <>
-      <ConsoleActionError error={error} />
-      {fileDownload.message ? (
-        <Alert
-          tone="error"
-          actions={
-            <Button size="sm" onClick={fileDownload.dismiss}>
-              Dismiss
-            </Button>
-          }
-        >
-          {fileDownload.message}
-        </Alert>
-      ) : null}
-    </>
+    <Alert
+      tone="error"
+      actions={
+        <Button size="sm" onClick={notice.dismiss}>
+          Dismiss
+        </Button>
+      }
+    >
+      Download was interrupted. Try downloading the file again.
+    </Alert>
   );
 }
 
@@ -118,5 +159,54 @@ export function WelcomeView({
         </div>
       )}
     </section>
+  );
+}
+
+export function consoleManagesTitle(route: AppRoute) {
+  if (route.kind === 'document' || route.kind === 'inventory') return 'initial';
+  return route.kind !== 'agent' && route.kind !== 'sandbox';
+}
+
+export function ConsolePublisherView({
+  publisher,
+  user,
+  route,
+  onNavigate,
+}: Pick<ConsoleProps, 'user' | 'onNavigate'> & {
+  publisher: ReturnType<typeof usePublisherClient>;
+  route: Extract<AppRoute, { kind: 'triggers' | 'trigger' | 'trigger_embed' }>;
+}) {
+  if (!publisher || user.visitor || !user.capabilities.includes('publish_triggers'))
+    return (
+      <UnavailableView
+        title="Publishing unavailable"
+        reason="Your account cannot publish Trigger links. Ask your CMA administrator for publishing access."
+      />
+    );
+  return (
+    <TriggerPublisherPage
+      client={publisher}
+      owner={user.id}
+      triggerId={route.kind === 'triggers' ? undefined : route.triggerId}
+      view={route.kind === 'trigger_embed' ? 'embed' : 'wizard'}
+      onNavigate={onNavigate}
+    />
+  );
+}
+
+export function consoleAccount(
+  user: ConsoleProps['user'],
+  collapsed: boolean,
+  onSignOut: ConsoleProps['onSignOut'],
+  onNavigate: ConsoleProps['onNavigate'],
+  onSidebarNavigate: Parameters<typeof navigateFromSidebar>[1],
+) {
+  return (
+    <ProfileMenu
+      user={user}
+      collapsed={collapsed}
+      onSignOut={onSignOut}
+      onNavigate={navigateFromSidebar(onNavigate, onSidebarNavigate)}
+    />
   );
 }

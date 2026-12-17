@@ -238,6 +238,20 @@ async fn load_for_inspection(
             continue;
         }
         let mut published = false;
+        // Only legacy reopen validation retains the entire log. Bound the
+        // two full walks here, without holding slots during native checks or
+        // transaction settlement for other sandboxes.
+        static LEGACY_REOPEN_LOGS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+        let _retained_log = if require_reopen {
+            Some(
+                LEGACY_REOPEN_LOGS
+                    .acquire()
+                    .await
+                    .expect("legacy log semaphore stays open"),
+            )
+        } else {
+            None
+        };
         let mut entries = Vec::new();
         let result = if require_unpublished || require_reopen {
             scan_complete_log_with_policy(

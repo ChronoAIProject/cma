@@ -8,6 +8,7 @@ import type { AgentComputerObservation } from './environment/observation';
 import type { MessageUser } from './MessageIdentity';
 import type { SuggestedReplySet } from './suggestions';
 import type { AgentViewPosition } from './viewPosition';
+import type { PreparationDisclosure } from '../preparation/usePreparationDisclosure';
 
 export interface AgentSurfaceProps {
   readonly onPersonalHome?: () => void;
@@ -18,9 +19,13 @@ export interface AgentSurfaceProps {
   readonly lifecycleClient?: CmaWebClient;
   /** Last confirmed setup from Task Home while this exact Agent is opening. */
   readonly openingSetupOperation?: AgentLifecycleOperationView;
+  readonly openingComposerHeight?: number;
+  readonly setupDisclosure?: PreparationDisclosure;
   readonly accessUncertain?: boolean;
+  readonly recheckingDeliveries?: boolean;
   /** Current personal access was checked for this exact Agent before mounting. */
   readonly accessAuthorized?: boolean;
+  readonly keepSettings?: boolean;
   readonly firstSendContext?: { readonly authEpoch: number; readonly visible: boolean };
   readonly draft?: AgentDraft;
   readonly viewerId?: string;
@@ -35,5 +40,6 @@ export interface AgentSurfaceProps {
   readonly permissions?: TreePermissions;
   /** Another resource action is still being confirmed. */
   readonly actionsBusy?: boolean;
-  readonly onAgentAction?: (action: TreeAction) => void;
+  readonly busySandboxIds?: ReadonlySet<string>;
+  readonly onAgentAction?: (action: TreeAction, eligibility?: AbortSignal) => void | (() => void);
 }

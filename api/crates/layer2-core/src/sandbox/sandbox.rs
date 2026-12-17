@@ -81,6 +81,9 @@ impl Sandbox {
 
     /// Attach the lease verified against this Sandbox by the persistence adapter.
     pub fn hydrate_operation_lease(&mut self, lease: Option<ActiveOpLease>) {
+        if self.lifecycle.op_lease != lease {
+            self.lifecycle.committed_revive_failure = None;
+        }
         self.lifecycle.op_lease = lease;
     }
 

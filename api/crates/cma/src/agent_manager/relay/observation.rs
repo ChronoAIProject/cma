@@ -193,17 +193,12 @@ pub(super) async fn route(relay: &Relay, request: Request, next: Next) -> Respon
     } else {
         crate::REQUEST_BODY_LIMIT_BYTES
     };
-    let Ok(_budget) = relay
-        .body_budget
-        .clone()
-        .try_acquire_many_owned(limit as u32)
-    else {
+    let Ok(budget) = body_intake::reserve(&relay.body_budget, request.body(), limit) else {
         return trace::refuse(trace.as_ref(), Decision::BodyBudget, None, None);
     };
     let (parts, body) = request.into_parts();
-    let bytes = match tokio::time::timeout(Duration::from_secs(5), to_bytes(body, limit)).await {
-        Ok(Ok(bytes)) => bytes,
-        _ => return StatusCode::PAYLOAD_TOO_LARGE.into_response(),
+    let Ok((bytes, _budget)) = body_intake::collect(body, budget).await else {
+        return StatusCode::PAYLOAD_TOO_LARGE.into_response();
     };
     let mut request = Request::from_parts(parts, Body::from(bytes.clone()));
     let snapshot_fallback = public_response_snapshot(&request);
@@ -223,6 +218,9 @@ pub(super) async fn route(relay: &Relay, request: Request, next: Next) -> Respon
         .extensions()
         .get::<layer1_public::DelegatedCredential>()
         .map(layer1_public::DelegatedCredential::value);
+    let opening = request
+        .extensions()
+        .get::<layer2_core::account_deletion::OpeningAccountStanding>();
     let id = if let Some(tail) = request.uri().path().strip_prefix("/api/v2/responses/") {
         let Some(commands) = &observation.commands else {
             return trace::refuse(trace.as_ref(), Decision::CommandServiceMissing, None, None);
@@ -234,7 +232,7 @@ pub(super) async fn route(relay: &Relay, request: Request, next: Next) -> Respon
             return *error;
         }
         match commands
-            .response_read_status(context, credential, &id)
+            .response_read_status(context, credential, &id, opening)
             .await
         {
             Ok(status) => status.receipt.agent_id,
@@ -249,15 +247,10 @@ pub(super) async fn route(relay: &Relay, request: Request, next: Next) -> Respon
             Err(_) => return StatusCode::BAD_REQUEST.into_response(),
         }
     };
-    let opening = request
-        .extensions()
-        .get::<layer2_core::account_deletion::OpeningAccountStanding>()
-        .cloned();
-    // Both replicas authenticate actual wire credentials independently. The read
-    // proof only selects custody; the public handler still authorizes commands.
+    // A peer proof only selects read custody. The handler authorizes commands.
     let authorized = match observation
         .reads
-        .authorize_event_stream_with_opening_standing(context, credential, &id, opening.as_ref())
+        .authorize_event_stream_with_opening_standing(context, credential, &id, opening)
         .await
     {
         Ok(value) => value,
@@ -297,6 +290,21 @@ pub(super) async fn route(relay: &Relay, request: Request, next: Next) -> Respon
     if peer.is_none() && control::finite_agui_replay(&request) {
         request.extensions_mut().insert(authorized);
         return http::retain(control::durable(next, request).await, permit);
+    }
+    // The command ledger already serializes submissions and delivers them to
+    // the execution owner. A personal caller can follow its durable response
+    // here, without forwarding credentials through a second authentication.
+    // Older peers still have to prove the exact read owner and epoch below.
+    if peer.is_none()
+        && responses_v2
+        && request.method() == Method::POST
+        && authorized.is_personal_owner()
+    {
+        let response = control::durable(next, request).await;
+        if let Some(trace) = trace {
+            trace.opened(&response, None);
+        }
+        return http::retain(response, permit);
     }
     let resolve = async {
         if peer.is_some() {
@@ -357,7 +365,7 @@ pub(super) async fn route(relay: &Relay, request: Request, next: Next) -> Respon
         // Only a verified peer may request the internal admission envelope.
         let envelope = peer.is_some() && admission::requested(ingress::headers(&request));
         request.headers_mut().remove(admission::HEADER);
-        if request.method() == Method::GET && request.uri().path() == "/api/v1/agui/events" {
+        if request.method() == Method::GET && request.uri().path().ends_with("/events") {
             request.extensions_mut().insert(authorized);
         }
         let response = async move {
@@ -368,7 +376,7 @@ pub(super) async fn route(relay: &Relay, request: Request, next: Next) -> Respon
             )
             .await;
             if let Some(trace) = trace {
-                trace.opened(&response, &token);
+                trace.opened(&response, Some(&token));
             }
             response
         };

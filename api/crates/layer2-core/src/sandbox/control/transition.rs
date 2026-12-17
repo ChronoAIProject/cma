@@ -29,25 +29,8 @@ pub fn plan_sandbox_control(
     at: &str,
     lease: Option<ActiveOpLease>,
 ) -> Result<SandboxControlPlan, SandboxControlError> {
-    record.validate()?;
-    current
-        .validate()
-        .map_err(|_| SandboxControlError::Corrupt)?;
-    if !record.queued() {
-        return Err(SandboxControlError::Conflict);
-    }
-    if record.expired(at)? {
-        return Ok(SandboxControlPlan::Reject(
-            SandboxControlFailure::QueueExpired,
-        ));
-    }
-    if current.id != record.envelope.sandbox_id
-        || current.created_at != record.envelope.sandbox_created_at
-        || current.revision != record.envelope.expected_revision
-    {
-        return Ok(SandboxControlPlan::Reject(
-            SandboxControlFailure::TargetChanged,
-        ));
+    if let Some(reason) = record.execution_refusal(current, at)? {
+        return Ok(SandboxControlPlan::Reject(reason));
     }
     let command = match record.envelope.command {
         SandboxControl::Pause => SandboxLifecycleCommand::pause(
@@ -117,6 +100,31 @@ pub fn plan_sandbox_control(
 }
 
 impl SandboxControlRecord {
+    /// Validate the admitted target before staging a control in its transaction.
+    pub fn execution_refusal(
+        &self,
+        current: &Sandbox,
+        at: &str,
+    ) -> Result<Option<SandboxControlFailure>, SandboxControlError> {
+        self.validate()?;
+        current
+            .validate()
+            .map_err(|_| SandboxControlError::Corrupt)?;
+        if !self.queued() {
+            return Err(SandboxControlError::Conflict);
+        }
+        if self.expired(at)? {
+            return Ok(Some(SandboxControlFailure::QueueExpired));
+        }
+        if current.id != self.envelope.sandbox_id
+            || current.created_at != self.envelope.sandbox_created_at
+            || current.revision != self.envelope.expected_revision
+        {
+            return Ok(Some(SandboxControlFailure::TargetChanged));
+        }
+        Ok(None)
+    }
+
     pub fn rejected(
         &self,
         reason: SandboxControlFailure,

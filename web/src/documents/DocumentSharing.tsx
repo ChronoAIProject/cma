@@ -13,6 +13,7 @@ import {
 import type { CommandOptions } from '../api/client';
 import { documentShareUrl } from './shareToken';
 import { Modal } from '../ui/Modal';
+import styles from './DocumentSharing.module.css';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
 import { Alert } from '../ui/Alert';
@@ -262,11 +263,13 @@ export function DocumentSharing({
     <Modal
       open={open}
       title={`Share ${document.title}`}
+      placement={styles.dialogPlacement}
+      bodyPlacement={styles.bodyPlacement}
       dismissible={!busy}
       recoverFocusOnContentChange
       onClose={close}
       footer={
-        <Button onClick={close} disabled={busy}>
+        <Button variant="outline" onClick={close} disabled={busy}>
           Done
         </Button>
       }
@@ -307,7 +310,7 @@ export function DocumentSharing({
             disabled={locked}
             single
           />
-          <Button type="submit" disabled={locked || !recipient}>
+          <Button variant="outline" size="sm" type="submit" disabled={locked || !recipient}>
             Add person
           </Button>
         </form>
@@ -317,6 +320,7 @@ export function DocumentSharing({
               <span title={share.subject}>{share.display_name?.trim() || share.subject}</span>
               <small>{share.permission === 'comment' ? 'Can comment' : 'Can view'}</small>
               <Button
+                variant="danger"
                 size="sm"
                 disabled={locked}
                 onClick={() =>
@@ -333,15 +337,19 @@ export function DocumentSharing({
           ))}
         </ul>
         <section>
-          <h2>Share links</h2>
-          <Button
-            ref={createLinkButton}
-            disabled={locked && !(linkFocus && !linkFocus.revokedId)}
-            aria-disabled={locked}
-            onClick={(event) => createLink(event.currentTarget)}
-          >
-            Create {permission === 'comment' ? 'comment' : 'view'} link
-          </Button>
+          <div className="document-sharing__section-header">
+            <h2>Share links</h2>
+            <Button
+              ref={createLinkButton}
+              variant="outline"
+              size="sm"
+              disabled={locked && !(linkFocus && !linkFocus.revokedId)}
+              aria-disabled={locked}
+              onClick={(event) => createLink(event.currentTarget)}
+            >
+              Create {permission === 'comment' ? 'comment' : 'view'} link
+            </Button>
+          </div>
           <ul ref={linksList} className="document-sharing__list" aria-label="Active share links">
             {links.map((link) => (
               <li key={link.id} className="document-sharing__link">
@@ -353,6 +361,7 @@ export function DocumentSharing({
                   <>
                     <Input readOnly aria-label="Document share link" value={urls.get(link.id)} />
                     <Button
+                      variant="outline"
                       size="sm"
                       data-copy-link={link.id}
                       onClick={() =>
@@ -372,6 +381,7 @@ export function DocumentSharing({
                   <small>The original link is available only when created.</small>
                 )}
                 <Button
+                  variant="danger"
                   size="sm"
                   data-revoke-link={link.id}
                   disabled={locked && linkFocus?.revokedId !== link.id}
@@ -410,11 +420,11 @@ export function DocumentSharing({
             tone="error"
             actions={
               intent ? (
-                <Button disabled={busy} onClick={() => void run()}>
+                <Button variant="outline" size="sm" disabled={busy} onClick={() => void run()}>
                   Retry change
                 </Button>
               ) : (
-                <Button disabled={busy} onClick={() => void refresh()}>
+                <Button variant="outline" size="sm" disabled={busy} onClick={() => void refresh()}>
                   Refresh access
                 </Button>
               )

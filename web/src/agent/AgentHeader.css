@@ -141,8 +141,7 @@ a.agent-toolbar__pill:hover {
     gap: 4px;
     padding-inline-start: 32px;
   }
-  .agent-toolbar__identity > button,
-  span.agent-toolbar__pill[data-sandbox-status='active'] {
+  .agent-toolbar__identity > button {
     display: none;
   }
   .agent-toolbar__identity > span {
@@ -160,6 +159,20 @@ a.agent-toolbar__pill:hover {
 @container agent-conversation (max-width: 16rem) {
   .agent-toolbar {
     padding-inline: 8px;
+  }
+  @media (max-height: 440px) {
+    .agent-toolbar {
+      row-gap: 0;
+    }
+    .agent-toolbar__actions {
+      flex-wrap: nowrap;
+      width: 100%;
+    }
+    .agent-toolbar__actions button {
+      min-width: 0;
+      flex: 1;
+      padding: 0;
+    }
   }
 }
 

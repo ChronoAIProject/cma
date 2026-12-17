@@ -67,6 +67,39 @@ fn rejects_statuses_from_other_models() {
 }
 
 #[test]
+fn revival_keeps_the_pod_start_budget_across_handoff() {
+    use MajorOpKind::*;
+
+    // Cold placement, attachment and image download can outlast the former cap.
+    let admitted = 1_000_000;
+    let revive = ActiveOpLease::successor(
+        None,
+        "resume".into(),
+        ReviveSandbox,
+        "first".into(),
+        admitted,
+    )
+    .unwrap();
+    let ready = admitted + 410_000;
+    let current = revive.take_over("second".into(), ready).unwrap();
+    assert!(current.deadline_at_ms > ready + 60_000);
+    assert_eq!(current.deadline_at_ms, admitted + 480_000);
+    assert_eq!(current.op_id, revive.op_id);
+    assert_eq!(current.originating_fence(), revive.originating_fence());
+
+    // An older worker's persisted deadline still governs rollback.
+    let mut persisted = to_value(&revive).unwrap();
+    for old_budget in [90_000, 120_000, 240_000] {
+        persisted["deadline_at_ms"] = json!(admitted + old_budget);
+        let previous: ActiveOpLease = from_value(persisted.clone()).unwrap();
+        let takeover = previous.take_over("second".into(), ready).unwrap();
+        assert_eq!(takeover.deadline_at_ms, previous.deadline_at_ms);
+        assert!(takeover.deadline_at_ms < ready);
+        assert_eq!(takeover.originating_fence(), previous.originating_fence());
+    }
+}
+
+#[test]
 fn operation_deadlines_and_serialized_names_are_stable() {
     use MajorOpKind::*;
 
@@ -81,7 +114,7 @@ fn operation_deadlines_and_serialized_names_are_stable() {
         (RestartAgent, "restart_agent", 45),
         (DeleteAgent, "delete_agent", 45),
         (PauseSandbox, "pause_sandbox", 30),
-        (ReviveSandbox, "revive_sandbox", 90),
+        (ReviveSandbox, "revive_sandbox", 480),
         (UpdateSandboxImage, "update_sandbox_image", 120),
         (RetireSandbox, "retire_sandbox", 30),
     ] {
@@ -179,7 +212,7 @@ fn successor_advances_the_last_fence_and_starts_a_new_budget() {
     assert_eq!(first.op_fence, 1);
     assert_eq!(next.op_fence, 2);
     assert_eq!(next.lease_until_ms, 50_000);
-    assert_eq!(next.deadline_at_ms, 135_000);
+    assert_eq!(next.deadline_at_ms, 525_000);
     assert_eq!(next.phase, OpExecPhase::Executing);
     assert!(ActiveOpLease::successor(
         Some(&first),

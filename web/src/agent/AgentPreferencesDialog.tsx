@@ -47,6 +47,7 @@ function PreferencesForm({
     SettingsEditorAdapter<AgentPreferencesView, string, UpdateAgentPreferences>
   >(
     () => ({
+      resource: { source: client, agentId, viewerId, operation: mode },
       update: (body, options) => client.updateAgentPreferences!(agentId, body, options),
       proposal: (view) => (mode === 'rename' ? (view.title ?? initialTitle) : view.system_prompt),
       body: (view, proposal) => ({

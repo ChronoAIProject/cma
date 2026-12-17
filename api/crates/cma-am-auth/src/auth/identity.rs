@@ -2,9 +2,13 @@
 
 use layer2_core::StoreError;
 
+use super::bearer_authorization::BearerUse;
 use super::verification_diagnostics::{claims, configuration, Endpoint};
 use super::verification_error::ProviderVerificationError;
-use super::{permissions, profile::Profile, AuthState, ProviderMetadata, RequestAuth};
+use super::{
+    identity_flight::TokenEpoch, permissions, profile::Profile, AuthState, ProviderMetadata,
+    RequestAuth,
+};
 
 pub struct VerifiedSubject {
     pub subject: layer2_core::SubjectId,
@@ -29,19 +33,15 @@ pub async fn request_for_bearer(
     auth: &AuthState,
     token: String,
 ) -> Result<Option<RequestAuth>, StoreError> {
-    request_for_bearer_with_profile(auth, token, false).await
+    request_for_bearer_use(auth, token, BearerUse::Request).await
 }
 
-pub(super) async fn request_for_bearer_with_profile(
+pub(super) async fn request_for_bearer_use(
     auth: &AuthState,
     token: String,
-    need_profile: bool,
+    usage: BearerUse,
 ) -> Result<Option<RequestAuth>, StoreError> {
-    let verification = if need_profile {
-        super::bearer_authorization::verify_request_with_profile(auth, &token).await
-    } else {
-        super::bearer_authorization::verify_request(auth, &token).await
-    };
+    let verification = super::bearer_authorization::verify_request(auth, &token, usage).await;
     match verification {
         Ok(verified) => match &verified.permissions {
             permissions::PermissionEvidence::Active(permission_names) => Ok(Some(RequestAuth {
@@ -84,9 +84,23 @@ pub async fn resolve_subject(
     metadata: &ProviderMetadata,
     access_token: &str,
 ) -> Result<(layer2_core::SubjectId, Vec<String>, Profile), String> {
-    let verified = verify_subject(auth, metadata, access_token)
+    // Login callbacks run both identity reads. Charge them to the same
+    // verification budget while keeping the callback's original deadline.
+    let deadline = tokio::time::Instant::now() + super::identity_http::DIRECT_TIMEOUT;
+    let _slot = super::identity_retry::verification_slot(auth, deadline)
         .await
-        .map_err(|error| error.to_string())?;
+        .map_err(|failure| failure.error.to_string())?;
+    let verified = verify_subject_expected(
+        auth,
+        metadata,
+        access_token,
+        None,
+        deadline,
+        true,
+        &TokenEpoch::default(),
+    )
+    .await
+    .map_err(|error| error.to_string())?;
     match verified.permissions {
         permissions::PermissionEvidence::Active(permissions) => {
             Ok((verified.subject, permissions, verified.profile))
@@ -102,32 +116,14 @@ pub async fn verify_subject(
     metadata: &ProviderMetadata,
     access_token: &str,
 ) -> Result<VerifiedSubject, ProviderVerificationError> {
-    verify_subject_expected(
+    let result = verify_subject_expected(
         auth,
         metadata,
         access_token,
         None,
         tokio::time::Instant::now() + super::identity_http::DIRECT_TIMEOUT,
         true,
-    )
-    .await
-}
-
-pub(super) async fn verify_subject_expected(
-    auth: &AuthState,
-    metadata: &ProviderMetadata,
-    access_token: &str,
-    expected_subject: Option<&str>,
-    deadline: tokio::time::Instant,
-    need_profile: bool,
-) -> Result<VerifiedSubject, ProviderVerificationError> {
-    let result = verify_subject_once(
-        auth,
-        metadata,
-        access_token,
-        expected_subject,
-        deadline,
-        need_profile,
+        &TokenEpoch::default(),
     )
     .await;
     if result
@@ -140,13 +136,14 @@ pub(super) async fn verify_subject_expected(
     result
 }
 
-async fn verify_subject_once(
+pub(super) async fn verify_subject_expected(
     auth: &AuthState,
     metadata: &ProviderMetadata,
     access_token: &str,
     expected_subject: Option<&str>,
     deadline: tokio::time::Instant,
     need_profile: bool,
+    epoch: &TokenEpoch,
 ) -> Result<VerifiedSubject, ProviderVerificationError> {
     if super::agent_keys::is_agent_key(access_token) {
         return super::agent_keys::verify(auth, metadata, access_token, deadline).await;
@@ -165,6 +162,7 @@ async fn verify_subject_once(
             access_token,
             expected_subject,
             deadline,
+            epoch,
         )
         .await;
     }
@@ -206,15 +204,21 @@ async fn verify_subject_once(
         },
         async {
             let started = std::time::Instant::now();
-            let result = permissions::fetch_introspection(auth, metadata, access_token, deadline)
-                .await
-                .and_then(|response| {
-                    if let (Some(expected), Some(response)) = (expected_subject, response.as_ref())
-                    {
-                        claims(Endpoint::Introspection, response.require_subject(expected))?;
-                    }
-                    Ok(response)
-                });
+            let result = permissions::fetch_introspection(
+                auth,
+                metadata,
+                access_token,
+                deadline,
+                epoch,
+                true,
+            )
+            .await
+            .and_then(|response| {
+                if let (Some(expected), Some(response)) = (expected_subject, response.as_ref()) {
+                    claims(Endpoint::Introspection, response.require_subject(expected))?;
+                }
+                Ok(response)
+            });
             tracing::info!(
                 phase = "introspection",
                 elapsed_ms = started.elapsed().as_millis() as u64,
@@ -282,27 +286,32 @@ async fn verify_subject_introspection_only(
     access_token: &str,
     expected_subject: Option<&str>,
     deadline: tokio::time::Instant,
+    epoch: &TokenEpoch,
 ) -> Result<VerifiedSubject, ProviderVerificationError> {
     let started = std::time::Instant::now();
-    let result = permissions::fetch_introspection(auth, metadata, access_token, deadline)
-        .await
-        .and_then(|response| {
-            let response = response.ok_or_else(|| {
-                ProviderVerificationError::Unavailable(
-                    "identity provider advertises no introspection endpoint".into(),
-                )
-            })?;
-            let subject = response.subject()?;
-            if expected_subject.is_some_and(|expected| expected != subject) {
-                return claims(
-                    Endpoint::Introspection,
-                    Err(ProviderVerificationError::Rejected(
-                        "introspection subject does not match retained owner".into(),
-                    )),
-                );
-            }
-            Ok((response, subject))
-        });
+    let result =
+        permissions::fetch_introspection(auth, metadata, access_token, deadline, epoch, false)
+            .await
+            .and_then(|response| {
+                let response = response.ok_or_else(|| {
+                    ProviderVerificationError::Unavailable(
+                        "identity provider advertises no introspection endpoint".into(),
+                    )
+                })?;
+                if expected_subject.is_some() {
+                    claims(Endpoint::Introspection, response.require_live_access())?;
+                }
+                let subject = response.subject()?;
+                if expected_subject.is_some_and(|expected| expected != subject) {
+                    return claims(
+                        Endpoint::Introspection,
+                        Err(ProviderVerificationError::Rejected(
+                            "introspection subject does not match retained owner".into(),
+                        )),
+                    );
+                }
+                Ok((response, subject))
+            });
     tracing::info!(
         phase = "introspection",
         elapsed_ms = started.elapsed().as_millis() as u64,

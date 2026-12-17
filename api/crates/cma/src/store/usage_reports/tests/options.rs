@@ -1,5 +1,7 @@
 use super::*;
 
+mod directory;
+
 fn query(kind: OptionKind) -> OptionQuery {
     OptionQuery {
         kind,

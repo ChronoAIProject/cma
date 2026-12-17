@@ -17,4 +17,6 @@ export type AuthorizedRead<Value> =
       readonly value: Value;
       readonly stale?: boolean;
       readonly refreshError?: string;
+      readonly retainedUntil?: number;
+      readonly retryAt?: number;
     };

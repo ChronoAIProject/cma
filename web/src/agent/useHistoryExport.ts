@@ -4,6 +4,9 @@ import { useTransientRead } from '../data/transientRead';
 import { downloadAgentHistory } from './historyExport';
 import { readRetainedHistory, type RetainedHistory } from './readRetainedHistory';
 
+export const historyExportFailed = 'Couldn’t export the conversation. Try again.';
+export const historyExportTimedOut = 'History export timed out. Please retry.';
+
 export function useHistoryExport(
   client: CmaWebClient,
   viewerId: string,
@@ -22,6 +25,7 @@ export function useHistoryExport(
     pending: boolean;
     error?: string;
     notice?: string;
+    completionId?: string;
   }>({ scope, pending: false });
   useLayoutEffect(() => {
     current.current = scope;
@@ -58,16 +62,17 @@ export function useHistoryExport(
         setResult({
           scope,
           pending: true,
+          completionId: crypto.randomUUID(),
           notice: source.toolEvents
-            ? `Exported recorded messages, tool activity and turn outcomes through sequence ${source.transcript.throughSeq}.`
-            : `Exported recorded messages and turn outcomes through sequence ${source.transcript.throughSeq}.`,
+            ? 'Exported recorded messages, tool activity and turn outcomes.'
+            : 'Exported recorded messages and turn outcomes.',
         });
-    } catch (failure) {
+    } catch {
       if (!timedOut && current.current === scope)
         setResult({
           scope,
           pending: true,
-          error: failure instanceof Error ? failure.message : 'History export did not complete.',
+          error: historyExportFailed,
         });
     } finally {
       window.clearTimeout(timeout);
@@ -76,7 +81,7 @@ export function useHistoryExport(
         setResult((previous) => ({
           ...previous,
           pending: false,
-          ...(timedOut ? { error: 'History export timed out. Please retry.' } : {}),
+          ...(timedOut ? { error: historyExportTimedOut } : {}),
         }));
       }
     }
@@ -86,5 +91,6 @@ export function useHistoryExport(
     pending: result.scope === scope && result.pending,
     error: result.scope === scope ? result.error : undefined,
     notice: result.scope === scope ? result.notice : undefined,
+    completionId: result.scope === scope ? result.completionId : undefined,
   };
 }

@@ -4,8 +4,50 @@ import { initialStoredSettings } from './operations-a11y-copy.fixture';
 import { LocalStartup, recorded } from './agent-startup-fixtures';
 import { operationsAccessibilityTest as test } from './operations-a11y-matrix';
 import { LocalUsageMetrics } from './usage-metrics.fixture';
+import { observeActivityShifts } from './turn-activity-layout';
 
 const longSetting = 'EXAMPLE_FEATURE_BUNDLE_STARTUP_SETTING_WITH_A_LONG_NAME';
+
+test('keeps the legacy startup snapshot stable while stored settings load', async ({
+  page,
+  baseURL,
+}) => {
+  await new LocalStartup().route(page, baseURL!);
+  await new LocalUsageMetrics().session(page, ['configure_platform']);
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let snapshotReads = 0;
+  await page.route('**/api/v1/admin/settings', async (route) => {
+    await pending;
+    return route.fulfill({ json: initialStoredSettings() });
+  });
+  await page.route('**/api/v1/admin/spend', (route) =>
+    route.fulfill({ json: { metering_enabled: false, settings_revision: 1 } }),
+  );
+  await page.route('**/api/v1/admin/effective-config', (route) => {
+    snapshotReads++;
+    return route.fulfill({ json: configSnapshot('agent-manager') });
+  });
+  const snapshot = page.getByRole('region', { name: 'Effective configuration' });
+  await page.goto('/operations?tab=effective_config');
+  const checkShifts = await observeActivityShifts(page);
+  try {
+    await expect(page.getByRole('status', { name: 'Loading settings' })).toBeVisible();
+    // Fetch the independent snapshot in parallel, without flashing it above the incoming editor.
+    await expect.poll(() => snapshotReads).toBe(1);
+    await expect(snapshot).toBeHidden();
+  } finally {
+    release();
+  }
+  await expect(
+    page.getByRole('heading', { name: 'Service Configuration and Spend' }),
+  ).toBeVisible();
+  await expect(snapshot.getByRole('table', { name: 'Agent Manager settings' })).toBeVisible();
+  await checkShifts();
+  expect(snapshotReads).toBe(1);
+});
 
 test('reads available startup configuration and preserves focus through a refusal', async ({
   page,
@@ -29,6 +71,12 @@ test('reads available startup configuration and preserves focus through a refusa
     if (!refuse) {
       const snapshot = configSnapshot();
       snapshot.settings[1]!.name = longSetting;
+      snapshot.settings.push(
+        ...Array.from({ length: 20 }, (_, index) => ({
+          ...snapshot.settings[0]!,
+          name: `EXAMPLE_SETTING_${index}`,
+        })),
+      );
       return route.fulfill({ json: snapshot });
     }
     await pending;
@@ -44,7 +92,9 @@ test('reads available startup configuration and preserves focus through a refusa
   await expect(panel.getByRole('alert')).toHaveCount(0);
   const refresh = panel.getByRole('button', { name: 'Refresh snapshot' });
   await expect(refresh).toHaveAttribute('aria-disabled', 'true');
-  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await page.evaluate(() =>
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true })),
+  );
   await expect(status).toContainText('not available on this server');
   await expect(
     panel.getByText('Current runtime settings can differ.', { exact: false }),
@@ -80,10 +130,17 @@ test('reads available startup configuration and preserves focus through a refusa
   }
   await page.screenshot({ path: info.outputPath('startup-snapshot.png') });
 
+  const offset = await scrollRegion.evaluate((region) => {
+    region.scrollTop = region.scrollHeight;
+    return region.scrollTop;
+  });
+  expect(offset).toBeGreaterThan(0);
   refuse = true;
   await refresh.focus();
   await refresh.press('Enter');
   await expect(status).toHaveText('Reading Event Gateway startup configuration…');
+  await expect(table).toBeVisible();
+  expect(await scrollRegion.evaluate((region) => region.scrollTop)).toBe(offset);
   await expect(refresh).toHaveAttribute('aria-disabled', 'true');
   await expect(refresh).toBeFocused();
   release();
@@ -109,7 +166,8 @@ test('hides effective configuration from operators without settings capability',
     if (new URL(request.url()).pathname.endsWith('/admin/effective-config')) snapshotRequests++;
   });
   await page.goto('/operations?tab=effective_config');
-  await expect(page.getByRole('tab', { name: 'Activity', selected: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Operator activity' })).toBeVisible();
+  await expect(page.getByRole('tablist', { name: 'Operations views' })).toHaveCount(0);
   await expect(page.getByRole('tab', { name: 'Platform settings' })).toHaveCount(0);
   await expect(page.getByText('No records to show in the retained history.')).toBeVisible();
   expect(snapshotRequests).toBe(0);
@@ -138,36 +196,93 @@ test('section links expose the current page, preserve history and separate deplo
     }),
   );
   await page.goto('/operations?tab=settings#setting-visitor_launches');
+  const strip = page.getByRole('tablist', { name: 'Operations views' });
+  for (const side of ['top', 'right', 'left'])
+    await expect(strip).toHaveCSS(`border-${side}-width`, '0px');
+  await expect(strip).toHaveCSS('border-bottom-width', '1px');
+  await expect(strip.getByRole('tab', { selected: true })).toHaveCSS('border-bottom-width', '2px');
   const nav = page.getByRole('navigation', { name: 'Platform settings sections' });
-  await expect(nav).toMatchAriaSnapshot(`
+  const picker = page.getByRole('button', { name: 'Find a setting or section' });
+  const compact = page.viewportSize()!.width < 1024;
+  const expectSection = async (name: string) => {
+    if (compact) {
+      await expect(picker).toHaveText(name);
+    } else {
+      await expect(nav.getByRole('link', { name, exact: true })).toHaveAttribute(
+        'aria-current',
+        'page',
+      );
+      await expect(nav.locator('a[aria-current="page"]')).toHaveCount(1);
+    }
+  };
+  const pickSection = async (name: string) => {
+    await picker.press('Enter');
+    const search = page.getByRole('textbox', { name: 'Search find a setting or section' });
+    await expect(search).toBeFocused();
+    await expect(page.getByRole('option', { selected: true })).toHaveAccessibleName(
+      await picker.innerText(),
+    );
+    await expect(page.getByRole('option', { name: 'Visitor Launches per Day' })).toBeVisible();
+    await search.fill(name);
+    await expect(page.getByRole('option')).toHaveAccessibleName(name);
+    await search.press('ArrowDown');
+    await search.press('Enter');
+    await expect(picker).toBeFocused();
+  };
+  await expectSection('Sandbox Limits');
+  await expect(page.getByRole('region', { name: 'Visitor launches per day' })).toBeVisible();
+  const sectionLabel = await (
+    compact ? picker : nav.getByRole('link', { name: 'Sandbox Limits' })
+  ).innerText();
+  const content = page.getByRole('region', { name: sectionLabel, exact: true });
+  await expect(content.getByRole('heading', { level: 2 })).toHaveText(sectionLabel);
+  const railBox = (await (compact ? picker : nav).boundingBox())!;
+  const contentBox = (await content.boundingBox())!;
+  if (compact) {
+    await expect(nav).toBeHidden();
+    expect(railBox.y + railBox.height).toBeLessThanOrEqual(contentBox.y + 1);
+    await pickSection('Feature Switches');
+  } else {
+    await expect(picker).toBeHidden();
+    expect(railBox.x + railBox.width).toBeLessThanOrEqual(contentBox.x + 1);
+    await expect(nav).toMatchAriaSnapshot(`
       - navigation "Platform settings sections":
         - list:
           - listitem:
-            - link "Warm pools"
+            - link "Warm Pools"
           - listitem:
-            - link "Sandbox limits"
+            - link "Sandbox Limits"
+            - list "Sandbox Limits":
+              - listitem:
+                - link "Automatic Pause"
+              - listitem:
+                - link "Idle Threshold"
+              - listitem:
+                - link "Sandboxes per User"
+              - listitem:
+                - link "Visitor Sandboxes"
+              - listitem:
+                - link "Visitor Launches per Day"
           - listitem:
-            - link "Feature switches"
+            - link "Feature Switches"
           - listitem:
-            - link "Service configuration and spend"
+            - link "Service Configuration and Spend"
     `);
-  const limits = nav.getByRole('link', { name: 'Sandbox limits' });
-  const switches = nav.getByRole('link', { name: 'Feature switches' });
-  await expect(limits).toHaveAttribute('aria-current', 'page');
-  await expect(page.getByRole('region', { name: 'Visitor launches per day' })).toBeVisible();
-  const content = page.getByRole('region', { name: 'Sandbox limits', exact: true });
-  const railBox = (await nav.boundingBox())!;
-  const contentBox = (await content.boundingBox())!;
-  if (page.viewportSize()!.width >= 1024)
-    expect(railBox.x + railBox.width).toBeLessThanOrEqual(contentBox.x + 1);
-  else expect(railBox.y + railBox.height).toBeLessThanOrEqual(contentBox.y + 1);
-  await limits.focus();
-  await page.keyboard.press('Tab');
-  await expect(switches).toBeFocused();
-  await page.keyboard.press('Enter');
-  await expect(switches).toBeFocused();
-  await expect(switches).toHaveAttribute('aria-current', 'page');
-  await expect(nav.locator('a[aria-current="page"]')).toHaveCount(1);
+    const switches = nav.getByRole('link', { name: 'Feature Switches' });
+    await nav.getByRole('link', { name: 'Sandbox Limits' }).focus();
+    for (const child of await nav
+      .getByRole('list', { name: 'Sandbox Limits' })
+      .getByRole('link')
+      .all()) {
+      await page.keyboard.press('Tab');
+      await expect(child).toBeFocused();
+    }
+    await page.keyboard.press('Tab');
+    await expect(switches).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(switches).toBeFocused();
+  }
+  await expectSection('Feature Switches');
   await expect(page).toHaveURL(/tab=settings&section=feature-switches$/);
   const runtimeTable = page.getByRole('table', { name: 'Runtime switch values' });
   await expect(runtimeTable.getByRole('row')).toHaveCount(11);
@@ -179,18 +294,21 @@ test('section links expose the current page, preserve history and separate deplo
   await expect(page.getByRole('region', { name: 'Measured usage', exact: true })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Marketplace', exact: true })).toBeVisible();
   await expect(page.getByRole('rowheader', { name: 'EXAMPLE_FLAG' })).toHaveCount(0);
-  await nav.getByRole('link', { name: 'Service configuration and spend' }).click();
+  const service = 'Service Configuration and Spend';
+  if (compact) await pickSection(service);
+  else await nav.getByRole('link', { name: service }).click();
+  await expectSection(service);
   const snapshot = page.getByRole('table', { name: 'Agent Manager settings' });
   await expect(snapshot.getByRole('row', { name: 'EXAMPLE_FLAG false Default' })).toBeVisible();
   await expect(snapshot.getByRole('row', { name: /EXAMPLE_TOKEN/ })).toContainText('[REDACTED]');
   await page.goBack();
-  await expect(switches).toHaveAttribute('aria-current', 'page');
+  await expectSection('Feature Switches');
   await page.goBack();
-  await expect(limits).toHaveAttribute('aria-current', 'page');
+  await expectSection('Sandbox Limits');
   await page.goForward();
-  await expect(switches).toHaveAttribute('aria-current', 'page');
+  await expectSection('Feature Switches');
   await page.reload();
-  await expect(switches).toHaveAttribute('aria-current', 'page');
+  await expectSection('Feature Switches');
   await page.screenshot({
     path: info.outputPath('platform-settings-sections.png'),
     fullPage: true,

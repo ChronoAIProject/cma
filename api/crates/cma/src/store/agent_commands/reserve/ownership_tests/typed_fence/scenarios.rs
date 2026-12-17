@@ -67,8 +67,7 @@ impl Request {
                 source_command_id: original.receipt.envelope.command_id,
                 expected_command_revision: original.revision,
             },
-            observed_agent_revision: agent.revision,
-            agent_created_at: agent.created_at,
+            observed_agent: agent.clone().into(),
         };
         (
             agent.id,
@@ -315,6 +314,7 @@ pub(super) async fn targeted_interrupt_settlement_requires_the_persisted_cutoff(
         commit_transaction(&mut tx).await,
         CommitOutcome::Committed
     ));
+    drop(tx);
     let source = f
         .store
         .get_command(&control.binding.response_command_id)
@@ -444,6 +444,7 @@ pub(super) async fn pause_turn_settlement_preserves_the_other_command() {
         commit_transaction(&mut tx).await,
         CommitOutcome::Committed
     ));
+    drop(tx);
     let source = f
         .store
         .get_command(&control.binding.response_command_id)

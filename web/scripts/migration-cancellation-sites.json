@@ -64,14 +64,6 @@
     "reason": "The wizard scopes the active authorization recovery to its popup and attempt."
   },
   {
-    "path": "data/agentDetails/refresh.ts",
-    "metric": "abortController",
-    "anchor": "createRequestCancellation ( )",
-    "owner": "infrastructure",
-    "reason": "The Agent detail adapter cancels sibling projection reads when reopening fails.",
-    "tests": ["agent/focusReadCancellation.test.tsx"]
-  },
-  {
     "path": "data/authorizedObservation.ts",
     "metric": "abortController",
     "anchor": "createRequestCancellation ( )",
@@ -94,13 +86,6 @@
     "owner": "infrastructure",
     "reason": "The document request adapter combines document authority with a cancelable active request.",
     "tests": ["data/documents/requests.test.tsx"]
-  },
-  {
-    "path": "public/ConnectAssistant.tsx",
-    "metric": "abortController",
-    "anchor": "createRequestCancellation ( )",
-    "owner": "caller",
-    "reason": "The connection assistant cancels polling when the handoff changes."
   },
   {
     "path": "public/PublicJourney.tsx",

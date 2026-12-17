@@ -6,20 +6,29 @@ import { MessageStream } from './MessageStream';
 
 const at = '2026-01-01T00:00:00Z';
 const categories = [
-  ['agent_turn_timeout', 'This turn reached its time limit and has ended.'],
-  ['approval_timeout', 'The approval wait timed out. This turn has ended.'],
-  ['approval_denied', 'Approval was denied. This turn has ended.'],
-  ['approval_expired', 'The approval request expired. This turn has ended.'],
+  ['agent_turn_timeout', 'Turn timed out', 'Review what finished before sending another message.'],
+  [
+    'approval_timeout',
+    'Approval wait timed out',
+    'Send a new message if you still need the action.',
+  ],
+  ['approval_denied', 'Approval denied', 'Send a revised request to continue.'],
+  [
+    'approval_expired',
+    'Approval request expired',
+    'Send a new message if you still need the action.',
+  ],
   [
     'approval_wait_disconnected',
-    'The approval request disconnected and could not continue. This turn has ended.',
+    'Approval interrupted',
+    'Send a new message if you still need the action.',
   ],
 ] as const;
 
 describe.each(['live', 'durable', 'transcript'] as const)('%s policy terminal', (path) => {
   it.each(categories)(
     'renders the authoritative %s outcome and retains partial output',
-    (code, copy) => {
+    (code, heading, copy) => {
       const failure = { class: code, detail: 'UNTRUSTED_PROVIDER_DETAIL' };
       const initial = conversationFromTranscript({
         agentId: 'agent-fixture',
@@ -61,6 +70,7 @@ describe.each(['live', 'durable', 'transcript'] as const)('%s policy terminal', 
               );
       const approve = vi.fn();
       render(<MessageStream conversation={state} onApproval={approve} />);
+      expect(screen.getByRole('heading', { name: heading })).toBeVisible();
       expect(screen.getByText(copy)).toBeVisible();
       expect(screen.getByText('Partial answer')).toBeVisible();
       expect(state.activeRunId).toBeUndefined();
@@ -69,8 +79,7 @@ describe.each(['live', 'durable', 'transcript'] as const)('%s policy terminal', 
       expect(document.body).not.toHaveTextContent('not sent');
       expect(screen.queryByRole('button', { name: /^Thinking/ })).toBeNull();
       expect(approve).not.toHaveBeenCalled();
-      expect(failureMessage(code).nextStep).toContain('does not automatically replay');
-      expect(failureMessage(code).nextStep).toContain('may repeat effects');
+      expect(failureMessage(code).technicalDetails).toEqual({ category: code });
     },
   );
 });

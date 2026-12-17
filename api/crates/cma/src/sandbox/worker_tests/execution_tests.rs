@@ -14,7 +14,7 @@ use layer3_adapter::RuntimeObservation;
 mod b2_mongo_contracts;
 pub(super) use b2_mongo_contracts::active_workspace_policy_fixture;
 #[path = "execution_tests/create_receiver.rs"]
-mod create_receiver;
+pub(super) mod create_receiver;
 #[path = "execution_tests/k1_cold.rs"]
 pub(super) mod k1_cold;
 #[path = "execution_tests/prepared_create_worker_stack_tests.rs"]

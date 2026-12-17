@@ -1,3 +1,4 @@
+import { SandboxFundingError } from '@cma/client';
 import {
   useCallback,
   useLayoutEffect,
@@ -105,12 +106,18 @@ export function useActionFailureReporter({
   onIdentityChange,
   errorMessage,
   setActionError,
-}: Pick<AgentActionOptions, 'v2' | 'onIdentityChange' | 'errorMessage' | 'setActionError'>) {
+  ownsAction,
+  reportFundingRefusal,
+}: Pick<AgentActionOptions, 'v2' | 'onIdentityChange' | 'errorMessage' | 'setActionError'> & {
+  readonly ownsAction: () => boolean;
+  readonly reportFundingRefusal: ((error: SandboxFundingError) => void) | undefined;
+}) {
   return useCallback(
     (error: unknown, signal: AbortSignal) => {
-      if (signal.aborted || onIdentityChange(error) || v2?.stopRetry.ownsFailure(error)) return;
-      setActionError(errorMessage(error));
+      if (signal.aborted || !ownsAction() || onIdentityChange(error)) return;
+      if (error instanceof SandboxFundingError) reportFundingRefusal?.(error);
+      if (!v2?.stopRetry.ownsFailure(error)) setActionError(errorMessage(error));
     },
-    [v2, onIdentityChange, errorMessage, setActionError],
+    [v2, onIdentityChange, errorMessage, setActionError, ownsAction, reportFundingRefusal],
   );
 }

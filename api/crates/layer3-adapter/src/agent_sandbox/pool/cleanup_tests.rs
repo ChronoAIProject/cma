@@ -58,7 +58,7 @@ async fn unadmitted_cleanup_records_member_before_delete_and_waits_for_orphan_po
     assert_eq!(
         planned.members,
         [NativePoolMember {
-            pvc_uid: None,
+            pvc_uid: Some("pvc-uid".into()),
             name: "warm-member".into(),
             uid: "member-uid".into()
         }]
@@ -176,7 +176,7 @@ async fn missing_claim_does_not_hide_unreported_member_or_replaced_claim_member_
 }
 
 #[tokio::test]
-async fn never_created_claim_can_finish_without_allocating_or_touching_another_live_member() {
+async fn unknown_claim_cannot_finish_or_touch_another_live_member() {
     let fixture = Fixture::new().await;
     let claim = assigned(&fixture).await;
     pod(&fixture, "warm-member", "member-uid");
@@ -189,7 +189,11 @@ async fn never_created_claim_can_finish_without_allocating_or_touching_another_l
     };
     let before = fixture.state.lock().unwrap().calls.len();
     assert_eq!(fixture.client.plan_cleanup(&empty).await.unwrap(), empty);
-    fixture.client.cleanup(&empty).await.unwrap();
+    assert!(matches!(
+        fixture.client.cleanup(&empty).await,
+        Err(crate::AdapterError::Unavailable(message))
+            if message == "native Claim creation outcome is unknown"
+    ));
     assert!(fixture.state.lock().unwrap().calls[before..]
         .iter()
         .all(|(call, _)| call.starts_with("GET ")));
@@ -396,8 +400,9 @@ async fn journaled_claim_replays_lost_delete_and_waits_for_original_member_pods(
     assert!(fixture.state.lock().unwrap().rows.contains_key(MEMBER));
     journal.closed.store(true, SeqCst);
 
+    let pods = POD.rsplit_once('/').unwrap().0;
     fixture.state.lock().unwrap().read_replies.push_back((
-        POD.into(),
+        pods.into(),
         500,
         json!({"apiVersion": "v1", "kind": "Status", "status": "Failure", "code": 500,
             "reason": "InternalError", "message": "synthetic Pod inventory failure"}),
@@ -420,9 +425,9 @@ async fn journaled_claim_replays_lost_delete_and_waits_for_original_member_pods(
         assert!(state.rows.contains_key(VOLUME));
         assert!(state.rows.remove(POD).is_some());
     }
-    // The first empty Pod read is ready. Add an unowned same-name member
+    // The first empty Pod snapshot is ready. Add an unowned same-name member
     // before the final controller read, after cleanup has checked its plan.
-    let pod_list = fixture.gate(format!("GET {POD}"), None);
+    let pod_list = fixture.gate(format!("WATCH {pods}"), None);
     let appear = async {
         pod_list.entered.notified().await;
         let path = claim_named_member(&fixture, &claim, member);
@@ -467,4 +472,52 @@ async fn journaled_claim_replays_lost_delete_and_waits_for_original_member_pods(
     assert_eq!(deletes[0].1["preconditions"]["uid"], claim.uid);
     assert_eq!(deletes[1].0, format!("DELETE {MEMBER}"));
     assert_eq!(deletes[1].1["preconditions"]["uid"], "member-uid");
+}
+
+#[tokio::test]
+async fn historical_pvc_replacement_survives_before_the_read_and_before_the_delete() {
+    for replace_before_read in [true, false] {
+        let fixture = Fixture::new().await;
+        let claim = assigned(&fixture).await;
+        let durable = fixture.client.plan_cleanup(&plan(&claim)).await.unwrap();
+        assert_eq!(durable.members[0].pvc_uid.as_deref(), Some("pvc-uid"));
+        let replace = || {
+            let mut state = fixture.state.lock().unwrap();
+            let meta = &mut state.rows.get_mut(VOLUME).unwrap()["metadata"];
+            meta["uid"] = json!("replacement-pvc-uid");
+            meta["resourceVersion"] = json!("730");
+        };
+        let before = fixture.state.lock().unwrap().calls.len();
+        if replace_before_read {
+            replace();
+            assert!(fixture.client.cleanup(&durable).await.is_err());
+        } else {
+            // Hold the final PVC GET reply after it captured the original. The fixture
+            // API enforces the real UID/RV preconditions on the ensuing DELETE.
+            let gate = fixture.gate(format!("GET {VOLUME}"), Some(format!("WATCH {PODS}")));
+            let release = async {
+                tokio::time::timeout(std::time::Duration::from_secs(15), gate.entered.notified())
+                    .await
+                    .expect("cleanup must inspect the PVC after observing Pod absence");
+                replace();
+                gate.release.notify_one();
+            };
+            let (result, ()) = tokio::join!(fixture.client.cleanup(&durable), release);
+            assert!(result.is_err());
+        }
+        let state = fixture.state.lock().unwrap();
+        assert_eq!(state.rows[VOLUME]["metadata"]["uid"], "replacement-pvc-uid");
+        let sent: Vec<_> = state.calls[before..]
+            .iter()
+            .filter(|(call, _)| *call == format!("DELETE {VOLUME}"))
+            .collect();
+        if replace_before_read {
+            assert!(sent.is_empty());
+        } else {
+            assert_eq!(sent.len(), 1);
+            let preconditions = &sent[0].1["preconditions"];
+            assert_eq!(preconditions["uid"], "pvc-uid");
+            assert_ne!(preconditions["resourceVersion"], "730");
+        }
+    }
 }

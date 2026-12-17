@@ -226,6 +226,7 @@ pub struct Config {
     pub default_profiles: DefaultProfileConfig,
     pub agent_manager_sandbox_capacity: layer3_adapter::SandboxCapacity,
     pub desktop_verified_runtime_image: Option<String>,
+    pub(crate) desktop_retained_runtime_images: BTreeSet<String>,
     pub(crate) public_repository_verified_runtime_images: BTreeSet<String>,
     pub(crate) public_repository_snapshot_enabled: bool,
     pub auth_mode: AuthMode,
@@ -247,7 +248,11 @@ pub struct Config {
     pub document_storage: Option<DocumentStorageConfig>,
 }
 
-fn parse_public_repository_images(raw: Option<String>) -> Result<BTreeSet<String>, String> {
+fn parse_verified_images(
+    key: &str,
+    raw: Option<String>,
+    limit: Option<usize>,
+) -> Result<BTreeSet<String>, String> {
     let mut images = BTreeSet::new();
     for image in raw
         .as_deref()
@@ -255,9 +260,12 @@ fn parse_public_repository_images(raw: Option<String>) -> Result<BTreeSet<String
         .into_iter()
         .flat_map(|value| value.split(','))
     {
+        if limit.is_some_and(|max| images.len() >= max) {
+            return Err(format!("{key} exceeds the allowed number of images"));
+        }
         if !crate::agent_lifecycle::valid_immutable_image(image) || !images.insert(image.to_owned())
         {
-            return Err("CHRONO_PUBLIC_REPOSITORY_VERIFIED_RUNTIME_IMAGES requires unique immutable image references".into());
+            return Err(format!("{key} requires unique immutable image references"));
         }
     }
     Ok(images)
@@ -268,6 +276,8 @@ impl Config {
         lookup: impl FnMut(&str) -> Result<Option<String>, String>,
         provider: runtime::Provider,
     ) -> Result<Self, String> {
+        const RETAINED_DESKTOP: &str = "CHRONO_DESKTOP_RETAINED_RUNTIME_IMAGES";
+        const PUBLIC_REPOSITORY: &str = "CHRONO_PUBLIC_REPOSITORY_VERIFIED_RUNTIME_IMAGES";
         let mut lookup = repository_runtime_images::with_bundle(lookup)?;
         let shell_settings::ServerSettings {
             bind,
@@ -414,13 +424,20 @@ impl Config {
             agent_manager_sandbox_capacity,
             desktop_verified_runtime_image: lookup("CHRONO_DESKTOP_VERIFIED_RUNTIME_IMAGE")?
                 .filter(|value| !value.is_empty()),
+            desktop_retained_runtime_images: parse_verified_images(
+                RETAINED_DESKTOP,
+                lookup(RETAINED_DESKTOP)?,
+                Some(4),
+            )?,
             public_repository_snapshot_enabled: features::flag(
                 &mut lookup,
                 "CHRONO_PUBLIC_REPOSITORY_SNAPSHOT_ENABLED",
             )?,
-            public_repository_verified_runtime_images: parse_public_repository_images(lookup(
-                "CHRONO_PUBLIC_REPOSITORY_VERIFIED_RUNTIME_IMAGES",
-            )?)?,
+            public_repository_verified_runtime_images: parse_verified_images(
+                PUBLIC_REPOSITORY,
+                lookup(PUBLIC_REPOSITORY)?,
+                None,
+            )?,
             auth_mode,
             browser_session_join_enabled: browser_session::from_lookup(&mut lookup)?,
             features,

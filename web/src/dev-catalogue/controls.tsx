@@ -1,8 +1,10 @@
+import styles from './catalogue.module.css';
 import { useId, useState } from 'react';
 import { AsyncStatus } from '../ui/AsyncStatus';
-import { Button, type ButtonVariant } from '../ui/Button';
+import { Button, PressButton, type ButtonVariant } from '../ui/Button';
+import { Checkbox } from '../ui/Checkbox';
 import { Form } from '../ui/Form';
-import { Input } from '../ui/Input';
+import { Input, SearchInput } from '../ui/Input';
 import { Picker } from '../ui/Picker';
 import { Pill } from '../ui/Pill';
 import { InlineConfirm } from '../ui/InlineConfirm';
@@ -12,6 +14,22 @@ import { IconPlusOutline16, IconSearchOutline16 } from '../ui/icons';
 import { Sample, type Example } from './example';
 import { ActionExamples, RecipientExamples } from './asyncExamples';
 
+function CheckboxExample() {
+  const [checked, setChecked] = useState(false);
+  return (
+    <div>
+      <Checkbox
+        label="Enable updates"
+        checked={checked}
+        onChange={setChecked}
+        aria-invalid={!checked || undefined}
+        aria-describedby={checked ? undefined : 'sample-checkbox-error'}
+      />
+      {checked ? null : <p id="sample-checkbox-error">Confirm to continue</p>}
+    </div>
+  );
+}
+
 const buttonVariants: readonly ButtonVariant[] = ['ghost', 'outline', 'danger'];
 const options = [
   { value: 'recent', label: 'Recent' },
@@ -20,24 +38,62 @@ const options = [
 ];
 const noop = () => undefined;
 
+function PressButtonExample() {
+  const description = useId();
+  return (
+    <Sample state="Focusable while unavailable">
+      <PressButton aria-disabled="true" aria-describedby={description}>
+        New agent
+      </PressButton>
+      <p id={description}>Switch to Personal to create an Agent.</p>
+    </Sample>
+  );
+}
+
 function FormExample() {
   const fieldId = useId();
+  const searchId = useId();
   const [saved, setSaved] = useState<string>();
+  const [query, setQuery] = useState('');
   return (
     <Sample state="Native submit">
       <Form
         onSubmit={(event) => {
           event.preventDefault();
           const name = new FormData(event.currentTarget).get('name');
-          if (typeof name === 'string') setSaved(name);
+          if (typeof name === 'string') {
+            setSaved(name);
+            setQuery('');
+          }
         }}
       >
         <FieldFrame id={fieldId} label="Example project name">
           <Input id={fieldId} name="name" required />
         </FieldFrame>
         <Button type="submit">Save sample</Button>
-        {saved && <AsyncStatus kind="complete" message={`Saved sample project “${saved}”`} />}
       </Form>
+      {saved && (
+        <>
+          <FieldFrame id={searchId} label="Search saved project">
+            <SearchInput
+              id={searchId}
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+          </FieldFrame>
+          <PressButton variant="outline" onPress={() => setQuery('')}>
+            Clear search
+          </PressButton>
+          <AsyncStatus
+            kind="complete"
+            message={
+              saved.toLowerCase().includes(query.trim().toLowerCase())
+                ? `Saved sample project “${saved}”`
+                : 'No matching saved project'
+            }
+          />
+        </>
+      )}
     </Sample>
   );
 }
@@ -143,7 +199,7 @@ export const controlExamples: readonly Example[] = [
           ))}
         </Sample>
         <Sample state="Toolbar">
-          <div className="catalogue-toolbar">
+          <div className={styles['catalogue-toolbar']}>
             <Button variant="toolbar">toolbar</Button>
           </div>
         </Sample>
@@ -152,6 +208,20 @@ export const controlExamples: readonly Example[] = [
             Add item
           </Button>
           <Button size="sm" variant="outline" icon={<IconPlusOutline16 />} aria-label="Add" />
+        </Sample>
+        <Sample state="Responsive size">
+          <Button size="responsive" variant="primary">
+            Continue
+          </Button>
+          <Button
+            size="responsive"
+            variant="outline"
+            icon={<IconPlusOutline16 />}
+            aria-label="Add item"
+          />
+          <Button size="responsive" disabled>
+            Unavailable
+          </Button>
         </Sample>
         <Sample state="Disabled and loading">
           <Button variant="primary" disabled>
@@ -194,23 +264,11 @@ export const controlExamples: readonly Example[] = [
             defaultValue="Sample name"
           />
         </FieldFrame>
-        <FieldFrame
-          id="sample-checkbox"
-          label="Enable updates"
-          layout="checkbox"
-          error="Confirm to continue"
-        >
-          <input
-            id="sample-checkbox"
-            type="checkbox"
-            aria-invalid
-            aria-describedby="sample-checkbox-error"
-          />
-        </FieldFrame>
+        <CheckboxExample />
       </Sample>
     ),
   },
-  { name: 'Form', render: FormExample },
+  { name: 'Form', alsoCovers: ['SearchInput'], render: FormExample },
   {
     name: 'FormField',
     render: () => (
@@ -241,5 +299,6 @@ export const controlExamples: readonly Example[] = [
     ),
   },
   { name: 'ActionButton', render: ActionExamples },
+  { name: 'PressButton', render: PressButtonExample },
   { name: 'ShareRecipientSearch', render: RecipientExamples },
 ];

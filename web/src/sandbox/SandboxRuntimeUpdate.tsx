@@ -1,14 +1,18 @@
-import { useId, useState } from 'react';
+import recoveryStyles from './SandboxRecoveryNotice.module.css';
+import pageStyles from './SandboxPage.module.css';
+import { useId, useLayoutEffect, useState, type Ref } from 'react';
 import type { CmaWebClient } from '../api/client';
 import type { SandboxDetail, SandboxRuntimeUpdate as RuntimeUpdate } from '../api/types';
+import type { PendingReadActivity } from '../data/readScheduler';
 import { StateDot } from '../ui/StateDot';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
 import { Presence } from '../ui/Presence';
+import { Section } from '../ui/Section';
 import { sandboxHasParkedRuntimeUpdate } from './parkedRuntimeUpdate';
 import { useRuntimeUpdate, type RuntimeUpdateObservation } from './useRuntimeUpdate';
 import { SandboxRuntimeFacts, runtimeLifecycleNotice } from './SandboxRuntimeFacts';
-import './SandboxRecoveryNotice.css';
+import { environmentRuntimeRelease } from './environmentDisplay';
 
 const statusCopy = {
   up_to_date: { title: 'Runtime up to date', detail: 'This Sandbox uses the latest runtime.' },
@@ -32,14 +36,9 @@ const statusCopy = {
   },
 } as const;
 
-const legacyFailureMessage =
-  'The runtime update paused safely. Your home and conversations are retained. Retry the update to continue.';
-
 function failedUpdateMessage(update: RuntimeUpdate, canRetry: boolean): string {
   const detail = statusCopy.failed.detail;
   if (update.canUpdate && !canRetry) return `${detail} Retry is unavailable in this client.`;
-  const reported = update.failure?.message;
-  if (reported && reported !== legacyFailureMessage) return reported;
   return canRetry
     ? `${detail} Retry the runtime update to continue.`
     : `${detail} Contact the deployment operator for recovery help.`;
@@ -49,6 +48,9 @@ export function SandboxRuntimeUpdate({
   client,
   sandboxId,
   ownerId,
+  epoch = 0,
+  visible = false,
+  observePending,
   observation,
   update,
   stale,
@@ -56,14 +58,17 @@ export function SandboxRuntimeUpdate({
   onAccepted,
   sandboxStatus,
   sandboxLifecycle,
-  technicalDetails = 'inline',
+  summaryRef,
 }: {
   readonly sandboxStatus?: SandboxDetail['status'];
   readonly sandboxLifecycle?: SandboxDetail['lifecycle'];
-  readonly technicalDetails?: 'inline' | 'disclosure';
+  readonly summaryRef?: Ref<HTMLElement>;
   readonly client: CmaWebClient;
   readonly sandboxId: string;
   readonly ownerId: string;
+  readonly epoch?: number;
+  readonly visible?: boolean;
+  readonly observePending?: (attempt: PendingReadActivity) => () => void;
   readonly observation: RuntimeUpdateObservation;
   readonly update: RuntimeUpdate;
   readonly stale: boolean;
@@ -78,13 +83,15 @@ export function SandboxRuntimeUpdate({
     client: CmaWebClient;
     sandboxId: string;
     ownerId: string;
+    epoch: number;
     target: string;
   }>();
   if (
     confirmation &&
     (confirmation.client !== client ||
       confirmation.sandboxId !== sandboxId ||
-      confirmation.ownerId !== ownerId)
+      confirmation.ownerId !== ownerId ||
+      confirmation.epoch !== epoch)
   )
     setConfirmation(undefined);
   const command = useRuntimeUpdate(
@@ -94,7 +101,13 @@ export function SandboxRuntimeUpdate({
     observation,
     !stale && !busy,
     onAccepted,
+    epoch,
   );
+  const pending = command.pendingActivity;
+  useLayoutEffect(() => {
+    if (visible && pending && performance.now() < pending.expiresAt)
+      return observePending?.(pending);
+  }, [visible, observePending, pending]);
   const current = command.intent?.receipt?.runtimeUpdate ?? update;
   const unresolved =
     command.intent !== undefined && !command.intent.receipt && !command.intent.refused;
@@ -128,7 +141,9 @@ export function SandboxRuntimeUpdate({
   const blockedReason =
     sandboxStatus === 'failed' && unavailableUpdate
       ? 'Runtime updates are blocked by the Sandbox failure. Open Technical details for the reported failure.'
-      : current.blockedReason;
+      : current.blockedReason === undefined
+        ? undefined
+        : 'Runtime updates are unavailable right now.';
   const title =
     lifecycle?.title ??
     (requesting
@@ -140,9 +155,13 @@ export function SandboxRuntimeUpdate({
   const animate = requesting || state === 'updating';
   const message = recoveryConflict
     ? 'Recovery could not start. Contact your deployment operator if retry keeps failing.'
-    : !submitting
-      ? command.intent?.message
-      : undefined;
+    : submitting || command.intent?.message === undefined
+      ? undefined
+      : command.intent.targetChangedAt !== undefined
+        ? 'A different software version is now available. Review it before updating.'
+        : command.intent.refused
+          ? 'The update couldn’t start. Check the Sandbox status before trying again.'
+          : 'We couldn’t confirm the update. Check its status again.';
   const target = unresolved ? command.intent?.target : current.targetVersion;
   const unavailable = client.updateSandboxRuntime === undefined || stale || busy || submitting;
   const retryTarget = current.retryTargetVersion;
@@ -168,10 +187,12 @@ export function SandboxRuntimeUpdate({
   const reasonInStage = blockedReason !== undefined && blockedReason === stageDetail;
 
   return (
-    <section className="sandbox-page__band" aria-label="Runtime">
-      <h2>Runtime</h2>
-      <div className="sandbox-recovery" data-state={requesting ? 'requesting' : state}>
-        <div className="sandbox-recovery__icon" aria-hidden="true">
+    <Section title="Runtime">
+      <div
+        className={recoveryStyles['sandbox-recovery']}
+        data-state={requesting ? 'requesting' : state}
+      >
+        <div className={recoveryStyles['sandbox-recovery__icon']} aria-hidden="true">
           <StateDot
             size={10}
             state={
@@ -190,15 +211,15 @@ export function SandboxRuntimeUpdate({
             }
           />
         </div>
-        <div className="sandbox-recovery__content">
-          <p className="sandbox-recovery__title" role="status">
+        <div className={recoveryStyles['sandbox-recovery__content']}>
+          <p className={recoveryStyles['sandbox-recovery__title']} role="status">
             {complete && !submitting && !lifecycle ? 'Runtime updated' : title}
           </p>
           {stageDetail !== undefined ? (
             <p
               key={title}
               id={reasonInStage ? reasonId : undefined}
-              className="sandbox-recovery__stage"
+              className={recoveryStyles['sandbox-recovery__stage']}
             >
               {stageDetail}
             </p>
@@ -223,40 +244,29 @@ export function SandboxRuntimeUpdate({
       </div>
       <Presence>{message ? <p role="alert">{message}</p> : null}</Presence>
       {blockedReason && !reasonInStage ? <p id={reasonId}>{blockedReason}</p> : null}
-      {technicalDetails === 'disclosure' ? (
-        <details className="sandbox-runtime-details">
-          <summary>Technical details</summary>
-          <SandboxRuntimeFacts
-            sandboxId={sandboxId}
-            update={current}
-            target={target}
-            recoveryRequestId={recoveryConflict?.requestId}
-            copyable
-          />
-        </details>
-      ) : (
-        <SandboxRuntimeFacts
-          update={current}
-          target={target}
-          recoveryRequestId={recoveryConflict?.requestId}
-        />
-      )}
+      <details className={pageStyles['sandbox-runtime-details']}>
+        <summary ref={summaryRef}>Technical details</summary>
+        <SandboxRuntimeFacts update={current} target={target} />
+      </details>
       {unresolved ? (
-        <Button disabled={unavailable} onClick={command.retry}>
+        <Button variant="outline" disabled={unavailable} onClick={command.retry}>
           {submitting ? 'Requesting update…' : 'Retry update request'}
         </Button>
       ) : retrying ? (
         <Button
+          variant="primary"
           disabled={!canRetry}
           aria-describedby={blockedReason ? reasonId : undefined}
           onClick={() => {
-            if (retryTarget) setConfirmation({ client, sandboxId, ownerId, target: retryTarget });
+            if (retryTarget)
+              setConfirmation({ client, sandboxId, ownerId, epoch, target: retryTarget });
           }}
         >
           Retry runtime update
         </Button>
       ) : state !== 'up_to_date' ? (
         <Button
+          variant={state === 'queued' || state === 'updating' ? 'outline' : 'primary'}
           disabled={unavailable || !current.canUpdate}
           aria-describedby={blockedReason ? reasonId : undefined}
           onClick={() => command.start(current.latestVersion, parked)}
@@ -271,11 +281,17 @@ export function SandboxRuntimeUpdate({
       <Modal
         open={confirmation !== undefined}
         onClose={() => setConfirmation(undefined)}
-        title="Confirm runtime retry"
-        description={confirmation ? `Runtime image: ${confirmation.target}` : undefined}
+        title="Confirm software update retry"
+        description={
+          confirmation
+            ? `Software version: ${environmentRuntimeRelease(confirmation.target)}`
+            : undefined
+        }
         footer={
           <>
-            <Button onClick={() => setConfirmation(undefined)}>Cancel</Button>
+            <Button variant="ghost" onClick={() => setConfirmation(undefined)}>
+              Cancel
+            </Button>
             <Button
               variant="primary"
               disabled={!canRetry || confirmation?.target !== retryTarget || unresolved}
@@ -291,9 +307,12 @@ export function SandboxRuntimeUpdate({
         }
       >
         {confirmation && confirmation.target !== retryTarget ? (
-          <p role="alert">The available Runtime image changed. Reopen Retry to review it.</p>
+          <p role="alert">
+            A different software version is now available. Close this dialog and retry the update to
+            review it.
+          </p>
         ) : undefined}
       </Modal>
-    </section>
+    </Section>
   );
 }

@@ -48,7 +48,7 @@ it('defers Agent discovery until an owner report authorizes the selected Sandbox
   );
   await actor.click(screen.getByRole('button', { name: 'Usage Agent' }));
   await actor.click(screen.getByRole('option', { name: 'Research Agent (agt-1)' }));
-  await actor.click(screen.getByRole('button', { name: 'Apply usage filters' }));
+  expect(screen.queryByRole('button', { name: 'Apply usage filters' })).toBeNull();
   await waitFor(() =>
     expect(api.create).toHaveBeenLastCalledWith(
       expect.objectContaining({
@@ -98,6 +98,37 @@ function clientFixture() {
   };
 }
 
+it('allows Agent selection when the report lowercases the Sandbox search prefix', async () => {
+  const user = userEvent.setup();
+  const client = clientFixture();
+  render(<UsageDialog client={client} principal={principal} open onClose={vi.fn()} />);
+  await screen.findByRole('button', { name: 'Research Sandbox' });
+  await user.click(screen.getByRole('button', { name: 'Sandbox: All my Sandboxes' }));
+  await user.click(await screen.findByRole('button', { name: 'Choose sandbox' }));
+  await user.click(screen.getByRole('option', { name: 'Research Sandbox (sbx-1)' }));
+  const search = screen.getByRole('searchbox', { name: 'Sandbox name or ID starts with' });
+  client.usageMetrics.create.mockImplementationOnce(async (query: UsageMetricQuery) =>
+    snapshot({ ...query, filters: { ...query.filters, search: 'research' } }, 'prefix-report'),
+  );
+  await user.type(search, 'ReSearch');
+  await waitFor(() =>
+    expect(client.usageMetrics.create).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        filters: expect.objectContaining({ sandbox_id: 'sbx-1', search: 'ReSearch' }),
+      }),
+      expect.anything(),
+    ),
+  );
+
+  expect(search).toHaveValue('ReSearch');
+  const picker = await screen.findByRole('button', { name: 'Agent: All Agents in this Sandbox' });
+  expect(client.agents.list).not.toHaveBeenCalled();
+  await user.click(picker);
+  await waitFor(() =>
+    expect(client.agents.list).toHaveBeenCalledWith(expect.objectContaining({ sandbox: 'sbx-1' })),
+  );
+});
+
 it('preserves both chosen names through Apply, Agent-picker unmount, and dialog close/reopen', async () => {
   const client = clientFixture();
   const props = { client, principal, onClose: vi.fn() };
@@ -106,16 +137,12 @@ it('preserves both chosen names through Apply, Agent-picker unmount, and dialog 
   await userEvent.click(screen.getByRole('button', { name: 'Sandbox: All my Sandboxes' }));
   await userEvent.click(await screen.findByRole('button', { name: 'Choose sandbox' }));
   await userEvent.click(screen.getByRole('option', { name: 'Research Sandbox (sbx-1)' }));
-  expect(window.location.search).toBe('');
+  expect(window.location.search).toBe('?sandbox=sbx-1');
   expect(screen.getByRole('button', { name: 'Sandbox: Research Sandbox' })).toBeVisible();
-  await userEvent.click(screen.getByRole('button', { name: 'Apply usage filters' }));
   await userEvent.click(
     await screen.findByRole('button', { name: 'Agent: All Agents in this Sandbox' }),
   );
   await userEvent.click(await screen.findByRole('button', { name: 'Usage Agent' }));
-  await userEvent.click(screen.getByRole('option', { name: 'Research Agent (agt-1)' }));
-  expect(screen.getByRole('button', { name: 'Agent: Research Agent' })).toBeVisible();
-  expect(new URLSearchParams(window.location.search).get('agent')).toBeNull();
   let finish!: (value: ReturnType<typeof reportFixture>) => void;
   let wanted!: UsageMetricQuery;
   client.usageMetrics.create.mockImplementationOnce((query: UsageMetricQuery) => {
@@ -124,13 +151,15 @@ it('preserves both chosen names through Apply, Agent-picker unmount, and dialog 
       finish = resolve;
     });
   });
-  await userEvent.click(screen.getByRole('button', { name: 'Apply usage filters' }));
+  await userEvent.click(screen.getByRole('option', { name: 'Research Agent (agt-1)' }));
+  expect(new URLSearchParams(window.location.search).get('agent')).toBe('agt-1');
   await waitFor(() => expect(finish).toBeDefined());
   expect(screen.queryByRole('button', { name: 'Agent: Research Agent' })).not.toBeInTheDocument();
+  expect(screen.getByRole('group', { name: 'Agent filter' })).toHaveFocus();
   expect(screen.getByRole('button', { name: 'Sandbox: Research Sandbox' })).toBeVisible();
   expect(wanted.filters).toMatchObject({ sandbox_id: 'sbx-1', agent_id: 'agt-1' });
   await act(async () => finish(snapshot(wanted, 'agent-selected')));
-  await screen.findByRole('button', { name: 'Agent: Research Agent' });
+  expect(await screen.findByRole('button', { name: 'Agent: Research Agent' })).toHaveFocus();
   rerender(<UsageDialog {...props} open={false} />);
   rerender(<UsageDialog {...props} open />);
   expect(screen.getByRole('button', { name: 'Agent: Research Agent' })).toBeVisible();
@@ -141,7 +170,6 @@ it('preserves both chosen names through Apply, Agent-picker unmount, and dialog 
   expect(window.location.search).toBe('?sandbox=sbx-1&agent=agt-1');
   await userEvent.click(screen.getByRole('button', { name: 'Clear Sandbox' }));
   expect(screen.queryByRole('button', { name: /^Agent:/ })).not.toBeInTheDocument();
-  await userEvent.click(screen.getByRole('button', { name: 'Apply usage filters' }));
   expect(window.location.search).toBe('');
 });
 

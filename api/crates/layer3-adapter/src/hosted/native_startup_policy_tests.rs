@@ -148,3 +148,20 @@ async fn retained_startup_policy_requires_effective_false_on_the_exact_running_b
     transport.retire(&handle).await.unwrap();
     fixture.drained().await;
 }
+
+#[tokio::test]
+async fn retained_boot_without_an_agent_owner_only_observes_status() {
+    let fixture = fixture().await;
+    let endpoint = fixture.endpoint().await;
+    let (handle, pod) = endpoint.native_binding().unwrap();
+    fixture
+        .transport
+        .prove_native_runtime_boot(handle, pod, &"a".repeat(64), &request(), &"a".repeat(32))
+        .await
+        .unwrap();
+
+    let requests = fixture.state.requests.lock().unwrap();
+    assert_eq!(requests.len(), 1);
+    assert!(requests[0].starts_with("POST /runtime/control "));
+    assert!(!requests[0].contains(crate::owner_protocol::OWNER_HEADER));
+}

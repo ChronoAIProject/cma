@@ -401,10 +401,12 @@ async fn start_turn(
     if prior.is_some() {
         // The admitted hold remains valued if its owner policy is removed;
         // current platform STOP authority still applies before dispatch.
-        period::require_open(
-            store,
+        period::require_snapshot_spend_open(
+            &store.budget_settings,
+            &store.model_budget,
+            &snapshot,
             now,
-            layer2_core::admission::AdmissionCause::Continuation,
+            store.platform_counter_shards,
             session,
         )
         .await?;

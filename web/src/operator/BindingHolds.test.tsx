@@ -11,6 +11,29 @@ afterEach(() => vi.useRealTimers());
 
 const principal = { principal: 'operator', cacheKey: 'operator:epoch-1' };
 
+it('keeps runtime reports out of the dashboard until the operator opens Diagnostics', async () => {
+  const client = operatorClient();
+  client.admin.bindingHolds.mockResolvedValue(heldBindings());
+  render(
+    <Operations
+      client={client}
+      capabilities={['read_all_sandboxes']}
+      principal={principal}
+      bindingDiagnostics
+    />,
+  );
+  await screen.findByRole('heading', { name: 'Allocation overview' });
+  const dashboard = screen.getByRole('region', { name: 'Sandbox resource dashboard' });
+  expect(within(dashboard).getByRole('heading', { name: 'Allocation overview' })).toBeVisible();
+  expect(screen.queryByText('Deferred runtime bindings')).not.toBeInTheDocument();
+  expect(client.admin.bindingHolds).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Diagnostics' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Runtime diagnostics' });
+  expect(await within(dialog).findByText('1 Sandbox with deferred bindings')).toBeVisible();
+  expect(client.admin.bindingHolds).toHaveBeenCalledTimes(1);
+  expect(client.admin.retireSandbox).not.toHaveBeenCalled();
+});
+
 it('groups the same Sandbox without adding distinct reporter attempts or exposing owner IDs', async () => {
   const client = operatorClient();
   client.admin.bindingHolds.mockResolvedValue(heldBindings());
@@ -23,10 +46,14 @@ it('groups the same Sandbox without adding distinct reporter attempts or exposin
   expect(screen.getByText('Concurrent change')).toBeVisible();
   expect(screen.getByText('Retrying at observation time')).toBeVisible();
   expect(screen.getByText('Not recorded')).toBeVisible();
-  expect(screen.getByText(/1 sampled reporters were unavailable/)).toBeVisible();
-  expect(
-    screen.getByText(/counts only Sandboxes whose runtime binding has been deferred/),
-  ).toBeVisible();
+  expect(screen.getByText('1 reporter was unavailable.')).toBeVisible();
+  expect(screen.getByText(/2 of 3 reporters responded/)).toBeVisible();
+  expect(screen.getByText(/includes only Sandboxes with deferred bindings/)).toBeVisible();
+  expect(screen.getByText(/Refreshing does not retry a binding/)).toBeVisible();
+  expect(screen.getByText(/2 attempts in this process/)).toBeVisible();
+  expect(screen.getByText(/1 attempt in this process/)).toBeVisible();
+  expect(screen.getByText(/Reporter observation-a/)).toHaveTextContent('Captured');
+  expect(screen.getByText(/Reporter observation-b/)).toHaveTextContent('Captured');
   expect(client.admin.retireSandbox).not.toHaveBeenCalled();
   expect(client.admin.bindingHolds).toHaveBeenCalledTimes(1);
 });
@@ -43,7 +70,40 @@ it('reports an empty partial observation without declaring a recovered or health
   expect(await screen.findByText('0 Sandboxes with deferred bindings')).toBeVisible();
   expect(screen.getByText('No held bindings were observed in the returned samples.')).toBeVisible();
   expect(screen.getByText(/Incomplete observation/)).toBeVisible();
+  expect(screen.getByText('3 reporters were unavailable.')).toBeVisible();
   expect(screen.queryByText(/all.*healthy|recovered successfully/i)).not.toBeInTheDocument();
+});
+
+it('distinguishes truncation from unavailable reporters when the only reporter responds', async () => {
+  const client = operatorClient();
+  const sample = heldBindings();
+  client.admin.bindingHolds.mockResolvedValue({
+    ...sample,
+    registered_reporters: 1,
+    reports: sample.reports.slice(0, 1),
+    unavailable_reporters: 0,
+    truncated: true,
+  });
+  render(<BindingHolds client={client} />);
+  expect(await screen.findByText(/1 reporter responded/)).toBeVisible();
+  expect(screen.getByText('Incomplete observation')).toBeVisible();
+  expect(screen.getByText(/reached a reporting limit/)).toBeVisible();
+  expect(screen.queryByText(/reporters? (was|were) unavailable/)).not.toBeInTheDocument();
+});
+
+it('identifies an empty reporter registry without claiming full coverage', async () => {
+  const client = operatorClient();
+  client.admin.bindingHolds.mockResolvedValue({
+    ...heldBindings(),
+    registered_reporters: 0,
+    reports: [],
+    observed_sandboxes: 0,
+    unavailable_reporters: 0,
+  });
+  render(<BindingHolds client={client} />);
+  expect(await screen.findByText(/No reporters registered/)).toBeVisible();
+  expect(screen.getByText('Incomplete observation')).toBeVisible();
+  expect(screen.queryByText(/0 of 0|0 (sampled )?reporters/)).not.toBeInTheDocument();
 });
 
 it.each([undefined, false])(
@@ -75,6 +135,7 @@ it('does not fetch the feature for an unscoped identity or a caller without cros
     <Operations client={client} capabilities={['read_all_sandboxes']} bindingDiagnostics />,
   );
   await screen.findByText('Research Sandbox');
+  expect(screen.queryByRole('button', { name: 'Diagnostics' })).not.toBeInTheDocument();
   rerender(
     <Operations
       client={client}
@@ -83,6 +144,8 @@ it('does not fetch the feature for an unscoped identity or a caller without cros
       bindingDiagnostics
     />,
   );
+  await screen.findByText('Morgan Park');
+  expect(screen.queryByRole('button', { name: 'Diagnostics' })).not.toBeInTheDocument();
   expect(client.admin.bindingHolds).not.toHaveBeenCalled();
 });
 
@@ -195,6 +258,8 @@ it.each([
         bindingDiagnostics
       />,
     );
+    expect(client.admin.bindingHolds).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Diagnostics' }));
     await waitFor(() => expect(client.admin.bindingHolds).toHaveBeenCalledTimes(1));
     const signal = client.admin.bindingHolds.mock.calls[0]![0]!.signal!;
     rerender(
@@ -206,6 +271,9 @@ it.each([
       />,
     );
     expect(signal.aborted).toBe(true);
+    expect(screen.queryByRole('dialog', { name: 'Runtime diagnostics' })).toBeNull();
+    expect(client.admin.bindingHolds).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Diagnostics' }));
     await screen.findByText('0 Sandboxes with deferred bindings');
     await act(async () => resolve(heldBindings()));
     const panel = screen.getByRole('region', { name: 'Deferred runtime bindings' });
@@ -259,6 +327,8 @@ it.each(['capability', 'advertisement', 'route'])(
       bindingDiagnostics: true,
     };
     const { rerender, unmount } = render(<Operations {...props} />);
+    expect(client.admin.bindingHolds).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Diagnostics' }));
     await waitFor(() => expect(client.admin.bindingHolds).toHaveBeenCalledTimes(1));
     const signal = client.admin.bindingHolds.mock.calls[0]![0]!.signal!;
     if (change === 'route') unmount();

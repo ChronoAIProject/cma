@@ -351,6 +351,24 @@ impl MongoSandboxStore {
             counts.count(&row)?;
             commands.push(command);
         }
+        // A terminal first-command receipt is absent from UNFINISHED. It
+        // still has to agree with the turn this transaction just sealed.
+        if agent.conversation.active_turn.is_some()
+            && agent
+                .conversation
+                .first_message
+                .as_ref()
+                .is_some_and(|first| first.turn_sequence == agent.conversation.active_turn)
+            && current
+                .conversation
+                .first_message
+                .as_ref()
+                .is_some_and(|first| {
+                    first.state == layer2_core::sandbox::FirstMessageDelivery::Failed
+                })
+        {
+            super::reconcile::settle_bound_interruption(self, agent, &commands, tx).await?;
+        }
         if !commands.is_empty() {
             let lane = self
                 .agent_command_orders

@@ -132,13 +132,6 @@ impl MongoSandboxStore {
         let mut terminal = None;
         let staged = async {
             let id = ctx.resource_id();
-            match scope.check_lifecycle_fence(&self.sandboxes, id, ctx.lease.op_fence)
-                .await.map_err(guarded_error)? {
-                FenceCheck::Current => {}
-                FenceCheck::StaleFence => return Ok(Confirmed::StaleFence),
-                FenceCheck::Superseded => return Ok(Confirmed::Superseded),
-            }
-
             let mut predicate = sandbox_phase_filter(
                 SandboxStatus::Reviving.as_str(),
                 ctx,
@@ -146,17 +139,19 @@ impl MongoSandboxStore {
                 true,
             )
             .map_err(ApplyError::Domain)?;
-            predicate.insert(
-                "$and",
-                [doc! {
-                    "$expr": { "$lt": [{ "$toLong": "$$NOW" }, "$op_lease.deadline_at_ms"] }
-                }],
-            );
+            predicate.insert("$and", [super::executing_before_deadline()]);
             let current_row = scope
-                .find_one(&self.sandboxes, predicate.clone())
+                .find_one(&self.sandboxes, predicate)
                 .await
                 .map_err(ApplyError::Driver)?;
             let Some(row) = current_row else {
+                // Only a miss needs separate stale-fence classification before replay.
+                match scope.check_lifecycle_fence(&self.sandboxes, id, ctx.lease.op_fence)
+                    .await.map_err(guarded_error)? {
+                    FenceCheck::Current => {}
+                    FenceCheck::StaleFence => return Ok(Confirmed::StaleFence),
+                    FenceCheck::Superseded => return Ok(Confirmed::Superseded),
+                }
                 return if scope
                     .find_projected(&self.sandboxes, replay.clone(), doc! {"_id": 1})
                     .await

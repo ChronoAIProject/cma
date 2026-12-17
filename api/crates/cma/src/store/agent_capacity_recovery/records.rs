@@ -1,6 +1,8 @@
 //! Bounded work carrier; the existing S4 Publication is completion authority.
 use layer2_core::sandbox::{
-    agent_capacity_recovery::state::RecoveryWork, store::SandboxStoreError, Agent, AgentLogEntry,
+    agent_capacity_recovery::state::{OriginalOpenReceipt, RecoveryWork},
+    store::SandboxStoreError,
+    Agent, AgentLogEntry,
 };
 use mongodb::{
     bson::{self, doc, Document},
@@ -56,16 +58,29 @@ struct Row {
 pub(in crate::store) async fn read(
     store: &MongoSandboxStore,
     key: &str,
+    current: &Agent,
     scope: &mut TransactionScope<'_>,
 ) -> Result<Option<StoredRecovery>, TransactionLogError> {
     let row = scope
         .find_one(&collection(store), doc! {"_id": key})
         .await
         .map_err(TransactionLogError::Driver)?;
-    row.map(decode).transpose().map_err(Into::into)
+    row.map(|value| decode(value, current))
+        .transpose()
+        .map_err(Into::into)
 }
 
-fn decode(document: Document) -> Result<StoredRecovery, SandboxStoreError> {
+// The frozen format-2 carrier retains four Open fields. The immutable
+// publication fingerprints the complete receipt, including numbered startup.
+fn retained_open(open: &OriginalOpenReceipt) -> OriginalOpenReceipt {
+    OriginalOpenReceipt::new(
+        open.operation_id.clone(),
+        open.request_sha256.clone(),
+        open.completed_at.clone(),
+    )
+}
+
+fn decode(document: Document, current: &Agent) -> Result<StoredRecovery, SandboxStoreError> {
     if bson::serialize_to_vec(&document)
         .map_err(|_| invalid())?
         .len()
@@ -75,7 +90,22 @@ fn decode(document: Document) -> Result<StoredRecovery, SandboxStoreError> {
         return Err(invalid());
     }
     shape::validate(&document)?;
-    let row: Row = bson::deserialize_from_document(document).map_err(|_| invalid())?;
+    let mut row: Row = bson::deserialize_from_document(document).map_err(|_| invalid())?;
+    let target = &mut row.work.target;
+    if target.original_open.operation_id != format!("agent:{}:open:v1", target.agent_id) {
+        // Only the Agent captured in this transaction can supply the missing
+        // startup proof. Recheck its effect key below before digest verification.
+        let open = current.work.original_open.as_ref().ok_or_else(invalid)?;
+        if current.id != target.agent_id
+            || current.creation_key != target.creation_key
+            || current.creation_fingerprint != target.creation_fingerprint
+            || current.conversation.conversation_id.as_ref() != Some(&target.conversation_id)
+            || retained_open(open) != target.original_open
+        {
+            return Err(invalid());
+        }
+        target.original_open.clone_from(open);
+    }
     row.work.validate().map_err(|_| invalid())?;
     row.result.validate(&row.work)?;
     if row.id != row.work.request.key().map_err(|_| invalid())?
@@ -119,10 +149,12 @@ fn encode(stored: &StoredRecovery) -> Result<Document, SandboxStoreError> {
     let work = &stored.work;
     stored.result.validate(work)?;
     let key = work.request.key().map_err(|_| invalid())?;
+    let mut projected = work.clone();
+    projected.target.original_open = retained_open(&work.target.original_open);
     let row = doc! {
         "_id": key, "format_version": 2_i64,
         "agent_id": work.request.agent_id.as_str(),
-        "work": bson::serialize_to_bson(work).map_err(|_| invalid())?,
+        "work": bson::serialize_to_bson(&projected).map_err(|_| invalid())?,
         "result": bson::serialize_to_bson(&stored.result).map_err(|_| invalid())?,
     };
     shape::validate(&row)?;

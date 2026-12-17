@@ -37,6 +37,16 @@ const DEADLINE: Duration = Duration::from_secs(10);
 #[tokio::test]
 #[ignore = "requires a disposable MongoDB replica set"]
 async fn stale_turn_settlement_compares_the_acknowledged_acp_checkpoint() {
+    Box::pin(exercise_checkpoint(false)).await;
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable MongoDB replica set"]
+async fn stale_turn_seal_settles_the_original_after_worker_loss_before_write_ack() {
+    Box::pin(exercise_checkpoint(true)).await;
+}
+
+async fn exercise_checkpoint(lose_worker: bool) {
     let (client, name) = database("stale_turn_recorder_checkpoint").await;
     let mut parent = active_sandbox("sbx_stale_turn_recorder");
     let home =
@@ -137,13 +147,33 @@ async fn stale_turn_settlement_compares_the_acknowledged_acp_checkpoint() {
     confirmation.validate_for(&request).unwrap();
     assert_eq!(channel.conversation_id.as_deref(), Some(CONVERSATION));
 
+    let written = Arc::new(tokio::sync::Notify::new());
+    let release_ack = Arc::new(tokio::sync::Notify::new());
+    let input = if lose_worker {
+        let native = channel.input.clone();
+        let written = written.clone();
+        let release_ack = release_ack.clone();
+        ConversationInputSender::spawn(1, move |input| {
+            let native = native.clone();
+            let written = written.clone();
+            let release_ack = release_ack.clone();
+            async move {
+                native.send(input).await?;
+                written.notify_one();
+                release_ack.notified().await;
+                Ok(())
+            }
+        })
+    } else {
+        channel.input.clone()
+    };
     let (original, agent, parent, execution, _, sends) = composed_with_input_history(
         &client,
         &name,
         Arc::new(FixedSandboxCredentialPrerequisite::Ready),
         parent,
         Some((competing::history_rows(None), false)),
-        Some((channel.input.clone(), CONVERSATION.into())),
+        Some((input, CONVERSATION.into())),
     )
     .await;
     let command = record(
@@ -176,11 +206,18 @@ async fn stale_turn_settlement_compares_the_acknowledged_acp_checkpoint() {
     dispatch_tx
         .send(())
         .expect("ACP attachment is waiting for dispatch");
-    AgentCommandWorker::new(original.clone(), execution, "recorder-worker".into())
-        .unwrap()
-        .run_one(id)
-        .await
-        .unwrap();
+    let worker =
+        AgentCommandWorker::new(original.clone(), execution, "recorder-worker".into()).unwrap();
+    if lose_worker {
+        // Drop the original dispatcher after the native send and before its ACK.
+        tokio::select! {
+            result = worker.run_one(id) => panic!("worker returned before the withheld ACK: {result:?}"),
+            result = timeout(DEADLINE, written.notified()) => result.unwrap(),
+        }
+        release_ack.notify_one();
+    } else {
+        worker.run_one(id).await.unwrap();
+    }
     original.reconcile_command(id).await.unwrap();
 
     let registry = Arc::new(LiveAgentRegistry::default());
@@ -233,6 +270,14 @@ async fn stale_turn_settlement_compares_the_acknowledged_acp_checkpoint() {
         .unwrap();
     let future = DateTime::from_millis(DateTime::now().timestamp_millis() + 16 * 60 * 1000);
     let candidate = Candidate::from_row(&row, future).unwrap();
+    if lose_worker {
+        let original = reader.get_command(id).await.unwrap().unwrap();
+        assert_eq!(
+            original.work.observation.unwrap().delivery,
+            AgentOperationDelivery::DispatchFenced
+        );
+        assert_eq!(Candidate::early_hold(&row, true), None);
+    }
     let scan = StaleTurnStore::new(reader.clone());
     let Observation::Quiet { evidence, .. } = scan
         .observe(&candidate, future, &mut ProofBudget::default())
@@ -329,6 +374,23 @@ async fn stale_turn_settlement_compares_the_acknowledged_acp_checkpoint() {
         reader.reconcile_command(id).await.unwrap().status,
         AgentResponseStatus::Failed
     );
+    if lose_worker {
+        let settled = reader.get_agent(&agent.id).await.unwrap().unwrap();
+        let operation = settled.conversation.operation.unwrap();
+        assert_eq!(
+            operation.sequence,
+            proof
+                .command()
+                .work
+                .dispatch
+                .as_ref()
+                .unwrap()
+                .operation_sequence
+        );
+        assert_eq!(operation.state, AgentOperationDelivery::ExecutionObserved);
+        assert_eq!(settled.conversation.active_turn, None);
+        assert_eq!(settled.status, AgentStatus::Ready);
+    }
     let logs = reader.agent_log(&agent.id, 0, 100).await.unwrap();
     assert_eq!(
         logs.iter()

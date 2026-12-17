@@ -144,6 +144,16 @@ jobs:
     uses: "./.github/workflows/ci-images.yml"
     with:
       components: "[\"cmaeg\"]"
+  web:
+    name: "Required Web tests"
+    needs: ["changes"]
+    if: "needs.changes.outputs.web == 'true'"
+    uses: "./.github/workflows/ci-web-required.yml"
+  web-qualification:
+    name: "Web qualification"
+    needs: ["changes"]
+    if: "needs.changes.outputs.web == 'true'"
+    uses: "./.github/workflows/ci-web.yml"
   web-images:
     name: "WEB images"
     needs:
@@ -227,6 +237,7 @@ jobs:
     name: "CI / Web"
     needs:
       - "changes"
+      - "web"
       - "web-images"
     if: "always() && ((github.event_name != 'schedule' && github.event_name != 'workflow_dispatch') || github.ref == 'refs/heads/develop')"
     runs-on: "ubuntu-latest"
@@ -234,6 +245,9 @@ jobs:
     steps:
       -
         uses: "actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09"
+      -
+        name: "Validate Web qualification wiring"
+        run: "ruby .github/scripts/web-ci-workflow-contract.rb check"
       -
         name: "Validate track result"
         env:

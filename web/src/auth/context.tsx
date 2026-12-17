@@ -1,4 +1,5 @@
 import { createRequestCancellation } from '@cma/client';
+import { useReadAuthorityLifetime } from './useReadAuthorityLifetime';
 import { subscribeToPageFocus } from '../data/pageFocus';
 import {
   createContext,
@@ -12,13 +13,23 @@ import {
 } from 'react';
 import { flushSync } from 'react-dom';
 import type { AuthProvider, AuthState, SignInOptions } from './types';
+import {
+  accountManualRetryCooldownMs,
+  accountRetryFloor,
+  accountServerRetryAt,
+  boundAccountRuntime,
+  nextAccountAttempt,
+  readCurrentAccount,
+  startSilentSignIn,
+  watchCurrentAccount,
+} from './retryMetadata';
+import type { ReadSubscription } from '../data/readScheduler';
 import { SignOutConfirmationRequired } from './types';
 import { parseRoute, routePath } from '../routing/routes';
 import { retainDocumentShareForSignIn } from '../state/documentShare';
 import { retainAgentShareForSignIn } from '../resources/agentShareToken';
 import { retainPreparationDraftOwner } from '../state/preparationDraftIdentity';
 import { releaseNavigationGuard } from '../routing/navigationGuard';
-import { movingFocusFromPreview } from '../ui/focus';
 import { retainFatherDraftForSignIn } from '../bots/fatherDraft';
 import { handoffGeneration, suspendVerifiedHandoffOwner } from '../state/verifiedHandoff';
 import { clearSignedOutTab, retainVerifiedTabOwner } from './tabRecovery';
@@ -33,6 +44,7 @@ import {
 interface AuthContextValue {
   readonly state: AuthState;
   readonly outage: Extract<AuthState, { status: 'error' }> | undefined;
+  readonly retryAt: number | undefined;
   readonly sessionReadSignal: AbortSignal;
   readonly explicitlySignedOut: boolean;
   readonly retry: () => void;
@@ -43,34 +55,20 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 const SILENT_SIGN_IN_TIMEOUT_MS = 10000;
-const SESSION_READ_PAUSED = AbortSignal.abort();
-
 const MAX_RETRY_DELAY_MS = 2_147_483_647;
-
-function serverRetryFloor(state: AuthState): number {
-  const retry = state.status === 'error' ? state.retry : undefined;
-  const delay = retry?.kind === 'http' ? retry.retryAfterMs : undefined;
-  return retry?.kind === 'http' &&
-    [429, 502, 503, 504].includes(retry.status) &&
-    typeof delay === 'number' &&
-    Number.isSafeInteger(delay) &&
-    delay > 0 &&
-    delay <= MAX_RETRY_DELAY_MS
-    ? delay
-    : 0;
-}
 
 function hasNewSignOut(previous: string | null): boolean {
   const notice = readSignOutNotice();
   return notice !== null && notice !== previous;
 }
 
-interface AuthProviderProps {
+export function AuthContextProvider({
+  provider,
+  children,
+}: {
   readonly provider: AuthProvider;
   readonly children: ReactNode;
-}
-
-export function AuthContextProvider({ provider, children }: AuthProviderProps) {
+}) {
   const [state, setState] = useState<AuthState>({ status: 'checking' });
   const [explicitlySignedOut, setExplicitlySignedOut] = useState(false);
   const signedOut = useRef(false);
@@ -80,19 +78,16 @@ export function AuthContextProvider({ provider, children }: AuthProviderProps) {
   >(undefined);
   const signOutNotice = useRef<string | null>(null);
   const currentRead = useRef(0);
-  const sessionReads = useRef<AbortController | undefined>(undefined);
-  const [sessionReadSignal, setSessionReadSignal] = useState(SESSION_READ_PAUSED);
-  const allowSessionReads = useCallback((allowed: boolean) => {
-    if (!allowed) {
-      sessionReads.current?.abort();
-      sessionReads.current = undefined;
-      setSessionReadSignal(SESSION_READ_PAUSED);
-    } else if (sessionReads.current === undefined) {
-      sessionReads.current = createRequestCancellation();
-      setSessionReadSignal(sessionReads.current.signal);
-    }
-  }, []);
+  const createAccountReadCancellation = useCallback(() => createRequestCancellation(), []);
+  const {
+    signal: sessionReadSignal,
+    allow: allowSessionReads,
+    suspend,
+    confirm,
+    retire,
+  } = useReadAuthorityLifetime(createAccountReadCancellation);
   const [outage, setOutage] = useState<Extract<AuthState, { status: 'error' }>>();
+  const [retryAt, setRetryAt] = useState<number>();
   const refreshRef = useRef<() => void>(() => {});
   const suspendRecoveryRef = useRef<() => (next?: AuthState) => void>(() => () => {});
   const retry = useCallback(() => refreshRef.current(), []);
@@ -106,7 +101,10 @@ export function AuthContextProvider({ provider, children }: AuthProviderProps) {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let failures = 0;
     let retryNotBefore = 0;
+    let nextManualRetryAt = 0;
     let suspended = false;
+    const runtime = boundAccountRuntime(provider);
+    let accountWatch: ReadSubscription<AuthState> | undefined;
     let last: AuthState = { status: 'checking' };
     let pendingNavigation = false;
     let pendingRefresh = false;
@@ -115,22 +113,34 @@ export function AuthContextProvider({ provider, children }: AuthProviderProps) {
     const seenNotices = new Set([signOutNotice.current]);
     const channel = openSignOutChannel();
 
+    const applyRetryFloor = (next: AuthState) => {
+      const serverDelay = accountRetryFloor(next);
+      retryNotBefore = performance.now() + serverDelay;
+      if (runtime && next.status === 'error') setRetryAt(accountServerRetryAt(provider));
+      else setRetryAt(serverDelay > 0 ? Date.now() + serverDelay : undefined);
+    };
     suspendRecoveryRef.current = () => {
       suspended = true;
+      retire();
+      accountWatch?.dispose();
+      accountWatch = undefined;
       clearTimeout(timer);
       clearTimeout(leaving);
       leaving = undefined;
       retryNotBefore = 0;
+      nextManualRetryAt = 0;
+      setRetryAt(undefined);
       failures = 0;
       pendingNavigation = false;
       pendingRefresh = false;
       last = { status: 'checking' };
       return (next) => {
         if (next !== undefined) {
-          retryNotBefore = performance.now() + serverRetryFloor(next);
+          applyRetryFloor(next);
           if (next.status !== 'error') last = next;
         }
         suspended = false;
+        if (runtime && !signedOut.current) startWatch();
       };
     };
     const receiveSignOut = (notice: string, synchronous: boolean) => {
@@ -163,10 +173,90 @@ export function AuthContextProvider({ provider, children }: AuthProviderProps) {
       observeSignOut(true);
       if (isSignOutNotice(data)) receiveSignOut(data, true);
     };
-    const refresh = (mayNavigate = false) => {
+    const publish = (next: AuthState, mayNavigate: boolean, version: number) => {
+      applyRetryFloor(next);
+      if (next.status === 'authenticated') {
+        if (last.status === 'authenticated' && last.user.id !== next.user.id) retire();
+        retainVerifiedTabOwner(next.user.id);
+      } else if (next.status === 'anonymous') {
+        suspendVerifiedHandoffOwner();
+        releaseNavigationGuard();
+        // A lapsed session hides the composer until the owner is verified again.
+        // Explicit sign-out and a different verified owner clear the saved Agent draft.
+        retainPreparationDraftOwner();
+      }
+      if (next.status !== 'error') last = next;
+      if (mayNavigate && next.status === 'anonymous' && startSilentSignIn(provider)) {
+        setOutage(undefined);
+        setState({ status: 'checking' });
+        leaving = setTimeout(() => {
+          leaving = undefined;
+          if (!live || version !== currentRead.current) return;
+          setState(next);
+        }, SILENT_SIGN_IN_TIMEOUT_MS);
+        return;
+      }
+      allowSessionReads(next.status === 'authenticated');
+      if (
+        next.status === 'error' &&
+        (next.reason === 'identity_unavailable' || next.reason === 'service_unavailable')
+      ) {
+        setOutage(next);
+        // Retain mounted views and drafts. This is presentation only;
+        // every protected operation still requires server authorization.
+        setState(last.status === 'authenticated' ? last : next);
+        const delay = Math.min(3000 * 2 ** Math.min(failures++, 4), 30000);
+        if (!runtime)
+          timer = setTimeout(
+            () => refresh(mayNavigate),
+            Math.min(
+              MAX_RETRY_DELAY_MS,
+              Math.max(
+                delay + Math.floor(Math.random() * 501),
+                Math.ceil(retryNotBefore - performance.now()),
+              ),
+            ),
+          );
+      } else {
+        failures = 0;
+        setOutage(undefined);
+        setState(next);
+      }
+    };
+    let mayNavigateOnWatch = true;
+    const startWatch = () => {
+      if (!runtime || accountWatch || suspended || signedOut.current) return;
+      const onLifecycle = (foreground: boolean) => {
+        if (!live || suspended || signedOut.current) return;
+        suspend(nextAccountAttempt(provider), !foreground);
+        if (foreground) accountWatch?.refresh('foreground');
+      };
+      const onAccount = (next: AuthState, attempt?: number) => {
+        if (!live || suspended || signedOut.current || leaving !== undefined) return;
+        observeSignOut();
+        if (signedOut.current) return;
+        if (next.status !== 'error' && !confirm(attempt)) {
+          accountWatch?.refresh('foreground');
+          return;
+        }
+        if (next.status === 'anonymous') retire();
+        const mayNavigate = mayNavigateOnWatch;
+        mayNavigateOnWatch = false;
+        publish(next, mayNavigate, currentRead.current);
+      };
+      accountWatch = watchCurrentAccount(runtime, provider, onAccount, onLifecycle);
+    };
+    const refresh = (mayNavigate = false, manual = false) => {
       if (!live) return;
       observeSignOut();
       if (signedOut.current || suspended || leaving !== undefined) return;
+      if (runtime) {
+        mayNavigateOnWatch ||= mayNavigate;
+        if (accountWatch) accountWatch.refresh(manual ? 'user' : 'foreground');
+        else startWatch();
+        return;
+      }
+      if (manual && (inFlight !== undefined || performance.now() < nextManualRetryAt)) return;
       if (inFlight !== undefined) {
         pendingRefresh = true;
         return;
@@ -189,61 +279,8 @@ export function AuthContextProvider({ provider, children }: AuthProviderProps) {
         .then((next) => {
           if (live) observeSignOut();
           if (live && version === currentRead.current) {
-            retryNotBefore = performance.now() + serverRetryFloor(next);
             canFollowUp = next.status === 'authenticated' || next.status === 'anonymous';
-            if (next.status === 'authenticated') {
-              retainVerifiedTabOwner(next.user.id);
-            } else if (next.status === 'anonymous') {
-              suspendVerifiedHandoffOwner();
-              releaseNavigationGuard();
-              // A lapsed session hides the composer until the owner is verified again.
-              // Explicit sign-out and a different verified owner clear the saved Agent draft.
-              retainPreparationDraftOwner();
-            }
-            if (next.status !== 'error') last = next;
-            let leavingSilently = false;
-            if (mayNavigate && next.status === 'anonymous') {
-              try {
-                leavingSilently = provider.signInSilently?.() === true;
-              } catch {
-                /* Show the signed-out page. */
-              }
-            }
-            if (leavingSilently && next.status === 'anonymous') {
-              setOutage(undefined);
-              setState({ status: 'checking' });
-              leaving = setTimeout(() => {
-                leaving = undefined;
-                if (!live || version !== currentRead.current) return;
-                setState(next);
-              }, SILENT_SIGN_IN_TIMEOUT_MS);
-              return;
-            }
-            allowSessionReads(next.status === 'authenticated');
-            if (
-              next.status === 'error' &&
-              (next.reason === 'identity_unavailable' || next.reason === 'service_unavailable')
-            ) {
-              setOutage(next);
-              // Retain mounted views and drafts. This is presentation only;
-              // every protected operation still requires server authorization.
-              setState(last.status === 'authenticated' ? last : next);
-              const delay = Math.min(3000 * 2 ** Math.min(failures++, 4), 30000);
-              timer = setTimeout(
-                () => refresh(mayNavigate),
-                Math.min(
-                  MAX_RETRY_DELAY_MS,
-                  Math.max(
-                    delay + Math.floor(Math.random() * 501),
-                    Math.ceil(retryNotBefore - performance.now()),
-                  ),
-                ),
-              );
-            } else {
-              failures = 0;
-              setOutage(undefined);
-              setState(next);
-            }
+            publish(next, mayNavigate, version);
           }
         })
         .catch((error: unknown) => {
@@ -260,6 +297,7 @@ export function AuthContextProvider({ provider, children }: AuthProviderProps) {
         .finally(() => {
           if (inFlight !== version) return;
           inFlight = undefined;
+          if (manual) nextManualRetryAt = performance.now() + accountManualRetryCooldownMs;
           const followUp = pendingNavigation || (pendingRefresh && canFollowUp);
           const navigate = pendingNavigation;
           pendingNavigation = false;
@@ -268,11 +306,7 @@ export function AuthContextProvider({ provider, children }: AuthProviderProps) {
         });
     };
     const backgroundRefresh = () => refresh();
-    const windowFocused = () => {
-      // A synchronous focus handoff inside the focused page can emit window focus.
-      if (!movingFocusFromPreview) refresh();
-    };
-    refreshRef.current = backgroundRefresh;
+    refreshRef.current = () => refresh(false, true);
     const navigation = () => {
       observeSignOut(true);
       if (last.status !== 'anonymous') return;
@@ -299,7 +333,7 @@ export function AuthContextProvider({ provider, children }: AuthProviderProps) {
         pendingRefresh = false;
         pendingNavigation = false;
         last = { status: 'checking' };
-        allowSessionReads(false);
+        suspend(nextAccountAttempt(provider), true);
         setOutage(undefined);
         setState(last);
       });
@@ -308,7 +342,8 @@ export function AuthContextProvider({ provider, children }: AuthProviderProps) {
       observeSignOut(true);
       if (event.persisted && !signedOut.current) {
         hideCachedPage(event);
-        refresh();
+        if (accountWatch) accountWatch.refresh('foreground');
+        else refresh();
       }
     };
     channel?.addEventListener('message', broadcast);
@@ -318,15 +353,13 @@ export function AuthContextProvider({ provider, children }: AuthProviderProps) {
     refresh(true);
     window.addEventListener('popstate', navigation);
     window.addEventListener('cma:navigate', navigation);
-    window.addEventListener('focus', windowFocused);
-    window.addEventListener('online', backgroundRefresh);
-    const unsubscribeVisibility = subscribeToPageFocus(visible);
+    if (!runtime) window.addEventListener('online', backgroundRefresh);
+    const unsubscribeVisibility = runtime ? undefined : subscribeToPageFocus(visible);
 
     return () => {
       live = false;
       currentRead.current += 1;
-      sessionReads.current?.abort();
-      sessionReads.current = undefined;
+      retire();
       clearTimeout(timer);
       clearTimeout(leaving);
       refreshRef.current = () => {};
@@ -337,11 +370,11 @@ export function AuthContextProvider({ provider, children }: AuthProviderProps) {
       window.removeEventListener('pageshow', restore);
       window.removeEventListener('popstate', navigation);
       window.removeEventListener('cma:navigate', navigation);
-      window.removeEventListener('focus', windowFocused);
-      window.removeEventListener('online', backgroundRefresh);
-      unsubscribeVisibility();
+      if (!runtime) window.removeEventListener('online', backgroundRefresh);
+      accountWatch?.dispose();
+      unsubscribeVisibility?.();
     };
-  }, [provider, allowSessionReads]);
+  }, [provider, allowSessionReads, suspend, confirm, retire]);
 
   const signInGeneration = handoffGeneration();
   const signIn = useCallback(
@@ -366,7 +399,7 @@ export function AuthContextProvider({ provider, children }: AuthProviderProps) {
         }
         await provider.signIn(returnTo, options);
         if (version !== currentRead.current || hasNewSignOut(signOutNotice.current)) return;
-        next = await provider.current();
+        next = await readCurrentAccount(provider);
         if (version !== currentRead.current || hasNewSignOut(signOutNotice.current)) return;
         if (next.status === 'authenticated') {
           signedOut.current = false;
@@ -441,8 +474,17 @@ export function AuthContextProvider({ provider, children }: AuthProviderProps) {
   );
 
   const value = useMemo<AuthContextValue>(
-    () => ({ state, outage, sessionReadSignal, explicitlySignedOut, retry, signIn, signOut }),
-    [state, outage, sessionReadSignal, explicitlySignedOut, retry, signIn, signOut],
+    () => ({
+      state,
+      outage,
+      retryAt,
+      sessionReadSignal,
+      explicitlySignedOut,
+      retry,
+      signIn,
+      signOut,
+    }),
+    [state, outage, retryAt, sessionReadSignal, explicitlySignedOut, retry, signIn, signOut],
   );
 
   return <AuthContext value={value}>{children}</AuthContext>;
@@ -450,10 +492,12 @@ export function AuthContextProvider({ provider, children }: AuthProviderProps) {
 
 export function useAuth(): AuthContextValue {
   const value = useContext(AuthContext);
-  if (value === null) {
-    throw new Error('useAuth must be used within an AuthContextProvider');
-  }
+  if (value === null) throw new Error('useAuth must be used within an AuthContextProvider');
   return value;
+}
+
+export function useSignIn() {
+  return useContext(AuthContext)?.signIn;
 }
 
 export function useIdentityUncertain(): boolean {

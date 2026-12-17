@@ -7,7 +7,10 @@ export function verifyAttempt(test, description) {
   assert.equal(test.results[0].status, 'passed', `Contract failed ${description}`);
 }
 
-export function verifyBrowserReport(report, { root, config, run = false, data }) {
+export function verifyBrowserReport(
+  report,
+  { root, config, run = false, data, expected = browserCoordinates(config, data), exact = false },
+) {
   assert.equal(report.config.configFile, resolve(root, config), 'Wrong browser config');
   const workers = config === 'e2e/ui-primitives.config.ts' ? 2 : 1;
   assert.equal(report.config.workers, workers, `Unexpected browser worker count for ${config}`);
@@ -17,7 +20,6 @@ export function verifyBrowserReport(report, { root, config, run = false, data })
     assert.equal(project.repeatEach, 1, `Repeated project ${project.name}`);
   }
   assert.deepEqual(report.errors, [], 'Browser runner reported errors');
-  const expected = browserCoordinates(config, data);
   assert.ok(expected.size, `No registered browser cases for ${config}`);
   const found = new Set();
 
@@ -26,7 +28,10 @@ export function verifyBrowserReport(report, { root, config, run = false, data })
       const title = [...groups, spec.title].join(' ');
       for (const test of spec.tests) {
         const key = JSON.stringify([config, test.projectName, file, title]);
-        if (!expected.has(key)) continue;
+        if (!expected.has(key)) {
+          assert.ok(!exact, `Unexpected contract case: ${key}`);
+          continue;
+        }
         const id = [...expected.get(key)].join(', ');
         assert.ok(!found.has(key), `Duplicate contract case ${id}: ${title}`);
         found.add(key);

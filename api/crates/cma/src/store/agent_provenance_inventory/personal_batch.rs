@@ -44,11 +44,12 @@ async fn capture(
         .session(&mut session)
         .await?;
     let mut telemetry = crate::store::mongo_read_telemetry::Read::find(collection.name());
-    let mut agents = Vec::new();
-    while let Some(document) = telemetry.next_in_session(&mut cursor, &mut session).await? {
+    let mut agents = Vec::with_capacity(usize::from(page.limit) + 1);
+    while cursor.advance(&mut session).await? {
+        let bytes = cursor.current().as_bytes();
+        telemetry.document(bytes.len());
         agents.push(
-            tracing::debug_span!(target: "cma.agent_inventory", "record_decode")
-                .in_scope(|| read_agent(&document))
+            crate::store::agent_reads::read_list_agent(bytes)
                 .map_err(|_| ResourceAccessStoreError::Corrupt)?,
         );
     }

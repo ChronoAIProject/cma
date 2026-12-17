@@ -67,6 +67,48 @@ fn late_result(
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn short_create_grant_leaves_the_only_dispatch_for_renewal() {
+    let mut fixture = Fixture::new("mint_short_lease").await;
+    let rows = fixture
+        .client
+        .database(&fixture.name)
+        .collection::<mongodb::bson::Document>("sandboxes");
+    let id = fixture.claim.id.clone();
+    let set_remaining = |ms: i64| {
+        rows.update_one(
+            mongodb::bson::doc! {"_id": id.as_str()},
+            vec![mongodb::bson::doc! {"$set": {
+                "op_lease.lease_until_ms": {"$add": [{"$toLong":"$$NOW"}, ms]},
+            }}],
+        )
+    };
+    set_remaining(1_300).await.unwrap();
+    let issued = fixture.issue(1);
+    super::acknowledgements::prepare_only(&mut fixture).await;
+    let result = tokio::time::timeout(std::time::Duration::from_secs(2), issued)
+        .await
+        .expect("the mint POST must not be sent")
+        .unwrap()
+        .unwrap();
+    assert!(matches!(result, Err(CredentialError::Uncertain)));
+    assert_eq!(fixture.peer.count_route("POST", "/api/v1/api-keys"), 0);
+    assert!(fixture
+        .custody
+        .issuance(&fixture.claim)
+        .await
+        .unwrap()
+        .is_none());
+    assert_eq!(phase(&fixture).await, OpExecPhase::Executing);
+    set_remaining(5_000).await.unwrap();
+    let issued = fixture.issue(1);
+    accepted(fixture.prepare().await);
+    issued.await.unwrap().unwrap().unwrap();
+    assert_eq!(fixture.peer.count_route("POST", "/api/v1/api-keys"), 1);
+    fixture.cleanup().await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn same_holder_dispatch_without_a_result_ends_the_create_at_once() {
     let mut fixture = Fixture::new("mint_lost_same_holder").await;
     let operation = fixture.operation.clone().unwrap();

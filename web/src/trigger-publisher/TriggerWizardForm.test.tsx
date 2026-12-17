@@ -1,18 +1,30 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError, type TriggerDocument } from '@cma/client';
+import { CmaReadScope } from '../api/context';
+import { clearSignedOutTab, retainVerifiedTabOwner } from '../auth/tabRecovery';
 import {
   needsNavigationConfirmation,
   registerNavigationGuard,
   releaseNavigationGuard,
+  requestNavigation,
 } from '../routing/navigationGuard';
+import { ServiceBody } from '../services/ServiceBody';
+import { createDraftsStore, formDraftKey } from '../state/drafts';
 import { clearPersistedOnSignOut } from '../state/persisted';
-import { readTriggerCreate } from '../state/triggerCreateRecovery';
+import {
+  newTriggerDraftScope,
+  readTriggerCreate,
+  retainTriggerCreate,
+} from '../state/triggerCreateRecovery';
 import { deferred } from '../data/testing/deferred.test-support';
 import { triggerContent } from '../api-client/trigger-authoring/types';
+import { agentClient } from '../test/agent';
+import { deferCreateAccount } from '../test/createAccount';
 import { TriggerPublisherPage } from './TriggerPublisherPage';
-import { draft, publisherFixture } from './fixtures';
+import { draft, publisherFixture, renderPublisher as render } from './fixtures';
+import { emptySourceDraft } from './sourceDraft';
 
 afterEach(() => {
   releaseNavigationGuard();
@@ -65,6 +77,78 @@ it('advances on Enter in a field, keeps invalid indexed rows focused, and retrie
   await actor.click(screen.getByRole('button', { name: 'Next' }));
   expect(screen.getByRole('heading', { name: 'Where it lives' })).toHaveFocus();
   expect(fixture.triggers.create).not.toHaveBeenCalled();
+});
+
+it('pauses prompts while a kept-alive Trigger draft is hidden and resumes them on return', async () => {
+  const fixture = publisherFixture();
+  const actor = userEvent.setup({ delay: null });
+  const owner = 'fixture-owner';
+  const navigate = vi.fn();
+  const page = (visible: boolean) => (
+    <ServiceBody visible={visible}>
+      <TriggerPublisherPage owner={owner} client={fixture.client} onNavigate={navigate} />
+    </ServiceBody>
+  );
+  const originalUrl = window.location.href;
+  window.history.replaceState(null, '', '/triggers/manage');
+  const view = render(page(true));
+  const gateway = { url: '/event-gateway', state: null };
+  const dialog = () => screen.queryByRole('dialog', { name: 'Leave without saving?' });
+  const unloadAllowed = () => fireEvent(window, new Event('beforeunload', { cancelable: true }));
+  try {
+    const prompt = await screen.findByRole('textbox', { name: 'System prompt' });
+    await actor.type(prompt, 'Synthetic draft');
+    expect(unloadAllowed()).toBe(false);
+
+    const leave = vi.fn(() => {
+      window.history.replaceState(null, '', gateway.url);
+      view.rerender(page(false));
+    });
+    await act(() => requestNavigation(gateway, leave));
+    await actor.click(screen.getByRole('button', { name: 'Stay' }));
+    expect(dialog()).not.toBeInTheDocument();
+    expect(leave).not.toHaveBeenCalled();
+    expect(prompt).toHaveValue('Synthetic draft');
+
+    await act(() => requestNavigation(gateway, leave));
+    await actor.click(screen.getByRole('button', { name: 'Leave without saving' }));
+    expect(leave).toHaveBeenCalledOnce();
+    expect(prompt).not.toBeVisible();
+
+    const next = vi.fn();
+    await act(() => requestNavigation({ url: '/bots', state: null }, next));
+    expect(next).toHaveBeenCalledOnce();
+    expect(dialog()).not.toBeInTheDocument();
+    expect(unloadAllowed()).toBe(true);
+
+    const persisted = createDraftsStore(owner);
+    try {
+      expect(persisted.getState().byScope[formDraftKey(newTriggerDraftScope)]).toContain(
+        'Synthetic draft',
+      );
+    } finally {
+      persisted.close();
+    }
+
+    window.history.replaceState(null, '', '/triggers/manage');
+    view.rerender(page(true));
+    expect(prompt).toBeVisible();
+    expect(prompt).toHaveValue('Synthetic draft');
+    expect(unloadAllowed()).toBe(false);
+    // During popstate the browser has already moved to the destination.
+    window.history.replaceState(null, '', gateway.url);
+    expect(needsNavigationConfirmation(gateway)).toBe(true);
+    window.history.replaceState(null, '', '/triggers/manage');
+
+    await act(() => requestNavigation(gateway, leave));
+    expect(dialog()).toBeVisible();
+    await actor.keyboard('{Escape}');
+    expect(dialog()).not.toBeInTheDocument();
+    expect(leave).toHaveBeenCalledOnce();
+    expect(prompt).toHaveValue('Synthetic draft');
+  } finally {
+    window.history.replaceState(null, '', originalUrl);
+  }
 });
 
 it('confirms a same-route new Trigger before discarding the local draft', async () => {
@@ -161,6 +245,65 @@ it.each(['lost response', 'pending response'])(
     }
   },
 );
+
+it('checks the live account before resending a restored draft', async () => {
+  const owner = 'fixture-owner';
+  const key = crypto.randomUUID();
+  const content = draft.draft;
+  retainTriggerCreate(owner, key, {
+    content,
+    source: emptySourceDraft,
+    action: 'save',
+    step: 2,
+  });
+  const fixture = publisherFixture();
+  const readCreateAccount = vi.fn().mockResolvedValue('another-account');
+  const actor = userEvent.setup({ delay: null });
+  render(
+    <CmaReadScope client={agentClient({ readCreateAccount })}>
+      <TriggerPublisherPage owner={owner} client={fixture.client} onNavigate={vi.fn()} />
+    </CmaReadScope>,
+  );
+  const retry = await screen.findByRole('button', { name: 'Retry original request' });
+  await actor.click(retry);
+  await screen.findByText('Your CMA account may have changed.');
+  expect(readCreateAccount).toHaveBeenCalledOnce();
+  expect(fixture.triggers.create).not.toHaveBeenCalled();
+  expect(readTriggerCreate(owner)?.key).toBe(key);
+  expect(readTriggerCreate(owner)?.plan.content).toEqual(content);
+
+  const late = deferCreateAccount();
+  readCreateAccount.mockReturnValueOnce(late.result);
+  await actor.click(screen.getByRole('button', { name: 'Retry original request' }));
+  await waitFor(() => expect(readCreateAccount).toHaveBeenCalledTimes(2));
+  await act(async () => late.expire());
+  await screen.findByText('Could not confirm your CMA account. Try again.');
+  await act(async () => late.resolve(owner));
+  expect(fixture.triggers.create).not.toHaveBeenCalled();
+
+  readCreateAccount.mockResolvedValue(owner);
+  await actor.click(screen.getByRole('button', { name: 'Retry original request' }));
+  await screen.findByText('Draft version 1 saved');
+  expect(fixture.triggers.create).toHaveBeenCalledExactlyOnceWith(
+    { content },
+    expect.objectContaining({ idempotencyKey: `${key}:draft` }),
+  );
+});
+
+it('keeps an Automation request for its owner across an account switch', async () => {
+  clearSignedOutTab();
+  const owner = 'fixture-owner';
+  retainVerifiedTabOwner(owner);
+  const key = crypto.randomUUID();
+  const plan = { content: draft.draft, source: emptySourceDraft, action: 'save' as const, step: 2 };
+  retainTriggerCreate(owner, key, plan);
+  retainVerifiedTabOwner('another-account');
+  expect(readTriggerCreate('another-account')).toBeUndefined();
+  retainVerifiedTabOwner(owner);
+  expect(readTriggerCreate(owner)).toMatchObject({ key, plan });
+  clearSignedOutTab();
+  expect(readTriggerCreate(owner)).toBeUndefined();
+});
 
 it('keeps the draft editable when a create is refused and permits a new request', async () => {
   const fixture = publisherFixture();

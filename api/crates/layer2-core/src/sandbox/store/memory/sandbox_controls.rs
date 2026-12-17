@@ -112,11 +112,24 @@ impl SandboxControlStore for InMemorySandboxStore {
         Ok(Page { items: rows, next })
     }
 
-    async fn apply_sandbox_control(
+    async fn finish_sandbox_control(
         &self,
         record: &SandboxControlRecord,
-        authorization: Arc<SandboxControlAuthorization>,
+        _attempt: Option<&str>,
+        decision: SandboxControlDecision,
     ) -> Result<SandboxControlRecord, SandboxControlError> {
+        let authorization = match decision {
+            SandboxControlDecision::Apply(proof) => proof,
+            SandboxControlDecision::Reject(reason) => {
+                let next = record.rejected(reason, &crate::now_rfc3339())?;
+                let mut state = self.lock();
+                require_record(&state, record)?;
+                state
+                    .sandbox_controls
+                    .insert(record.envelope.command_id.clone(), next.clone());
+                return Ok(next);
+            }
+        };
         record.validate()?;
         if authorization.envelope() != &record.envelope {
             return Err(SandboxControlError::Conflict);
@@ -193,20 +206,6 @@ impl SandboxControlStore for InMemorySandboxStore {
             .sandbox_controls
             .insert(record.envelope.command_id.clone(), next.clone());
         *state = candidate;
-        Ok(next)
-    }
-
-    async fn reject_sandbox_control(
-        &self,
-        record: &SandboxControlRecord,
-        reason: SandboxControlFailure,
-    ) -> Result<SandboxControlRecord, SandboxControlError> {
-        let next = record.rejected(reason, &crate::now_rfc3339())?;
-        let mut state = self.lock();
-        require_record(&state, record)?;
-        state
-            .sandbox_controls
-            .insert(record.envelope.command_id.clone(), next.clone());
         Ok(next)
     }
 }

@@ -1,8 +1,15 @@
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { Button } from '../ui/Button';
-import { memo, type ReactNode } from 'react';
+import { memo, useId, type ReactNode } from 'react';
 import type { ApprovalDecision } from './controller';
-import { IconRightUpOutline16, IconThinkOutline16, IconWarningOutline16 } from '../ui/icons';
+import {
+  IconChevronRightOutline14,
+  IconRightUpOutline16,
+  IconThinkOutline16,
+  IconWarningOutline16,
+} from '../ui/icons';
+import { Disclosure, DisclosurePanel, DisclosureTrigger } from '../ui/Disclosure';
+import { Link } from '../ui/Link';
 import { MessageContent } from './MessageContent';
 import { SignInCard } from './SignInCard';
 import { ToolCallRow } from './ToolCallRows';
@@ -22,13 +29,18 @@ import type { TaskAcceptance } from '@cma/client';
 import { taskAcceptanceLabel, taskAcceptanceReason } from './taskAcceptance';
 import type { ExternalApprovalReviewPolicy } from './externalApproval';
 import { useModelCreditsManagementUrl } from '../auth/context';
-import { failureMessage, turnFailureCategory } from './failureMessage';
+import { runFailureHeading, turnFailureCategory, type FailureMessage } from './failureMessage';
 import { safeHttpUrl } from './mediaSources';
+import { isIncompleteReplyNotice, replyIncomplete } from './liveRecovery';
+import styles from './TurnLayout.module.css';
+import footerStyles from './MessageFooter.module.css';
+import cardStyles from './RunFailureCard.module.css';
 
 export type ReplyFooterMode = 'hidden' | 'copy' | 'final';
 
 function StreamEntryView({
   footerMode = 'copy',
+  interruption,
   retained = false,
   entry,
   approvalBusy,
@@ -49,8 +61,9 @@ function StreamEntryView({
   continued = false,
 }: {
   readonly footerMode?: ReplyFooterMode;
+  readonly interruption?: 'pending' | 'confirmed';
   readonly retained?: boolean;
-  readonly entry: Entry;
+  readonly entry: Exclude<Entry, { kind: 'command' }>;
   readonly approvalBusy: boolean;
   readonly hideApprovalCharacter?: boolean;
   readonly approvalReadOnly?: boolean;
@@ -72,27 +85,41 @@ function StreamEntryView({
 }) {
   if (entry.kind === 'message') {
     const message = entry.item;
+    if (message.role === 'assistant' && message.livePrefixUnverified) return null;
     const userMessage =
       message.role === 'user'
         ? presentUserMessage(
             message.retainedPartial ? message.content : visibleUserMessage(message.content),
           )
         : undefined;
-    const canDeliver =
-      footerMode === 'final' &&
-      message.finalAnswer === true &&
-      !message.liveOnly &&
-      message.status !== 'streaming' &&
-      /^event:[1-9]\d*$/.test(message.id);
+    const committed =
+      !message.liveOnly && message.status !== 'streaming' && /^event:[1-9]\d*$/.test(message.id);
+    const canDeliver = footerMode === 'final' && message.finalAnswer === true && committed;
+    const assistant = message.role === 'assistant';
+    const canVote =
+      assistant && canDeliver && feedback !== undefined && !retained && !message.retainedPartial;
+    const intermediate = assistant && footerMode === 'copy';
     const delivery =
-      message.role === 'assistant' && !message.retainedPartial && !message.livePrefixUnverified
+      message.role === 'assistant' && !message.retainedPartial
         ? answerProse(message.content, message.status === 'streaming')
         : { content: message.content, references: 0 };
     const author = messageAuthor(message.role, user, unknownUserName);
     const verdict = canDeliver && verdictOnAnswer ? taskAcceptanceLabel(taskAcceptance) : undefined;
+    const footer =
+      footerMode === 'hidden' ? null : (
+        <MessageFooter
+          id={message.id}
+          userMessage={userMessage !== undefined}
+          canVote={canVote}
+          at={message.at}
+          content={userMessage?.copyText ?? delivery.content}
+          committed={committed}
+          feedback={feedback}
+        />
+      );
     return (
       <article
-        className={`message message--${message.role}`}
+        className={`message message--${message.role}${intermediate ? ` ${footerStyles.intermediate}` : ''}`}
         aria-label={author}
         data-streaming={!retained && message.status === 'streaming' ? '' : undefined}
         data-message-key={`message:${message.id}`}
@@ -105,18 +132,12 @@ function StreamEntryView({
           {message.retainedPartial ? (
             <p className="message__delivery">Retained partial output · Failed turn</p>
           ) : null}
-          {message.livePrefixUnverified ? (
-            <AsyncStatus as="p" live="polite" className="message__delivery">
-              Partial reply · The beginning may be missing.
-            </AsyncStatus>
-          ) : null}
           {userMessage !== undefined ? (
             <UserMessage message={userMessage} />
           ) : (
             <MessageContent
               content={delivery.content}
               streaming={!retained && message.status === 'streaming'}
-              prefixUnverified={message.livePrefixUnverified}
             />
           )}
           {canDeliver && delivery.references ? (
@@ -145,20 +166,13 @@ function StreamEntryView({
               </Button>
             </AsyncStatus>
           ) : null}
-          {footerMode === 'hidden' ? null : (
-            <MessageFooter
-              id={message.id}
-              showVotes={!retained && message.role === 'assistant' && !message.retainedPartial}
-              canVote={footerMode === 'final'}
-              at={message.at}
-              content={userMessage?.copyText ?? delivery.content}
-              committed={
-                !message.liveOnly &&
-                message.status !== 'streaming' &&
-                /^event:[1-9]\d*$/.test(message.id)
-              }
-              feedback={feedback}
-            />
+          {interruption ? (
+            <div className={styles.replyBoundary}>
+              {interruption === 'confirmed' ? <IncompleteReply /> : null}
+              {footer}
+            </div>
+          ) : (
+            footer
           )}
         </div>
       </article>
@@ -196,7 +210,14 @@ function StreamEntryView({
       );
     if (notice.id.startsWith('sign-in:') || notice.id === 'live-sign-in')
       return <SignInCard notice={notice} />;
-    return <RecoveryDetails notice={notice} action={recoveryAction} />;
+    if (isIncompleteReplyNotice(notice)) return <IncompleteReply />;
+    return notice.technicalDetails === undefined ? (
+      <RecoveryDetails notice={notice} action={recoveryAction} />
+    ) : (
+      <RunFailureCard details={notice.technicalDetails} guidance={notice.detail}>
+        {recoveryAction}
+      </RunFailureCard>
+    );
   }
   return (
     <ApprovalCard
@@ -211,39 +232,95 @@ function StreamEntryView({
   );
 }
 
+function IncompleteReply() {
+  return (
+    <AsyncStatus as="p" live="polite" className={styles.incompleteReply}>
+      <IconWarningOutline16 aria-hidden="true" />
+      {replyIncomplete}
+    </AsyncStatus>
+  );
+}
+
 function RecoveryDetails({ notice, action }: { notice: RecoveryNotice; action?: ReactNode }) {
-  const creditsUrl = useModelCreditsManagementUrl();
-  const creditRefusal = notice.technicalDetails?.category === 'insufficient_credits';
-  const recovery = creditRefusal
-    ? { ...notice, ...failureMessage('insufficient_credits', creditsUrl) }
-    : notice;
-  const url = creditRefusal ? creditsManagementPage(recovery.url) : safeHttpUrl(recovery.url);
+  const url = safeHttpUrl(notice.url);
   return (
     <AsyncStatus live="polite" className="message-stream__recovery">
       <IconWarningOutline16 aria-hidden="true" />
       <div>
-        <strong>{recovery.title}</strong>
-        <p>{recovery.detail}</p>
-        {recovery.nextStep === undefined ? null : <p>{recovery.nextStep}</p>}
+        <strong>{notice.title}</strong>
+        <p>{notice.detail}</p>
+        {notice.nextStep === undefined ? null : <p>{notice.nextStep}</p>}
         {action}
-        {recovery.technicalDetails === undefined ? null : (
-          <details className="agent-event">
-            <summary>Technical details</summary>
-            <p>Category: {turnFailureCategory.label(recovery.technicalDetails.category)}</p>
-            {recovery.technicalDetails.httpStatus === undefined ? null : (
-              <p>HTTP status: {recovery.technicalDetails.httpStatus}</p>
-            )}
-          </details>
-        )}
-        {recovery.code === undefined ? null : <code>{recovery.code}</code>}
+        {notice.code === undefined ? null : <code>{notice.code}</code>}
         {url === undefined ? null : (
           <a href={url} target="_blank" rel="noreferrer noopener">
-            {creditRefusal ? 'Check credits in NyxID (opens in a new tab)' : 'Continue sign in'}{' '}
-            <IconRightUpOutline16 />
+            Continue sign in <IconRightUpOutline16 />
           </a>
         )}
       </div>
     </AsyncStatus>
+  );
+}
+
+function RunFailureCard({
+  details,
+  guidance,
+  children,
+}: {
+  readonly details: NonNullable<FailureMessage['technicalDetails']>;
+  readonly guidance: string;
+  readonly children?: ReactNode;
+}) {
+  const titleId = useId();
+  const creditsUrl = useModelCreditsManagementUrl();
+  const creditsLabel = 'Check credits in NyxID';
+  const url =
+    details.category === 'insufficient_credits' ? creditsManagementPage(creditsUrl) : undefined;
+  return (
+    <article className={cardStyles.card} aria-labelledby={titleId}>
+      <span aria-hidden="true" className={cardStyles.icon}>
+        <IconWarningOutline16 />
+      </span>
+      <div className={cardStyles.copy}>
+        <h2 className={cardStyles.title} id={titleId}>
+          {runFailureHeading(details.category)}
+        </h2>
+        <p className={cardStyles.guidance}>{guidance}</p>
+        <div aria-live="off">
+          {url === undefined ? null : (
+            <Link
+              className={cardStyles.credits}
+              href={url}
+              target="_blank"
+              rel="noreferrer noopener"
+              aria-label={`${creditsLabel} (opens in a new tab)`}
+            >
+              <span className={cardStyles.creditsLabel}>{creditsLabel}</span>
+              <span className={cardStyles.actionIcon} aria-hidden="true">
+                <IconRightUpOutline16 size={13} />
+              </span>
+            </Link>
+          )}
+          {children}
+          <Disclosure className={cardStyles.details}>
+            <DisclosureTrigger slot="trigger" className={cardStyles.trigger}>
+              <span className={cardStyles.actionIcon} aria-hidden="true">
+                <IconChevronRightOutline14 />
+              </span>
+              Details
+            </DisclosureTrigger>
+            <DisclosurePanel>
+              <dl className={cardStyles.values}>
+                <div className={cardStyles.entry}>
+                  <dt>Category</dt>
+                  <dd>{turnFailureCategory.label(details.category)}</dd>
+                </div>
+              </dl>
+            </DisclosurePanel>
+          </Disclosure>
+        </div>
+      </div>
+    </article>
   );
 }
 
@@ -261,6 +338,7 @@ export const StreamEntry = memo(StreamEntryView, (previous, next) => {
   if (next.entry.kind === 'message')
     return (
       previous.footerMode === next.footerMode &&
+      previous.interruption === next.interruption &&
       previous.user === next.user &&
       previous.unknownUserName === next.unknownUserName &&
       previous.feedback === next.feedback &&

@@ -1,22 +1,41 @@
+import pageStyles from '../sandbox/SandboxPage.module.css';
 import { ResourceAccessDetails } from './ResourceAccessSummary';
 import { SkeletonRows } from '../ui/Skeleton';
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { useOwnerViews } from './retainedOwnerViews';
 import type { ResourceViewsClient } from './client';
 import { routePath, type AppRoute } from '../routing/routes';
 import { PageHeader } from '../ui/PageHeader';
+import { PageShell } from '../ui/PageShell';
+import { Section } from '../ui/Section';
+import { ResourceLink } from './ResourceLink';
 import { StatusBadge } from '../ui/Badge';
 import { useDocumentTitle } from '../ui/useDocumentTitle';
 import { sandboxStatusPresentation } from '../sandbox/presentation';
+import { environmentName } from '../sandbox/environmentDisplay';
 import { accessibleSandboxObservation } from './HierarchyTree';
 import { useAccessibleSandbox } from '../data/resourceAccess';
 import { WorkspaceBranch } from './WorkspaceContents';
 import { Button } from '../ui/Button';
+import { IconRefreshOutline16 } from '../ui/icons';
 import { resourceCount } from '../vocabulary/count';
+import { observedAccess } from '../auth/accessPolicy';
+import { useSignIn } from '../auth/context';
 import { useSandboxControl } from './useSandboxControl';
+import { useResourceAuthority } from '../data/resourceQuery';
+import { RuntimeDisclosure, SandboxRuntimeAccess } from '../sandbox/SandboxRuntimeDisclosure';
+import { SandboxActionsAnchor } from '../sandbox/SandboxActionsAnchor';
 import { SandboxControls } from './SandboxControls';
+import { ResourceAccessRetry } from './ResourceAccessRetry';
 import './SharedHierarchy.css';
-import '../sandbox/SandboxPage.css';
 
 export function SandboxAccessPage({
   client,
@@ -28,107 +47,145 @@ export function SandboxAccessPage({
   readonly client?: ResourceViewsClient;
   readonly commandScope?: object;
   readonly id: string;
-  readonly personal: ReactNode | ((accessUncertain: boolean) => ReactNode);
+  readonly personal: ReactNode | ((accessUncertain: boolean, retry?: ReactNode) => ReactNode);
   readonly onNavigate: (route: AppRoute) => void;
 }) {
   const views = useOwnerViews();
-  const retained =
-    views !== undefined && views.client.resourceViews === client
-      ? views.sandboxes.get(id)
-      : undefined;
-  const [knownPersonal, setKnownPersonal] = useState<{
-    readonly client: ResourceViewsClient;
-    readonly id: string;
-    readonly views: typeof views;
-  }>();
-  const current = useAccessibleSandbox(
-    client,
-    id,
-    (result) => {
-      if (
-        result.detail.access === 'shared' ||
-        ['retiring', 'retired'].includes(result.detail.status)
-      )
-        views?.forgetSandbox(id);
-      setKnownPersonal(
-        result.detail.access === 'shared' || !client ? undefined : { client, id, views },
-      );
-    },
-    views,
-  );
-  const transient = current.state.status === 'error' && current.state.transient === true;
+  const actionsAnchor = useRef<HTMLButtonElement>(null);
+  const signIn = useSignIn();
+  const scope = useMemo(() => ({ client, id, views }), [client, id, views]);
+  const { subject, epoch, session, enabled } = useResourceAuthority();
+  const [machine, setMachine] = useState(() => ({
+    scope,
+    subject,
+    epoch,
+    disclosure: new RuntimeDisclosure(),
+  }));
+  if (machine.scope !== scope || machine.subject !== subject || machine.epoch !== epoch)
+    setMachine({ scope, subject, epoch, disclosure: new RuntimeDisclosure() });
+  const { disclosure } = machine;
+  const current = useAccessibleSandbox(client, id, views);
+  const gate = observedAccess(current.state, current.refreshing);
+  const { refresh: scheduleRefresh } = current;
+  const refresh = useCallback(() => scheduleRefresh('event'), [scheduleRefresh]);
   useEffect(() => {
-    if (!transient) return;
-    window.addEventListener('online', current.reload);
-    return () => window.removeEventListener('online', current.reload);
-  }, [transient, current.reload]);
-  useEffect(() => {
-    if (current.state.status === 'error') views?.forgetSandbox(id);
-  }, [current.state, views, id]);
+    if (gate.state !== 'error') return;
+    window.addEventListener('online', refresh);
+    return () => window.removeEventListener('online', refresh);
+  }, [gate.state, refresh]);
+  useLayoutEffect(() => {
+    if (current.forgetPersonal) views?.forgetSandbox(id);
+  }, [current.forgetPersonal, views, id]);
   const shared =
     current.state.status === 'ready' && current.state.value.detail.access === 'shared'
       ? current.state.value
       : undefined;
-  const localCommandScope = useMemo(() => ({ client }), [client]);
+  const ownerWithdrawn = enabled && current.forgetPersonal;
+  useLayoutEffect(() => {
+    if (shared || ownerWithdrawn) disclosure.discard();
+    else if (current.personal === 'fresh' && session && current.leaseUntil !== undefined)
+      disclosure.verify(session, current.leaseUntil);
+  }, [current.personal, current.leaseUntil, ownerWithdrawn, disclosure, session, shared]);
   const control = useSandboxControl(
     client,
     id,
-    shared && {
-      revision: shared.detail.revision,
-      access: shared.access,
-    },
-    current.reload,
-    commandScope ?? localCommandScope,
+    shared && gate.canAct
+      ? {
+          revision: shared.detail.revision,
+          access: shared.access,
+        }
+      : undefined,
+    refresh,
+    commandScope ?? scope,
   );
-  const showPersonal =
-    client === undefined ||
-    (knownPersonal?.client === client &&
-      knownPersonal?.id === id &&
-      knownPersonal?.views === views &&
-      current.state.status !== 'error') ||
-    (retained !== undefined && current.state.status === 'loading');
-  useDocumentTitle(shared?.detail.name, showPersonal ? 'inherit' : 'task');
-  if (knownPersonal !== undefined && current.state.status === 'error') setKnownPersonal(undefined);
+  const showPersonal = client === undefined || current.personal !== 'withdrawn';
+  const revision =
+    current.personal === 'fresh' && current.state.status === 'ready'
+      ? current.state.value.detail.revision
+      : undefined;
+  const retry = (
+    <ResourceAccessRetry
+      size="responsive"
+      pending={gate.state === 'checking' || current.retrying}
+      retryAt={gate.retryAt}
+      onRetry={current.reload}
+    >
+      {gate.state === 'error' ? 'Retry environment check' : 'Check Sandbox access'}
+    </ResourceAccessRetry>
+  );
+  const sharedName = shared && environmentName(shared.detail.name, id, 'Sandbox');
+  useDocumentTitle(sharedName, showPersonal ? 'inherit' : 'task');
   if (showPersonal)
-    return typeof personal === 'function'
-      ? personal(client !== undefined && current.state.status !== 'ready')
-      : personal;
-  if (current.state.status === 'loading')
     return (
-      <section className="console__empty">
-        <h1>Opening Sandbox</h1>
-        <SkeletonRows rows={3} label="Opening Sandbox" />
+      <SandboxActionsAnchor value={actionsAnchor}>
+        <SandboxRuntimeAccess value={{ disclosure, revision }}>
+          {typeof personal === 'function'
+            ? personal(
+                client !== undefined && current.personal !== 'fresh',
+                gate.state === 'error' ? retry : undefined,
+              )
+            : personal}
+        </SandboxRuntimeAccess>
+      </SandboxActionsAnchor>
+    );
+  if (current.state.status !== 'ready' || !shared) {
+    const pending = gate.state === 'checking' || current.retrying;
+    const needsSignIn = gate.state === 'sign_in_required' && signIn !== undefined;
+    const message = needsSignIn
+      ? 'Sign in to open this Sandbox.'
+      : gate.reason === 'missing'
+        ? 'This Sandbox can’t be opened. Check again or return to Agent Manager.'
+        : gate.state === 'forbidden'
+          ? 'Your account does not have permission to open this Sandbox.'
+          : 'We couldn’t check this Sandbox.';
+    return (
+      <section
+        className={pageStyles.environment}
+        aria-busy={pending || undefined}
+        onFocusCapture={disclosure.discard}
+      >
+        <PageShell
+          title={
+            pending ? 'Opening Sandbox' : needsSignIn ? 'Sign in required' : 'Sandbox unavailable'
+          }
+          description={<span className={pageStyles.identity} aria-hidden="true" />}
+          actions={
+            needsSignIn ? (
+              <Button
+                variant="primary"
+                size="responsive"
+                onClick={() => void signIn(routePath({ kind: 'sandbox', sandboxId: id }))}
+              >
+                Sign in
+              </Button>
+            ) : (
+              retry
+            )
+          }
+        >
+          <SandboxPlaceholderBody pending={pending} label="Opening Sandbox" message={message} />
+          <ResourceLink route={{ kind: 'agent_manager' }} onNavigate={onNavigate}>
+            Return to Agent Manager
+          </ResourceLink>
+        </PageShell>
       </section>
     );
-  if (current.state.status === 'error')
-    return (
-      <section className="console__empty" role="alert">
-        <h1>Sandbox unavailable</h1>
-        <p>{current.state.message}</p>
-        {transient ? (
-          <p>
-            The current environment status could not be checked. Retry to read its status and access
-            again.
-          </p>
-        ) : null}
-        <Button onClick={current.reload}>
-          {transient ? 'Retry environment check' : 'Check Sandbox access'}
-        </Button>
-      </section>
-    );
+  }
   const sandbox = current.state.value.detail;
+  const name = environmentName(sandbox.name, id, 'Sandbox');
   return (
-    <section className="sandbox-page">
+    <section className={pageStyles['sandbox-page']}>
       <PageHeader
+        placement={pageStyles.header}
+        title={name}
         breadcrumb={[
           {
             label: 'Agent Manager',
             href: routePath({ kind: 'agent_manager' }),
             onSelect: () => onNavigate({ kind: 'agent_manager' }),
           },
-          { label: sandbox.name },
+          { label: name },
         ]}
-        title={sandbox.name}
         badge={
           <StatusBadge
             status={sandboxStatusPresentation(accessibleSandboxObservation(sandbox)).status}
@@ -143,7 +200,17 @@ export function SandboxAccessPage({
             </p>
           </>
         }
-        actions={<Button onClick={current.reload}>Refresh Sandbox access</Button>}
+        actions={
+          <Button
+            variant="outline"
+            size="sm"
+            icon={<IconRefreshOutline16 />}
+            aria-label="Refresh Sandbox access"
+            onClick={current.reload}
+          >
+            Refresh
+          </Button>
+        }
       />
       <SandboxControls
         control={control}
@@ -151,8 +218,7 @@ export function SandboxAccessPage({
         status={sandbox.status}
         revision={sandbox.revision}
       />
-      <section className="sandbox-page__band">
-        <h2>Workspaces</h2>
+      <Section title="Workspaces">
         {sandbox.workspaces.length === 0 ? (
           <p>No authorized Workspaces in this Sandbox.</p>
         ) : (
@@ -163,14 +229,49 @@ export function SandboxAccessPage({
                 client={client}
                 id={workspace.id}
                 sandboxId={id}
-                name={workspace.name}
+                name={environmentName(workspace.name, workspace.id, 'Workspace')}
                 onNavigate={onNavigate}
-                onAccessChanged={current.reload}
+                onAccessChanged={refresh}
               />
             ))}
           </ul>
         )}
-      </section>
+      </Section>
     </section>
+  );
+}
+
+// Keep the same PageShell element when the owner view moves from opening to ready.
+export function renderSandboxPagePlaceholder(pending: boolean, actions: ReactNode) {
+  return (
+    <section className={pageStyles.environment} aria-busy={pending || undefined}>
+      <PageShell
+        title={pending ? 'Sandbox' : 'Sandbox unavailable'}
+        description={<span className={pageStyles.identity} aria-hidden="true" />}
+        actions={actions}
+      >
+        <SandboxPlaceholderBody
+          pending={pending}
+          label="Loading Sandbox"
+          message="We couldn’t check this Sandbox."
+        />
+      </PageShell>
+    </section>
+  );
+}
+
+export function SandboxPlaceholderBody({
+  pending,
+  label,
+  message,
+}: {
+  readonly pending: boolean;
+  readonly label: string;
+  readonly message: string;
+}) {
+  return (
+    <div className={pageStyles.placeholder}>
+      {pending ? <SkeletonRows rows={3} label={label} /> : <p role="alert">{message}</p>}
+    </div>
   );
 }

@@ -168,7 +168,7 @@ it('cancels a connection intent on Escape, then verifies and resumes the same ad
   const user = userEvent.setup();
   await screen.findByRole('dialog', { name: 'Connect required services' });
   expect(screen.queryByRole('dialog', { name: 'New agent' })).not.toBeInTheDocument();
-  await user.click(screen.getByRole('button', { name: 'Connect all' }));
+  await user.click(await screen.findByRole('button', { name: 'Connect all' }));
   await waitFor(() => expect(start).toHaveBeenCalledOnce());
   await user.keyboard('{Escape}');
   await waitFor(() => expect(cancel).toHaveBeenCalledOnce());
@@ -230,13 +230,11 @@ it('discards a repository-only creation after leaving a missing GitHub connectio
   await actor.click(screen.getByRole('button', { name: 'Discard creation' }));
   expect(screen.getByLabelText('GitHub repository (optional)')).toHaveValue('');
   expect(sessionStorage.getItem(lifecycleStorageKey('owner'))).toBeNull();
-
   await actor.click(screen.getByRole('button', { name: 'Create agent' }));
   await waitFor(() => expect(create).toHaveBeenCalledTimes(2));
   expect(create.mock.calls[1]?.[0]).not.toHaveProperty('repository');
-  expect(create.mock.calls[1]?.[1].idempotencyKey).not.toBe(
-    create.mock.calls[0]?.[1].idempotencyKey,
-  );
+  const originalKey = create.mock.calls[0]?.[1].idempotencyKey;
+  expect(create.mock.calls[1]?.[1].idempotencyKey).not.toBe(originalKey);
 });
 
 it('reports status failures and permits retry without submitting creation again', async () => {
@@ -286,7 +284,9 @@ it('keeps contextual Agent creation in the selected workspace and recovers only 
     );
   const first = draw();
   expect(screen.queryByRole('radiogroup')).not.toBeInTheDocument();
-  expect(screen.getByText('Creating in Workspace wsp_1')).toBeInTheDocument();
+  expect(screen.getByText('In this Workspace')).toBeInTheDocument();
+  expect(screen.getByRole('region', { name: 'New task in this Workspace' })).toBeVisible();
+  expect(screen.getByRole('dialog')).not.toHaveTextContent('wsp_1');
   expect(screen.queryByRole('group', { name: 'Runtime image' })).not.toBeInTheDocument();
   const user = userEvent.setup();
   await user.type(screen.getByLabelText('Your task'), 'Inspect the workspace');
@@ -309,7 +309,11 @@ it('keeps contextual Agent creation in the selected workspace and recovers only 
   global.unmount();
   draw();
   await user.click(screen.getByRole('button', { name: 'Recover original task' }));
-  await screen.findByRole('region', { name: 'Agent provisioning progress' });
+  const details = screen.getByText('Setup details');
+  expect(details.closest('details')).not.toHaveAttribute('open');
+  expect(screen.queryByRole('region', { name: 'Agent provisioning progress' })).toBeNull();
+  await user.click(details);
+  expect(await screen.findByRole('region', { name: 'Agent provisioning progress' })).toBeVisible();
   expect(create.mock.calls[1]?.[0]).toEqual(body);
   expect(create.mock.calls[1]?.[1].idempotencyKey).toBe(options.idempotencyKey);
 });
@@ -412,6 +416,9 @@ it('retains the contextual Sandbox and keeps its recovery separate from global c
     );
   const first = draw();
   const user = userEvent.setup();
+  expect(screen.getByText('In this Sandbox')).toBeInTheDocument();
+  expect(screen.getByRole('region', { name: 'New task in this Sandbox' })).toBeVisible();
+  expect(screen.getByRole('dialog')).not.toHaveTextContent('sbx_1');
   expect(screen.queryByLabelText('Agent location')).not.toBeInTheDocument();
   await user.type(screen.getByLabelText('Your task'), 'Inspect the Sandbox');
   await user.click(screen.getByRole('button', { name: 'Start task' }));
@@ -424,9 +431,8 @@ it('retains the contextual Sandbox and keeps its recovery separate from global c
     initial_message: 'Inspect the Sandbox',
   });
   expect(sessionStorage.getItem(lifecycleStorageKey('owner'))).toBeNull();
-  expect(sessionStorage.getItem(lifecycleStorageKey('owner', undefined, 'sbx_1'))).toContain(
-    'sbx_1',
-  );
+  const sandboxDraftKey = lifecycleStorageKey('owner', undefined, 'sbx_1');
+  expect(sessionStorage.getItem(sandboxDraftKey)).toContain('sbx_1');
   first.unmount();
   const global = show(client);
   expect(screen.queryByRole('button', { name: 'Recover creation' })).not.toBeInTheDocument();

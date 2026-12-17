@@ -47,7 +47,7 @@ export function ChannelSaveFeedback({
           <Button variant="primary" disabled={!writable || busy} onClick={onRetry}>
             {busy ? 'Submitting…' : 'Retry same request'}
           </Button>
-          <Button disabled={busy} onClick={onCheck}>
+          <Button variant="outline" disabled={busy} onClick={onCheck}>
             Check original channel
           </Button>
         </div>

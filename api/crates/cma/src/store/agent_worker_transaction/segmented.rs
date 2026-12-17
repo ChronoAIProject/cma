@@ -97,7 +97,7 @@ pub(in crate::store) async fn write_startup_legacy(
     session: &mut mongodb::ClientSession,
     current: &Agent,
     next: &Agent,
-    logs: &[AgentLogEntry; 2],
+    logs: &[AgentLogEntry],
     mut fields: Document,
     filter: Document,
 ) -> Result<TransitionOutcome, GuardedWriteError> {
@@ -134,7 +134,11 @@ pub(in crate::store) async fn write_startup_legacy(
         logs,
         next.revision,
         semantic,
-        AppendCapacity::Normal,
+        if next.status == layer2_core::sandbox::AgentStatus::Failed {
+            AppendCapacity::StopOrFailure
+        } else {
+            AppendCapacity::Normal
+        },
     )
     .map_err(invalid_startup)?;
     fields.insert("agent_log_integrity_v1", prepared.integrity);

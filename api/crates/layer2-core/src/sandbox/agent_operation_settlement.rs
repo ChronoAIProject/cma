@@ -5,7 +5,7 @@ use crate::now_rfc3339;
 
 use super::agent_operation_dispatch::{operation_log, PreWriteRollback, PreparedAgentOperation};
 use super::agent_operation_service::{operation_store_error, MAX_OPERATION_COMMIT_RETRIES};
-use super::agent_settings_validation::SettingsInputGuard;
+use super::agent_settings_validation::{SettingsInputGuard, SettingsWrite};
 use super::store::{AgentConversationMutation, AgentStore, SandboxMutationGuard};
 use super::{
     Agent, AgentLogEntry, AgentLogKind, AgentOperationDelivery, AgentOperationError,
@@ -30,6 +30,26 @@ impl AgentOperationService {
         &self,
         prepared: PreparedAgentOperation,
     ) -> Result<AgentOperationReceipt, AgentOperationError> {
+        self.dispatch_timed(prepared, None).await
+    }
+
+    pub(super) async fn dispatch_timed(
+        &self,
+        prepared: PreparedAgentOperation,
+        timing: Option<&mut super::agent_io::InterruptTiming<'_>>,
+    ) -> Result<AgentOperationReceipt, AgentOperationError> {
+        self.dispatch_with_recovery(prepared, timing, None).await
+    }
+
+    pub(super) async fn dispatch_with_recovery(
+        &self,
+        prepared: PreparedAgentOperation,
+        mut timing: Option<&mut super::agent_io::InterruptTiming<'_>>,
+        recovery: Option<&mut super::agent_runtime::ReconnectOnDrop>,
+    ) -> Result<AgentOperationReceipt, AgentOperationError> {
+        if let Some(timer) = timing.as_deref_mut() {
+            timer.start_send();
+        }
         let trace_configuration = |stage: &'static str| {
             if matches!(
                 prepared.input,
@@ -70,12 +90,15 @@ impl AgentOperationService {
                         prepared.input,
                         layer3_adapter::ConversationInput::Configure { .. }
                     ) {
+                        if let Some(recovery) = recovery {
+                            recovery.settings_writer = Some(connection.input.clone());
+                        }
                         connection
                             .input
                             .send_guarded(
                                 prepared.input.clone(),
                                 Arc::new(SettingsInputGuard {
-                                    authority: self.settings_authority.clone(),
+                                    write: SettingsWrite::Request(self.settings_authority.clone()),
                                     store: self.store.clone(),
                                     target: prepared.target.clone(),
                                     sequence: prepared.operation_sequence,
@@ -153,7 +176,14 @@ impl AgentOperationService {
         if matches!(classification, SendClassification::Confirmed) {
             trace_configuration("confirmed");
         }
-        self.settle_operation(prepared, classification).await
+        if let Some(timer) = timing.as_deref_mut() {
+            timer.start_settlement();
+        }
+        let result = self.settle_operation(prepared, classification).await;
+        if let Some(timer) = timing {
+            timer.finish(result.is_ok());
+        }
+        result
     }
 
     async fn classify_runtime_refusal(&self, detail: String) -> SendClassification {

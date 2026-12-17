@@ -95,8 +95,10 @@ it('retains copy and timestamps without votes when no owned final answer is conf
       expect(assistant.queryByRole('group', { name: 'Message actions' })).not.toBeInTheDocument();
       expect(copy).not.toBeInTheDocument();
     } else {
-      expect(assistant.getByRole('button', { name: 'Helpful' })).toBeDisabled();
-      expect(assistant.getByRole('button', { name: 'Needs improvement' })).toBeDisabled();
+      expect(assistant.queryByRole('button', { name: 'Helpful' })).not.toBeInTheDocument();
+      expect(
+        assistant.queryByRole('button', { name: 'Needs improvement' }),
+      ).not.toBeInTheDocument();
       expect(copy).toBeEnabled();
     }
   }
@@ -150,7 +152,7 @@ describe('identity runs', () => {
     expect(agent.map(named)).toEqual(['Chrono Agent', null]);
     expect(own[1]!.querySelector('img')).toBeNull();
     expect(agent[1]!.querySelector('.message__avatar img')).toBeNull();
-    const process = screen.getByRole('button', { name: 'Check status Duration unavailable' });
+    const process = screen.getByRole('button', { name: 'Check status' });
     expect(process).toHaveAttribute('aria-expanded', 'false');
     fireEvent.click(process);
     expect(process).toHaveAttribute('aria-expanded', 'true');

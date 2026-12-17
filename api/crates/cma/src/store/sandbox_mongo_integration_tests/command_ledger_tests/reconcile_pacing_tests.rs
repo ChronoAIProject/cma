@@ -1,4 +1,5 @@
 use super::*;
+use crate::runtime_request_audit::tests::LogCapture;
 use crate::store::agent_log_telemetry::{snapshot, snapshot_all, ScanCaller};
 use mongodb::event::{command::CommandEvent, EventHandler};
 use mongodb::options::ClientOptions;
@@ -9,6 +10,7 @@ const DISCOVERY_POLLS: u64 = 16;
 struct Measurements {
     enabled: bool,
     commands: std::collections::BTreeMap<String, u64>,
+    lane_updates: u64,
     checkout_us: u128,
     checkouts: u64,
 }
@@ -23,6 +25,11 @@ async fn measured_client() -> (Client, Arc<Mutex<Measurements>>) {
         if let CommandEvent::Started(event) = event {
             let mut values = observed.lock().unwrap();
             if values.enabled {
+                if event.command.get_str("update").ok()
+                    == Some(crate::store::sandbox_mongo::AGENT_COMMAND_ORDERS)
+                {
+                    values.lane_updates += 1;
+                }
                 *values.commands.entry(event.command_name).or_default() += 1;
             }
         }
@@ -57,6 +64,21 @@ async fn working(
     AdmittedAgentCommand,
     Arc<crate::commands::ResourceCommandExecution>,
 ) {
+    dispatched_fixture(client, name, count, bounded, false).await
+}
+
+async fn dispatched_fixture(
+    client: &Client,
+    name: &str,
+    count: u64,
+    bounded: bool,
+    metered: bool,
+) -> (
+    Arc<MongoSandboxStore>,
+    Agent,
+    AdmittedAgentCommand,
+    Arc<crate::commands::ResourceCommandExecution>,
+) {
     let (store, agent, parent, execution, _, _) = composed_with_history(
         client,
         name,
@@ -68,6 +90,12 @@ async fn working(
         Some((count - 6, bounded)),
     )
     .await;
+    let agent = if metered {
+        budget_tests::configure_metered(&store, &agent.owner).await;
+        store.get_agent(&agent.id).await.unwrap().unwrap()
+    } else {
+        agent
+    };
     let command = record(
         store
             .reserve_command(live_request(&agent, &parent, "reconcile-pacing"))
@@ -144,6 +172,43 @@ async fn publish_terminal(
         received.try_recv().is_err(),
         "the recorder does not ACK for its caller"
     );
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn a_small_legacy_history_folds_in_one_batch_even_past_the_default_first_page() {
+    let (client, values) = measured_client().await;
+    let name = format!("cma_reconcile_batch_{}", uuid::Uuid::new_v4().simple());
+    let (store, _, command, _) = working(&client, &name, 1_000, false).await;
+    values.lock().unwrap().enabled = true;
+    let current = store
+        .reconcile_command(&command.receipt.envelope.command_id)
+        .await
+        .unwrap();
+    assert_eq!(current, command);
+    {
+        let measurements = values.lock().unwrap();
+        assert!(measurements.commands.contains_key("find"));
+        assert!(!measurements.commands.contains_key("getMore"));
+    }
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn completed_command_does_not_rewrite_a_released_lane() {
+    let (client, values) = measured_client().await;
+    let name = format!("cma_reconcile_lane_{}", uuid::Uuid::new_v4().simple());
+    let (store, agent, command, _) = working(&client, &name, 100, false).await;
+    assert!(command.work.lease.is_none());
+    let id = &command.receipt.envelope.command_id;
+    values.lock().unwrap().enabled = true;
+    publish_terminal(&store, &agent, &command).await;
+    let settled = store.reconcile_command(id).await.unwrap();
+    assert_eq!(settled.status, AgentResponseStatus::Completed);
+    assert!(settled.revision > command.revision);
+    assert_eq!(values.lock().unwrap().lane_updates, 0);
+    client.database(&name).drop().await.unwrap();
 }
 
 async fn measure(count: u64, enabled: bool) -> (u64, u64) {
@@ -274,6 +339,47 @@ async fn unchanged_ten_thousand_row_log_has_one_scan_with_pacing() {
     let after = measure(10_000, true).await;
     assert!(after.0 * 5 <= before.0);
     assert!(after.1 * 5 <= before.1);
+}
+
+const RECHECK_DELAY: Duration = Duration::from_secs(7);
+
+fn capture_reconciliation_log() -> (LogCapture, tracing::subscriber::DefaultGuard) {
+    let log = LogCapture::default();
+    let subscriber = tracing::subscriber::set_default(
+        tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(log.clone())
+            .finish(),
+    );
+    (log, subscriber)
+}
+
+async fn assert_scheduled(
+    worker: Arc<AgentCommandWorker>,
+    expected: Option<(&AgentCommandId, Duration)>,
+) {
+    let mut scheduler = crate::commands::CommandScheduler::new(worker)
+        .with_reconcile_pacing(true)
+        .driven();
+    let mut completions = Vec::new();
+    scheduler
+        .poll_ready(|item, delay| {
+            assert!(item.dispatched);
+            completions.push((item.id.clone(), delay));
+        })
+        .await;
+    assert_eq!(
+        completions,
+        expected.map(|(id, delay)| (id.clone(), delay)).as_slice()
+    );
+}
+
+fn reconcile_worker(
+    store: Arc<MongoSandboxStore>,
+    execution: Arc<crate::commands::ResourceCommandExecution>,
+    holder: &str,
+) -> Arc<AgentCommandWorker> {
+    AgentCommandWorker::with_recheck_delay(store, execution, holder.into(), RECHECK_DELAY).unwrap()
 }
 
 #[path = "reconcile_pacing_fallback_tests.rs"]

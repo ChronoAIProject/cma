@@ -1,4 +1,4 @@
-import { openSettingsEditors } from './settingsTestSupport';
+import { openSettingsEditors } from '../test/settingsTestSupport';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { ApiError } from '@cma/client';
 import { renderWithQueryClient as render } from '../test/query';
@@ -65,7 +65,13 @@ it.each([401, 403])('keeps drafts withdrawn after HTTP %i', async (status) => {
     window.dispatchEvent(new Event('offline'));
     window.dispatchEvent(new Event('online'));
   });
-  expect(await screen.findByRole('alert')).toHaveTextContent('Settings access denied');
+  const notice = await screen.findByRole('alert');
+  expect(notice).toHaveTextContent(
+    status === 401
+      ? 'Sign in again to continue.'
+      : 'This account does not have permission for this operation.',
+  );
+  expect(notice).not.toHaveTextContent('Settings access denied');
   expect(screen.queryByRole('button', { name: 'Save settings' })).not.toBeInTheDocument();
   await userEvent.click(screen.getByRole('button', { name: 'Retry settings' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('Settings unavailable');

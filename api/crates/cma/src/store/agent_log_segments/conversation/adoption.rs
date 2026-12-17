@@ -8,6 +8,9 @@ use crate::store::agent_log_segments::{
     writer_gate::{self, GateName},
 };
 use crate::store::transaction_terminal::GuardedTerminal as _;
+use layer2_core::sandbox::{AgentLogKind, AgentOperationKind};
+
+mod pressure;
 
 impl MongoSandboxStore {
     /// A process-local dispatch switch, never authority to admit a publication.
@@ -29,7 +32,19 @@ pub(in crate::store) async fn prepare(
 ) -> Result<Option<Prepared>, SandboxStoreError> {
     // The default path must issue exactly the original Mongo commands, not even
     // a gate lookup or an empty transaction. Existing v2 publication is separate.
-    if !store.segment_adoption_enabled {
+    // Keep Stop on its current format through binding, write confirmation and
+    // terminal observation. Optional migration can wait for another publication.
+    if !store.segment_adoption_enabled
+        || mutation.agent_logs.iter().any(|log| {
+            matches!(
+                log,
+                AgentLogKind::OperationDeliveryChanged {
+                    operation: AgentOperationKind::Interrupt,
+                    ..
+                }
+            )
+        })
+    {
         return Ok(None);
     }
     let mut session = store.client.start_session().await.map_err(driver)?;
@@ -76,6 +91,12 @@ async fn selected(
         return Ok(None);
     }
     let current = read_agent(&row).map_err(ApplyError::Domain)?;
+    let sequenced = if checkpoint.is_none() {
+        crate::store::cancel_output_revisions::sequence_interrupt(&row, &current, mutation)
+    } else {
+        None
+    };
+    let mutation = sequenced.as_deref().unwrap_or(mutation);
     let selected = gate.policy.selects(
         current.id.as_str(),
         current.owner.as_str(),
@@ -90,6 +111,22 @@ async fn selected(
         };
     }
     let prepared = prepare_mutation(&row, &current, mutation, checkpoint)?;
+    // An explicit cohort is an operator request for immediate conversion.
+    // Percentage rollout must leave the two shared bootstrap slots available
+    // for histories that are actually approaching a segment boundary.
+    let selected = selected
+        && (gate
+            .policy
+            .agents
+            .iter()
+            .any(|id| id == current.id.as_str())
+            || gate
+                .policy
+                .owners
+                .iter()
+                .any(|id| id == current.owner.as_str())
+            || pressure::needs_segment(&row, &current, &prepared.logs)
+                .map_err(ApplyError::Domain)?);
     let effective = prepared.effective();
     let operation = identity(effective, false, checkpoint)?;
     // Closure preserves a finite, exact previously admitted operation only.
@@ -139,34 +176,7 @@ pub(in crate::store) fn prepare_boxed<'a>(
     Box::pin(prepare(store, mutation, checkpoint))
 }
 
-pub(in crate::store) fn scan_complete_log_boxed<'a>(
-    caller: crate::store::agent_log_telemetry::ScanCaller,
-    store: &'a MongoSandboxStore,
-    agent_id: &'a layer2_core::AgentId,
-    expected_last_seq: u64,
-    session: &'a mut mongodb::ClientSession,
-    entries: &'a mut Vec<layer2_core::sandbox::AgentLogEntry>,
-) -> futures_util::future::BoxFuture<
-    'a,
-    Result<
-        crate::store::agent_log_integrity::LogSummary,
-        crate::store::agent_log_integrity::TransactionLogError,
-    >,
-> {
-    Box::pin(crate::store::agent_log::scan_complete_log_with_session(
-        caller,
-        store,
-        agent_id,
-        expected_last_seq,
-        session,
-        |entry| {
-            entries.push(entry);
-            Ok(())
-        },
-    ))
-}
-
-pub(in crate::store) fn trusted_summary_boxed<'a>(
+pub(in crate::store) fn publication_summary_boxed<'a>(
     at_head: bool,
     store: &'a MongoSandboxStore,
     current: &'a Agent,
@@ -176,44 +186,27 @@ pub(in crate::store) fn trusted_summary_boxed<'a>(
 ) -> futures_util::future::BoxFuture<
     'a,
     Result<
-        Option<crate::store::agent_log_integrity::LogSummary>,
+        crate::store::agent_log_integrity::LogSummary,
         crate::store::agent_log_integrity::TransactionLogError,
     >,
 > {
+    use crate::store::agent_log_integrity as integrity;
     if at_head {
-        Box::pin(crate::store::agent_log_integrity::trusted_summary_at_head(
-            store,
-            current,
-            current_row,
-            session,
-        ))
+        // The stale-turn proof budget cannot authorize a full-log audit.
+        Box::pin(async move {
+            integrity::trusted_summary_at_head(store, current, current_row, session)
+                .await?
+                .ok_or_else(|| SandboxStoreError::Conflict.into())
+        })
     } else {
-        Box::pin(crate::store::agent_log_integrity::trusted_summary(
+        Box::pin(integrity::publication_summary(
+            caller,
             store,
             current,
             current_row,
-            caller,
             session,
-            false,
         ))
     }
-}
-
-pub(in crate::store) fn audit_checkpoint_boxed<'a>(
-    store: &'a MongoSandboxStore,
-    current: &'a Agent,
-    entries: &'a [layer2_core::sandbox::AgentLogEntry],
-    session: &'a mut mongodb::ClientSession,
-) -> futures_util::future::BoxFuture<
-    'a,
-    Result<
-        crate::store::agent_log_integrity::SemanticCheckpoint,
-        crate::store::agent_log_integrity::TransactionLogError,
-    >,
-> {
-    Box::pin(crate::store::agent_log_integrity::audit_checkpoint(
-        store, current, entries, session,
-    ))
 }
 
 pub(in crate::store) fn bind_domain_boxed<'a>(
@@ -240,7 +233,7 @@ pub(in crate::store) fn bind_domain_boxed<'a>(
 }
 
 pub(in crate::store) fn apply_boxed<'a, 'session>(
-    source: super::PublicationSource,
+    source: super::PublicationSource<'a>,
     store: &'a MongoSandboxStore,
     mutation: &'a AgentConversationMutation,
     capacity: Option<&'a super::AgentConversationCapacitySettlement>,

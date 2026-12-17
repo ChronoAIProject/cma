@@ -128,7 +128,7 @@ it.each(['https://catalog.example.test', 'https://second.example.test'])(
       'href',
       `${catalogOrigin}/services/catalog-github`,
     );
-    expect(screen.queryByText('Access not yet confirmed')).not.toBeInTheDocument();
+    expect(screen.queryByText('Connected tools not reported')).not.toBeInTheDocument();
     expect(screen.queryByText('Requested services')).not.toBeInTheDocument();
   },
 );
@@ -143,8 +143,10 @@ it('explains persistent PV storage in Technical details and exposes no snapshot 
   expect(screen.queryByText('Latest snapshot')).not.toBeInTheDocument();
   openMoreActions();
   await act(async () => fireEvent.click(menuItem('Machine details')));
-  expect(screen.getByRole('tabpanel', { name: 'Machine' })).toBeVisible();
-  expect(screen.getByText('Saved files')).toBeInTheDocument();
+  const machine = screen.getByRole('tabpanel', { name: 'Machine' });
+  expect(machine).toBeVisible();
+  fireEvent.click(within(machine).getByText('Machine details', { selector: 'summary' }));
+  expect(within(machine).getByText('Saved files')).toBeVisible();
   expect(
     within(screen.getByRole('tabpanel', { name: 'Machine' })).getByText(
       /Files and installed software are saved with this environment/,
@@ -165,7 +167,7 @@ it('refreshes save eligibility and restores Pause only after the server clears i
   lifecyclePage(readSandbox);
   await act(async () => {});
   expect(screen.getByRole('button', { name: 'Pause' })).toBeEnabled();
-  await act(() => vi.advanceTimersByTimeAsync(5000));
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
   expect(
     screen.getByText('Running', { selector: '[role="status"] .badge__word' }),
   ).toBeInTheDocument();
@@ -176,6 +178,7 @@ it('refreshes save eligibility and restores Pause only after the server clears i
   expect(screen.queryByText(/Saving started/)).not.toBeInTheDocument();
   openMoreActions();
   await act(async () => fireEvent.click(menuItem('Machine details')));
+  fireEvent.click(screen.getByText('Machine details', { selector: 'summary' }));
   expect(
     within(screen.getByRole('tabpanel', { name: 'Machine' })).getByText(
       /Files and installed software are saved with this environment/,
@@ -186,12 +189,12 @@ it('refreshes save eligibility and restores Pause only after the server clears i
   expect(menuItem('New agent')).not.toHaveAttribute('aria-disabled', 'true');
   expect(menuItem('New workspace')).not.toHaveAttribute('aria-disabled', 'true');
   fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
-  await act(() => vi.advanceTimersByTimeAsync(1500));
+  await act(() => vi.advanceTimersByTimeAsync(2000));
   expect(
     screen.getByText('Running', { selector: '[role="status"] .badge__word' }),
   ).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Pause' })).toBeDisabled();
-  await act(() => vi.advanceTimersByTimeAsync(2999));
+  await act(() => vi.advanceTimersByTimeAsync(4999));
   expect(screen.getByRole('button', { name: 'Pause' })).toBeDisabled();
   await act(() => vi.advanceTimersByTimeAsync(1));
   expect(screen.getByRole('button', { name: 'Pause' })).toBeEnabled();
@@ -204,11 +207,11 @@ it('keeps loaded content on a failed refresh but holds stale Pause eligibility u
   const readSandbox = vi
     .fn()
     .mockResolvedValueOnce(sandboxFixture())
-    .mockRejectedValueOnce(new Error('temporarily unavailable'))
+    .mockRejectedValueOnce(new TypeError('temporarily unavailable'))
     .mockResolvedValue(sandboxFixture());
   lifecyclePage(readSandbox);
   await act(async () => {});
-  await act(() => vi.advanceTimersByTimeAsync(5000));
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
   expect(screen.getByRole('heading', { name: 'Atlas' })).toBeInTheDocument();
   expect(screen.getByRole('link', { name: 'Agent one' })).toBeInTheDocument();
   expect(screen.getByRole('alert')).toHaveTextContent('Reconnecting');
@@ -231,17 +234,18 @@ it('does not overlap reads and defers hidden-page refresh until visible', async 
     )
     .mockResolvedValue(sandboxFixture());
   const view = lifecyclePage(readSandbox);
-  await act(() => vi.advanceTimersByTimeAsync(15000));
+  await act(() => vi.advanceTimersByTimeAsync(9999));
   expect(readSandbox).toHaveBeenCalledTimes(1);
   await act(async () => {
     resolveRead(sandboxFixture());
   });
   const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
-  await act(() => vi.advanceTimersByTimeAsync(15000));
+  act(() => document.dispatchEvent(new Event('visibilitychange', { bubbles: true })));
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
   expect(readSandbox).toHaveBeenCalledTimes(1);
   hidden.mockReturnValue(false);
   await act(async () => {
-    document.dispatchEvent(new Event('visibilitychange'));
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
   });
   expect(readSandbox).toHaveBeenCalledTimes(2);
   view.unmount();
@@ -290,7 +294,7 @@ it.each(['active'] as const)(
     here.click();
     expect(onAction.mock.calls).toEqual([
       [{ kind: 'new_workspace', sandboxId: 'sbx_1' }],
-      [{ kind: 'new_agent', sandboxId: 'sbx_1' }],
+      [{ kind: 'new_agent', sandboxId: 'sbx_1', sandboxLabel: 'Atlas' }],
       [{ kind: 'new_agent', workspaceId: 'wsp_1', workspaceLabel: 'chrono-bot' }],
     ]);
   },
@@ -344,13 +348,15 @@ it.each(['atlas', 'boreal'])(
   'opens the retained failed repository Workspace for %s while creation is disabled',
   async (name) => {
     const sandboxId = `sbx_${name}`;
+    const opaquePath = '/workspaces/ac12ac12ac12ac12ac12ac12ac12ac12';
+    const pathVisible = name === 'atlas';
     const workspace = {
       ...workspaceFixture(),
       id: `wsp_${name}`,
       sandboxId,
       name: `${name}-repository`,
       status: 'failed' as const,
-      path: `/workspaces/${name}`,
+      path: pathVisible ? `/workspaces/${name}` : opaquePath,
       agents: [],
       worktrees: [],
       agentCount: 0,
@@ -373,11 +379,14 @@ it.each(['atlas', 'boreal'])(
       />,
     );
     fireEvent.click(await screen.findByRole('tab', { name: 'Machine' }));
-    const link = await screen.findByRole('link', { name: workspace.name });
+    const link = await screen.findByRole('link', {
+      name: pathVisible ? workspace.path : workspace.name,
+    });
     expect(link).toHaveAttribute('href', `/workspaces/${workspace.id}`);
-    expect(link.closest('tr')).toHaveTextContent('Needs attention');
-    expect(link.closest('tr')).toHaveTextContent(workspace.path);
-    expect(screen.getByRole('button', { name: 'New workspace' })).toBeDisabled();
+    const workspaces = screen.getByRole('region', { name: 'Workspace list' });
+    expect(workspaces).toHaveTextContent('Needs attention');
+    expect(workspaces).not.toHaveTextContent(opaquePath);
+    expect(screen.getByRole('button', { name: 'Add workspace' })).toBeDisabled();
     expect(screen.getByRole('button', { name: `New agent in ${workspace.name}` })).toBeDisabled();
     fireEvent.click(link);
     expect(onNavigate).toHaveBeenCalledWith({ kind: 'workspace', workspaceId: workspace.id });
@@ -484,5 +493,9 @@ it('dispatches Delete Sandbox for an available Sandbox', async () => {
   );
   fireEvent.click(await screen.findByRole('button', { name: 'More actions' }));
   fireEvent.click(menuItem('Delete Sandbox'));
-  expect(onAction).toHaveBeenCalledWith({ kind: 'delete_sandbox', sandboxId: 'sbx_1' });
+  expect(onAction).toHaveBeenCalledWith(
+    { kind: 'delete_sandbox', sandboxId: 'sbx_1' },
+    undefined,
+    expect.any(Function),
+  );
 });

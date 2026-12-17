@@ -74,10 +74,12 @@ function githubProjection(
 operationsAccessibilityTest(
   'GitHub connection selection and approval',
   async ({ page, baseURL }, info) => {
-    if (page.viewportSize()?.width === 390) {
-      await page.setViewportSize({ width: 390, height: 844 });
-    }
+    const mobile = page.viewportSize()?.width === 390;
+    await page.setViewportSize(mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 });
     const boundary = new LocalStartup();
+    const reach = ['chrono-llm-public', 'ornn-api', 'api-github'];
+    boundary.agent = { ...boundary.agent, reach };
+    boundary.sandbox = { ...boundary.sandbox, nyxid_services: reach };
     await boundary.route(page, baseURL!);
     const id = 'github-access-browser';
     let applying = false;
@@ -134,6 +136,23 @@ operationsAccessibilityTest(
     });
     await page.goto(`/agents/${request.agent_id}`);
     const dialog = page.getByRole('dialog', { name: 'Agent key access' });
+    const close = dialog.getByRole('button', { name: 'Close', exact: true });
+    await expect(close).toBeFocused();
+    const additions = dialog.getByRole('list', { name: 'Services to approve' });
+    await expect(additions.getByText('GitHub', { exact: true })).toBeVisible();
+    const disclosure = dialog.getByText('Already granted (2)', { exact: true });
+    const granted = dialog.getByRole('list', { name: 'Already granted services' });
+    await expect(granted).toBeHidden();
+    await disclosure.press('Space');
+    await expect(granted.getByRole('listitem')).toHaveCount(2);
+    await expect(granted.getByText('GitHub', { exact: true })).toHaveCount(0);
+    await disclosure.press('Enter');
+    await expect(granted).toBeHidden();
+    await close.press('Escape');
+    const reopen = page.getByRole('button', { name: 'Review access request' });
+    await expect(reopen).toBeFocused();
+    await reopen.press('Enter');
+    await expect(close).toBeFocused();
     const card = dialog.getByRole('region', { name: 'GitHub connections' });
     const group = card.getByRole('group', { name: 'Choose a GitHub connection' });
     const profile = group.getByRole('radio', { name: /Work GitHub.*rofile/ });

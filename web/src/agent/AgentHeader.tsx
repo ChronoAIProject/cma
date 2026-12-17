@@ -1,12 +1,14 @@
-import { SidebarContext } from '../shell/sidebarContext';
 import { useContext, useEffect, useState, type Ref } from 'react';
 import type { AgentStatus } from '../api/types';
 import { AgentMascot } from '../brand/AgentMascot';
 import { agentVisual } from '../brand/agentVisual';
+import styles from './AgentSurfaceStates.module.css';
 import { sandboxStatusPresentation, type SandboxStatusObservation } from '../sandbox/presentation';
+import { AccessConversation } from './AgentAccessRequests';
 import type { ActivityStatus } from './activityStatus';
 import { Button } from '../ui/Button';
 import { Badge, toneDot } from '../ui/Badge';
+import { AsyncStatus } from '../ui/AsyncStatus';
 import type { TaskAcceptance } from '@cma/client';
 import { acceptanceForTurn, taskAcceptanceStatus } from './taskAcceptance';
 import { Menu, type MenuEntry } from '../ui/Menu';
@@ -15,18 +17,21 @@ import {
   IconBranchOutline16,
   IconCodeBracketsOutline16,
   IconEllipsisOutline16,
-  IconPanelLeftOutline16,
   IconComputerOutline16,
   IconFolderOpenOutline16,
   IconShareOutline16,
 } from '../ui/icons';
-import './AgentHeader.css';
-import { SETUP_ENVIRONMENT_NOTICE } from './setupEnvironment';
+import headerStyles from './AgentHeader.module.css';
+import { AgentToolbarFrame } from './AgentToolbarFrame';
+import timeline from './TurnLayout.module.css';
 import { OPEN_RUNTIME_UPDATE, OPEN_SANDBOX_TO_RESUME } from '../shell/treeActions';
+import { taskWords } from '../shell/taskStatus';
+import { statusLabel } from '../vocabulary/status';
 
 /** The conversation's compact, always-visible toolbar. Panels never own the stream. */
 export function AgentHeader({
   title,
+  ownerLayout,
   status,
   parentSandbox,
   environmentHref,
@@ -41,6 +46,7 @@ export function AgentHeader({
   taskAcceptance,
   headingRef,
   accessUncertain = false,
+  rechecking = false,
   menu = [],
   onMenuSelect,
   onActionsOpenChange,
@@ -55,6 +61,7 @@ export function AgentHeader({
   onReviewEnvironment,
 }: {
   readonly title: string;
+  readonly ownerLayout?: 'task' | 'agent';
   readonly status: AgentStatus;
   readonly parentSandbox?: SandboxStatusObservation;
   readonly environmentHref?: string;
@@ -70,6 +77,7 @@ export function AgentHeader({
   readonly headingRef?: Ref<HTMLHeadingElement>;
   readonly viewerId?: string;
   readonly accessUncertain?: boolean;
+  readonly rechecking?: boolean;
   readonly menu?: readonly MenuEntry[];
   readonly onMenuSelect?: (id: string) => void;
   readonly onActionsOpenChange?: (open: boolean) => void;
@@ -93,8 +101,11 @@ export function AgentHeader({
     acceptance,
     turnId,
   });
-  const tone =
-    visual.action === 'working'
+  const accessProgress = useContext(AccessConversation)?.progress;
+  const label = accessProgress ?? visual.label;
+  const tone = accessProgress
+    ? 'neutral'
+    : visual.action === 'working'
       ? 'active'
       : visual.action === 'question'
         ? 'warning'
@@ -103,7 +114,8 @@ export function AgentHeader({
           : 'neutral';
   const sandbox =
     parentSandbox && !accessUncertain ? sandboxStatusPresentation(parentSandbox) : undefined;
-  const SandboxPill = environmentHref ? 'a' : 'span';
+  const sandboxTone = sandbox?.tone === 'active' ? 'neutral' : (sandbox?.tone ?? 'neutral');
+  const SandboxPill = environmentHref && !rechecking ? 'a' : 'span';
   const startedAt = tone === 'active' ? Date.parse(activeRunStartedAt ?? '') : NaN;
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
@@ -116,7 +128,6 @@ export function AgentHeader({
     setMenuOpen(value);
     onActionsOpenChange?.(value);
   };
-  const sidebar = useContext(SidebarContext);
   const remove = moreActions.find((item) => item.id === 'delete_agent');
   const removeEnvironment = moreActions.find((item) => item.id === 'delete_sandbox');
   const stop = moreActions.find((item) => item.id === 'stop_agent' && !('type' in item));
@@ -144,9 +155,7 @@ export function AgentHeader({
       'Export raw history',
       'History export is unavailable with this access.',
     ),
-    ...(onReviewEnvironment
-      ? [{ id: 'view_environment', label: 'Review environment', reason: SETUP_ENVIRONMENT_NOTICE }]
-      : []),
+    ...(onReviewEnvironment ? [{ id: 'view_environment', label: 'Review environment' }] : []),
     ...(resume ? [resume] : []),
     ...(runtimeUpdate ? [runtimeUpdate] : []),
     ...(onOpenProgress
@@ -168,70 +177,76 @@ export function AgentHeader({
   const taskItemIds = new Set(taskItems.map(({ id }) => id));
   const suppliedItems = menu.filter(({ id }) => !taskItemIds.has(id));
   return (
-    <header className="agent-toolbar" data-agent-toolbar="">
-      <div className="agent-toolbar__identity">
-        {sidebar?.collapsed ? (
-          <Button
-            size="sm"
-            icon={<IconPanelLeftOutline16 />}
-            aria-label="Show sidebar"
-            title="Show sidebar"
-            onClick={sidebar.toggle}
-          />
-        ) : null}
-        <AgentMascot visual={visual} size={32} decorative />
-        <h1 ref={headingRef} tabIndex={-1} className="agent-toolbar__heading" aria-label={title}>
-          <span className="agent-toolbar__title" title={title}>
-            {title}
-          </span>
-          {repository ? (
-            <small
-              className="agent-toolbar__repository"
-              title={[repository, branch].filter(Boolean).join(' · ')}
-            >
-              <IconBranchOutline16 size={13} />
-              <span>
-                {repository}
-                {branch ? ` · ${branch}` : ''}
+    <AgentToolbarFrame
+      ownerLayout={ownerLayout !== undefined}
+      identity={
+        <>
+          <AgentMascot visual={visual} size={ownerLayout === 'task' ? 48 : 32} decorative />
+          <h1 ref={headingRef} tabIndex={-1} className="agent-toolbar__heading" aria-label={title}>
+            <span className={headerStyles.titlePlacement}>
+              <span className="agent-toolbar__title" title={title}>
+                {title}
               </span>
-            </small>
-          ) : null}
-        </h1>
-      </div>
-      <div className="agent-toolbar__status" title={visual.detail}>
-        <span className="agent-toolbar__pill" data-tone={tone}>
+            </span>
+            {repository ? (
+              <small
+                className="agent-toolbar__repository"
+                title={[repository, branch].filter(Boolean).join(' · ')}
+              >
+                <IconBranchOutline16 size={13} />
+                <span>
+                  {repository}
+                  {branch ? ` · ${branch}` : ''}
+                </span>
+              </small>
+            ) : null}
+          </h1>
+        </>
+      }
+    >
+      <div className="agent-toolbar__status" title={accessProgress ?? visual.detail}>
+        <span
+          className={`agent-toolbar__pill ${styles.activityStatus} ${timeline.activePhase}`}
+          data-tone={tone}
+        >
           {toneDot(tone)}
-          <span>{visual.label}</span>
+          {accessProgress || label === taskWords.loading || label === statusLabel('ready') ? (
+            <AsyncStatus as="span" kind="refresh" message={label} />
+          ) : (
+            <span>{label}</span>
+          )}
           {now >= startedAt ? (
             <time dateTime={`PT${Math.floor((now - startedAt) / 1000)}S`}>
               {elapsedTime(now - startedAt)}
             </time>
           ) : null}
         </span>
-        {sandbox && parentSandbox ? (
+        {sandbox || (environmentHref && !accessUncertain) ? (
           <SandboxPill
-            href={environmentHref}
+            href={rechecking ? undefined : environmentHref}
             onClick={
-              onOpenEnvironment &&
-              ((event: React.MouseEvent) => {
-                if (
-                  event.button !== 0 ||
-                  event.metaKey ||
-                  event.ctrlKey ||
-                  event.shiftKey ||
-                  event.altKey
-                )
-                  return;
-                event.preventDefault();
-                onOpenEnvironment();
-              })
+              !rechecking && onOpenEnvironment
+                ? (event: React.MouseEvent) => {
+                    if (
+                      event.button !== 0 ||
+                      event.metaKey ||
+                      event.ctrlKey ||
+                      event.shiftKey ||
+                      event.altKey
+                    )
+                      return;
+                    event.preventDefault();
+                    onOpenEnvironment();
+                  }
+                : undefined
             }
-            className="agent-toolbar__pill"
-            data-sandbox-status={sandbox.status}
-            data-tone={sandbox.tone === 'active' ? 'neutral' : sandbox.tone}
+            className={`agent-toolbar__pill ${styles.sandboxStatus}`}
+            data-sandbox-status={sandbox?.status ?? 'unknown'}
+            data-rechecking={rechecking || undefined}
+            data-tone={sandboxTone}
           >
-            {toneDot(sandbox.tone === 'active' ? 'neutral' : sandbox.tone)}
-            Sandbox · {sandbox.label}
+            {toneDot(sandboxTone)}
+            {sandbox ? `Sandbox · ${sandbox.label}` : 'Sandbox'}
           </SandboxPill>
         ) : null}
         {readOnly ? <Badge tone="neutral">Read only</Badge> : null}
@@ -243,6 +258,7 @@ export function AgentHeader({
             icon={<IconFolderOpenOutline16 />}
             aria-label="Show Agent files"
             title="Files"
+            disabled={rechecking}
             onClick={(event) => onOpenFiles(event.currentTarget)}
           >
             <span className="agent-toolbar__tool-label">Files</span>
@@ -255,6 +271,7 @@ export function AgentHeader({
             aria-label={filesOpen ? 'Hide Agent computer' : 'Show Agent computer'}
             title={filesOpen ? 'Hide Agent computer' : 'Show Agent computer'}
             aria-expanded={filesOpen}
+            disabled={rechecking}
             aria-controls="agent-files-panel"
             onClick={(event) => onFilesOpenChange(!filesOpen, event.currentTarget)}
           >
@@ -267,6 +284,7 @@ export function AgentHeader({
             icon={<IconCodeBracketsOutline16 />}
             aria-label="Terminal output"
             title="Terminal"
+            disabled={rechecking}
             onClick={(event) => onOpenTerminal(event.currentTarget)}
           >
             <span className="agent-toolbar__tool-label">Terminal</span>
@@ -278,11 +296,12 @@ export function AgentHeader({
             icon={<IconShareOutline16 />}
             aria-label="Share"
             title="Share"
+            disabled={rechecking}
             onClick={onShare}
           />
         ) : null}
         <Menu
-          open={open}
+          open={open && !rechecking}
           align="end"
           placement="agent-toolbar__menu"
           label="More Agent actions"
@@ -293,14 +312,16 @@ export function AgentHeader({
               icon={<IconEllipsisOutline16 />}
               aria-label="More Agent actions"
               title="More"
+              disabled={rechecking}
               aria-haspopup="menu"
-              aria-expanded={open}
+              aria-expanded={open && !rechecking}
               onClick={() => setOpen(!open)}
             />
           }
           onClose={() => setOpen(false)}
           onSelect={(id) => {
             setOpen(false);
+            if (rechecking) return;
             if (id === 'deletion-status') onViewDeletionStatus?.();
             else if (id === 'view_environment') onReviewEnvironment?.();
             else if (id === 'environment-progress') onOpenProgress?.();
@@ -323,6 +344,6 @@ export function AgentHeader({
           }}
         />
       </div>
-    </header>
+    </AgentToolbarFrame>
   );
 }

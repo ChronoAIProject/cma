@@ -2,10 +2,8 @@ use super::*;
 
 pub(super) struct BindingStore {
     pub(super) inner: Arc<InMemorySandboxStore>,
-    pub(super) bind_after_response_reads: usize,
     pub(super) bound: AtomicBool,
     pub(super) review_required: AtomicBool,
-    pub(super) response_reads: AtomicUsize,
 }
 
 impl BindingStore {
@@ -63,12 +61,6 @@ impl AgentCommandStore for BindingStore {
         id: &layer2_core::ids::AgentResponseId,
     ) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError> {
         let record = self.inner.get_response_command(id).await?;
-        if record.is_some()
-            && self.response_reads.fetch_add(1, Ordering::SeqCst) + 1
-                >= self.bind_after_response_reads
-        {
-            self.bound.store(true, Ordering::SeqCst);
-        }
         Ok(record.map(|record| self.record(record)))
     }
 }

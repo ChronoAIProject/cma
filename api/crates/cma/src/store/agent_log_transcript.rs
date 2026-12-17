@@ -34,35 +34,42 @@ impl MongoSandboxStore {
 
         // The public segmented transcript uses indexed source pages before
         // this legacy adapter. Retain only its fixed compatibility budget here.
-        let segmented = agent_log_segment_reads::is_segmented(self, expected, &mut session).await?;
-        match agent_log_segment_reads::selected(self, expected, &mut session, is_transcript_entry)
-            .await
-        {
-            Ok(Some(entries)) => return Ok(validate_selected(expected, entries)),
-            Ok(None) if segmented => return Ok(None),
-            Ok(None) => {}
-            Err(SandboxStoreError::Corrupt(_))
-            | Err(SandboxStoreError::SequenceConflict)
-            | Err(SandboxStoreError::AgentLogCapacityExceeded)
-                if segmented =>
-            {
-                return Ok(None)
+        let (current, segmented) =
+            agent_log_segment_reads::transcript_format(self, expected, &mut session).await?;
+        if segmented {
+            // This compatibility port may race a format migration. Only its
+            // original exact source can select the segmented fallback.
+            if current != *expected {
+                return Err(SandboxStoreError::SequenceConflict);
             }
-            Err(SandboxStoreError::Corrupt(_))
-            | Err(SandboxStoreError::SequenceConflict)
-            | Err(SandboxStoreError::AgentLogCapacityExceeded) => return Ok(None),
-            Err(error) => return Err(error),
+            return match agent_log_segment_reads::selected(
+                self,
+                expected,
+                &mut session,
+                is_transcript_entry,
+            )
+            .await
+            {
+                Ok(Some(entries)) => Ok(validate_selected(expected, entries)),
+                Ok(None)
+                | Err(
+                    SandboxStoreError::Corrupt(_)
+                    | SandboxStoreError::SequenceConflict
+                    | SandboxStoreError::AgentLogCapacityExceeded,
+                ) => Ok(None),
+                Err(error) => Err(error),
+            };
         }
 
         let Some((agent, trusted)) = read_proven_agent(self, &expected.id, &mut session).await?
         else {
             return Err(SandboxStoreError::NotFound);
         };
-        if !trusted || agent != *expected {
+        if !trusted {
             return Ok(None);
         }
 
-        let through = signed(agent.conversation.last_seq, "transcript high-water mark")
+        let through = signed(expected.conversation.last_seq, "transcript high-water mark")
             .map_err(SandboxStoreError::Corrupt)?;
         let mut read = super::mongo_read_telemetry::Read::find(self.agent_log.name());
         let mut cursor = self
@@ -101,7 +108,7 @@ impl MongoSandboxStore {
             };
             if entry.agent_id != agent.id
                 || entry.seq == 0
-                || entry.seq > agent.conversation.last_seq
+                || entry.seq > expected.conversation.last_seq
                 || entries
                     .last()
                     .is_some_and(|previous: &AgentLogEntry| previous.seq >= entry.seq)
@@ -113,7 +120,7 @@ impl MongoSandboxStore {
             entries.push(entry);
         }
         read.complete();
-        Ok(validate_selected(&agent, entries))
+        Ok(validate_selected(expected, entries))
     }
 }
 

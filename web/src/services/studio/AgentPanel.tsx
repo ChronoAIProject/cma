@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Button } from '../../ui/Button';
+import actions from '../ServiceActions.module.css';
 import { readStudioAgents } from '../../data/services/channels/studio';
 import { StudioOptions } from './StudioOptions';
 import { DiscoveryStatus, useStudioRead } from './StudioDiscovery';
@@ -107,7 +108,9 @@ function ExistingAgent({
         <p>Agent ID is outside the listed Agents. Check that you can use this Agent.</p>
       )}
       {!manual && rows.length > 0 && (!id || available) ? (
-        <Button onClick={() => setManual(true)}>Enter Agent ID</Button>
+        <Button variant="outline" size="sm" onClick={() => setManual(true)}>
+          Enter Agent ID
+        </Button>
       ) : (
         <TextField
           label="Agent ID"
@@ -199,14 +202,21 @@ export function AgentPanel({
       {(!create || !existing) && profile}
       {create && (
         <>
-          <section className="studio-connection" aria-label="Grouping and replies">
+          <section
+            className={`studio-connection ${actions.actionGrid}`}
+            aria-label="Grouping and replies"
+          >
             <p>
               {grouping?.label} ·{' '}
               {object(value.reply).auto_final ? 'Automatic final replies' : 'No automatic reply'}
             </p>
             <AdvancedFields title="Customize grouping & access">
               <GroupingFields value={value} onChange={onChange} />
-              {onEditAccess && <Button onClick={onEditAccess}>Edit sender access</Button>}
+              {onEditAccess && (
+                <Button variant="outline" size="sm" onClick={onEditAccess}>
+                  Edit sender access
+                </Button>
+              )}
               <ReplyFields value={value} onChange={onChange} />
               {records(object(value.reply).sinks).some(({ type }) => type === 'result_webhook') && (
                 <CredentialsFields

@@ -4,8 +4,9 @@ use std::collections::HashMap;
 use std::sync::{Arc, Weak};
 use std::time::{Duration, SystemTime};
 
+use super::bearer_authorization::BearerUse;
 use layer2_core::{Authorization, StoreError, SubjectId};
-use tokio::sync::{Mutex, OnceCell};
+use tokio::sync::Mutex;
 
 use super::{
     identity,
@@ -17,7 +18,7 @@ use super::{
 
 pub const PROVIDER_VERIFICATION_TIMEOUT: Duration = super::identity_retry::DEADLINE;
 pub const MAX_VERIFICATION_FLIGHTS: usize = 256;
-pub type VerificationFlight = OnceCell<Result<Arc<identity::VerifiedSubject>, VerificationFailure>>;
+pub use super::bearer_authorization::VerificationFlight;
 
 pub(super) struct BrowserVerification {
     pub(super) key: VerificationKey,
@@ -36,12 +37,25 @@ pub struct VerificationKey {
 
 impl VerificationKey {
     pub fn new(state: &SubjectAuthState, tokens: &DurableSubjectTokens) -> Self {
+        Self::for_request(state, tokens, true)
+    }
+
+    fn for_request(
+        state: &SubjectAuthState,
+        tokens: &DurableSubjectTokens,
+        need_profile: bool,
+    ) -> Self {
+        // A session lookup must never join a flight that omits userinfo.
+        let domain = if need_profile {
+            "cookie-verification"
+        } else {
+            "cookie-read-verification"
+        };
         Self {
             subject: state.subject.clone(),
             incarnation: state.incarnation.clone(),
             generation: state.token_generation,
-            access: *SecretDigest::identify("cookie-verification", tokens.access_token.expose())
-                .as_bytes(),
+            access: *SecretDigest::identify(domain, tokens.access_token.expose()).as_bytes(),
             expires_at: tokens.expires_at,
         }
     }
@@ -49,6 +63,7 @@ impl VerificationKey {
 
 #[derive(Default)]
 pub struct VerificationFlights {
+    polling: super::polling::Receipts<VerificationKey>,
     entries: Mutex<HashMap<VerificationKey, Weak<VerificationFlight>>>,
 }
 
@@ -68,7 +83,7 @@ impl VerificationFlights {
                 return flight;
             }
         }
-        let flight = Arc::new(OnceCell::new());
+        let flight = Arc::new(VerificationFlight::default());
         if entries.len() < MAX_VERIFICATION_FLIGHTS || entries.contains_key(key) {
             entries.insert(key.clone(), Arc::downgrade(&flight));
         }
@@ -104,16 +119,6 @@ pub async fn request_for_browser_cookie(
     verify_with_timeout(auth, owner, state, PROVIDER_VERIFICATION_TIMEOUT).await
 }
 
-pub(super) async fn request_for_browser_cookie_with_receipt(
-    auth: &AuthState,
-    owner: &SubjectId,
-    state: &SubjectAuthState,
-    timeout: Duration,
-    receipt: &mut Option<BrowserVerification>,
-) -> Result<Option<RequestAuth>, CustodyError> {
-    verify(auth, owner, state, timeout, receipt).await
-}
-
 pub async fn request_with_timeout(
     auth: &AuthState,
     owner: &SubjectId,
@@ -132,9 +137,16 @@ pub async fn verify_with_timeout(
     timeout: Duration,
 ) -> Result<Option<RequestAuth>, StoreError> {
     let mut receipt = None;
-    let request = verify(auth, owner, &state, timeout, &mut receipt)
-        .await
-        .map_err(CustodyError::into_store)?;
+    let request = request_for_browser_cookie_with_receipt(
+        auth,
+        owner,
+        &state,
+        timeout,
+        BearerUse::Request,
+        &mut receipt,
+    )
+    .await
+    .map_err(CustodyError::into_store)?;
     if request.is_none() || receipt.is_some() {
         require_current_custody(auth, &state).await?;
     }
@@ -145,11 +157,12 @@ pub async fn verify_with_timeout(
     Ok(request)
 }
 
-async fn verify(
+pub(super) async fn request_for_browser_cookie_with_receipt(
     auth: &AuthState,
     owner: &SubjectId,
     state: &SubjectAuthState,
     timeout: Duration,
+    usage: BearerUse,
     receipt: &mut Option<BrowserVerification>,
 ) -> Result<Option<RequestAuth>, CustodyError> {
     if &state.subject != owner {
@@ -165,63 +178,50 @@ async fn verify(
             delegated_credential: None,
         }));
     };
-    let key = VerificationKey::new(state, tokens);
-    let flight = auth.cookie_verifications.acquire(&key).await;
-    // The whole retry sequence and its deadline belong to the shared flight.
-    // Only callers admitted while it is unfinished can share this exact result.
-    let led = std::sync::atomic::AtomicBool::new(false);
-    let verified = match tokio::time::timeout(
-        timeout,
-        flight.get_or_init(|| {
-            led.store(true, std::sync::atomic::Ordering::Relaxed);
-            super::identity_retry::verify_detailed(
-                auth,
-                None,
-                tokens.access_token.expose(),
-                Some(tokens.expires_at),
-                Some(owner.as_str()),
-                timeout,
-            )
-        }),
-    )
-    .await
-    {
-        Ok(result) => result.clone(),
-        Err(_) => {
-            let error =
-                ProviderVerificationError::Unavailable("identity caller deadline elapsed".into());
-            use super::verification_diagnostics::{record, Endpoint, Reason, Stage};
-            record(
-                Endpoint::Verification,
-                Stage::Deadline,
-                Reason::CallerDeadline,
-                None,
-                &error,
-            );
-            Err(VerificationFailure::new(
-                error,
-                VerificationCause::CallerDeadline,
-            ))
-        }
-    };
-    let source = if led.load(std::sync::atomic::Ordering::Relaxed) {
-        "led"
+    let ordinary =
+        super::oauth_commands::ordinary_browser_token(auth, tokens.access_token.expose());
+    let need_profile = !matches!(usage, BearerUse::Read | BearerUse::Poll) || !ordinary;
+    let key = VerificationKey::for_request(state, tokens, need_profile);
+    let polling = &auth.cookie_verifications.polling;
+    let read_key = VerificationKey::for_request(state, tokens, false);
+    let cached = if usage == BearerUse::Poll && ordinary {
+        polling.get(auth, &read_key)
     } else {
-        "shared"
+        None
+    };
+    let started = tokio::time::Instant::now();
+    let (verified, source) = if let Some(verified) = cached {
+        (Ok(verified), "local_read")
+    } else {
+        let flight = auth.cookie_verifications.acquire(&key).await;
+        let (verified, source) = flight
+            .resolve(auth, timeout, usage, need_profile, || {
+                super::identity_retry::verify_detailed_with_profile(
+                    auth,
+                    None,
+                    tokens.access_token.expose(),
+                    Some(tokens.expires_at),
+                    Some(owner.as_str()),
+                    timeout,
+                    need_profile,
+                )
+            })
+            .await;
+        if flight.initialized() {
+            auth.cookie_verifications.release(&key, &flight).await;
+        }
+        (verified, source)
     };
     metrics::counter!("cma_cookie_identity_resolutions_total", "source" => source).increment(1);
-    super::identity_observations::resolution(source);
     tracing::debug!(parent: None, event = "cookie_identity_resolution", source, count = 1u64,
         "Cookie identity verification resolved");
-    if flight.initialized() {
-        auth.cookie_verifications.release(&key, &flight).await;
-    }
     let verified = match verified.inspect_err(|failure| {
+        polling.forget(&read_key);
         failure.record_local_cause();
         identity::verification_failure("cookie_evidence", failure.reason(), failure.status());
     }) {
         Err(failure) if failure.cause == VerificationCause::PublicationEpochChanged => {
-            return Err(CustodyError::PublicationChanged(failure.error));
+            return Err(CustodyError::PublicationChanged);
         }
         Ok(verified) => verified,
         Err(failure) => match failure.error {
@@ -244,6 +244,9 @@ async fn verify(
         return Err(unavailable().into());
     }
 
+    if ordinary && source == "led" {
+        polling.remember(auth, read_key, started, &verified);
+    }
     let (authorization, delegated_credential) = match &verified.permissions {
         PermissionEvidence::Active(permissions) => (
             crate::permissions::capabilities_from_permissions(permissions.iter().cloned()),
@@ -279,7 +282,7 @@ pub(super) async fn require_current_custody(
 
 pub(super) enum CustodyError {
     Changed,
-    PublicationChanged(ProviderVerificationError),
+    PublicationChanged,
     ConsumptionChanged,
     Store(StoreError),
 }
@@ -287,9 +290,11 @@ pub(super) enum CustodyError {
 impl CustodyError {
     pub(super) fn into_store(self) -> StoreError {
         match self {
-            Self::Changed | Self::ConsumptionChanged => unavailable(),
-            Self::PublicationChanged(error) => {
-                error.record_unavailable();
+            Self::Changed => unavailable(),
+            Self::PublicationChanged | Self::ConsumptionChanged => {
+                use layer2_core::dependency_diagnostics::{Dependency, Failure, Reason};
+                // A browser can recover a changed epoch before reaching this final refusal.
+                Failure::new(Dependency::Local, Reason::AuthorityChanged).record();
                 unavailable()
             }
             Self::Store(error) => error,

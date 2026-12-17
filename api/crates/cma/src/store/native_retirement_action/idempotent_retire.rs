@@ -32,13 +32,14 @@ fn seal_in_transaction_with_sandbox_boxed<'a, 's>(
     scope: &'a mut TransactionScope<'s>,
     request: &'a RetireRequest<'a>,
     reject_retained_transition: bool,
+    operator_snapshot: Option<&'a Sandbox>,
 ) -> futures_util::future::BoxFuture<'a, Result<(RetirementOutcome, Sandbox), ApplyError>> {
-    Box::pin(seal_in_transaction_with_sandbox(
-        store,
-        scope,
-        request,
-        reject_retained_transition,
-    ))
+    Box::pin(async move {
+        if let Some(expected) = operator_snapshot {
+            scope.check_operator_retirement(store, expected).await?;
+        }
+        seal_in_transaction_with_sandbox(store, scope, request, reject_retained_transition).await
+    })
 }
 
 struct ClaimAttemptParams {
@@ -105,6 +106,26 @@ impl MongoSandboxStore {
         reject_retained_transition: bool,
         wake: impl FnOnce(&SandboxId, &RetirementOutcome),
     ) -> Result<Sandbox, SandboxStoreError> {
+        self.retire_sandbox_by_id(
+            owner,
+            sandbox_id,
+            requested_at,
+            reject_retained_transition,
+            None,
+            wake,
+        )
+        .await
+    }
+
+    pub(in crate::store) async fn retire_sandbox_by_id(
+        &self,
+        owner: &SubjectId,
+        sandbox_id: &SandboxId,
+        requested_at: &str,
+        reject_retained_transition: bool,
+        operator_snapshot: Option<&Sandbox>,
+        wake: impl FnOnce(&SandboxId, &RetirementOutcome),
+    ) -> Result<Sandbox, SandboxStoreError> {
         let now_ms = mongodb::bson::DateTime::parse_rfc3339_str(requested_at)
             .map_err(|_| SandboxStoreError::InvalidTransaction("invalid retirement timestamp"))?
             .timestamp_millis();
@@ -113,17 +134,25 @@ impl MongoSandboxStore {
             .ok_or(SandboxStoreError::InvalidTransaction(
                 "owner retirement has no manager identity",
             ))?;
-        let op_id = DeterministicKeyTree::ingress_scope_key(
-            owner.as_str(),
-            "retire_sandbox",
-            sandbox_id.as_str(),
-        );
+        let op_id = if let Some(expected) = operator_snapshot {
+            if expected.owner != *owner || expected.id != *sandbox_id {
+                return Err(SandboxStoreError::Conflict);
+            }
+            layer2_core::sandbox::store::operator_retirement_operation_id(expected)
+        } else {
+            DeterministicKeyTree::ingress_scope_key(
+                owner.as_str(),
+                "retire_sandbox",
+                sandbox_id.as_str(),
+            )
+        };
         let write_store = self.clone();
         let verify_store = self.clone();
         let tx_sandbox_id = sandbox_id.clone();
         let tx_owner = owner.clone();
         let tx_op_id = op_id;
         let tx_member = member.to_owned();
+        let tx_operator_snapshot = operator_snapshot.cloned();
         let (outcome, sandbox) = self
             .retirement_transaction_attempts(
                 RetirementTransactionStart::CallerScope,
@@ -143,6 +172,7 @@ impl MongoSandboxStore {
                         &mut scope,
                         &request,
                         reject_retained_transition,
+                        tx_operator_snapshot.as_ref(),
                     )
                     .await
                     .map_err(RetirementAttemptError::Body)

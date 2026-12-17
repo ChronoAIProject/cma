@@ -43,6 +43,9 @@ impl IdentityStore for InvalidateAfterPublication {
     fn invalidate_token(&self, token: &str) {
         self.0.invalidate_token(token);
     }
+    fn invalidate_epoch(&self, key: &TokenHash, epoch: &Epoch) {
+        self.0.invalidate_epoch(key, epoch);
+    }
     fn clear(&self) {
         self.0.clear();
     }

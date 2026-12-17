@@ -8,6 +8,9 @@ use layer3_adapter::agent_sandbox::with_initial_native_home_readiness_recheck;
 use layer3_adapter::RuntimeProvisionRequest;
 use tokio::time::Instant;
 
+#[path = "home/dispatch.rs"]
+mod dispatch;
+
 use super::fenced_timeout::{OperationContext, PhaseBError};
 use super::initial_runtime::InitialRuntimePurpose;
 use super::native_create::{provider_failure, retry};
@@ -17,36 +20,12 @@ use crate::sandbox::home_native::INITIAL_CREATE_ASSIGNMENT;
 use crate::sandbox::provision_pool_v2::ProvisionPoolV2Error;
 use crate::store::MongoSandboxStore;
 
-pub(in crate::sandbox) struct HomeTxnBarrier(Option<tokio::sync::watch::Sender<bool>>);
-
-impl HomeTxnBarrier {
-    pub(in crate::sandbox) fn pair() -> (Self, tokio::sync::watch::Receiver<bool>) {
-        let (tx, rx) = tokio::sync::watch::channel(false);
-        (Self(Some(tx)), rx)
-    }
-
-    fn release(mut self) {
-        if let Some(tx) = self.0.take() {
-            let _ = tx.send(true);
-        }
-    }
-}
-
-impl Drop for HomeTxnBarrier {
-    fn drop(&mut self) {
-        if let Some(tx) = self.0.take() {
-            let _ = tx.send(true);
-        }
-    }
-}
-
 impl SandboxWorker {
     pub(in crate::sandbox) async fn bind_cold_runtime(
         &self,
         store: &MongoSandboxStore,
         ctx: &OperationContext,
         parent: Sandbox,
-        home_txn_barrier: HomeTxnBarrier,
     ) -> Result<Option<Sandbox>, PhaseBError> {
         if parent.runtime.is_some() {
             return Ok(None);
@@ -98,28 +77,14 @@ impl SandboxWorker {
             return layer3_adapter::create_allocation::with_allocation_dispatch(
                 allocation,
                 journal,
-                Box::pin(self.bind_dispatched_cold_runtime(
-                    store,
-                    ctx,
-                    parent,
-                    true,
-                    reservation,
-                    home_txn_barrier,
-                )),
+                Box::pin(self.bind_dispatched_cold_runtime(store, ctx, parent, true, reservation)),
             )
             .await
             .map(Some);
         }
-        Box::pin(self.bind_dispatched_cold_runtime(
-            store,
-            ctx,
-            parent,
-            false,
-            reservation,
-            home_txn_barrier,
-        ))
-        .await
-        .map(Some)
+        Box::pin(self.bind_dispatched_cold_runtime(store, ctx, parent, false, reservation))
+            .await
+            .map(Some)
     }
 
     async fn bind_dispatched_cold_runtime(
@@ -129,7 +94,6 @@ impl SandboxWorker {
         mut parent: Sandbox,
         journaled: bool,
         reservation: Option<(RuntimeProvisionRequest, bool)>,
-        home_txn_barrier: HomeTxnBarrier,
     ) -> Result<Sandbox, PhaseBError> {
         let started = Instant::now();
         let defer_execution_save = parent.lifecycle.home.is_none();
@@ -323,9 +287,6 @@ impl SandboxWorker {
                 save_progress(store, ctx, &mut parent, release).await?;
             }
         }
-        // Release credential minting once Home Txn-1/Txn-2/save_progress complete so
-        // `reserve_issued_credential` never contends on `sandboxes[_id]` with Txn-1/Txn-2.
-        home_txn_barrier.release();
         while !home_bound {
             if let Some(home) = parent.lifecycle.home.as_deref().filter(|home| {
                 home.native_pool.is_none() && home.receipt.is_none() && !home.released
@@ -339,10 +300,9 @@ impl SandboxWorker {
                 {
                     return Err(PhaseBError::Fatal);
                 }
-                confirmed_dispatch(
-                    ctx,
-                    store.begin_cold_home_dispatch(ctx, &home.request).await,
-                )?;
+                self.prepare_original_home(store, ctx, &mut parent, started)
+                    .await?;
+                break;
             }
             let recheck_deadline = if self.initial_home_recheck_enabled(&parent, ctx.attempt) {
                 cold_home_recheck_deadline(store, ctx, &parent).await?
@@ -369,8 +329,19 @@ impl SandboxWorker {
                 break;
             };
             home_bound = next.receipt.is_some();
-            parent.lifecycle.home = Some(Box::new(next));
-            save_progress(store, ctx, &mut parent, None).await?;
+            let previous = parent.lifecycle.home.replace(Box::new(next));
+            if let Err(error) = save_progress(store, ctx, &mut parent, None).await {
+                if !matches!(error, PhaseBError::RetryAfter(_)) {
+                    return Err(error);
+                }
+                let current = store
+                    .read_executing_create(ctx)
+                    .await
+                    .map_err(|_| retry(ctx))?
+                    .ok_or(PhaseBError::CustodyLost)?;
+                parent = retain_home_observation(parent, previous, current).ok_or(error)?;
+                save_progress(store, ctx, &mut parent, None).await?;
+            }
         }
         let mut request = self.cold_provision_request(ctx, &parent).await?;
         let runtime_version = request
@@ -419,6 +390,75 @@ impl SandboxWorker {
         save_progress(store, ctx, &mut parent, None).await?;
         Ok(parent)
     }
+}
+
+// Admitting an early Agent advances the parent's activity timestamps and revision.
+// Reuse this provider result only when the rest of its preimage is unchanged.
+fn retain_home_observation(
+    mut observed: Sandbox,
+    previous: Option<Box<layer2_core::sandbox::SandboxHome>>,
+    mut current: Sandbox,
+) -> Option<Sandbox> {
+    if current.revision < observed.revision || current.last_activity_at < observed.last_activity_at
+    {
+        return None;
+    }
+    let home = std::mem::replace(&mut observed.lifecycle.home, previous);
+    observed.revision = current.revision;
+    observed.updated_at.clone_from(&current.updated_at);
+    observed
+        .last_activity_at
+        .clone_from(&current.last_activity_at);
+    if observed != current {
+        return None;
+    }
+    current.lifecycle.home = home;
+    Some(current)
+}
+
+#[test]
+fn a_home_observation_only_survives_an_activity_revision() {
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+
+    let mut before = MongoSandboxStore::retained_pause_fixture_sandbox();
+    before.runtime = None;
+    before.status = layer2_core::sandbox::SandboxStatus::Provisioning;
+    let lease = ActiveOpLease::successor(
+        None,
+        format!("create:{}", before.id),
+        MajorOpKind::ProvisionSandbox,
+        "creator".into(),
+        0,
+    )
+    .unwrap();
+    before.hydrate_operation_lease(Some(lease.clone()));
+    let mut observed = before.clone();
+    observed.revision += 1;
+    let allocated = observed.lifecycle.home.as_ref().unwrap().clone();
+    before.lifecycle.home.as_mut().unwrap().receipt = None;
+    let merge =
+        |current| retain_home_observation(observed.clone(), before.lifecycle.home.clone(), current);
+    assert!(merge(before.clone()).is_none());
+    let mut admitted = before.clone();
+    admitted.revision += 1;
+    admitted.last_activity_at = "2099-01-01T00:00:00Z".into();
+    admitted.updated_at.clone_from(&admitted.last_activity_at);
+    let mut expected = admitted.clone();
+    expected.lifecycle.home = Some(allocated);
+    assert_eq!(merge(admitted.clone()), Some(expected));
+    let mut changed = admitted.clone();
+    changed.lifecycle.home = None;
+    assert!(merge(changed).is_none());
+    let mut changed = admitted.clone();
+    changed.owner = layer2_core::SubjectId("new-owner".into());
+    assert!(merge(changed).is_none());
+    let mut changed = admitted.clone();
+    changed.status = layer2_core::sandbox::SandboxStatus::Retiring;
+    assert!(merge(changed).is_none());
+    let mut successor = lease;
+    successor.op_fence += 1;
+    admitted.hydrate_operation_lease(Some(successor));
+    assert!(merge(admitted).is_none());
 }
 
 async fn cold_home_recheck_deadline(
@@ -475,9 +515,7 @@ async fn save_progress(
     parent: &mut Sandbox,
     release: Option<&layer3_adapter::ReleasedRuntime>,
 ) -> Result<(), PhaseBError> {
-    let revision = parent.revision;
-    parent.revision = revision.checked_add(1).ok_or(PhaseBError::Fatal)?;
-    parent.updated_at = parent.updated_at.clone().max(layer2_core::now_rfc3339());
+    let revision = dispatch::advance_revision(parent)?;
     let outcome = match release {
         Some(release) => {
             store

@@ -1,3 +1,4 @@
+use super::super::workspace_admission_tests::admit_provisioning_sandbox;
 use super::*;
 use crate::store::admission_wake_test_support::CommitGate;
 use futures_util::FutureExt;
@@ -26,17 +27,7 @@ async fn parent_readiness_wake_follows_durable_commit_and_never_failed_publicati
             parent.origin = SandboxOrigin::Lifecycle {
                 operation_id: "fixture-parent-provision".into(),
             };
-            parent.profile.digest =
-                layer2_core::profiles::content_digest(&parent.profile.content).unwrap();
-            let name = SandboxAdmissionName::Exact(parent.name.clone());
-            let request = SandboxAdmission::new(parent, name, 1, NOW.into()).unwrap();
-            let SandboxAdmissionResult::Created(admitted) =
-                store.admit_sandbox(request).await.unwrap()
-            else {
-                panic!("expected a new lifecycle Sandbox");
-            };
-            assert_eq!(admitted.status, SandboxStatus::Provisioning);
-            admitted
+            admit_provisioning_sandbox(&store, parent).await
         };
         let child = workspace(&parent, "wks_parent_ready", "project");
         store.create_workspace(child.clone()).await.unwrap();

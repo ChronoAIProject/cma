@@ -1,10 +1,12 @@
 import { Presence } from './Presence';
 import { useState, type ReactNode } from 'react';
+import { usePress } from 'react-aria/usePress';
 import { AsyncStatus } from './AsyncStatus';
 import { Button } from './Button';
 import { Modal } from './Modal';
 import { IconWarningOutline16 } from './icons';
 import './RiskConfirmation.css';
+import styles from './RiskConfirmation.module.css';
 
 /**
  * Confirming something that cannot be undone — the shared style contracts
@@ -48,6 +50,8 @@ interface RiskConfirmationProps {
   readonly failure?: string;
   /** Current command state, announced politely and held in the dialog. */
   readonly status?: string;
+  readonly reserveStatusSpace?: boolean;
+  readonly getReturnFocus?: () => HTMLElement | null;
 }
 
 export function RiskConfirmation({
@@ -66,10 +70,20 @@ export function RiskConfirmation({
   dismissible = true,
   failure,
   status,
+  reserveStatusSpace = false,
+  getReturnFocus,
 }: RiskConfirmationProps) {
   const [acknowledged, setAcknowledged] = useState(false);
   const unavailable = busy || confirmDisabled || !acknowledged;
   const focusableRefusal = preserveConfirmFocus && acknowledged && confirmDisabled && !busy;
+  const { pressProps } = usePress({
+    isDisabled: unavailable,
+    shouldCancelOnPointerExit: true,
+    onPress: () => {
+      setAcknowledged(false);
+      onConfirm();
+    },
+  });
 
   const close = () => {
     if (!dismissible) return;
@@ -77,15 +91,30 @@ export function RiskConfirmation({
     onCancel();
   };
 
+  const statusRegion = (
+    <AsyncStatus
+      as="p"
+      live="polite"
+      className={reserveStatusSpace ? `risk__status ${styles.reservedStatus}` : 'risk__status'}
+    >
+      {status}
+    </AsyncStatus>
+  );
+
   return (
     <Modal
       open={open}
       title={title}
       placement={actionEmphasis === 'cancel' ? 'risk risk--retain' : 'risk'}
       dismissible={dismissible}
+      getReturnFocus={getReturnFocus}
       onClose={close}
       footer={
-        <div className="risk__actions">
+        <div
+          className={
+            actionEmphasis === 'cancel' ? `risk__actions ${styles.retainActions}` : 'risk__actions'
+          }
+        >
           <Button
             variant={actionEmphasis === 'cancel' ? 'primary' : 'outline'}
             placement="risk__cancel"
@@ -95,15 +124,17 @@ export function RiskConfirmation({
             {cancelLabel}
           </Button>
           <Button
+            {...pressProps}
             variant={actionEmphasis === 'cancel' ? 'outline' : 'primary'}
             placement="risk__confirm"
             disabled={unavailable && !focusableRefusal}
             aria-disabled={focusableRefusal || undefined}
             tabIndex={focusableRefusal ? -1 : undefined}
-            onClick={() => {
-              if (unavailable) return;
-              setAcknowledged(false);
-              onConfirm();
+            onKeyDownCapture={(event) => {
+              if ((event.key === ' ' || event.key === 'Enter') && (unavailable || event.repeat)) {
+                event.preventDefault();
+                event.stopPropagation();
+              }
             }}
           >
             {confirmLabel}
@@ -126,13 +157,11 @@ export function RiskConfirmation({
         />
         {acknowledgeLabel}
       </label>
-      <Presence>
-        {status === undefined ? null : (
-          <AsyncStatus as="p" live="polite" className="risk__status">
-            {status}
-          </AsyncStatus>
-        )}
-      </Presence>
+      {reserveStatusSpace ? (
+        statusRegion
+      ) : (
+        <Presence>{status === undefined ? null : statusRegion}</Presence>
+      )}
       <Presence>
         {failure === undefined ? null : (
           <p className="risk__failure" role="alert">

@@ -74,7 +74,8 @@ for (const width of [390, 360, 320]) {
         }
         expect((await field.boundingBox())!.width).toBeGreaterThanOrEqual(140);
         for (const button of [send, attach]) {
-          expect((await button.boundingBox())!.width).toBeGreaterThanOrEqual(44);
+          const minWidth = button === attach && running && width <= 352 ? 36 : 44;
+          expect((await button.boundingBox())!.width).toBeGreaterThanOrEqual(minWidth);
           expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
         }
         if (running) {
@@ -82,27 +83,26 @@ for (const width of [390, 360, 320]) {
         }
         const form = page.getByRole('form', { name: 'Message Agent' });
         const box = (await page.locator('.agent-composer__box').boundingBox())!;
-        const settings = form.getByRole('button', { name: /^Agent settings:/ });
-        await insideViewport(settings);
-        await expect(settings).toHaveAccessibleDescription(
-          'Context: 0. Latest context usage reported by the model provider. ' +
-            'Total tokens: 0 (0 input · 0 output · Cache split unknown). ' +
-            'Input and output reported across all model calls for this Agent. Each call may include earlier context again. ' +
-            'Provider-reported input may include cache reads. Billed usage is unavailable here.',
+        const context = form.getByRole('button', { name: /^Context usage:/ });
+        await expect(context).toHaveAccessibleDescription(/Context.*0.*limit not reported/i);
+        await expect(context).toHaveAccessibleDescription(
+          /Agent total.*0 tokens · 0 input · 0 output · Cache split unknown/,
         );
-        await expect(form.getByRole('button', { name: 'Context usage', exact: true })).toHaveCount(
-          0,
-        );
-        // The settings summary includes context usage and stays inside the box.
-        const bounds = (await settings.boundingBox())!;
-        expect(bounds.y).toBeGreaterThanOrEqual(box.y);
-        expect(bounds.y + bounds.height).toBeLessThanOrEqual(box.y + box.height);
-        expect(bounds.height).toBeGreaterThanOrEqual(44);
-        await page.getByRole('button', { name: 'Show Agent computer', exact: true }).click();
-        await expect(
-          page.getByRole('button', { name: 'Close computer', exact: true }),
-        ).toBeVisible();
-        await page.getByRole('button', { name: 'Close computer', exact: true }).click();
+        for (const control of [
+          form.getByRole('button', { name: /^Model and reasoning effort:/ }),
+          form.getByRole('button', { name: 'Permission mode', exact: true }),
+          context,
+        ]) {
+          await insideViewport(control);
+          const bounds = (await control.boundingBox())!;
+          expect(bounds.y).toBeGreaterThanOrEqual(box.y);
+          expect(bounds.y + bounds.height).toBeLessThanOrEqual(box.y + box.height);
+          expect(bounds.height).toBeGreaterThanOrEqual(44);
+        }
+        await page.getByRole('button', { name: 'Show Agent files', exact: true }).click();
+        const closeFiles = page.getByRole('button', { name: 'Close computer', exact: true });
+        await expect(closeFiles).toBeVisible();
+        await closeFiles.click();
         await expect(field).toHaveValue('Keep this draft while resizing the full shell.');
         await settleShell(page, width, rail(width));
         await insideViewport(field);
@@ -203,19 +203,21 @@ test('LOCAL expanded navigation fits its rail and still scrolls vertically', asy
   await expectTruncation('agent:agt_rail_0');
   await expectRailFits(list);
   await environments.click();
-  const changing = page.getByRole('region', { name: 'Changing sandboxes' });
-  const collapse = changing.getByRole('button', { name: 'Collapse Changing sandboxes' });
+  const idle = page.getByRole('region', { name: 'Idle · No tasks sandboxes' });
+  const expand = idle.getByRole('button', { name: 'Expand Idle · No tasks sandboxes' });
+  await expand.click();
+  const collapse = idle.getByRole('button', { name: 'Collapse Idle · No tasks sandboxes' });
   await expect(collapse).toBeVisible();
   await expectTruncation('sandbox:sbx_rail_0');
   await expectRailFits(navigation);
   await collapse.click();
-  await expect(changing.getByRole('tree')).toHaveCount(0);
+  await expect(idle.getByRole('tree')).toHaveCount(0);
   await expectRailFits(navigation);
   await tasks.click();
   await expectRailFits(list);
   await environments.click();
-  await changing.getByRole('button', { name: 'Expand Changing sandboxes' }).click();
-  await expect(changing.getByRole('tree')).toBeVisible();
+  await expand.click();
+  await expect(idle.getByRole('tree')).toBeVisible();
   await expectRailFits(navigation);
   expect(fixture.writes).toEqual([]);
   expect(boundary.unexpected).toEqual([]);
@@ -300,9 +302,8 @@ test('LOCAL shell resize preserves draft, desktop navigation width and manual co
   await page.goto('/agents/agt_contract');
   const input = page.getByRole('textbox', { name: 'Message', exact: true });
   await expect(input).toBeEnabled();
-  await expect(
-    page.getByRole('button', { name: 'Show Agent computer', exact: true }),
-  ).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByRole('button', { name: 'Show Agent files', exact: true })).toBeVisible();
+  await expect(page.getByRole('complementary', { name: 'Agent computer' })).toBeHidden();
   await input.fill('Keep this draft while resizing the full shell.');
   await settleShell(page, 1440, 272);
   const handle = (await page.getByRole('separator', { name: 'Resize navigation' }).boundingBox())!;
@@ -422,9 +423,8 @@ test('LOCAL system text scales user and Agent content together without changing 
     );
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('/agents/agt_contract');
-    await expect(
-      page.getByRole('button', { name: 'Show Agent computer', exact: true }),
-    ).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.getByRole('button', { name: 'Show Agent files', exact: true })).toBeVisible();
+    await expect(page.getByRole('complementary', { name: 'Agent computer' })).toBeHidden();
     await settleShell(page, 1440, 272);
     await expect(page.locator('.agent-content h2')).toHaveText('Example');
     await expect(

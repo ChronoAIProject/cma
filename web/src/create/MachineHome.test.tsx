@@ -42,7 +42,10 @@ function fixture(refusal?: { code: string; detail: string }) {
   };
   vi.stubGlobal('fetch', transport);
   const client = {
-    ...createRestWebClient(createClient({ fetch: transport })),
+    ...createRestWebClient(createClient({ fetch: transport }), {
+      storage: sessionStorage,
+      currentUser: async () => 'owner',
+    }),
     readSandboxCapacity: async () => AVAILABLE_CAPACITY,
     taskExperience: taskExperience('owner'),
   };
@@ -81,7 +84,7 @@ it.each([false, true])(
     render(<TaskHome {...props} />);
     expect(screen.queryByRole('button', { name: /^Cloud computer/ })).not.toBeInTheDocument();
     fireEvent.click(screen.getByText('Setup details'));
-    expect(screen.getByRole('definition')).toHaveTextContent(
+    expect(await screen.findByRole('definition')).toHaveTextContent(
       machine ? 'Shared desktop' : 'Cloud computer',
     );
     expect(
@@ -188,7 +191,7 @@ it('retains shared desktop on a typed refusal without silently selecting another
   await screen.findByText(refusal.detail);
   expect(writes).toHaveLength(2);
   expect(writes[1]?.body).toEqual(writes[0]?.body);
-  expect(writes[1]?.key).not.toEqual(writes[0]?.key);
+  expect(writes[1]?.key).toEqual(writes[0]?.key);
   expect(writes[0]?.body).toEqual({
     name: 'New task',
     initial_message: 'Keep the shared desktop',

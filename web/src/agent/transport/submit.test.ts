@@ -25,7 +25,10 @@ it('retains acceptance and returns before the Agent turn finishes', async () => 
   const sdk = createClient({ fetch });
   const journal = agentTransportJournal(sessionStorage, 'alice', 'agent-one');
   journal.select(true);
-  const onAccepted = vi.fn(() => expect(journal.read()?.receipt).toEqual(receipt));
+  const onAccepted = vi.fn(() => {
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(journal.read()?.receipt).toEqual(receipt);
+  });
   await submitAgentInput(sdk, journal, 'start work', { onAccepted });
   expect(onAccepted).toHaveBeenCalledOnce();
   expect(fetch).toHaveBeenCalledOnce();
@@ -34,6 +37,7 @@ it('retains acceptance and returns before the Agent turn finishes', async () => 
     input: 'start work',
     stream: true,
   });
+  expect(new Headers(fetch.mock.calls[0]?.[1]?.headers).get('prefer')).toBe('return=minimal');
   expect(cancel).toHaveBeenCalledOnce();
 });
 
@@ -261,31 +265,39 @@ it('retains an unresolved intent across a conflict and repeated receipt misses',
   ).toBe(1);
 });
 
-it('resubmits the original input after a confirmed abort and a receipt miss', async () => {
-  const fetch = vi
-    .fn<typeof globalThis.fetch>()
-    .mockResolvedValueOnce(admissionConflict('agent_command_admission_aborted', 503))
-    .mockResolvedValueOnce(Response.json(null))
-    .mockResolvedValueOnce(acceptedResponse());
-  const sdk = createClient({ fetch });
-  const journal = agentTransportJournal(sessionStorage, 'alice', 'agent-one');
-  journal.select(true);
-  const onAccepted = vi.fn();
-  await expect(
-    submitAgentInput(sdk, journal, 'original\nmessage', { onAccepted }),
-  ).rejects.toThrow();
+it.each([undefined, 9])(
+  'resubmits the original input after a confirmed abort and a receipt miss, predecessor %s',
+  async (afterTurnSequence) => {
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(admissionConflict('agent_command_admission_aborted', 503))
+      .mockResolvedValueOnce(Response.json(null))
+      .mockResolvedValueOnce(acceptedResponse());
+    const sdk = createClient({ fetch });
+    const journal = agentTransportJournal(sessionStorage, 'alice', 'agent-one');
+    journal.select(true);
+    const onAccepted = vi.fn();
+    await expect(
+      submitAgentInput(sdk, journal, 'original\nmessage', { onAccepted, afterTurnSequence }),
+    ).rejects.toThrow();
 
-  const reloaded = agentTransportJournal(sessionStorage, 'alice', 'agent-one');
-  expect(await recoverAgentInput(sdk, reloaded, { onAccepted })).toBe(true);
-  const [sent, lookup, retry] = fetch.mock.calls;
-  expect(lookup?.[0]).toBe(`${sent?.[0]}/receipt`);
-  expect(retry?.[0]).toBe(sent?.[0]);
-  expect(retry?.[1]?.body).toBe(sent?.[1]?.body);
-  expect(new Headers(retry?.[1]?.headers).get('idempotency-key')).toBe(
-    new Headers(sent?.[1]?.headers).get('idempotency-key'),
-  );
-  expect(onAccepted).toHaveBeenCalledExactlyOnceWith(receipt);
-});
+    const reloaded = agentTransportJournal(sessionStorage, 'alice', 'agent-one');
+    expect(await recoverAgentInput(sdk, reloaded, { onAccepted })).toBe(true);
+    const [sent, lookup, retry] = fetch.mock.calls;
+    expect(lookup?.[0]).toBe(`${sent?.[0]}/receipt`);
+    expect(lookup?.[1]?.body).toBe(sent?.[1]?.body);
+    expect(new Headers(lookup?.[1]?.headers).get('idempotency-key')).toBe(
+      new Headers(sent?.[1]?.headers).get('idempotency-key'),
+    );
+    expect(JSON.parse(String(sent?.[1]?.body)).after_turn_sequence).toBe(afterTurnSequence);
+    expect(retry?.[0]).toBe(sent?.[0]);
+    expect(retry?.[1]?.body).toBe(sent?.[1]?.body);
+    expect(new Headers(retry?.[1]?.headers).get('idempotency-key')).toBe(
+      new Headers(sent?.[1]?.headers).get('idempotency-key'),
+    );
+    expect(onAccepted).toHaveBeenCalledExactlyOnceWith(receipt);
+  },
+);
 
 it('uses an existing receipt in preference to retrying a confirmed abort', async () => {
   const fetch = vi
@@ -440,3 +452,111 @@ it('allows another submission after a definitive model budget refusal without re
   );
   expect(onAccepted).toHaveBeenCalledOnce();
 });
+
+it('accepts a negotiated receipt without opening or resubmitting the response stream', async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(
+    new Response(null, {
+      status: 204,
+      headers: {
+        'preference-applied': 'return=minimal',
+        'x-cma-command-id': receipt.commandId,
+        'x-cma-response-id': receipt.responseId,
+      },
+    }),
+  );
+  const sdk = createClient({ fetch });
+  const journal = agentTransportJournal(sessionStorage, 'alice', 'agent-one');
+  journal.select(true);
+  const onAccepted = vi.fn();
+  await submitAgentInput(sdk, journal, 'next', { onAccepted });
+  expect(onAccepted).toHaveBeenCalledWith(receipt);
+  expect(journal.read()?.receipt).toEqual(receipt);
+  await recoverAgentInput(sdk, journal, { onAccepted });
+  expect(fetch).toHaveBeenCalledOnce();
+  expect(new Headers(fetch.mock.calls[0]![1]?.headers).get('prefer')).toBe('return=minimal');
+});
+
+it.each([
+  [204, { 'x-cma-command-id': receipt.commandId, 'x-cma-response-id': receipt.responseId }],
+  [204, { 'preference-applied': 'return=minimal', 'x-cma-command-id': receipt.commandId }],
+  [
+    204,
+    {
+      'preference-applied': 'return=minimal',
+      'x-cma-command-id': receipt.responseId,
+      'x-cma-response-id': receipt.commandId,
+    },
+  ],
+  [
+    204,
+    {
+      'preference-applied': 'return=minimal',
+      'x-cma-command-id': receipt.commandId,
+      'x-cma-response-id': 'resp_a, resp_b',
+    },
+  ],
+  [
+    200,
+    {
+      'content-type': 'application/json',
+      'x-cma-command-id': receipt.commandId,
+      'x-cma-response-id': receipt.responseId,
+    },
+  ],
+] as const)(
+  'keeps unconfirmed input pending on malformed receipt HTTP %s',
+  async (status, headers) => {
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(new Response(null, { status, headers }));
+    const journal = agentTransportJournal(sessionStorage, 'alice', 'agent-one');
+    journal.select(true);
+    const onAccepted = vi.fn();
+    await expect(
+      submitAgentInput(createClient({ fetch }), journal, 'next', { onAccepted }),
+    ).rejects.toThrow();
+    expect(journal.read()?.state).toBe('pending');
+    expect(onAccepted).not.toHaveBeenCalled();
+    expect(fetch).toHaveBeenCalledOnce();
+  },
+);
+
+it.each(['before lookup', 'during lookup', 'receipt found'] as const)(
+  'honors spending authority on confirmed-abort recovery %s',
+  async (timing) => {
+    let canSpend = timing !== 'before lookup';
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(admissionConflict('agent_command_admission_aborted'))
+      .mockImplementationOnce(async () => {
+        canSpend = false;
+        return timing === 'receipt found' ? retainedReceipt() : Response.json(null);
+      })
+      .mockResolvedValueOnce(Response.json(null))
+      .mockResolvedValueOnce(acceptedResponse());
+    const sdk = createClient({ fetch });
+    const journal = agentTransportJournal(sessionStorage, 'alice', 'agent-one');
+    journal.select(true);
+    const onAccepted = vi.fn();
+    await expect(submitAgentInput(sdk, journal, 'Keep draft', { onAccepted })).rejects.toThrow();
+    const original = journal.read();
+    const options = { onAccepted, canRetryAborted: () => canSpend };
+    const recovered = await recoverAgentInput(sdk, journal, options);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    if (timing === 'receipt found') {
+      expect(recovered).toBe(true);
+      expect(journal.read()).toMatchObject({ state: 'accepted' });
+      return;
+    }
+    expect(recovered).toBe(false);
+    expect(journal.read()).toEqual(original);
+    if (!original) throw new Error('Expected retained input');
+    expect(journal.inputRefusal.canRetryAborted(original)).toBe(true);
+    canSpend = true;
+    expect(await recoverAgentInput(sdk, journal, options)).toBe(true);
+    expect(
+      fetch.mock.calls.map(([, init]) => new Headers(init?.headers).get('idempotency-key')),
+    ).toEqual(Array.from({ length: 4 }, () => original.key));
+    expect(onAccepted).toHaveBeenCalledExactlyOnceWith(receipt);
+  },
+);

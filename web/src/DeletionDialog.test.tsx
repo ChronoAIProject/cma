@@ -165,7 +165,9 @@ it('retains the same command key after an uncertain response and never automatic
     />,
   );
   await actor.click(screen.getByRole('button', { name: 'Check request' }));
-  expect(await screen.findByText('Connection lost')).toBeInTheDocument();
+  expect(
+    await screen.findByText('The request could not be confirmed. Check its current status.'),
+  ).toBeInTheDocument();
   await actor.click(screen.getByRole('button', { name: 'Check request' }));
   expect(deleteSandbox.mock.calls.map((call) => call[1].idempotencyKey)).toEqual([
     initial.key,
@@ -174,10 +176,14 @@ it('retains the same command key after an uncertain response and never automatic
 });
 
 it.each([401, 403, 404])('does not declare success on a %s read failure', async (status) => {
+  vi.useFakeTimers();
+  const saved = { ...initial, accepted: true };
+  localStorage.setItem(deletionStorageKey('owner'), JSON.stringify(saved));
+  const readSandbox = vi.fn().mockRejectedValue(new ApiError(status, 'Unavailable', 'unavailable'));
+  const deleteSandbox = vi.fn();
   const client = agentClient({
-    readSandbox: async () => {
-      throw new ApiError(status, 'Unavailable', 'unavailable');
-    },
+    readSandbox,
+    deleteSandbox,
   });
   render(
     <DeletionDialog
@@ -189,8 +195,26 @@ it.each([401, 403, 404])('does not declare success on a %s read failure', async 
       onClose={vi.fn()}
     />,
   );
-  expect(await screen.findByRole('alert')).toHaveTextContent('could not be verified');
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  expect(screen.getByRole('alert')).toHaveTextContent('could not be verified');
+  expect(screen.getByRole('dialog')).toHaveAccessibleName('Sandbox deletion status');
+  expect(screen.getByText('Needs verification')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Copy support reference' })).toBeEnabled();
+  expect(screen.queryByText(/Cleanup continues|Reconnecting|Deleting Sandbox/)).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Check request' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Done' })).not.toBeInTheDocument();
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
+  fireEvent(document, new Event('visibilitychange'));
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  expect(readSandbox).toHaveBeenCalledOnce();
+  expect(restoreDeletion('owner')).toEqual(saved);
+  readSandbox.mockResolvedValue(sandboxFixture('retired'));
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh status' }));
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  expect(readSandbox).toHaveBeenCalledTimes(2);
+  expect(screen.getByRole('dialog')).toHaveAccessibleName('Sandbox deleted');
+  expect(restoreDeletion('owner')).toBeUndefined();
+  expect(deleteSandbox).not.toHaveBeenCalled();
 });
 
 it('viewing another completed cleanup does not erase the retained request for a different resource', async () => {

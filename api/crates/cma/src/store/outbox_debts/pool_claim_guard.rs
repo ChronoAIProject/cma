@@ -125,6 +125,25 @@ fn core_pool_claim_matches(
 }
 
 impl OutboxDebtStore {
+    pub(in crate::store) fn prepared_adoption_matches(row: &Document) -> bool {
+        let Ok(Some(origin)) = super::settlement::native_origin(row) else {
+            return false;
+        };
+        let Ok(payload) = row.get_document("payload") else {
+            return false;
+        };
+        origin.owner_id.as_str() == SYSTEM_WARM_POOL_OWNER_ID
+            && row.get_str("kind").ok() == Some(CompensationDebtKind::PoolClaimCleanup.as_str())
+            && payload.get_bool("is_prepared_refill").ok() == Some(true)
+            && payload.get_str("claim_key").ok()
+                == Some(origin.key_tree().pool_claim_lease_key().as_str())
+            && row
+                .get_document("settlement")
+                .and_then(|s| s.get_str("evidence_id"))
+                .ok()
+                == Some(POOL_CLAIM_ADOPTED_EVIDENCE)
+    }
+
     /// Insert a `GuardPending` cleanup row inside the caller's Txn-1 snapshot transaction.
     pub(crate) async fn insert_pool_claim_guard(
         &self,
@@ -325,6 +344,16 @@ impl OutboxDebtStore {
         if evidence_id.len() > 256 {
             return Err(WriterError::Invalid("settlement evidence id"));
         }
+        // Schedule local decrements before taking a snapshot. The claimed
+        // payload is only a scheduling hint, never the authority to release.
+        let _pool_guard = match claim
+            .stored_effect
+            .get_document("payload")
+            .and_then(|payload| payload.get_str("pool_id"))
+        {
+            Ok(pool) => Some(self.writes.lock_pool(pool).await),
+            Err(_) => None,
+        };
         let mut session = self.rows.client().start_session().await?;
         start_transaction(&mut session).await?;
         let tx_result = self

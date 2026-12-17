@@ -1,6 +1,22 @@
 import type { NavigationState } from '../shell/navigation';
 import { taskPresentation } from '../shell/taskPresentation';
 import { taskActivityOrder } from '../shell/taskGroups';
+import { deletionDisplayName } from '../deletionDisplayName';
+import type { TaskHomeProps } from './TaskHome.types';
+
+export function taskContextPresentation({
+  workspaceId,
+  workspaceLabel,
+  sandboxId,
+  sandboxLabel,
+}: Pick<TaskHomeProps, 'workspaceId' | 'workspaceLabel' | 'sandboxId' | 'sandboxLabel'>) {
+  const id = workspaceId || sandboxId;
+  if (!id) return undefined;
+  const kind = workspaceId ? 'Workspace' : 'Sandbox';
+  const name = deletionDisplayName(workspaceId ? workspaceLabel : sandboxLabel, id, '');
+  const label = name ? `${kind} ${name}` : `this ${kind}`;
+  return { label, subtitle: name ? `Creating in ${label}` : `In ${label}` };
+}
 
 export function taskCrewCards(navigation?: NavigationState) {
   if (navigation?.status !== 'ready') return [];

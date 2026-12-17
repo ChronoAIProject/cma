@@ -13,6 +13,19 @@ mod ttl;
 
 use super::*;
 
+#[test]
+fn request_budget_failure_keeps_timeout_class_but_redacts_driver_details() {
+    let error = mongodb::error::Error::from(std::io::Error::new(
+        std::io::ErrorKind::TimedOut,
+        "sensitive fixture driver detail",
+    ));
+    let StoreError::Unavailable(reason) = unavailable(error) else {
+        panic!("unexpected budget error")
+    };
+    assert!(!reason.contains("sensitive"));
+    assert!(reason.contains("io_timeout"));
+}
+
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI replica set"]
 async fn independent_replicas_share_one_budget_and_restart_retains_it() {

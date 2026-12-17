@@ -25,6 +25,7 @@ pub(crate) struct ActivityParams {
 #[serde(rename_all = "snake_case")]
 enum ListView {
     Summary,
+    Requests,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -37,18 +38,24 @@ pub(crate) struct ActivityView {
     #[serde(skip_serializing_if = "Option::is_none")]
     recorded_at: Option<String>,
     actor: Option<String>,
-    actor_name: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    actor_reference: Option<String>,
-    target_name: Option<String>,
     #[schema(value_type = String)]
     action: ActivityAction,
-    #[schema(value_type = Option<Object>)]
-    target: Option<ActivityTarget>,
     #[schema(value_type = Object)]
     outcome: layer2_core::ActivityOutcome,
     #[serde(flatten)]
     request: ActivityRequestView,
+    #[serde(flatten)]
+    context: Option<ActivityContextView>,
+}
+
+#[derive(Debug, Default, Serialize, ToSchema)]
+struct ActivityContextView {
+    actor_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    actor_reference: Option<String>,
+    target_name: Option<String>,
+    #[schema(value_type = Option<Object>)]
+    target: Option<ActivityTarget>,
     #[schema(value_type = Object)]
     #[serde(skip_serializing_if = "Option::is_none")]
     detail: Option<layer2_core::ActivityDetail>,
@@ -70,6 +77,9 @@ struct ActivityRequestView {
     actor_scope: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     http_status: Option<u16>,
+    /// Time until the response was produced, excluding its body transfer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    duration_ms: Option<u64>,
 }
 
 impl From<&ActivityDetail> for ActivityRequestView {
@@ -85,6 +95,9 @@ impl From<&ActivityDetail> for ActivityRequestView {
             http_status: detail
                 .get(DetailKey::HttpStatus)
                 .and_then(|status| status.parse().ok()),
+            duration_ms: detail
+                .get(DetailKey::DurationMs)
+                .and_then(|duration| duration.parse().ok()),
         }
     }
 }
@@ -96,14 +109,14 @@ impl From<ActivityRecord> for ActivityView {
             at: record.at,
             recorded_at: record.recorded_at,
             actor: record.actor.map(|actor| actor.0),
-            actor_name: None,
-            actor_reference: None,
-            target_name: None,
             action: record.action,
-            target: record.target,
             outcome: record.outcome,
             request: ActivityRequestView::from(&record.detail),
-            detail: Some(record.detail),
+            context: Some(ActivityContextView {
+                target: record.target,
+                detail: Some(record.detail),
+                ..Default::default()
+            }),
         }
     }
 }
@@ -115,15 +128,63 @@ impl From<layer2_core::ActivitySummary> for ActivityView {
             at: record.at,
             recorded_at: record.recorded_at,
             actor: record.actor.map(|actor| actor.0),
-            actor_name: None,
-            actor_reference: None,
-            target_name: None,
             action: record.action,
-            target: record.target,
             outcome: record.outcome,
             request: ActivityRequestView::from(&record.detail),
-            detail: None,
+            context: Some(ActivityContextView {
+                target: record.target,
+                ..Default::default()
+            }),
         }
+    }
+}
+
+impl ActivityView {
+    fn restrict_to_request(&mut self, actor: Option<&SubjectId>) -> Result<(), CollectionProblem> {
+        if self.actor.is_none() || self.actor.as_deref() != actor.map(SubjectId::as_str) {
+            return Err(CollectionProblem::Unavailable);
+        }
+        self.context = None;
+        self.request.request_id = None;
+        self.request.actor_scope = None;
+        self.request.credential_kind = None;
+        if !matches!(
+            self.request.method.as_deref(),
+            Some("GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE")
+        ) {
+            return Err(CollectionProblem::Unavailable);
+        }
+        if !self.request.route.as_deref().is_some_and(|route| {
+            route.starts_with('/')
+                && route
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"/{}*-._".contains(&byte))
+        }) {
+            self.request.route = Some("unknown".into());
+        }
+        self.request.channel = self.request.channel.take().filter(|channel| {
+            matches!(
+                channel.as_str(),
+                "web" | "api" | "cli" | "sdk" | "service" | "unknown"
+            )
+        });
+        self.request.http_status = self
+            .request
+            .http_status
+            .filter(|code| (100..=599).contains(code));
+        match &mut self.outcome {
+            layer2_core::ActivityOutcome::Succeeded => {}
+            layer2_core::ActivityOutcome::Failed(code)
+            | layer2_core::ActivityOutcome::Refused(code) => {
+                if code != layer2_core::ACTIVITY_OUTCOME_UNCONFIRMED {
+                    *code = self.request.http_status.map_or_else(
+                        || layer2_core::ACTIVITY_OUTCOME_UNCONFIRMED.to_owned(),
+                        |status| status.to_string(),
+                    );
+                }
+            }
+        }
+        Ok(())
     }
 }
 
@@ -252,11 +313,14 @@ pub(crate) async fn activity_actors(
         ("exclude_successful_reads" = Option<bool>, Query, description = "Omit successful read, list and gateway record read events before pagination"),
         ("limit" = Option<u32>, Query),
         ("cursor" = Option<String>, Query),
-        ("view" = Option<String>, Query, description = "summary omits undisplayed audit detail; absent preserves full records")
+        ("view" = Option<String>, Query, description = "requests requires an exact actor and returns only request metadata. summary omits undisplayed audit detail. Omit for full records.")
     ),
     responses(
         (status = 200, body = ActivityPageView, description = "Activity ordered by recorded_at descending, then record ID descending"),
-        (status = 403, body = crate::rest::ProblemDocument)
+        (status = 400, body = crate::rest::ProblemDocument),
+        (status = 401, body = crate::rest::ProblemDocument),
+        (status = 403, body = crate::rest::ProblemDocument),
+        (status = 503, body = crate::rest::ProblemDocument)
     )
 )]
 pub(crate) async fn activity(
@@ -280,6 +344,7 @@ pub(crate) async fn activity(
         recorded_from: params.recorded_from,
         recorded_before: params.recorded_before,
         exclude_successful_reads: params.exclude_successful_reads.unwrap_or_default(),
+        requests_only: matches!(params.view, Some(ListView::Requests)),
         limit: params.limit.unwrap_or(DEFAULT_ACTIVITY_LIMIT),
         cursor: None,
     };
@@ -288,55 +353,65 @@ pub(crate) async fn activity(
         .cursor
         .map(|cursor| activity_cursor(&query, &filter, cursor))
         .transpose()?;
-    let page: layer2_core::ActivityPage<ActivityView> = match params.view {
-        Some(ListView::Summary) => state
+    let mut page: layer2_core::ActivityPage<ActivityView> = match params.view {
+        Some(ListView::Summary | ListView::Requests) => state
             .activity
             .list_summaries(&caller, &query)
             .await?
             .map(Into::into),
         None => state.activity.list(&caller, &query).await?.map(Into::into),
     };
-    let mut subjects: Vec<_> = page
-        .items
-        .iter()
-        .filter_map(|row| row.actor.clone().map(SubjectId))
-        .collect();
-    subjects.extend(page.items.iter().filter_map(|row| match &row.target {
-        Some(ActivityTarget::Subject(subject)) => Some(subject.clone()),
-        _ => None,
-    }));
-    subjects.sort_by(|a, b| a.0.cmp(&b.0));
-    subjects.dedup();
-    let mut names = std::collections::BTreeMap::new();
-    for batch in subjects.chunks(200) {
-        names.extend(crate::rest::public_names::resolve(&state.users, batch).await);
+    if query.requests_only {
+        for view in &mut page.items {
+            view.restrict_to_request(query.actor.as_ref())?;
+        }
+    } else {
+        enrich_names(&state, &mut page.items).await;
     }
     Ok((
         [(axum::http::header::CACHE_CONTROL, "private, no-store")],
         Json(ActivityPageView {
-            items: page
-                .items
-                .into_iter()
-                .map(|mut view| {
-                    view.actor_reference = view.actor.as_deref().map(actor_reference);
-                    view.actor_name = view
-                        .actor
-                        .as_ref()
-                        .and_then(|actor| names.get(actor))
-                        .cloned();
-                    view.target_name = match &view.target {
-                        Some(ActivityTarget::Subject(subject)) => names.get(&subject.0).cloned(),
-                        _ => None,
-                    };
-                    view
-                })
-                .collect(),
+            items: page.items,
             next: page
                 .next_cursor
                 .map(|cursor| format!("v2:{filter}:{cursor}")),
             coverage: page.retention.map(Into::into),
         }),
     ))
+}
+
+async fn enrich_names(state: &AdminState, rows: &mut [ActivityView]) {
+    let mut subjects: Vec<_> = rows
+        .iter()
+        .filter_map(|row| row.actor.clone().map(SubjectId))
+        .collect();
+    subjects.extend(
+        rows.iter()
+            .filter_map(|row| match &row.context.as_ref()?.target {
+                Some(ActivityTarget::Subject(subject)) => Some(subject.clone()),
+                _ => None,
+            }),
+    );
+    subjects.sort_by(|a, b| a.0.cmp(&b.0));
+    subjects.dedup();
+    let mut names = std::collections::BTreeMap::new();
+    for batch in subjects.chunks(200) {
+        names.extend(crate::rest::public_names::resolve(&state.users, batch).await);
+    }
+    for row in rows {
+        if let Some(context) = &mut row.context {
+            context.actor_reference = row.actor.as_deref().map(actor_reference);
+            context.actor_name = row
+                .actor
+                .as_ref()
+                .and_then(|actor| names.get(actor))
+                .cloned();
+            context.target_name = match &context.target {
+                Some(ActivityTarget::Subject(subject)) => names.get(&subject.0).cloned(),
+                _ => None,
+            };
+        }
+    }
 }
 
 fn activity_filter_id(query: &ActivityQuery) -> Result<String, CollectionProblem> {
@@ -361,7 +436,8 @@ fn activity_cursor(
             .map(|(_, position)| position.to_owned())
             .ok_or(CollectionProblem::InvalidRequest);
     }
-    if query.channel.is_none()
+    if !query.requests_only
+        && query.channel.is_none()
         && query.result.is_none()
         && query.recorded_from.is_none()
         && query.recorded_before.is_none()
@@ -419,6 +495,35 @@ mod cursor_tests {
         let coverage = &schemas["ActivityCoverageView"]["properties"];
         assert_eq!(coverage["policy_retained_from"]["format"], "date-time");
         assert_eq!(coverage["effective_retention_verified"]["type"], "boolean");
+    }
+
+    #[test]
+    fn activity_request_cursor_is_bound_to_actor_and_view() {
+        let query = ActivityQuery {
+            actor: Some(SubjectId::new("fixture")),
+            requests_only: true,
+            ..Default::default()
+        };
+        let filter = activity_filter_id(&query).ok().unwrap();
+        let cursor = format!("v2:{filter}:123:act_fixture");
+        assert!(activity_cursor(&query, &filter, cursor.clone()).is_ok());
+        assert!(activity_cursor(&query, &filter, "123:act_fixture".into()).is_err());
+        let regular = ActivityQuery {
+            requests_only: false,
+            ..query.clone()
+        };
+        let old_filter = activity_filter_id(&regular).ok().unwrap();
+        assert!(activity_cursor(&regular, &old_filter, "123:act_fixture".into()).is_ok());
+        assert!(activity_cursor(&regular, &old_filter, cursor.clone()).is_err());
+        assert!(!serde_json::to_string(&regular)
+            .unwrap()
+            .contains("requests_only"));
+        let another = ActivityQuery {
+            actor: Some(SubjectId::new("other")),
+            ..query
+        };
+        let other_filter = activity_filter_id(&another).ok().unwrap();
+        assert!(activity_cursor(&another, &other_filter, cursor).is_err());
     }
 
     #[test]

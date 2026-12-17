@@ -109,7 +109,12 @@ export function foldExternalApproval(
     ...state,
     approvals: state.approvals.map((item) =>
       item === previous
-        ? { ...previous, revision: kind.revision, decision: kind.resolution }
+        ? {
+            ...previous,
+            revision: kind.revision,
+            decision: kind.resolution,
+            resolvedSequence: sequence,
+          }
         : item,
     ),
   };

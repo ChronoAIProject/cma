@@ -159,14 +159,17 @@ it('keeps the Agent recoverable through SSE reconnect and reload until it receiv
   assertActive();
   fireEvent.click(screen.getByRole('button', { name: /Read 1 file/ }));
   fireEvent.click(screen.getByRole('button', { name: new RegExp(toolTitle) }));
-  expect(screen.getByLabelText('Recorded output')).toHaveTextContent(toolOutput);
+  const toolDetails = screen.getByRole('dialog', { name: 'Tool details' });
+  expect(within(toolDetails).getByLabelText('Recorded output')).toHaveTextContent(toolOutput);
+  fireEvent.click(within(toolDetails).getByRole('button', { name: 'Close' }));
+  expect(toolDetails).not.toBeInTheDocument();
 
   await act(async () => transport.end());
   await waitFor(() => expect(subscriptions()).toHaveLength(2));
   expect(
     new URL(String(subscriptions()[1]![0]), 'https://cma.example').searchParams.get('after_cursor'),
   ).toBe(cursor(beforeReply));
-  await act(async () => transport.gap('reconnected', 1));
+  await act(async () => transport.gap('lagged', 1));
   const recoveryMessage = 'Live reply may be incomplete. Waiting for recorded output.';
   await screen.findByText(recoveryMessage, {
     selector: '[data-live-announcer] [aria-live="polite"] > div',
@@ -209,9 +212,9 @@ it('keeps the Agent recoverable through SSE reconnect and reload until it receiv
 
   vi.useFakeTimers();
   vi.setSystemTime(new Date(history[0]!.appended_at));
-  await act(async () => vi.advanceTimersByTimeAsync(41_000));
+  await act(async () => transport.advanceWithHeartbeats(41_000));
   assertUnresolved(advanced);
-  await act(async () => vi.advanceTimersByTimeAsync(19_000));
+  await act(async () => transport.advanceWithHeartbeats(19_000));
   assertUnresolved(advanced);
   await act(async () => {
     transport.end();
@@ -224,7 +227,7 @@ it('keeps the Agent recoverable through SSE reconnect and reload until it receiv
   await act(async () => {
     transport.gap('reconnected', 1);
     transport.durable(advanced + 1, { type: 'status_changed', from: 'working', to: 'ready' });
-    await vi.advanceTimersByTimeAsync(239_000);
+    await transport.advanceWithHeartbeats(239_000);
   });
   assertUnresolved(advanced + 1);
   expect([

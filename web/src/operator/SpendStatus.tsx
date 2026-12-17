@@ -144,8 +144,8 @@ export function SpendStatus({
   ) : spend === undefined ? null : !spend.metering_enabled ? (
     <p>
       Platform spend metering is not enabled. Configure{' '}
-      <a href="#setting-platform_period">Platform period</a> and{' '}
-      <a href="#setting-cloud_metering">Cloud metering</a> to enable it.
+      <a href="#setting-platform_period">Platform Period</a> and{' '}
+      <a href="#setting-cloud_metering">Cloud Metering</a> to enable it.
     </p>
   ) : (
     <p>
@@ -158,7 +158,11 @@ export function SpendStatus({
     <div>
       <h4>Platform spend status</h4>
       <div className="operator-actions">
-        <ActionButton action={{ ...checkAction, canRun: checkAction.canRun && !recordAction.busy }}>
+        <ActionButton
+          variant="outline"
+          size="sm"
+          action={{ ...checkAction, canRun: checkAction.canRun && !recordAction.busy }}
+        >
           Check platform spend
         </ActionButton>
       </div>
@@ -196,6 +200,8 @@ export function SpendStatus({
           </div>
           <div className="operator-actions">
             <ActionButton
+              variant="outline"
+              size="sm"
               action={{ ...recordAction, canRun: recordAction.canRun && !checkAction.busy }}
             >
               Record cloud observation

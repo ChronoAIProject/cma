@@ -198,3 +198,41 @@ async fn checked_file_read_with_slow_binding_proof_does_not_dispatch() {
     assert!(fixture.read().await.unwrap().is_some());
     assert_eq!(fixture.transport.0.load(Ordering::SeqCst), 1);
 }
+
+#[tokio::test]
+async fn cached_home_aging_out_during_validation_gets_one_fresh_proof_before_dispatch() {
+    use crate::agent_sandbox::pool::read_fixture::Gate;
+
+    let fixture = FileFixture::start().await;
+    tokio::time::pause();
+    assert!(fixture.read().await.unwrap().is_some());
+    tokio::time::advance(Duration::from_millis(7_950)).await;
+    let gate = Gate::new();
+    fixture
+        .effects
+        .arm_read_gates(BTreeMap::from([(VOLUME.into(), gate.clone())]));
+    let phases = Arc::new(Mutex::new(Vec::new()));
+    let observed = phases.clone();
+    let release = async {
+        gate.wait().await;
+        tokio::time::advance(Duration::from_millis(100)).await;
+        gate.respond();
+    };
+    let read = crate::file_read_diagnostics::scope(
+        move |stage, _, _| observed.lock().unwrap().push(stage),
+        fixture.read(),
+    );
+    let (receipt, ()) = tokio::join!(read, release);
+    assert!(receipt
+        .expect("a cache deadline must not fail a current home read")
+        .is_some());
+    let phases = phases.lock().unwrap();
+    use crate::file_read_diagnostics::Stage;
+    let proofs: Vec<_> = phases
+        .iter()
+        .filter(|s| matches!(s, Stage::ReadBinding | Stage::ReadBindingReused))
+        .copied()
+        .collect();
+    assert_eq!(proofs, [Stage::ReadBindingReused, Stage::ReadBinding]);
+    assert_eq!(fixture.transport.0.load(Ordering::SeqCst), 2);
+}

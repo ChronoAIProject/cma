@@ -4,7 +4,7 @@ export type { V2OutputPage, V2OutputPageOptions } from './responses-v2/output-pa
 import { v2EventContext } from './responses-v2/event-context.js';
 import type { ResolvedConfig } from './config.js';
 import { ProtocolError, ValidationError } from './errors.js';
-import type { OperationOptions } from './http.js';
+import { requireSuccess, send, withDeadline, type OperationOptions } from './http.js';
 import { identity, input, query, read, segment } from './resources.js';
 import { eventStream } from './streaming.js';
 import { commandStreamInput } from './command-stream-input.js';
@@ -25,7 +25,7 @@ import {
   type V2ControlReceiptRequest,
   type V2ResponseControlRequest,
 } from './responses-v2/controls-types.js';
-import type { CommandOptions } from './resources.js';
+import type { CommandOptions, DispatchOptions } from './resources.js';
 import {
   v2Capabilities,
   v2Conversation,
@@ -85,7 +85,7 @@ export class ResponsesV2 {
     agentId: string,
     responseId: string,
     body: V2ResponseControlRequest,
-    options: CommandOptions,
+    options: DispatchOptions,
   ) {
     return controls.submitControl(this.config, agentId, responseId, body, options);
   }
@@ -103,7 +103,7 @@ export class ResponsesV2 {
     agentId: string,
     responseId: string,
     body: V2ResponseInterruptionRequest,
-    options: CommandOptions,
+    options: DispatchOptions,
   ) {
     return interruption.interruptWithInput(this.config, agentId, responseId, body, options);
   }
@@ -225,6 +225,44 @@ export class ResponsesV2 {
   ): Promise<V2ResponseObject> {
     return this.submit(`/api/v2/agents/${segment(id)}/responses`, body, options, id);
   }
+  /** Submit once and release the reader at the receipt. Agent events carry the output. */
+  async submitAgentInput(
+    id: string,
+    body: CreateV2AgentResponseRequest,
+    options: CommandOptions,
+  ): Promise<V2ResponseReceipt> {
+    const { body: snapshot, headers } = responseInput(body, id, options.idempotencyKey);
+    if (!headers) throw new ValidationError('Supply the original idempotency key');
+    const path = `/api/v2/agents/${segment(id)}/responses`;
+    return withDeadline(
+      this.config,
+      options,
+      async (signal, requestId) => {
+        let response: Response | undefined;
+        try {
+          const opened = await send(
+            this.config,
+            path,
+            {
+              method: 'POST',
+              body: snapshot,
+              headers: { ...headers, Prefer: 'return=minimal', Accept: 'text/event-stream' },
+              redirect: 'error',
+            },
+            signal,
+            requestId,
+          );
+          response = opened.response;
+          await requireSuccess(response, undefined, signal, opened.metadata.requestId);
+          return inputReceipt(response);
+        } finally {
+          // An older server returns a live SSE body. Release it before Web identity confirmation.
+          void response?.body?.cancel().catch(() => undefined);
+        }
+      },
+      'close-body',
+    );
+  }
   /** Look up the exact admitted input without submitting it. A miss is indeterminate. */
   findAgentInputReceipt(
     id: string,
@@ -277,10 +315,7 @@ export class ResponsesV2 {
     options: V2ResponseStreamOptions,
     agent?: string,
   ): Promise<V2ResponseObject> {
-    // JSON serialization can omit fields that the original request must reject.
-    input((value) => v2Request(value, agent), body);
-    const { body: snapshot, headers } = commandStreamInput(body, options.idempotencyKey);
-    input((value) => v2Request(value, agent), snapshot);
+    const { body: snapshot, headers } = responseInput(body, agent, options.idempotencyKey);
     const conversation = agent ?? conversationId(snapshot.conversation);
     return submitResponseStream(
       this.config,
@@ -291,6 +326,37 @@ export class ResponsesV2 {
       conversation?.startsWith('agt_') ? conversation : undefined,
     );
   }
+}
+
+function inputReceipt(response: Response): V2ResponseReceipt {
+  const responseId = response.headers.get('x-cma-response-id');
+  const commandId = response.headers.get('x-cma-command-id');
+  if (!responseId || !commandId) throw new ProtocolError('Input submission has no durable receipt');
+  if (response.status === 204) {
+    if (
+      response.headers.get('preference-applied') !== 'return=minimal' ||
+      !/^resp_[^,\s]+$/.test(responseId) ||
+      !/^cmd_[^,\s]+$/.test(commandId)
+    )
+      throw new ProtocolError('Input submission returned an invalid minimal receipt');
+  } else if (
+    response.status !== 200 ||
+    response.body === null ||
+    response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase() !==
+      'text/event-stream'
+  ) {
+    throw new ProtocolError('Input submission returned an unexpected representation');
+  }
+  return { responseId, commandId };
+}
+
+function responseInput(body: CreateV2AgentResponseRequest, agent?: string, key?: string) {
+  // Serialization can omit fields. Validate both the original and its frozen wire representation.
+  const validate = (value: unknown) => v2Request(value, agent);
+  input(validate, body);
+  const snapshot = commandStreamInput(body, key);
+  input(validate, snapshot.body);
+  return snapshot;
 }
 
 function responseKeyHeaders(key: string | undefined) {

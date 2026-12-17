@@ -22,8 +22,10 @@ async fn owned() -> (MongoAgentOwnership, OwnershipLease) {
     let mut store = fixture().await;
     store.receiver_diagnostics_enabled = true;
     store.register(member("diagnostic-member")).await.unwrap();
+    let id = AgentId("diagnostic-agent".into());
+    seed_fixture_agent(&store, &id).await;
     let owner = store
-        .acquire(&AgentId("diagnostic-agent".into()), "diagnostic-member")
+        .acquire(&id, "diagnostic-member")
         .await
         .unwrap()
         .unwrap();
@@ -38,6 +40,39 @@ fn first() -> OwnershipFailure {
         protocol: Some(1),
         lease_ms: Some(u64::MAX),
     }
+}
+
+#[tokio::test]
+#[ignore = "requires disposable Mongo replica set via CHRONO_TEST_MONGODB_URI"]
+async fn a_receiver_diagnostic_never_competes_with_or_waits_for_a_renewal() {
+    use super::super::admission::{store_deadline, MemberAdmission};
+    use futures_util::FutureExt;
+
+    let (mut store, owner) = owned().await;
+    let member = &owner.token.instance_id;
+    store.admission = Some(Arc::new(MemberAdmission::new(member.clone())));
+    let before = row(&store, &owner.token).await;
+    let renewal = store
+        .admit_member_write(member, store_deadline(), "renew_batch")
+        .await
+        .unwrap()
+        .unwrap();
+    let attempt = store
+        .record_receiver_failure(&owner.token, first())
+        .now_or_never();
+    assert!(matches!(attempt, Some(Err(OwnershipError::Unavailable(_)))));
+    assert_eq!(renewal.waiting_writers(), 0);
+    assert_eq!(row(&store, &owner.token).await, before);
+    drop(renewal);
+
+    store
+        .record_receiver_failure(&owner.token, first())
+        .await
+        .unwrap();
+    let mut after = row(&store, &owner.token).await;
+    assert!(after.remove("receiver_failure").is_some());
+    assert_eq!(after, before);
+    store.database.drop().await.unwrap();
 }
 
 #[tokio::test]
@@ -208,11 +243,9 @@ async fn default_off_diagnostics_preserve_the_owner_record_and_refusal() {
     )
     .await
     .unwrap();
-    let authority = manager
-        .acquire(&AgentId("disabled-agent".into()))
-        .await
-        .unwrap()
-        .unwrap();
+    let id = AgentId("disabled-agent".into());
+    seed_fixture_agent(&store, &id).await;
+    let authority = manager.acquire(&id).await.unwrap().unwrap();
     let before = row(&store, &authority.token).await;
     assert!(
         store

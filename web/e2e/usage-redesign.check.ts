@@ -76,7 +76,7 @@ for (const admin of [false, true]) {
     const surface = admin
       ? page.getByRole('region', { name: 'Sandbox resource dashboard' })
       : page.getByRole('dialog', { name: 'Your usage' });
-    const table = surface.getByRole('table', { name: 'Sandboxes and allocated usage' });
+    const table = surface.getByRole('table', { name: 'Sandbox inventory' });
     const assertPage = async (sort: string, order: string, second: boolean, reportId?: string) => {
       await expect
         .poll(() => {
@@ -93,22 +93,30 @@ for (const admin of [false, true]) {
       await expect(table.getByRole('button', { name: /^Subtotal / })).toHaveText(
         delivered.map((row) => row.name),
       );
-      await expect(table.getByText('Missing intervals confirmed', { exact: true })).toHaveCount(
-        delivered.filter((row) => !row.allocated_period.complete).length,
-      );
+      for (const complete of [false, true]) {
+        const row = delivered.find((item) => item.allocated_period.complete === complete);
+        if (!row) continue;
+        await table.getByRole('button', { name: row.name, exact: true }).click();
+        const details = surface.getByRole('region', { name: 'Sandbox usage details' });
+        const result = complete ? 'Coverage verified' : 'Missing intervals confirmed';
+        await expect(details.getByText(result, { exact: true })).toBeVisible();
+        await details.getByRole('button', { name: 'Close usage details' }).click();
+        await expect(details).toHaveCount(0);
+      }
       return delivered.map((row) => row.sandbox_id);
     };
     await expect(table.getByRole('button', { name: /^Subtotal / })).toHaveCount(50);
-    for (const [sort, label] of [
-      ['allocated_cpu_core_hours', 'CPU (core-hours)'],
-      ['allocated_memory_gib_hours', 'Memory (GiB-hours)'],
-      ['allocated_disk_gib_hours', 'Disk (GiB-hours)'],
-    ]) {
-      await table.getByRole('columnheader').filter({ hasText: label }).getByRole('button').click();
+    for (const [sort, option] of [
+      ['allocated_cpu_core_hours', 'Allocated CPU'],
+      ['allocated_memory_gib_hours', 'Allocated memory'],
+      ['allocated_disk_gib_hours', 'Allocated disk'],
+    ] as const) {
+      await surface.getByRole('button', { name: 'Sort usage inventory' }).click();
+      await page.getByRole('option', { name: option, exact: true }).click();
       for (const order of ['asc', 'desc']) {
-        const first = await assertPage(sort!, order, false);
+        const first = await assertPage(sort, order, false);
         await surface.getByRole('button', { name: 'Next usage page' }).click();
-        const last = await assertPage(sort!, order, true);
+        const last = await assertPage(sort, order, true);
         expect(new Set([...first, ...last]).size).toBe(61);
         await expect(surface.getByRole('button', { name: 'Next usage page' })).toBeDisabled();
         if (order === 'asc')
@@ -158,33 +166,32 @@ for (const admin of [false, true]) {
     const surface = admin
       ? page.getByRole('region', { name: 'Sandbox resource dashboard' })
       : page.getByRole('dialog', { name: 'Your usage' });
-    const history = surface
-      .getByRole('region', { name: 'Allocated resource-hours', exact: true })
-      .locator('.usage-allocation-history');
-    const assertHistory = async (
-      badge: string,
-      summary: string,
-      missing: string,
-      projected: string,
-    ) => {
-      await expect(history.locator('.badge')).toHaveText(badge);
-      await expect(history.locator('summary')).toContainText(summary);
-      if ((await history.getAttribute('open')) === null) await history.locator('summary').click();
-      for (const [label, duration] of [
-        ['Missing intervals across Sandboxes', missing],
-        [
-          'Projection from last known state',
-          projected === 'None' ? 'None' : `${projected} (estimated)`,
-        ],
-      ])
-        await expect(
-          history.locator('dt').filter({ hasText: label }).locator('..').locator('dd'),
-        ).toHaveText(duration!);
-      await expect(history.getByText('How this is calculated')).toBeVisible();
-      await expect(history.getByText(/No missing interval has been established/)).toHaveCount(
+    const assertHistory = async (badge: string, missing: string, projected: string) => {
+      await surface.getByRole('tab', { name: 'Resource usage', exact: true }).click();
+      const resources = surface.getByRole('region', {
+        name: 'Allocated resource-hours',
+        exact: true,
+      });
+      await expect(resources.getByText(badge, { exact: true })).toBeVisible();
+      const explain = resources.getByRole('button', { name: 'How this is calculated' });
+      await explain.click();
+      const method = page.getByRole('dialog', { name: 'How this is calculated' });
+      await expect(method.getByText('Missing time').locator('..').locator('dd')).toHaveText(
+        missing === 'None confirmed' ? 'Unverified' : missing,
+      );
+      await expect(method.getByText('Estimated time').locator('..').locator('dd')).toHaveText(
+        projected,
+      );
+      await expect(method.getByText(/Times are summed across Sandboxes/)).toBeVisible();
+      await expect(method.getByText(/No missing interval has been established/)).toHaveCount(
         badge === 'Coverage unverified' ? 1 : 0,
       );
-      await expect(history.getByText(/Durations add up across Sandboxes/)).toBeVisible();
+      if (badge === 'Missing intervals confirmed') {
+        await expect(method.getByText(/Missing intervals are excluded.*unknown/)).toBeVisible();
+      }
+      await page.keyboard.press('Escape');
+      await expect(method).toHaveCount(0);
+      await expect(explain).toBeFocused();
     };
     await expect(surface.getByRole('button', { name: 'Usage time range' })).toContainText(
       'Last 24 hours',
@@ -194,40 +201,16 @@ for (const admin of [false, true]) {
         name: admin ? 'Sandbox: All Sandboxes' : 'Sandbox: All my Sandboxes',
       }),
     ).toBeVisible();
-    await assertHistory(
-      'Coverage unverified',
-      'Projection from last known state',
-      'None confirmed',
-      '2d 4m',
-    );
+    await assertHistory('Coverage unverified', 'None confirmed', '2d 4m');
     await page.screenshot({ path: info.outputPath('projected-history.png') });
     await page.reload();
-    await assertHistory(
-      'Coverage unverified',
-      'Projection from last known state',
-      'None confirmed',
-      '2d 4m',
-    );
+    await assertHistory('Coverage unverified', 'None confirmed', '2d 4m');
     daily = { ...daily, unknown_seconds: 3600, projected_tail_seconds: 120 };
     await surface.getByRole('button', { name: 'Refresh usage', exact: true }).click();
-    await assertHistory(
-      'Missing intervals confirmed',
-      'Confirmed missing duration (sum across Sandboxes)',
-      '1h',
-      '2m',
-    );
-    await expect(
-      history.getByText(/Missing intervals are excluded.*does not mean zero/),
-    ).toBeVisible();
+    await assertHistory('Missing intervals confirmed', '1h', '2m');
     await surface.getByRole('button', { name: 'Usage time range' }).click();
     await page.getByRole('option', { name: 'Last 7 days', exact: true }).click();
-    await surface.getByRole('button', { name: 'Apply usage filters' }).click();
-    await assertHistory(
-      'Coverage unverified',
-      'No missing interval has been established',
-      'None confirmed',
-      'None',
-    );
+    await assertHistory('Coverage unverified', 'None confirmed', 'None');
     expect(metrics.creates.at(-1)!.input.to! - metrics.creates.at(-1)!.input.from!).toBe(604800);
     await surface
       .getByRole('button', { name: admin ? 'Sandbox: All Sandboxes' : 'Sandbox: All my Sandboxes' })
@@ -241,8 +224,7 @@ for (const admin of [false, true]) {
         .getByRole('option', { name: /^Research Sandbox \(/ })
         .click();
     }
-    await surface.getByRole('button', { name: 'Apply usage filters' }).click();
-    await assertHistory('Coverage verified', 'How this is calculated', 'None', 'None');
+    await assertHistory('Coverage verified', 'None', 'None');
     expect(metrics.creates.at(-1)!.input.filters?.sandbox_id).toBe(
       admin ? options.rows[0]!.value : metricRow.sandbox_id,
     );
@@ -253,7 +235,7 @@ for (const admin of [false, true]) {
       projected_tail_seconds: 60,
     });
     await surface.getByRole('button', { name: 'Refresh usage', exact: true }).click();
-    await assertHistory('Coverage verified', 'Projection from last known state', 'None', '1m');
+    await assertHistory('Coverage verified', 'None', '1m');
     expect(metrics.creates.every((read) => read.admin === admin)).toBe(true);
     if (!admin) expect(metrics.creates.every((read) => !read.input.filters?.owner)).toBe(true);
     expect(boundary.writes).toEqual([]);
@@ -348,23 +330,35 @@ for (const admin of [false, true]) {
         const surface = admin
           ? page.getByRole('region', { name: 'Sandbox resource dashboard' })
           : page.getByRole('dialog', { name: 'Your usage' });
+        await surface.getByRole('tab', { name: 'Resource usage', exact: true }).click();
         const chart = surface.getByRole('region', { name: 'Allocation comparison chart' });
         await expect(chart.locator('.recharts-bar-rectangle')).toHaveCount(4);
         await expect(surface.getByRole('region', { name: 'Measured resource charts' })).toHaveCount(
           0,
         );
-        await expect(surface.getByRole('button', { name: 'Apply usage filters' })).toHaveCSS(
-          'border-radius',
-          '10px',
-        );
-        await expect(surface.getByRole('button', { name: 'Apply usage filters' })).not.toHaveCSS(
-          'background-color',
-          'rgba(0, 0, 0, 0)',
-        );
         const filters = surface.getByRole('form', { name: 'Usage filters' });
-        const controls = filters.locator(
-          '.usage-filter-control, .usage-discovery-control, .usage-filter-apply',
-        );
+        const apply = filters.getByRole('button', { name: 'Apply usage filters' });
+        await expect(apply).toHaveCount(0);
+        await expect(filters.getByRole('button', { name: 'Clear filters' })).toBeVisible();
+        if (width === 390) {
+          const more = filters.getByRole('button', { name: 'More filters' });
+          await expect(more).toHaveAttribute('aria-expanded', 'false');
+          await more.click();
+          await expect(
+            filters.getByRole('button', {
+              name: admin ? 'Usage Sandbox status' : 'Sandbox: All my Sandboxes',
+            }),
+          ).toBeVisible();
+        }
+        if (!admin) {
+          await expect(filters.getByRole('button', { name: 'Usage Sandbox status' })).toHaveCount(
+            0,
+          );
+          await expect(
+            filters.getByRole('searchbox', { name: 'Sandbox name or ID starts with' }),
+          ).toBeVisible();
+        }
+        const controls = filters.locator('.usage-filter-control, .usage-discovery-control');
         await expect
           .poll(() =>
             controls.evaluateAll((nodes) =>
@@ -385,9 +379,11 @@ for (const admin of [false, true]) {
         const heading = surface.getByRole('heading', { name: 'Allocation overview' });
         if (width === 1440)
           await expect
-            .poll(async () =>
-              Math.abs((await refresh.boundingBox())!.y - (await heading.boundingBox())!.y),
-            )
+            .poll(async () => {
+              const button = (await refresh.boundingBox())!;
+              const title = (await heading.boundingBox())!;
+              return Math.abs(button.y + button.height / 2 - title.y - title.height / 2);
+            })
             .toBeLessThan(2);
         await expect(
           chart.locator('text > title').filter({ hasText: 'Research workspace' }),
@@ -398,10 +394,9 @@ for (const admin of [false, true]) {
         await chart.evaluate((node) => node.scrollIntoView({ block: 'start' }));
         await expect(chart.locator('.recharts-bar-rectangle').first()).toBeVisible();
         await page.screenshot({ path: info.outputPath('chart.png'), animations: 'disabled' });
-        const table = surface.getByRole('table', { name: 'Sandboxes and allocated usage' });
-        await surface
-          .locator('.usage-inventory > .usage-section-heading')
-          .evaluate((node) => node.scrollIntoView({ block: 'start' }));
+        const table = surface.getByRole('table', { name: 'Sandbox inventory' });
+        await surface.getByRole('tab', { name: 'Sandboxes', exact: true }).click();
+        await table.scrollIntoViewIfNeeded();
         expect(await table.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
         expect(await scroll.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(
           true,
@@ -410,12 +405,17 @@ for (const admin of [false, true]) {
           await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
         ).toBe(true);
         await page.screenshot({ path: info.outputPath('inventory.png'), animations: 'disabled' });
+        await surface.getByRole('tab', { name: 'Resource usage', exact: true }).click();
         await surface.getByText('View allocation chart data', { exact: true }).focus();
         await page.keyboard.press('Enter');
         await expect(surface.getByRole('table', { name: 'Allocation chart data' })).toBeVisible();
-        await table.locator('summary').first().click();
+        await surface.getByRole('tab', { name: 'Sandboxes', exact: true }).click();
+        await table
+          .getByRole('button', { name: /^Details for / })
+          .first()
+          .click();
         await expect(
-          surface.getByRole('button', { name: 'Copy runtime image' }).first(),
+          page.getByRole('button', { name: 'Copy runtime image' }).first(),
         ).toBeVisible();
         expect(await scroll.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(
           true,
@@ -467,7 +467,11 @@ test('LOCAL Usage count copy follows applied searches through one, zero and mult
   const surface = page.getByRole('dialog', { name: 'Your usage' });
   const search = surface.getByRole('searchbox', { name: 'Sandbox name or ID starts with' });
   const chart = surface.getByRole('region', { name: 'Allocation comparison chart' });
-  await expect(surface.getByText('2 Sandboxes · 0 running', { exact: true })).toBeVisible();
+  const overview = surface.getByLabel('Current allocation for this selection');
+  const countFor = (name: string) =>
+    overview.getByText(name, { exact: true }).locator('..').locator('dd');
+  await expect(countFor('Total')).toHaveText('2');
+  await expect(countFor('Running')).toHaveText('0');
   for (const [query, count, label] of [
     ['Research', 1, '1 Sandbox'],
     ['', 2, '2 Sandboxes'],
@@ -475,21 +479,25 @@ test('LOCAL Usage count copy follows applied searches through one, zero and mult
     ['Research', 1, '1 Sandbox'],
   ] as const) {
     await search.fill(query);
-    await surface.getByRole('button', { name: 'Apply usage filters' }).click();
-    await expect(surface.getByText(`${label} · 0 running`, { exact: true })).toBeVisible();
+    await expect(countFor('Total')).toHaveText(String(count));
+    await expect(countFor('Running')).toHaveText('0');
     await expect(
       surface.getByText(`${label} · 50 per page · page 1`, { exact: true }),
     ).toBeVisible();
-    await expect(surface.getByRole('heading', { name: 'Sandboxes', exact: true })).toBeVisible();
+    const sandboxes = surface.getByRole('tab', { name: 'Sandboxes', exact: true });
+    await expect(sandboxes).toHaveAttribute('aria-selected', 'true');
+    if (count === 0)
+      await expect(surface.getByText('No Sandboxes match this selection.')).toBeVisible();
+    await surface.getByRole('tab', { name: 'Resource usage', exact: true }).click();
     if (count === 0) {
       await expect(chart).toHaveCount(0);
-      await expect(surface.getByText('No Sandboxes match this selection.')).toBeVisible();
     } else {
       await expect(
         chart.getByText(`${count} of ${label} on this page.`, { exact: true }),
       ).toBeVisible();
       await expect(chart.locator('.recharts-bar-rectangle')).toHaveCount(count);
     }
+    await sandboxes.click();
     await expect(surface.getByRole('button', { name: 'Next usage page' })).toBeDisabled();
     expect(new URL(page.url()).searchParams.get('search') ?? '').toBe(query);
   }

@@ -93,7 +93,7 @@ impl AgentCommandService {
         if validated.key_sha256 != expected_key_sha256
             || self.require_model_credit(&validated.command).is_err()
             || validated.command.task_acceptance().is_some()
-            || !matches!(AnswerContext::from_command(&validated.command), Ok(None))
+            || !matches!(admission_predecessor(&validated.command), Ok(None))
         {
             return Ok(DirectPersonalAdmission::Fallback);
         }

@@ -1,3 +1,4 @@
+import { focusManager } from '@tanstack/react-query';
 import { act, cleanup } from '@testing-library/react';
 import { ApiError, TransportError, createClient } from '@cma/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -58,8 +59,9 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
-  vi.useRealTimers();
   vi.restoreAllMocks();
+  focusManager.setFocused(undefined);
+  vi.useRealTimers();
 });
 
 it.each([
@@ -77,9 +79,23 @@ it.each([
   expect(restoreDeletions('other-owner')).toEqual([request]);
 });
 
-it('pauses while hidden, cancels an in-flight check and wakes on visibility', async () => {
-  visibility(true);
+it('releases pending timers while hidden and preserves the original first deadline', async () => {
   const { readSandbox } = setup();
+  await advance(1000);
+  visibility(true);
+  expect(vi.getTimerCount()).toBe(0);
+  await advance(500);
+  visibility(false);
+  await advance(499);
+  expect(readSandbox).not.toHaveBeenCalled();
+  await advance(1);
+  expect(readSandbox).toHaveBeenCalledOnce();
+});
+
+it('pauses while hidden, cancels an in-flight check and wakes on visibility', async () => {
+  vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+  const { readSandbox } = setup();
+  visibility(true);
   await advance(30_000);
   expect(vi.getTimerCount()).toBe(0);
   expect(readSandbox).not.toHaveBeenCalled();

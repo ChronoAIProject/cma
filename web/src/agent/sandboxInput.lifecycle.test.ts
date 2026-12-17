@@ -97,7 +97,7 @@ it.each([false, true])(
     await act(() => vi.advanceTimersByTimeAsync(0));
     expect(result.current.allowed).toBe(false);
     expect(result.current.notice).toContain('saving');
-    await act(() => vi.advanceTimersByTimeAsync(1499));
+    await act(() => vi.advanceTimersByTimeAsync(1999));
     expect(readSandbox).toHaveBeenCalledTimes(1);
     expect(result.current.allowed).toBe(false);
     await act(() => vi.advanceTimersByTimeAsync(1));
@@ -126,8 +126,8 @@ it.each([
   ['pause_sandbox', 'fencing_rollback', 'Pausing'],
   ['revive_sandbox', 'executing', 'Resuming'],
   ['revive_sandbox', 'fencing_rollback', 'Resuming'],
-  ['update_sandbox_image', 'executing', 'Updating runtime'],
-  ['update_sandbox_image', 'fencing_rollback', 'Updating runtime'],
+  ['update_sandbox_image', 'executing', 'Updating environment'],
+  ['update_sandbox_image', 'fencing_rollback', 'Updating environment'],
 ] as const)(
   'holds input for %s/%s even while the status still says Active',
   async (opKind, phase, label) => {
@@ -218,20 +218,20 @@ it('follows operator Pause and Resume at the lifecycle cadence and permits only 
   const { result } = renderHook(() => useSandboxInput(client, 'agt_1', 'sbx_1').inputAvailability);
   await act(async () => {});
   expect(result.current.allowed).toBe(true);
-  for (const interval of [5000, 1500]) {
+  for (const interval of [60_000, 2000]) {
     await act(() => vi.advanceTimersByTimeAsync(interval));
     expect(result.current.allowed).toBe(false);
     expect(result.current.notice).toContain('Pausing');
   }
-  await act(() => vi.advanceTimersByTimeAsync(1500));
+  await act(() => vi.advanceTimersByTimeAsync(2000));
   expect(result.current).toEqual({ allowed: true });
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
+  expect(result.current.notice).toContain('Resuming');
+  expect(result.current.allowed).toBe(false);
+  await act(() => vi.advanceTimersByTimeAsync(2000));
+  expect(result.current.notice).toContain('unavailable');
+  expect(result.current.allowed).toBe(false);
   await act(() => vi.advanceTimersByTimeAsync(5000));
-  expect(result.current.notice).toContain('Resuming');
-  expect(result.current.allowed).toBe(false);
-  await act(() => vi.advanceTimersByTimeAsync(1500));
-  expect(result.current.notice).toContain('Resuming');
-  expect(result.current.allowed).toBe(false);
-  await act(() => vi.advanceTimersByTimeAsync(1500));
   expect(result.current).toEqual({ allowed: true });
   expect(readSandbox).toHaveBeenCalledTimes(7);
 });

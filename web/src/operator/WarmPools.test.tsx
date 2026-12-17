@@ -7,7 +7,7 @@ import { Operations } from './Operations';
 import { WarmPools } from './WarmPools';
 import { operatorClient, warmPool } from './testFixtures';
 
-import { cell } from './warmPoolTestHelpers';
+import { cell } from '../test/warmPoolTestHelpers';
 
 describe('native warm pool operations', () => {
   it('gates the view by platform configuration capability and revokes the form immediately', async () => {
@@ -17,14 +17,17 @@ describe('native warm pool operations', () => {
       <Operations client={client} capabilities={['configure_platform']} />,
     );
     expect(await screen.findByRole('row', { name: /Warm pool/ })).toBeInTheDocument();
-    expect(screen.getAllByText(warmPool.image).length).toBeGreaterThan(0);
-    expect(screen.getByRole('link', { name: 'Warm pools' })).toHaveAttribute(
+    await userEvent.click(screen.getByRole('button', { name: /· .*Standard runtime$/ }));
+    expect(within(screen.getByRole('dialog')).getByText(warmPool.image)).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Warm Pools' })).toHaveAttribute(
       'aria-current',
       'page',
     );
     expect(client.admin.listProfiles).not.toHaveBeenCalled();
     rerender(<Operations client={client} capabilities={['read_all_sandboxes']} />);
-    expect(screen.queryByRole('link', { name: 'Warm pools' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.queryByText(warmPool.image)).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Warm Pools' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Disable pool/ })).not.toBeInTheDocument();
     await screen.findByText('Alex Chen', { exact: true });
   });
@@ -42,7 +45,8 @@ describe('native warm pool operations', () => {
     });
     render(<WarmPools client={client} />);
     const [observed, waiting] = await screen.findAllByRole('row', { name: /Warm pool/ });
-    expect(observed).toHaveTextContent(warmPool.image);
+    await userEvent.click(within(observed!).getByRole('button', { name: /cma-runtime ·/ }));
+    expect(within(screen.getByRole('dialog')).getByText(warmPool.image)).toBeVisible();
     expect(cell(observed!, 'Desired')).toHaveTextContent('3');
     expect(cell(observed!, 'Ready')).toHaveTextContent('2');
     expect(cell(observed!, 'Pending')).toHaveTextContent('1');
@@ -85,9 +89,12 @@ describe('native warm pool operations', () => {
     expect(cards[2]).not.toBeVisible();
     expect(screen.getByText(/Other pools have spare capacity/)).toBeVisible();
     await user.click(summary);
-    const previous = screen
-      .getAllByRole('row', { name: /Warm pool/ })
-      .find((row) => row.textContent?.includes(oldImage))!;
+    const previous = within(
+      screen.getByRole('table', { name: 'Standard runtime retained previous templates' }),
+    ).getByRole('row', { name: /Warm pool/ });
+    await user.click(within(previous).getByRole('button', { name: /previous-runtime ·/ }));
+    expect(within(screen.getByRole('dialog')).getByText(oldImage)).toBeVisible();
+    await user.keyboard('{Escape}');
     expect(within(previous).queryByLabelText(/^Ready Sandbox target/)).not.toBeInTheDocument();
     expect(
       within(previous).queryByRole('button', { name: /^Update target/ }),
@@ -200,9 +207,10 @@ describe('native warm pool operations', () => {
     const table = await screen.findByRole('table', { name: 'Shared desktop pool' });
     const desktopSection = screen.getByRole('region', { name: 'Shared desktop runtime' });
     const reference = within(desktopSection).getByText(/desktop-runtime · sha256:/);
-    expect(within(desktopSection).getByText(desktopImage)).not.toBeVisible();
+    expect(screen.queryByText(desktopImage)).not.toBeInTheDocument();
     await user.click(reference);
-    expect(within(desktopSection).getByText(desktopImage)).toBeVisible();
+    expect(within(screen.getByRole('dialog')).getByText(desktopImage)).toBeVisible();
+    await user.keyboard('{Escape}');
     expect(
       within(table)
         .getAllByRole('columnheader')
@@ -280,7 +288,9 @@ describe('native warm pool operations', () => {
       screen.getByRole('table', { name: 'Shared desktop runtime retained previous templates' }),
     ).getByRole('row', { name: /Warm pool/ });
     expect(previous).toBeVisible();
-    expect(previous).toHaveTextContent(oldImage);
+    await user.click(within(previous).getByRole('button', { name: /desktop-runtime ·/ }));
+    expect(within(screen.getByRole('dialog')).getByText(oldImage)).toBeVisible();
+    await user.keyboard('{Escape}');
     expect(within(previous).queryByRole('button', { name: /^Update target/ })).toBeNull();
     if (config.machine_image) {
       expect(await screen.findByRole('cell', { name: 'No active pool.' })).toBeVisible();

@@ -59,6 +59,15 @@ mod transfer;
 pub(super) use transfer::publish_additional_workspaces;
 
 impl MongoSandboxStore {
+    /// The parent owns this one reservation until publication or rollback.
+    /// A runtime binding alone does not transfer it to a Workspace worker.
+    pub(in crate::store) fn create_owns_workspace(row: &Document, workspace: &Workspace) -> bool {
+        row.contains_key(COLD_WORKSPACE)
+            && row.get_str("status").ok() == Some("provisioning")
+            && workspace.origin == (WorkspaceOrigin::SandboxProfile { index: 0 })
+            && workspace.is_initial_preparation()
+    }
+
     pub(in crate::store) fn cold_workspace_reservation_id(
         row: &Document,
         sandbox: &Sandbox,
@@ -183,7 +192,6 @@ impl MongoSandboxStore {
         &self,
         ctx: &OperationContext,
     ) -> Result<Option<(Sandbox, bool)>, SandboxStoreError> {
-        use crate::store::sandbox_admission::atomic_create::{cold_home_dispatch, HOME_DISPATCH};
         if ctx.lease.phase != OpExecPhase::FencingRollback
             || !matches!(
                 ctx.lease.op_kind,
@@ -207,7 +215,15 @@ impl MongoSandboxStore {
         else {
             return Ok(None);
         };
-        let sandbox = crate::store::sandboxes::read_sandbox(&row)?;
+        Self::rollback_create_from_row(ctx, &row).map(Some)
+    }
+
+    pub(crate) fn rollback_create_from_row(
+        ctx: &OperationContext,
+        row: &Document,
+    ) -> Result<(Sandbox, bool), SandboxStoreError> {
+        use crate::store::sandbox_admission::atomic_create::{cold_home_dispatch, HOME_DISPATCH};
+        let sandbox = crate::store::sandboxes::read_sandbox(row)?;
         let dispatched = match row.get(HOME_DISPATCH) {
             None => false,
             Some(Bson::Document(marker)) => {
@@ -216,14 +232,17 @@ impl MongoSandboxStore {
                     .home
                     .as_deref()
                     .ok_or(SandboxStoreError::Conflict)?;
-                if marker != &cold_home_dispatch(ctx, &home.request)? {
+                if !crate::store::sandbox_admission::atomic_create::home_dispatch_matches(
+                    marker,
+                    &cold_home_dispatch(ctx, &home.request)?,
+                ) {
                     return Err(SandboxStoreError::Conflict);
                 }
                 true
             }
             Some(_) => return Err(SandboxStoreError::Conflict),
         };
-        Ok(Some((sandbox, dispatched)))
+        Ok((sandbox, dispatched))
     }
 
     pub(crate) async fn read_cold_create_workspace(

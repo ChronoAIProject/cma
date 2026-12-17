@@ -11,11 +11,24 @@ impl SandboxStore for MongoSandboxStore {
         super::capacity::read(self, owner).await
     }
 
-    async fn failed_lifecycle_admission(
+    async fn lifecycle_result_admission(
         &self,
         sandbox: &Sandbox,
     ) -> Result<Option<layer2_core::sandbox::SandboxLifecycleAdmission>, SandboxStoreError> {
-        super::failed_admission::read(self, sandbox).await
+        Ok(self
+            .lifecycle_result_admissions(&[sandbox])
+            .await?
+            .remove(&sandbox.id))
+    }
+
+    async fn lifecycle_result_admissions(
+        &self,
+        sandboxes: &[&Sandbox],
+    ) -> Result<
+        std::collections::BTreeMap<SandboxId, layer2_core::sandbox::SandboxLifecycleAdmission>,
+        SandboxStoreError,
+    > {
+        super::failed_admission::read(self, sandboxes).await
     }
 
     async fn retirement_admitted_at(

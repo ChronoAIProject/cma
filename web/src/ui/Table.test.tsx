@@ -52,6 +52,15 @@ describe('the table', () => {
     expect(screen.queryByText('None')).toBeNull();
   });
 
+  it('reserves a known page size without exposing placeholder rows to assistive technology', () => {
+    const { container } = render(
+      <Table label="Channels" columns={columns} loading placeholderRows={7} />,
+    );
+    expect(container.querySelectorAll('tbody tr[aria-hidden="true"]')).toHaveLength(7);
+    expect(screen.getAllByRole('row')).toHaveLength(1);
+    expect(screen.getByRole('status')).toHaveTextContent('Loading Channels');
+  });
+
   it('keeps the rows it has while a refresh loads, under its own loading label', () => {
     const { container } = render(
       <Table label="Activity" columns={columns} loading loadingLabel="Refreshing activity">

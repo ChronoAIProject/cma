@@ -77,6 +77,7 @@ for (const failure of ['access', 'detail'] as const) {
 it('keeps a repeated read failure unknown without a new polling loop', async () => {
   const f = fixture();
   render(f.draw());
+  const heading = screen.getByRole('heading', { name: 'Opening Sandbox' });
   await act(async () => {});
   await act(async () =>
     fireEvent.click(screen.getByRole('button', { name: 'Retry environment check' })),
@@ -84,20 +85,29 @@ it('keeps a repeated read failure unknown without a new polling loop', async () 
   await act(async () => fireEvent(window, new Event('online')));
   await act(() => vi.advanceTimersByTimeAsync(1000));
   expect(f.fetch).toHaveBeenCalledTimes(3);
-  expect(screen.getByRole('heading', { name: 'Sandbox unavailable' })).toBeVisible();
+  expect(heading).toBeVisible();
+  expect(heading).toHaveAccessibleName('Sandbox unavailable');
   expect(screen.queryByText('Fresh owner environment')).not.toBeInTheDocument();
 });
 
-it.each([401, 403, 404])('does not treat %s as a transient recovery signal', async (status) => {
-  const f = fixture();
-  f.state.status = status;
-  render(f.draw());
-  await act(async () => {});
-  await act(async () => fireEvent(window, new Event('online')));
-  expect(f.fetch).toHaveBeenCalledTimes(1);
-  expect(screen.getByRole('button', { name: 'Check Sandbox access' })).toBeVisible();
-  expect(screen.queryByText('Fresh owner environment')).not.toBeInTheDocument();
-});
+it.each([401, 403, 404, 410])(
+  'does not treat %s as a transient recovery signal',
+  async (status) => {
+    const f = fixture();
+    f.state.status = status;
+    render(f.draw());
+    await act(async () => {});
+    await act(async () => fireEvent(window, new Event('online')));
+    expect(f.fetch).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: 'Check Sandbox access' })).toBeVisible();
+    if (status === 404) {
+      expect(screen.getByRole('alert')).toHaveTextContent('return to Agent Manager');
+      expect(screen.getByRole('link', { name: 'Return to Agent Manager' })).toBeVisible();
+    }
+    expect(screen.queryByText('Fixture read failed')).not.toBeInTheDocument();
+    expect(screen.queryByText('Fresh owner environment')).not.toBeInTheDocument();
+  },
+);
 
 it.each([429, 503])(
   'preserves %s Retry-After across explicit retry and online recovery',
@@ -111,7 +121,10 @@ it.each([429, 503])(
     f.state.status = 0;
     for (let i = 0; i < 3; i++)
       await act(async () => {
-        fireEvent.click(screen.getByRole('button', { name: 'Retry environment check' }));
+        const retry = screen.getByRole('button', { name: 'Retry environment check' });
+        expect(retry).toHaveAttribute('aria-disabled', 'true');
+        fireEvent.click(retry);
+        fireEvent.focus(window);
         fireEvent(window, new Event('online'));
       });
     await act(() => vi.advanceTimersByTimeAsync(19_999));
@@ -121,6 +134,35 @@ it.each([429, 503])(
     expect(f.fetch).toHaveBeenCalledTimes(4);
   },
 );
+
+it('admits a manual Sandbox recheck at the floor before the scheduled timer runs', async () => {
+  const f = fixture('detail');
+  vi.spyOn(Math, 'random').mockReturnValue(0);
+  f.state.retryAfter = '3';
+  const initial = Date.now();
+  const view = render(f.draw());
+  await act(async () => {});
+  const retry = () => screen.getByRole('button', { name: 'Retry environment check' });
+  expect(retry()).toHaveAttribute('aria-disabled', 'true');
+  const before = f.paths.length;
+  expect(before).toBe(2);
+  f.state.status = 0;
+  vi.setSystemTime(initial + 2999);
+  view.rerender(f.draw());
+  await act(async () => fireEvent.click(retry()));
+  expect(f.paths).toHaveLength(before);
+  vi.setSystemTime(initial + 3000);
+  view.rerender(f.draw());
+  expect(retry()).not.toHaveAttribute('aria-disabled');
+  expect(f.paths).toHaveLength(before);
+  await act(async () => fireEvent.click(retry()));
+  expect(f.paths.slice(before)).toEqual([
+    `/api/v1/resource-access/sandbox/${WIRE_SANDBOX_DETAIL.id}`,
+    `/api/v1/sandboxes/${WIRE_SANDBOX_DETAIL.id}`,
+    `/api/v1/resource-access/sandbox/${WIRE_SANDBOX_DETAIL.id}`,
+  ]);
+  expect(screen.getByText('Fresh owner environment')).toBeVisible();
+});
 
 it('discards an older recovery when the resource changes to a denied one', async () => {
   const f = fixture();

@@ -15,13 +15,57 @@ use tokio::{
     task::JoinSet,
 };
 
-const INVENTORY_BODY: &[u8] = br#"{"apiVersion":"v1","kind":"List","metadata":{},"items":[]}"#;
 const MAX_REQUEST_HEADERS: usize = 16 * 1024;
+const DISCOVERY: &str = "/apis/extensions.agents.x-k8s.io/v1beta1";
+const TEMPLATES: &str =
+    "/apis/extensions.agents.x-k8s.io/v1beta1/namespaces/fixture/sandboxtemplates";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Stage {
+    Waiting,
+    Discovery,
+    Template,
+}
+
+pub(in crate::startup::recovery) fn provider_response(path: &str) -> serde_json::Value {
+    use serde_json::json;
+
+    let resource = |name: &str, kind: &str| {
+        json!({
+            "name": name, "singularName": kind.to_ascii_lowercase(),
+            "kind": kind, "namespaced": true, "verbs": ["get", "list", "watch"]
+        })
+    };
+    let resources = match path {
+        "/version" => {
+            return json!({
+                "major": "1", "minor": "31", "gitVersion": "v1.31.0-fixture",
+                "gitCommit": "fixture", "gitTreeState": "clean", "buildDate": "2026-01-01T00:00:00Z",
+                "goVersion": "go1.23.0", "compiler": "gc", "platform": "linux/amd64"
+            })
+        }
+        "/apis/agents.x-k8s.io/v1beta1" => vec![resource("sandboxes", "Sandbox")],
+        DISCOVERY => vec![
+            resource("sandboxclaims", "SandboxClaim"),
+            resource("sandboxwarmpools", "SandboxWarmPool"),
+            resource("sandboxtemplates", "SandboxTemplate"),
+        ],
+        _ => {
+            return json!({
+                "apiVersion": "v1", "kind": "List", "metadata": {"resourceVersion": "1"}, "items": []
+            })
+        }
+    };
+    json!({
+        "apiVersion": "v1", "kind": "APIResourceList",
+        "groupVersion": path.trim_start_matches("/apis/"), "resources": resources
+    })
+}
 
 pub(super) async fn serve(
     listener: TcpListener,
     held: watch::Receiver<bool>,
-    observed: watch::Sender<u32>,
+    observed: watch::Sender<Stage>,
     db: Database,
 ) -> io::Result<()> {
     let first_flushed = Arc::new(AtomicBool::new(false));
@@ -42,7 +86,7 @@ pub(super) async fn serve(
 async fn handle(
     stream: TcpStream,
     mut held: watch::Receiver<bool>,
-    observed: watch::Sender<u32>,
+    observed: watch::Sender<Stage>,
     db: Database,
     first_flushed: Arc<AtomicBool>,
 ) -> io::Result<()> {
@@ -64,11 +108,23 @@ async fn handle(
         }
     }
     let mut request = request_line.split_ascii_whitespace();
-    let watched = match (request.next(), request.next()) {
-        (Some("GET"), Some(path)) if path.starts_with("/apis/") => path
-            .split('?')
-            .next()
-            .is_some_and(|path| path.ends_with("/sandboxes")),
+    let method = request.next();
+    let path = request
+        .next()
+        .and_then(|p| p.split('?').next())
+        .unwrap_or_default();
+    match (method, path) {
+        (Some("POST"), TEMPLATES) => {
+            // No template publication can settle while readiness is sampled.
+            observed.send_replace(Stage::Template);
+            return std::future::pending().await;
+        }
+        (Some("GET"), path) if path.ends_with("/sandboxes") || path.ends_with("/sandboxclaims") => {
+            return Err(io::Error::other(
+                "unexpected fleet inventory during native recovery",
+            ));
+        }
+        (Some("GET"), path) if path.starts_with("/apis/") || path == "/version" => {}
         _ => {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -76,8 +132,8 @@ async fn handle(
             ))
         }
     };
-    if watched {
-        observed.send_modify(|count| *count += 1);
+    if path == DISCOVERY {
+        observed.send_replace(Stage::Discovery);
         held.wait_for(|released| *released).await.map_err(|_| {
             io::Error::new(
                 io::ErrorKind::BrokenPipe,
@@ -87,14 +143,15 @@ async fn handle(
     }
 
     let mut stream = reader.into_inner().into_inner();
+    let body = serde_json::to_vec(&provider_response(path))?;
     let response = format!(
         "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n",
-        INVENTORY_BODY.len()
+        body.len()
     );
     stream.write_all(response.as_bytes()).await?;
-    stream.write_all(INVENTORY_BODY).await?;
+    stream.write_all(&body).await?;
     stream.flush().await?;
-    if watched && !first_flushed.swap(true, Ordering::AcqRel) {
+    if path == DISCOVERY && !first_flushed.swap(true, Ordering::AcqRel) {
         profile::mark_inventory(&db, true)
             .await
             .map_err(|error| io::Error::other(error.to_string()))?;

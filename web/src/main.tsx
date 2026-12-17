@@ -1,21 +1,12 @@
-import { StrictMode } from 'react';
+import { StrictMode, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
-import { App } from './App';
+import { createReadRuntime, bindAuthRuntime } from './data/readRuntime';
+import { ReadRuntimeProvider } from './data/QueryIdentityProvider';
 import { AuthContextProvider } from './auth/context';
 import { createNyxidAuthProvider } from './auth/nyxid';
-import { currentTransportUser } from './auth/retryMetadata';
-import { replicaRecoveryEnabled } from './agent/transport/recoveryConfig';
-import { readRetryDelay } from './agent/transport/readRetry';
 import { startAppearance } from './theme/appearance';
 import { startTextSize } from './theme/textSize';
-import { createClient } from '@cma/client';
-import { CmaClientProvider } from './api/context';
-import { createRestWebClient } from './api/rest';
-import { createProfileViewsClient } from './api/profiles';
-import { createCreationClient } from './api/creation';
-import { createOperatorClient } from './operator/client';
-import { createTriggerPublisherClient } from './trigger-publisher/client';
-import { createPublicClient } from './public/client';
 import { prepareHistoryDocument } from './routing/historyDocument';
 
 /*
@@ -37,19 +28,9 @@ if (!container) {
  */
 if (prepareHistoryDocument()) {
   const identityProvider = createNyxidAuthProvider();
-  const sdk = createClient();
-  const client = createRestWebClient(sdk, {
-    storage: sessionStorage,
-    recovery: { enabled: replicaRecoveryEnabled, delay: readRetryDelay },
-    currentUser: currentTransportUser(identityProvider),
-  });
-  const profiles = createProfileViewsClient(sdk);
-  const creation = createCreationClient(sdk);
-  const operator = createOperatorClient(sdk);
-  const publisher = createTriggerPublisherClient(sdk);
-  const publicClient = createPublicClient(sdk);
-
-  createRoot(container, {
+  const runtime = createReadRuntime();
+  bindAuthRuntime(identityProvider, runtime);
+  const root = createRoot(container, {
     onUncaughtError(error) {
       window.cmaReportFatal?.('react_error');
       console.error(error);
@@ -58,20 +39,32 @@ if (prepareHistoryDocument()) {
       window.cmaReportFatal?.('react_error');
       console.error(error);
     },
-  }).render(
-    <StrictMode>
-      <AuthContextProvider provider={identityProvider}>
-        <CmaClientProvider
-          client={client}
-          profiles={profiles}
-          creation={creation}
-          operator={operator}
-          publisher={publisher}
-          publicClient={publicClient}
-        >
-          <App />
-        </CmaClientProvider>
-      </AuthContextProvider>
-    </StrictMode>,
-  );
+  });
+  const render = (children: ReactNode) =>
+    root.render(
+      <StrictMode>
+        <ReadRuntimeProvider runtime={runtime}>
+          <AuthContextProvider provider={identityProvider}>{children}</AuthContextProvider>
+        </ReadRuntimeProvider>
+      </StrictMode>,
+    );
+
+  // Mount once so the same account observer can run while the application loads.
+  const startup = document.getElementById('cma-startup');
+  flushSync(() => render(null));
+  void import('./application')
+    .then(({ createApplication }) => {
+      const application = createApplication(identityProvider);
+      if (startup && document.documentElement.hasAttribute('data-cma-startup')) {
+        flushSync(() => render(application));
+        startup.remove();
+      } else {
+        render(application);
+      }
+    })
+    .catch((error) => {
+      document.dispatchEvent(new Event('cma:application-load-failed'));
+      window.cmaReportFatal?.('chunk_error');
+      console.error(error);
+    });
 }

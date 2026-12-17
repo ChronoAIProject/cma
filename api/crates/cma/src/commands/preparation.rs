@@ -45,6 +45,15 @@ impl ResourceCommandExecution {
         )
         .await
         .map_err(|error| readiness_error(authority_readiness(error)))?;
+        self.prepare_revival(authority).await
+    }
+
+    pub(super) async fn prepare_revival(
+        &self,
+        authority: std::sync::Arc<CommandRevivalAuthorization>,
+    ) -> Result<(), CommandPreparationError> {
+        use CommandPreparationError as Error;
+        let command = authority.command();
         if command.receipt.envelope.continuation.is_some() {
             let source = self
                 .source_guard

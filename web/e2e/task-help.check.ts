@@ -79,7 +79,7 @@ for (const theme of ['light', 'dark']) {
   }
 }
 
-test('LOCAL Home, full capacity and uncertain task help preserve the draft and original request', async ({
+test('LOCAL capacity and uncertain task help preserve the draft and original request', async ({
   page,
   baseURL,
 }) => {
@@ -125,24 +125,9 @@ test('LOCAL Home, full capacity and uncertain task help preserve the draft and o
   await page.goto('/');
   const draft = page.getByLabel('Your task');
   await draft.fill('Keep this original task through help and recovery');
-  await page.getByRole('link', { name: 'Help starting a task', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Start a task', exact: true })).toBeFocused();
-  await page.goBack();
-  await expect(draft).toHaveValue('Keep this original task through help and recovery');
   await expect(page.getByRole('region', { name: 'Sandbox capacity' })).toContainText(
     'Environment limit reached',
   );
-  await page.getByRole('link', { name: 'Help starting a task', exact: true }).click();
-  await page.getByRole('link', { name: 'Docs', exact: true }).click();
-  await page.getByRole('link', { name: /^Environments and capacity/ }).click();
-  await expect(
-    page.getByRole('heading', { name: 'Environments and capacity', exact: true }),
-  ).toBeFocused();
-  await expect(page.getByRole('article')).toContainText('A pending deletion is not a free slot');
-  await page.goBack();
-  await page.goBack();
-  await page.goBack();
-  await expect(draft).toHaveValue('Keep this original task through help and recovery');
   expect(writes).toEqual([]);
   const refreshCapacity = page.getByRole('button', { name: 'Refresh Sandbox capacity' });
   await expect(refreshCapacity).toBeEnabled();

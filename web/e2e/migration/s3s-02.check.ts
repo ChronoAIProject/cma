@@ -43,18 +43,18 @@ for (const width of [390, 1600]) {
         await otherTab.route(writer, (route) => route.fulfill({ body: 'Preference writer' }));
         await otherTab.goto(writer);
         const key = 'cma:tree:local-owner:collapsed';
-        await otherTab.evaluate((name) => localStorage.setItem(name, '["group:live"]'), key);
+        await otherTab.evaluate((name) => localStorage.setItem(name, '["group:active"]'), key);
         await expect(
-          sidebar.getByRole('button', { name: 'Expand Live sandboxes', exact: true }),
+          sidebar.getByRole('button', { name: 'Expand Active sandboxes', exact: true }),
         ).toBeVisible();
       } finally {
         await otherTab.close();
       }
       await sidebar
-        .getByRole('button', { name: 'Expand Live sandboxes', exact: true })
+        .getByRole('button', { name: 'Expand Active sandboxes', exact: true })
         .press('Enter');
       await sidebar
-        .getByRole('button', { name: 'Collapse Live sandboxes', exact: true })
+        .getByRole('button', { name: 'Collapse Active sandboxes', exact: true })
         .press('Enter');
       await chooseStatus(page, sidebar, 'Sandbox status filter', 'Paused');
       await expect(sidebar.getByRole('button', { name: 'Sandbox status filter' })).toContainText(
@@ -79,7 +79,7 @@ for (const width of [390, 1600]) {
       await environments.press('Enter');
       await chooseStatus(page, sidebar, 'Sandbox status filter', 'All statuses');
       await expect(
-        sidebar.getByRole('button', { name: 'Expand Live sandboxes', exact: true }),
+        sidebar.getByRole('button', { name: 'Expand Active sandboxes', exact: true }),
       ).toBeVisible();
       expect(boundary.writes).toEqual([]);
       expect(boundary.errors).toEqual([]);

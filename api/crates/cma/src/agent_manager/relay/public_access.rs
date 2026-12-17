@@ -58,7 +58,7 @@ pub(super) fn authorize_public<'a>(
             if let (Some(diagnostic), PublicRefusal::Status(StatusCode::SERVICE_UNAVAILABLE)) =
                 (diagnostic, &error)
             {
-                diagnostic.record_skills_authorization_unavailable();
+                diagnostic.record_authorization_unavailable();
             }
             refusal(error)
         })

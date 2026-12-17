@@ -3,7 +3,6 @@ import { createHash } from 'node:crypto';
 import { test, expect, type Page } from '@playwright/test';
 import { LocalStartup } from './agent-startup-fixtures';
 import { binding, cursor, LocalAgentV2 } from './agent-v2.fixture';
-import { captureSingleBrowserFrame } from './screen-preview';
 
 const steps = [
   'Find tools that suit a team of 8',
@@ -283,11 +282,8 @@ export function registerDesignCorrectionTaskCases() {
               const composer = page.getByRole('textbox', { name: 'Message', exact: true });
               await expect(composer).toBeVisible();
               await expect(
-                page.getByRole('button', { name: 'Context usage', exact: true }),
-              ).toHaveCount(0);
-              await expect(
-                page.getByRole('button', { name: /^Agent settings:/ }),
-              ).toHaveAccessibleDescription(/^Context:/);
+                page.getByRole('button', { name: /^Context usage:/ }),
+              ).toHaveAccessibleDescription(/^Context/);
               await composer.fill('Keep my unsent follow-up');
               const original = await composer.elementHandle();
               const plan = page.getByRole('region', { name: 'Plan', exact: true });
@@ -295,14 +291,14 @@ export function registerDesignCorrectionTaskCases() {
                 await expect(plan.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '2');
                 await expect(plan.getByText(/^Current step 3:/)).toBeVisible();
                 await page.screenshot({ path: info.outputPath(`working-${width}.png`) });
-                await page
-                  .getByRole('button', { name: 'Show Agent computer', exact: true })
-                  .click();
-                await expect(page.getByAltText('Agent browser page')).toBeVisible();
+                await page.getByRole('button', { name: 'Show Agent files', exact: true }).click();
                 await expect(page.getByRole('tab', { name: 'Operations' })).toHaveCount(0);
-                await page.getByRole('tab', { name: 'Files' }).click();
-                await page.getByRole('tab', { name: 'Screen', exact: true }).click();
-                await captureSingleBrowserFrame(page, info.outputPath(`computer-${width}.png`));
+                await expect(
+                  page.getByRole('tab', { name: 'Files', selected: true }),
+                ).toBeVisible();
+                await expect(page.getByRole('tab', { name: 'Screen', exact: true })).toHaveCount(0);
+                await expect(page.getByAltText('Agent browser page')).toHaveCount(0);
+                await page.screenshot({ path: info.outputPath(`computer-${width}.png`) });
                 await page.getByRole('button', { name: 'Close computer' }).click();
               } else {
                 await expect(
@@ -381,15 +377,14 @@ export function registerDesignCorrectionHomeCases() {
           .toBe(width);
         await page.evaluate(() => document.fonts.ready);
         await expect(page.getByRole('button', { name: 'Start task' })).toBeDisabled();
-        await expect(page.locator('.task-home__composer')).toHaveCSS(
+        const composer = page.locator('.task-home__composer');
+        const border = theme === 'dark' ? 'rgb(52, 67, 57)' : 'rgb(216, 225, 212)';
+        await expect(composer).toHaveCSS(
           'background-color',
           theme === 'dark' ? 'rgb(23, 32, 25)' : 'rgb(255, 255, 255)',
         );
-        await expect(page.locator('.task-home__composer')).toHaveCSS('border-radius', '18px');
-        await expect(page.locator('.task-home__composer')).toHaveCSS(
-          'border-color',
-          theme === 'dark' ? 'rgb(52, 67, 57)' : 'rgb(216, 225, 212)',
-        );
+        await expect(composer).toHaveCSS('border-radius', '18px');
+        await expect(composer).toHaveCSS('border-color', border);
         await expect(page.locator('.task-home__panel')).toHaveCSS(
           'background-color',
           'rgba(0, 0, 0, 0)',
@@ -402,13 +397,28 @@ export function registerDesignCorrectionHomeCases() {
         expect(await input.evaluate((node) => getComputedStyle(node, '::placeholder').color)).toBe(
           theme === 'dark' ? 'rgb(143, 157, 143)' : 'rgb(94, 107, 96)',
         );
-        await input.focus();
-        await expect(page.locator('.task-home__composer')).toHaveCSS(
-          'border-color',
-          theme === 'dark' ? 'rgb(200, 243, 76)' : 'rgb(8, 99, 67)',
+        const trigger = page.getByRole('button', { name: /^Cloud computer/ });
+        await trigger.focus();
+        await page.keyboard.press('Shift+Tab');
+        await expect(input).toBeFocused();
+        const halo = theme === 'dark' ? 'rgb(17, 22, 18)' : 'rgb(248, 249, 244)';
+        const accent = theme === 'dark' ? 'rgb(200, 243, 76)' : 'rgb(8, 99, 67)';
+        await expect(composer).toHaveCSS('border-color', border);
+        await expect(composer).toHaveCSS('outline-style', 'none');
+        await expect(composer).toHaveCSS(
+          'box-shadow',
+          `${halo} 0px 0px 0px 2px, ${accent} 0px 0px 0px 4px`,
         );
+        await page.emulateMedia({ forcedColors: 'active' });
+        await expect(composer).toHaveCSS('outline-style', 'solid');
+        await expect(composer).toHaveCSS('outline-width', '2px');
+        await expect(composer).toHaveCSS('outline-offset', '2px');
+        await page.emulateMedia({ forcedColors: 'none' });
 
-        await expect(input).toHaveCSS('min-height', width === 1440 ? '96px' : '84px');
+        const taskHeight = width === 1440 ? 96 : 84;
+        await expect(composer).toHaveCSS('padding-top', '16px');
+        await expect(input).toHaveCSS('padding-top', '0px');
+        await expect(input).toHaveCSS('min-height', `${taskHeight - 16}px`);
         await expect(
           page.getByRole('heading', { name: /^Good (morning|afternoon|evening)\.$/ }),
         ).toHaveCSS('font-size', width === 1440 ? '32px' : '26px');
@@ -435,7 +445,6 @@ export function registerDesignCorrectionHomeCases() {
           'background-color',
           'rgb(200, 243, 76)',
         );
-        const trigger = page.getByRole('button', { name: /^Cloud computer/ });
         await trigger.click();
         const menu = page.getByRole('menu', { name: 'Run this task on' });
         const menuSurface = page.locator('.react-aria-Popover').filter({ has: menu });

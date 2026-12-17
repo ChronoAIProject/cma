@@ -11,7 +11,6 @@ use std::{
 #[derive(Clone, Debug, Default)]
 pub(super) struct Stats {
     pub commands: BTreeMap<String, usize>,
-    pub bytes: usize,
     pub documents: usize,
     pub failed: usize,
     pub checkouts: usize,
@@ -31,7 +30,6 @@ impl Stats {
 #[derive(Default)]
 pub(super) struct Meter {
     stats: Mutex<Stats>,
-    replies: Mutex<Vec<Document>>,
     pending: Mutex<BTreeMap<i32, String>>,
     holds: Mutex<BTreeMap<u32, Instant>>,
     waits: Mutex<Vec<u128>>,
@@ -43,11 +41,6 @@ impl Meter {
         waits.sort_unstable();
         if !waits.is_empty() {
             stats.checkout_p95_us = waits[(waits.len() * 95).div_ceil(100) - 1];
-        }
-        // Byte accounting is exact, but serializing reply copies is measurement
-        // work, not request work. Do it after the measured requests have settled.
-        for reply in std::mem::take(&mut *self.replies.lock().unwrap()) {
-            stats.bytes += reply.to_vec().unwrap().len();
         }
         stats
     }
@@ -125,8 +118,6 @@ impl Meter {
                                 .unwrap()
                                 .len();
                         }
-                        drop(stats);
-                        meter.replies.lock().unwrap().push(event.reply);
                     }
                     CommandEvent::Failed(event) => {
                         meter.pending.lock().unwrap().remove(&event.request_id);

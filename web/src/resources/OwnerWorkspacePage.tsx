@@ -1,3 +1,4 @@
+import pageStyles from '../sandbox/SandboxPage.module.css';
 import { focusElement } from '../ui/focus/focusElement';
 import { useEffect, useId, useRef } from 'react';
 import type { CmaWebClient } from '../api/client';
@@ -17,19 +18,23 @@ import type { MenuEntry } from '../ui/Menu';
 import { MoreActions } from '../ui/MoreActions';
 import { PageHeader } from '../ui/PageHeader';
 import { Presence } from '../ui/Presence';
+import { Section } from '../ui/Section';
 import { SkeletonRows } from '../ui/Skeleton';
+import { Table } from '../ui/Table';
 import { useDocumentTitle } from '../ui/useDocumentTitle';
 import { ResourceLink } from './ResourceLink';
 import { useOwnerWorkspace } from './useOwnerWorkspace';
-import '../sandbox/SandboxPage.css';
+
+const agentColumns = ['Agent', 'Status', 'Worktree', 'Worktree status'].map((header) => ({
+  header,
+}));
 
 function WorkspaceFacts({ workspace }: { readonly workspace: WorkspaceDetail }) {
   const { source } = workspace;
   // Only a web address becomes a link; anything else stays visible as text.
   const linkable = source.type === 'git_repository' && /^https?:\/\//i.test(source.url);
   return (
-    <section className="sandbox-page__band">
-      <h2>Details</h2>
+    <Section title="Details">
       <dl>
         <div>
           <dt>Path</dt>
@@ -74,7 +79,7 @@ function WorkspaceFacts({ workspace }: { readonly workspace: WorkspaceDetail }) 
           </dd>
         </div>
       </dl>
-    </section>
+    </Section>
   );
 }
 
@@ -89,56 +94,41 @@ function WorkspaceAgents({
 }) {
   const agents = workspace.agents.filter((agent) => agent.status !== 'deleted');
   return (
-    <section className="sandbox-page__band" aria-label="Agents and Worktrees">
-      <h2>Agents and Worktrees</h2>
+    <Section title="Agents and Worktrees">
       {agents.length === 0 ? (
         <p>No agents</p>
       ) : (
-        <div className="sandbox-table" role="region" aria-label="Agent list" tabIndex={0}>
-          <table>
-            <thead>
-              <tr>
-                <th scope="col">Agent</th>
-                <th scope="col">Status</th>
-                <th scope="col">Worktree</th>
-                <th scope="col">Worktree status</th>
+        <Table label="Agent list" columns={agentColumns}>
+          {agents.map((agent) => {
+            // Each Worktree has exactly one Agent, so the pair shares a row.
+            const worktree = workspace.worktrees.find((row) => row.id === agent.worktreeId);
+            return (
+              <tr key={agent.id}>
+                <th scope="row">
+                  <ResourceLink
+                    route={{ kind: 'agent', agentId: agent.id }}
+                    onNavigate={onNavigate}
+                  >
+                    {agentDisplayTitle(agent)}
+                  </ResourceLink>
+                </th>
+                <td>
+                  <SandboxChildBadge sandbox={sandbox} status={agent.status} agent={agent} />
+                </td>
+                <td>
+                  {worktree === undefined ? (
+                    'Not reported'
+                  ) : (
+                    <code title={worktree.name}>{worktree.branch}</code>
+                  )}
+                </td>
+                <td>{worktree === undefined ? null : <StatusBadge status={worktree.status} />}</td>
               </tr>
-            </thead>
-            <tbody>
-              {agents.map((agent) => {
-                // Each Worktree has exactly one Agent, so the pair shares a row.
-                const worktree = workspace.worktrees.find((row) => row.id === agent.worktreeId);
-                return (
-                  <tr key={agent.id}>
-                    <th scope="row">
-                      <ResourceLink
-                        route={{ kind: 'agent', agentId: agent.id }}
-                        onNavigate={onNavigate}
-                      >
-                        {agentDisplayTitle(agent)}
-                      </ResourceLink>
-                    </th>
-                    <td>
-                      <SandboxChildBadge sandbox={sandbox} status={agent.status} agent={agent} />
-                    </td>
-                    <td>
-                      {worktree === undefined ? (
-                        'Not reported'
-                      ) : (
-                        <code title={worktree.name}>{worktree.branch}</code>
-                      )}
-                    </td>
-                    <td>
-                      {worktree === undefined ? null : <StatusBadge status={worktree.status} />}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+            );
+          })}
+        </Table>
       )}
-    </section>
+    </Section>
   );
 }
 
@@ -176,7 +166,7 @@ export function OwnerWorkspacePage({
   }, [workspaceId, state.status]);
   if (state.status === 'loading')
     return (
-      <section className="sandbox-page" aria-busy="true">
+      <section className={pageStyles['sandbox-page']} aria-busy="true">
         <h1 ref={heading} tabIndex={-1}>
           Workspace
         </h1>
@@ -185,12 +175,14 @@ export function OwnerWorkspacePage({
     );
   if (state.status === 'error')
     return (
-      <section className="sandbox-page" role="alert">
+      <section className={pageStyles['sandbox-page']} role="alert">
         <h1 ref={heading} tabIndex={-1}>
           Workspace unavailable
         </h1>
         <p>{state.message}</p>
-        <Button onClick={retry}>Try again</Button>
+        <Button variant="outline" size="sm" onClick={retry}>
+          Try again
+        </Button>
       </section>
     );
   const { workspace, sandbox, pollError } = state;
@@ -214,7 +206,7 @@ export function OwnerWorkspacePage({
     : [];
   const notice = sandboxChildrenAvailable(sandbox) ? undefined : sandboxUnavailableNotice(sandbox);
   return (
-    <section className="sandbox-page">
+    <section className={pageStyles['sandbox-page']}>
       <PageHeader
         breadcrumb={[
           {
@@ -254,7 +246,7 @@ export function OwnerWorkspacePage({
         }
       />
       {createReason === undefined || !permissions.createAgent ? null : (
-        <div className="sandbox-page__reasons">
+        <div className={pageStyles['sandbox-page__reasons']}>
           <p id={reasonId}>{createReason}</p>
         </div>
       )}

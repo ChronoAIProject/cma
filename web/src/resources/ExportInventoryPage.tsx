@@ -1,9 +1,16 @@
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { AgentProvenanceInventoryItem, AgentProvenanceInventoryOptions } from '@cma/client';
+import {
+  ApiError,
+  type AgentProvenanceInventoryItem,
+  type AgentProvenanceInventoryOptions,
+} from '@cma/client';
 import type { ResourceViewsClient } from './client';
 import { Button } from '../ui/Button';
+import styles from './AgentInventory.module.css';
 import { useTransientRead } from '../data/transientRead';
+import { readIsDenied } from '../data/readPolicy';
+import { saveAgentDownload } from '../agent/saveDelivery';
 
 export function inventoryExport(rows: readonly AgentProvenanceInventoryItem[]): string {
   return (
@@ -34,17 +41,6 @@ export function inventoryExport(rows: readonly AgentProvenanceInventoryItem[]): 
   );
 }
 
-function download(text: string) {
-  const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = 'cma-agents-page.json';
-  document.body.append(anchor);
-  anchor.click();
-  anchor.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 0);
-}
-
 export function ExportInventoryPage({
   client,
   options,
@@ -54,68 +50,67 @@ export function ExportInventoryPage({
   readonly client: ResourceViewsClient;
   readonly options: AgentProvenanceInventoryOptions;
   readonly disabled: boolean;
-  readonly onAccessChanged?: () => void;
+  readonly onAccessChanged?: (refused: boolean) => void;
 }) {
-  const context = useMemo(() => ({ client, options }), [client, options]);
-  const current = useRef(context);
   const startRead = useTransientRead();
-  const pending = useRef<
-    { readonly context: typeof context; readonly cancel: () => void } | undefined
-  >(undefined);
+  const context = useMemo(() => ({ client, options, startRead }), [client, options, startRead]);
+  const pending = useRef<() => void>(undefined);
   const [state, setState] = useState<{
     readonly context: typeof context;
     readonly status: 'loading' | 'error' | 'done';
     readonly message?: string;
   }>();
-  useLayoutEffect(() => {
-    current.current = context;
-    return () => {
-      if (pending.current?.context === context) pending.current.cancel();
-    };
-  }, [context, startRead]);
+  useLayoutEffect(
+    () => () => {
+      pending.current?.();
+      pending.current = undefined;
+    },
+    [context],
+  );
   const status = state?.context === context ? state : undefined;
   const run = async () => {
-    pending.current?.cancel();
-    let interrupted = false;
+    pending.current?.();
     // Re-read this page under current authorization before creating the file.
-    const operation = startRead(undefined, (signal) =>
+    const operation = context.startRead(undefined, (signal) =>
       context.client.agents.provenanceInventory({ ...context.options, signal }),
     );
-    const request = {
-      context,
-      cancel() {
-        interrupted = true;
-        operation.cancel();
-      },
-    };
-    pending.current = request;
+    pending.current = operation.cancel;
     setState({ context, status: 'loading' });
-    const timer = setTimeout(request.cancel, 15_000);
+    const timer = setTimeout(operation.cancel, 15_000);
     try {
       const page = await operation.result;
-      if (interrupted || current.current !== context || pending.current !== request) return;
-      download(inventoryExport(page.items));
+      if (operation.cancelled || pending.current !== operation.cancel) return;
+      saveAgentDownload(
+        new Blob([inventoryExport(page.items)], { type: 'application/json' }),
+        'cma-agents-page.json',
+      );
       setState({ context, status: 'done' });
     } catch (error) {
-      if (current.current === context && pending.current === request) {
+      if (pending.current === operation.cancel) {
         setState({
           context,
           status: 'error',
           message:
-            error instanceof Error && !interrupted
+            error instanceof Error && !operation.cancelled
               ? error.message
               : 'The export could not check current access. Try again.',
         });
-        if (!interrupted) onAccessChanged?.();
+        if (!operation.cancelled)
+          onAccessChanged?.(error instanceof ApiError && readIsDenied(error.status));
       }
     } finally {
       clearTimeout(timer);
-      if (pending.current === request) pending.current = undefined;
+      if (pending.current === operation.cancel) pending.current = undefined;
     }
   };
   return (
-    <div className="agent-inventory__export">
-      <Button disabled={disabled || status?.status === 'loading'} onClick={() => void run()}>
+    <div className={styles.export}>
+      <Button
+        variant="outline"
+        size="responsive"
+        disabled={disabled || status?.status === 'loading'}
+        onClick={() => void run()}
+      >
         Export this page
       </Button>
       {status?.status === 'loading' ? (

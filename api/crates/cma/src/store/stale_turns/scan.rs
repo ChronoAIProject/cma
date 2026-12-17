@@ -297,6 +297,7 @@ async fn page(collection: &Collection<Document>, position: &Position) -> Result<
 fn candidate_projection() -> Document {
     doc! {
         "_id": 1, "agent_id": 1, "status": 1, "record.receipt.envelope.command.type": 1,
+        "explicit_control.response_command_id": 1, "turn_cancel.turn_sequence": 1,
         "record.work.dispatch.fenced_at": 1, "record.work.dispatch.delivery": 1,
         "record.work.observation.delivery": 1,
         "record.work.dispatch.turn_sequence": 1, "record.work.dispatch.runtime_generation": 1,

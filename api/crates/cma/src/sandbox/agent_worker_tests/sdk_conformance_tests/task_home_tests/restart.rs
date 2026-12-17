@@ -23,6 +23,7 @@ struct RuntimeBoundary {
     restarted_sessions: Arc<Mutex<Vec<RestartedSession>>>,
 }
 
+#[derive(Debug, PartialEq, Eq)]
 struct ObservedStop {
     runtime: RuntimeHandle,
     receipt: DurableAgentControlReceipt,
@@ -33,6 +34,7 @@ struct RestartedSession {
     request: RestartAgentRequest,
     receipt: DurableAgentControlReceipt,
     replay_history: bool,
+    replay: Option<tokio::task::JoinHandle<layer3_adapter::Result<()>>>,
 }
 
 impl RuntimeBoundary {
@@ -171,6 +173,7 @@ impl HostedBackend for RuntimeBoundary {
                         request: restart.clone(),
                         receipt,
                         replay_history: self.replay_restart_history,
+                        replay: None,
                     });
             }
             _ => {}
@@ -212,14 +215,7 @@ impl HostedBackend for RuntimeBoundary {
                     && agent.conversation_id.0.as_ref() == conversation
                     && agent.cwd == cwd
             })
-            .is_some_and(|session| std::mem::take(&mut session.replay_history));
-        if replay_history {
-            owner_stop::replay_retained_history(
-                channel.conversation_id.as_deref().unwrap(),
-                &updates,
-            )
-            .await?;
-        }
+            .is_some_and(|session| session.start_replay(&channel, updates));
         if let Some((store, sandbox_id)) = self
             .touch_sandbox_on_restart
             .as_ref()

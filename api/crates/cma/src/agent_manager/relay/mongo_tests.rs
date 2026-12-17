@@ -62,11 +62,21 @@ async fn maintenance_control_uses_owner_and_captures_epoch_with_real_mongo_linea
         let (store, instances) = cluster(count).await;
         store.set_parent(agent.id.clone(), sandbox.id.clone());
         let (owner, authority) = acquire(&store, &instances, &agent.id).await;
+        let adapter = Arc::new(layer3_adapter::codex::CodexAdapter::with_backend(
+            layer3_adapter::hosted::InMemoryHostedBackend::default(),
+            Default::default(),
+        ));
+        let hydrator = crate::sandbox::runtime_attachment::RuntimeHydrator::shared(
+            adapter,
+            "fixture",
+            durable.clone(),
+        );
         let mut transports = Vec::new();
         for instance in &instances {
             let transport = Arc::new(BrowserStatusTransport(Mutex::default()));
             instance.relay.install_controls(
                 durable.clone(),
+                hydrator.clone(),
                 vec![(OwnerControlRoute::new("synthetic"), transport.clone())],
             );
             transports.push(transport);

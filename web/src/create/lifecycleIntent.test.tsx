@@ -1,3 +1,7 @@
+import type { PropsWithChildren } from 'react';
+import { SandboxFundingContext } from '../data/sandboxStanding';
+import { fundingState } from '../test/sandboxFunding';
+import { AgentLifecycleCreateError } from '../api/client';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { agentClient } from '../test/agent';
@@ -266,3 +270,45 @@ it('retains an unreadable title mode without issuing a request', () => {
   expect(sessionStorage.getItem(lifecycleStorageKey('owner'))).toBe(raw);
   expect(create).not.toHaveBeenCalled();
 });
+
+it.each(['connections', 'repository', 'reload'] as const)(
+  'holds an unadmitted %s continuation during a new funding restriction',
+  async (entry) => {
+    const connection = connectionWait.connection;
+    if (!connection) throw new Error('Expected a connection requirement');
+    let funding = fundingState('eligible');
+    const wrapper = ({ children }: PropsWithChildren) => (
+      <SandboxFundingContext value={funding}>{children}</SandboxFundingContext>
+    );
+    const create = vi
+      .fn()
+      .mockRejectedValueOnce(
+        new AgentLifecycleCreateError('Connection required', 409, 'connection_required', {
+          ...connection,
+          code: 'connection_required',
+        }),
+      )
+      .mockResolvedValue({ id: 'held-operation' });
+    const client = agentClient({ createAgentLifecycle: create });
+    const mount = () => renderHook(() => useLifecycleIntent(client, 'owner'), { wrapper });
+    let hook = mount();
+    await act(() => hook.result.current.submit({ name: 'Keep this draft' }));
+    expect(hook.result.current.connection).toBeDefined();
+    const key = hook.result.current.intent?.key;
+    const continueTask = hook.result.current.submit;
+    funding = fundingState('restricted');
+    if (entry === 'reload') {
+      hook.unmount();
+      hook = mount();
+    } else hook.rerender();
+    await act(() => (entry === 'reload' ? hook.result.current.submit() : continueTask()));
+    expect(create).toHaveBeenCalledOnce();
+    expect(hook.result.current.intent?.key).toBe(key);
+    expect(hook.result.current.intent?.receipt).toBeUndefined();
+    funding = fundingState('eligible');
+    hook.rerender();
+    await act(() => hook.result.current.submit());
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(create.mock.calls[1]?.[1]).toMatchObject({ idempotencyKey: key });
+  },
+);

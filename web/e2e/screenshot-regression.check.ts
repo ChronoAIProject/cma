@@ -79,6 +79,9 @@ test('Home and navigation', async ({ page, baseURL, viewport, capture }) => {
     const drawer = page.getByRole('dialog', { name: 'Navigation', exact: true });
     await expect(drawer).toBeVisible();
     await expect(drawer.getByRole('link', { name: 'CMA home', exact: true })).toBeFocused();
+    const entry = drawer.getByRole('button', { name: 'New agent', exact: true });
+    await expect(entry).toBeInViewport({ ratio: 1 });
+    await expect(page.locator('button[aria-label="New agent"]:visible')).toHaveCount(1);
   } else {
     const resize = page.getByRole('separator', { name: 'Resize navigation' });
     await resize.focus();
@@ -132,7 +135,7 @@ test('Agent conversation capture restores the mobile conversation from an open C
 }) => {
   test.skip(viewport?.width !== 390, 'The mobile Computer overlays the conversation');
   await page.goto('/agents/agt_contract');
-  await page.getByRole('button', { name: 'Show Agent computer', exact: true }).click();
+  await page.getByRole('button', { name: 'Show Agent files', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Close computer', exact: true })).toBeVisible();
   await prepareAgentConversation(page);
 });
@@ -192,10 +195,8 @@ test('Organization Agents viewer inventory', async ({ page, baseURL, capture }) 
     }),
   );
   await page.goto('/organizations/org/agents');
-  await expect(page.locator('.agent-inventory__scope')).toHaveText(
-    'Research (Organization) · Organization viewer',
-  );
-  const inventory = page.getByRole('list', { name: 'Agents in this scope' });
+  await expect(page.getByRole('heading', { name: 'Research', exact: true })).toBeVisible();
+  const inventory = page.getByRole('list', { name: 'Tasks in this scope' });
   await expect(inventory.getByRole('link', { name: 'Project review', exact: true })).toBeVisible();
   await expect(
     inventory.getByRole('link', { name: 'Retained investigation', exact: true }),

@@ -121,14 +121,11 @@ for (const width of [390, 1600]) {
         await expect((await failure).json()).resolves.toMatchObject({ status: 'failed' });
         await expect(field).toBeEnabled();
         expect(reads).toBe(4);
-        const rechecked = page.waitForResponse(endpoint);
-        // Foregrounding renews session read authority and remounts the Agent view.
-        // Its single authorized read may repeat the terminal response.
+        // A terminal result stays settled across foregrounding.
         await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-        await expect((await rechecked).json()).resolves.toMatchObject({ status: 'failed' });
         await page.clock.runFor(3500);
         await expect(page.getByRole('region', { name: 'Next you can ask' })).toHaveCount(0);
-        expect(reads).toBe(5);
+        expect(reads).toBe(4);
         await page.screenshot({ path: info.outputPath('confirmed-failure.png') });
         expect(fixture.writes).toEqual([]);
         expect(fixture.errors).toEqual([]);

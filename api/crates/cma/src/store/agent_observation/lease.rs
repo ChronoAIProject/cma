@@ -72,12 +72,39 @@ pub(super) fn needs_renewal(
     membership: &layer2_core::agent_ownership::Membership,
 ) -> bool {
     lease.expires.saturating_sub(membership.now_ms) < RENEW_MARGIN_MS
-        && serving_member(&lease.token.instance_id, membership).is_some_and(|member| {
-            member.expires_at_ms.saturating_sub(membership.now_ms) >= RENEW_MARGIN_MS
-        })
+        && serving_member(&lease.token.instance_id, membership).is_some()
 }
 
 impl MongoAgentObservation {
+    // A still-live member would otherwise keep renewing its obsolete read
+    // epoch on every reconnect. Preserve the watermark for normal acquisition,
+    // which also starts the next refresh at least one second after handoff.
+    pub(super) async fn expire_observers(
+        &self,
+        tokens: &[AgentObservationToken],
+        moved: &std::collections::BTreeSet<String>,
+    ) -> Result<(), AgentReadError> {
+        let filters: Vec<_> = tokens
+            .iter()
+            .filter(|token| {
+                token.instance_id == self.coordinator.instance_id
+                    && moved.contains(token.agent_id.as_str())
+            })
+            .map(filter)
+            .collect::<Result<_, _>>()?;
+        self.leases
+            .update_many(
+                doc! {"$or": filters, "$expr": {"$gt": ["$expires_at", "$$NOW"]}},
+                vec![doc! {"$set": {
+                    "expires_at": "$$NOW",
+                    "next_refresh_at": {"$min": ["$next_refresh_at", "$$NOW"]},
+                }}],
+            )
+            .await
+            .map_err(unavailable)?;
+        Ok(())
+    }
+
     pub(super) async fn extend_retained(
         &self,
         token: &AgentObservationToken,

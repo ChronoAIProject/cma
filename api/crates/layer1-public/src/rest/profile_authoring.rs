@@ -13,6 +13,9 @@ use layer2_core::profiles::authoring::{
     SkillCatalogQuery, DEFAULT_SKILL_PAGE_SIZE,
 };
 
+use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
+
 use crate::{AuthenticatedCaller, DelegatedCredential};
 
 use super::BodyProblem;
@@ -59,8 +62,39 @@ pub(super) async fn bounds(
         .map_err(Into::into)
 }
 
+#[derive(Default, Deserialize)]
+pub(super) struct ServiceCatalogParameters {
+    view: Option<ServiceCatalogView>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum ServiceCatalogView {
+    Requestable,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(untagged)]
+enum AuthoringServicesResponse {
+    Legacy(Vec<AuthoringServiceView>),
+    Requestable {
+        view: &'static str,
+        complete: bool,
+        items: Vec<RequestableServiceView>,
+    },
+}
+
+#[derive(Serialize, ToSchema)]
+struct RequestableServiceView {
+    id: String,
+    catalog_id: String,
+    name: String,
+}
+
 #[utoipa::path(get, path = "/api/v1/profile-authoring/services", tag = "profile authoring",
-    responses((status = 200, body = [AuthoringServiceView]),
+    params(("view" = Option<String>, Query, description = "Request the complete requestable catalog when supported")),
+    responses((status = 200, body = AuthoringServicesResponse),
+    (status = 400, description = "invalid_profile_authoring_query", body = super::ProblemDocument, content_type = "application/problem+json"),
     (status = 401, description = "not_authenticated", body = super::ProblemDocument, content_type = "application/problem+json"),
     (status = 403, description = "Requires UseOwnSandboxes or ManageOwnProfiles for the caller’s own catalog", body = super::ProblemDocument, content_type = "application/problem+json"),
     (status = 503, description = "profile_services_unavailable", body = super::ProblemDocument, content_type = "application/problem+json")))]
@@ -69,11 +103,35 @@ pub(super) async fn services(
     Extension(nyxid_public_origin): Extension<Option<url::Url>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     credential: Option<Extension<DelegatedCredential>>,
-) -> Result<Json<Vec<AuthoringServiceView>>, AuthoringProblem> {
+    query: Result<Query<ServiceCatalogParameters>, QueryRejection>,
+) -> Result<Response, AuthoringProblem> {
     service.authorize_catalog(&caller)?;
+    let Query(query) = query.map_err(|_| ProfileAuthoringError::InvalidQuery)?;
     let credential =
         credential.map(|Extension(value)| AuthoringCredential::new(value.into_value()));
-    Ok(Json(
+    if let Some(ServiceCatalogView::Requestable) = query.view {
+        if let Some(catalog) = service
+            .requestable_services(&caller, credential.as_ref())
+            .await?
+        {
+            let response = AuthoringServicesResponse::Requestable {
+                view: "requestable",
+                complete: true,
+                items: catalog
+                    .entries()
+                    .iter()
+                    .map(|entry| RequestableServiceView {
+                        id: entry.slug.clone(),
+                        catalog_id: entry.catalog_id.clone(),
+                        name: entry.name.clone(),
+                    })
+                    .collect(),
+            };
+            let headers = [(axum::http::header::CACHE_CONTROL, "private, no-store")];
+            return Ok((headers, Json(response)).into_response());
+        }
+    }
+    Ok(Json(AuthoringServicesResponse::Legacy(
         service
             .services(&caller, credential.as_ref())
             .await?
@@ -81,6 +139,7 @@ pub(super) async fn services(
             .map(|entry| AuthoringServiceView::new(entry, nyxid_public_origin.as_ref()))
             .collect(),
     ))
+    .into_response())
 }
 
 #[utoipa::path(get, path = "/api/v1/profile-authoring/skills", tag = "profile authoring",

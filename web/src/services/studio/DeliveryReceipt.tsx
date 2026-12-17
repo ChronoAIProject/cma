@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Alert } from '../../ui/Alert';
 import { AsyncStatus } from '../../ui/AsyncStatus';
 import { Button } from '../../ui/Button';
+import actions from '../ServiceActions.module.css';
 import { MediaReview } from './MediaFields';
 import type { OutboundDraft, OutboundIntent } from '../outboundJournal';
 import { outboundStatus } from '../outboundStatus';
@@ -71,16 +72,20 @@ export function PreviousDeliveryReceipt({
       </AsyncStatus>
       <DeliveryReference id={receipt.delivery_id} />
       {error ? <Alert tone="warning">{error}</Alert> : null}
-      {status.check ? (
-        <Button disabled={pending} onClick={() => void check()}>
-          Check previous delivery status
-        </Button>
-      ) : null}
-      {status.newMessage ? (
-        <Button disabled={pending} onClick={() => retain()}>
-          Dismiss previous delivery
-        </Button>
-      ) : null}
+      {(status.check || status.newMessage) && (
+        <div className={actions.formActions}>
+          {status.check ? (
+            <Button variant="outline" size="sm" disabled={pending} onClick={() => void check()}>
+              Check previous delivery status
+            </Button>
+          ) : null}
+          {status.newMessage ? (
+            <Button variant="outline" size="sm" disabled={pending} onClick={() => retain()}>
+              Dismiss previous delivery
+            </Button>
+          ) : null}
+        </div>
+      )}
     </section>
   );
 }

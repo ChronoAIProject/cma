@@ -2,8 +2,8 @@
 //! existing model's lifecycle transition/event commit together; no runtime IO is
 //! performed here. Restarted workers cannot apply the same intent twice.
 use super::sandbox_mongo::{
-    commit_transaction, is_duplicate_key, is_transient, start_transaction, CommitOutcome,
-    MongoSandboxStore, TRANSACTION_ATTEMPTS,
+    commit_transaction, is_duplicate_key, is_transient, CommitOutcome, MongoSandboxStore,
+    TRANSACTION_ATTEMPTS,
 };
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use futures_util::TryStreamExt;
@@ -14,6 +14,7 @@ use mongodb::bson::doc;
 use std::sync::Arc;
 #[path = "sandbox_transactions/atomic_pause_revive.rs"]
 pub(super) mod atomic_pause_revive;
+mod preparation;
 pub(super) mod records;
 mod transaction;
 pub(super) use records::ensure_indexes;
@@ -38,7 +39,7 @@ impl Change<'_> {
     }
 }
 
-enum ApplyError {
+pub(in crate::store) enum ApplyError {
     Domain(SandboxControlError),
     Driver(mongodb::error::Error),
 }
@@ -75,8 +76,11 @@ impl SandboxControlStore for MongoSandboxStore {
         authorization: Arc<SandboxControlAuthorization>,
         new_commitment: Result<(), layer2_core::admission::AdmissionRefusal>,
     ) -> Result<SandboxControlRecord, SandboxControlError> {
-        self.change_sandbox_control(Change::Reserve(&record, &authorization, new_commitment))
-            .await
+        self.change_sandbox_control(
+            Change::Reserve(&record, &authorization, new_commitment),
+            None,
+        )
+        .await
     }
     async fn sandbox_control(
         &self,
@@ -96,7 +100,7 @@ impl SandboxControlStore for MongoSandboxStore {
     ) -> Result<Page<SandboxControlRecord>, SandboxControlError> {
         PageRequest::new(page.limit, page.cursor.clone())
             .map_err(|_| SandboxControlError::Invalid)?;
-        let mut filter = doc! { "queued": true };
+        let mut filter = preparation::available();
         if self
             .empty_discovery
             .empty(
@@ -143,26 +147,69 @@ impl SandboxControlStore for MongoSandboxStore {
         });
         Ok(Page { items, next })
     }
-    async fn apply_sandbox_control(
+    async fn claim_sandbox_control(
+        &self,
+        id: &SandboxCommandId,
+        attempt: &str,
+    ) -> Result<Option<SandboxControlRecord>, SandboxControlError> {
+        let mut filter = preparation::available();
+        filter.insert("_id", id.as_str());
+        filter.insert("revision", 1_i64);
+        self.sandbox_controls
+            .find_one_and_update(filter, preparation::lease(attempt))
+            .await
+            .map_err(|_| SandboxControlError::Unavailable)?
+            .as_ref()
+            .map(records::read)
+            .transpose()
+    }
+    async fn renew_sandbox_control(
+        &self,
+        id: &SandboxCommandId,
+        attempt: &str,
+    ) -> Result<(), SandboxControlError> {
+        let result = self
+            .sandbox_controls
+            .update_one(
+                preparation::held(id, Some(attempt)),
+                preparation::lease(attempt),
+            )
+            .await
+            .map_err(|_| SandboxControlError::Unavailable)?;
+        if result.matched_count != 1 {
+            return Err(SandboxControlError::Conflict);
+        }
+        Ok(())
+    }
+    async fn release_sandbox_control(
+        &self,
+        id: &SandboxCommandId,
+        attempt: &str,
+    ) -> Result<(), SandboxControlError> {
+        self.sandbox_controls
+            .update_one(
+                preparation::held(id, Some(attempt)),
+                doc! {"$unset":{"preparation":""}},
+            )
+            .await
+            .map_err(|_| SandboxControlError::Unavailable)?;
+        Ok(())
+    }
+    async fn finish_sandbox_control(
         &self,
         record: &SandboxControlRecord,
-        authorization: Arc<SandboxControlAuthorization>,
+        attempt: Option<&str>,
+        decision: SandboxControlDecision,
     ) -> Result<SandboxControlRecord, SandboxControlError> {
-        let result = self
-            .change_sandbox_control(Change::Apply(record, &authorization))
-            .await?;
+        let change = match &decision {
+            SandboxControlDecision::Apply(proof) => Change::Apply(record, proof),
+            SandboxControlDecision::Reject(reason) => Change::Reject(record, *reason),
+        };
+        let result = self.change_sandbox_control(change, attempt).await?;
         if matches!(result.status, SandboxControlStatus::Applied { .. }) {
             self.notify_sandbox_admitted(&result.envelope.sandbox_id);
         }
         Ok(result)
-    }
-    async fn reject_sandbox_control(
-        &self,
-        record: &SandboxControlRecord,
-        reason: SandboxControlFailure,
-    ) -> Result<SandboxControlRecord, SandboxControlError> {
-        self.change_sandbox_control(Change::Reject(record, reason))
-            .await
     }
 }
 
@@ -170,6 +217,7 @@ impl MongoSandboxStore {
     async fn change_sandbox_control(
         &self,
         change: Change<'_>,
+        attempt: Option<&str>,
     ) -> Result<SandboxControlRecord, SandboxControlError> {
         for _ in 0..TRANSACTION_ATTEMPTS {
             change.require_current()?;
@@ -178,10 +226,7 @@ impl MongoSandboxStore {
                 .start_session()
                 .await
                 .map_err(|_| SandboxControlError::Unavailable)?;
-            start_transaction(&mut session)
-                .await
-                .map_err(|_| SandboxControlError::Unavailable)?;
-            let result = match transaction::apply(self, &change, &mut session).await {
+            let result = match transaction::apply(self, &change, attempt, &mut session).await {
                 Ok(result) => result,
                 Err(ApplyError::Domain(error)) => {
                     let _ = session.abort_guarded().await;

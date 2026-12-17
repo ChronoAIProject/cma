@@ -7,6 +7,8 @@ export interface CommandOptions extends OperationOptions {
   readonly idempotencyKey: string;
 }
 
+export type DispatchOptions = CommandOptions & Pick<RequestOptions, 'beforeDispatch'>;
+
 export interface PageOptions extends OperationOptions {
   readonly cursor?: string;
   readonly limit?: number;

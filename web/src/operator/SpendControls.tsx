@@ -41,6 +41,8 @@ function PlatformPeriodEditor({
   if (!budget.platform) {
     return (
       <Button
+        variant="outline"
+        size="sm"
         disabled={disabled}
         onClick={() => {
           focusFields.current = true;
@@ -227,6 +229,9 @@ export function spendEditors({
               })}
             </div>
             <Button
+              variant="danger"
+              size="sm"
+              placement="operator-spend-action"
               disabled={disabled || !platformWritesAvailable}
               onClick={() =>
                 onChange({ ...budget, platform: { ...budget.platform!, cloud: undefined } })
@@ -237,6 +242,8 @@ export function spendEditors({
           </>
         ) : (
           <Button
+            variant="outline"
+            size="sm"
             disabled={disabled || !platformWritesAvailable}
             onClick={() =>
               onChange({ ...budget, platform: { ...budget.platform!, cloud: blankCloud() } })
@@ -259,14 +266,23 @@ export function spendEditors({
             onChange={(default_policy, field) => onChange({ ...budget, default_policy }, field)}
           />
           <Button
+            variant="danger"
+            size="sm"
+            placement="operator-spend-action"
             disabled={disabled}
-            onClick={() => onChange({ ...budget, default_policy: undefined })}
+            onClick={() => {
+              const next = { ...budget };
+              delete next.default_policy;
+              onChange(next);
+            }}
           >
             Remove default owner policy
           </Button>
         </>
       ) : (
         <Button
+          variant="outline"
+          size="sm"
           disabled={disabled}
           onClick={() => onChange({ ...budget, default_policy: blankOwner() })}
         >

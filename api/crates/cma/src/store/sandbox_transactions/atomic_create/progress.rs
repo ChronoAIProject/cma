@@ -78,13 +78,13 @@ pub(in crate::store) fn retirement_slot_release() -> mongodb::bson::Document {
 }
 
 impl MongoSandboxStore {
-    /// Once R1 wins, Phase B can no longer record a new dispatch. A missing
-    /// marker under that exact lease proves the original cold create never sent.
+    /// A fenced unbound Home prevents compute dispatch. After the original
+    /// deadline its sole PVC request may still be outstanding and needs a debt.
     pub(crate) async fn confirm_undispatched_create_rollback(
         &self,
         ctx: &OperationContext,
     ) -> Result<bool, SandboxStoreError> {
-        cold_allocation_dispatch(ctx)?;
+        let plain = cold_allocation_dispatch(ctx)?;
         if ctx.lease.phase != OpExecPhase::FencingRollback {
             return Err(SandboxStoreError::Conflict);
         }
@@ -93,7 +93,7 @@ impl MongoSandboxStore {
         let origin = signed(ctx.lease.originating_fence(), "originating_fence")
             .map_err(SandboxStoreError::Corrupt)?;
         let dispatch = format!("${ALLOCATION_DISPATCH}");
-        Ok(self
+        let row = self
             .sandboxes
             .find_one(doc! {"$and": [
                 authority,
@@ -102,18 +102,42 @@ impl MongoSandboxStore {
                         {"$ifNull": ["$op_lease.admitted_fence", "$op_lease.op_fence"]},
                         origin,
                     ]},
-                    {"$eq": [{"$type": dispatch}, "missing"]},
+                    {"$or": [
+                        {"$and": [
+                            {"$eq": [{"$type": &dispatch}, "missing"]},
+                            {"$in": [{"$type": "$record.lifecycle.home"}, ["missing", "null"]]},
+                        ]},
+                        {"$and": [
+                            {"$eq": [dispatch, {"$literal": plain}]},
+                            {"$or":[
+                                {"$eq": [{"$type": "$op_create_home_ack"}, "object"]},
+                                {"$gte": [{"$toLong":"$$NOW"}, "$op_lease.deadline_at_ms"]},
+                            ]},
+                            {"$eq": [{"$type": "$op_create_provider_posts"}, "missing"]},
+                        ]},
+                    ]},
                     {"$eq": [{"$type": "$warm_pool_v2_claim_guard"}, "missing"]},
                     {"$eq": [{"$type": "$warm_pool_v2_detached_authority"}, "missing"]},
                     {"$in": [{"$type": "$record.runtime"}, ["missing", "null"]]},
-                    {"$in": [{"$type": "$record.lifecycle.home"}, ["missing", "null"]]},
                 ]}},
             ]})
-            .projection(doc! {"_id": 1})
+            .projection(doc! {ALLOCATION_DISPATCH:1, HOME_DISPATCH:1, HOME_SINGLE_SEND_ORIGIN:1, HOME_ACK:1, "owner":1, "record.lifecycle.home":1})
             .read_concern(mongodb::options::ReadConcern::majority())
             .await
-            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
-            .is_some())
+            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+        let Some(row) = row else { return Ok(false) };
+        if !row.contains_key(ALLOCATION_DISPATCH) {
+            return Ok(true);
+        }
+        if home_dispatch::unbound_original(&row, ctx)?.is_none() {
+            return Ok(false);
+        }
+        let owner = row
+            .get_str("owner")
+            .map_err(|_| SandboxStoreError::Conflict)?;
+        Ok(!self
+            .has_existing_v2_claim_guard_or_lease(ctx, owner)
+            .await?)
     }
 
     /// A single majority-acknowledged CAS records possible provider dispatch.
@@ -141,28 +165,6 @@ impl MongoSandboxStore {
             ALLOCATION_DISPATCH,
             journaled_cold_allocation_dispatch(ctx)?,
             doc! {},
-        )
-        .await
-    }
-
-    pub(crate) async fn begin_cold_home_dispatch(
-        &self,
-        ctx: &OperationContext,
-        request: &HomeVolumeRequest,
-    ) -> Result<TransitionOutcome, SandboxStoreError> {
-        let encoded = serialize_to_document(request)
-            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        self.record_cold_dispatch(
-            ctx,
-            HOME_DISPATCH,
-            cold_home_dispatch(ctx, request)?,
-            doc! {"$expr": {"$and": [
-                {"$eq": ["$record.lifecycle.home.request", {"$literal": encoded}]},
-                {"$in": [{"$type": "$record.lifecycle.home.receipt"}, ["missing", "null"]]},
-                {"$in": [{"$type": "$record.lifecycle.home.native_pool"}, ["missing", "null"]]},
-                {"$eq": [{"$type": "$warm_pool_v2_detached_authority"}, "missing"]},
-                {"$eq": [{"$ifNull": ["$record.lifecycle.home.released", false]}, false]},
-            ]}},
         )
         .await
     }
@@ -223,9 +225,9 @@ pub(in crate::store) fn cold_home_dispatch(
     if request.sandbox_id != ctx.sandbox_id.as_str() {
         return Err(SandboxStoreError::Conflict);
     }
-    let mut intent = cold_allocation_dispatch(ctx)?;
-    intent.insert("request_digest", request.computed_sha256());
-    Ok(intent)
+    let mut marker = cold_allocation_dispatch(ctx)?;
+    marker.insert("request_digest", request.computed_sha256());
+    Ok(marker)
 }
 
 pub(in crate::store) fn cold_allocation_dispatch(
@@ -253,14 +255,22 @@ pub(in crate::store) fn cold_allocation_dispatch(
     {
         return Err(invalid());
     }
-    Ok(doc! {
-        "op_id": &ctx.lease.op_id,
-        "origin_fence": signed(ctx.lease.originating_fence(), "origin_fence")
+    Ok(allocation_marker(
+        &ctx.lease.op_id,
+        signed(ctx.lease.originating_fence(), "origin_fence")
             .map_err(SandboxStoreError::Corrupt)?,
-        "allocation_id": allocation_id,
-        "runtime_generation": signed(ctx.runtime_generation, "runtime_generation")
-            .map_err(SandboxStoreError::Corrupt)?,
-    })
+        allocation_id,
+        signed(ctx.runtime_generation, "runtime_generation").map_err(SandboxStoreError::Corrupt)?,
+    ))
+}
+
+pub(in crate::store) fn allocation_marker(
+    op_id: &str,
+    origin_fence: i64,
+    allocation_id: &str,
+    generation: i64,
+) -> Document {
+    doc! {"op_id":op_id, "origin_fence":origin_fence, "allocation_id":allocation_id, "runtime_generation":generation}
 }
 
 pub(in crate::store) fn journaled_cold_allocation_dispatch(

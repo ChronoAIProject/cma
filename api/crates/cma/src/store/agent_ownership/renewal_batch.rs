@@ -12,7 +12,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 use tokio::time::Instant;
 
+mod challenges;
 mod commit;
+pub(super) use challenges::Challenges;
 pub(super) use commit::{finalize_batch_renewal, resolve_batch_commit, BatchCommit};
 
 struct RenewalSet<'a> {
@@ -76,6 +78,10 @@ impl<'a> RenewalSet<'a> {
     }
 }
 
+pub(super) fn owner_filter(tokens: &[OwnershipToken]) -> Result<Document, OwnershipError> {
+    Ok(RenewalSet::new(tokens)?.owners)
+}
+
 enum Attempt {
     Updated(Vec<OwnershipLease>),
     PartialMatch,
@@ -101,17 +107,29 @@ impl MongoAgentOwnership {
     pub(super) async fn renew_owner_batch(
         &self,
         tokens: &[OwnershipToken],
+        until: Option<Instant>,
     ) -> Result<RenewalBatch, OwnershipError> {
         let set = RenewalSet::new(tokens)?;
         let mut diagnostic = RenewalDiagnostic::for_batch(set.tokens);
         let started = Instant::now();
-        let deadline = started + Duration::from_millis(STORE_DEADLINE_MS);
+        // Admission must order a shortened batch by its real cutoff, including
+        // a retry after a confirmed partial abort.
+        let limit = started + Duration::from_millis(STORE_DEADLINE_MS);
+        let deadline = until.map_or(limit, |until| until.min(limit));
+        // A queued batch has not written anything. Leave the coordinator
+        // one quarter of its original window to check the existing grants.
+        // An admitted transaction still owns its entire commit deadline.
+        let admission_until = if until.is_some() {
+            deadline - deadline.saturating_duration_since(started) / 4
+        } else {
+            deadline
+        };
         if self.uses_member_admission(set.instance) {
             diagnostic.observe_admission(started, deadline);
         }
         let result = tokio::time::timeout_at(
             deadline,
-            self.renew_batch_with_retry(&set, &mut diagnostic, deadline),
+            self.renew_batch_with_retry(&set, &mut diagnostic, admission_until, None),
         )
         .await;
         finalize_batch_renewal(result, &mut diagnostic)
@@ -121,22 +139,27 @@ impl MongoAgentOwnership {
         &self,
         set: &RenewalSet<'_>,
         diagnostic: &mut RenewalDiagnostic<'_>,
-        deadline: Instant,
+        admission_until: Instant,
+        mut admitted: Option<admission::MemberPermit>,
     ) -> Result<RenewalBatch, OwnershipError> {
         let mut delay = Duration::from_millis(5);
         loop {
             diagnostic.phase("member_admission");
-            let permit = self
-                .admit_member_write(set.instance, deadline, "renew_batch")
-                .await
-                .map_err(unavailable)?;
+            let permit = match admitted.take() {
+                Some(permit) => Some(permit),
+                None => self
+                    .admit_member_write(set.instance, admission_until, "renew_batch")
+                    .await
+                    .map_err(unavailable)?,
+            };
             diagnostic.phase("start_session");
-            let mut session = self
+            let session = self
                 .client
                 .start_session()
                 .await
                 .inspect_err(|error| diagnostic.driver_error(error))
                 .map_err(unavailable)?;
+            let mut session = crate::store::transaction_terminal::GuardedSession::from(session);
             let aborted = match with_member_permit(
                 permit.map(|permit| AdmittedTransaction::new(permit, &session)),
                 self.batch_transaction(set, diagnostic, &mut session),
@@ -298,8 +321,46 @@ impl MongoAgentOwnership {
         diagnostic: &mut RenewalDiagnostic<'_>,
         session: &mut ClientSession,
     ) -> Result<Attempt, AttemptError> {
-        diagnostic.phase("read_member");
-        self.open_with_read(set.instance, session).await?;
+        // Open the transaction with a read so cancellation cannot strand a
+        // first-command write. Validate every owner before locking the member.
+        diagnostic.phase("read_owners");
+        let mut cursor = self
+            .owners
+            .find(set.owners.clone())
+            .projection(doc! {"_id": 0, "owner": "$$ROOT", "server_now": "$$NOW"})
+            .limit(i64::from(set.row_limit()))
+            .batch_size(set.row_limit())
+            .session(&mut *session)
+            .await?;
+        let mut owners = BTreeMap::new();
+        let mut expiry = None;
+        while let Some(row) = cursor.next(&mut *session).await.transpose()? {
+            let owner = row
+                .get_document("owner")
+                .map_err(|e| AttemptError::Domain(invalid(e)))?;
+            let lease = owner_from(owner).map_err(AttemptError::Domain)?;
+            if owners
+                .insert(lease.token.agent_id.clone(), lease.token)
+                .is_some()
+            {
+                return Err(AttemptError::Domain(invalid(
+                    "duplicate batch renewal result",
+                )));
+            }
+            if expiry.is_none() {
+                let now = row
+                    .get_datetime("server_now")
+                    .map_err(|e| AttemptError::Domain(invalid(e)))?;
+                expiry = Some(
+                    now.timestamp_millis()
+                        .checked_add(DEFAULT_LEASE_MS as i64)
+                        .ok_or_else(|| {
+                            AttemptError::Domain(invalid("batch renewal time overflow"))
+                        })?,
+                );
+            }
+        }
+        drop(cursor);
         diagnostic.phase("fence_member");
         let trace = MemberWrite::start("renew_batch", set.instance, None, None, Some(session.id()));
         let member = trace
@@ -315,51 +376,41 @@ impl MongoAgentOwnership {
         if member.matched_count != 1 {
             return Err(AttemptError::Domain(OwnershipError::Stale));
         }
+        let Some(expires_at_ms) = expiry else {
+            return Ok(Attempt::PartialMatch);
+        };
+        if owners.len() != set.tokens.len()
+            || set
+                .tokens
+                .iter()
+                .any(|token| owners.get(&token.agent_id) != Some(token))
+        {
+            return Ok(Attempt::PartialMatch);
+        }
+        // Use the same server-derived expiry for the write and its receipt.
+        // The write predicate rechecks liveness against the later command time.
         diagnostic.phase("renew_owners");
         let updated = self
             .owners
             .update_many(
                 set.owners.clone(),
-                vec![doc! {"$set": {"expires_at": {"$add": ["$$NOW", DEFAULT_LEASE_MS as i64]}}}],
+                doc! {"$set": {"expires_at": mongodb::bson::DateTime::from_millis(expires_at_ms)}},
             )
             .session(&mut *session)
             .await?;
         if updated.matched_count != set.tokens.len() as u64 {
             return Ok(Attempt::PartialMatch);
         }
-        diagnostic.phase("read_owners");
-        let mut cursor = self
-            .owners
-            .find(set.owners.clone())
-            .limit(i64::from(set.row_limit()))
-            .batch_size(set.row_limit())
-            .session(&mut *session)
-            .await?;
-        let mut leases = BTreeMap::new();
-        while let Some(row) = cursor.next(&mut *session).await.transpose()? {
-            let lease = owner_from(&row).map_err(AttemptError::Domain)?;
-            if leases.insert(lease.token.agent_id.clone(), lease).is_some() {
-                return Err(AttemptError::Domain(invalid(
-                    "duplicate batch renewal result",
-                )));
-            }
-        }
-        let mut ordered = Vec::with_capacity(set.tokens.len());
-        for token in set.tokens {
-            let lease = leases
-                .remove(&token.agent_id)
-                .filter(|lease| lease.token == *token)
-                .ok_or_else(|| {
-                    AttemptError::Domain(invalid("missing exact batch renewal result"))
-                })?;
-            ordered.push(lease);
-        }
-        if !leases.is_empty() {
-            return Err(AttemptError::Domain(invalid(
-                "unexpected batch renewal result",
-            )));
-        }
-        Ok(Attempt::Updated(ordered))
+        Ok(Attempt::Updated(
+            set.tokens
+                .iter()
+                .cloned()
+                .map(|token| OwnershipLease {
+                    token,
+                    expires_at_ms,
+                })
+                .collect(),
+        ))
     }
 }
 

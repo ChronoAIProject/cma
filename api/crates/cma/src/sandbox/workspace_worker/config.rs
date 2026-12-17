@@ -17,6 +17,10 @@ pub(crate) struct WorkspaceWorkerConfig {
 }
 
 impl WorkspaceWorkerConfig {
+    pub(super) fn pending_delay(&self) -> Duration {
+        self.custody_retry_delay.min(self.retry_delay)
+    }
+
     pub fn new(holder: impl Into<String>, deployment_id: impl Into<String>) -> Self {
         Self {
             renewable_work: false,

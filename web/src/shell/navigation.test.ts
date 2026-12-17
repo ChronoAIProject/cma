@@ -1,3 +1,4 @@
+import { TransportError } from '@cma/client';
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SandboxDetail } from '../api/types';
@@ -27,20 +28,24 @@ describe('navigation hierarchy loading', () => {
       .mockResolvedValueOnce(saving)
       .mockResolvedValue(sandboxFixture());
     const client = agentClient({ readSandbox });
-    const { result } = renderHook(() => useNavigation(client));
+    const { result, rerender } = renderHook((revision) => useNavigation(client, revision), {
+      initialProps: 0,
+    });
     await act(async () => {});
     expect(result.current).toMatchObject({
       status: 'ready',
       items: [{ sandbox: { lifecycle: { pause: { allowed: true } } } }],
     });
-    await act(() => vi.advanceTimersByTimeAsync(15000));
+    rerender(1);
+    await act(async () => {});
     expect(result.current).toMatchObject({
       status: 'ready',
       items: [
         { sandbox: { lifecycle: { pause: { allowed: false, reason: 'checkpoint_in_progress' } } } },
       ],
     });
-    await act(() => vi.advanceTimersByTimeAsync(15000));
+    rerender(2);
+    await act(async () => {});
     expect(result.current).toMatchObject({
       status: 'ready',
       items: [{ sandbox: { lifecycle: { pause: { allowed: true } } } }],
@@ -56,18 +61,19 @@ describe('navigation hierarchy loading', () => {
     const readSandbox = vi
       .fn()
       .mockResolvedValueOnce(sandboxFixture())
-      .mockRejectedValueOnce(new Error('unavailable'))
+      .mockRejectedValueOnce(new TransportError('Unavailable'))
       .mockResolvedValue(sandboxFixture());
     const client = agentClient({ readSandbox });
     const { result } = renderHook(() => useNavigation(client));
     await act(async () => {});
-    await act(() => vi.advanceTimersByTimeAsync(15000));
+    await act(async () => result.current.refresh());
     expect(result.current).toMatchObject({
       status: 'ready',
-      refreshError: expect.stringContaining('Reconnecting'),
+      refreshError: 'Sandbox status could not be refreshed. Try again.',
       items: [{ sandbox: { id: 'sbx_1' }, workspaces: [{ agents: [{ id: 'agt_1' }] }] }],
     });
-    await act(() => vi.advanceTimersByTimeAsync(15000));
+    await act(async () => result.current.refresh());
+    expect(readSandbox).toHaveBeenCalledTimes(3);
     expect(result.current).not.toHaveProperty('refreshError');
   });
 
@@ -91,7 +97,8 @@ describe('navigation hierarchy loading', () => {
       resolveRead(sandboxFixture());
     });
     const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
-    await act(() => vi.advanceTimersByTimeAsync(20000));
+    act(() => document.dispatchEvent(new Event('visibilitychange')));
+    await act(() => vi.advanceTimersByTimeAsync(60000));
     expect(readSandbox).toHaveBeenCalledTimes(1);
     hidden.mockReturnValue(false);
     await act(async () => {
@@ -129,12 +136,14 @@ describe('navigation hierarchy loading', () => {
     expect(readWorkspace).toHaveBeenCalledWith('wsp_1', expect.any(Object));
   });
 
-  it('coalesces focus events but immediately refreshes on visibility and after a mutation', async () => {
+  it('coalesces focus events, refreshes stale hierarchy on visibility, and responds to mutations', async () => {
     vi.useFakeTimers();
     const listSandboxes = vi.fn().mockResolvedValue({ items: [sandboxFixture()] });
     const client = agentClient({ listSandboxes });
     const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
-    const { result } = renderHook(() => useNavigation(client));
+    const { rerender } = renderHook((revision) => useNavigation(client, revision), {
+      initialProps: 0,
+    });
     await act(async () => {});
     for (let index = 0; index < 14; index += 1) {
       await act(() => vi.advanceTimersByTimeAsync(1000));
@@ -146,16 +155,17 @@ describe('navigation hierarchy loading', () => {
     await act(async () => {
       hidden.mockReturnValue(true);
       document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
+      await vi.advanceTimersByTimeAsync(46000);
+      expect(listSandboxes).toHaveBeenCalledOnce();
       hidden.mockReturnValue(false);
       document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
     });
     expect(listSandboxes).toHaveBeenCalledTimes(2);
-    await act(async () => result.current.refresh());
+    rerender(1);
+    await act(async () => {});
     expect(listSandboxes).toHaveBeenCalledTimes(3);
-    await act(() => vi.advanceTimersByTimeAsync(14999));
+    await act(() => vi.advanceTimersByTimeAsync(60000));
     expect(listSandboxes).toHaveBeenCalledTimes(3);
-    await act(() => vi.advanceTimersByTimeAsync(1));
-    expect(listSandboxes).toHaveBeenCalledTimes(4);
   });
 
   it('aborts hidden hierarchy reads before they can expand descendants and retains the visible hierarchy', async () => {
@@ -176,8 +186,9 @@ describe('navigation hierarchy loading', () => {
     const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
     const { result } = renderHook(() => useNavigation(client));
     await act(async () => {});
-    await act(() => vi.advanceTimersByTimeAsync(15000));
+    await act(async () => result.current.refresh());
     const signal = listSandboxes.mock.calls[1]![0].signal as AbortSignal;
+    expect(signal.aborted).toBe(false);
     await act(async () => {
       hidden.mockReturnValue(true);
       document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));

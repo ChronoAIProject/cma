@@ -315,21 +315,14 @@ async fn workspace_removal_survives_worker_recreation_and_ambiguous_child_stop()
             .unwrap();
         agent.work.settle(at.clone());
         store.save_agent(revision, agent.clone()).await.unwrap();
-        agent
-            .transition(AgentStatus::Deleted, at.clone(), None)
-            .unwrap();
-        store.save_agent(revision + 1, agent.clone()).await.unwrap();
-        let mut worktree = store
-            .get_worktree(&agent.worktree_id)
-            .await
-            .unwrap()
-            .unwrap();
-        worktree.status = WorktreeStatus::Removed;
-        worktree.revision += 1;
         store
-            .save_worktree(worktree.revision - 1, worktree)
+            .schedule_agent_delete(AgentDeleteRequest {
+                target: AgentControlTarget::from(&agent),
+                requested_at: at.clone(),
+            })
             .await
             .unwrap();
+        settlement_fixture::settle_memory_removal_control(&harness, &agent.id).await;
     }
     assert!(worker().run_one(&workspace.id, now).await.unwrap());
     assert!(!worker().run_one(&workspace.id, now).await.unwrap());
@@ -356,8 +349,10 @@ async fn assert_workspace_child_removal(harness: &Harness, agent: &Agent) {
         .await
         .unwrap();
     settlement_fixture::assert_new_child_refused(harness, agent).await;
-    let mut config = WorkspaceWorkerConfig::new("workspace-cascade", DEPLOYMENT_ID);
-    config.retry_delay = Duration::ZERO;
+    let config = WorkspaceWorkerConfig::new("workspace-cascade", DEPLOYMENT_ID);
+    let step = config.custody_retry_delay;
+    assert!(step < config.retry_delay);
+    let now = SystemTime::now();
     let worker = WorkspaceWorker::new(
         WorkspaceWorkerDependencies {
             store: harness.store.clone(),
@@ -365,29 +360,30 @@ async fn assert_workspace_child_removal(harness: &Harness, agent: &Agent) {
         },
         config,
     );
-    assert!(worker
-        .run_one(&harness.workspace.id, SystemTime::now())
-        .await
-        .unwrap());
+    let id = &harness.workspace.id;
+    let assert_waiting = async |ready_at| {
+        let pending = harness.store.get_workspace(id).await.unwrap().unwrap();
+        assert_eq!(pending.status, WorkspaceStatus::Removing);
+        assert!(pending.work.lease.is_none());
+        assert_eq!(pending.work.ready_at, rfc3339_at(ready_at));
+    };
+    assert!(worker.run_one(id, now).await.unwrap());
+    assert_waiting(now + step).await;
+    assert!(!worker.run_one(id, now).await.unwrap());
     assert_eq!(
         harness.stored(&agent.id).await.requested_stop_reason,
         Some(AgentStopReason::Owner)
     );
     settlement_fixture::settle_memory_removal_control(harness, &agent.id).await;
     assert_eq!(harness.stored(&agent.id).await.status, AgentStatus::Stopped);
-    assert!(worker
-        .run_one(&harness.workspace.id, SystemTime::now())
-        .await
-        .unwrap());
+    assert!(worker.run_one(id, now + step).await.unwrap());
+    assert_waiting(now + step * 2).await;
     assert_eq!(
         harness.stored(&agent.id).await.status,
         AgentStatus::Deleting
     );
     settlement_fixture::settle_memory_removal_control(harness, &agent.id).await;
-    assert!(worker
-        .run_one(&harness.workspace.id, SystemTime::now())
-        .await
-        .unwrap());
+    assert!(worker.run_one(id, now + step * 2).await.unwrap());
     assert_eq!(harness.stored(&agent.id).await.status, AgentStatus::Deleted);
     assert_eq!(
         harness

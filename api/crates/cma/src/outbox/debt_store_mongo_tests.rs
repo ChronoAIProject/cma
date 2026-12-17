@@ -239,7 +239,10 @@ fn origin(id: &str, fence: u64) -> Origin {
 }
 
 fn lease(origin: &Origin, kind: &str) -> Document {
-    let mut lease = doc! {"op_id": &origin.op_id, "op_fence": origin.write_fence as i64, "op_kind": kind, "phase": "executing"};
+    let mut lease = doc! {
+        "op_id": &origin.op_id, "op_fence": origin.write_fence as i64,
+        "op_kind": kind, "phase": "executing", "owner_member": "fixture-member",
+    };
     if origin.write_fence != origin.op_fence {
         lease.insert("admitted_fence", origin.op_fence as i64);
     }

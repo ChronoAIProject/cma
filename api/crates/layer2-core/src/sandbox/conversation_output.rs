@@ -146,12 +146,17 @@ pub(super) fn output_replayed(
                 && Some(checkpoint.runtime_generation) == current.conversation.runtime_generation
         })
         .and_then(|checkpoint| checkpoint.output.as_ref());
-    output_position_replayed(source, current, previous, verified)
+    output_position_replayed(
+        source,
+        current.conversation.conversation_id.as_deref(),
+        previous,
+        verified,
+    )
 }
 
 pub(super) fn output_position_replayed(
     source: &layer3_adapter::RuntimeOutputSource,
-    current: &Agent,
+    conversation_id: Option<&str>,
     previous: Option<&layer3_adapter::RuntimeOutputSource>,
     verified: impl FnOnce() -> bool,
 ) -> Result<bool, AgentConversationError> {
@@ -160,7 +165,7 @@ pub(super) fn output_position_replayed(
             "runtime output receipt is not contiguous with its conversation".into(),
         )
     };
-    if current.conversation.conversation_id.as_deref() != Some(&source.native_conversation_id)
+    if conversation_id != Some(&source.native_conversation_id)
         || uuid::Uuid::parse_str(&source.stream_id).is_err()
         || source.native_conversation_id.len() > 4096
         || source.cursor == 0

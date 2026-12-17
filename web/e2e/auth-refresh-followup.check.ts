@@ -1,6 +1,7 @@
 import { expect, test, type Request } from '@playwright/test';
 import type { Launch, TriggerPreview } from '@cma/client';
 import { LocalStartup, recorded } from './agent-startup-fixtures';
+import { emulateHidden } from './fe-auth-reads.fixture';
 
 for (const order of ['queued refresh', 'preflight before global A', 'local A before global B']) {
   test(`LOCAL ${order} preserves explicit Launch recovery`, async ({ page, baseURL }, info) => {
@@ -94,6 +95,10 @@ for (const order of ['queued refresh', 'preflight before global A', 'local A bef
       await page.getByRole('button', { name: 'Check signed-in account', exact: true }).click();
       await expect(page.getByRole('button', { name: 'Try again', exact: true })).toBeEnabled();
     };
+    const renewAccount = async () => {
+      await emulateHidden(page, true);
+      await emulateHidden(page, false);
+    };
     try {
       await page.goto(`/launches/${draft.id}`);
       await page.getByRole('checkbox').check();
@@ -111,7 +116,7 @@ for (const order of ['queued refresh', 'preflight before global A', 'local A bef
       });
       if (order === 'local A before global B') subject = 'different-owner';
       holdNext = true;
-      await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+      await renewAccount();
       await expect.poll(() => heldRequest !== undefined).toBe(true);
       const before = sessions.length;
       let afterPreflight = retained;
@@ -158,7 +163,12 @@ for (const order of ['queued refresh', 'preflight before global A', 'local A bef
         await expect(page.getByRole('button', { name: 'Try again', exact: true })).toBeDisabled();
         expect(sessions).toHaveLength(before + 1);
         expect(await stored()).toBe(afterPreflight);
-        await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+        await renewAccount();
+      }
+      if (order === 'queued refresh') {
+        await expect(page.getByRole('button', { name: 'Try again', exact: true })).toBeEnabled();
+        expect(sessions).toHaveLength(before);
+        await renewAccount();
       }
       if (order === 'local A before global B') {
         await expect(page.getByRole('region', { name: 'CMA sign-in required' })).toBeVisible();
@@ -176,7 +186,7 @@ for (const order of ['queued refresh', 'preflight before global A', 'local A bef
 
       subject = 'local-owner';
       const beforeReturn = readers.length;
-      await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+      await renewAccount();
       await expect.poll(() => readers.length).toBeGreaterThan(beforeReturn);
       expect(readers.at(-1)).toBe('local-owner');
       await expect(page.getByRole('region', { name: 'CMA sign-in required' })).toBeVisible();

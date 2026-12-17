@@ -143,7 +143,7 @@ async fn healthy_inventory_get_and_head_reach_headers_after_4_2_seconds() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn ordinary_covered_routes_keep_their_deadline_and_other_methods_skip_the_sublimit() {
+async fn creates_keep_their_deadline_and_details_skip_the_list_sublimit() {
     let slow = || async {
         sleep(Duration::from_millis(1600)).await;
         StatusCode::OK
@@ -160,15 +160,7 @@ async fn ordinary_covered_routes_keep_their_deadline_and_other_methods_skip_the_
             .route(lookup, any(slow))
             .route(PROVENANCE_PATH, any(slow)),
     );
-    for (method, path) in [
-        (Method::GET, "/api/v1/agents/agt_1"),
-        (Method::HEAD, "/api/v1/agents/agt_1"),
-        (Method::GET, "/api/v1/agents/example"),
-        (Method::GET, "/api/v1/agents/provenance-other"),
-        (Method::GET, "/api/v1/agent-lifecycle/example"),
-        (Method::POST, AGENTS_PATH),
-        (Method::POST, lookup),
-    ] {
+    for (method, path) in [(Method::POST, AGENTS_PATH), (Method::POST, lookup)] {
         let started = Instant::now();
         fixture.dependency.checked(started, true);
         let response = fixture.request(method, path).await;
@@ -183,6 +175,11 @@ async fn ordinary_covered_routes_keep_their_deadline_and_other_methods_skip_the_
         .unwrap();
     for (method, path) in [
         (Method::DELETE, AGENTS_PATH),
+        (Method::GET, "/api/v1/agents/agt_1"),
+        (Method::HEAD, "/api/v1/agents/agt_1"),
+        (Method::GET, "/api/v1/agents/example"),
+        (Method::GET, "/api/v1/agents/provenance-other"),
+        (Method::GET, "/api/v1/agent-lifecycle/example"),
         (Method::GET, "/api/v1/agents/agt_1/events"),
         (Method::POST, PROVENANCE_PAGE),
         (Method::POST, SANDBOX_PATH),
@@ -320,6 +317,72 @@ async fn extended_wait_refuses_loss_expiry_drain_and_a_healthy_successor() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_hundred_simultaneous_lists_share_capacity_without_refusing_the_second_wave() {
+    let read = get(|| async {
+        sleep(Duration::from_millis(200)).await;
+        StatusCode::OK
+    });
+    let fixture = Fixture::new(
+        Router::new()
+            .route(AGENTS_PATH, read.clone())
+            .route(SANDBOX_PATH, read.clone())
+            .route(PROVENANCE_PATH, read),
+    );
+    let started = Instant::now();
+    let results = futures_util::future::join_all(
+        [AGENTS_PAGE, SANDBOX_PAGE, PROVENANCE_PAGE]
+            .into_iter()
+            .cycle()
+            .take(100)
+            .map(|path| fixture.request(Method::GET, path)),
+    )
+    .await;
+    assert_eq!(
+        results
+            .iter()
+            .filter(|response| response.status().is_success())
+            .count(),
+        100
+    );
+    assert_eq!(started.elapsed(), Duration::from_millis(400));
+    assert_eq!(
+        fixture.gate.inventory.available_permits(),
+        inventory::REQUEST_LIMIT
+    );
+    assert_eq!(fixture.gate.bounded.available_permits(), BOUNDED_REQUESTS);
+}
+
+#[tokio::test(start_paused = true)]
+async fn queued_lists_hold_no_shared_slot_and_cannot_start_after_disconnect_or_withdrawal() {
+    let started = Arc::new(AtomicBool::new(false));
+    let observed = started.clone();
+    let fixture = Fixture::new(Router::new().route(
+        AGENTS_PATH,
+        get(move || async move {
+            observed.store(true, std::sync::atomic::Ordering::SeqCst);
+            StatusCode::OK
+        }),
+    ));
+    let all = fixture
+        .gate
+        .inventory
+        .acquire_many(inventory::REQUEST_LIMIT as u32)
+        .await
+        .unwrap();
+    let mut cancelled = Box::pin(fixture.request(Method::GET, AGENTS_PATH));
+    assert!(futures_util::poll!(&mut cancelled).is_pending());
+    drop(cancelled);
+    let mut waiting = Box::pin(fixture.request(Method::GET, AGENTS_PATH));
+    assert!(futures_util::poll!(&mut waiting).is_pending());
+    assert_eq!(fixture.gate.bounded.available_permits(), BOUNDED_REQUESTS);
+    fixture.gate.withdraw();
+    drop(all);
+    assert_unavailable(waiting.await, "startup").await;
+    fixture.generation.join(Instant::now()).await.unwrap();
+    assert!(!started.load(std::sync::atomic::Ordering::SeqCst));
+}
+
+#[tokio::test(start_paused = true)]
 async fn mixed_inventory_saturation_and_disconnect_leave_shared_capacity_for_other_requests() {
     let started = Arc::new(Semaphore::new(0));
     let complete = Arc::new(Notify::new());
@@ -366,12 +429,15 @@ async fn mixed_inventory_saturation_and_disconnect_leave_shared_capacity_for_oth
         (Method::GET, PROVENANCE_PAGE),
         (Method::GET, SANDBOX_PAGE),
     ] {
+        let started = Instant::now();
+        fixture.dependency.checked(started, true);
         assert_unavailable_for(
             &method,
             fixture.request(method.clone(), path).await,
             "capacity",
         )
         .await;
+        assert_eq!(started.elapsed(), HEADER_BUDGET);
     }
     for (method, path) in [
         (Method::POST, AGENTS_PATH),
@@ -389,6 +455,263 @@ async fn mixed_inventory_saturation_and_disconnect_leave_shared_capacity_for_oth
         .unwrap();
     assert_eq!(fixture.gate.inventory.available_permits(), 64);
     assert_eq!(fixture.gate.bounded.available_permits(), 128);
+}
+
+#[tokio::test(start_paused = true)]
+async fn verified_detail_burst_uses_the_shared_read_deadline() {
+    let reader = || async {
+        sleep(Duration::from_millis(3100)).await;
+        StatusCode::OK
+    };
+    let activity = crate::activity::ActivityRecorder::new(layer2_core::ActivityService::new(
+        Arc::new(crate::activity::ingress::tests::Store::default()),
+    ));
+    let mut fixture = Fixture::new(
+        Router::new()
+            .route("/api/v1/agents/{id}", get(reader))
+            .route("/api/v1/agent-lifecycle/{id}", get(reader))
+            .layer(axum::middleware::from_fn_with_state(
+                activity,
+                crate::activity::record,
+            ))
+            .layer(axum::middleware::from_fn(
+                |request: Request, next: axum::middleware::Next| async move {
+                    sleep(Duration::from_millis(2200)).await;
+                    next.run(request).await
+                },
+            )),
+    );
+    fixture.router = Router::new()
+        .fallback(dispatch)
+        .with_state((fixture.gate.clone(), crate::auth::identity_retry::DEADLINE));
+    let requests = futures_util::future::join_all((0..16).map(|i| {
+        fixture.request(
+            Method::GET,
+            if i < 12 {
+                "/api/v1/agent-lifecycle/example"
+            } else {
+                "/api/v1/agents/agt_1"
+            },
+        )
+    }));
+    let (responses, ()) = tokio::join!(requests, async {
+        sleep(Duration::from_secs(3)).await;
+        fixture.dependency.checked(Instant::now(), true);
+    });
+    assert_eq!(
+        responses.iter().filter(|r| r.status().is_success()).count(),
+        16
+    );
+    drop(responses);
+    fixture.generation.join(Instant::now()).await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn one_hundred_concurrent_page_opens_and_creates_absorb_a_shared_burst() {
+    let slow = || async {
+        sleep(Duration::from_millis(200)).await;
+        StatusCode::OK
+    };
+    let fixture = Fixture::new(
+        Router::new()
+            .route(AGENTS_PATH, get(slow).post(slow))
+            .route("/api/v1/agents/{id}", get(slow))
+            .route("/api/v1/agent-lifecycle/{id}", get(slow)),
+    );
+    let started = Instant::now();
+    let responses = futures_util::future::join_all((0..100).flat_map(|_| {
+        [
+            fixture.request(Method::GET, AGENTS_PAGE),
+            fixture.request(Method::GET, "/api/v1/agents/agt_1"),
+            fixture.request(Method::HEAD, "/api/v1/agent-lifecycle/agt_1"),
+            fixture.request(Method::POST, AGENTS_PATH),
+        ]
+    }))
+    .await;
+    assert_eq!(
+        responses.iter().filter(|r| r.status().is_success()).count(),
+        400
+    );
+    assert!(started.elapsed() < HEADER_BUDGET);
+    assert_eq!(fixture.gate.bounded.available_permits(), BOUNDED_REQUESTS);
+    assert_eq!(
+        fixture.gate.inventory.available_permits(),
+        inventory::REQUEST_LIMIT
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn one_hundred_provider_pages_share_the_original_deadline_across_seven_routes() {
+    for verification_ms in [450, 950] {
+        assert_provider_burst(Duration::from_millis(verification_ms)).await;
+    }
+}
+
+async fn assert_provider_burst(delay: Duration) {
+    // Simulate verification and handler time independently. Session, event
+    // head and quota are on the same router but do not consume a shared slot.
+    let handler = || async {
+        sleep(Duration::from_millis(50)).await;
+        StatusCode::OK
+    };
+    let mut fixture = Fixture::new(
+        Router::new()
+            .route("/auth/session", get(handler))
+            .route("/api/v2/agents/{id}/events/head", get(handler))
+            .route("/api/v1/account/quota", get(handler))
+            .route(AGENTS_PATH, get(handler).post(handler))
+            .route("/api/v1/agents/{id}", get(handler))
+            .route("/api/v1/agent-lifecycle/{id}", get(handler))
+            .layer(axum::middleware::from_fn(
+                move |request: Request, next: axum::middleware::Next| async move {
+                    sleep(delay).await;
+                    if !PostDispatch::start_if_live(&request) {
+                        return unavailable("deadline");
+                    }
+                    next.run(request).await
+                },
+            )),
+    );
+    let verification = crate::auth::identity_retry::DEADLINE;
+    fixture.router = Router::new()
+        .fallback(dispatch)
+        .with_state((fixture.gate.clone(), verification));
+    let started = Instant::now();
+    let responses = futures_util::future::join_all((0..100).flat_map(|_| {
+        [
+            fixture.request(Method::GET, "/auth/session"),
+            fixture.request(Method::GET, AGENTS_PAGE),
+            fixture.request(Method::GET, "/api/v2/agents/agt_1/events/head"),
+            fixture.request(Method::GET, "/api/v1/account/quota"),
+            fixture.request(Method::GET, "/api/v1/agents/agt_1"),
+            fixture.request(Method::HEAD, "/api/v1/agent-lifecycle/agt_1"),
+            fixture.request(Method::POST, AGENTS_PATH),
+        ]
+    }))
+    .await;
+    assert_eq!(
+        responses.iter().filter(|r| r.status().is_success()).count(),
+        700
+    );
+    assert!(started.elapsed() <= verification + HEADER_BUDGET);
+    drop(responses);
+    assert_eq!(fixture.gate.bounded.available_permits(), BOUNDED_REQUESTS);
+    assert_eq!(
+        fixture.gate.inventory.available_permits(),
+        inventory::REQUEST_LIMIT
+    );
+    fixture.generation.join(Instant::now()).await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn late_slot_release_cannot_start_a_create_after_its_deadline() {
+    let started = Arc::new(AtomicBool::new(false));
+    let observed = started.clone();
+    let fixture = Fixture::new(Router::new().route(
+        AGENTS_PATH,
+        any(move || async move {
+            observed.store(true, std::sync::atomic::Ordering::SeqCst);
+            StatusCode::OK
+        }),
+    ));
+    let held = fixture
+        .gate
+        .bounded
+        .acquire_many(BOUNDED_REQUESTS as u32)
+        .await
+        .unwrap();
+    let mut queued = Box::pin(fixture.request(Method::POST, AGENTS_PATH));
+    assert!(futures_util::poll!(&mut queued).is_pending());
+    advance(HEADER_BUDGET).await;
+    drop(held);
+    assert_unavailable(queued.await, "capacity").await;
+    fixture.generation.join(Instant::now()).await.unwrap();
+    assert!(!started.load(std::sync::atomic::Ordering::SeqCst));
+    assert_eq!(fixture.gate.bounded.available_permits(), BOUNDED_REQUESTS);
+}
+
+#[tokio::test(start_paused = true)]
+async fn delayed_authorization_cannot_start_an_expired_or_disconnected_create() {
+    for disconnect in [false, true] {
+        let entered = Arc::new(Notify::new());
+        let signal = entered.clone();
+        let created = Arc::new(AtomicBool::new(false));
+        let observed = created.clone();
+        let verification = crate::auth::identity_retry::DEADLINE;
+        let mut fixture = Fixture::new(Router::new().route(
+            AGENTS_PATH,
+            any(move |request: Request| async move {
+                signal.notify_one();
+                sleep(verification).await;
+                if !PostDispatch::start_if_live(&request) {
+                    return unavailable("deadline");
+                }
+                observed.store(true, std::sync::atomic::Ordering::SeqCst);
+                Response::new(Body::empty())
+            }),
+        ));
+        fixture.router = Router::new()
+            .fallback(dispatch)
+            .with_state((fixture.gate.clone(), verification));
+        let started = Instant::now();
+        let all = fixture
+            .gate
+            .bounded
+            .acquire_many(BOUNDED_REQUESTS as u32)
+            .await
+            .unwrap();
+        let mut queued = Box::pin(fixture.request(Method::POST, AGENTS_PATH));
+        assert!(futures_util::poll!(&mut queued).is_pending());
+        if !disconnect {
+            advance(HEADER_BUDGET).await;
+        }
+        drop(all);
+        assert!(futures_util::poll!(&mut queued).is_pending());
+        entered.notified().await;
+        if disconnect {
+            drop(queued);
+        } else {
+            assert_unavailable(queued.await, "deadline").await;
+            assert_eq!(started.elapsed(), verification + HEADER_BUDGET);
+        }
+        fixture
+            .generation
+            .join(started + verification + HEADER_BUDGET + Duration::from_millis(1))
+            .await
+            .unwrap();
+        assert!(!created.load(std::sync::atomic::Ordering::SeqCst));
+        assert_eq!(fixture.gate.bounded.available_permits(), BOUNDED_REQUESTS);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn queued_creates_do_not_run_after_disconnect_or_withdrawal() {
+    let started = Arc::new(AtomicBool::new(false));
+    let observed = started.clone();
+    let fixture = Fixture::new(Router::new().route(
+        AGENTS_PATH,
+        any(move || async move {
+            observed.store(true, std::sync::atomic::Ordering::SeqCst);
+            StatusCode::OK
+        }),
+    ));
+    let all = fixture
+        .gate
+        .bounded
+        .acquire_many(BOUNDED_REQUESTS as u32)
+        .await
+        .unwrap();
+    let mut cancelled = Box::pin(fixture.request(Method::POST, AGENTS_PATH));
+    assert!(futures_util::poll!(&mut cancelled).is_pending());
+    drop(cancelled);
+    let mut queued = Box::pin(fixture.request(Method::POST, AGENTS_PATH));
+    assert!(futures_util::poll!(&mut queued).is_pending());
+    fixture.gate.withdraw();
+    assert_unavailable(queued.await, "startup").await;
+    drop(all);
+    tokio::task::yield_now().await;
+    assert!(!started.load(std::sync::atomic::Ordering::SeqCst));
+    assert_eq!(fixture.gate.bounded.available_permits(), BOUNDED_REQUESTS);
 }
 
 #[tokio::test(start_paused = true)]

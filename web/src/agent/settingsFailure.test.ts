@@ -75,7 +75,7 @@ it.each([
   expect(settingsFailure(error)).toEqual({
     kind: 'retry',
     retryAfterMs: 0,
-    message: 'The update outcome is unconfirmed. Retry the same request to check it.',
+    message: 'Settings not confirmed.',
   });
 });
 it('honors a server deadline and falls back to the existing read backoff for invalid rate limits', () => {

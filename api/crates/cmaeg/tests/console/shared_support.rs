@@ -133,7 +133,7 @@ pub struct Replica {
 }
 
 impl Replica {
-    async fn start(
+    pub(super) async fn start(
         nyxid: &str,
         backend: Arc<dyn SessionBackend>,
         keys: Arc<MasterKeyRing>,
@@ -180,7 +180,12 @@ impl Replica {
         }
     }
 
-    pub async fn login(&self, callback: &Self, cluster: &Cluster, subject: &str) -> String {
+    pub async fn begin_login(
+        &self,
+        callback: &Self,
+        cluster: &Cluster,
+        subject: &str,
+    ) -> reqwest::RequestBuilder {
         *cluster.nyxid.oauth.login_subject.lock().unwrap() = subject.into();
         let response = self
             .http
@@ -199,7 +204,7 @@ impl Replica {
         assert_eq!(response.status(), 303);
         let location =
             reqwest::Url::parse(response.headers()["location"].to_str().unwrap()).unwrap();
-        let response = callback
+        callback
             .http
             .get(format!(
                 "{}{}?{}",
@@ -208,6 +213,12 @@ impl Replica {
                 location.query().unwrap()
             ))
             .header("cookie", format!("__Host-cmaeg-console-login={cookie}"))
+    }
+
+    pub async fn login(&self, callback: &Self, cluster: &Cluster, subject: &str) -> String {
+        let response = self
+            .begin_login(callback, cluster, subject)
+            .await
             .send()
             .await
             .unwrap();

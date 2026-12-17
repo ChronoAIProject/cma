@@ -287,13 +287,15 @@ it('shows an accepted request and stale preparation as separate facts with only 
   expect(screen.getByRole('region', { name: 'Original request' })).toHaveTextContent(
     'Keep the original message',
   );
-  expect(screen.getByText('Request accepted')).toBeVisible();
-  expect(screen.getAllByText('Setup updates interrupted')).toHaveLength(2);
+  expect(screen.getByRole('status')).toHaveTextContent('Setup updates interrupted');
   expect(screen.getByRole('alert')).toHaveTextContent('Status unavailable');
+  const details = screen.getByText('Setup details').closest('details')!;
+  details.open = true;
+  fireEvent(details, new Event('toggle'));
+  expect(screen.getByText('Request accepted')).toBeVisible();
   expect(document.querySelector('time')).toHaveAttribute('datetime', '2026-11-22T06:00:00Z');
   rerender(<TaskCreationStatus intent={intent} pending={false} failure="Status unavailable" />);
   expect(screen.getByText('Request accepted')).toBeVisible();
-  expect(screen.getByText('Acceptance time unavailable')).toBeVisible();
   expect(document.querySelector('time')).toBeNull();
 });
 

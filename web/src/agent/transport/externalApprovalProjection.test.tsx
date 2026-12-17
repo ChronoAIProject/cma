@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import fixture from '../../test/externalApprovalProjection.fixture.json';
 import {
@@ -64,7 +64,8 @@ it('settles approval without ending the still-active turn', () => {
   expect(state.turnOutcomes?.['3']).toBeUndefined();
   render(<MessageStream conversation={state} onApproval={vi.fn()} />);
   expect(screen.queryByRole('link', { name: 'Review and approve' })).toBeNull();
-  expect(screen.getByText('Working')).toBeVisible();
+  const progress = screen.getByRole('region', { name: 'What the agent is working through' });
+  expect(within(progress).getByRole('status')).toHaveTextContent(/^Working$/);
 });
 
 it('terminal history wins over later receipts and gaps and preserves partial output', () => {
@@ -79,7 +80,7 @@ it('terminal history wins over later receipts and gaps and preserves partial out
     ),
   ).toBe(ended);
   render(<MessageStream conversation={ended} onApproval={vi.fn()} />);
-  expect(screen.getByText('The approval wait timed out. This turn has ended.')).toBeVisible();
+  expect(screen.getByText('Send a new message if you still need the action.')).toBeVisible();
   expect(screen.getByText('Synthetic retained partial output.')).toBeVisible();
   expect(screen.queryByRole('link', { name: 'Review and approve' })).toBeNull();
   expect(screen.queryByText('Waiting for your approval')).toBeNull();

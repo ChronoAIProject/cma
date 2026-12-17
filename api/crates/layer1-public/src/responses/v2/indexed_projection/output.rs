@@ -5,42 +5,13 @@ async fn tool_projection(
     source: &mut AgentOutputObservation<'_>,
     tool: &AgentToolOutputState,
 ) -> Result<OutputProjection, AgentReadError> {
-    let mut sequences = vec![tool.start_sequence];
-    sequences.extend(
-        [tool.output_sequence, tool.terminal_sequence]
-            .into_iter()
-            .flatten(),
-    );
-    sequences.sort_unstable();
-    sequences.dedup();
-    let rows = source.points(&sequences).await?;
-    if !rows.first().is_some_and(|row| {
-        matches!(&row.kind,
-        Some(AgentLogKind::ToolCallStarted {call_id,..}) if call_id==&tool.call_id)
-    }) {
-        return Err(corrupt());
-    }
+    let rows = source.tool_points(tool).await?;
     let mut projection = OutputProjection::at(
         usize::try_from(tool.item_ordinal).map_err(|_| corrupt())?,
         0,
     );
     for row in rows {
         let kind = row.kind.ok_or_else(corrupt)?;
-        let call = match &kind {
-            AgentLogKind::ToolCallStarted { call_id, .. }
-            | AgentLogKind::ToolCallUpdated { call_id, .. }
-            | AgentLogKind::ToolOutputReported { call_id, .. } => call_id,
-            _ => return Err(corrupt()),
-        };
-        if call != &tool.call_id {
-            return Err(corrupt());
-        }
-        if tool.terminal_sequence == Some(row.seq)
-            && !matches!(&kind,
-            AgentLogKind::ToolCallStarted {status,..}|AgentLogKind::ToolCallUpdated {status,..} if matches!(status.as_str(),"completed"|"failed"))
-        {
-            return Err(corrupt());
-        }
         projection.observe(&kind, &source.metadata().agent_id, tool.turn_sequence);
     }
     Ok(projection)
@@ -55,11 +26,15 @@ async fn message_projection(
         .first()
         .and_then(|r| r.kind.as_ref())
         .ok_or_else(corrupt)?;
-    let ordinal = usize::try_from(change.item_ordinal).map_err(|_| corrupt())?;
-    let mut projection = OutputProjection::at(
-        ordinal,
-        usize::try_from(change.message_ordinal.ok_or_else(corrupt)?).map_err(|_| corrupt())?,
-    );
+    let message = change.message_ordinal.ok_or_else(corrupt)?;
+    let item = if source.includes_tool_output() {
+        change.item_ordinal
+    } else {
+        message
+    };
+    let ordinal = usize::try_from(item).map_err(|_| corrupt())?;
+    let mut projection =
+        OutputProjection::at(ordinal, usize::try_from(message).map_err(|_| corrupt())?);
     let agent = &source.metadata().agent_id;
     let turn = change.turn_sequence;
     match kind {
@@ -96,17 +71,39 @@ async fn message_projection(
     Ok(projection)
 }
 
+async fn current_tool(
+    source: &mut AgentOutputObservation<'_>,
+    change: &AgentOutputChange,
+    original: &AgentToolOutputState,
+) -> Result<AgentToolOutputState, AgentReadError> {
+    let tool = source.tool(&original.call_id).await?;
+    if tool.start_sequence != original.start_sequence || tool.item_ordinal != change.item_ordinal {
+        return Err(corrupt());
+    }
+    Ok(tool)
+}
+
+pub(super) async fn validate_tool_change(
+    source: &mut AgentOutputObservation<'_>,
+    change: &AgentOutputChange,
+    tool: &AgentToolOutputState,
+) -> Result<(), AgentReadError> {
+    if tool.start_sequence == change.source_sequence {
+        let current = current_tool(source, change, tool).await?;
+        if current != *tool {
+            source.tool_points(&current).await?;
+        }
+    }
+    source.tool_points(tool).await?;
+    Ok(())
+}
+
 pub(in crate::responses) async fn current_item(
     source: &mut AgentOutputObservation<'_>,
     change: &AgentOutputChange,
 ) -> Result<V2OutputItem, AgentReadError> {
     let mut projection = if let Some(original) = &change.tool {
-        let tool = source.tool(&original.call_id).await?;
-        if tool.start_sequence != original.start_sequence
-            || tool.item_ordinal != change.item_ordinal
-        {
-            return Err(corrupt());
-        }
+        let tool = current_tool(source, change, original).await?;
         tool_projection(source, &tool).await?
     } else if change.after.text.deltas > change.before.text.deltas {
         let ordinal = change.message_ordinal.ok_or_else(corrupt)?;
@@ -148,7 +145,12 @@ pub(in crate::responses) async fn change_events(
     source: &mut AgentOutputObservation<'_>,
     change: &AgentOutputChange,
 ) -> Result<Vec<Value>, AgentReadError> {
+    let includes_tools = source.includes_tool_output();
     let mut projection = if let Some(tool) = &change.tool {
+        if !includes_tools {
+            validate_tool_change(source, change, tool).await?;
+            return Ok(Vec::new());
+        }
         let mut projection = tool_projection(source, tool).await?;
         if tool.start_sequence != change.source_sequence {
             if tool.terminal_sequence != Some(change.source_sequence) || projection.events.len() < 2
@@ -161,8 +163,8 @@ pub(in crate::responses) async fn change_events(
     } else {
         message_projection(source, change).await?
     };
-    let before = event_count(&change.before)?;
-    let after = event_count(&change.after)?;
+    let before = event_count(&change.before, includes_tools)?;
+    let after = event_count(&change.after, includes_tools)?;
     if after.checked_sub(before) != Some(projection.events.len() as u64) {
         return Err(corrupt());
     }

@@ -15,6 +15,7 @@ import type { OperatorClient } from './client';
 import { operatorFailure } from './failure';
 import { FailureNotice, RecordControls, Timestamp } from './records';
 import { useOperatorRecords } from '../data/operatorRecords';
+import styles from './ActivityRecords.module.css';
 
 const COLUMNS = [
   { header: 'Recorded time (SGT)' },
@@ -170,10 +171,7 @@ export function ActivityRecords({
     onStatusChange(statusAnnouncement);
   }, [onStatusChange, statusAnnouncement]);
   return (
-    <div ref={rootRef} tabIndex={-1}>
-      {records.page === undefined ? null : (
-        <ActivityCoverageNote coverage={records.page.coverage} />
-      )}
+    <div ref={rootRef} tabIndex={-1} className={styles.records}>
       <RecordControls
         {...records}
         refresh={refreshAction}
@@ -194,6 +192,9 @@ export function ActivityRecords({
         <span id={loadingReason} hidden>
           Loading records
         </span>
+      )}
+      {records.page === undefined ? null : (
+        <ActivityCoverageNote coverage={records.page.coverage} />
       )}
       <FailureNotice failure={records.error} />
       <div>

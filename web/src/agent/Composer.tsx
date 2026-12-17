@@ -1,114 +1,66 @@
 import { focusTarget } from '../ui/focus';
 import { Presence } from '../ui/Presence';
 import { useConversationFocus } from './environment/useConversationFocus';
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import type { AgentStatus } from '../api/types';
+import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { ConnectionReport } from '../connections/client';
 import { Button } from '../ui/Button';
 import { IconSendOutline16 } from '../ui/icons';
-import type { SandboxInputAvailability } from './sandboxInput';
-import type { TriggerQuickMessage } from '@cma/client';
 import { QuickMessages } from './QuickMessages';
-import type { AgentDraft } from './draft';
 import { ComposerDraftNotice } from './ComposerDraftNotice';
 import {
-  canMessage,
-  placeholder,
+  messageCapability,
   FirstTextSendNotice,
   ComposerStatusNotice,
 } from './composerPresentation';
-import type { FirstTextSend } from './useFirstTextSend';
-import {
-  attachmentMessage,
-  transferredFiles,
-  type DraftAttachment,
-  type UploadAttachment,
-} from './attachments';
-import type { MessageMediaAccess } from './mediaSources';
+import { attachmentMessage, transferredFiles, type DraftAttachment } from './attachments';
 import { useComposerAttachments } from './useComposerAttachments';
-import { useComposerResize } from './useComposerResize';
 import { ComposerAttachmentPicker, ComposerAttachments } from './ComposerAttachments';
 import { useComposerCommands } from './ComposerCommands';
-import { commandRefusal, type SessionCommand } from './slashCommands';
-import { SteeringModePicker, type SteeringMode } from './SteeringMode';
+import { commandRefusal } from './slashCommands';
+import { SteeringModePicker } from './SteeringMode';
 import './Composer.css';
-import type { ResponseControlAvailability } from './controlReadiness';
-import { ResponseStop, useResponseStop, type ResponseStopState } from './ResponseStop';
-import {
-  ComposerSuggestionEditor,
-  type ComposerSuggestionEditorHandle,
-} from './ComposerSuggestionEditor';
-interface ComposerProps {
-  readonly editorRef?: React.RefObject<ComposerSuggestionEditorHandle | null>;
-  readonly suggestionScope?: string;
-  readonly draft?: AgentDraft;
-  readonly availableCommands?: readonly SessionCommand[];
-  readonly settings?: ReactNode;
-  readonly steeringMode?: SteeringMode;
-  readonly onSteeringModeChange?: (mode: SteeringMode) => void;
-  readonly status: AgentStatus;
-  readonly onRestart?: () => Promise<void>;
-  readonly pausedNotice?: string;
-  readonly running: boolean;
-  readonly queueWhileRunning?: boolean;
-  readonly queueWhileStarting?: boolean;
-  readonly starting?: boolean;
-  readonly controlsUnavailable?: boolean;
-  readonly responseControls?: ResponseControlAvailability;
-  readonly responseStopState?: ResponseStopState;
-  readonly requestPending?: boolean;
-  readonly inputCoolingDown?: boolean;
-  readonly acceptedMessage?: string;
-  readonly acceptedSteeringMessage?: string;
-  readonly acceptedInterruptionMessage?: string;
-  readonly inputAvailability: SandboxInputAvailability;
-  readonly busy: boolean;
-  readonly quickMessages?: readonly TriggerQuickMessage[];
-  readonly uploadAttachment?: UploadAttachment;
-  readonly attachmentMedia?: MessageMediaAccess;
-  readonly firstTextSend?: FirstTextSend;
-  readonly onSend: (
-    content: string,
-    onAccepted: () => void,
-    verified?: ConnectionReport,
-  ) => Promise<void> | void;
-  readonly onStop: () => Promise<void> | void;
-  /** The interrupt request is pending; the active turn remains server-authoritative. */
-  readonly stopping?: boolean;
-}
-export function Composer({
-  editorRef,
-  suggestionScope,
-  draft,
-  availableCommands,
-  settings,
-  steeringMode = 'queue',
-  onSteeringModeChange,
-  status,
-  onRestart,
-  pausedNotice,
-  running,
-  queueWhileRunning = false,
-  queueWhileStarting = false,
-  starting = false,
-  controlsUnavailable = false,
-  responseControls,
-  responseStopState,
-  requestPending = false,
-  inputCoolingDown = false,
-  acceptedMessage,
-  acceptedSteeringMessage,
-  acceptedInterruptionMessage,
-  inputAvailability,
-  busy,
-  quickMessages = [],
-  uploadAttachment,
-  attachmentMedia,
-  firstTextSend,
-  onSend,
-  onStop,
-  stopping = false,
-}: ComposerProps) {
+import styles from './Composer.module.css';
+import timeline from './TurnLayout.module.css';
+import { ResponseStop, useResponseStop } from './ResponseStop';
+import { ComposerSuggestionEditor } from './ComposerSuggestionEditor';
+import type { ComposerProps } from './ComposerProps';
+import { useComposerResize } from './useComposerResize';
+import { AccessConversation } from './AgentAccessRequests';
+
+export function Composer(props: ComposerProps) {
+  const accessProgress = useContext(AccessConversation)?.progress;
+  const {
+    rechecking = false,
+    editorRef,
+    suggestionScope,
+    draft,
+    availableCommands,
+    settings,
+    beforeSend,
+    onSteeringModeChange,
+    status,
+    onRestart,
+    pausedNotice,
+    running,
+    queueWhileRunning,
+    controlsUnavailable = false,
+    responseControls,
+    responseStopState,
+    requestPending = false,
+    acceptedMessage,
+    acceptedSteeringMessage,
+    acceptedInterruptionMessage,
+    inputAvailability,
+    busy,
+    quickMessages = [],
+    uploadAttachment,
+    attachmentMedia,
+    firstTextSend,
+    onSend,
+    onStop,
+    stopping = false,
+  } = props;
+  const [statusSlot, setStatusSlot] = useState<HTMLDivElement | null>(null);
   const [localContent, setLocalContent] = useState('');
   const content = draft?.content ?? localContent;
   const setContent = draft?.setContent ?? setLocalContent;
@@ -127,26 +79,41 @@ export function Composer({
   const composing = useRef(false);
   const [inputFocused, setInputFocused] = useState(false);
   const [inputComposing, setInputComposing] = useState(false);
+  function focusInput(reason: 'ready' | 'stop') {
+    // History can finish after the owner has already focused a computer tab.
+    if (reason === 'ready' && document.activeElement && document.activeElement !== document.body)
+      return;
+    focusTarget(inputRef.current, { preventScroll: true });
+  }
   const stopControl = useResponseStop({
     running,
     availability: responseControls ?? (controlsUnavailable ? 'unbound' : 'available'),
     busy,
     stopping,
     state: responseStopState,
-    onStop,
+    onStop: () => {
+      if (rechecking) return;
+      focusInput('stop');
+      return onStop();
+    },
   });
   const noticeId = useId();
-  const sendBlocked = busy || requestPending || inputCoolingDown;
-  const inputBlocked = !inputAvailability.allowed || draft?.recoveryBlocked === true;
-  const preparing = status === 'starting' && queueWhileStarting;
-  const notice = inputAvailability.notice ?? pausedNotice;
-  const hasNotice = notice !== undefined;
-  const usable = canMessage(status) || preparing;
-  const attachmentEnabled =
-    (status === 'ready' || status === 'working') && !inputBlocked && !starting && !busy;
-  const attachments = useComposerAttachments(draft, uploadAttachment, attachmentEnabled);
+  const draftStatusId = useId();
+  const capability = messageCapability(
+    accessProgress
+      ? { ...props, inputAvailability: { allowed: false }, firstTextSend: undefined }
+      : props,
+    submitting,
+  );
+  const notice = accessProgress ?? inputAvailability.notice ?? pausedNotice;
+  const attachments = useComposerAttachments(
+    draft,
+    uploadAttachment,
+    !rechecking && capability.attachmentEnabled,
+  );
   // Hide the draft during handoff and retain it if sending fails.
   const visibleContent = handoff === undefined ? content : '';
+  useComposerResize(inputRef, visibleContent);
   const visibleAttachments =
     handoff === undefined
       ? attachments.items
@@ -154,27 +121,23 @@ export function Composer({
           (item) => !handoff.attachments.some(({ key }) => key === item.key),
         );
   const messageContent = attachmentMessage(visibleContent, visibleAttachments);
-  const canPrepareFirstSend =
-    firstTextSend?.available === true &&
-    attachments.items.length === 0 &&
-    !messageContent.startsWith('/') &&
-    draft?.recoveryBlocked !== true;
-  // Outside a turn both steering modes send ordinary input, so the choice is
-  // only offered while there is a turn to queue behind or interrupt.
-  const steering = running && queueWhileRunning && onSteeringModeChange !== undefined;
-  const sendLabel = running
-    ? steeringMode === 'queue'
-      ? 'Queue message'
-      : 'Interrupt with message'
-    : 'Send message';
-  const canEdit = usable && !inputBlocked && !busy && !submitting && !requestPending;
-  const controlsBlocked =
-    running && (!queueWhileRunning || (steeringMode === 'interrupt' && controlsUnavailable));
-  useConversationFocus(inputRef, canEdit && !controlsBlocked && !starting);
+  const action = capability.forMessage({
+    message: messageContent,
+    hasAttachments: attachments.items.length > 0,
+    attachmentsBlocked: attachments.blocked,
+  });
+  const draftStatusInPlaceholder = queueWhileRunning && stopControl.inProgress;
+  const messageDescription =
+    [notice === undefined ? undefined : noticeId, action.draftOnly ? draftStatusId : undefined]
+      .filter(Boolean)
+      .join(' ') || undefined;
+  const { steering, usable } = capability;
+  const showPicker = steering && onSteeringModeChange !== undefined;
+  useConversationFocus(inputRef, capability.canFocus && !rechecking);
   const commands = useComposerCommands(
     visibleContent,
     availableCommands,
-    canEdit,
+    capability.canEditCommands && !rechecking,
     inputRef,
     (value) => {
       editorRef?.current?.discardUndo();
@@ -221,29 +184,21 @@ export function Composer({
   ]);
 
   useEffect(() => {
-    // History can finish after the owner has already focused a computer tab.
-    // Initial readiness must not take keyboard input away from that control.
-    if (usable && (!document.activeElement || document.activeElement === document.body))
-      focusTarget(inputRef.current, { preventScroll: true });
+    if (usable) focusInput('ready');
   }, [usable]);
 
-  const queue = !preparing && running && queueWhileRunning ? !inputBlocked : undefined;
-  const inputPlaceholder = placeholder(status, onRestart !== undefined, queue);
-  useComposerResize(inputRef, visibleContent || inputPlaceholder);
   const submit = (quickMessage?: string) => {
     const message = quickMessage ?? messageContent;
-    const prepare = quickMessage === undefined && canPrepareFirstSend;
+    const dispatch =
+      quickMessage === undefined
+        ? action.dispatch
+        : ({ kind: capability.canQuickSend ? 'direct' : 'blocked' } as const);
     if (
+      rechecking ||
       message === '' ||
       composing.current ||
-      !usable ||
-      sendBlocked ||
-      (running && !queueWhileRunning) ||
-      (running && steeringMode === 'interrupt' && controlsUnavailable) ||
-      starting ||
-      (inputBlocked && !prepare) ||
-      (quickMessage === undefined && attachments.blocked) ||
-      sending.current
+      sending.current ||
+      dispatch.kind === 'blocked'
     )
       return;
     const refusal = commandRefusal(message, availableCommands, visibleAttachments.length > 0);
@@ -255,15 +210,10 @@ export function Composer({
     const version = editVersion.current;
     const send = (verified?: ConnectionReport) => {
       const pending = { attachments: submittedAttachments };
-      const submission = quickMessage === undefined ? draft?.beginSubmission?.(message) : undefined;
-      submitted.current = {
-        message,
-        version,
-        clearsDraft: quickMessage === undefined,
-      };
+      let submission:
+        ReturnType<NonNullable<NonNullable<typeof draft>['beginSubmission']>> | undefined;
       sending.current = true;
       setSubmitting(true);
-      if (quickMessage === undefined) setHandoff(pending);
       const finish = () => {
         submission?.settled();
         setHandoff((current) => (current === pending ? undefined : current));
@@ -283,17 +233,25 @@ export function Composer({
             setHandoff((current) => (current === pending ? undefined : current));
           }
         };
-        const sendingRequest = verified
-          ? onSend(message, accepted, verified)
-          : onSend(message, accepted);
+        const submitMessage = () => {
+          if (quickMessage === undefined) {
+            submission = draft?.beginSubmission?.(message);
+            setHandoff(pending);
+          }
+          submitted.current = { message, version, clearsDraft: quickMessage === undefined };
+          return verified ? onSend(message, accepted, verified) : onSend(message, accepted);
+        };
+        const sendingRequest = beforeSend
+          ? beforeSend().then((saved) => (saved ? submitMessage() : undefined))
+          : submitMessage();
         void Promise.resolve(sendingRequest).then(finish, finish);
       } catch {
         // The parent owns delivery errors; never lose a draft to a synchronous refusal.
         finish();
       }
     };
-    if (prepare)
-      firstTextSend.start(
+    if (dispatch.kind === 'verify-first-text')
+      dispatch.start(
         () => editVersion.current === version && inputRef.current?.value === originalContent,
         send,
       );
@@ -302,23 +260,26 @@ export function Composer({
 
   return (
     <div
-      className="agent-composer"
+      className={`agent-composer ${timeline.composer}`}
       onPaste={(event) => {
         const files = transferredFiles(event.clipboardData);
         if (files.length === 0) return;
         event.preventDefault();
-        if (!submitting && !requestPending) attachments.add(files);
+        if (!rechecking && !capability.attachmentsLocked) attachments.add(files);
       }}
       onDragOver={(event) => {
         if (!Array.from(event.dataTransfer.types).includes('Files')) return;
         event.preventDefault();
-        event.dataTransfer.dropEffect = attachmentEnabled ? 'copy' : 'none';
+        event.dataTransfer.dropEffect =
+          !rechecking && capability.attachmentEnabled && !capability.attachmentsLocked
+            ? 'copy'
+            : 'none';
       }}
       onDrop={(event) => {
         const files = transferredFiles(event.dataTransfer);
         if (files.length === 0) return;
         event.preventDefault();
-        if (!submitting && !requestPending) attachments.add(files);
+        if (!rechecking && !capability.attachmentsLocked) attachments.add(files);
       }}
     >
       <ComposerSuggestionEditor
@@ -327,7 +288,7 @@ export function Composer({
         inputRef={inputRef}
         content={content}
         hasAttachments={attachments.items.length > 0}
-        restoreDisabled={!usable || inputBlocked || submitting || requestPending}
+        restoreDisabled={rechecking || capability.restoreDisabled}
         onChange={(text) => {
           firstTextSend?.cancel();
           editVersion.current += 1;
@@ -338,19 +299,16 @@ export function Composer({
       />
       <QuickMessages
         messages={quickMessages}
-        disabled={
-          !usable ||
-          sendBlocked ||
-          (running && !queueWhileRunning) ||
-          starting ||
-          inputBlocked ||
-          submitting
-        }
+        disabled={rechecking || !capability.canQuickSend}
         onSend={submit}
       />
       {commands.panel}
       {status === 'stopped' && onRestart ? (
-        <Button size="sm" disabled={busy || requestPending} onClick={() => void onRestart()}>
+        <Button
+          size="sm"
+          disabled={rechecking || busy || requestPending}
+          onClick={() => void onRestart()}
+        >
           Restart Agent
         </Button>
       ) : null}
@@ -375,26 +333,29 @@ export function Composer({
         <label className="sr-only" htmlFor="agent-message">
           Message
         </label>
-        <div className="agent-composer__box">
-          <ComposerAttachments
-            {...attachments}
-            attachmentMedia={attachmentMedia}
-            items={visibleAttachments}
-            enabled={attachmentEnabled && uploadAttachment !== undefined}
-            locked={submitting || requestPending}
-          />
+        <div ref={setStatusSlot} className="agent-composer__status" />
+        <ComposerAttachments
+          {...attachments}
+          attachmentMedia={attachmentMedia}
+          items={visibleAttachments}
+          enabled={capability.attachmentEnabled && uploadAttachment !== undefined}
+          locked={capability.attachmentsLocked}
+        />
+        <div className={`agent-composer__box ${timeline.composerBox}`}>
           <textarea
             ref={inputRef}
+            className={timeline.composerDraft}
             id="agent-message"
-            rows={1}
+            rows={2}
             value={visibleContent}
             disabled={!usable}
-            aria-describedby={hasNotice ? noticeId : undefined}
+            readOnly={rechecking}
+            aria-describedby={messageDescription}
             aria-autocomplete="list"
             aria-haspopup="listbox"
             aria-controls={commands.listId}
             aria-activedescendant={commands.activeId}
-            placeholder={inputPlaceholder}
+            placeholder={action.inputPlaceholder}
             onChange={(event) => {
               firstTextSend?.cancel();
               editorRef?.current?.discardUndo();
@@ -423,6 +384,7 @@ export function Composer({
               commands.onFocus();
             }}
             onKeyDown={(event) => {
+              if (rechecking) return;
               // Safari can end composition before the confirming Enter and reports keyCode 229.
               if (
                 composing.current ||
@@ -442,49 +404,69 @@ export function Composer({
               }
             }}
           />
-          <div className="agent-composer__controls" data-steering={steering ? '' : undefined}>
+          <div
+            className={`agent-composer__controls ${styles.controls} ${
+              action.draftOnly && !draftStatusInPlaceholder && !action.showSubmit
+                ? styles.draftStopControls
+                : ''
+            }`}
+            data-steering={showPicker ? '' : undefined}
+          >
             {uploadAttachment === undefined ? null : (
               <span className="agent-composer__attach">
                 <ComposerAttachmentPicker
                   add={attachments.add}
-                  enabled={attachmentEnabled && uploadAttachment !== undefined}
-                  locked={submitting || requestPending}
+                  enabled={capability.attachmentEnabled && uploadAttachment !== undefined}
+                  locked={rechecking || capability.attachmentsLocked}
                 />
               </span>
             )}
-            {settings ? <div className="agent-composer__settings">{settings}</div> : null}
-            {steering && onSteeringModeChange !== undefined ? (
-              <SteeringModePicker value={steeringMode} onChange={onSteeringModeChange} />
+            {settings?.(statusSlot)}
+            {showPicker ? (
+              <SteeringModePicker
+                value={steering}
+                onChange={onSteeringModeChange}
+                disabled={rechecking}
+              />
             ) : null}
-            {!running || (messageContent !== '' && queueWhileRunning) ? (
-              <div className="agent-composer__actions">
+            <div className={`agent-composer__actions ${styles.actions}`}>
+              {action.draftOnly ? (
+                <span
+                  className={draftStatusInPlaceholder ? 'sr-only' : styles.draftStatus}
+                  id={draftStatusId}
+                >
+                  Draft only
+                </span>
+              ) : null}
+              {action.showSubmit ? (
                 <Button
                   placement="agent-composer__submit"
                   variant="primary"
                   type="submit"
                   icon={<IconSendOutline16 />}
-                  aria-label={sendLabel}
-                  title={sendLabel}
-                  disabled={
-                    !usable ||
-                    (running && !queueWhileRunning) ||
-                    sendBlocked ||
-                    submitting ||
-                    starting ||
-                    (inputBlocked && !canPrepareFirstSend) ||
-                    messageContent === '' ||
-                    attachments.blocked ||
-                    (running && steeringMode === 'interrupt' && controlsUnavailable)
-                  }
-                  aria-describedby={hasNotice ? noticeId : undefined}
+                  aria-label={action.sendLabel}
+                  title={action.sendLabel}
+                  disabled={rechecking || action.dispatch.kind === 'blocked'}
+                  aria-describedby={messageDescription}
                 />
-              </div>
-            ) : (
-              <ResponseStop
-                control={stopControl}
-                shortcut={stopControl.enabled && inputFocused && !inputComposing && !commands.open}
-              />
-            )}
+              ) : (
+                <ResponseStop
+                  statusSlot={statusSlot}
+                  control={
+                    rechecking
+                      ? { ...stopControl, enabled: false, onCheckStatus: undefined }
+                      : stopControl
+                  }
+                  shortcut={
+                    !rechecking &&
+                    stopControl.enabled &&
+                    inputFocused &&
+                    !inputComposing &&
+                    !commands.open
+                  }
+                />
+              )}
+            </div>
           </div>
         </div>
       </form>

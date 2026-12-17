@@ -172,6 +172,67 @@ async fn expired_lifecycle_token_refuses_every_worker_write_before_and_after_tak
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI disposable replica set"]
+async fn current_lease_renewal_needs_only_the_guarded_write() {
+    let f = Fixture::new().await;
+    let lease = f
+        .first
+        .claim(&f.id)
+        .await
+        .unwrap()
+        .unwrap()
+        .lease()
+        .unwrap();
+    f.admin
+        .run_command(doc! {
+            "configureFailPoint": "failCommand", "mode": {"times": 1},
+            "data": {"failCommands": ["find"], "appName": &f.app, "errorCode": 2},
+        })
+        .await
+        .unwrap();
+    let result = f.first.renew(&lease).await;
+    f.admin
+        .run_command(doc! {"configureFailPoint":"failCommand","mode":"off"})
+        .await
+        .unwrap();
+    result.unwrap();
+    f.db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI disposable replica set"]
+async fn lease_write_refuses_numeric_lookalikes_and_array_fences() {
+    let f = Fixture::new().await;
+    let lease = f
+        .first
+        .claim(&f.id)
+        .await
+        .unwrap()
+        .unwrap()
+        .lease()
+        .unwrap();
+    let row = f
+        .rows()
+        .find_one(doc! {"_id": &f.id})
+        .await
+        .unwrap()
+        .unwrap();
+    let fence = row
+        .get_document("op_lease")
+        .unwrap()
+        .get_i64("op_fence")
+        .unwrap();
+    for wrong in [
+        Bson::Double(fence as f64),
+        Bson::Array(vec![Bson::Int64(fence)]),
+    ] {
+        f.set(doc! {"op_lease.op_fence": wrong}).await;
+        assert!(f.first.renew(&lease).await.is_err());
+    }
+    f.db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI disposable replica set"]
 async fn delayed_lifecycle_renewal_cannot_revive_lease_after_server_expiry() {
     let f = Fixture::new().await;
     let lease = f

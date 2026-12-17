@@ -57,27 +57,39 @@ pub(in crate::store) async fn seal_in_transaction_with_sandbox(
     request: &RetireRequest<'_>,
     reject_retained_transition: bool,
 ) -> Result<(RetirementOutcome, Sandbox), ApplyError> {
-    let mut prepared = match scope
+    let prepared = match scope
         .prepare_retirement_seal(store, request, reject_retained_transition)
         .await?
     {
         ControlFlow::Break(outcome) => return Ok(outcome),
         ControlFlow::Continue(prepared) => prepared,
     };
-    let inventory = seal_children_and_inventory(
-        store,
-        scope,
-        &prepared.previous,
-        &prepared.origin,
-        &prepared.now,
-        request.now_ms,
-        request.member,
-        &mut prepared.prefetch,
-    )
-    .await?;
-    scope
-        .finish_retirement_seal(store, prepared, inventory)
+    prepared
+        .finish(store, scope, request.now_ms, request.member)
         .await
+}
+
+impl PendingSeal {
+    pub(in crate::store) async fn finish(
+        mut self,
+        store: &MongoSandboxStore,
+        scope: &mut TransactionScope<'_>,
+        now_ms: i64,
+        member: &str,
+    ) -> Result<(RetirementOutcome, Sandbox), ApplyError> {
+        let inventory = seal_children_and_inventory(
+            store,
+            scope,
+            &self.previous,
+            &self.origin,
+            &self.now,
+            now_ms,
+            member,
+            &mut self.prefetch,
+        )
+        .await?;
+        scope.finish_retirement_seal(store, self, inventory).await
+    }
 }
 
 pub(in crate::store) async fn seal_in_transaction_with_claim(
@@ -138,7 +150,7 @@ pub(in crate::store) async fn prepare_seal_with_claim(
     reject_retained_transition: bool,
     folded_claim: Option<&FoldedClaim<'_>>,
 ) -> Result<PreparedSeal, ApplyError> {
-    let (parent, prefetch) = Parent::load_for_seal_with_claim(
+    let (mut parent, prefetch) = Parent::load_for_seal_with_claim(
         store,
         tx,
         request.sandbox_id,
@@ -199,6 +211,19 @@ pub(in crate::store) async fn prepare_seal_with_claim(
                     != FenceCheck::Current
             {
                 return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+            }
+            // A legacy operator could commit Retiring before sealing its children.
+            // Complete that admission under its original lease in this transaction.
+            if parent.status == SandboxStatus::Retiring && !parent.row.contains_key(SEAL) {
+                let pending = operator_recovery::prepare_unsealed(
+                    store,
+                    tx,
+                    parent,
+                    prefetch,
+                    request.now_ms,
+                )
+                .await?;
+                return Ok(PreparedSeal::Pending(Box::new(pending)));
             }
             let receipt =
                 Seal::read(&parent.row, request.sandbox_id, request.owner, lease)?.receipt;
@@ -270,6 +295,17 @@ pub(in crate::store) async fn prepare_seal_with_claim(
     let origin = origin(&receipt, lease.op_fence);
 
     let mut fields = status_fields(&parent, SandboxStatus::Retiring, &now)?;
+    // Adoption can finish before Create binds its Home. Preserve the same
+    // validated receipt in both the parent write and the returned aggregate.
+    if let Some(home) = crate::store::warm_pools_v2::detached_home::unbound_for_retirement(
+        &parent.row,
+        &parent.aggregate,
+    )
+    .map_err(ApplyError::Domain)?
+    {
+        fields.insert("record.lifecycle.home", encode(&home)?);
+        parent.aggregate.lifecycle.home = Some(Box::new(home));
+    }
     fields.extend(doc! {
         "owner_slot_released": true,
         "shard_id": i32::from(sandbox_shard_id(request.sandbox_id.as_str())),
@@ -347,6 +383,7 @@ pub(in crate::store) async fn prepare_seal_with_claim(
                 owner: request.owner.clone(),
                 previous_status: parent.status,
                 current_fence,
+                admission_guard: Document::new(),
                 previous_seq,
                 set_fields: fields,
                 unset_fields,

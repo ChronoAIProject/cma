@@ -162,6 +162,7 @@ async fn retained_launch_provisions_its_pinned_runtime_after_republish() {
     let mut content = retained.revision.content.clone();
     let profile = &retained.profiles.agent.content;
     content.target.inline = Some(TriggerInlineTarget {
+        machine_included: false,
         image: Some(TriggerImage {
             id: "retained-image".into(),
             version: Some("retained-version".into()),

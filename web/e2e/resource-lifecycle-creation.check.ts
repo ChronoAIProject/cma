@@ -105,7 +105,8 @@ for (const viewport of lifecycleViewports) {
     // This action has a real parent and a modal; global New agent is a page.
     await page.goto(`/sandboxes/${boundary.sandbox.id}`);
     await page.getByRole('tab', { name: 'Machine', exact: true }).click();
-    const open = page.getByRole('button', { name: 'New workspace', exact: true });
+    const workspaces = page.getByRole('region', { name: 'Workspaces', exact: true });
+    const open = workspaces.getByRole('button', { name: 'Add workspace', exact: true });
     await open.click();
     const dialog = page.getByRole('dialog', { name: 'New workspace', exact: true });
     await expect(dialog.locator('.modal__body')).toBeVisible();
@@ -151,7 +152,8 @@ for (const width of [390, 1600]) {
       await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
       await page.goto(`/sandboxes/${boundary.sandbox.id}`);
       await page.getByRole('tab', { name: 'Machine', exact: true }).click();
-      await page.getByRole('button', { name: 'New workspace', exact: true }).click();
+      const workspaces = page.getByRole('region', { name: 'Workspaces', exact: true });
+      await workspaces.getByRole('button', { name: 'Add workspace', exact: true }).click();
       const dialog = page.getByRole('dialog', { name: 'New workspace', exact: true });
       const name = dialog.getByRole('textbox', { name: 'Workspace name' });
       const source = dialog.getByRole('button', { name: 'Workspace source' });
@@ -243,7 +245,9 @@ for (const layout of limitFocusLayouts) {
     const register = page.getByRole('button', { name: 'Create account', exact: true });
     const recheck = page.getByRole('button', { name: 'Check account options' });
     const start = page.getByRole('button', { name: 'Try it', exact: true });
-    await expect(page.getByRole('alert')).toContainText(/Too many requests.*Try again after.*UTC/);
+    await expect(page.getByRole('main').getByRole('alert')).toContainText(
+      /Too many requests.*Try again after.*UTC/,
+    );
     await expect(register).toHaveCount(0);
     await expect(recheck).toBeDisabled();
     await expect(start).toBeDisabled();

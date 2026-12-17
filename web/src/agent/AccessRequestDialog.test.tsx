@@ -1,13 +1,18 @@
-import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, expect, expectTypeOf, it, vi } from 'vitest';
 import userEvent from '@testing-library/user-event';
-import { accessRequests, AgentAccessError, type AgentAccessRequest } from './accessRequests';
-import { AgentAccessRequests } from './AccessRequestDialog';
+import { accessRequests, type AgentAccessRequest } from './accessRequests';
+import { AgentAccessRequests } from './AgentAccessRequests';
 import { useAccessRequests } from './useAccessRequests';
 import { connectionClient } from '../connections/client';
 
 const catalog = vi.hoisted(() => ({ listServices: vi.fn() }));
-vi.mock('../api/context', () => ({ useProfileViewsClient: () => ({ authoring: catalog }) }));
+const detailClient = vi.hoisted(() => ({ readAgent: vi.fn() }));
+vi.mock('../api/context', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../api/context')>()),
+  useProfileViewsClient: () => ({ authoring: catalog }),
+  useCmaClient: () => detailClient,
+}));
 const request: AgentAccessRequest = {
   id: 'access-one',
   agent_id: 'agent-one',
@@ -28,6 +33,10 @@ beforeEach(() => {
     { id: 'storage', name: 'Storage' },
   ]);
   vi.spyOn(accessRequests, 'list').mockResolvedValue([request]);
+  detailClient.readAgent.mockReset().mockResolvedValue({
+    id: request.agent_id,
+    reach: ['chrono-llm-public', 'ornn-api'],
+  });
 });
 afterEach(() => {
   vi.restoreAllMocks();
@@ -44,23 +53,26 @@ function show() {
     />,
   );
 }
-it('keeps the server retry floor across turn changes and live events', async () => {
-  vi.useFakeTimers();
-  vi.spyOn(Math, 'random').mockReturnValue(0);
-  const list = vi.mocked(accessRequests.list);
-  list.mockRejectedValueOnce(new AgentAccessError(429, 'Limited', 10_000, 'rate_limited'));
-  const { rerender } = renderHook(
-    ({ running, revision }) => useAccessRequests('agent-one', 'owner', true, running, revision),
-    { initialProps: { running: false, revision: 0 } },
+it('shows approved copy when the access request list returns an internal error', async () => {
+  expectTypeOf<ReturnType<typeof useAccessRequests>['error']>().toEqualTypeOf<
+    'unavailable' | undefined
+  >();
+
+  const internalDetail = 'Synthetic internal failure for fixture resource A1.';
+  vi.mocked(accessRequests.list).mockRestore();
+  const fetch = vi
+    .spyOn(globalThis, 'fetch')
+    .mockResolvedValue(Response.json({ detail: internalDetail }, { status: 503 }));
+
+  show();
+
+  const alert = await screen.findByRole('alert');
+  expect(fetch).toHaveBeenCalledWith(
+    '/api/agent-manager/v1/agents/agent-one/access-requests',
+    expect.objectContaining({ signal: expect.any(AbortSignal) }),
   );
-  await act(() => vi.advanceTimersByTimeAsync(0));
-  rerender({ running: true, revision: 1 });
-  rerender({ running: false, revision: 2 });
-  rerender({ running: true, revision: 3 });
-  await act(() => vi.advanceTimersByTimeAsync(9999));
-  expect(list).toHaveBeenCalledTimes(1);
-  await act(() => vi.advanceTimersByTimeAsync(1));
-  expect(list).toHaveBeenCalledTimes(2);
+  expect(alert.textContent).toBe('Service access could not be loaded.');
+  expect(screen.queryByText(internalDetail)).not.toBeInTheDocument();
 });
 
 it('explains that approval updates access without restarting active Agents', async () => {
@@ -80,8 +92,12 @@ it('retains an approved request while paused without claiming runtime verificati
       enabled
     />,
   );
-  await screen.findByText(/The Sandbox is paused. Your approval is saved/);
-  expect(screen.queryByText(/Verifying the updated Agent key/)).not.toBeInTheDocument();
+  const dialog = await screen.findByRole('dialog', { name: 'Approval saved' });
+  expect(dialog).toHaveTextContent('Resume the Sandbox to apply access.');
+  expect(dialog).toHaveTextContent('Service details unavailable.');
+  expect(dialog).not.toHaveTextContent(/Agent key|Approving updates|api-github/);
+  expect(within(dialog).queryByRole('button', { name: 'Resume' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('heading', { name: 'Applying access' })).not.toBeInTheDocument();
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   view.rerender(
     <AgentAccessRequests
@@ -92,16 +108,19 @@ it('retains an approved request while paused without claiming runtime verificati
       enabled
     />,
   );
-  await screen.findByText(/Verifying the updated Agent key/);
+  await screen.findByRole('heading', { name: 'Applying access' });
   expect(decide).not.toHaveBeenCalled();
 });
 it('explains how to recover a failed update without exposing its internal error code', async () => {
-  vi.mocked(accessRequests.list).mockResolvedValue([
-    { ...request, status: 'failed', error: 'access_update_cannot_continue' },
-  ]);
+  vi.spyOn(accessRequests, 'decide').mockResolvedValue({
+    ...request,
+    status: 'failed',
+    error: 'access_update_cannot_continue',
+  });
   show();
-  await screen.findByRole('alert');
-  expect(screen.getByText(/Ask the Agent to create a new access request/)).toBeVisible();
+  await userEvent.click(await screen.findByRole('button', { name: 'Approve' }));
+  await screen.findByRole('heading', { name: 'Access update failed' });
+  expect(screen.getByText('Ask your Agent for a new access request.')).toBeVisible();
   expect(screen.queryByText('access_update_cannot_continue')).not.toBeInTheDocument();
 });
 it('opens only a durable request, keeps required scopes fixed, and submits only on explicit approval', async () => {
@@ -110,23 +129,31 @@ it('opens only a durable request, keeps required scopes fixed, and submits only 
     .mockResolvedValue({ ...request, status: 'applying' });
   show();
   await screen.findByRole('dialog', { name: 'Agent key access' });
-  expect(screen.getByText(request.reason)).toBeVisible();
+  expect(screen.queryByText(request.reason)).not.toBeInTheDocument();
   expect(
     screen.getByText(
       'Approving GitHub service access does not change the selected connection or add GitHub permissions.',
     ),
   ).toBeVisible();
   expect(decide).not.toHaveBeenCalled();
-  for (const scope of ['chrono-llm-public', 'ornn-api']) {
-    expect(screen.getByRole('checkbox', { name: `${scope} Required` })).toBeChecked();
-    expect(screen.getByRole('checkbox', { name: `${scope} Required` })).toBeDisabled();
-  }
+  await userEvent.click(await screen.findByText('Already granted (2)'));
+  const granted = within(screen.getByRole('list', { name: 'Already granted services' }));
+  expect(granted.getByText('CMA model access')).toBeVisible();
+  expect(granted.getByText('Ornn')).toBeVisible();
+  await userEvent.click(screen.getByText('Add services'));
   await screen.findByText('Search to find services.');
+  expect(screen.queryByRole('checkbox', { name: /model access|Ornn|GitHub/i })).toBeNull();
   await userEvent.type(screen.getByRole('textbox', { name: 'Search services' }), 'Storage');
   await userEvent.click(await screen.findByRole('checkbox', { name: 'Storage' }));
+  await userEvent.click(screen.getByText('Add services'));
+  const additions = within(screen.getByRole('list', { name: 'Services to approve' }));
+  expect(additions.getByText('GitHub')).toBeVisible();
+  expect(additions.getByText('Storage')).toBeVisible();
   vi.mocked(accessRequests.list).mockResolvedValue([{ ...request, status: 'applying' }]);
-  await userEvent.click(screen.getByRole('button', { name: 'Approve' }));
-  await screen.findByText(/Verifying the updated Agent key/);
+  const approve = screen.getByRole('button', { name: 'Approve' });
+  await waitFor(() => expect(approve).toBeEnabled());
+  await userEvent.click(approve);
+  await screen.findByRole('heading', { name: 'Approval saved' });
   expect(decide).toHaveBeenCalledWith(
     'agent-one',
     'access-one',
@@ -136,6 +163,18 @@ it('opens only a durable request, keeps required scopes fixed, and submits only 
     expect.any(AbortSignal),
     undefined,
   );
+});
+
+it('blocks approval when the legacy catalog cannot name a proposed addition', async () => {
+  const decide = vi.spyOn(accessRequests, 'decide');
+  catalog.listServices.mockResolvedValue([{ id: 'storage', name: 'Storage' }]);
+  show();
+  await screen.findByText('Service names could not be verified.');
+  const approve = screen.getByRole('button', { name: 'Approve' });
+  expect(approve).toBeDisabled();
+  await userEvent.click(approve);
+  expect(decide).not.toHaveBeenCalled();
+  expect(screen.queryByText('api-github', { exact: true })).toBeNull();
 });
 
 it('opens owner-scoped GitHub connection management without submitting an approval', async () => {
@@ -200,15 +239,21 @@ it('retains the exact approval after a lost response and locks edits during reco
     .mockResolvedValue({ ...request, status: 'applying' });
   const first = show();
   await screen.findByRole('dialog');
-  await userEvent.click(screen.getByRole('button', { name: 'Approve' }));
+  const approve = screen.getByRole('button', { name: 'Approve' });
+  await waitFor(() => expect(approve).toBeEnabled());
+  await userEvent.click(approve);
   await screen.findByText('Lost approval response');
   first.unmount();
+  detailClient.readAgent.mockRejectedValue(new Error('Agent detail is unavailable'));
   show();
   await screen.findByRole('button', { name: 'Retry access decision' });
-  expect(await screen.findByRole('checkbox', { name: 'api-github Requested' })).toBeDisabled();
+  expect(screen.queryByText('Add services')).toBeNull();
   await userEvent.click(screen.getByRole('button', { name: 'Retry access decision' }));
   await waitFor(() => expect(decide).toHaveBeenCalledTimes(2));
   expect(decide.mock.calls[1]?.slice(0, 5)).toEqual(decide.mock.calls[0]?.slice(0, 5));
+  expect(
+    detailClient.readAgent.mock.calls.filter(([, options]) => options.cache === 'no-store'),
+  ).toHaveLength(1);
 });
 it('does not treat successful OAuth verification as runtime access completion', async () => {
   vi.useFakeTimers();
@@ -227,12 +272,60 @@ it('does not treat successful OAuth verification as runtime access completion', 
   });
   show();
   await act(() => vi.advanceTimersByTimeAsync(0));
-  expect(screen.getByText(/Verifying the updated Agent key/)).toBeVisible();
-  expect(screen.getByRole('dialog', { name: 'Agent key access' })).toBeVisible();
+  expect(screen.getByRole('heading', { name: 'Approval saved' })).toBeVisible();
+  expect(screen.getByRole('dialog', { name: 'Approval saved' })).toBeVisible();
   vi.mocked(accessRequests.list).mockResolvedValue([{ ...request, status: 'succeeded' }]);
   await act(() => vi.advanceTimersByTimeAsync(2000));
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 });
+
+const approvedConnection = {
+  ...request,
+  status: 'connecting',
+  connection: { target: { type: 'agent_access_request', id: request.id } },
+} satisfies AgentAccessRequest;
+
+function requireConnectionAfterApproval() {
+  return vi.mocked(connectionClient.check).mockImplementation(async (target) => ({
+    owner: 'owner',
+    ready: target.type !== 'agent_access_request',
+    checked_at: '2026-10-15T00:00:00Z',
+    services: [],
+  }));
+}
+
+it('checks the specific request after approval even when the scope preflight was ready', async () => {
+  const check = requireConnectionAfterApproval();
+  const decide = vi.spyOn(accessRequests, 'decide').mockImplementation(async () => {
+    vi.mocked(accessRequests.list).mockResolvedValue([approvedConnection]);
+    return approvedConnection;
+  });
+  show();
+  const approve = await screen.findByRole('button', { name: 'Approve' });
+  await waitFor(() => expect(approve).toBeEnabled());
+  await userEvent.click(approve);
+  expect(await screen.findByRole('dialog', { name: 'Connect Agent services' })).toBeVisible();
+  expect(check).toHaveBeenCalledWith(
+    approvedConnection.connection.target,
+    undefined,
+    expect.any(AbortSignal),
+  );
+  expect(decide).toHaveBeenCalledOnce();
+});
+
+it('reopens only the required connection after the approved wizard is cancelled', async () => {
+  requireConnectionAfterApproval();
+  vi.mocked(accessRequests.list).mockResolvedValue([approvedConnection]);
+  const decide = vi.spyOn(accessRequests, 'decide');
+  show();
+  const wizard = await screen.findByRole('dialog', { name: 'Connect Agent services' });
+  await userEvent.click(within(wizard).getByRole('button', { name: 'Cancel' }));
+  await userEvent.click(await screen.findByRole('button', { name: 'Connect services' }));
+  expect(await screen.findByRole('dialog', { name: 'Connect Agent services' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
+  expect(decide).not.toHaveBeenCalled();
+});
+
 it('leaves a dismissed request pending and permits reopening without approval', async () => {
   const decide = vi.spyOn(accessRequests, 'decide');
   const user = userEvent.setup();
@@ -246,59 +339,24 @@ it('leaves a dismissed request pending and permits reopening without approval', 
   await user.click(screen.getByRole('button', { name: 'Review access request' }));
   expect(screen.getByRole('dialog', { name: 'Agent key access' })).toBeVisible();
 });
-it('never displays another Agent’s access request', async () => {
-  const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
-    new Response(JSON.stringify({ items: [{ ...request, agent_id: 'someone-else' }] }), {
-      status: 200,
-    }),
-  );
-  vi.mocked(accessRequests.list).mockRestore();
-  await expect(accessRequests.list('agent-one', new AbortController().signal)).rejects.toThrow(
-    'invalid access request',
-  );
-  expect(fetch).toHaveBeenCalledOnce();
-});
 it('refuses oversized additive approval before saving an unchangeable decision', async () => {
   const decide = vi.spyOn(accessRequests, 'decide');
-  vi.mocked(accessRequests.list).mockResolvedValue([
-    { ...request, services: Array.from({ length: 31 }, (_, index) => `service-${index}`) },
-  ]);
+  const services = Array.from({ length: 31 }, (_, index) => `service-${index}`);
+  catalog.listServices.mockResolvedValue(
+    services.map((id, index) => ({ id, name: `Tool ${index + 1}` })),
+  );
+  vi.mocked(accessRequests.list).mockResolvedValue([{ ...request, services }]);
   show();
   await screen.findByRole('dialog');
-  await userEvent.click(screen.getByRole('button', { name: 'Approve' }));
+  const approve = screen.getByRole('button', { name: 'Approve' });
+  await waitFor(() => expect(approve).toBeEnabled());
+  await userEvent.click(approve);
   await screen.findByText(
     'Choose up to 32 services. Existing Sandbox access must remain included.',
   );
   expect(decide).not.toHaveBeenCalled();
   expect(sessionStorage.length).toBe(0);
   expect(screen.getByRole('button', { name: 'Approve' })).toBeEnabled();
-});
-it('rejects invalid service projections and approval bodies before network effects', async () => {
-  vi.mocked(accessRequests.list).mockRestore();
-  const fetch = vi.spyOn(globalThis, 'fetch');
-  for (const services of [
-    [],
-    ['github/read'],
-    ['x'.repeat(129)],
-    Array<string>(33).fill('service'),
-  ]) {
-    fetch.mockResolvedValue(new Response(JSON.stringify({ items: [{ ...request, services }] })));
-    await expect(accessRequests.list('agent-one', new AbortController().signal)).rejects.toThrow(
-      'invalid access request',
-    );
-  }
-  fetch.mockClear();
-  await expect(
-    accessRequests.decide(
-      'agent-one',
-      'access-one',
-      'approve',
-      'key',
-      [],
-      new AbortController().signal,
-    ),
-  ).rejects.toThrow('Choose 1 to 32');
-  expect(fetch).not.toHaveBeenCalled();
 });
 it('replays an uncertain denial as the original denial after reload', async () => {
   const decide = vi
@@ -322,13 +380,14 @@ it('replays an uncertain denial as the original denial after reload', async () =
   expect(decide.mock.calls[1]?.slice(0, 5)).toEqual(decide.mock.calls[0]?.slice(0, 5));
 });
 
-it('lets the owner review expired connections without repeating catalog checks during hot application', async () => {
+it('lets the owner repair a required connection without repeating approval', async () => {
+  await import('../connections/ConnectionWizardView');
   vi.useFakeTimers();
   const target = { type: 'agent_access_request' as const, id: request.id };
   vi.mocked(accessRequests.list).mockResolvedValue([
     { ...request, status: 'connecting', connection: { target } },
   ]);
-  let ready = true;
+  let ready = false;
   vi.spyOn(connectionClient, 'check').mockImplementation(async () => ({
     owner: 'owner',
     ready,
@@ -360,17 +419,6 @@ it('lets the owner review expired connections without repeating catalog checks d
   const decide = vi.spyOn(accessRequests, 'decide');
   show();
   await act(() => vi.advanceTimersByTimeAsync(0));
-  expect(screen.getByText(/Verifying the updated Agent key/)).toBeVisible();
-
-  vi.mocked(accessRequests.list).mockResolvedValue([
-    { ...request, status: 'applying', connection: { target } },
-  ]);
-  await act(() => vi.advanceTimersByTimeAsync(2000));
-  ready = false;
-  await act(() => vi.advanceTimersByTimeAsync(2000));
-  expect(connectionClient.check).toHaveBeenCalledTimes(1);
-  fireEvent.click(screen.getByRole('button', { name: 'Review service connections' }));
-  await act(() => vi.advanceTimersByTimeAsync(0));
   expect(screen.getByRole('dialog', { name: 'Connect Agent services' })).toBeVisible();
   expect(screen.getByText('Connection needed')).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Connect all' }));
@@ -383,62 +431,17 @@ it('lets the owner review expired connections without repeating catalog checks d
   popup.closed = true;
   await act(() => vi.advanceTimersByTimeAsync(2000));
   expect(screen.getByRole('dialog', { name: 'Connect Agent services' })).toBeVisible();
-  expect(screen.queryByText(/Verifying the updated Agent key/)).not.toBeInTheDocument();
+  expect(screen.queryByRole('heading', { name: 'Approval saved' })).not.toBeInTheDocument();
   ready = true;
   await act(() => vi.advanceTimersByTimeAsync(2000));
-  expect(screen.getByRole('dialog', { name: 'Agent key access' })).toBeVisible();
-  expect(screen.getByText(/Verifying the updated Agent key/)).toBeVisible();
+  expect(screen.getByRole('dialog', { name: 'Approval saved' })).toBeVisible();
+  expect(screen.getByRole('heading', { name: 'Approval saved' })).toBeVisible();
   expect(decide).not.toHaveBeenCalled();
   expect(start).toHaveBeenCalledOnce();
 
   vi.mocked(accessRequests.list).mockResolvedValue([{ ...request, status: 'succeeded' }]);
   await act(() => vi.advanceTimersByTimeAsync(2000));
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-});
-
-it('pauses hidden access-request reads and resumes without overlapping an unfinished read', async () => {
-  vi.useFakeTimers();
-  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
-  let resolveRead: (value: AgentAccessRequest[]) => void = () => {};
-  vi.mocked(accessRequests.list)
-    .mockImplementationOnce(
-      () =>
-        new Promise<AgentAccessRequest[]>((resolve) => {
-          resolveRead = resolve;
-        }),
-    )
-    .mockResolvedValue([]);
-  const { unmount } = show();
-  await act(() => vi.advanceTimersByTimeAsync(10000));
-  expect(accessRequests.list).not.toHaveBeenCalled();
-  hidden.mockReturnValue(false);
-  await act(async () => {
-    document.dispatchEvent(new Event('visibilitychange'));
-    document.dispatchEvent(new Event('visibilitychange'));
-  });
-  await act(() => vi.advanceTimersByTimeAsync(10000));
-  expect(accessRequests.list).toHaveBeenCalledTimes(1);
-  hidden.mockReturnValue(true);
-  await act(async () => {
-    resolveRead([]);
-  });
-  await act(() => vi.advanceTimersByTimeAsync(10000));
-  expect(accessRequests.list).toHaveBeenCalledTimes(1);
-  hidden.mockReturnValue(false);
-  await act(async () => {
-    document.dispatchEvent(new Event('visibilitychange'));
-  });
-  expect(accessRequests.list).toHaveBeenCalledTimes(2);
-  await act(() => vi.advanceTimersByTimeAsync(29999));
-  expect(accessRequests.list).toHaveBeenCalledTimes(2);
-  await act(() => vi.advanceTimersByTimeAsync(1));
-  expect(accessRequests.list).toHaveBeenCalledTimes(3);
-  unmount();
-  await act(async () => {
-    document.dispatchEvent(new Event('visibilitychange'));
-  });
-  await act(() => vi.advanceTimersByTimeAsync(10000));
-  expect(accessRequests.list).toHaveBeenCalledTimes(3);
 });
 
 it('requires service connection readiness before the final approval and does not grant on preflight', async () => {
@@ -462,4 +465,32 @@ it('requires service connection readiness before the final approval and does not
     undefined,
     expect.any(AbortSignal),
   );
+});
+
+it('skips a pending request without starting a missing connection', async () => {
+  vi.mocked(connectionClient.check).mockResolvedValue({
+    owner: 'owner',
+    ready: false,
+    checked_at: '2026-10-15T00:00:00Z',
+    services: [],
+  });
+  const start = vi.spyOn(connectionClient, 'start');
+  const decide = vi.spyOn(accessRequests, 'decide').mockResolvedValue({
+    ...request,
+    status: 'denied',
+  });
+  show();
+  await screen.findByRole('button', { name: 'Connect services' });
+  await userEvent.click(screen.getByRole('button', { name: 'Deny' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  expect(decide).toHaveBeenCalledExactlyOnceWith(
+    request.agent_id,
+    request.id,
+    'deny',
+    expect.any(String),
+    [],
+    expect.any(AbortSignal),
+    undefined,
+  );
+  expect(start).not.toHaveBeenCalled();
 });

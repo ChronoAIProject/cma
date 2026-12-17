@@ -8,19 +8,19 @@ use crate::sandbox::worker::fenced_timeout::{
     Confirmed, OperationContext, QuiescenceProof, RollbackCause,
 };
 use crate::sandbox::worker::native_create::{CreateRollbackReceipt, CreateStartup};
-use crate::store::sandbox_mongo::{
-    commit_transaction, start_transaction, CommitOutcome, MongoSandboxStore,
-};
+use crate::store::agent_log_segments::transaction_scope::TransactionScope;
+use crate::store::sandbox_mongo::{commit_transaction, CommitOutcome, MongoSandboxStore};
 use crate::store::sandbox_transactions::ApplyError;
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use cma_am_mongo_primitives::guarded::{
-    check_fence, transition_with_fence_where, FenceCheck, GuardedWriteError, TransitionOutcome,
+    lifecycle_admission_filter, transition_with_fence_where, FenceCheck, GuardedWriteError,
+    TransitionOutcome,
 };
 use layer2_core::sandbox::agent_io::{CommandFailure, CommandFailureCode};
 use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::{
-    AgentOrigin, AgentStatus, Sandbox, SandboxOrigin, SandboxStatus, SandboxStoreError,
-    TypedFailure, WorkspaceStatus, WorktreeStatus,
+    AgentLogEntry, AgentLogKind, AgentOrigin, AgentStatus, Sandbox, SandboxEventKind,
+    SandboxOrigin, SandboxStatus, SandboxStoreError, TypedFailure, WorkspaceStatus, WorktreeStatus,
 };
 use mongodb::{
     bson::{doc, Document},
@@ -37,14 +37,12 @@ fn unavailable(error: mongodb::error::Error) -> SandboxStoreError {
 /// Lock the same owner admission row before publishing a create slot release.
 async fn guard_rollback_snapshot(
     store: &MongoSandboxStore,
-    session: &mut ClientSession,
+    scope: &mut TransactionScope<'_>,
     parent: &Sandbox,
 ) -> Result<Document, ApplyError> {
     let conflict = || ApplyError::Domain(SandboxStoreError::Conflict);
-    let row = store
-        .sandboxes
-        .find_one(doc! {"_id": parent.id.as_str()})
-        .session(&mut *session)
+    let row = scope
+        .find_one(&store.sandboxes, doc! {"_id": parent.id.as_str()})
         .await
         .map_err(ApplyError::Driver)?
         .ok_or_else(conflict)?;
@@ -58,13 +56,12 @@ async fn guard_rollback_snapshot(
         {
             return Err(conflict());
         }
-        let owner = store
-            .sandbox_admissions
+        let owner = scope
             .update_one(
+                &store.sandbox_admissions,
                 doc! {"_id": parent.owner.as_str()},
                 doc! {"$inc": {"fence": 1_i64}},
             )
-            .session(&mut *session)
             .await
             .map_err(ApplyError::Driver)?;
         if owner.matched_count != 1 {
@@ -80,7 +77,12 @@ async fn guard_rollback_snapshot(
 }
 
 impl CreateStartup {
-    fn agent_guard(&self, parent: &Sandbox) -> Result<Document, ApplyError> {
+    pub(crate) fn failed_child(
+        &self,
+        parent: &Sandbox,
+        failure: &TypedFailure,
+        at: &str,
+    ) -> Result<layer2_core::sandbox::Agent, SandboxStoreError> {
         let agent = &self.agent;
         if agent.sandbox_id != parent.id
             || agent.owner != parent.owner
@@ -95,10 +97,35 @@ impl CreateStartup {
                 .is_some_and(|receipt| receipt.envelope.agent_id != agent.id)
             || (self.receipt.is_none() && self.hold.is_some())
         {
-            return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+            return Err(SandboxStoreError::Conflict);
         }
-        mongodb::bson::serialize_to_document(&self.lease)
-            .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))
+        let corrupt = |error: layer2_core::sandbox::SandboxModelError| {
+            SandboxStoreError::Corrupt(error.to_string())
+        };
+        let mut failed = agent.clone();
+        let mut reason = failure.clone();
+        if parent
+            .operation_lease()
+            .is_some_and(|lease| lease.op_kind == MajorOpKind::ProvisionSandbox)
+        {
+            if self.lease.owner_member != crate::store::agents::STARTUP_UNCLAIMED
+                || !agent.has_no_runtime_effects()
+            {
+                return Err(SandboxStoreError::Conflict);
+            }
+            reason.class = "agent_parent_failed".into();
+        }
+        if let Some(first) = &mut failed.conversation.first_message {
+            first.fail_startup(at.into()).map_err(corrupt)?;
+        }
+        failed.work.settle(at.into());
+        failed.fail(reason, at.into()).map_err(corrupt)?;
+        failed.conversation.last_seq = failed
+            .conversation
+            .last_seq
+            .checked_add(1)
+            .ok_or(SandboxStoreError::SequenceConflict)?;
+        Ok(failed)
     }
 }
 
@@ -209,32 +236,28 @@ impl MongoSandboxStore {
             }
             return Ok(settled);
         }
-        start_transaction(&mut session).await.map_err(unavailable)?;
-        let result = async {
-            let fence = check_fence(
-                &self.sandboxes,
-                &mut session,
-                parent.id.as_str(),
-                ctx.lease.op_fence,
-            )
+        let mut scope = TransactionScope::start(&mut session)
             .await
-            .map_err(|error| match error {
-                GuardedWriteError::Mongo(error) => ApplyError::Driver(error),
-                GuardedWriteError::Invalid(message) => {
-                    ApplyError::Domain(SandboxStoreError::Corrupt(message))
-                }
-            })?;
+            .map_err(unavailable)?;
+        let result = async {
+            let fence = scope
+                .check_lifecycle_fence(&self.sandboxes, parent.id.as_str(), ctx.lease.op_fence)
+                .await
+                .map_err(|error| match error {
+                    GuardedWriteError::Mongo(error) => ApplyError::Driver(error),
+                    GuardedWriteError::Invalid(message) => {
+                        ApplyError::Domain(SandboxStoreError::Corrupt(message))
+                    }
+                })?;
             match fence {
                 FenceCheck::StaleFence => return Ok(Confirmed::StaleFence),
                 FenceCheck::Superseded => return Ok(Confirmed::Superseded),
                 FenceCheck::Current => {}
             }
-            let persisted = guard_rollback_snapshot(self, &mut session, parent).await?;
+            let persisted = guard_rollback_snapshot(self, &mut scope, parent).await?;
             let _ = replay::validate_cleanup(&persisted, ctx.lease.op_kind, claim_cleanup.as_ref())
                 .map_err(ApplyError::Domain)?;
-            let result = phases
-                .publish_terminal_in_session(&write, &mut session)
-                .await?;
+            let result = scope.publish_sandbox_terminal(&phases, &write).await?;
             if result == Confirmed::Replayed(()) {
                 return replay::confirm_replay(&persisted, &ctx.lease, claim_cleanup.as_ref())
                     .map_err(ApplyError::Domain);
@@ -248,21 +271,36 @@ impl MongoSandboxStore {
             );
             replay::verify_rollback_home(&persisted, parent, &failed, ctx, detached_home.as_ref())
                 .map_err(ApplyError::Domain)?;
+            let workspace_failure = if ctx.lease.op_kind == MajorOpKind::ProvisionSandbox {
+                Box::pin(self.fail_cold_workspace(&mut scope, &persisted, &failed, at)).await?
+            } else {
+                None
+            };
+            let session = scope.release();
             if let Some(startup) = startup.as_ref() {
-                fail_create_startup(
+                Box::pin(fail_create_startup(
                     self,
-                    &mut session,
+                    session,
                     parent,
                     ctx,
                     startup,
                     &failure,
                     &command_failure,
+                ))
+                .await?;
+            } else if let Some(event) = workspace_failure {
+                crate::store::sandbox_events::append_in_transaction(
+                    self,
+                    session,
+                    &parent.id,
+                    at.to_owned(),
+                    event,
                 )
                 .await?;
             }
             record_create_rollback_debts(
                 self,
-                &mut session,
+                session,
                 &failed,
                 ctx,
                 mongodb::bson::DateTime::now().timestamp_millis(),
@@ -270,7 +308,7 @@ impl MongoSandboxStore {
             .await?;
             let event = crate::store::sandbox_events::append_in_transaction(
                 self,
-                &mut session,
+                session,
                 &parent.id,
                 at.to_owned(),
                 layer2_core::sandbox::SandboxEventKind::Failed { failure },
@@ -278,7 +316,7 @@ impl MongoSandboxStore {
             .await?;
             crate::store::sandbox_usage::lifecycle_event(
                 self,
-                &mut session,
+                session,
                 &event,
                 Some(parent.revision),
             )
@@ -332,6 +370,10 @@ struct StartupFailureReceipt<'a> {
     failure: &'a CommandFailure,
 }
 
+#[path = "terminal/children.rs"]
+mod children;
+use children::fail_agent;
+
 async fn fail_create_startup(
     store: &MongoSandboxStore,
     session: &mut ClientSession,
@@ -345,7 +387,6 @@ async fn fail_create_startup(
     let corrupt = |error: &dyn std::fmt::Display| {
         ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string()))
     };
-    let lease = startup.agent_guard(parent)?;
     let agent = &startup.agent;
     let workspace_row =
         startup_row(&store.workspaces, agent.workspace_id.as_str(), session).await?;
@@ -391,14 +432,6 @@ async fn fail_create_startup(
         .map_err(ApplyError::Domain)?;
     let worktree_fields = crate::store::worktrees::worktree_replacement_fields(&worktree)
         .map_err(ApplyError::Domain)?;
-    let mut agent = agent.clone();
-    agent.work.settle(command_failure.at.clone());
-    agent
-        .transition(AgentStatus::Failed, command_failure.at.clone(), None)
-        .map_err(|error| corrupt(&error))?;
-    agent.failure = Some(failure.clone());
-    let fields =
-        crate::store::agents::agent_replacement_fields(&agent).map_err(ApplyError::Domain)?;
     for (collection, row, fence, lease, status, fields) in [
         (
             &store.workspaces,
@@ -415,14 +448,6 @@ async fn fail_create_startup(
             child_lease,
             "creating",
             worktree_fields,
-        ),
-        (
-            &store.agents,
-            &current,
-            startup.lease.op_fence,
-            &lease,
-            "starting",
-            fields,
         ),
     ] {
         let id = row.get_str("_id").map_err(|error| corrupt(&error))?;
@@ -445,24 +470,7 @@ async fn fail_create_startup(
             return Err(conflict());
         }
     }
-    if let Some(receipt) = startup.receipt.as_ref() {
-        store
-            .settle_startup_failure(
-                session,
-                startup.lease.op_fence,
-                receipt,
-                startup.hold.as_deref(),
-                command_failure,
-            )
-            .await
-            .map_err(|error| match error {
-                crate::store::agent_commands::ApplyError::Driver(error) => {
-                    ApplyError::Driver(error)
-                }
-                crate::store::agent_commands::ApplyError::Domain(_) => conflict(),
-            })?;
-    }
-    Ok(())
+    fail_agent(store, session, parent, startup, failure, command_failure).await
 }
 
 async fn startup_row(

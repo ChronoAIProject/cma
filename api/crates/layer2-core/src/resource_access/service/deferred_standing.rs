@@ -46,7 +46,7 @@ impl DeferredOpeningStanding {
         source: Arc<dyn AccountStanding>,
         subject: SubjectId,
         published: Arc<OnceLock<OpeningAccountStanding>>,
-        task: tokio::task::JoinHandle<DeferredStandingOutcome>,
+        task: Option<tokio::task::JoinHandle<DeferredStandingOutcome>>,
     ) -> Self {
         Self {
             source,
@@ -54,7 +54,7 @@ impl DeferredOpeningStanding {
             published,
             consumed: AtomicBool::new(false),
             result: tokio::sync::OnceCell::new(),
-            task: tokio::sync::Mutex::new(Some(task)),
+            task: tokio::sync::Mutex::new(task),
         }
     }
 
@@ -68,7 +68,7 @@ impl DeferredOpeningStanding {
             .get_or_init(|| async {
                 let mut guard = self.task.lock().await;
                 let Some(handle) = guard.as_mut() else {
-                    return Err(AccountDeletionError::Unavailable);
+                    return OpeningAccountStanding::check(&self.source, &self.subject).await;
                 };
                 let output = handle.await;
                 *guard = None;
@@ -118,14 +118,15 @@ fn map_deferred_standing(outcome: DeferredStandingOutcome) -> Result<(), Resourc
 }
 
 impl ResourceAccessService {
-    /// Scope a pre-spawned `OpeningAccountStanding::check` task for this
-    /// request so initial authorization can overlap it with the opening
-    /// resource snapshot and publish the proof into `published`.
+    /// Share one opening check with initial authorization. Without a pre-spawned
+    /// task the check starts at submission, or before returning an invalid request.
     pub async fn scope_deferred_opening_standing<T>(
         source: Arc<dyn AccountStanding>,
         subject: SubjectId,
         published: Arc<OnceLock<OpeningAccountStanding>>,
-        task: tokio::task::JoinHandle<Result<Option<OpeningAccountStanding>, AccountDeletionError>>,
+        task: Option<
+            tokio::task::JoinHandle<Result<Option<OpeningAccountStanding>, AccountDeletionError>>,
+        >,
         future: impl Future<Output = T>,
     ) -> (
         T,
@@ -196,7 +197,7 @@ impl ResourceAccessService {
                 }
                 return self.authorize_binding(context, target, capability).await;
             }
-            // Overlap the pre-spawned opening standing check with the read-only
+            // Overlap the opening standing check with the read-only
             // opening snapshot while preserving strict standing-first error order.
             let (standing_result, local_standing, snapshot_result) = tokio::join!(
                 deferred.resolve(),

@@ -82,7 +82,7 @@ it('decodes actual SSE and snapshot terminals identically and retains original i
     expect(state.recovery).toEqual([
       expect.objectContaining({
         runId: '1',
-        detail: 'This turn reached its time limit and has ended.',
+        detail: 'Review what finished before sending another message.',
         technicalDetails: { category: 'agent_turn_timeout' },
       }),
     ]);
@@ -102,7 +102,9 @@ it('does not replace the committed winner when its cursor is duplicated with con
   };
   expect(foldV2Frame(ended, conflicting, agent)).toBe(ended);
   render(<MessageStream conversation={ended} onApproval={vi.fn()} />);
-  expect(screen.getAllByText('This turn reached its time limit and has ended.')).toHaveLength(1);
+  expect(screen.getAllByText('Review what finished before sending another message.')).toHaveLength(
+    1,
+  );
   expect(screen.queryByRole('button', { name: 'View activity' })).toBeNull();
 });
 
@@ -189,7 +191,7 @@ it.each(['upstream_timeout', 'agent_turn_no_progress', 'approval_timeout', 'runt
   'does not classify %s as a generic server turn timeout',
   (category) => {
     expect(failureMessage(category).detail).not.toBe(
-      'This turn reached its time limit and has ended.',
+      'Review what finished before sending another message.',
     );
   },
 );

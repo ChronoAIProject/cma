@@ -1,4 +1,6 @@
 import { AsyncStatus } from '../ui/AsyncStatus';
+import { useCmaClient } from '../api/context';
+import { checkCreateAccount } from '../auth/createAccount';
 import { useDocumentQuery, useDocumentSearch } from '../data/documents/query';
 import {
   useDocumentCommand,
@@ -6,23 +8,23 @@ import {
   useDocumentRequest,
 } from '../data/documents/requests';
 import { DocsLink } from '../services/DocsLink';
-import { CreationRequestHelp } from './CreationRequestHelp';
-import { DocumentLimitNotice } from './DocumentLimitNotice';
+import { CreationRecoveryNotice } from './CreationRecoveryNotice';
 import { DocumentGallery } from './DocumentGallery';
 import { DocumentDeleteDialog } from './DocumentDeleteDialog';
 import { DocumentQuota, useDocumentQuota } from './DocumentQuota';
 import { documentLimit, documentWriteRefused } from './documentLimits';
-import { downloadDocumentFile } from './documentDownload';
 import {
   blankDocumentMarkdown,
   readCreationRecovery,
   writeCreationRecovery,
+  type CreationRecovery,
 } from './creationRecovery';
 import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { DocumentError, type DocumentsClient, type DocumentView } from '../api/documents';
 import type { AppRoute } from '../routing/routes';
 import { Alert } from '../ui/Alert';
+import styles from './DocumentRegistry.module.css';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
 import { Modal } from '../ui/Modal';
@@ -42,6 +44,7 @@ export function DocumentRegistry({
   readonly canCreate: boolean;
   readonly onNavigate: (route: AppRoute) => void;
 }) {
+  const { readCreateAccount } = useCmaClient();
   const { scope, query } = useLibraryFilters(viewer);
   const normalizedQuery = query.trim();
   const [cursor, setCursor] = useState<string>();
@@ -146,21 +149,45 @@ export function DocumentRegistry({
       key: crypto.randomUUID(),
       startedAt: new Date().toISOString(),
     };
-    const pending = { request: retained, uncertain: true };
-    const storageError = writeCreationRecovery(viewer, pending);
+    const savedBeforeDispatch: CreationRecovery = recovery ?? {
+      request: retained,
+      uncertain: false,
+      unsent: true,
+    };
+    const request = mutation.begin();
+    if (!request) return;
+    const storageError = recovery ? undefined : writeCreationRecovery(viewer, savedBeforeDispatch);
     if (storageError) {
+      request.finish();
       setSaved({ recovery, error: storageError });
       return;
     }
-    const request = mutation.begin();
-    if (!request) return;
-    setSaved({ recovery: pending });
+    setSaved({ recovery: savedBeforeDispatch });
     setCreateError(undefined);
     await perform(async () => {
+      const pending = { request: retained, uncertain: true };
+      let dispatched = false;
       try {
         const document = await runCreate(
-          (options) =>
-            client.create({ title: retained.title, markdown: retained.markdown }, options),
+          async (options) => {
+            await checkCreateAccount(readCreateAccount, viewer, options.signal);
+            options.signal?.throwIfAborted();
+            const latest = readCreationRecovery(viewer);
+            if (latest.recovery?.request.key !== retained.key) {
+              const error =
+                latest.error ?? 'This creation request changed. Reopen Artifacts to continue.';
+              setSaved({ recovery: latest.recovery, error });
+              throw new Error(error);
+            }
+            const storageError = writeCreationRecovery(viewer, pending);
+            if (storageError) {
+              setSaved({ recovery: savedBeforeDispatch, error: storageError });
+              throw new Error(storageError);
+            }
+            dispatched = true;
+            setSaved({ recovery: pending });
+            return client.create({ title: retained.title, markdown: retained.markdown }, options);
+          },
           request.signal,
           retained.key,
         );
@@ -175,6 +202,11 @@ export function DocumentRegistry({
         }
       } catch (cause) {
         if (!request.signal.aborted) {
+          if (!dispatched) {
+            if (cause instanceof Error && cause.name !== 'AbortError')
+              setCreateError(cause.message);
+            return;
+          }
           const status = cause instanceof DocumentError ? cause.status : undefined;
           const failed = {
             request: retained,
@@ -220,14 +252,27 @@ export function DocumentRegistry({
       />
       <DocumentQuota
         {...quota}
+        placement={styles.alertPlacement}
         waitingForDeletion={deletedDocumentId !== undefined}
         onRefresh={refreshQuota}
       />
-      {recoveryError && !create ? <Alert tone="error">{recoveryError}</Alert> : null}
+      {recoveryError && !create ? (
+        <Alert placement={styles.alertPlacement} tone="error">
+          {recoveryError}
+        </Alert>
+      ) : null}
       {intent && !create ? (
-        <Alert tone="warning" title={`Creation request: ${intent.title}`}>
-          {refused ? 'The last attempt was refused.' : 'Creation has not been confirmed.'} Choose
-          Resume creation to return to this request.
+        <Alert
+          placement={styles.alertPlacement}
+          tone="warning"
+          title={`Creation request: ${intent.title}`}
+        >
+          {recovery?.unsent
+            ? 'This request hasn’t been sent.'
+            : refused
+              ? 'The last attempt was refused.'
+              : 'Creation has not been confirmed.'}{' '}
+          Choose Resume creation to return to this request.
         </Alert>
       ) : null}
       <div className="documents-page__filters">
@@ -281,9 +326,11 @@ export function DocumentRegistry({
       </AsyncStatus>
       {error ? (
         <Alert
+          placement={styles.alertPlacement}
           tone="error"
           actions={
             <Button
+              variant="outline"
               size="sm"
               ref={itemRef('retry')}
               onClick={() => {
@@ -319,6 +366,7 @@ export function DocumentRegistry({
           <p>{empty.description}</p>
           {normalizedQuery ? (
             <Button
+              variant="outline"
               size="sm"
               ref={itemRef('clear')}
               onClick={() => replaceLibraryFilters(viewer, { scope, query: '' })}
@@ -329,9 +377,11 @@ export function DocumentRegistry({
         </div>
       ) : null}
       {next ? (
-        <Button disabled={loading} onClick={() => setCursor(next)}>
-          Load more
-        </Button>
+        <div className="documents-page__more">
+          <Button variant="outline" size="sm" disabled={loading} onClick={() => setCursor(next)}>
+            Load more
+          </Button>
+        </div>
       ) : null}
       {deleting ? (
         <DocumentDeleteDialog
@@ -355,7 +405,7 @@ export function DocumentRegistry({
         onClose={() => setCreate(false)}
         footer={
           <>
-            <Button disabled={busy} onClick={() => setCreate(false)}>
+            <Button variant="outline" disabled={busy} onClick={() => setCreate(false)}>
               Cancel
             </Button>
             <Button
@@ -392,65 +442,33 @@ export function DocumentRegistry({
           {intent ? <p id="creation-title-help">The title stays with this request.</p> : null}
           {recoveryError ? <Alert tone="error">{recoveryError}</Alert> : null}
           {busy ? (
-            <Alert tone="info">Sending this creation request. Waiting for confirmation.</Alert>
+            <Alert tone="info">
+              {recovery?.unsent
+                ? 'Checking your signed-in account.'
+                : 'Sending this creation request. Waiting for confirmation.'}
+            </Alert>
           ) : null}
           {new TextEncoder().encode(title.trim()).length > 240 ? (
             <Alert tone="warning">Keep the title within 240 bytes.</Alert>
           ) : null}
-          {intent && !busy ? (
-            <>
-              {recovery?.limit ? (
-                <DocumentLimitNotice
-                  creating
-                  limit={recovery.limit}
-                  reasons={recovery.limitReasons}
-                  onDownload={() =>
-                    downloadDocumentFile({
-                      blob: new Blob([intent.title], { type: 'text/plain;charset=utf-8' }),
-                      filename: 'document-title.txt',
-                    })
-                  }
-                >
-                  <p>Retry uses the same creation request.</p>
-                  {recovery.uncertain ? <p>The original creation is still unconfirmed.</p> : null}
-                </DocumentLimitNotice>
-              ) : (
-                <Alert
-                  tone="error"
-                  title={refused ? 'Creation request refused' : 'Creation not confirmed'}
-                >
-                  {createError ? <p>{createError}</p> : null}
-                  {refused ? (
-                    <p>
-                      This attempt was refused (HTTP {recovery?.status}). Retry uses the same
-                      request.
-                    </p>
-                  ) : (
-                    <p>Creation has not been confirmed. Retry uses the same request.</p>
-                  )}
-                  {refused && recovery?.uncertain ? (
-                    <p>The original creation is still unconfirmed.</p>
-                  ) : null}
-                </Alert>
-              )}
-              <p>You can return to Artifacts in this browser tab to resume this request.</p>
-              {refused && !recovery?.uncertain && !recoveryError ? (
-                <Button
-                  onClick={() => {
-                    const storageError = writeCreationRecovery(viewer);
-                    if (storageError) {
-                      setSaved({ recovery, error: storageError });
-                      return;
+          {recovery && !busy ? (
+            <CreationRecoveryNotice
+              recovery={recovery}
+              createError={createError}
+              onEdit={
+                recoveryError
+                  ? undefined
+                  : () => {
+                      const storageError = writeCreationRecovery(viewer);
+                      if (storageError) {
+                        setSaved({ recovery, error: storageError });
+                        return;
+                      }
+                      setSaved({});
+                      setCreateError(undefined);
                     }
-                    setSaved({});
-                    setCreateError(undefined);
-                  }}
-                >
-                  Edit as a new request
-                </Button>
-              ) : null}
-              <CreationRequestHelp request={intent} status={recovery?.status} refused={refused} />
-            </>
+              }
+            />
           ) : null}
         </div>
       </Modal>

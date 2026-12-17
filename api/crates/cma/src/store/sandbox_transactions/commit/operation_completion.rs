@@ -11,9 +11,7 @@ use crate::store::outbox_debts::{
 #[cfg(test)]
 use crate::store::transaction_terminal::GuardedTerminal;
 use crate::telemetry::work::lifecycle::{record_cas, CasOutcome, CasWorker};
-use cma_am_mongo_primitives::guarded::{
-    check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome,
-};
+use cma_am_mongo_primitives::guarded::{transition_with_fence_where, TransitionOutcome};
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use mongodb::bson::{self, Document};
 use mongodb::ClientSession;
@@ -361,14 +359,8 @@ impl MongoSandboxPhases<'_> {
         session: &mut ClientSession,
     ) -> Result<Confirmed<()>, ApplyError> {
         let collection = &self.store.sandboxes;
-        match check_fence(collection, session, &write.resource_id, write.fence)
-            .await
-            .map_err(guard_error)?
-        {
-            FenceCheck::StaleFence => return Ok(Confirmed::StaleFence),
-            FenceCheck::Superseded => return Ok(Confirmed::Superseded),
-            FenceCheck::Current => {}
-        }
+        // The guarded update checks the fence and classifies a miss before replay.
+        // A separate snapshot read here would race the owner's lease renewal.
         let apply = transition_with_fence_where(
             collection,
             session,

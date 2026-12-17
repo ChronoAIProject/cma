@@ -153,6 +153,75 @@ fn only_the_exact_terminal_prompt_result_can_settle_work() {
 }
 
 #[test]
+fn a_full_admission_history_never_evicts_or_declines_an_unknown_prompt() {
+    let mut state = loaded();
+    for turn in 1..=MAX_TRACKED_PROMPTS {
+        assert!(state.decline_unwritten(PromptIdentity::new("conversation", 1, turn as u64)));
+    }
+    assert!(state.decline_unwritten(PromptIdentity::new("conversation", 1, 1)));
+    let next = PromptIdentity::new("conversation", 1, MAX_TRACKED_PROMPTS as u64 + 1);
+    assert!(!state.decline_unwritten(next.clone()));
+    let frame = json!({"id":next.as_str(), "method":"session/prompt","params":{"sessionId":"conversation"}});
+    assert!(state.input(&serde_json::to_vec(&frame).unwrap()));
+    assert!(matches!(
+        state.native_state,
+        Some(ConfirmedAgentState::Working { .. })
+    ));
+}
+
+#[test]
+fn a_cancel_needs_the_matching_prompt_result_before_another_turn_can_be_observed() {
+    for waiting in [false, true] {
+        let (mut state, prompt) = working();
+        if waiting {
+            output(&mut state, permission(json!(71)));
+        }
+        let pending = state.native_state.clone();
+        let cancel = json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"conversation"}});
+        input(&mut state, cancel.clone());
+        input(&mut state, cancel);
+        let next = PromptIdentity::new("conversation", 1, 2)
+            .as_str()
+            .to_owned();
+        output(
+            &mut state,
+            json!({"id":next,"result":{"stopReason":"cancelled"}}),
+        );
+        assert_eq!(state.native_state, pending);
+        output(
+            &mut state,
+            json!({"id":prompt,"result":{"stopReason":"cancelled"}}),
+        );
+        assert_eq!(state.native_state, Some(ConfirmedAgentState::Idle));
+        input(
+            &mut state,
+            json!({"id":next, "method":"session/prompt", "params":{"sessionId":"conversation"}}),
+        );
+        assert_eq!(
+            state.native_state,
+            Some(ConfirmedAgentState::Working { prompt_id: next })
+        );
+    }
+}
+
+#[test]
+fn a_foreign_or_invalid_cancel_cannot_establish_idle_from_a_later_result() {
+    for cancel in [
+        json!({"method":"session/cancel","params":{"sessionId":"other"}}),
+        json!({"method":"session/cancel","params":{}}),
+        json!({"method":"session/cancel","id":"request","params":{"sessionId":"conversation"}}),
+    ] {
+        let (mut state, prompt) = working();
+        input(&mut state, cancel);
+        output(
+            &mut state,
+            json!({"id":prompt,"result":{"stopReason":"cancelled"}}),
+        );
+        assert!(state.native_state.is_none());
+    }
+}
+
+#[test]
 fn standard_permission_identity_survives_repeat_reply_and_cancellation() {
     for call in [json!(71), json!("permission")] {
         for answer in [

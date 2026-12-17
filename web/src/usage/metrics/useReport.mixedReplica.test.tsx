@@ -101,6 +101,27 @@ function setup(admin = true, range: '24h' | '1h' = '24h', absence = 501, initial
   return { hook, ready, pending, base, calls, admissions, initialRead, legacyRead };
 }
 
+it('keeps the last poll for pool recovery without admitting a second report', async () => {
+  const { hook, initialRead, calls, admissions } = setup();
+  initialRead.mockImplementation(async () =>
+    Response.json(
+      { status: 429, title: 'Busy', code: 'reporting_budget_exceeded' },
+      { status: 429, headers: { 'Retry-After': '2' } },
+    ),
+  );
+  await flush();
+  await advance(31_999);
+  expect(initialRead).toHaveBeenCalledTimes(3);
+  expect(hook.result.current.error).toBeUndefined();
+  initialRead.mockImplementation(async () => missingRoute());
+  await advance(1);
+  expect(initialRead).toHaveBeenCalledTimes(4);
+  expect(admissions()).toHaveLength(1);
+  expect(calls.at(-1)?.path).toMatch(new RegExp('/reports/' + id + '$'));
+  expect(hook.result.current.report?.report_id).toBe(id);
+  expect(hook.result.current.error).toBeUndefined();
+});
+
 it.each(['1h', '24h'] as const)(
   'starts one legacy request when the old REST router rejects the %s initial route',
   async (range) => {

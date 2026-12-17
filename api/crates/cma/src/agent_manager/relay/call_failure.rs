@@ -71,7 +71,7 @@ impl CallFailure {
     }
 }
 
-pub(super) fn response(error: AdapterError) -> axum::response::Response {
+pub(super) fn response(error: AdapterError, reason: super::Refusal) -> axum::response::Response {
     use axum::response::IntoResponse;
     match error {
         AdapterError::RuntimeCapacity(failure) => match failure.kind {
@@ -83,6 +83,6 @@ pub(super) fn response(error: AdapterError) -> axum::response::Response {
             }
         }
         .into_response(),
-        _ => super::http::unavailable(),
+        _ => super::maintenance::control_unavailable(reason),
     }
 }

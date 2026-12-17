@@ -12,6 +12,9 @@ use std::sync::Arc;
 
 const NOW: &str = "2026-11-05T00:00:00Z";
 
+#[path = "mongo_placement_change_tests.rs"]
+mod placement_change;
+
 async fn members(store: &MongoSandboxStore, count: usize) -> Vec<Arc<OwnershipCoordinator>> {
     let ownership = store.agent_ownership.as_ref().unwrap();
     let mut coordinators = Vec::new();

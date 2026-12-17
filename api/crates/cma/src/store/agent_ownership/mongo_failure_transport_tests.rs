@@ -72,11 +72,9 @@ async fn failed_handshake_survives_manager_restart_and_failed_cleanup_without_lo
     let manager = OwnershipCoordinator::register(store.clone(), member("diagnostic-member"))
         .await
         .unwrap();
-    let authority = manager
-        .acquire(&AgentId("diagnostic-agent".into()))
-        .await
-        .unwrap()
-        .unwrap();
+    let id = AgentId("diagnostic-agent".into());
+    seed_fixture_agent(&store, &id).await;
+    let authority = manager.acquire(&id).await.unwrap().unwrap();
     let token = authority.token.clone();
     let before = row(&store, &token).await;
     let (transport, server) = runtime().await;

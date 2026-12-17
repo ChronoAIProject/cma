@@ -21,7 +21,9 @@ impl ImageAdmission {
         sandbox: &mut Sandbox,
         session: &mut ClientSession,
     ) -> Result<(), AdmissionError> {
-        if sandbox.lifecycle.runtime_image_origin.is_some() {
+        if sandbox.lifecycle.runtime_image_origin.is_some()
+            || sandbox.lifecycle.trigger_machine_image.is_some()
+        {
             return Err(refused());
         }
         if let Self::Ordinary(Some(origin)) = self {

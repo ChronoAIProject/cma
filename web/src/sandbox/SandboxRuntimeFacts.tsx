@@ -1,8 +1,10 @@
+import pageStyles from './SandboxPage.module.css';
 import { useRef, useState } from 'react';
 import type { SandboxDetail, SandboxRuntimeUpdate } from '../api/types';
 import { Button } from '../ui/Button';
 import { IconCopyOutline16 } from '../ui/icons';
 import type { StateDotState } from '../ui/StateDot';
+import { environmentVersion } from './environmentDisplay';
 
 export function runtimeLifecycleNotice(
   status: SandboxDetail['status'] | undefined,
@@ -66,40 +68,32 @@ export function runtimeLifecycleNotice(
 }
 
 export function SandboxRuntimeFacts({
-  sandboxId,
-  runtimeVersion,
   update,
-  target = update?.targetVersion,
-  recoveryRequestId,
-  copyable = false,
+  target = update.targetVersion,
 }: {
-  readonly sandboxId?: string;
-  readonly runtimeVersion?: string;
-  readonly update?: SandboxRuntimeUpdate;
+  readonly update: SandboxRuntimeUpdate;
   readonly target?: string;
-  readonly recoveryRequestId?: string;
-  readonly copyable?: boolean;
 }) {
-  const current = update === undefined ? runtimeVersion : update.currentVersion;
+  const channel =
+    update.imageOrigin === 'managed_desktop'
+      ? 'Managed Agent'
+      : update.imageOrigin === 'managed_machine'
+        ? 'Managed Machine'
+        : undefined;
   const rows = [
-    ...(sandboxId === undefined ? [] : [['Sandbox ID', sandboxId]]),
-    ['Current runtime', current || 'Not reported'],
-    ...(update?.imageOrigin === 'managed_desktop' ? [['Runtime channel', 'Managed Agent']] : []),
-    ...(update?.imageOrigin === 'managed_machine' ? [['Runtime channel', 'Managed Machine']] : []),
-    ...(update === undefined
-      ? []
-      : [
-          [
-            update.preservesHome ? 'Latest runtime' : 'Latest managed runtime',
-            update.latestVersion,
-          ],
-        ]),
-    ...(target && target !== update?.latestVersion ? [['Requested runtime', target]] : []),
-    ...(recoveryRequestId ? [['Recovery request ID', recoveryRequestId]] : []),
+    ['Current runtime', environmentVersion(update.currentVersion)],
+    ...(channel ? [['Runtime channel', channel]] : []),
+    [
+      update.preservesHome ? 'Latest runtime' : 'Latest managed runtime',
+      environmentVersion(update.latestVersion),
+    ],
+    ...(target && target !== update.latestVersion
+      ? [['Requested runtime', environmentVersion(target)]]
+      : []),
   ];
   const text = rows.map(([name, value]) => `${name}: ${value}`).join('\n');
   return (
-    <div className="sandbox-runtime-facts">
+    <div className={pageStyles['sandbox-runtime-facts']}>
       <dl>
         {rows.map(([name, value]) => (
           <div key={name}>
@@ -114,7 +108,7 @@ export function SandboxRuntimeFacts({
           </div>
         ))}
       </dl>
-      {copyable ? <CopyFacts key={text} text={text} rows={rows.length * 2} /> : null}
+      <CopyFacts key={text} text={text} rows={rows.length * 2} />
     </div>
   );
 }
@@ -128,8 +122,10 @@ function CopyFacts({ text, rows }: { readonly text: string; readonly rows: numbe
   const [feedback, setFeedback] = useState<{ state: 'copied' | 'failed'; attempt: number }>();
   const attempt = useRef(0);
   return (
-    <div className="sandbox-runtime-facts__copy">
+    <div className={pageStyles['sandbox-runtime-facts__copy']}>
       <Button
+        variant="outline"
+        size="responsive"
         icon={<IconCopyOutline16 />}
         onClick={() => {
           const id = ++attempt.current;

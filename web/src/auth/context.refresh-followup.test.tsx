@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { bindAuthRuntime, createReadRuntime } from '../data/readRuntime';
 import { AuthContextProvider, useAuth } from './context';
 import { SIGN_OUT_NOTICE_KEY } from './signOutNotice';
 import type { AuthProvider, AuthState } from './types';
@@ -41,16 +42,19 @@ function mount(provider: AuthProvider) {
   );
 }
 
-async function fixture() {
+async function fixture(bound = false) {
   const current = vi.fn<AuthProvider['current']>().mockResolvedValue(owner('owner-a'));
   const provider: AuthProvider = { current, signIn: vi.fn(), signOut: vi.fn() };
+  const runtime = bound ? createReadRuntime() : undefined;
+  if (runtime) bindAuthRuntime(provider, runtime);
   const view = mount(provider);
   await act(async () => {});
   const held = deferred();
   current.mockReturnValueOnce(held.promise);
-  await hint('focus');
+  if (bound) await hint('offline');
+  await hint(bound ? 'online' : 'focus');
   expect(current).toHaveBeenCalledTimes(2);
-  return { current, provider, view, held };
+  return { current, provider, view, held, runtime };
 }
 
 async function hint(event: string) {
@@ -80,7 +84,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it.each(['focus', 'online', 'visibilitychange', 'retry'])(
+it.each(['focus', 'online', 'visibilitychange'])(
   'checks the current account after a queued %s without overlapping reads',
   async (event) => {
     const { current, held } = await fixture();
@@ -96,6 +100,59 @@ it.each(['focus', 'online', 'visibilitychange', 'retry'])(
     expect(current).toHaveBeenCalledTimes(3);
   },
 );
+
+it.each([false, true])(
+  'ignores manual retries during an account check with bound runtime %s',
+  async (bound) => {
+    const { current, held, runtime, view } = await fixture(bound);
+    try {
+      await hint('retry');
+      await hint('retry');
+      expect(current).toHaveBeenCalledTimes(2);
+      await act(async () => held.resolve(owner('owner-a')));
+      await advance(0);
+      expect(current).toHaveBeenCalledTimes(2);
+      expect(screen.getByText('owner-a')).toBeInTheDocument();
+
+      current.mockResolvedValue(owner('owner-b'));
+      await hint('retry');
+      expect(current).toHaveBeenCalledTimes(3);
+      expect(screen.getByText('owner-b')).toBeInTheDocument();
+    } finally {
+      view.unmount();
+      runtime?.queryClient.clear();
+    }
+  },
+);
+
+it('renews a bound account once on reconnect and ignores duplicate online events', async () => {
+  const current = vi.fn<AuthProvider['current']>().mockResolvedValue(owner('owner-a'));
+  const provider: AuthProvider = { current, signIn: vi.fn(), signOut: vi.fn() };
+  const runtime = createReadRuntime();
+  bindAuthRuntime(provider, runtime);
+  const view = mount(provider);
+  try {
+    await act(async () => {});
+    expect(current).toHaveBeenCalledOnce();
+    const held = deferred();
+    current.mockReturnValueOnce(held.promise).mockResolvedValue(owner('owner-b'));
+    await hint('online');
+    expect(current).toHaveBeenCalledOnce();
+    await hint('offline');
+    await hint('online');
+    expect(current).toHaveBeenCalledTimes(2);
+    await hint('online');
+    await hint('online');
+    expect(current).toHaveBeenCalledTimes(2);
+    await act(async () => held.resolve(owner('owner-a')));
+    await advance(0);
+    expect(current).toHaveBeenCalledTimes(2);
+    expect(screen.getByText('owner-a')).toBeInTheDocument();
+  } finally {
+    view.unmount();
+    runtime.queryClient.clear();
+  }
+});
 
 it('coalesces event bursts once per in-flight read and stops when events stop', async () => {
   const { current, held } = await fixture();
@@ -228,21 +285,30 @@ it('does not let a queued navigation restart silent sign-in after explicit sign-
   expect(screen.getByText('anonymous')).toBeInTheDocument();
 });
 
-it('discards an in-flight identity reply when another tab signs out', async () => {
-  const { current, held } = await fixture();
-  expect(screen.getByText('owner-a')).toBeInTheDocument();
+it.each(['standalone', 'shared'] as const)(
+  'discards an in-flight identity reply when another tab signs out with %s reads',
+  async (reader) => {
+    const { current, held, runtime, view } = await fixture(reader === 'shared');
+    try {
+      expect(screen.getByText('owner-a')).toBeInTheDocument();
 
-  window.localStorage.setItem(SIGN_OUT_NOTICE_KEY, crypto.randomUUID());
-  fireEvent(window, new StorageEvent('storage', { key: SIGN_OUT_NOTICE_KEY }));
-  expect(screen.getByText('anonymous')).toBeInTheDocument();
-  expect(screen.getByLabelText('sign-out notice')).toHaveTextContent('received');
-  expect(screen.getByLabelText('session reads')).toHaveTextContent('paused');
+      window.localStorage.setItem(SIGN_OUT_NOTICE_KEY, crypto.randomUUID());
+      fireEvent(window, new StorageEvent('storage', { key: SIGN_OUT_NOTICE_KEY }));
+      expect(screen.getByText('anonymous')).toBeInTheDocument();
+      expect(screen.getByLabelText('sign-out notice')).toHaveTextContent('received');
+      expect(screen.getByLabelText('session reads')).toHaveTextContent('paused');
+      if (runtime) expect(current.mock.calls[1]?.[0]?.aborted).toBe(true);
 
-  await act(async () => held.resolve(owner('owner-a')));
-  await hint('focus');
-  expect(screen.queryByText('owner-a')).not.toBeInTheDocument();
-  expect(current).toHaveBeenCalledTimes(2);
-});
+      await act(async () => held.resolve(owner('owner-a')));
+      await hint('focus');
+      expect(screen.queryByText('owner-a')).not.toBeInTheDocument();
+      expect(current).toHaveBeenCalledTimes(2);
+    } finally {
+      view.unmount();
+      runtime?.queryClient.clear();
+    }
+  },
+);
 
 it('hides the saved page until its restored session has been verified', async () => {
   const current = vi.fn<AuthProvider['current']>().mockResolvedValueOnce(owner('owner-a'));

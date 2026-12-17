@@ -2,108 +2,149 @@ import { expect, test } from '@playwright/test';
 import { LocalStartup } from './agent-startup-fixtures';
 import { insideViewport } from './shell-layout.fixture';
 
-const context =
-  'Context: 21,264 / 258,400 (8%). Latest context usage reported by the model provider.';
-const lifetime =
-  'Input and output reported across all model calls for this Agent. Each call may include earlier context again.';
-const billing =
-  'Provider-reported input may include cache reads. Billed usage is unavailable here.';
-
-for (const width of [390, 1600]) {
-  test.describe(`${width}px Agent settings`, () => {
-    test.use({ hasTouch: width === 390, viewport: { width, height: 900 } });
-    for (const theme of ['light', 'dark']) {
-      test(`LOCAL model usage cache split at ${width}px in ${theme} mode`, async ({
+for (const width of [1440, 390]) {
+  test.describe(`${width}px composer usage`, () => {
+    test.use({
+      hasTouch: width === 390,
+      viewport: { width, height: width === 390 ? 844 : 900 },
+    });
+    for (const theme of ['light', 'dark'] as const) {
+      test(`LOCAL one composer context ring at ${width}px in ${theme} mode`, async ({
         page,
         baseURL,
       }, info) => {
         const boundary = new LocalStartup();
         await boundary.route(page, baseURL!);
+        await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
         await page.addInitScript(
           (appearance) => localStorage.setItem('cma:appearance', appearance),
           theme,
         );
-        let reportCache = true;
+        const usage = {
+          agent_id: 'agt_contract',
+          through_seq: 0,
+          input_tokens: 186_070,
+          cached_input_tokens: 120_000,
+          output_tokens: 555,
+          context_used: 34_000,
+          context_window: 100_000,
+          current_turn: {
+            turn_sequence: 3,
+            input_tokens: 63_218,
+            cached_input_tokens: 0,
+            output_tokens: 256,
+          },
+        };
+        let sample: 'typical' | 'large' | 'unknown' = 'typical';
         await page.route('**/api/v1/agents/agt_contract/usage', (route) =>
           route.fulfill({
-            json: {
-              agent_id: 'agt_contract',
-              through_seq: 0,
-              input_tokens: 186070,
-              cached_input_tokens: reportCache ? 120000 : undefined,
-              output_tokens: 555,
-              context_used: 21264,
-              context_window: 258400,
-              current_turn: {
-                turn_sequence: 3,
-                input_tokens: 63218,
-                cached_input_tokens: reportCache ? 0 : undefined,
-                output_tokens: 256,
-              },
-            },
+            json:
+              sample === 'typical'
+                ? usage
+                : sample === 'large'
+                  ? {
+                      ...usage,
+                      input_tokens: 14_600_000,
+                      output_tokens: 125_000,
+                      cached_input_tokens: 12_000_000,
+                      current_turn: {
+                        ...usage.current_turn,
+                        input_tokens: 1_460_000,
+                        cached_input_tokens: 1_250_000,
+                        output_tokens: 6_750,
+                      },
+                    }
+                  : {
+                      ...usage,
+                      cached_input_tokens: undefined,
+                      context_window: undefined,
+                      current_turn: undefined,
+                    },
           }),
         );
-        await page.route('**/api/v1/agents/agt_contract/models', (route) =>
-          route.fulfill({ json: { models: [{ id: 'gpt-6', label: 'GPT-6', available: true }] } }),
-        );
+        const form = page.getByRole('form', { name: 'Message Agent' });
+        const ring = form.getByRole('button', { name: /^Context usage:/ });
+        const popover = page.getByRole('dialog', { name: 'Composer usage' });
+        const capture = (state: string) =>
+          page.screenshot({
+            path: info.outputPath(`${state}-${width}-${theme}.png`),
+            animations: 'disabled',
+          });
+        const open = async () => {
+          if (width === 390) await ring.tap();
+          else await ring.hover();
+          await expect(popover).toBeVisible();
+          await insideViewport(popover);
+          await expect
+            .poll(() =>
+              popover.evaluate((card) => {
+                const { left, top, width, height } = card.getBoundingClientRect();
+                return (
+                  card.checkVisibility({ opacityProperty: true }) &&
+                  card.contains(document.elementFromPoint(left + width / 2, top + height / 2))
+                );
+              }),
+            )
+            .toBe(true);
+          await expect(popover.locator('dt')).toHaveText(['Context', 'This turn', 'Agent total']);
+        };
         await page.goto('/agents/agt_contract');
         await expect(page.locator('body')).toHaveCSS('color-scheme', theme);
-        const settings = page.getByRole('form', { name: 'Message Agent' }).getByRole('button', {
-          name: /^Agent settings:/,
-        });
-        await expect(settings).toHaveAccessibleDescription(
-          `${context} Total tokens: 186,625 (66,070 uncached input · 120,000 cached input · 555 output). ${lifetime} ` +
-            `This turn: 63,218 uncached input · 0 cached input · 256 output. Usage from the model calls in this turn. ${billing}`,
-        );
-        const panel = page.getByRole('region', { name: 'Agent settings' });
-        const open = async () => {
-          await expect(panel).toBeHidden();
-          if (width === 390) await settings.tap();
-          else {
-            await settings.focus();
-            await settings.press('Enter');
-            await expect(settings).toBeFocused();
-          }
-          await expect(settings).toHaveAttribute('aria-expanded', 'true');
-          await expect(panel).toBeVisible();
-        };
-        const breakdown = panel.getByText(/Total tokens: 186,625/);
-        const turn = panel.getByText(/This turn: 63,218/);
-        const expectVisibleBreakdown = async () => {
-          await expect(breakdown).toBeVisible();
-          await expect(turn).toBeVisible();
-          await insideViewport(breakdown);
-          await insideViewport(turn);
-          await expect(settings).not.toHaveAttribute('title', /.*/);
-        };
+        await expect(ring).toHaveAccessibleName('Context usage: 34%');
+        await expect(ring).toHaveText('34%');
+        await expect(form.getByRole('button', { name: 'Turn token usage' })).toHaveCount(0);
+        await expect(popover).toHaveCount(0);
+        await insideViewport(ring);
+        expect((await ring.boundingBox())?.width).toBe(44);
+        expect((await ring.boundingBox())?.height).toBe(44);
+        await capture('closed');
 
         await open();
-        await expect(breakdown).toContainText(
-          '66,070 uncached input · 120,000 cached input · 555 output',
-        );
-        await expect(turn).toContainText('63,218 uncached input · 0 cached input · 256 output');
-        await expectVisibleBreakdown();
-        await page.screenshot({ path: info.outputPath('usage-known.png'), animations: 'disabled' });
-        await settings.press('Enter');
-        await expect(panel).toBeHidden();
-        await expect(settings).toBeFocused();
+        await expect(popover).toContainText('34,000 / 100,000 (34%)');
+        await expect(popover).toContainText('63,218 input · 256 output');
+        await expect(popover).toContainText('0 cached input');
+        await expect(popover).toContainText('186,625 tokens');
+        await capture('open');
+        if (width === 390) {
+          await ring.tap();
+          await expect(popover).toHaveCount(0);
+        } else {
+          await popover.hover();
+          await expect(ring).toHaveAttribute('aria-expanded', 'true');
+          await page.mouse.move(0, 0);
+          await expect(popover).toHaveCount(0);
+          await ring.focus();
+          await expect(popover).toBeVisible();
+          await page.keyboard.press('Escape');
+          await expect(popover).toHaveCount(0);
+          await expect(ring).toBeFocused();
+          await page.keyboard.press('Enter');
+          await expect(popover).toBeVisible();
+          await page.keyboard.press('Escape');
+          await expect(popover).toHaveCount(0);
+        }
 
-        reportCache = false;
+        sample = 'large';
         await page.reload();
-        await expect(settings).toHaveAccessibleDescription(
-          `${context} Total tokens: 186,625 (186,070 input · 555 output · Cache split unknown). ${lifetime} ` +
-            `This turn: 63,218 input · 256 output · Cache split unknown. Usage from the model calls in this turn. ${billing}`,
-        );
+        await expect(ring).toHaveAccessibleName('Context usage: 34%');
         await open();
-        await expect(breakdown).toContainText('186,070 input · 555 output · Cache split unknown');
-        await expect(turn).toContainText('63,218 input · 256 output · Cache split unknown');
-        await expectVisibleBreakdown();
-        await page.screenshot({
-          path: info.outputPath('usage-unknown.png'),
-          animations: 'disabled',
-        });
+        await expect(popover).toContainText('1,460,000 input · 6,750 output');
+        await expect(popover).toContainText('1,250,000 cached input');
+        await expect(popover).toContainText('14,725,000 tokens');
+        await capture('large');
+
+        sample = 'unknown';
+        await page.reload();
+        await expect(ring).toHaveAccessibleName('Context usage: not reported');
+        await expect(ring).toHaveText('–');
+        await expect(ring).toHaveAccessibleDescription(/34,000.*limit not reported/i);
+        await open();
+        await expect(popover.getByText('Not reported', { exact: true })).toBeVisible();
+        await expect(popover).toContainText('Cache split unknown');
+        await capture('unknown');
         expect(boundary.writes).toEqual([]);
         expect(boundary.unexpected).toEqual([]);
+        expect(boundary.errors).toEqual([]);
       });
     }
   });

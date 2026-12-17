@@ -238,6 +238,79 @@ async fn ordinary_input_reserves_private_stop_with_the_runtime_switch_off() {
 }
 
 #[tokio::test]
+async fn declining_an_unwritten_prompt_excludes_late_input_and_survives_handoff() {
+    let mut bridge = fixture_bridge(true);
+    let mut target = active_target(&bridge).await;
+    let receipt = "c".repeat(64);
+    let (sender, mut writes) = mpsc::channel(4);
+    let _input = std::mem::replace(&mut bridge.input, sender);
+    let frame = serde_json::to_vec(&serde_json::json!({
+        "method":"session/prompt", "id":target.prompt().as_str(),
+        "params":{"sessionId":target.conversation_id}
+    }))
+    .unwrap();
+    assert!(bridge.decline_unwritten(&target, &receipt).await.is_err());
+    bridge
+        .observation
+        .as_ref()
+        .unwrap()
+        .lock()
+        .await
+        .native_state = Some(ConfirmedAgentState::Idle);
+    let mut foreign = target.clone();
+    foreign.stream_id = Some(uuid::Uuid::new_v4().to_string());
+    assert!(bridge.decline_unwritten(&foreign, &receipt).await.is_err());
+    foreign.stream_id = None;
+    assert!(bridge.decline_unwritten(&foreign, &receipt).await.is_err());
+    let seal = bridge.decline_unwritten(&target, &receipt).await.unwrap();
+    assert!(seal.matches_unwritten(&target));
+    assert!(!seal.matches(&target));
+    assert!(!bridge.send(frame.clone()).await);
+    assert!(writes.try_recv().is_err());
+    target.writer_epoch += 1;
+    assert!(bridge
+        .decline_unwritten(&target, &receipt)
+        .await
+        .unwrap()
+        .matches_unwritten(&target));
+    assert!(!bridge.send(frame).await);
+    assert!(writes.try_recv().is_err());
+    bridge.terminate().await.unwrap();
+}
+
+#[tokio::test]
+async fn an_admitted_prompt_cannot_be_declined_even_after_its_result() {
+    let mut bridge = fixture_bridge(true);
+    let target = active_target(&bridge).await;
+    let (sender, mut writes) = mpsc::channel(4);
+    let _input = std::mem::replace(&mut bridge.input, sender);
+    let observation = bridge.observation.as_ref().unwrap();
+    observation.lock().await.native_state = Some(ConfirmedAgentState::Idle);
+    let frame = serde_json::to_vec(&serde_json::json!({
+        "method":"session/prompt", "id":target.prompt().as_str(),
+        "params":{"sessionId":target.conversation_id}
+    }))
+    .unwrap();
+    assert!(bridge.send(frame).await);
+    assert!(writes.try_recv().is_ok());
+    observation.lock().await.output(
+        &serde_json::to_vec(&serde_json::json!({
+            "id":target.prompt().as_str(), "result":{"stopReason":"end_turn"}
+        }))
+        .unwrap(),
+    );
+    assert_eq!(
+        observation.lock().await.native_state,
+        Some(ConfirmedAgentState::Idle)
+    );
+    assert!(bridge
+        .decline_unwritten(&target, &"d".repeat(64))
+        .await
+        .is_err());
+    bridge.terminate().await.unwrap();
+}
+
+#[tokio::test]
 async fn a_gapped_stream_keeps_the_ordinary_terminal_path() {
     let mut bridge = fixture_bridge(true);
     let target = active_target(&bridge).await;

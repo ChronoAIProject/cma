@@ -1,5 +1,6 @@
 import { useRef, type RefObject } from 'react';
 import { Button } from '../../ui/Button';
+import actions from '../ServiceActions.module.css';
 import { recoverFocus } from '../../ui/plate';
 import { ChannelNodeIcon } from '../ChannelNodeIcon';
 import { Choice, Section } from './FieldControls';
@@ -168,7 +169,10 @@ export function ConnectFields({
         </p>
       )}
       {selected && (
-        <section className="studio-connection" aria-label="Connection settings">
+        <section
+          className={`studio-connection ${actions.actionGrid}`}
+          aria-label="Connection settings"
+        >
           <h3>
             {studioPlatforms.find(({ key }) => key === selected)?.label ?? selected} connection
           </h3>
@@ -237,7 +241,11 @@ export function ConnectFields({
                 facts.capabilities.managedConnections?.length === 0 && (
                   <p>No eligible managed connections.</p>
                 )}
-              {facts.more && <Button onClick={facts.more}>Load more connections</Button>}
+              {facts.more && (
+                <Button variant="outline" size="sm" onClick={facts.more}>
+                  Load more connections
+                </Button>
+              )}
               <AdmissionFields
                 {...field('/connection_admission', 'Connection admission')}
                 restrictNewScope={false}
@@ -260,6 +268,8 @@ export function ConnectFields({
       {!managed && current && (
         <div className="service-actions">
           <Button
+            variant="outline"
+            size="sm"
             ref={addSource}
             disabled={!nextSource(gateway, rows, provider)}
             onClick={() => select(rows.length)}
@@ -268,6 +278,8 @@ export function ConnectFields({
           </Button>
           {rows.length > 1 && (
             <Button
+              variant="danger"
+              size="sm"
               onClick={() => {
                 select(Math.max(0, index - 1));
                 const variants = remembered.current;

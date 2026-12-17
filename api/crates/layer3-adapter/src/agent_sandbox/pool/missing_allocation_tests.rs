@@ -82,7 +82,7 @@ async fn missing_allocation_requires_complete_read_only_absence() {
             }}),
         );
         state.read_replies.push_back((
-            format!("{PODS}/warm-member"),
+            PODS.into(),
             403,
             json!({
                 "apiVersion":"v1","kind":"Status","status":"Failure",
@@ -91,8 +91,13 @@ async fn missing_allocation_requires_complete_read_only_absence() {
         ));
     }
     assert!(store.confirm_allocation_absent(&home).await.is_err());
+    assert!(fixture.state.lock().unwrap().read_replies.is_empty());
     store.confirm_allocation_absent(&home).await.unwrap();
-    assert!(fixture.state.lock().unwrap().calls[before..]
+    let state = fixture.state.lock().unwrap();
+    let calls = &state.calls[before..];
+    let watch = format!("WATCH {PODS}");
+    assert!(calls.iter().any(|(call, _)| call == &watch));
+    assert!(calls
         .iter()
-        .all(|(call, _)| call.starts_with("GET ")));
+        .all(|(call, _)| call.starts_with("GET ") || call == &watch));
 }

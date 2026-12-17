@@ -47,6 +47,11 @@ impl FeatureFlags {
             session_guidance_v7: flag(lookup, "CHRONO_AGENT_SESSION_GUIDANCE_V7_ENABLED")?,
             computer_recovery_enabled: flag(lookup, "CHRONO_COMPUTER_RECOVERY_ENABLED")?,
             session_guidance_v8: flag(lookup, "CHRONO_AGENT_SESSION_GUIDANCE_V8_ENABLED")?,
+            public_github_reads_v1: flag(lookup, "CHRONO_PUBLIC_GITHUB_READS_V1_ENABLED")?,
+            requestable_service_catalog_v1: flag(
+                lookup,
+                "CHRONO_REQUESTABLE_SERVICE_CATALOG_V1_ENABLED",
+            )?,
             am_startup_health_serving: flag(lookup, "CHRONO_AM_STARTUP_HEALTH_SERVING_ENABLED")?,
             pending_home_reconciliation: flag(
                 lookup,
@@ -145,9 +150,17 @@ impl FeatureFlags {
             )?,
             retained_repeat_reopen_enabled: flag(lookup, "CHRONO_RETAINED_REPEAT_REOPEN_ENABLED")?,
             agent_skill_upgrade_enabled: flag(lookup, "CHRONO_AGENT_SKILL_UPGRADE_ENABLED")?,
-            access_snapshot_session: super::access_snapshot::enabled(lookup)?,
+            access_snapshot_session: gates::flag_with_default(
+                lookup,
+                "CHRONO_ACCESS_SNAPSHOT_SESSION_ENABLED",
+                true,
+            )?,
             resource_list_batch_reads: flag(lookup, "CHRONO_RESOURCE_LIST_BATCH_READS_ENABLED")?,
-            single_fence_event_pages: flag(lookup, "CHRONO_AGENT_EVENT_PAGE_SINGLE_FENCE_ENABLED")?,
+            single_fence_event_pages: gates::flag_with_default(
+                lookup,
+                "CHRONO_AGENT_EVENT_PAGE_SINGLE_FENCE_ENABLED",
+                true,
+            )?,
             concurrent_sandbox_detail_enrichment: flag(
                 lookup,
                 "CHRONO_SANDBOX_DETAIL_ENRICHMENT_CONCURRENT_ENABLED",

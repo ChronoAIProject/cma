@@ -1,4 +1,7 @@
 use super::*;
+
+#[path = "receipt_snapshot.rs"]
+mod receipt_snapshot;
 use futures_util::StreamExt;
 use layer2_core::sandbox::store::{
     indexed::AgentOutputReader, AgentResponseCapture, AgentResponseLogStore, AgentResponseLogWindow,
@@ -151,6 +154,23 @@ fn frame(bytes: &[u8]) -> Option<(u64, serde_json::Value)> {
 }
 
 async fn exercise(reason: TurnStopReason, indexed: bool, shared: bool) {
+    exercise_reader(reason, indexed, shared, true).await;
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable Mongo replica set"]
+async fn legacy_reader_outside_bounded_cohort_keeps_concurrent_output_and_replay() {
+    for reason in [TurnStopReason::EndTurn, TurnStopReason::Cancelled] {
+        tokio::time::timeout(
+            Duration::from_secs(25),
+            exercise_reader(reason, false, false, false),
+        )
+        .await
+        .unwrap();
+    }
+}
+
+async fn exercise_reader(reason: TurnStopReason, indexed: bool, shared: bool, enrolled: bool) {
     use axum::http::Method;
     use serde_json::json;
     let (client, name) = database("response_capture_advance").await;
@@ -159,12 +179,13 @@ async fn exercise(reason: TurnStopReason, indexed: bool, shared: bool) {
         &name,
         Arc::new(FixedSandboxCredentialPrerequisite::Ready),
         active_sandbox("sbx_commands"),
-        Some((100, true)),
+        Some((100, enrolled)),
     )
     .await;
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();
     let writer_client = Client::with_uri_str(uri).await.unwrap();
     let reader = Arc::new((*store).clone().with_bounded_response_reads(true));
+    assert_eq!(reader.bounded_log_enabled(&agent.id), enrolled);
     let source = Arc::new(CaptureBarrier {
         store: reader.clone(),
         indexed,
@@ -175,9 +196,10 @@ async fn exercise(reason: TurnStopReason, indexed: bool, shared: bool) {
     let reads = AgentReadService::new(reader, Arc::new(NoResources))
         .with_resource_access(access)
         .with_response_logs(Some(source.clone()));
-    let (reads, custody) = if shared {
-        let (reads, custody) = shared::observe(reads, &store, &agent, &client, &name).await;
-        (reads, Some(custody))
+    let mut serving = tokio::task::JoinSet::new();
+    let (reads, observer) = if shared {
+        let (reads, observer) = shared::observe(reads, &store, &mut serving, &client, &name).await;
+        (reads, Some(observer))
     } else {
         (reads, None)
     };
@@ -195,7 +217,9 @@ async fn exercise(reason: TurnStopReason, indexed: bool, shared: bool) {
         "/api/v2/responses",
         Some(json!({"conversation":agent.id, "input":"question", "stream":true})),
     ));
-    let post = shared::route(custody.as_ref(), post).await.unwrap();
+    let post = shared::route(observer.as_ref(), &agent, post)
+        .await
+        .unwrap();
     assert_eq!(post.status(), StatusCode::OK);
     let response_id = post.headers()["x-cma-response-id"]
         .to_str()
@@ -279,7 +303,7 @@ async fn exercise(reason: TurnStopReason, indexed: bool, shared: bool) {
     let before = captured.await.unwrap();
     let turn = before.conversation.active_turn.unwrap();
     let generation = before.conversation.runtime_generation.unwrap();
-    let retained = if indexed {
+    let retained = if indexed || !enrolled {
         None
     } else {
         Some(
@@ -315,18 +339,22 @@ async fn exercise(reason: TurnStopReason, indexed: bool, shared: bool) {
             .store
             .agent_output_reader(&before, Some(turn))
             .await
-            .err()
+            .map(|reader| reader.is_some())
     } else {
         source
             .store
             .agent_response_log_window(&before, Some(turn))
             .await
-            .err()
+            .map(|window| window.is_some())
     };
-    assert!(
-        matches!(advanced, Some(SandboxStoreError::CaptureAdvanced)),
-        "{advanced:?}"
-    );
+    if enrolled {
+        assert!(
+            matches!(advanced, Err(SandboxStoreError::CaptureAdvanced)),
+            "{advanced:?}"
+        );
+    } else {
+        assert_eq!(advanced, Ok(false));
+    }
     resume.send(()).unwrap();
     let (mut body, mut frames) = reader.await.unwrap();
     let first_delta = frames.last().unwrap();
@@ -443,10 +471,20 @@ async fn exercise(reason: TurnStopReason, indexed: bool, shared: bool) {
                 .headers_mut()
                 .insert("last-event-id", first_delta_id.to_string().parse().unwrap());
         }
-        let reply = shared::route(custody.as_ref(), app.clone().oneshot(replay))
+        let reply = shared::route(observer.as_ref(), &agent, app.clone().oneshot(replay))
             .await
             .unwrap();
-        assert_eq!(reply.status(), StatusCode::OK);
+        if reply.status() != StatusCode::OK {
+            let status = reply.status();
+            let body = axum::body::to_bytes(reply.into_body(), 16 * 1024)
+                .await
+                .unwrap();
+            let error: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+            panic!(
+                "replay with Last-Event-ID header={header} returned {status}, code={}",
+                error["error"]["code"]
+            );
+        }
         let mut stream = reply.into_body().into_data_stream();
         let mut replay_frames = Vec::new();
         while let Some(bytes) = stream.next().await {
@@ -471,6 +509,11 @@ async fn exercise(reason: TurnStopReason, indexed: bool, shared: bool) {
             .count(),
         1
     );
+    assert!(
+        serving.try_join_next().is_none(),
+        "observer heartbeat exited"
+    );
+    serving.shutdown().await;
     client.database(&name).drop().await.unwrap();
 }
 

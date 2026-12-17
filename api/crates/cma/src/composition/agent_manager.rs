@@ -249,7 +249,7 @@ pub(super) fn relay(
     config: &Config,
     manager: &Option<Arc<crate::agent_manager::AgentManager>>,
     lifecycle: &SandboxLifecycleComposition,
-    stores: Arc<crate::store::MongoSandboxStore>,
+    stores: &MongoStores,
     controls: layer3_adapter::owner_control::ControlRoutes,
     (auth, reads, access, adapter): (
         Arc<crate::auth::AuthState>,
@@ -269,9 +269,13 @@ pub(super) fn relay(
             .auth_encryption_key
             .agent_manager_signing_key(&config.deployment_id),
         config.relay_capacity,
+        Some(stores.settings.concurrency()),
     )?;
     relay.install_public_access(crate::agent_manager::relay::PublicAccess::new(
-        auth, reads, access, adapter,
+        auth,
+        reads,
+        access,
+        adapter.clone(),
     ))?;
     relay.install_observation_policy(config.runtime_policy());
     if config.features.agent_settings_owner_relay {
@@ -285,7 +289,13 @@ pub(super) fn relay(
     {
         relay.enable_file_preview_peer_identity();
     }
-    relay.install_controls(stores, controls);
+    let store = stores.sandbox_model.clone();
+    let hydrator = crate::sandbox::runtime_attachment::RuntimeHydrator::shared(
+        adapter,
+        &config.deployment_id,
+        store.clone(),
+    );
+    relay.install_controls(store, hydrator, controls);
     updates.install_live_source(relay.live_source());
     Ok(Some(relay))
 }

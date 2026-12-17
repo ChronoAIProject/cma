@@ -27,6 +27,7 @@ pub(crate) use recovery::{
 };
 #[cfg(not(test))]
 use updates::spawn_update_task;
+pub(super) use updates::RetainedOutput;
 #[cfg(test)]
 pub(crate) use updates::{record_update as record_update_for_test, spawn_update_task};
 
@@ -213,18 +214,26 @@ impl LiveAgentRegistry {
     }
 }
 
-#[async_trait::async_trait]
-impl AgentRuntimeRegistry for LiveAgentRegistry {
-    async fn resolve(
+impl LiveAgentRegistry {
+    fn resolve_target(
         &self,
         target: &AgentRuntimeTarget,
+        owner: Option<&layer2_core::agent_ownership::OwnershipToken>,
     ) -> Result<AgentRuntimeConnection, AgentRuntimeError> {
         let state = self.lock();
         let entry = state
             .entries
             .get(&target.agent_id)
             .ok_or(AgentRuntimeError::NotFound)?;
-        if entry.runtime_generation != target.runtime_generation {
+        if entry.runtime_generation != target.runtime_generation
+            || owner.is_some_and(|token| {
+                entry
+                    .manager_authority
+                    .as_ref()
+                    .is_none_or(|bound| &bound.token != token)
+                    || entry.task.is_finished()
+            })
+        {
             return Err(AgentRuntimeError::StaleGeneration);
         }
         if !entry.published || entry.conversation_id != target.conversation_id {
@@ -246,12 +255,57 @@ impl AgentRuntimeRegistry for LiveAgentRegistry {
                 .clone(),
         })
     }
+}
+
+#[async_trait::async_trait]
+impl AgentRuntimeRegistry for LiveAgentRegistry {
+    async fn resolve(
+        &self,
+        target: &AgentRuntimeTarget,
+    ) -> Result<AgentRuntimeConnection, AgentRuntimeError> {
+        self.resolve_target(target, None)
+    }
+
+    async fn resolve_for_settings(
+        &self,
+        target: &AgentRuntimeTarget,
+    ) -> Result<AgentRuntimeConnection, AgentRuntimeError> {
+        let owner = self
+            .attachment_owner(&target.agent_id)
+            .map_err(|_| AgentRuntimeError::StaleGeneration)?;
+        let Some(owner) = owner else {
+            return self.resolve_target(target, None);
+        };
+        match self.resolve_target(target, Some(&owner.token)) {
+            Err(AgentRuntimeError::NotFound) => {}
+            result => return result,
+        }
+        let handler = self.loss_handler.get().ok_or(AgentRuntimeError::NotFound)?;
+        let until = owner
+            .established_deadline()
+            .ok_or(AgentRuntimeError::StaleGeneration)?;
+        tokio::time::timeout_at(
+            until,
+            handler.await_missing_attachment(target, self, &owner.token),
+        )
+        .await
+        .map_err(|_| AgentRuntimeError::NotFound)?;
+        self.resolve_target(target, Some(&owner.token))
+    }
 
     async fn request_reconnect(
         &self,
         target: &AgentRuntimeTarget,
     ) -> Result<(), AgentRuntimeError> {
-        self.reconnect_target(target).await
+        self.reconnect_target(target, None).await
+    }
+
+    async fn reconnect_settings_writer(
+        &self,
+        target: &AgentRuntimeTarget,
+        writer: &ConversationInputSender,
+    ) -> Result<(), AgentRuntimeError> {
+        self.reconnect_target(target, Some(writer)).await
     }
 
     async fn recover_missing_attachment(&self, target: &AgentRuntimeTarget) {

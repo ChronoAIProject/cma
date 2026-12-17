@@ -130,16 +130,19 @@ class UnreadableEntry:
         raise_failure(self.frame)
 
 @contextmanager
+def unreadable_entries(path, frame):
+    with scan(path) as entries:
+        yield (UnreadableEntry(entry, frame) if entry.name == target.name else entry for entry in entries)
+
 def inject(path):
     relevant = isinstance(path, (str, Path)) and Path(path) in (target, target.parent)
     frame = next((r.frame for r in inspect.stack() if r.function == phase), None) if relevant else None
     if frame is not None and fault == "listing" and Path(path) == target:
         raise_failure(frame)
-    with scan(path) as entries:
-        if frame is not None and fault == "classification" and Path(path) == target.parent:
-            yield (UnreadableEntry(entry, frame) if entry.name == target.name else entry for entry in entries)
-        else:
-            yield entries
+    if frame is not None and fault == "classification" and Path(path) == target.parent:
+        return unreadable_entries(path, frame)
+    # Other callers, including shutil.rmtree, can iterate a scan directly.
+    return scan(path)
 
 os.scandir = inject
 """

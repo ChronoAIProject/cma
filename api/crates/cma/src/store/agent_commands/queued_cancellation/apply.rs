@@ -41,7 +41,21 @@ pub(in crate::store) async fn apply(
             Ok::<_, CommandLedgerError>((record, binding))
         })
         .transpose()?;
-    let (agent, parent) = fences::current(store, request, session).await?;
+    let (agent, parent, row) =
+        fences::current_with_observation(store, request, session, |agent, parent| {
+            request.withdrawal_observation_matches(agent, parent)
+                || (retained.is_some()
+                    && agent.conversation.active_turn.is_some()
+                    && request.observed_agent.revision.checked_add(1) == Some(agent.revision)
+                    && {
+                        let mut prior = agent.clone();
+                        prior.revision -= 1;
+                        prior == *request.observed_agent
+                            && request.withdrawal_observation_matches(&prior, parent)
+                    })
+        })
+        .await?
+        .ok_or(CommandLedgerError::Conflict)?;
     if let Some((record, binding)) = retained {
         let response = store
             .agent_commands
@@ -53,7 +67,9 @@ pub(in crate::store) async fn apply(
             .transpose()?
             .ok_or(CommandLedgerError::Corrupt)?;
         let result = request.replay(record, Some(binding), response)?;
-        fences::resources(store, &agent, &parent, session).await?;
+        let update = crate::store::cancel_output_revisions::withdrawal_update(&row, &agent, true)
+            .ok_or(CommandLedgerError::Corrupt)?;
+        fences::resources(store, &agent, &parent, Some(update), session).await?;
         return Ok(QueuedCancellationOutcome::Applied(Box::new(result)));
     }
     let mut response = store
@@ -70,7 +86,7 @@ pub(in crate::store) async fn apply(
         // A committed source write excludes older in-flight cancellation or
         // dispatch. The source revision can never return to the old intent.
         fences::source(store, &response, session).await?;
-        fences::resources(store, &agent, &parent, session).await?;
+        fences::resources(store, &agent, &parent, None, session).await?;
         return Ok(QueuedCancellationOutcome::NotAdmitted);
     }
     let document = store
@@ -97,7 +113,9 @@ pub(in crate::store) async fn apply(
         .record(lane.last_order, agent.conversation.last_seq, None)?;
     record.status = AgentResponseStatus::Completed;
     let result = request.bind(record, response)?;
-    fences::resources(store, &agent, &parent, session).await?;
+    let update = crate::store::cancel_output_revisions::withdrawal_update(&row, &agent, false)
+        .ok_or(CommandLedgerError::Corrupt)?;
+    fences::resources(store, &agent, &parent, Some(update), session).await?;
     worker_apply::write(store, &result.response, revision, &lane, session).await?;
     if let Some(evidence) = &request.command.admission_audit {
         audit::append(

@@ -1,3 +1,6 @@
+#[path = "agent_lifecycle_guidance_public_tests.rs"]
+mod public_reads;
+
 use super::*;
 use crate::store::{LifecycleBehavior, LifecycleInput};
 use layer2_core::profiles::content_digest;
@@ -14,6 +17,7 @@ fn owner_edits_preserve_exact_managed_revision_and_owner_whitespace() {
         managed_v6(),
         managed_v7(),
         managed_v8(),
+        managed_v9(),
     ] {
         let owner = "  Keep citations.\n\nDo not change my formatting.\n";
         let original = compose_managed(Some(managed), owner);

@@ -9,7 +9,6 @@ import type { AgentResourceState } from './controllerTypes';
 import type { ConversationState } from './model';
 import { MessageStream } from './MessageStream';
 import { usePreparationProgress } from './preparationProgress';
-import { ReadinessWake } from './readinessWait';
 import { harness, cursor } from './transport/controller.fixture';
 import { deferred } from './transport/load.test.fixture';
 import { foldV2Item, foldV2Frame } from './transport/projection';
@@ -65,7 +64,6 @@ async function setup(initiallySupported = true) {
   h.snapshot.mockReset().mockReturnValueOnce(pending.promise);
   const errors = vi.fn();
   const liveCursor = { current: conversation.cursor };
-  const wake = new ReadinessWake();
   const hook = renderHook(() =>
     usePreparationProgress({
       agentId: 'agt_1',
@@ -77,7 +75,6 @@ async function setup(initiallySupported = true) {
       liveCursor,
       hierarchyChanged: { current: undefined },
       onIdentityChange: () => false,
-      wake,
     }),
   );
   await waitFor(() => expect(h.snapshot).toHaveBeenCalledOnce());
@@ -156,7 +153,7 @@ it('retains a newer terminal observed while the preparation snapshot was pending
   expect(refreshed.conversation.cursor).toBe(10);
   expect(refreshed.conversation.activeRunId).toBeUndefined();
   expect(refreshed.conversation.turnOutcomes?.['3']).toBe('failed');
-  expect(screen.getByText('The approval wait timed out. This turn has ended.')).toBeVisible();
+  expect(screen.getByText('Send a new message if you still need the action.')).toBeVisible();
   expect(screen.getByText('Synthetic retained partial output.')).toBeVisible();
   expect(screen.queryByRole('link', { name: 'Review and approve' })).toBeNull();
 });

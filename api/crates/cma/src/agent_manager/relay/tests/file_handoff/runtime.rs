@@ -7,6 +7,20 @@ use tokio::sync::{mpsc, Notify};
 pub(super) const FILE_NAME: &str = "handoff.txt";
 pub(super) const FILE_PATH: &str = "cma/handoff.txt";
 pub(super) const FILE_BYTES: &[u8] = b"fixture file survives owner handoff\n";
+pub(super) const WEB_PREVIEW_BYTES: u64 = 1024 * 1024;
+// Model the receipt returned by a separate runtime. Do not charge the AM
+// worker threads for hashing and encoding 100 copies of the same file.
+pub(super) static WEB_PREVIEW: std::sync::LazyLock<AgentFileReadReceipt> =
+    std::sync::LazyLock::new(|| {
+        use base64::Engine as _;
+        let bytes = vec![0xa5; WEB_PREVIEW_BYTES as usize];
+        AgentFileReadReceipt {
+            path: FILE_PATH.into(),
+            size_bytes: WEB_PREVIEW_BYTES,
+            sha256: format!("{:x}", Sha256::digest(&bytes)),
+            content_base64: base64::engine::general_purpose::STANDARD.encode(bytes),
+        }
+    });
 pub(super) const HANDLE: &str = "file-handoff-runtime";
 pub(super) const SANDBOX: &str = "sbx_file_handoff";
 
@@ -17,6 +31,7 @@ pub(super) struct Files {
     pub pause_next: AtomicBool,
     pub entered: Notify,
     pub resume: Notify,
+    pub held_bulk: Mutex<Option<Arc<tokio::sync::Semaphore>>>,
     pub writes: AtomicUsize,
     pub lose_write_ack: AtomicBool,
     contents: Option<Arc<Mutex<Vec<u8>>>>,
@@ -98,6 +113,17 @@ impl SandboxAdapter for Files {
         assert_eq!(request.path, FILE_PATH);
         assert!(request.owner_access);
         assert!(request.max_bytes >= FILE_BYTES.len() as u64);
+        let held = self.held_bulk.lock().unwrap().clone();
+        if let Some(gate) = held {
+            if request.max_bytes > WEB_PREVIEW_BYTES {
+                gate.acquire().await.unwrap().forget();
+            } else {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                if request.max_bytes == WEB_PREVIEW_BYTES {
+                    return Ok(WEB_PREVIEW.clone());
+                }
+            }
+        }
         if self.pause_next.swap(false, Ordering::SeqCst) {
             self.entered.notify_one();
             self.resume.notified().await;

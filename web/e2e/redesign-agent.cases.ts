@@ -198,16 +198,15 @@ export function registerComputerSkillsRedesignCases() {
           desktop.getByRole('heading', { name: 'Automatic reconnect attempts have stopped' }),
         ).toBeVisible();
         await capture(page, info, '10-computer-view-lost', theme);
-        for (let index = 0; index < 12; index++) {
-          const before = await reads.sandboxReads();
-          await page.clock.fastForward(5_000);
-          await expect.poll(reads.sandboxReads).toBeGreaterThan(before);
+        const before = await reads.sandboxReads();
+        for (let step = 0; step < 12; step++) {
+          await page.clock.fastForward(5000);
           await expect(
             desktop.getByRole('heading', { name: 'Automatic reconnect attempts have stopped' }),
           ).toBeVisible();
           expect(await reads.discoveryReads()).toBe(14);
         }
-        expect(await reads.discoveryReads()).toBe(14);
+        await expect.poll(reads.sandboxReads).toBeGreaterThan(before);
         expect(stream.connections).toHaveLength(0);
         await reads.makeAvailable();
         await desktop.getByRole('button', { name: 'Reconnect view', exact: true }).click();
@@ -268,7 +267,7 @@ export function registerComputerSkillsRedesignCases() {
       await expect(retry).toBeEnabled();
       await expect(modal.getByText('No matching Ornn skills.')).toHaveCount(0);
       await expect(version).toContainText('1.1');
-      await modal.locator('.agent-skills__catalog-failure').scrollIntoViewIfNeeded();
+      await retry.scrollIntoViewIfNeeded();
       await capture(page, info, '20-skills', theme);
       failure = undefined;
       await retry.click();

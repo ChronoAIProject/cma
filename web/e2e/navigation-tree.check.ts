@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type TestInfo } from '@playwright/test';
 import axe from 'axe-core';
 import { LocalStartup } from './agent-startup-fixtures';
+import { emulateHidden } from './fe-auth-reads.fixture';
 
 async function focusedRow(tree: Locator) {
   return tree.evaluate((root) => {
@@ -36,6 +37,7 @@ for (const width of [390, 1600]) {
         agent_count: 2,
       };
       await boundary.route(page, baseURL!);
+      await boundary.addSiblingDirectory(page);
       await page.setViewportSize({ width, height: 900 });
       await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
       await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
@@ -98,15 +100,15 @@ for (const width of [390, 1600]) {
       await page.evaluate(() => document.fonts.ready.then(() => undefined));
       await capture(navigation, 'tasks', info);
       await page.getByRole('button', { name: 'Environments', exact: true }).press('Enter');
-      const environments = page.getByRole('tree', { name: 'Live sandboxes' });
-      for (const empty of [
-        'No changing sandboxes',
-        'No paused sandboxes',
-        'No needs attention sandboxes',
-      ]) {
-        await expect(page.getByText(empty, { exact: true })).toBeVisible();
+      const environments = page.getByRole('tree', { name: 'Active sandboxes' });
+      for (const empty of ['Idle · No tasks', 'Paused', 'Needs attention']) {
+        await expect(page.getByRole('region', { name: `${empty} sandboxes` })).toHaveCount(0);
       }
       const root = environments.locator('[data-level="1"]').first();
+      await expect(root).toHaveAttribute('aria-expanded', 'false');
+      await root.press('ArrowRight');
+      await expect(root).toHaveAttribute('aria-expanded', 'true');
+      await expect(root).toBeFocused();
       const workspace = environments.locator('[data-level="2"]').first();
       await expect(workspace).toBeVisible();
       await root.focus();
@@ -132,14 +134,20 @@ for (const width of [390, 1600]) {
         (await focusedRow(environments)) === workspaceKey;
       const environmentAgent = environments.getByRole('treeitem', { name: /Zulu example Agent/ });
       await environmentAgent.focus();
+      await expect(environmentAgent).toBeFocused();
+      await emulateHidden(page, true);
       boundary.workspace = {
         ...boundary.workspace,
         agents: boundary.workspace.agents.filter(({ id }) => id !== second.id),
         agent_count: 1,
       };
-      await page.evaluate(() =>
-        document.dispatchEvent(new Event('visibilitychange', { bubbles: true })),
+      await page.clock.setFixedTime(Date.now() + 61_000);
+      const refreshed = boundary.waitForReadBody(
+        page,
+        new URL(`/api/v1/workspaces/${boundary.workspace.id}`, baseURL),
       );
+      await emulateHidden(page, false);
+      expect(await refreshed).toMatchObject({ agent_count: 1, agents: [{ id: first.id }] });
       await expect(environmentAgent).toHaveCount(0);
       await expect(workspace).toBeFocused();
 

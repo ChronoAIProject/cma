@@ -1,7 +1,6 @@
 use super::*;
 use crate::store::agent_admission_records::reconcile_existing;
 use crate::store::agent_log_segments::{admission::apply, transaction_scope::TransactionScope};
-use crate::store::agents::agent_replacement_fields;
 use layer2_core::sandbox::AgentStatus;
 use mongodb::bson::Bson;
 
@@ -32,23 +31,23 @@ async fn assert_retained_reuse(suffix: &str, predecessor_lease: Option<Bson>) {
     child.conversation.runtime_generation = Some(1);
     child.ready_at = Some(NOW.into());
     child.work.settle(NOW.into());
-    let mut fields = agent_replacement_fields(&child).unwrap();
-    let update = if let Some(lease) = &predecessor_lease {
-        fields.insert("op_lease", lease.clone());
-        doc! {"$set": fields}
-    } else {
-        doc! {"$set": fields, "$unset": {"op_lease": ""}}
-    };
+    // Reuse audits the opened conversation against its historical log.
     let key = doc! {"_id": child.id.as_str()};
-    assert_eq!(
+    store.agents.delete_one(key.clone()).await.unwrap();
+    store
+        .agent_log
+        .delete_many(doc! {"agent_id": child.id.as_str()})
+        .await
+        .unwrap();
+    child.hydrate_operation_lease(None);
+    store.insert_retained_history_fixture(&mut child, NOW).await;
+    if let Some(lease) = &predecessor_lease {
         store
             .agents
-            .update_one(key.clone(), update)
+            .update_one(key.clone(), doc! {"$set": {"op_lease": lease.clone()}})
             .await
-            .unwrap()
-            .matched_count,
-        1
-    );
+            .unwrap();
+    }
     let row = store.agents.find_one(key).await.unwrap().unwrap();
     assert_eq!(row.get("op_lease"), predecessor_lease.as_ref());
     let before = store.get_agent(&child.id).await.unwrap().unwrap();
@@ -94,6 +93,9 @@ async fn assert_retained_reuse(suffix: &str, predecessor_lease: Option<Bson>) {
     assert_eq!(event.appended_at, trigger.event_at);
 
     let reopened = MongoSandboxStore::open(&client, &database).await.unwrap();
+    reopened
+        .install_sandbox_admission_routing_fixture()
+        .unwrap();
     let reconciled = reconcile_existing(&reopened, &trigger, receipt.clone(), Some(committed_at))
         .await
         .unwrap();

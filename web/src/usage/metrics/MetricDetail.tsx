@@ -3,6 +3,7 @@ import { AsyncStatus } from '../../ui/AsyncStatus';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Cma, UsageMetricRow } from '@cma/client';
 import { Button } from '../../ui/Button';
+import styles from './MetricDetail.module.css';
 import { useEscapeDismiss } from '../../ui/plate';
 import { UsageIdentity } from './UsageIdentity';
 import { Badge } from '../../ui/Badge';
@@ -74,11 +75,17 @@ export function MetricDetail({
       })
     : undefined;
   return (
-    <section ref={sectionRef} className="usage-metric-detail" aria-label="Sandbox usage details">
-      <h2>{detail.data?.row.name ?? sandboxId}</h2>
-      <Button variant="outline" size="sm" data-usage-detail-close="true" onClick={onClose}>
-        Close usage details
-      </Button>
+    <section
+      ref={sectionRef}
+      className={`usage-metric-detail ${styles.detail}`}
+      aria-label="Sandbox usage details"
+    >
+      <div className="usage-section-heading">
+        <h2>{detail.data?.row.name ?? sandboxId}</h2>
+        <Button variant="outline" size="sm" data-usage-detail-close="true" onClick={onClose}>
+          Close usage details
+        </Button>
+      </div>
       <MetricsNotice failure={detail.error} onRetry={detail.retry} />
       {detail.loading && (
         <AsyncStatus as="p" live="polite">
@@ -105,9 +112,15 @@ export function MetricDetail({
             <p>Shared Sandbox usage: multiple Agents share these CPU, memory and disk resources.</p>
           )}
           {admin && (
-            <Button size="sm" onClick={() => onOwner?.(detail.data!.row.owner.subject)}>
-              View this owner's usage
-            </Button>
+            <div className="usage-metric-actions">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => onOwner?.(detail.data!.row.owner.subject)}
+              >
+                View this owner's usage
+              </Button>
+            </div>
           )}
           {actions?.(detail.data.row, sandboxRowIdentity(detail.data.row), detail.revalidating)}
           {measured ? (
@@ -134,7 +147,7 @@ export function MetricDetail({
           ) : (
             <AllocatedCapacity value={detail.data.row.allocation} />
           )}
-          <AllocatedPeriod value={detail.data.row.allocated_period} />
+          <AllocatedPeriod value={detail.data.row.allocated_period} overlay={admin} />
           {api.receipt && receiptAtMs !== undefined && (
             <UsageReceiptPanel api={api} sandbox={sandboxId} atMs={receiptAtMs} active={active} />
           )}
@@ -153,14 +166,18 @@ export function MetricDetail({
               }
             />
           ))}
-          <Button
-            ref={historyToggle}
-            size="sm"
-            aria-expanded={historyExpanded}
-            onClick={() => setShowHistory((value) => !value)}
-          >
-            Lifecycle history
-          </Button>
+          <div className="usage-metric-actions">
+            <Button
+              ref={historyToggle}
+              placement={styles.historyToggle}
+              variant="outline"
+              size="sm"
+              aria-expanded={historyExpanded}
+              onClick={() => setShowHistory((value) => !value)}
+            >
+              Lifecycle history
+            </Button>
+          </div>
           {historyExpanded && (
             <UsageHistory client={history} id={sandboxId} onClose={closeHistory} />
           )}

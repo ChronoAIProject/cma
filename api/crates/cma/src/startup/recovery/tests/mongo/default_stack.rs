@@ -37,21 +37,30 @@ async fn exercise_composed_http() {
     let sandboxes = fixture.db.collection::<Document>("sandboxes");
     assert_eq!(sandboxes.count_documents(doc! {}).await.unwrap(), 0);
 
-    // Keep recovery work from claiming the newly admitted Sandbox while its
-    // initial operation and Created event are being checked.
+    // Keep provider work pending while checking the initial operation and event.
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let inventory_addr = listener.local_addr().unwrap().to_string();
     let identity_origin = format!("http://{inventory_addr}");
-    let inventory =
-        Router::new().fallback_service(get(|path: axum::extract::OriginalUri| async move {
-            assert!(path.path().starts_with("/apis/"));
-            if path.path().ends_with("/sandboxes") {
+    let inventory = Router::new().fallback_service(
+        get(|path: axum::extract::OriginalUri| async move {
+            let path = path.path();
+            assert!(
+                path == "/version" || path.starts_with("/apis/"),
+                "unexpected provider route: {path}"
+            );
+            if path.ends_with("/sandboxes") {
                 std::future::pending::<()>().await;
             }
-            axum::Json(json!({
-                "apiVersion": "v1", "kind": "List", "metadata": {}, "items": [],
-            }))
-        }));
+            axum::Json(super::inventory_stub::provider_response(path))
+        })
+        .post(|path: axum::extract::OriginalUri| async move {
+            assert_eq!(
+                path.path(),
+                "/apis/extensions.agents.x-k8s.io/v1beta1/namespaces/fixture/sandboxtemplates"
+            );
+            std::future::pending::<StatusCode>().await
+        }),
+    );
     let upstream = identity::routes(&identity_origin).merge(inventory);
     let provider = tokio::spawn(async move { axum::serve(listener, upstream).await.unwrap() });
 
@@ -107,7 +116,26 @@ async fn exercise_composed_http() {
     let created: Value = response.json().await.unwrap();
     assert_eq!(status, StatusCode::CREATED, "{created}");
     let id = created["id"].as_str().unwrap();
-    let row = sandboxes.find_one(doc! {"_id": id}).await.unwrap().unwrap();
+    // Dispatch and route selection commit separately after admission. Wait
+    // for both worker writes before comparing the entire row across GET.
+    let row = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Some(row) = sandboxes
+                .find_one(doc! {
+                    "_id": id,
+                    "op_create_allocation_dispatch": {"$exists": true},
+                    "runtime_routing_progress_guard": 1_i64,
+                })
+                .await
+                .unwrap()
+            {
+                break row;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("allocation dispatch and routing did not settle");
     assert_eq!(row.get_str("status").unwrap(), "provisioning");
     assert_eq!(row.get_str("owner").unwrap(), "fixture-owner");
     let lease = row.get_document("op_lease").unwrap();

@@ -1,20 +1,31 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { AgentActionOptions } from './actionOptions';
+import { legacyAgentInput } from './legacyAgentInput';
+import { useFundingDispatchGuard } from '../data/useFundingDispatchGuard';
+import { FundingDispatchDenied } from '../data/fundingDispatchDenied';
+import { useCallback, useContext, useState } from 'react';
+import {
+  matchesCurrentAnswer,
+  requireInputAvailability,
+  useAgentActionContext,
+  type AgentActionOptions,
+} from './actionOptions';
+import { SandboxFundingContext } from '../data/sandboxStanding';
+import type { ConversationState } from './model';
 import { useActionFailureReporter, type InputErrorOwner } from './actionError';
 import type { AgentCommand, ApprovalDecision, MessageAcceptance } from './controllerTypes';
-import { ApiError, type AnswerContext } from '@cma/client';
+import { ApiError, TransportError, type AnswerContext } from '@cma/client';
 import { DraftBindingError } from './draftDelivery';
 import {
   isLegacySuggestionRefusal,
   isV2InputRefusal,
   stoppedInputMessage,
 } from './controllerError';
+import { pausedSendRefused, trackPausedSend } from './pausedSendObservation';
 import { agentRestartReady } from './controlReadiness';
 import { inputRateLimited } from './transport/submit';
-import { recoverPendingV2Action } from './transport/recoverPending';
+import { recoverPendingAgentAction } from './recoverPendingAction';
 import { runId } from './transport/runId';
-import { submitV2Control } from './transport/controls';
-import { submitV2Interruption, InterruptionNotSubmittedError } from './transport/interruption';
+import { SteeringNotSubmittedError, submitV2Control } from './transport/controls';
+import * as interruption from './transport/interruption';
 export function useAgentActions({
   agentId,
   client,
@@ -22,6 +33,7 @@ export function useAgentActions({
   commandsBlocked,
   activeTurn,
   inputAvailability,
+  verifyInput,
   actionAbortRef,
   actionKindRef,
   replayAbortRef,
@@ -39,34 +51,29 @@ export function useAgentActions({
   onIdentityChange,
   options,
 }: AgentActionOptions) {
+  const canSpend = useFundingDispatchGuard();
+  const reportFundingRefusal = useContext(SandboxFundingContext)?.reportRefusal;
+  const [initialSend, setInitialSend] = useState<'send' | ConversationState['responseBinding']>();
+  const { context, currentContext, currentCommandsBlocked } = useAgentActionContext(
+    agentId,
+    client,
+    options.viewerId,
+    options.authEpoch,
+    inputAvailability.allowed,
+    commandsBlocked,
+  );
+  const ownsAction = useCallback(
+    () => currentContext.current === context,
+    [context, currentContext],
+  );
   const reportFailure = useActionFailureReporter({
     v2,
     onIdentityChange,
     errorMessage,
     setActionError,
+    ownsAction,
+    reportFundingRefusal,
   });
-  const [initialSend, setInitialSend] = useState(false);
-  const context = useMemo(
-    () => ({
-      agentId,
-      client,
-      viewerId: options.viewerId,
-      allowed: inputAvailability.allowed,
-    }),
-    [agentId, client, options.viewerId, inputAvailability.allowed],
-  );
-  // Revoking controls must not invalidate an ordinary send's in-flight receipt.
-  const currentCommandsBlocked = useRef(commandsBlocked);
-  useLayoutEffect(() => {
-    currentCommandsBlocked.current = commandsBlocked;
-  }, [commandsBlocked]);
-  const currentContext = useRef<typeof context | undefined>(undefined);
-  useLayoutEffect(() => {
-    currentContext.current = context;
-    return () => {
-      currentContext.current = undefined;
-    };
-  }, [context]);
   const run = useCallback(
     async (
       approval: { readonly id: string; readonly decision: ApprovalDecision } | string,
@@ -74,7 +81,7 @@ export function useAgentActions({
       onReceiptObserved?: (receipt: MessageAcceptance) => void,
       onRefused?: (reason?: 'answer_changed' | 'suggestions_unavailable') => void,
       mode: 'send' | 'steer' | 'interrupt' = 'send',
-      onOrdinaryInput?: () => void,
+      ordinaryInput?: { notify?: () => void; confirm?: () => number },
       answerContext?: AnswerContext,
     ) => {
       if (
@@ -98,21 +105,15 @@ export function useAgentActions({
         !current.conversation.approvals.some((request) => request.id === approval.id)
       )
         return;
-      if (answerContext) {
-        const answer = current.conversation.messages.at(-1);
-        if (
-          current.conversation.activeRunId ||
-          !answer?.finalAnswer ||
-          answer.sequence !== answerContext.answer_sequence ||
-          answer.runId !== String(answerContext.turn_sequence) ||
-          current.conversation.latestTurnId !== answer.runId
-        ) {
-          onRefused?.('answer_changed');
-          setActionError('This answer has changed. Use the latest answer or the message composer.');
-          return;
-        }
+      if (answerContext && !matchesCurrentAnswer(current.conversation, answerContext)) {
+        onRefused?.('answer_changed');
+        setActionError('This answer has changed. Use the latest answer or write a new message.');
+        return;
       }
-      const session = current.status === 'ready' ? current.v2 : undefined;
+      const session = current.v2;
+      const requireFunding = () => {
+        if (currentContext.current !== context || !canSpend()) throw new FundingDispatchDenied();
+      };
       const legacy =
         session === undefined
           ? client.agentTransport?.legacySession(agentId, options.viewerId)
@@ -129,40 +130,68 @@ export function useAgentActions({
       actionAbortRef.current = controller;
       const approving = typeof approval !== 'string';
       actionKindRef.current = approving ? 'approval' : 'send';
-      setInitialSend(!approving && mode === 'send');
+      setInitialSend(
+        approving || mode === 'steer'
+          ? undefined
+          : mode === 'send'
+            ? 'send'
+            : current.conversation.responseBinding,
+      );
       setPending(approving ? 'approval' : 'send');
       setActionError(undefined);
       let accepted = false;
       let recoveringInput = false;
+      const acceptControl = (receipt: MessageAcceptance) => {
+        if (controller.signal.aborted || currentContext.current !== context) return;
+        accepted = true;
+        onReceiptObserved?.(receipt);
+        onAccepted?.(receipt);
+      };
+      let submittedMode = mode;
       let legacyKey: string | undefined;
       let retainedInput: InputErrorOwner | undefined;
+      let checked = false;
+      let paused: ReturnType<typeof trackPausedSend> | undefined;
+      const ownsReceipt = () =>
+        !controller.signal.aborted &&
+        (currentContext.current === context ||
+          (paused?.dispatched() && currentContext.current?.scope === context.scope));
       try {
+        const observation = trackPausedSend(
+          await requireInputAvailability(verifyInput, controller.signal, session, legacy),
+        );
+        paused = observation;
+        if (currentContext.current !== context) return;
+        checked = true;
         if (session !== undefined) {
-          const sendInput = async (text: string) => {
+          const sendInput = async (text: string, fallbackTurn?: () => number) => {
+            submittedMode = 'send';
             recoveringInput = session.journal.read()?.state === 'pending';
-            setInitialSend(!recoveringInput);
+            setInitialSend(recoveringInput ? undefined : 'send');
             const result = await session.send(
               text,
               (receipt) => {
-                if (controller.signal.aborted || currentContext.current !== context) return;
+                if (!ownsReceipt()) return;
                 accepted = true;
                 onAccepted?.(receipt);
               },
               controller.signal,
               (receipt) => {
-                if (!controller.signal.aborted && currentContext.current === context)
-                  onReceiptObserved?.(receipt);
+                observation.identify(receipt);
+                if (ownsReceipt()) onReceiptObserved?.(receipt);
               },
               answerContext,
               (key) => {
                 retainedInput = { session, key };
               },
+              () => {
+                if (!recoveringInput) requireFunding();
+                return fallbackTurn?.();
+              },
+              observation.dispatch,
             );
-            if (
-              result === 'refused' &&
-              !controller.signal.aborted &&
-              currentContext.current === context
-            ) {
+            if (result === 'refused') observation.settle();
+            if (result === 'refused' && ownsReceipt()) {
               onRefused?.();
               setActionError(inputRateLimited(session.journal));
             }
@@ -178,28 +207,25 @@ export function useAgentActions({
             );
             keys.settle(scope);
           } else if (mode === 'interrupt') {
-            const result = await submitV2Interruption(
+            const result = await interruption.submitV2Interruption(
               session,
               current.conversation.responseBinding,
               approval,
               runId(),
               controller.signal,
+              requireFunding,
             );
             if (result === undefined) {
               if (controller.signal.aborted || currentContext.current !== context) return;
-              onOrdinaryInput?.();
-              await sendInput(approval);
+              await sendInput(approval, () =>
+                interruption.confirmOrdinaryInput(current, stateRef.current, ordinaryInput?.notify),
+              );
               return;
             }
-            if (!controller.signal.aborted && currentContext.current === context) {
-              const receipt = {
-                commandId: result.response.receipt.command_id,
-                responseId: result.response.receipt.response_id!,
-              };
-              accepted = true;
-              onReceiptObserved?.(receipt);
-              onAccepted?.(receipt);
-            }
+            acceptControl({
+              commandId: result.response.receipt.command_id,
+              responseId: result.response.receipt.response_id!,
+            });
           } else if (mode === 'steer' && current.conversation.responseBinding !== undefined) {
             const result = await submitV2Control(
               session,
@@ -207,17 +233,13 @@ export function useAgentActions({
               { type: 'steer', text: approval },
               runId(),
               controller.signal,
+              requireFunding,
             );
-            if (!controller.signal.aborted && currentContext.current === context) {
-              const receipt = {
-                commandId: result.control.receipt.command_id,
-                responseId: result.target.response_id,
-              };
-              accepted = true;
-              onReceiptObserved?.(receipt);
-              onAccepted?.(receipt);
-            }
-          } else await sendInput(approval);
+            acceptControl({
+              commandId: result.control.receipt.command_id,
+              responseId: result.target.response_id,
+            });
+          } else await sendInput(approval, ordinaryInput?.confirm);
           return;
         }
         if (answerContext !== undefined && !approving) {
@@ -225,9 +247,10 @@ export function useAgentActions({
             throw new Error('Suggestion recovery is unavailable. Use the message composer.');
           await legacy.authorize(controller.signal);
           const previous = legacy.journal.legacySuggestion.read();
+          if (previous?.state !== 'pending') requireFunding();
           const retained = legacy.journal.legacySuggestion.retain(approval, answerContext);
           if (previous?.state === 'pending') {
-            setInitialSend(false);
+            setInitialSend(undefined);
             const runId = await legacy.recoverLegacySuggestion(controller.signal);
             if (!runId) throw new Error('The original suggestion is still awaiting confirmation.');
             if (!controller.signal.aborted && currentContext.current === context)
@@ -238,23 +261,11 @@ export function useAgentActions({
         } else if (legacy?.journal.legacySuggestion.read()?.state === 'pending') {
           throw new Error('Recover your pending suggestion before sending another message.');
         }
+        controller.signal.throwIfAborted();
+        if (!approving && legacyKey === undefined) requireFunding();
+        if (!approving && mode === 'send') observation.dispatch();
         await client.runAgent(
-          {
-            threadId: agentId,
-            runId: legacyKey ?? runId(),
-            ...(answerContext ? { forwardedProps: { answerContext } } : {}),
-            ...(approving
-              ? {
-                  resume: [
-                    {
-                      interruptId: approval.id,
-                      status: 'resolved' as const,
-                      payload: { decision: approval.decision },
-                    },
-                  ],
-                }
-              : { messages: [{ role: 'user' as const, content: approval }] }),
-          },
+          legacyAgentInput(agentId, legacyKey ?? runId(), approval, answerContext),
           {
             signal: controller.signal,
             ...(legacyKey ? { idempotencyKey: legacyKey } : {}),
@@ -266,6 +277,8 @@ export function useAgentActions({
                   accepted = true;
                   onAccepted?.({ runId: event.runId });
                 }
+                if (event.type === 'RUN_FINISHED' || event.type === 'RUN_ERROR')
+                  observation.settle();
                 applyLive(event);
               };
               if (legacyKey) return legacy?.authorize(controller.signal).then(apply);
@@ -274,9 +287,18 @@ export function useAgentActions({
           },
         );
       } catch (error: unknown) {
+        // Once AG-UI accepted the run, the read-only replay resumed below owns
+        // its outcome. Losing the POST stream is no reason to resend a message.
+        if (session === undefined && accepted && error instanceof TransportError) return;
+        if (pausedSendRefused(error)) paused?.settle();
+        if (error instanceof FundingDispatchDenied) {
+          if (currentContext.current === context && !controller.signal.aborted) onRefused?.();
+          return;
+        }
+        if (!controller.signal.aborted && !accepted && currentContext.current === context)
+          reportFundingRefusal?.(error);
         if (
-          !controller.signal.aborted &&
-          currentContext.current === context &&
+          ownsReceipt() &&
           session !== undefined &&
           answerContext &&
           !accepted &&
@@ -291,26 +313,21 @@ export function useAgentActions({
           );
           return;
         }
-        if (
-          !controller.signal.aborted &&
-          currentContext.current === context &&
-          legacyKey &&
-          !accepted &&
-          isLegacySuggestionRefusal(error)
-        ) {
+        if (ownsReceipt() && legacyKey && !accepted && isLegacySuggestionRefusal(error)) {
           legacy?.journal.legacySuggestion.refused(legacyKey);
           onRefused?.(error.status === 409 ? 'answer_changed' : undefined);
         }
         if (
-          !controller.signal.aborted &&
-          currentContext.current === context &&
+          ownsReceipt() &&
           session !== undefined &&
           !approving &&
           !accepted &&
           !recoveringInput &&
-          (error instanceof DraftBindingError ||
-            error instanceof InterruptionNotSubmittedError ||
-            isV2InputRefusal(error, mode === 'interrupt'))
+          (!checked ||
+            error instanceof DraftBindingError ||
+            error instanceof interruption.InterruptionNotSubmittedError ||
+            error instanceof SteeringNotSubmittedError ||
+            isV2InputRefusal(error, submittedMode))
         )
           onRefused?.(
             answerContext &&
@@ -329,7 +346,7 @@ export function useAgentActions({
         if (actionAbortRef.current === controller) {
           actionAbortRef.current = undefined;
           actionKindRef.current = undefined;
-          setInitialSend(false);
+          setInitialSend(undefined);
           setPending(undefined);
           setRequestRevision((value) => value + 1);
           if (session === undefined) setReplayRevision((value) => value + 1);
@@ -337,19 +354,24 @@ export function useAgentActions({
       }
     },
     [
+      canSpend,
       agentId,
       applyLive,
       client,
       context,
+      currentCommandsBlocked,
+      currentContext,
       historyIncomplete,
       commandsBlocked,
       inputAvailability.allowed,
+      verifyInput,
       keys,
       stateRef,
       actionAbortRef,
       actionKindRef,
       errorMessage,
       onIdentityChange,
+      reportFundingRefusal,
       options.viewerId,
       replayAbortRef,
       setActionError,
@@ -358,7 +380,6 @@ export function useAgentActions({
       setRequestRevision,
     ],
   );
-
   const command = useCallback(
     async (
       name: Exclude<AgentCommand, 'send' | 'approval'>,
@@ -389,7 +410,10 @@ export function useAgentActions({
       setActionError(undefined);
       try {
         const current = stateRef.current;
-        if (name === 'interrupt' && current.status === 'ready' && current.v2 !== undefined)
+        const turnControl =
+          name === 'interrupt' && current.status === 'ready' && current.v2 !== undefined;
+        if (turnControl) {
+          setInitialSend(current.conversation.responseBinding);
           await submitV2Control(
             current.v2,
             current.conversation.responseBinding,
@@ -397,14 +421,15 @@ export function useAgentActions({
             runId(),
             controller.signal,
           );
-        else {
+        } else {
           const session = current.status === 'ready' ? current.v2 : undefined;
           await session?.authorize(controller.signal);
+          if (name === 'restart' && !canSpend()) return;
           await operation(agentId, keys.for(scope), controller.signal);
           await session?.authorize(controller.signal);
         }
         keys.settle(scope);
-        options.onHierarchyChange?.();
+        if (!turnControl) options.onHierarchyChange?.();
         if (name === 'delete') options.onDeleted?.();
         else if (name === 'stop' && v2 !== undefined) refreshDetail();
         else if (name !== 'interrupt' || (v2 === undefined && !requireStop)) reload();
@@ -415,6 +440,7 @@ export function useAgentActions({
         if (actionAbortRef.current === controller) {
           actionAbortRef.current = undefined;
           actionKindRef.current = undefined;
+          setInitialSend(undefined);
           setPending(undefined);
           setRequestRevision((value) => value + 1);
           if (name === 'interrupt' && v2 === undefined) setReplayRevision((value) => value + 1);
@@ -422,8 +448,11 @@ export function useAgentActions({
       }
     },
     [
+      canSpend,
       activeTurn,
       context,
+      currentCommandsBlocked,
+      currentContext,
       agentId,
       commandsBlocked,
       keys,
@@ -441,58 +470,26 @@ export function useAgentActions({
       setRequestRevision,
     ],
   );
-
   const recoverPending = async () => {
     if (currentContext.current !== context) return;
-    const legacy =
-      v2 === undefined
-        ? client.agentTransport?.legacySession(agentId, options.viewerId)
-        : undefined;
-    if (
-      (v2 === undefined && legacy === undefined) ||
-      actionAbortRef.current !== undefined ||
-      historyIncomplete
-    )
-      return;
-    const current = stateRef.current;
-    if (
-      current.status === 'ready' &&
-      current.detail.status === 'starting' &&
-      !inputAvailability.allowed
-    )
-      return;
-    const controller = new AbortController();
-    actionAbortRef.current = controller;
-    actionKindRef.current = 'send';
-    setInitialSend(false);
-    setPending('send');
-    setActionError(undefined);
-    try {
-      if (v2 === undefined) {
-        if (
-          legacy?.journal.legacySuggestion.read()?.state === 'pending' &&
-          !(await legacy.recoverLegacySuggestion(controller.signal))
-        ) {
-          setActionError('The original suggestion is still awaiting confirmation.');
-        }
-        return;
-      }
-      if ((await recoverPendingV2Action(v2, controller.signal)) === false) {
-        setActionError(
-          'The original message is still awaiting confirmation. Check the pending request again.',
-        );
-      }
-    } catch (error) {
-      reportFailure(error, controller.signal);
-    } finally {
-      if (actionAbortRef.current === controller) {
-        actionAbortRef.current = undefined;
-        actionKindRef.current = undefined;
-        setPending(undefined);
-        setRequestRevision((value) => value + 1);
-      }
-    }
+    return recoverPendingAgentAction({
+      agentId,
+      client,
+      v2,
+      options,
+      stateRef,
+      actionAbortRef,
+      actionKindRef,
+      historyIncomplete,
+      inputAvailability,
+      verifyInput,
+      setPending,
+      setActionError,
+      setRequestRevision,
+      resetInitialSend: () => setInitialSend(undefined),
+      canSpend: () => ownsAction() && canSpend(),
+      reportFailure,
+    });
   };
-
   return { run, command, recoverPending, initialSend };
 }

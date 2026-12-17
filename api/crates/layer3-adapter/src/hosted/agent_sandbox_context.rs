@@ -11,6 +11,8 @@ const ADOPTION_REFRESH_ATTEMPTS: usize = 3;
 pub struct NativeRuntimeHydration {
     pub(super) request: ProviderSandboxRequest,
     pub(super) pod: crate::agent_sandbox::PodBinding,
+    pub(super) boot_verified: bool,
+    pub(super) prior_assignment: Option<Arc<binding::Assignment>>,
 }
 
 impl NativeRuntimeHydration {
@@ -107,6 +109,7 @@ impl AgentSandboxBackend {
         home: &HomeVolumeAttachment,
         boot_id: Option<&str>,
     ) -> Result<NativeRuntimeHydration> {
+        let prior_assignment = self.assignments.lock().unwrap().get(handle).cloned();
         let member = self
             .client
             .get(handle)
@@ -162,34 +165,64 @@ impl AgentSandboxBackend {
         Ok(NativeRuntimeHydration {
             request,
             pod: proof.pod().clone(),
+            boot_verified: boot_id.is_some(),
+            prior_assignment,
         })
+    }
+
+    /// The recorded boot answered on the exact current receiver. Publish that
+    /// proof with the transport and hosted state without another bootstrap.
+    pub(super) fn publish_verified_assignment(
+        &self,
+        handle: &RuntimeHandle,
+        hydration: &NativeRuntimeHydration,
+        home: &HomeVolumeAttachment,
+    ) -> Result<()> {
+        let mut candidate = binding::Assignment::for_request(&hydration.pod, &hydration.request)?
+            .ok_or_else(|| {
+            AdapterError::Rejected("retained receiver lacks its incarnation".into())
+        })?;
+        candidate.native_home = Some(home.clone());
+        let mut assignments = self.assignments.lock().unwrap();
+        let current = assignments.get(handle);
+        if current
+            .is_some_and(|entry| **entry == candidate && entry.native_home == candidate.native_home)
+        {
+            return Ok(());
+        }
+        // A new assignment or invalidation during the proof wins.
+        if current.map(Arc::as_ptr) != hydration.prior_assignment.as_ref().map(Arc::as_ptr) {
+            return Err(AdapterError::Rejected(
+                "retained assignment changed before publication".into(),
+            ));
+        }
+        if current.is_none() && assignments.len() >= binding::MAX_ASSIGNMENTS {
+            assignments.pop_first();
+        }
+        assignments.insert(handle.clone(), Arc::new(candidate));
+        Ok(())
     }
 
     pub(super) async fn bind_resumed(
         &self,
         handle: &RuntimeHandle,
         request: &ProviderSandboxRequest,
-    ) -> Result<()> {
-        self.bind_resumed_target(handle, request, None).await
-    }
-
-    pub(super) async fn bind_resumed_target(
-        &self,
-        handle: &RuntimeHandle,
-        request: &ProviderSandboxRequest,
-        target: Option<&crate::agent_sandbox::TargetStartupExpectation>,
+        readiness: binding::Readiness<'_>,
     ) -> Result<()> {
         self.check_startup_hold_before_wait(handle, request, None)
             .await?;
-        let mut timing = crate::agent_sandbox::resume_timing::ResumeTiming::new();
+        let mut poll_timing = (!self.client.has_reflector())
+            .then(|| crate::agent_sandbox::resume_timing::ResumeTiming::new(handle));
         let resumed_generation = request
             .metadata
             .get("cma/runtime-generation")
             .and_then(|value| value.parse::<u64>().ok());
         let ready = self
-            .wait_ready_with_breaker(handle, target, resumed_generation)
+            .wait_ready_with_breaker(handle, readiness, resumed_generation)
             .await?;
-        timing.completed("wait_ready");
+        if let Some(timing) = &mut poll_timing {
+            timing.completed("wait_ready");
+        }
         if let Some(until) = request.funded_until {
             // Readiness can consume the remaining window; never bind expired work.
             crate::agent_sandbox::funding::deadline(until)?;

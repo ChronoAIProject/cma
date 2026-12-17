@@ -47,6 +47,13 @@ impl OwnershipCoordinator {
                 return Ok(());
             }
         }
+        // A normal heartbeat and a durable withdrawal must reach the store in order.
+        // stop_admission has already fenced local publication while this waits.
+        let _maintenance = if self.contains_failures() {
+            None
+        } else {
+            Some(retirement::within(until, async { Ok(self.maintenance.lock().await) }).await?)
+        };
         let membership =
             match retirement::stage(until, self.store.heartbeat(&self.instance_id, true)).await {
                 Ok(membership) => membership,
@@ -146,7 +153,16 @@ impl OwnershipCoordinator {
             .map(|(id, authority, operation)| async move {
                 let result = async {
                     let outcome = operation.join_until(until).await?;
-                    self.reconcile_acquisition(&id, outcome, until).await
+                    // Normal maintenance can observe a confirmed grant before the
+                    // next request. Drain may only settle the outstanding write.
+                    let publish = skip_busy_agents
+                        && authority.is_none()
+                        && self
+                            .confirm_late_grant(&id, &operation, &outcome, until)
+                            .await;
+                    self.reconcile_acquisition(&id, outcome, until)
+                        .await
+                        .map(|outcome| (outcome, publish))
                 }
                 .await;
                 (id, authority, operation, result)
@@ -156,7 +172,7 @@ impl OwnershipCoordinator {
             .await;
         let mut error = None;
         for (id, authority, operation, result) in results {
-            let outcome = match result {
+            let (outcome, publish) = match result {
                 Ok(outcome) => outcome,
                 Err(reason) => {
                     retain_error(&mut error, reason);
@@ -182,7 +198,7 @@ impl OwnershipCoordinator {
                 continue;
             }
             if let Err(reason) =
-                self.apply_acquisition(&id, &operation, outcome, completion.as_deref_mut(), false)
+                self.apply_acquisition(&id, &operation, outcome, completion.as_deref_mut(), publish)
             {
                 retain_error(&mut error, reason);
             }

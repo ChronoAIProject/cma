@@ -68,7 +68,7 @@ fn fixture() -> (Sandbox, RuntimeStatus, Arc<Probe>) {
 #[tokio::test]
 async fn support_cache_coalesces_and_revalidates_exact_runtime_identity() {
     let (root, status, probe) = fixture();
-    let support = CachedModelSupport::wrap(probe.clone(), true);
+    let support = CachedModelSupport::wrap(probe.clone(), "test", true);
     let values = futures_util::future::join_all((0..200).map(|_| support.supported(&root))).await;
     assert!(values.into_iter().all(|value| value));
     assert_eq!(probe.calls.load(Ordering::SeqCst), 1);
@@ -101,7 +101,7 @@ async fn support_cache_coalesces_and_revalidates_exact_runtime_identity() {
 #[tokio::test(start_paused = true)]
 async fn support_failure_timeout_unknown_boot_and_disabled_cache_do_not_reuse_success() {
     let (root, status, probe) = fixture();
-    let support = CachedModelSupport::wrap(probe.clone(), true);
+    let support = CachedModelSupport::wrap(probe.clone(), "test", true);
     *probe.status.lock().unwrap() = Err(AdapterError::Unavailable("fixture unavailable".into()));
     assert!(!support.supported(&root).await);
     *probe.status.lock().unwrap() = Ok(status);
@@ -121,7 +121,7 @@ async fn support_failure_timeout_unknown_boot_and_disabled_cache_do_not_reuse_su
         ModelRuntimeStatus::Unknown
     );
     assert_eq!(probe.calls.load(Ordering::SeqCst), 5);
-    let disabled = CachedModelSupport::wrap(probe.clone(), false);
+    let disabled = CachedModelSupport::wrap(probe.clone(), "test", false);
     assert!(disabled.supported(&root).await);
     assert!(disabled.supported(&root).await);
     assert_eq!(probe.calls.load(Ordering::SeqCst), 7);
@@ -131,7 +131,7 @@ async fn support_failure_timeout_unknown_boot_and_disabled_cache_do_not_reuse_su
 async fn concurrent_stalled_support_reads_do_not_serialize_timeouts() {
     let (root, _, probe) = fixture();
     probe.delay_ms.store(6000, Ordering::SeqCst);
-    let support = CachedModelSupport::wrap(probe, true);
+    let support = CachedModelSupport::wrap(probe, "test", true);
     let started = tokio::time::Instant::now();
     let values = futures_util::future::join_all((0..200).map(|_| support.supported(&root))).await;
     assert!(values.into_iter().all(|value| !value));
@@ -209,7 +209,7 @@ async fn model_list_preserves_runtime_capacity_and_retries_the_same_binding() {
         let router = agent_models_router(
             reads,
             catalog.clone(),
-            CachedModelSupport::wrap(probe.clone(), cache_enabled),
+            CachedModelSupport::wrap(probe.clone(), "test", cache_enabled),
         );
         *probe.status.lock().unwrap() = Err(RuntimeCapacityFailure {
             kind: RuntimeCapacityKind::Request,
@@ -244,3 +244,5 @@ async fn model_list_preserves_runtime_capacity_and_retries_the_same_binding() {
         assert_eq!(probe.calls.load(Ordering::SeqCst), 2);
     }
 }
+
+mod takeover;

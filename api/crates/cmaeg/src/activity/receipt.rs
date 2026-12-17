@@ -9,7 +9,7 @@ impl ActivityStore {
         row: ChannelActivity,
         received: time::OffsetDateTime,
     ) -> Result<(), RecordError> {
-        let _guard = self.writes[stripe(record)].lock().await;
+        let _guard = self.writes.lock(record).await;
         let mut day = utc_day(received);
         if day < today() - RETENTION_DAYS + 1 {
             return Err(malformed());
@@ -194,7 +194,7 @@ impl ActivityStore {
         day: i64,
         history: &ChannelActivity,
     ) -> Result<(), RecordError> {
-        let _guard = self.writes[stripe(record)].lock().await;
+        let _guard = self.writes.lock(record).await;
         let write = self
             .modify_inner(owner, record, day, BucketWrite::PreserveItems, |bucket| {
                 if let Some(row) = bucket.items.iter_mut().find(|row| {

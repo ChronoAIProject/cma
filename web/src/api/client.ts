@@ -246,6 +246,7 @@ export interface CmaWebClient {
   readonly readTaskTemplateV2Support?: (options?: ReadOptions) => Promise<boolean>;
   readonly readWebsiteTemplateV3Support?: (options?: ReadOptions) => Promise<boolean>;
   readonly readTaskRepositorySupport?: (options?: ReadOptions) => Promise<boolean>;
+  readonly readCreateAccount?: (signal: AbortSignal) => Promise<string | undefined>;
   readonly createAgentLifecycle?: (
     input: AgentLifecycleCreateInput,
     options: CommandOptions,
@@ -293,7 +294,10 @@ export interface CmaWebClient {
   ): Promise<ResourcePage<SandboxSummary>>;
   readSandbox(id: string, options?: ReadOptions): Promise<SandboxDetail>;
   readWorkspace(id: string, options?: ReadOptions): Promise<WorkspaceDetail>;
-  readAgent(id: string, options?: ReadOptions): Promise<AgentDetail>;
+  readAgent(
+    id: string,
+    options?: ReadOptions & { readonly cache?: RequestCache },
+  ): Promise<AgentDetail>;
   readAgentEvents(
     id: string,
     options?: PageOptions<number> & { readonly cache?: 'no-store' },
@@ -346,8 +350,8 @@ export interface CmaWebClient {
     input: CreateAgentInput,
     options: CommandOptions,
   ): Promise<AgentDetail>;
-  pauseSandbox(id: string, options: CommandOptions): Promise<void>;
-  reviveSandbox(id: string, options: CommandOptions): Promise<void>;
+  pauseSandbox(id: string, options: CommandOptions): Promise<number>;
+  reviveSandbox(id: string, options: CommandOptions): Promise<number>;
   setSandboxAlwaysOn(
     id: string,
     alwaysOn: boolean,

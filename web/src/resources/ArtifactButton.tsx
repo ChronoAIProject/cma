@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { ResourceViewsClient } from './client';
-import { useEffectiveResourceAccess } from '../data/resourceAccess';
+import { useArtifactAccess } from '../data/resourceDetails';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
 import { AgentArtifacts } from './AgentArtifacts';
@@ -23,7 +23,7 @@ function ArtifactEntry({ client, id, publicationScope }: Props) {
   const [revision, setRevision] = useState(0);
   const [localRecovery] = useState(() => new ArtifactPublicationRecovery());
   const recovery = publicationScope?.for(client, id) ?? localRecovery;
-  const current = useEffectiveResourceAccess(client, 'agent', id);
+  const current = useArtifactAccess(client, id);
   const access = current.state.status === 'ready' ? current.state.value : undefined;
   const allowed = access?.capabilities.includes('view_artifacts') === true;
   const canPublish = access?.capabilities.includes('manage_sharing') === true;
@@ -36,7 +36,12 @@ function ArtifactEntry({ client, id, publicationScope }: Props) {
   return (
     <>
       {allowed ? (
-        <Button disabled={checking} onClick={() => setOpenedFor(client)}>
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={checking}
+          onClick={() => setOpenedFor(client)}
+        >
           Artifacts
         </Button>
       ) : null}

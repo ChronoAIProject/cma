@@ -17,6 +17,45 @@ use super::{
 use crate::sandbox::credential::CredentialMaterial;
 use crate::store::MongoSandboxStore;
 
+// A lease handoff can cancel the future at any await. Report the last stage
+// once, without logging the request, provider error or credential material.
+struct ColdBootstrapAttempt {
+    attempt: u32,
+    op_fence: u64,
+    stage: &'static str,
+}
+
+impl ColdBootstrapAttempt {
+    async fn authorized<F: std::future::Future>(&mut self, effect: F) -> F::Output {
+        // The receiver only polls this future after confirming authority.
+        self.stage = "bootstrap_call";
+        effect.await
+    }
+
+    fn lost_receiver(&mut self) -> PhaseBError {
+        self.stage = if self.stage == "bootstrap_call" {
+            "receiver_lost_during_call"
+        } else {
+            "receiver_not_confirmed"
+        };
+        PhaseBError::CustodyLost
+    }
+}
+
+impl Drop for ColdBootstrapAttempt {
+    fn drop(&mut self) {
+        if self.stage != "confirmed" {
+            tracing::warn!(
+                event = "cold_bootstrap_unconfirmed",
+                stage = self.stage,
+                attempt = self.attempt,
+                op_fence = self.op_fence,
+                "Cold bootstrap ended without a confirmed receipt"
+            );
+        }
+    }
+}
+
 fn cold_bootstrap_request(
     sandbox: &Sandbox,
     ctx: &OperationContext,
@@ -165,7 +204,10 @@ pub(super) fn bootstrap_credential(
 pub(super) fn managed_desktop_creation_release(
     sandbox: &Sandbox,
 ) -> Option<layer3_adapter::ReleasedRuntime> {
-    let image = sandbox.profile.content.runtime_image.clone()?;
+    let image = sandbox
+        .trigger_machine_image()
+        .or(sandbox.profile.content.runtime_image.as_deref())?
+        .to_owned();
     let (agent, machine) = match sandbox.lifecycle.runtime_image_origin {
         Some(layer2_core::sandbox::SandboxRuntimeImageOrigin::ManagedDesktop) => (image, None),
         Some(layer2_core::sandbox::SandboxRuntimeImageOrigin::ManagedMachine) => {
@@ -227,11 +269,17 @@ impl SandboxWorker {
         ),
         PhaseBError,
     > {
+        let mut progress = ColdBootstrapAttempt {
+            attempt: ctx.attempt,
+            op_fence: ctx.lease.op_fence,
+            stage: "operation_claim",
+        };
         if ctx.lease.op_kind != MajorOpKind::ProvisionSandbox
             || ctx.lease.phase != OpExecPhase::Executing
         {
             return Err(PhaseBError::CustodyLost);
         }
+        progress.stage = "read_executing_create";
         let (current, freshly_bound) = match freshly_bound {
             Some(bound) => (bound, true),
             None => (
@@ -244,12 +292,21 @@ impl SandboxWorker {
             ),
         };
         if current.runtime.is_none() {
+            progress.stage = "runtime_missing";
             return Err(retry(ctx));
         }
         let authority = material.authority.clone();
         let response = self
-            .bootstrap_initial_runtime(&current, ctx, workspace, material, freshly_bound)
+            .bootstrap_initial_runtime(
+                &current,
+                ctx,
+                workspace,
+                material,
+                freshly_bound,
+                &mut progress,
+            )
             .await?;
+        progress.stage = "confirmed";
         Ok((current, authority, response))
     }
 
@@ -262,8 +319,11 @@ impl SandboxWorker {
         workspace: WorkspacePlan,
         material: CredentialMaterial,
         freshly_bound: bool,
+        progress: &mut ColdBootstrapAttempt,
     ) -> Result<BootstrapRuntimeResponse, PhaseBError> {
+        progress.stage = "credential";
         let credential = bootstrap_credential(sandbox, material)?;
+        progress.stage = "request";
         let request = cold_bootstrap_request(sandbox, ctx, credential, workspace)
             .map_err(|error| provider_failure(ctx, error))?;
         let adapter = self.dependencies.adapter.as_ref();
@@ -274,6 +334,7 @@ impl SandboxWorker {
             let binding = sandbox.runtime.as_ref().ok_or(PhaseBError::Fatal)?;
             layer3_adapter::RuntimeHandle(binding.runtime_id.clone())
         } else {
+            progress.stage = "adopt_runtime";
             crate::sandbox::runtime_attachment::adopt_bound_runtime(
                 adapter,
                 sandbox,
@@ -287,16 +348,29 @@ impl SandboxWorker {
             .as_ref()
             .ok_or(PhaseBError::Fatal)?
             .runtime;
+        progress.stage = "confirm_receiver";
         let response = with_confirmed_sandbox_receiver(
             ctx,
             &handle,
             identity,
-            adapter.bootstrap_runtime(&handle, &request),
+            progress.authorized(adapter.bootstrap_runtime(&handle, &request)),
         )
         .await
-        .map_err(|_| retry(ctx))?
-        .ok_or(PhaseBError::CustodyLost)?
-        .map_err(|error| provider_failure(ctx, error))?;
+        .map_err(|_| {
+            progress.stage = "receiver_store";
+            retry(ctx)
+        })?
+        .ok_or_else(|| progress.lost_receiver())?
+        .map_err(|error| {
+            progress.stage = match &error {
+                AdapterError::StaleFence { .. } => "bootstrap_stale_fence",
+                AdapterError::Unavailable(_) => "bootstrap_unavailable",
+                AdapterError::Rejected(_) => "bootstrap_refused",
+                _ => "bootstrap_error",
+            };
+            provider_failure(ctx, error)
+        })?;
+        progress.stage = "receipt";
         require_cold_bootstrap_receipt(&request, &response)
             .map_err(|error| provider_failure(ctx, error))?;
         Ok(response)

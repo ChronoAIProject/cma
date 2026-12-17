@@ -8,13 +8,53 @@ export function elapsedTime(milliseconds: number): string {
   return minutes ? `${minutes}m ${seconds % 60}s` : `${seconds}s`;
 }
 
-export function toolDuration(start?: string, end?: string): number | undefined {
-  const duration = Date.parse(end ?? '') - Date.parse(start ?? '');
-  return Number.isFinite(duration) && duration > 0 ? duration : undefined;
+function parseToolTimestamp(value?: string) {
+  const match = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:\d{2})$/i.exec(
+    value ?? '',
+  );
+  if (!match) return undefined;
+  const [, calendar = '', fraction = '', zone = ''] = match;
+  const local = calendar.toUpperCase();
+  const utcDate = new Date(`${local}Z`);
+  // Date normalizes some impossible calendar dates and 24:00 into the next day.
+  if (!Number.isFinite(utcDate.getTime()) || utcDate.toISOString() !== `${local}.000Z`)
+    return undefined;
+  const epochMilliseconds = Date.parse(`${local}${zone.toUpperCase()}`);
+  if (!Number.isFinite(epochMilliseconds)) return undefined;
+  return { epochSeconds: BigInt(epochMilliseconds / 1000), fraction };
 }
 
-export function durationLabel(milliseconds: number, wholeSeconds = false): string {
-  if (!Number.isFinite(milliseconds) || milliseconds <= 0) return 'Duration unavailable';
-  if (wholeSeconds) return milliseconds < 1000 ? '<1s' : `${(milliseconds / 1000).toFixed(0)}s`;
-  return milliseconds < 100 ? '<0.1s' : `${(Math.round(milliseconds / 100) / 10).toFixed(1)}s`;
+export function toolDuration(start?: string, end?: string) {
+  const from = parseToolTimestamp(start);
+  const to = parseToolTimestamp(end);
+  if (!from || !to) return undefined;
+
+  const digits = Math.max(1, from.fraction.length, to.fraction.length);
+  const ticksPerSecond = 10n ** BigInt(digits);
+  const startTicks = from.epochSeconds * ticksPerSecond + BigInt(from.fraction.padEnd(digits, '0'));
+  const finishTicks = to.epochSeconds * ticksPerSecond + BigInt(to.fraction.padEnd(digits, '0'));
+  if (finishTicks < startTicks) return undefined;
+
+  return {
+    startTicks,
+    finishTicks,
+    ticks: finishTicks - startTicks,
+    ticksPerSecond,
+    wholeSeconds: from.fraction.length === 0 || to.fraction.length === 0,
+  };
+}
+
+export function durationLabel({
+  ticks,
+  ticksPerSecond,
+  wholeSeconds = false,
+}: {
+  ticks: bigint;
+  ticksPerSecond: bigint;
+  wholeSeconds?: boolean;
+}): string {
+  const unit = wholeSeconds ? ticksPerSecond : ticksPerSecond / 10n;
+  if (ticks < unit) return wholeSeconds ? '<1s' : '<0.1s';
+  const rounded = (ticks + unit / 2n) / unit;
+  return wholeSeconds ? `${rounded}s` : `${rounded / 10n}.${rounded % 10n}s`;
 }

@@ -9,8 +9,10 @@ export function DeletionConfirmation({
   action,
   observation,
   enabled,
+  checkingSignIn = false,
   readError,
   commandError,
+  getReturnFocus,
   onCancel,
   onConfirm,
 }: {
@@ -19,8 +21,10 @@ export function DeletionConfirmation({
   readonly action: DeleteAction;
   readonly observation: DeletionObservation | undefined;
   readonly enabled: boolean;
+  readonly checkingSignIn?: boolean;
   readonly readError: string | undefined;
   readonly commandError: string | undefined;
+  readonly getReturnFocus?: () => HTMLElement | null;
   readonly onCancel: () => void;
   readonly onConfirm: () => void;
 }) {
@@ -28,7 +32,11 @@ export function DeletionConfirmation({
   return (
     <RiskConfirmation
       open
-      preserveConfirmFocus={action.kind === 'delete_agent'}
+      reserveStatusSpace
+      getReturnFocus={getReturnFocus}
+      preserveConfirmFocus={
+        action.kind === 'delete_agent' || (action.kind === 'delete_sandbox' && !enabled)
+      }
       title={`Delete ${target}`}
       description={
         <DeletionImpactSummary
@@ -56,7 +64,13 @@ export function DeletionConfirmation({
         readError !== undefined ||
         observation.blocked !== undefined
       }
-      status={observation === undefined ? 'Checking deletion availability.' : observation.blocked}
+      status={
+        checkingSignIn
+          ? 'Checking your sign-in...'
+          : observation === undefined
+            ? 'Checking deletion availability.'
+            : observation.blocked
+      }
       failure={commandError ?? readError}
       onCancel={onCancel}
       onConfirm={onConfirm}

@@ -1,7 +1,7 @@
 import { parseRecord, type InputRecord, type TransportRecord } from './journalRecord';
 import type { ControlRecord } from './controlRecord';
 import { IdentityChangedError } from './identity';
-import type { AnswerContext } from '@cma/client';
+import type { AnswerContext, V2AgentEventItem } from '@cma/client';
 import { QueuedCancellationJournal } from './queuedJournal';
 import { QueuedInputJournal } from './queuedInputJournal';
 import { InterruptionJournal } from './interruptionJournal';
@@ -256,6 +256,15 @@ export class AgentTransportJournal {
     return this.current()?.control ?? null;
   }
 
+  recordSpendingDispatch(kind: 'interrupt' | 'steer', key: string, prepare: () => void): void {
+    this.requireIdentity();
+    const scope = `${this.key}:spending-dispatch:${this.identity.epoch}`;
+    const dispatch = JSON.stringify([kind, key]);
+    if (this.storage.getItem(scope) === dispatch) return;
+    prepare();
+    this.storage.setItem(scope, dispatch);
+  }
+
   retainControl(control: ControlRecord): ControlRecord {
     if (this.interruption.read()?.receipt === null)
       throw new Error('Recover your pending interruption before requesting another action.');
@@ -297,6 +306,45 @@ export class AgentTransportJournal {
     acceptDraftCommand(this.identity.user, this.agent, key, this.storage);
   }
 
+  /** A durable turn end satisfies only a standalone Stop, never an accompanying input. */
+  settleStop(
+    responseId: string,
+    turnSequence: number,
+    snapshot?: readonly V2AgentEventItem[],
+  ): boolean {
+    const current = this.current();
+    const control = current?.control;
+    if (!current || control?.commandId !== null || control.body.command.type !== 'cancel')
+      return false;
+    if (control.responseId !== responseId || control.body.turn_sequence !== turnSequence) {
+      // A reopened snapshot can contain several completed replies after the lost Stop.
+      const target = control.body.turn_sequence;
+      let bound = false;
+      const closed = snapshot?.some(({ kind, response_binding }) => {
+        if (kind?.type === 'turn_started')
+          bound =
+            kind.turn_sequence === target &&
+            response_binding?.turn_sequence === target &&
+            response_binding.response_id === control.responseId;
+        if (kind?.type === 'turn_failed') bound = false;
+        return (
+          bound &&
+          (kind?.type === 'turn_completed' || kind?.type === 'turn_cancelled') &&
+          kind.turn_sequence === target
+        );
+      });
+      if (!closed) return false;
+    }
+    try {
+      this.save({ ...current, control: null });
+    } catch (error) {
+      if (error instanceof IdentityChangedError) throw error;
+      // A failed local write must not discard the terminal replay or the retained request.
+      return false;
+    }
+    return true;
+  }
+
   /** Only an authoritative refusal of this exact pending intent permits replacement. */
   refusedControl(key: string): void {
     const current = this.current();
@@ -306,7 +354,7 @@ export class AgentTransportJournal {
   }
 
   /** Reuse the pending exact intent. A different message cannot replace uncertainty. */
-  retain(input: string, answerContext?: AnswerContext): InputRecord {
+  retain(input: string, answerContext?: AnswerContext, afterTurnSequence?: number): InputRecord {
     if (this.interruption.read()?.receipt === null)
       throw new Error('Recover your pending interruption before sending another input.');
     const current = this.current();
@@ -316,6 +364,7 @@ export class AgentTransportJournal {
     if (previous?.state === 'pending') {
       if (
         previous.input !== input ||
+        previous.afterTurnSequence !== afterTurnSequence ||
         JSON.stringify(previous.answerContext) !== JSON.stringify(answerContext)
       )
         throw new Error('Recover your pending message before sending a different message.');
@@ -327,6 +376,7 @@ export class AgentTransportJournal {
       input,
       receipt: null,
       ...(answerContext === undefined ? {} : { answerContext }),
+      ...(afterTurnSequence === undefined ? {} : { afterTurnSequence }),
     };
     if (
       bindDraftCommand(this.identity.user, this.agent, input, intent.key, this.storage) ===

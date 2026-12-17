@@ -1,6 +1,7 @@
 import type { AgentLifecycleCreateInput } from '../api/client';
 import {
   compileTaskTemplate,
+  hasTaskTemplateContent,
   legacyTemplate,
   parseTaskTemplate,
   type TaskTemplate,
@@ -9,6 +10,7 @@ import { requireTaskStorage } from './taskIdentity';
 
 export interface TaskDraft {
   readonly revision?: string;
+  readonly titleMode?: 'automatic';
   readonly text: string;
   readonly template?: TaskTemplate;
   readonly templates?: readonly TaskTemplate[];
@@ -57,6 +59,7 @@ function parseDraft(raw: unknown, legacy = false): TaskDraft {
   if (
     typeof value.text !== 'string' ||
     (value.revision !== undefined && !validRevision(value.revision)) ||
+    (value.titleMode !== undefined && value.titleMode !== 'automatic') ||
     (value.repositoryUrl !== undefined && typeof value.repositoryUrl !== 'string') ||
     (value.repositoryRef !== undefined && typeof value.repositoryRef !== 'string') ||
     (value.desktop !== undefined && typeof value.desktop !== 'boolean') ||
@@ -79,8 +82,9 @@ function parseDraft(raw: unknown, legacy = false): TaskDraft {
   return {
     text: legacy && template ? '' : value.text,
     revision: value.revision as string | undefined,
+    ...(value.titleMode === 'automatic' ? { titleMode: value.titleMode } : {}),
     template,
-    ...(templates ? { templates } : {}),
+    ...(templates ? { templates: templates.filter(hasTaskTemplateContent) } : {}),
     repositoryUrl: (value.repositoryUrl as string | undefined) ?? '',
     repositoryRef: (value.repositoryRef as string | undefined) ?? '',
     machineIncluded: (value.machineIncluded as boolean | undefined) ?? false,
@@ -124,25 +128,31 @@ function content(draft: TaskDraft) {
     draft.repositoryUrl,
     draft.repositoryRef,
     draft.machineIncluded,
+    draft.titleMode,
   ]);
 }
-function hasContent(draft: TaskDraft) {
+export function hasTaskDraftContent(draft: TaskDraft) {
   return Boolean(
     draft.text ||
     draft.repositoryUrl ||
     draft.repositoryRef ||
     draft.machineIncluded ||
     [draft.template, ...(draft.templates ?? [])].some(
-      (template) => template && Object.values(template.fields).some((value) => value.length),
+      (template) => template && hasTaskTemplateContent(template),
     ),
   );
+}
+export async function revisionForLegacyDraft(key: string, draft: TaskDraft) {
+  const bytes = new TextEncoder().encode(JSON.stringify([key, content(draft)]));
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+  return `legacy-${Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('')}`;
 }
 function sameDraft(left: TaskDraft, right: TaskDraft) {
   return left.revision === right.revision && content(left) === content(right);
 }
 function keepRecovery(record: DraftRecord, draft: TaskDraft): DraftRecord {
   if (
-    !hasContent(draft) ||
+    !hasTaskDraftContent(draft) ||
     sameDraft(draft, record.draft) ||
     record.recoverable.some((saved) => sameDraft(saved.draft, draft))
   )
@@ -160,17 +170,16 @@ function observeLegacy(record: DraftRecord, raw: string | null): DraftRecord {
 }
 
 export function keepTaskTemplate(draft: TaskDraft, template: TaskTemplate): TaskDraft {
+  const templates = (draft.templates ?? []).filter(({ id }) => id !== template.id);
   return {
     ...draft,
     template,
-    templates: [...(draft.templates ?? []).filter(({ id }) => id !== template.id), template],
+    templates: hasTaskTemplateContent(template) ? [...templates, template] : templates,
   };
 }
 export function remainingTaskDraft(draft: TaskDraft): TaskDraft {
   const templates = draft.templates?.filter(
-    (template) =>
-      template.id !== draft.template?.id &&
-      Object.values(template.fields).some((value) => value.length),
+    (template) => template.id !== draft.template?.id && hasTaskTemplateContent(template),
   );
   const text = draft.template ? draft.text : '';
   return text || templates?.length

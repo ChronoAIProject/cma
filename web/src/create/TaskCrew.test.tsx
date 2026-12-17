@@ -25,8 +25,8 @@ it.each(['working', 'ready'] as const)('shows parent artwork for a %s Agent', (s
   const updating = updatingRuntimeFixture();
   for (const [sandbox, poster, label] of [
     [item!.sandbox, status === 'working' ? 'working' : 'love', ''],
-    [updating, 'preparing', 'Updating runtime'],
-    [{ ...updating, status: 'active' }, 'preparing', 'Updating runtime'],
+    [updating, 'preparing', 'Updating environment'],
+    [{ ...updating, status: 'active' }, 'preparing', 'Updating environment'],
     [parked, 'question', 'Runtime update failed'],
   ] as const) {
     const items = [{ sandbox, workspaces: [{ ...workspace!, agents }] }];
@@ -157,7 +157,7 @@ it.each([
   [{ title: '  ' }, 'Untitled task'],
   [{ title: 'Agent agt_1' }, 'Untitled task'],
   [{ title: 'Untitled agent' }, 'Untitled task'],
-  [{ title: ' ', runtimeMetadata: { description: 'Generated title' } }, 'Generated title'],
+  [{ title: ' ', runtimeMetadata: { description: 'Generated title' } }, 'Untitled task'],
   [{ title: 'Configured title', ownerTitle: 'My task' }, 'My task'],
 ])('uses the same preparing task name in the crew and sidebar: %j', (names, title) => {
   const items = navigationFixture('active', 'starting').map((item) => ({

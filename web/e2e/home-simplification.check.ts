@@ -1,6 +1,6 @@
 import { expect, test, type Locator } from '@playwright/test';
 import { LocalAgentV2 } from './agent-v2.fixture';
-import { homeSimplificationFixture } from './home-simplification.fixture';
+import { expectActivityFocusRing, homeSimplificationFixture } from './home-simplification.fixture';
 
 async function tabTo(control: Locator) {
   const keyboard = control.page().keyboard;
@@ -9,6 +9,19 @@ async function tabTo(control: Locator) {
     await keyboard.press('Tab');
   }
   await expect(control.and(control.page().locator(':focus-visible'))).toBeFocused();
+}
+
+function addActiveConversation(fixture: LocalAgentV2) {
+  fixture.append({ type: 'turn_started', turn_sequence: 1 });
+  fixture.append({ type: 'message', role: 'user', content: 'Prepare the project.' });
+  fixture.append({ type: 'message', role: 'assistant', content: 'The project is ready.' });
+  fixture.append({
+    type: 'tool_started',
+    call_id: 'compact_tool',
+    title: 'Check the project',
+    kind: 'execute',
+    status: 'in_progress',
+  });
 }
 
 for (const theme of ['dark', 'light']) {
@@ -83,7 +96,7 @@ for (const theme of ['dark', 'light']) {
         await page.clock.runFor(200);
         await page.evaluate(() => document.fonts.ready);
         if (state === 'crew' || state === 'empty') {
-          await expect(page.getByRole('link', { name: 'Help starting a task' })).toBeVisible();
+          await expect(page.getByRole('link', { name: 'Help starting a task' })).toHaveCount(0);
           await expect(
             page.getByRole('button', { name: 'Research', exact: true }),
           ).toHaveAccessibleDescription('Sources & summary');
@@ -253,7 +266,11 @@ for (const theme of ['dark', 'light']) {
           const history = (await page.locator('.agent-surface__conversation').boundingBox())!;
           expect(toolbar.y + toolbar.height).toBeLessThanOrEqual(history.y);
         } else await expect(poster).toBeInViewport({ ratio: 1 });
+        if (width === 720)
+          await expect(stage.locator(':scope > :first-child')).toBeInViewport({ ratio: 1 });
         await expect(composer).toBeInViewport({ ratio: 1 });
+        const draftBox = await composer.boundingBox();
+        expect(await composer.evaluate((field) => field.scrollHeight - field.clientHeight)).toBe(0);
         await page.screenshot({
           path: info.outputPath(`conversation-empty-${theme}-${width}.png`),
         });
@@ -275,6 +292,7 @@ for (const theme of ['dark', 'light']) {
         await expect(page.getByText('The project is ready.', { exact: true })).toBeInViewport();
         await expect(stage).toHaveCount(0);
         await expect(composer).toBeInViewport({ ratio: 1 });
+        expect(await composer.boundingBox()).toEqual(draftBox);
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
           true,
         );
@@ -283,6 +301,193 @@ for (const theme of ['dark', 'light']) {
         });
         expect(fixture.writes).toEqual([]);
       } finally {
+        await fixture.close(page);
+      }
+    });
+  }
+}
+
+for (const theme of ['dark', 'light']) {
+  for (const width of [195, 720]) {
+    test(`LOCAL Larger conversation stage ${theme} ${width} fits on entry`, async ({
+      page,
+      baseURL,
+    }) => {
+      if (!baseURL) throw new Error('The stage fixture requires a preview URL');
+      await page.setViewportSize({ width, height: width === 195 ? 422 : 450 });
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await page.addInitScript((value) => {
+        localStorage.setItem('cma:appearance', value);
+        localStorage.setItem('cma:system-text-size', 'large');
+      }, theme);
+      const fixture = new LocalAgentV2();
+      try {
+        await fixture.route(page, baseURL);
+        await page.goto('/agents/agt_contract');
+        const stage = page.locator('.conversation-empty');
+        const panel = stage.locator(':scope > :first-child');
+        const poster = stage.locator('.agent-mascot__poster');
+        const composer = page.getByRole('textbox', { name: 'Message', exact: true });
+        await expect(poster).toHaveAttribute('width', '96');
+        await expect(poster).toHaveAttribute('height', '96');
+        await page.evaluate(() => document.fonts.ready);
+        await expect(stage.locator('.conversation-empty__message')).toBeInViewport({ ratio: 1 });
+        await expect(composer).toBeInViewport({ ratio: 1 });
+        expect(await composer.evaluate((field) => field.scrollHeight - field.clientHeight)).toBe(0);
+        if (width === 720) {
+          await expect(panel).toBeInViewport({ ratio: 1 });
+          await expect(poster).toBeInViewport({ ratio: 1 });
+        } else {
+          await expect(composer).toBeFocused();
+          await poster.scrollIntoViewIfNeeded();
+          await expect(poster).toBeInViewport({ ratio: 1 });
+          await expect(composer).toBeInViewport({ ratio: 1 });
+          await page.keyboard.press('Tab');
+          const attach = page.getByRole('button', { name: 'Attach files', exact: true });
+          await expect(attach).toBeFocused();
+          await expect(attach).toBeInViewport({ ratio: 1 });
+        }
+        expect(fixture.writes).toEqual([]);
+      } finally {
+        await fixture.close(page);
+      }
+    });
+  }
+
+  for (const textSize of ['medium', 'large']) {
+    test(`LOCAL active conversation composer ${theme} ${textSize} fits at 195x422`, async ({
+      page,
+      baseURL,
+    }) => {
+      if (!baseURL) throw new Error('The active composer fixture requires a preview URL');
+      await page.setViewportSize({ width: 195, height: 422 });
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await page.addInitScript(
+        ({ theme, textSize }) => {
+          localStorage.setItem('cma:appearance', theme);
+          localStorage.setItem('cma:system-text-size', textSize);
+        },
+        { theme, textSize },
+      );
+      const fixture = new LocalAgentV2();
+      try {
+        await fixture.route(page, baseURL);
+        addActiveConversation(fixture);
+        await page.goto('/agents/agt_contract');
+        await expect(page.getByText('Running a tool', { exact: true })).toBeVisible();
+        const editor = page.getByRole('textbox', { name: 'Message', exact: true });
+        const field = page.locator('.agent-composer__box');
+        await expect(editor).toHaveAttribute(
+          'placeholder',
+          "Add a follow-up — it'll be queued while the agent works",
+        );
+        await page.evaluate(() => document.fonts.ready);
+        await expect(editor).toBeInViewport({ ratio: 1 });
+        await expect(field).toBeInViewport({ ratio: 1 });
+        const fitsPlaceholder = await editor.evaluate((element) => {
+          if (!(element instanceof HTMLTextAreaElement)) return false;
+          // Measure with the native text wrapping and restore the empty editor before paint.
+          const previous = element.value;
+          try {
+            element.value = element.placeholder;
+            return element.scrollHeight <= element.clientHeight;
+          } finally {
+            element.value = previous;
+          }
+        });
+        expect(fitsPlaceholder).toBe(true);
+        await tabTo(editor);
+        await expect(editor).toBeFocused();
+        const hasRoomForOutline = await field.evaluate((element) => {
+          const bounds = element.getBoundingClientRect();
+          const clip = element.closest('.agent-surface__input')?.getBoundingClientRect();
+          const outline = Number.parseFloat(getComputedStyle(element).outlineWidth);
+          return clip !== undefined && bounds.top - outline >= clip.top;
+        });
+        expect(hasRoomForOutline).toBe(true);
+        await page.keyboard.press('Tab');
+        const attach = page.getByRole('button', { name: 'Attach files', exact: true });
+        await expect(attach).toBeFocused();
+        await expect(attach).toBeInViewport({ ratio: 1 });
+        expect(fixture.writes).toEqual([]);
+      } finally {
+        await fixture.close(page);
+      }
+    });
+
+    test(`LOCAL active conversation activity ${theme} ${textSize} fits at 195x422`, async ({
+      page,
+      baseURL,
+      browserName,
+    }) => {
+      if (!baseURL) throw new Error('The active conversation fixture requires a preview URL');
+      await page.setViewportSize({ width: 195, height: 422 });
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await page.addInitScript(
+        ({ theme, textSize }) => {
+          localStorage.setItem('cma:appearance', theme);
+          localStorage.setItem('cma:system-text-size', textSize);
+        },
+        { theme, textSize },
+      );
+      const fixture = new LocalAgentV2();
+      let releaseLoading!: () => void;
+      const loadingResponses = new Promise<void>((resolve) => {
+        releaseLoading = resolve;
+      });
+      try {
+        await fixture.route(page, baseURL);
+        await page.route(
+          /\/api\/agent-manager\/v1\/agents\/agt_contract\/settings$|\/auth\/connections\/check$/,
+          async (route) => {
+            await loadingResponses;
+            await route.fallback();
+          },
+        );
+        // The touch target exercises the tighter loading layout at Larger text.
+        const cdp =
+          browserName === 'chromium' ? await page.context().newCDPSession(page) : undefined;
+        await cdp?.send('Emulation.setTouchEmulationEnabled', { enabled: true });
+        addActiveConversation(fixture);
+        await page.goto('/agents/agt_contract');
+        const phase = page.getByText('Running a tool', { exact: true });
+        const timer = page.locator('.thinking__elapsed');
+        const activity = page.getByRole('button', { name: 'View activity', exact: true });
+        const hint = page.getByText(
+          'Stop is unavailable because this turn has no bound response.',
+          {
+            exact: true,
+          },
+        );
+        await expect(phase).toBeVisible();
+        await page.evaluate(() => document.fonts.ready);
+        const loading = page.getByText('Loading Agent settings…', { exact: true });
+        await expect(loading).toBeVisible();
+        await tabTo(activity);
+        await expectActivityFocusRing(activity);
+        await cdp?.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+        releaseLoading();
+        await expect(loading).toBeHidden();
+        await expect(phase).toBeInViewport({ ratio: 1 });
+        await expect(timer).toHaveText(/\d+[ms]/);
+        await expect(timer).toBeInViewport({ ratio: 1 });
+        await expect(activity).toBeInViewport({ ratio: 1 });
+        await expect(hint).toBeInViewport({ ratio: 1 });
+        await expect(
+          page.getByRole('button', { name: /^Stop response/ }),
+        ).toHaveAccessibleDescription(
+          'Stop is unavailable because this turn has no bound response.',
+        );
+        await tabTo(activity);
+        await expectActivityFocusRing(activity);
+        await page.keyboard.press('Enter');
+        await expect(activity).toHaveAttribute('aria-expanded', 'true');
+        await page.keyboard.press('Enter');
+        await expect(activity).toHaveAttribute('aria-expanded', 'false');
+        await expect(activity).toBeInViewport({ ratio: 1 });
+        expect(fixture.writes).toEqual([]);
+      } finally {
+        releaseLoading();
         await fixture.close(page);
       }
     });

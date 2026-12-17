@@ -1,9 +1,9 @@
 //! Deterministic multi-member write admission for released-runtime fencing.
 use std::collections::BTreeSet;
 
+use crate::store::transaction_terminal::GuardedSession;
 use futures_util::TryStreamExt;
 use mongodb::bson::{doc, DateTime};
-use mongodb::ClientSession;
 use tokio::time::Instant;
 
 use super::writers::{members_collection, MAX_WRITERS};
@@ -36,7 +36,7 @@ impl MongoReleasedRuntimes {
         ownership: Option<&MongoAgentOwnership>,
         members: &[String],
         deadline: Instant,
-    ) -> Result<(ClientSession, Option<AdmittedTransaction>), SandboxStoreError> {
+    ) -> Result<(GuardedSession, Option<AdmittedTransaction>), SandboxStoreError> {
         let refs: Vec<&str> = members.iter().map(String::as_str).collect();
         admit_session_members(
             self.database.client(),
@@ -57,7 +57,7 @@ impl MongoReleasedRuntimes {
         &self,
         members: &[String],
         deadline: Instant,
-    ) -> Result<(ClientSession, Option<AdmittedTransaction>), SandboxStoreError> {
+    ) -> Result<(GuardedSession, Option<AdmittedTransaction>), SandboxStoreError> {
         use std::sync::OnceLock;
 
         use crate::store::agent_ownership::admission::{

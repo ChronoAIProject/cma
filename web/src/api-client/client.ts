@@ -1,5 +1,6 @@
 import { AccountDeletion } from './account-deletion.js';
 import { AccountQuotas } from './account-quota.js';
+import { SandboxStandings } from './sandbox-standing.js';
 import { PrivacyExports } from './privacy-export.js';
 import { LegalConsents } from './legal-consent.js';
 import { reportBrowserFault, type BrowserFault } from './browser-telemetry.js';
@@ -7,7 +8,6 @@ import { Documents } from './documents.js';
 import { TaskExperiencePolicy } from './task-experience.js';
 import { SandboxUsage } from './usage.js';
 import { SandboxMetrics } from './usage-metrics/index.js';
-import { EventWorkerProfiles } from './event-worker-profiles.js';
 import { ProviderBindings } from './provider-bindings.js';
 import { GatewayRecords } from './gateway-records.js';
 import { Bots } from './bots.js';
@@ -54,6 +54,7 @@ export class Cma {
   readonly documents: Documents;
   readonly accountDeletion: AccountDeletion;
   readonly accountQuotas: AccountQuotas;
+  readonly sandboxStanding: SandboxStandings;
   readonly privacyExports: PrivacyExports;
   readonly legalConsent: LegalConsents;
   readonly taskExperience: TaskExperiencePolicy;
@@ -67,7 +68,6 @@ export class Cma {
   readonly botSetups: BotSetups;
   readonly agentDelegations: AgentDelegations;
   readonly gatewayInteractions: GatewayInteractions;
-  readonly eventWorkerProfiles: EventWorkerProfiles;
   readonly agents: Agents;
   readonly agentAttachments: AgentAttachments;
   readonly agentFiles: AgentFiles;
@@ -106,6 +106,7 @@ export class Cma {
     this.accountDeletion = new AccountDeletion(this.#config);
     this.privacyExports = new PrivacyExports(this.#config);
     this.accountQuotas = new AccountQuotas(this.#config);
+    this.sandboxStanding = new SandboxStandings(this.#config);
     this.legalConsent = new LegalConsents(this.#config);
     this.taskExperience = new TaskExperiencePolicy(this.#config);
     this.usage = new SandboxUsage(this.#config);
@@ -118,7 +119,6 @@ export class Cma {
     this.botSetups = new BotSetups(this.#config);
     this.agentDelegations = new AgentDelegations(this.#config);
     this.gatewayInteractions = new GatewayInteractions(this.#config);
-    this.eventWorkerProfiles = new EventWorkerProfiles(this.#config);
     this.agents = new Agents(this.#config);
     this.agentAttachments = new AgentAttachments(this.#config);
     this.agentFiles = new AgentFiles(this.#config);

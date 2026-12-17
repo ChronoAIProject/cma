@@ -1,7 +1,7 @@
 //! Transaction-local persistence for lifecycle compensation debts.
 
 use cma_am_mongo_primitives::guarded::{
-    check_fence, transition_with_fence, FenceCheck, GuardedWriteError, TransitionOutcome,
+    check_fence, transition_with_fence_where, FenceCheck, GuardedWriteError, TransitionOutcome,
 };
 use cma_service_migrations::{
     atomic_lifecycle::OUTBOX_DEBTS,
@@ -313,6 +313,7 @@ pub(crate) enum WriterError {
 
 #[derive(Clone)]
 pub(crate) struct OutboxDebtStore {
+    pub(super) writes: std::sync::Arc<super::agent_write_coordination::AgentWrites>,
     rows: Collection<Document>,
     sandboxes: Collection<Document>,
     native_prepared: Collection<Document>,
@@ -326,14 +327,22 @@ pub(crate) struct OutboxDebtStore {
 impl MongoSandboxStore {
     pub(crate) fn outbox_debts(&self) -> OutboxDebtStore {
         let database = self.client.database(&self.sandboxes.namespace().db);
-        OutboxDebtStore::new(&database)
+        OutboxDebtStore::with_writes(&database, self.agent_writes.clone())
     }
 }
 
 impl OutboxDebtStore {
     pub(crate) fn new(database: &mongodb::Database) -> Self {
+        Self::with_writes(database, Default::default())
+    }
+
+    fn with_writes(
+        database: &mongodb::Database,
+        writes: std::sync::Arc<super::agent_write_coordination::AgentWrites>,
+    ) -> Self {
         use super::durability::majority_collection;
         Self {
+            writes,
             rows: majority_collection(database, OUTBOX_DEBTS),
             sandboxes: majority_collection(database, "sandboxes"),
             native_prepared: majority_collection(database, super::native_prepared::COLLECTION),
@@ -436,6 +445,7 @@ pub(crate) trait DebtWriter {
 
 mod authority;
 mod claim_metadata;
+mod dispatched_home;
 mod fields;
 mod home_state;
 use layer2_core::sandbox::RetirementAuthorityVersion;
@@ -455,7 +465,7 @@ use fields::{
     decode, encode, integer, optional_document, optional_integer, same_identity, status, string,
 };
 pub(crate) use home_state::{
-    HomeReleaseFinality, HomeReleaseTarget, HomeReservationFinality, HomeTarget,
+    DispatchedHome, HomeReleaseFinality, HomeReleaseTarget, HomeReservationFinality, HomeTarget,
 };
 use identity::{digest, nonempty};
 pub(crate) use identity::{DebtResource, GuardRef, Origin, PreparedMintIdentity};

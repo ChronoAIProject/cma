@@ -1,3 +1,4 @@
+import { ToastRegion } from './ui/ToastRegion';
 import {
   act,
   fireEvent,
@@ -32,7 +33,8 @@ it.each([false, true])(
     expect(exportAgentHistory).toHaveBeenCalledExactlyOnceWith('agt_1', {
       signal: expect.any(AbortSignal),
     });
-    if (fails) expect(view.result.current.error).toBe('Export unavailable');
+    if (fails)
+      expect(view.result.current.error).toBe('Couldn’t export the conversation. Try again.');
     else expect(downloadAgentHistory).toHaveBeenCalledWith('agt_1', expect.any(Blob));
   },
 );
@@ -41,8 +43,8 @@ it('delivers a delayed acceptance to the current view callback after navigation'
   let accept!: () => void;
   const pauseSandbox = vi.fn(
     () =>
-      new Promise<void>((resolve) => {
-        accept = resolve;
+      new Promise<number>((resolve) => {
+        accept = () => resolve(6);
       }),
   );
   const client = agentClient({ pauseSandbox });
@@ -108,6 +110,7 @@ function DeletionNotices({
         Open pending request
       </button>
       {actions.notice}
+      <ToastRegion />
       {actions.overlay}
     </>
   );
@@ -166,15 +169,19 @@ for (const kind of ['Agent', 'Sandbox'] as const)
       });
       const original = command.mock.calls[0]![1].idempotencyKey;
       if (failure === 'unknown') {
-        expect(await screen.findByText('Response lost')).toBeVisible();
+        expect(
+          await screen.findByText('The request could not be confirmed. Check its current status.'),
+        ).toBeVisible();
         await act(async () => fireEvent.click(screen.getByText('Close', { selector: 'button' })));
       }
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-      expect(screen.getAllByRole('region', { name: 'Deletion request' })).toHaveLength(1);
-      expect(screen.getByRole('region', { name: 'Deletion request' })).toHaveTextContent(
+      expect(screen.getAllByRole('list', { name: 'Current notifications' })).toHaveLength(1);
+      expect(screen.getByRole('list', { name: 'Current notifications' })).toHaveTextContent(
         failure === 'unknown'
-          ? '2 deletion requests · 1 unconfirmed'
-          : `Deleting 2 ${kind === 'Sandbox' ? 'environments' : 'Agents'}`,
+          ? 'We couldn’t confirm 1 deletion request'
+          : kind === 'Sandbox'
+            ? '2 environment deletions unverified'
+            : 'Deleting 2 Agents',
       );
       expect(restoreDeletions('owner')).toHaveLength(storageFails ? 1 : 2);
       if (failure === 'remove-failure')
@@ -185,7 +192,7 @@ for (const kind of ['Agent', 'Sandbox'] as const)
         fireEvent.click(screen.getByRole('button', { name: 'Read first terminal' })),
       );
       await waitFor(() => expect(screen.getByLabelText('Settlements')).toHaveTextContent('1'));
-      expect(screen.queryAllByRole('region', { name: 'Deletion request' })).toHaveLength(1);
+      expect(screen.queryAllByRole('list', { name: 'Current notifications' })).toHaveLength(1);
       if (kind === 'Sandbox')
         expect(screen.getByLabelText('Deleting environments').textContent).toBe(
           failure === 'unknown' ? '' : 'second',
@@ -196,10 +203,16 @@ for (const kind of ['Agent', 'Sandbox'] as const)
       const progress = screen.getByRole('dialog', { name: 'Deletion progress' });
       expect(within(progress).getAllByRole('listitem')).toHaveLength(1);
       const row = within(progress).getByRole('listitem');
-      expect(within(row).getByRole('code')).toHaveTextContent('second');
+      expect(within(row).getByText(`${kind} 1`)).toBeVisible();
       await act(async () => fireEvent.click(within(row).getByRole('button')));
-      const status = await screen.findByRole('dialog', { name: `Deleting ${kind}` });
-      expect(within(status).getByText(original)).toBeVisible();
+      const status = await screen.findByRole('dialog', {
+        name:
+          kind === 'Sandbox' && failure !== 'unknown'
+            ? 'Sandbox deletion status'
+            : `Deleting ${kind}`,
+      });
+      expect(status).not.toHaveTextContent(original);
+      expect(within(status).getByRole('button', { name: 'Copy support reference' })).toBeVisible();
       expect(command).toHaveBeenCalledTimes(1);
       if (failure === 'unknown') {
         expect(within(status).getByText('Request unconfirmed')).toBeVisible();
@@ -213,7 +226,7 @@ for (const kind of ['Agent', 'Sandbox'] as const)
         );
       }
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-      expect(screen.queryAllByRole('region', { name: 'Deletion request' })).toHaveLength(1);
+      expect(screen.queryAllByRole('list', { name: 'Current notifications' })).toHaveLength(1);
     },
   );
 
@@ -221,21 +234,28 @@ it('resets the open aggregate when the viewer changes without reading or submitt
   for (const viewer of ['first-owner', 'second-owner'])
     persistDeletion(viewer, {
       key: viewer,
-      accepted: true,
+      accepted: viewer === 'first-owner',
       action: { kind: 'delete_agent', agentId: viewer },
     });
   const source = agentClient({ readAgent: vi.fn(), deleteAgent: vi.fn() });
   function Notice({ viewer }: { readonly viewer: string }) {
-    return useResourceActions(source, vi.fn(), undefined, viewer).notice;
+    return (
+      <>
+        {useResourceActions(source, vi.fn(), undefined, viewer).notice}
+        <ToastRegion />
+      </>
+    );
   }
   const view = render(<Notice viewer="first-owner" />);
-  fireEvent.click(screen.getByRole('button', { name: 'View status' }));
-  expect(screen.getByRole('dialog')).toHaveTextContent('first-owner');
+  fireEvent.click(screen.getByRole('button', { name: 'Deletion status' }));
+  expect(screen.getByRole('dialog')).toHaveTextContent('Your deletion request was accepted.');
   view.rerender(<Notice viewer="second-owner" />);
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'View status' }));
-  expect(screen.getByRole('dialog')).toHaveTextContent('second-owner');
-  expect(screen.getByRole('dialog')).not.toHaveTextContent('first-owner');
+  fireEvent.click(screen.getByRole('button', { name: 'Deletion status' }));
+  expect(screen.getByRole('dialog')).toHaveTextContent(
+    'We couldn’t confirm the deletion request. Select View deletion status to check what happened.',
+  );
+  expect(screen.getByRole('dialog')).not.toHaveTextContent('Your deletion request was accepted.');
   expect(source.readAgent).not.toHaveBeenCalled();
   expect(source.deleteAgent).not.toHaveBeenCalled();
 });
@@ -248,16 +268,19 @@ it('withdraws the aggregate status list while current access is uncertain', () =
   });
   const source = agentClient({ readAgent: vi.fn(), deleteAgent: vi.fn() });
   function Notice({ enabled }: { readonly enabled: boolean }) {
-    return useResourceActions(source, vi.fn(), undefined, 'owner', undefined, enabled).notice;
+    return (
+      <>
+        {useResourceActions(source, vi.fn(), undefined, 'owner', undefined, enabled).notice}
+        <ToastRegion />
+      </>
+    );
   }
   const view = render(<Notice enabled />);
-  fireEvent.click(screen.getByRole('button', { name: 'View status' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Deletion status' }));
   expect(screen.getByRole('dialog', { name: 'Deletion progress' })).toBeVisible();
   view.rerender(<Notice enabled={false} />);
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-  const open = screen.getByRole('button', { name: 'View status' });
-  expect(open).toBeDisabled();
-  fireEvent.click(open);
+  expect(screen.queryByRole('button', { name: 'Deletion status' })).not.toBeInTheDocument();
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   expect(source.readAgent).not.toHaveBeenCalled();
   expect(source.deleteAgent).not.toHaveBeenCalled();

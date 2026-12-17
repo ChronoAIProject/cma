@@ -22,7 +22,7 @@ export type TreeAction =
   | { readonly kind: 'revive_sandbox'; readonly sandboxId: string }
   | { readonly kind: 'delete_sandbox'; readonly sandboxId: string }
   | { readonly kind: 'new_agent'; readonly workspaceId: string; readonly workspaceLabel?: string }
-  | { readonly kind: 'new_agent'; readonly sandboxId: string }
+  | { readonly kind: 'new_agent'; readonly sandboxId: string; readonly sandboxLabel?: string }
   | { readonly kind: 'remove_workspace'; readonly workspaceId: string }
   | { readonly kind: 'stop_agent'; readonly agentId: string }
   | { readonly kind: 'delete_agent'; readonly agentId: string }
@@ -35,6 +35,7 @@ export interface TreeProps {
   readonly onShowAll?: () => void;
   readonly showAllRef?: import('react').Ref<HTMLButtonElement>;
   readonly focusFallbackRef?: import('react').RefObject<HTMLButtonElement | null>;
+  readonly restoreRowFocus?: boolean;
   readonly attention?: RuntimeAttention;
   readonly showDeletionProgress?: boolean;
   readonly active?: boolean;

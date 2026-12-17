@@ -60,9 +60,10 @@ describe('warm pool runtime sections', () => {
 
     expect(standard.getAllByText('cma-runtime · 1.2.3')).toHaveLength(2);
     expect(desktop.getByText('cma-runtime-omarchy · 2.3.4')).toBeVisible();
-    expect(desktop.getByText(desktopImage)).not.toBeVisible();
+    expect(screen.queryByText(desktopImage)).not.toBeInTheDocument();
     await user.click(desktop.getByText('cma-runtime-omarchy · 2.3.4'));
-    expect(desktop.getByText(desktopImage)).toBeVisible();
+    expect(within(screen.getByRole('dialog')).getByText(desktopImage)).toBeVisible();
+    await user.keyboard('{Escape}');
 
     expect(standard.getAllByText('Default pool for new Agents')).toHaveLength(1);
     expect(desktop.getAllByText('Default pool for new Agents')).toHaveLength(1);
@@ -133,7 +134,7 @@ describe('warm pool runtime sections', () => {
     ).toBeVisible();
 
     const expectedRegions = [
-      'Warm pools',
+      'Warm Pools',
       'Standard runtime',
       'Current runtime pools',
       'Standard runtime previous pools',

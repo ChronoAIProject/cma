@@ -20,18 +20,7 @@
 
 /* Give history room before allocating the editor's preferred height. */
 .agent-surface[data-active-conversation] {
-  grid-template-rows: auto auto minmax(var(--space-16), 1fr) minmax(0, max-content) auto;
-}
-
-.agent-surface__input {
-  grid-row: 4;
-  min-width: 0;
-}
-[data-active-conversation] > .agent-surface__input {
-  display: flex;
-  flex-direction: column;
-  overflow-y: auto;
-  scroll-padding-block: 4px;
+  grid-template-rows: auto auto 1fr minmax(0, max-content) auto;
 }
 
 .agent-quick-messages {
@@ -95,14 +84,14 @@
  */
 .agent-surface__conversation > section {
   width: 100%;
-  padding: 24px max(24px, calc((100% - 768px) / 2));
+  padding: 24px var(--agent-reading-gutter);
   margin: 0 auto;
 }
 
 .message-stream {
   width: 100%;
   min-height: 100%;
-  padding: 28px max(24px, calc((100% - 768px) / 2)) 40px;
+  padding: 28px var(--agent-reading-gutter) 40px;
   margin: 0 auto;
 }
 

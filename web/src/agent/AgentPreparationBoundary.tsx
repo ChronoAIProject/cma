@@ -1,3 +1,4 @@
+import frame from '../preparation/PreparationFrame.module.css';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -6,7 +7,6 @@ import {
 } from '../create/AgentLifecycleFollowup';
 import { lifecycleFailureMessage } from '../create/lifecycleFailure';
 import { PreparationView } from '../preparation/PreparationView';
-import { OpeningPreparation } from '../preparation/OpeningPreparation';
 import { PreparationDraft } from '../preparation/PreparationDraft';
 import { PreparationDraftRecovery } from '../preparation/PreparationDraftRecovery';
 import { usePreparationDraft } from '../preparation/usePreparationDraft';
@@ -17,7 +17,7 @@ import { Button } from '../ui/Button';
 import { ActiveAgentSurface } from './ActiveAgentSurface';
 import type { AgentSurfaceProps } from './AgentSurfaceProps';
 import { agentDisplayTitle } from './presentation';
-import { setupEnvironmentRoute, SETUP_ENVIRONMENT_NOTICE } from './setupEnvironment';
+import { setupEnvironmentRoute } from './setupEnvironment';
 import { AgentCommandNotices } from './AgentSurfaceStates';
 import { ProvisioningProgress } from '../sandbox/ProvisioningProgress';
 import { agentProgress } from '../sandbox/progress';
@@ -62,8 +62,10 @@ function PreparationHost(
   },
 ) {
   const { lifecycleClient: client, viewerId, agentId, controller, followup, draft } = props;
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const { lifecycle, context } = followup;
   const { intent, operation } = lifecycle ?? {};
+  const timeline = lifecycle?.timelineOperation;
   const pendingDraft = usePreparationDraft(
     client,
     intent
@@ -84,8 +86,11 @@ function PreparationHost(
     intent?.agentId === agentId &&
     operation?.id === intent?.receipt?.id &&
     operation?.agent_id === agentId;
+  const recordedOperation =
+    intent?.agentId === agentId && timeline?.agent_id === agentId ? timeline : undefined;
   const first = detail?.firstMessage;
   const started = Boolean(
+    detail?.status === 'working' ||
     ready?.conversation.latestTurnId ||
     ready?.conversation.activeRunId ||
     ready?.conversation.messages.length ||
@@ -135,22 +140,37 @@ function PreparationHost(
     kind: 'status',
   });
   const opening = props.openingSetupOperation;
+  const disclosure = props.setupDisclosure ?? { open: detailsOpen, setOpen: setDetailsOpen };
   if (opening && !props.accessUncertain) {
-    const observed = matched && operation?.id === opening.id ? operation : undefined;
+    const observed = recordedOperation?.id === opening.id ? recordedOperation : undefined;
     return (
-      <OpeningPreparation
-        opening={opening}
-        observed={observed}
-        failure={failure}
-        motion={{ client, viewerId, ...props.firstSendContext, requestKey: intent?.key }}
-        actions={
-          failure && lifecycle ? (
-            <Button variant="outline" onClick={lifecycle.retryStatus}>
-              Retry setup status
-            </Button>
-          ) : undefined
-        }
-      />
+      <section ref={preparationRef} className={`agent-surface agent-preparation ${frame.host}`}>
+        <PreparationView
+          framed
+          composerHeight={props.openingComposerHeight}
+          model={derivePreparationView({
+            receipt: { id: opening.id },
+            operation: observed ?? (failure ? undefined : opening),
+            agentId: opening.agent_id,
+            readError: failure,
+          })}
+          motion={{
+            client,
+            viewerId,
+            ...props.firstSendContext,
+            requestKey: intent?.key ?? opening.id,
+            agentId: opening.agent_id,
+          }}
+          disclosure={disclosure}
+          actions={
+            failure && lifecycle ? (
+              <Button variant="outline" onClick={lifecycle.retryStatus}>
+                Retry setup status
+              </Button>
+            ) : undefined
+          }
+        />
+      </section>
     );
   }
   if (checkingPreparation)
@@ -159,7 +179,8 @@ function PreparationHost(
         <AsyncStatus kind="loading" message="Checking setup access…" />
       </section>
     );
-  if (!preparing || !detail)
+  if (!preparing || !detail) {
+    const needsDraftBinding = intent && (pendingDraft.text || pendingDraft.error);
     return (
       <ActiveAgentSurface
         {...props}
@@ -178,18 +199,20 @@ function PreparationHost(
                 epoch={props.firstSendContext?.authEpoch}
               />
             ) : null}
-            {intent && (pendingDraft.text || pendingDraft.error) ? (
+            {needsDraftBinding ? (
               <PreparationDraft
                 draft={pendingDraft}
                 unavailableReason="Your original setup is still being checked. Keep or copy this follow-up while its saved binding is verified."
               />
             ) : null}
             {followup.feedback}
+            {authorized && started && !needsDraftBinding ? null : followup.statusNotice}
             {!hasRequest ? followup.details : null}
           </>
         }
       />
     );
+  }
   const review = setupEnvironmentRoute(
     detail.status,
     detail.sandbox.id,
@@ -207,7 +230,7 @@ function PreparationHost(
   const failureDetail = detail.failure ?? confirmedSandbox?.failure;
   const model = derivePreparationView({
     receipt: intent?.receipt,
-    operation: matched ? operation : undefined,
+    operation: recordedOperation,
     agentId,
     readError: failure,
     requestAccepted: first?.purpose === 'task',
@@ -222,8 +245,9 @@ function PreparationHost(
     environmentReady: sandboxStatus === 'active' && detail.status !== 'starting',
   });
   return (
-    <section ref={preparationRef} className="agent-surface agent-preparation">
+    <section ref={preparationRef} className={`agent-surface agent-preparation ${frame.host}`}>
       <PreparationView
+        framed
         model={model}
         motion={{
           client,
@@ -234,8 +258,9 @@ function PreparationHost(
           incarnation: ready?.conversation.agentIncarnation,
         }}
         message={intent?.body.initial_message}
+        disclosure={disclosure}
         recordedProgress={
-          !matched ? (
+          !recordedOperation ? (
             <ProvisioningProgress
               title="Recorded setup progress"
               steps={agentProgress(detail, ready?.sandboxEvents ?? [])}
@@ -246,6 +271,7 @@ function PreparationHost(
         notices={
           <>
             {followup.feedback}
+            {followup.statusNotice}
             <AgentCommandNotices
               controller={controller}
               unavailable={!authorized}
@@ -264,14 +290,11 @@ function PreparationHost(
             ) : null}
           </>
         }
-        actions={
+        details={
           review ? (
-            <section className="setup-cancel" aria-label="Cancel Agent setup">
-              <p>{SETUP_ENVIRONMENT_NOTICE}</p>
-              <Button variant="outline" onClick={() => props.onNavigate(review)}>
-                Cancel setup…
-              </Button>
-            </section>
+            <Button variant="ghost" onClick={() => props.onNavigate(review)}>
+              View cancellation options
+            </Button>
           ) : undefined
         }
         draft={

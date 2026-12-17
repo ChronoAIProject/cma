@@ -41,6 +41,8 @@ test('LOCAL Shared Desktop shows Service access within two seconds while Agent d
   });
 
   const preparation = page.getByRole('region', { name: 'Task preparation', exact: true });
+  const closedDetails = preparation.locator('details:not([open])').getByText('Setup details');
+  const summary = preparation.getByText('Setup details', { exact: true });
   const steps = preparation.getByRole('list', { name: 'Agent setup steps' });
   const activeStep = steps.locator('[aria-current="step"]');
   const serviceAccessInProgress = activeStep
@@ -59,6 +61,7 @@ test('LOCAL Shared Desktop shows Service access within two seconds while Agent d
     await page.keyboard.press('Escape');
     await page.getByLabel('Your task', { exact: true }).fill('Synthetic Shared Desktop setup');
     await page.getByRole('button', { name: 'Start task', exact: true }).click();
+    await closedDetails.click();
     await expect(activeStep).toContainText('Sandbox');
     await expect(activeStep).toContainText('In progress');
 
@@ -67,8 +70,9 @@ test('LOCAL Shared Desktop shows Service access within two seconds while Agent d
     await expect.poll(() => heldReads).toBeGreaterThan(0);
     expect(readsBeforeNavigation).toBeGreaterThan(0);
 
-    // Take the visibility sample while the exact Agent detail response is held.
-    // Waiting for visibility here would hide a navigation regression.
+    await closedDetails.press('Enter', { timeout: phaseDeadlineMs });
+    await expect(summary).toBeFocused();
+    await expect(steps).toBeVisible({ timeout: phaseDeadlineMs });
     visibleDuringDetailRead = await steps.isVisible();
     await info.attach('setup visibility during Agent detail read', {
       contentType: 'application/json',
@@ -110,6 +114,8 @@ test('LOCAL Shared Desktop shows Service access within two seconds while Agent d
     releaseDetail();
   }
 
+  await expect(preparation.getByRole('textbox', { name: 'Follow-up message' })).toBeVisible();
+  await expect(summary).toBeFocused();
   await expect(steps).toBeVisible();
   await expect(activeStep).toContainText('Service access');
   await expect(activeStep).toContainText('In progress');
@@ -118,7 +124,7 @@ test('LOCAL Shared Desktop shows Service access within two seconds while Agent d
   expect(local.boundary.writes).toEqual([]);
   expect(
     visibleDuringDetailRead,
-    'The inline setup steps must remain visible while the Agent detail response is pending',
+    'Setup details must open while the Agent detail response is pending',
   ).toBe(true);
   expect(
     phaseObservedAfterMs ?? Infinity,

@@ -9,6 +9,7 @@ use layer3_adapter::owner_protocol::{
     ReceiverCleanup, ReceiverRevocation, ReceiverSettlementFailure, ReceiverSettlementWatch,
     TransportAuthority,
 };
+use mongodb::bson::{doc, Document};
 use std::sync::atomic::AtomicUsize;
 
 struct Receiver {
@@ -46,11 +47,7 @@ async fn actual_housekeeping_recovers_inactive_and_cooperative_retirements_witho
     {
         let (client, name, store) = database().await;
         let (_, healthy_agent) = fixture(&store, "healthy-housekeeping").await;
-        let old_id = if inactive {
-            AgentId("absent-inactive-agent".into())
-        } else {
-            fixture(&store, "cooperative-housekeeping").await.1.id
-        };
+        let old_id = fixture(&store, "retiring-housekeeping").await.1.id;
         let store = Arc::new(
             store
                 .enable_agent_ownership("housekeeping-member".into())
@@ -79,6 +76,11 @@ async fn actual_housekeeping_recovers_inactive_and_cooperative_retirements_witho
             .await
             .unwrap()
             .unwrap();
+        assert!(!healthy.has_active_work());
+        assert!(manager.cooperative_retirement_eligible(&healthy, Some(&healthy_agent)));
+        let mut active = healthy_agent.clone();
+        active.conversation.active_turn = Some(1);
+        assert!(!manager.cooperative_retirement_eligible(&healthy, Some(&active)));
         let receiver = Arc::new(Receiver {
             acknowledges: AtomicBool::new(false),
             calls: AtomicUsize::new(0),
@@ -87,18 +89,23 @@ async fn actual_housekeeping_recovers_inactive_and_cooperative_retirements_witho
         old.begin_receiver_confirmation(&receiver.identity())
             .unwrap();
         old.receiver_confirmed(&receiver.identity());
-        if inactive {
-            // The clock-driven scheduling unit tests cover the full idle wait;
-            // seed its elapsed deadline here while Mongo keeps real server time.
-            manager.containment_times.lock().unwrap().entries.insert(
-                old_id.clone(),
-                Timers {
-                    token: old.token.clone(),
-                    cooperative: None,
-                    inactive: Some(Instant::now() - Duration::from_secs(61)),
-                },
-            );
-        }
+        let agents = client.database(&name).collection::<Document>("agents");
+        let removed_agent = if inactive {
+            // The Agent disappears after its receiver has acquired ownership.
+            let row = agents
+                .find_one_and_delete(doc! {"_id": old_id.as_str()})
+                .await
+                .unwrap()
+                .unwrap();
+            manager
+                .containment_times
+                .lock()
+                .unwrap()
+                .seed_elapsed(&old.token, RetirementIntent::Inactive);
+            Some(row)
+        } else {
+            None
+        };
         manager
             .service_retirements(if inactive { vec![] } else { vec![old.clone()] })
             .await
@@ -115,6 +122,10 @@ async fn actual_housekeeping_recovers_inactive_and_cooperative_retirements_witho
             .await
             .unwrap()
             .is_some());
+        if let Some(row) = removed_agent {
+            // Restore placement so acquisition exercises the pending receiver fence.
+            agents.insert_one(row).await.unwrap();
+        }
         assert!(manager
             .coordinator
             .acquire(&old_id)

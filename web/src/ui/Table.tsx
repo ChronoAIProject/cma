@@ -34,6 +34,7 @@ export function Table({
   actions,
   loading = false,
   loadingLabel,
+  placeholderRows = PLACEHOLDER_ROWS,
   empty,
   placement,
   children,
@@ -46,6 +47,8 @@ export function Table({
   /** Skeleton rows stand in only while there are no rows to keep. */
   readonly loading?: boolean;
   readonly loadingLabel?: string;
+  /** Known page size while loading. Callers bound this to their page limit. */
+  readonly placeholderRows?: number;
   /** Said in one full-width row when there is nothing to list and nothing loading. */
   readonly empty?: ReactNode;
   /** Extra class for the owning surface's placement only. */
@@ -88,6 +91,7 @@ export function Table({
               <th key={column.header} scope="col" data-align={column.align} aria-sort={column.sort}>
                 {column.onSort ? (
                   <Button
+                    variant="ghost"
                     size="sm"
                     onClick={column.onSort}
                     aria-label={`Sort by ${column.header} ${column.sort === 'ascending' ? 'descending' : 'ascending'}`}
@@ -116,7 +120,7 @@ export function Table({
         <tbody role="rowgroup">
           <SpanContext.Provider value={span}>
             {placeholder ? (
-              Array.from({ length: PLACEHOLDER_ROWS }, (_, row) => (
+              Array.from({ length: placeholderRows }, (_, row) => (
                 <tr key={row} className="table__placeholder" aria-hidden="true">
                   {Array.from({ length: span }, (_, cell) => (
                     <td key={cell}>

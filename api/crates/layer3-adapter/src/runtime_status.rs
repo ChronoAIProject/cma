@@ -28,8 +28,8 @@ impl RuntimeStatusRequest {
     }
 }
 
+/// Supervisors may advertise additional observations. Only known fields convey capabilities.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct RuntimeStatus {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub agent_browser: bool,
@@ -155,14 +155,18 @@ mod compatibility_tests {
         ));
     }
 
-    #[test]
-    fn retained_runtime_without_catalogue_capability_stays_readable() {
-        let original = serde_json::json!({
+    fn original_status() -> serde_json::Value {
+        serde_json::json!({
             "sandbox_id": "sandbox", "generation": 1,
             "home_identity": "a".repeat(43), "boot_id": "a".repeat(32),
             "installation_ready": true, "credential_ready": true,
             "restore_pending": false, "agent_processes": 0
-        });
+        })
+    }
+
+    #[test]
+    fn retained_runtime_without_catalogue_capability_stays_readable() {
+        let original = original_status();
         let status: RuntimeStatus = serde_json::from_value(original.clone()).unwrap();
         assert!(!status.agent_filesystem);
         assert!(!status.agent_model_catalog);
@@ -174,18 +178,58 @@ mod compatibility_tests {
     }
 
     #[test]
-    fn status_rejects_retired_lifecycle_opt_ins() {
-        for field in ["agent_resource_preparation", "agent_process_restart"] {
-            let mut old = serde_json::json!({
-                "sandbox_id": "sandbox", "generation": 1,
-                "home_identity": "a".repeat(43), "boot_id": "a".repeat(32),
-                "installation_ready": true, "credential_ready": true,
-                "restore_pending": false, "agent_processes": 0,
-            });
-            old[field] = true.into();
-            let error = serde_json::from_value::<RuntimeStatus>(old).unwrap_err();
-            assert!(error.to_string().contains("unknown field"));
+    fn unknown_status_fields_grant_no_capabilities_or_ownership() {
+        let original = original_status();
+        let mut extended = original.clone();
+        extended["agent_resource_preparation"] = true.into();
+        extended["agent_process_restart"] = true.into();
+        extended["future_observation"] =
+            serde_json::json!({"agent_filesystem": true, "owner": true});
+        let status: RuntimeStatus = serde_json::from_value(extended).unwrap();
+        assert_eq!(serde_json::to_value(status).unwrap(), original);
+    }
+
+    #[test]
+    fn extended_status_still_requires_known_identity_and_strict_owner_evidence() {
+        let mut extended = original_status();
+        extended["future_observation"] = true.into();
+        for (field, value) in [
+            ("generation", serde_json::json!("1")),
+            ("agent_browser", serde_json::json!(1)),
+            ("owner_watermark", serde_json::json!({"owner": true})),
+        ] {
+            let mut invalid = extended.clone();
+            invalid[field] = value;
+            assert!(
+                serde_json::from_value::<RuntimeStatus>(invalid).is_err(),
+                "{field}"
+            );
         }
+        let mut missing = extended.clone();
+        missing.as_object_mut().unwrap().remove("home_identity");
+        assert!(serde_json::from_value::<RuntimeStatus>(missing).is_err());
+        let status: RuntimeStatus = serde_json::from_value(extended).unwrap();
+        let mut receiver = status.ready_process_identity().unwrap();
+        let mut watermark =
+            serde_json::json!({"receiver": receiver, "record": {"state": "absent"}});
+        receiver.generation += 1;
+        let request = RuntimeStatusRequest {
+            sandbox_id: receiver.sandbox_id.clone(),
+            generation: receiver.generation,
+            home_identity: receiver.home_identity.clone(),
+        };
+        assert!(status.validate_for(&request).is_err());
+        let mut with_owner = original_status();
+        with_owner["owner_watermark"] = watermark.clone();
+        let status: RuntimeStatus = serde_json::from_value(with_owner.clone()).unwrap();
+        assert!(status
+            .owner_watermark
+            .unwrap()
+            .validate_receiver(&receiver)
+            .is_err());
+        watermark["record"]["unrecognized_authority"] = true.into();
+        with_owner["owner_watermark"] = watermark;
+        assert!(serde_json::from_value::<RuntimeStatus>(with_owner).is_err());
     }
 
     #[test]

@@ -208,6 +208,43 @@ test('rejects wrapper references that cannot be attributed to a static invocatio
   }
 });
 
+test('a repair must remove inherited excess calls and stale caller records', (t) => {
+  const { write, run, freeze, git, commit } = fixture(t);
+  git('init', '-q');
+  const file = 'src/agent/input.ts';
+  const manifest = 'scripts/migration-focus-sites.json';
+  const caller = {
+    path: 'agent/input.ts',
+    metric: 'focus',
+    anchor: 'handoff ( input )',
+    owner: 'caller',
+    reason: 'The composer chooses its input.',
+  };
+  const source = "import { handoff } from '../ui/focus'; handoff(input);";
+  write('src/ui/focus.ts', 'export const handoff = (target) => target?.focus();');
+  write(file, source);
+  write(manifest, JSON.stringify([caller]));
+  freeze();
+
+  write(file, source + ' handoff(input);');
+  write(manifest, JSON.stringify([caller, { ...caller, path: 'agent/removed.ts' }]));
+  const base = commit();
+  assert.match(run(['--print', base]).stderr, /exceeds the classified count/);
+  assert.match(run([], base).stderr, /exceeds the classified count/);
+
+  write(manifest, JSON.stringify([{ ...caller, count: 2 }]));
+  freeze();
+  assert.match(run([], base).stderr, /agent focus increased from 1 to 2/);
+
+  write(file, source);
+  write(manifest, JSON.stringify([caller, { ...caller, path: 'agent/removed.ts' }]));
+  assert.match(run([], base).stderr, /Stale capability site at agent\/removed.ts/);
+  write(manifest, JSON.stringify([caller]));
+  freeze();
+  const repaired = run([], base);
+  assert.equal(repaired.status, 0, repaired.stderr);
+});
+
 test('keeps wrapper owner credit specific and fails stale or deleted contracts', (t) => {
   const { write, run, freeze, git, commit } = fixture(t);
   git('init', '-q');

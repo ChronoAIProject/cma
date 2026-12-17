@@ -126,7 +126,7 @@ export async function agentRevocationRecovery(
   await page.getByRole('button', { name: 'Revoke link', exact: true }).click();
   await page.getByRole('button', { name: 'Revoke access', exact: true }).click();
   if (conflicting) {
-    await expect(page.getByRole('alert')).toContainText('Pending');
+    await expect(page.getByRole('dialog').getByRole('alert')).toContainText('Pending');
     expect(statusReads).toBe(0);
     expect(commands).toHaveLength(2);
     expect(commands[1]).toEqual(commands[0]);

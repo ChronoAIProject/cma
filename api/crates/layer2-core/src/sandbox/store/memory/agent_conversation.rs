@@ -416,6 +416,26 @@ fn commit_message(
             if appended != next.outcome.appended {
                 return Err(SandboxStoreError::Conflict);
             }
+            if let Some(turn) = next
+                .outcome
+                .completed_turn(&current)
+                .filter(|_| guard.is_none())
+            {
+                let id = candidate
+                    .agent_logs
+                    .get(&current.id)
+                    .and_then(|entries| entries.iter().find(|entry| entry.seq == turn))
+                    .and_then(AgentLogEntry::originating_command);
+                if let Some(id) = id.filter(|id| {
+                    candidate
+                        .agent_commands
+                        .get(id)
+                        .is_some_and(|command| command.is_published_response(&current, turn))
+                }) {
+                    super::agent_command_work::reconcile(&mut candidate, &id)
+                        .map_err(|e| SandboxStoreError::Corrupt(e.to_string()))?;
+                }
+            }
         }
         None => {
             if !next.matches(&project(&current)?)

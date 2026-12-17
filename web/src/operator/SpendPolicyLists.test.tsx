@@ -1,4 +1,4 @@
-import { openSettingsEditors } from './settingsTestSupport';
+import { openSettingsEditors } from '../test/settingsTestSupport';
 import { act, fireEvent, screen, within } from '@testing-library/react';
 import { renderWithQueryClient as render } from '../test/query';
 import userEvent from '@testing-library/user-event';
@@ -7,7 +7,7 @@ import { ApiError } from '@cma/client';
 import { PlatformSettings } from './PlatformSettings';
 import { operatorClient, settings, stored } from './testFixtures';
 import { ownerAmounts } from './spendBudget';
-import { testBudget } from './spendTestFixtures';
+import { testBudget } from '../test/spendTestFixtures';
 
 function setup(requestAvailable: boolean | undefined = true) {
   const client = operatorClient();
@@ -56,14 +56,18 @@ it('saves explicit owner and model policies with CAS, keeping enforcement disabl
   await user.click(screen.getByRole('button', { name: 'Remove default owner policy' }));
   await user.click(save());
   await screen.findByText('Settings saved at revision 5.');
+  expect(client.admin.replaceSettings.mock.calls[0]?.[0].settings.model_budget).not.toHaveProperty(
+    'default_policy',
+  );
+  const remainingBudget = { ...budget };
+  delete remainingBudget.default_policy;
   expect(client.admin.replaceSettings).toHaveBeenCalledWith(
     {
       expected_revision: 4,
       settings: {
         ...settings,
         model_budget: {
-          ...budget,
-          default_policy: undefined,
+          ...remainingBudget,
           owners: [{ owner: 'fixture-owner', policy: testBudget.default_policy }],
           request_models: [{ model: 'fixture-model', input_overhead_tokens: 1 }],
         },

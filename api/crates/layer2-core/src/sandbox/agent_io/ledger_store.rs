@@ -4,6 +4,18 @@ use super::{
 use crate::ids::{AgentCommandId, AgentResponseId};
 use async_trait::async_trait;
 
+/// One authority snapshot and a private command result, including lookup errors.
+pub type ReceiptSnapshotRead<'a> = futures_util::future::BoxFuture<
+    'a,
+    Result<
+        (
+            crate::resource_access::ResourceAccessSnapshot,
+            Result<super::super::agent_observation::ObservedCommand, CommandLedgerError>,
+        ),
+        crate::resource_access::ResourceAccessStoreError,
+    >,
+>;
+
 #[async_trait]
 pub trait AgentCommandStore: Send + Sync {
     /// One transaction admits cancellation and its prioritized new response.
@@ -103,6 +115,16 @@ pub trait AgentCommandStore: Send + Sync {
         request: CommandReservation,
     ) -> Result<CommandReservationResult, CommandLedgerError>;
 
+    /// Unpinned append only. A store may validate same-turn progress against
+    /// this authorized observation inside the transaction or stay strict.
+    async fn reserve_retained_append(
+        &self,
+        request: CommandReservation,
+        _observed: &crate::sandbox::Agent,
+    ) -> Result<CommandReservationResult, CommandLedgerError> {
+        self.reserve_command(request).await
+    }
+
     /// Reserve fresh input only under the captured Sandbox operation fence.
     /// Zero denotes an absent lease. Matching durable receipts still replay.
     async fn reserve_command_at_sandbox_fence(
@@ -125,6 +147,16 @@ pub trait AgentCommandStore: Send + Sync {
         id: &AgentCommandId,
     ) -> Result<Option<(AdmittedAgentCommand, bool)>, CommandLedgerError> {
         Ok(self.get_command(id).await?.map(|command| (command, false)))
+    }
+
+    /// Co-located ledgers may capture the record with the current resource.
+    /// The service must still check standing, ownership, ancestry and receipt.
+    fn receipt_snapshot<'a>(
+        &'a self,
+        _agent: &'a crate::AgentId,
+        _id: &'a AgentCommandId,
+    ) -> Option<ReceiptSnapshotRead<'a>> {
+        None
     }
 
     /// Read one owner-scoped page of parked response commands from the ledger.
@@ -209,9 +241,8 @@ impl DirectPersonalCommandRequest {
     }
 
     pub fn authority_is_live(&self) -> bool {
-        !self
-            .authority_deadline
-            .is_some_and(|deadline| tokio::time::Instant::now() >= deadline)
+        self.authority_deadline
+            .is_none_or(|deadline| tokio::time::Instant::now() < deadline)
             && (self.authority_is_current)()
     }
 
@@ -276,7 +307,8 @@ impl DirectPersonalCommandRequest {
             },
             authority_deadline: self.authority_deadline,
             admission_audit: Some(audit),
-        })
+        }
+        .with_revival_deadline())
     }
 }
 

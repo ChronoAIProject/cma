@@ -115,6 +115,8 @@ export function ReplyFields({
               />
               {sink.type === 'result_webhook' && <WebhookDestination field={field} index={index} />}
               <Button
+                variant="danger"
+                size="sm"
                 ref={(element) => {
                   removeButtons.current[index] = element;
                 }}
@@ -129,6 +131,8 @@ export function ReplyFields({
           );
         })}
         <Button
+          variant="outline"
+          size="sm"
           ref={addButton}
           disabled={sinks.items.length >= 3}
           onClick={() => sinks.add(nextSink(sinks.items, supportsSync))}

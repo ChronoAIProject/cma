@@ -5,7 +5,7 @@ import { ApiError, type WarmPoolView } from '@cma/client';
 import { describe, expect, it } from 'vitest';
 import { WarmPools } from './WarmPools';
 import { operatorClient, warmPool } from './testFixtures';
-import { cell } from './warmPoolTestHelpers';
+import { cell } from '../test/warmPoolTestHelpers';
 
 const currentImage = `registry.example/cma-runtime@sha256:${'a'.repeat(64)}`;
 const previousImage = `registry.example/cma-runtime@sha256:${'b'.repeat(64)}`;
@@ -151,15 +151,18 @@ describe('warm pool Retry now, watermark reconciliation, subreason, and unique a
       name: 'Warm pool 1000 millicores / 2048 MiB',
     });
     const stuckNote = stuckRow.nextElementSibling as HTMLElement;
-    expect(within(stuckNote).getByText('Subreason')).toBeVisible();
-    expect(within(stuckNote).getByText('finalizer_stuck')).toBeVisible();
+    await user.click(within(stuckNote).getByRole('button', { name: /^Pool diagnostics/ }));
+    const diagnostics = within(screen.getByRole('dialog', { name: /^Pool diagnostics/ }));
+    expect(diagnostics.getByText('Subreason')).toBeVisible();
+    expect(diagnostics.getByText('finalizer_stuck')).toBeVisible();
+    await user.keyboard('{Escape}');
 
     await user.click(within(stuckRow).getByRole('button', { name: /^Retry now/ }));
     expect(client.admin.reconcileWarmPool).toHaveBeenCalledWith('wp_stuck', {
       expected_revision: 4,
     });
     expect(await within(stuckNote).findByText('Retry queued.')).toHaveAttribute('role', 'status');
-    expect(stuckNote.querySelectorAll('time')[1]).toHaveAttribute(
+    expect(stuckNote.querySelector('time')).toHaveAttribute(
       'dateTime',
       new Date(queuedRetryAfterMs).toISOString(),
     );
@@ -215,7 +218,10 @@ describe('warm pool Retry now, watermark reconciliation, subreason, and unique a
     const table = await screen.findByRole('table', { name: 'Current runtime pools' });
     const row = within(table).getByRole('row', { name: /Warm pool/ });
     const note = row.nextElementSibling as HTMLElement;
-    expect(within(note).getByText('webhook_timeout')).toBeVisible();
+    await user.click(within(note).getByRole('button', { name: /^Pool diagnostics/ }));
+    const diagnostics = within(screen.getByRole('dialog', { name: /^Pool diagnostics/ }));
+    expect(diagnostics.getByText('webhook_timeout')).toBeVisible();
+    await user.keyboard('{Escape}');
     expect(within(note).queryByRole('button', { name: /^Reconcile watermark/ })).toBeNull();
 
     await user.click(within(note).getByRole('button', { name: /^Retry now/ }));

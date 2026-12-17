@@ -326,10 +326,7 @@ async fn sandbox_operator_inventory_filters_pages_counts_and_reads_details() {
     client.database(&name).drop().await.unwrap();
 }
 
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn operator_retirement_uses_the_shared_transaction_and_leaves_agents_for_teardown() {
-    let (client, name, store) = database("retirement").await;
+fn active_retirement_fixture() -> Sandbox {
     let mut target = sandbox(
         "sbx_retire",
         "another-owner",
@@ -337,6 +334,92 @@ async fn operator_retirement_uses_the_shared_transaction_and_leaves_agents_for_t
         SandboxStatus::Active,
         "v1",
     );
+    let home = super::sandbox_mongo_integration_tests::native_home_fixture::native_home(&target.id);
+    let runtime = target.runtime.as_mut().unwrap();
+    runtime.runtime_id = crate::sandbox::native_retire::original_native_runtime_id(&home).unwrap();
+    runtime.runtime_version = home
+        .native_pool
+        .as_ref()
+        .unwrap()
+        .request
+        .pool
+        .spec
+        .image
+        .uri
+        .clone();
+    target.lifecycle.home = Some(Box::new(home));
+    target
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn competing_sandbox_deletes_share_one_retirement_and_home_release() {
+    use layer2_core::sandbox::store::SandboxTransactionStore;
+    use mongodb::bson::{doc, Document};
+
+    let (database, store) = MongoSandboxStore::open_routed_retirement_fixture().await;
+    let store = store
+        .enable_agent_ownership("retire-manager".into())
+        .await
+        .unwrap();
+    let original = active_retirement_fixture();
+    store.create_sandbox(original.clone()).await.unwrap();
+    let (owner, operator) = tokio::join!(
+        store.retire_owner_sandbox(&original, NOW, |_, _| {}),
+        store.admit_operator_retirement(&original, NOW),
+    );
+    let committed = owner.unwrap();
+    match operator {
+        Ok(admitted) => assert_eq!(admitted, committed),
+        Err(error) => assert_eq!(error, SandboxStoreError::Conflict),
+    }
+    assert_eq!(committed.status, SandboxStatus::Retiring);
+    assert_eq!(committed.revision, original.revision + 1);
+    assert_eq!(
+        store
+            .retire_owner_sandbox(&original, NOW, |_, _| {})
+            .await
+            .unwrap(),
+        committed
+    );
+    let admin = StoredSandboxRetirement::new(Arc::new(store.clone()));
+    let replay = admin.retire(&original.id, NOW.into(), None).await.unwrap();
+    assert!(!replay.changed);
+    assert_eq!(
+        store.get_sandbox(&original.id).await.unwrap(),
+        Some(committed)
+    );
+    let events = store.sandbox_events(&original.id, 0, 10).await.unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(
+        events[0].kind,
+        SandboxEventKind::StatusChanged {
+            from: SandboxStatus::Active,
+            to: SandboxStatus::Retiring,
+        }
+    );
+    assert_eq!(
+        database
+            .collection::<Document>("outbox_debts")
+            .count_documents(
+                doc! {"sandbox_id":original.id.as_str(), "kind":"home_storage_release"}
+            )
+            .await
+            .unwrap(),
+        1
+    );
+    database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn operator_retirement_seals_and_closes_agents_in_one_transaction() {
+    let (database, store) = MongoSandboxStore::open_routed_retirement_fixture().await;
+    let store = store
+        .enable_agent_ownership("retire-manager".into())
+        .await
+        .unwrap();
+    let mut target = active_retirement_fixture();
     store.create_sandbox(target.clone()).await.unwrap();
     let working = agent(&target, "agt_still_working", AgentStatus::Working);
     store.create_agent(working.clone()).await.unwrap();
@@ -372,12 +455,18 @@ async fn operator_retirement_uses_the_shared_transaction_and_leaves_agents_for_t
     assert_eq!(result.sandbox.status, SandboxStatus::Retiring);
     assert_eq!(
         store.get_agent(&working.id).await.unwrap().unwrap().status,
-        AgentStatus::Working
+        AgentStatus::Deleted
     );
     let events = store.sandbox_events(&target.id, 0, 10).await.unwrap();
-    assert_eq!(events.len(), 1);
+    assert_eq!(events.len(), 2);
     assert_eq!(
         events[0].kind,
+        SandboxEventKind::AgentDeleted {
+            agent_id: working.id
+        }
+    );
+    assert_eq!(
+        events[1].kind,
         SandboxEventKind::StatusChanged {
             from: SandboxStatus::Active,
             to: SandboxStatus::Retiring,
@@ -389,11 +478,14 @@ async fn operator_retirement_uses_the_shared_transaction_and_leaves_agents_for_t
         .unwrap();
     assert!(!repeated.changed);
     assert_eq!(
-        store.sandbox_events(&target.id, 0, 10).await.unwrap().len(),
-        1
+        store.sandbox_events(&target.id, 0, 10).await.unwrap(),
+        events
     );
-    client.database(&name).drop().await.unwrap();
+    database.drop().await.unwrap();
 }
 
 #[path = "workspace_prepare_recovery_mongo_tests.rs"]
 mod prepare_recovery;
+
+mod fenced_rollback;
+mod initial_agent;

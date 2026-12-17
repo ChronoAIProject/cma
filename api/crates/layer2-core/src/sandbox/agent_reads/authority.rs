@@ -33,8 +33,9 @@ impl AgentReadService {
         id: &AgentId,
         capability: ResourceCapability,
         runtime: crate::RuntimeCapability,
+        opening: Option<&OpeningAccountStanding>,
     ) -> Result<AuthorizedResource, AgentReadError> {
-        self.authorized_initial(context, credential, id, capability, Some(runtime), None)
+        self.authorized_initial(context, credential, id, capability, Some(runtime), opening)
             .await
     }
 
@@ -65,9 +66,11 @@ impl AgentReadService {
             agent_id: id.clone(),
         };
         match (runtime, opening) {
-            (Some(runtime), _) => {
+            (Some(runtime), opening) => {
                 access
-                    .authorize_agent_projection(context, credential, &target, capability, runtime)
+                    .authorize_agent_projection(
+                        context, credential, &target, capability, runtime, opening,
+                    )
                     .await
             }
             (None, Some(opening)) => {

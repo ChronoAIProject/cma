@@ -1,7 +1,8 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ApiError } from '@cma/client';
 import type { CmaWebClient } from '../api/client';
+import { deferred } from '../data/testing/deferred.test-support';
 import { agentClient } from '../test/agent';
 import { SandboxRetainedRecovery } from './SandboxRetainedRecovery';
 import { loadRecoveryIntent, saveRecoveryIntent } from './retainedRecoveryStorage';
@@ -149,6 +150,18 @@ it.each([false, true])(
     );
   },
 );
+
+it('announces uncertainty only after the recovery response is lost', async () => {
+  const response = deferred<typeof receipt>();
+  setup({ recoverSandboxRetained: () => response.promise });
+  fireEvent.click(screen.getByRole('button', { name: 'Recover on the same image' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Recover my Sandbox' }));
+  expect(screen.getByRole('button', { name: 'Requesting recovery…' })).toBeDisabled();
+  expect(screen.queryByText(/We couldn’t confirm recovery/)).not.toBeInTheDocument();
+  await act(async () => response.reject(new TypeError('response lost')));
+  expect(await screen.findByText(/We couldn’t confirm recovery/)).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Retry recovery request' })).toBeEnabled();
+});
 
 it('keeps the same request key through a lost reply, client recreation and lifecycle progress', async () => {
   const first = vi.fn<NonNullable<CmaWebClient['recoverSandboxRetained']>>(async () => {

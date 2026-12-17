@@ -1,0 +1,106 @@
+.skillsPanel {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.skillsPanel > button,
+.skillCatalog > button {
+  justify-self: start;
+}
+.installedSkills,
+.catalogEntries {
+  display: grid;
+  min-width: 0;
+  padding: 0;
+  list-style: none;
+}
+.installedSkills {
+  gap: 4px;
+}
+.installedSkills > li > p {
+  color: var(--dsw-alias-state-error-primary);
+  overflow-wrap: anywhere;
+}
+.skillDisclosure > summary {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: fit-content;
+  border-radius: 4px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+  line-height: 20px;
+  list-style: none;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.skillDisclosure > summary::-webkit-details-marker {
+  display: none;
+}
+.skillDisclosure > summary:hover {
+  text-decoration: underline;
+}
+.skillDisclosure > summary:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+.skillDisclosure > summary > span {
+  display: inline-flex;
+  transition: transform var(--ds-transition-duration) var(--ds-ease-in-out);
+}
+.skillDisclosure[open] > summary > span {
+  transform: rotate(90deg);
+}
+.skillCatalog {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding-top: 12px;
+}
+.skillCatalog > label {
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+}
+.skillCatalog > p {
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+  line-height: 20px;
+}
+.catalogEntries {
+  gap: 12px;
+  padding-top: 4px;
+}
+.catalogEntries:empty {
+  display: none;
+}
+.skillActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+}
+.skillActions > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+.skillActions button {
+  min-width: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .skillDisclosure > summary > span {
+    transition: none;
+  }
+}
+
+.installedSkills > li {
+  min-block-size: 56px;
+}
+.installedSkills > li + li {
+  border-block-start: 1px solid var(--dsw-alias-border-l2);
+}
+@media (max-width: 860px) {
+  .installedSkills > li {
+    min-block-size: 72px;
+  }
+}

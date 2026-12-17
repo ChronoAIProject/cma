@@ -1,8 +1,9 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useContext, useLayoutEffect, useRef, useState } from 'react';
 import {
   registerNavigationGuard,
   type NavigationConfirmation,
 } from '../../routing/navigationGuard';
+import { ServiceBodyVisibility } from '../../routing/serviceBodyVisibility';
 import { registerDraftReloadWarning } from '../../routing/useDraftReloadWarning';
 import { Button } from '../Button';
 import { Modal } from '../Modal';
@@ -20,9 +21,11 @@ const unsavedPrompt: NavigationPromptCopy = {
 };
 
 export function useUnsavedFormNavigation(
-  shouldWarn: boolean,
+  unsaved: boolean,
   prompt: NavigationPromptCopy = unsavedPrompt,
 ) {
+  const visible = useContext(ServiceBodyVisibility);
+  const shouldWarn = visible && unsaved;
   const [confirmation, setConfirmation] = useState<NavigationConfirmation>();
   const active = useRef<(() => void) | undefined>(undefined);
   useLayoutEffect(() => {
@@ -62,7 +65,7 @@ export function useUnsavedFormNavigation(
         onClose={() => confirmation?.stay()}
         footer={
           <>
-            <Button type="button" onClick={() => confirmation?.stay()}>
+            <Button variant="outline" type="button" onClick={() => confirmation?.stay()}>
               Stay
             </Button>
             <Button type="button" variant="primary" onClick={() => confirmation?.leave()}>

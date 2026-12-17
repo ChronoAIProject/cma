@@ -9,7 +9,10 @@ import type { CreateBot } from '@cma/client';
 import { routePath, type AppRoute } from '../routing/routes';
 import type { CreationClient, CreationProfile } from '../create/client';
 import '../create/Create.css';
+import styles from './BotCreate.module.css';
+import sizing from '../ui/AutosizeTextarea.module.css';
 import { Button } from '../ui/Button';
+import { IconRefreshOutline16 } from '../ui/icons';
 import { Form } from '../ui/Form';
 import { Input } from '../ui/Input';
 import { Picker } from '../ui/Picker';
@@ -279,22 +282,35 @@ export function BotCreate({
                   disabled={!choices.fresh}
                 />
               </div>
-              <p>
-                <Button onClick={() => onNavigate({ kind: 'event_gateway' })}>
+              <p className="bots__hint">
+                Complete a channel connection in Event Gateway, then refresh this list.
+              </p>
+              <div className="bots__actions">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => onNavigate({ kind: 'event_gateway' })}
+                >
                   Open Event Gateway
                 </Button>
-                Complete a channel connection there, then refresh this list.
-              </p>
-              <Button aria-disabled={choices.refreshing || undefined} onClick={choices.reload}>
-                Refresh Event Gateway connections
-              </Button>
-              <AsyncStatus as="span" live="polite" className="bots__refresh-status">
-                {choices.refreshing
-                  ? 'Refreshing Event Gateway connections…'
-                  : choices.refreshed
-                    ? 'Event Gateway connections refreshed.'
-                    : null}
-              </AsyncStatus>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  icon={<IconRefreshOutline16 />}
+                  aria-label="Refresh Event Gateway connections"
+                  aria-disabled={choices.refreshing || undefined}
+                  onClick={choices.reload}
+                >
+                  Refresh
+                </Button>
+                <AsyncStatus as="span" live="polite" className="bots__refresh-status">
+                  {choices.refreshing
+                    ? 'Refreshing Event Gateway connections…'
+                    : choices.refreshed
+                      ? 'Event Gateway connections refreshed.'
+                      : null}
+                </AsyncStatus>
+              </div>
               {choices.error === undefined || choices.refreshing ? null : (
                 <AsyncStatus as="p" live="assertive">
                   {choices.error}
@@ -349,13 +365,15 @@ export function BotCreate({
               </div>
               <label className="bots__field">
                 System prompt
-                <textarea
-                  className="profile-textarea"
-                  rows={4}
-                  value={systemPrompt}
-                  onChange={(event) => setValue('systemPrompt', event.target.value)}
-                  maxLength={32768}
-                />
+                <span className={`${sizing.insetPanel} ${styles.systemPrompt}`}>
+                  <textarea
+                    className={`profile-textarea ${sizing.endInset}`}
+                    rows={4}
+                    value={systemPrompt}
+                    onChange={(event) => setValue('systemPrompt', event.target.value)}
+                    maxLength={32768}
+                  />
+                </span>
               </label>
               <fieldset className="agent-lifecycle-checks">
                 <legend>Agent key scope</legend>
@@ -448,6 +466,7 @@ export function BotCreate({
           {failure === undefined ? null : <p role="alert">{failure}</p>}
           <footer className="bots__actions">
             <Button
+              variant="ghost"
               disabled={busy || intent !== undefined || step === 0}
               onClick={() => setStep((current) => current - 1)}
             >

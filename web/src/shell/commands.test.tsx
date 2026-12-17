@@ -91,7 +91,7 @@ describe('shellCommands', () => {
     expect(list.find(({ id }) => id === 'sandbox:sbx_1')).toMatchObject({
       group: 'Sandboxes',
       label: 'Atlas',
-      hint: 'Live',
+      hint: 'Running',
     });
     expect(list.find(({ id }) => id === 'workspace:wsp_1')).toMatchObject({
       group: 'Workspaces',
@@ -169,11 +169,29 @@ describe('shellCommands', () => {
       matches[0]!.run();
       expect(onNavigate).toHaveBeenLastCalledWith(route);
     }
-    expect(filterCommands(list, 'Atlas Live').map(({ id }) => id)).toEqual(['sandbox:sbx_1']);
+    expect(filterCommands(list, 'Atlas Running').map(({ id }) => id)).toEqual(['sandbox:sbx_1']);
     expect(filterCommands(list, 'sandbox sbx_1').map(({ id }) => id)).toEqual(['sandbox:sbx_1']);
     for (const query of ['action:new-agent', 'go:agent-manager', 'agent:agt_1', 'agt_not_visible'])
       expect(filterCommands(list, query)).toEqual([]);
     expect(onNewAgent).not.toHaveBeenCalled();
+  });
+
+  it('keeps a Sandbox ID searchable without displaying it in the command menu', async () => {
+    const id = '1234567890abcdef'.repeat(2);
+    const onNavigate = vi.fn();
+    const commands = shellCommands(
+      options({ onNavigate, items: [{ sandbox: { ...sandboxFixture(), id }, workspaces: [] }] }),
+    );
+    const user = userEvent.setup();
+    render(<CommandMenu open onClose={vi.fn()} commands={commands} />);
+
+    const sandbox = screen.getByRole('option', { name: /Atlas/ });
+    expect(sandbox).not.toHaveTextContent(id);
+    expect(sandbox).not.toHaveAccessibleName(new RegExp(id));
+    await user.type(screen.getByRole('combobox', { name: 'Search commands' }), id);
+    expect(screen.getAllByRole('option')).toEqual([sandbox]);
+    await user.keyboard('{Enter}');
+    expect(onNavigate).toHaveBeenCalledExactlyOnceWith({ kind: 'sandbox', sandboxId: id });
   });
 
   it('keeps removed resources and their descendants out of ID search', () => {

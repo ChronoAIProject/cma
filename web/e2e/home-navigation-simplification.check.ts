@@ -248,18 +248,21 @@ for (const width of [1440, 390, 320]) {
       await page.getByRole('dialog').getByLabel('Close', { exact: true }).click();
       await navigation(page, true);
       const footer = page.locator('.manager-navigation > .deletion-progress');
-      await expect(footer.locator('summary')).toHaveText('2 deletions need checking');
+      await expect(footer.locator('summary')).toHaveText('1 deleting · 1 to check');
       await footer.locator('summary').focus();
       await page.keyboard.press('Enter');
       await expect(footer.getByText('Deletion not confirmed', { exact: true })).toBeVisible();
       await expect(footer.getByText('Deleting', { exact: true })).toBeVisible();
       await footer
-        .getByRole('button', { name: 'Copy identifier for Environment', exact: true })
+        .getByRole('button', { name: 'Copy support reference for Environment', exact: true })
         .click();
       await expect(
-        footer.getByText('Copy unavailable. Select the full identifier below.'),
+        page
+          .locator('[aria-label="Notifications"]')
+          .getByText('Copy unavailable. Try again or contact support.', { exact: true })
+          .first(),
       ).toBeVisible();
-      await expect(footer.locator('.deletion-progress__full')).toHaveText('sbx_unknown');
+      await expect(footer).not.toContainText('sbx_unknown');
       expect(
         await footer.evaluate((element) => element.closest('.manager-navigation__list') === null),
       ).toBe(true);

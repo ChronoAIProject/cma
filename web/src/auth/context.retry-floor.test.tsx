@@ -1,8 +1,14 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { AuthContextProvider, useAuth, useIdentityUncertain } from './context';
+import { IdentityError, IdentityNotice } from './IdentityNotice';
 import { createNyxidAuthProvider } from './nyxid';
 import type { AuthProvider, AuthState } from './types';
+import { bindAuthRuntime, createReadRuntime } from '../data/readRuntime';
+import { ReadRuntimeProvider } from '../data/QueryIdentityProvider';
+import { currentTransportUser } from './retryMetadata';
+import { deferred } from '../data/testing/deferred.test-support';
 
 const signedIn: AuthState = {
   status: 'authenticated',
@@ -43,6 +49,28 @@ function mount(provider: AuthProvider) {
   );
 }
 
+function mountAccountNotices(provider: AuthProvider) {
+  const runtime = createReadRuntime();
+  bindAuthRuntime(provider, runtime);
+  // Testing Library's async wrapper uses this hook to drain its zero-delay timer.
+  vi.stubGlobal('jest', { advanceTimersByTime: vi.advanceTimersByTime });
+  function AccountNotice() {
+    const { state } = useAuth();
+    return state.status === 'error' ? <IdentityError state={state} /> : <IdentityNotice />;
+  }
+  const view = render(
+    <ReadRuntimeProvider runtime={runtime}>
+      <AuthContextProvider provider={provider}>
+        <AccountNotice />
+      </AuthContextProvider>
+    </ReadRuntimeProvider>,
+  );
+  onTestFinished(() => {
+    view.unmount();
+    runtime.queryClient.clear();
+  });
+}
+
 function fixture(initial: AuthState = outage) {
   const current = vi.fn<() => Promise<AuthState>>().mockResolvedValue(initial);
   const provider: AuthProvider = { current, signIn: async () => {}, signOut: async () => {} };
@@ -70,7 +98,9 @@ async function hints() {
 }
 
 beforeEach(() => {
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'] });
+  vi.useFakeTimers({
+    toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'performance'],
+  });
   vi.setSystemTime(new Date('2026-11-22T00:00:00Z'));
   vi.spyOn(Math, 'random').mockReturnValue(0);
 });
@@ -78,6 +108,141 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+it.each(['mouse', 'keyboard'] as const)(
+  'checks the account immediately on %s retry after a 503 without Retry-After',
+  async (input) => {
+    const { provider, current } = fixture({
+      ...outage,
+      retry: { kind: 'http', status: 503 },
+    });
+    mountAccountNotices(provider);
+    await advance(0);
+    current.mockResolvedValue(signedIn);
+    await advance(1000);
+    await act(async () => {
+      fireEvent.focus(window);
+      fireEvent.online(window);
+    });
+    await advance(0);
+    expect(current).toHaveBeenCalledOnce();
+
+    const button = screen.getByRole('button', { name: 'Retry now' });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    if (input === 'mouse') await user.click(button);
+    else {
+      await user.tab();
+      expect(button).toHaveFocus();
+      await user.keyboard('{Enter}');
+    }
+    await advance(0);
+    expect(current).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  },
+);
+
+it.each(['initial check', 'retained sign-in'] as const)(
+  'shows the server wait and prevents early retry during %s',
+  async (surface) => {
+    const { provider, current } = fixture(surface === 'initial check' ? outage : signedIn);
+    mountAccountNotices(provider);
+    await advance(0);
+    if (surface === 'retained sign-in') {
+      current.mockResolvedValue(outage);
+      await advance(30_000);
+    }
+    const before = current.mock.calls.length;
+    const button = screen.getByRole('button', { name: 'Retry now' });
+    expect(button).toBeDisabled();
+    expect(screen.getByText(/Try again after .* UTC\./)).toBeVisible();
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await user.click(button);
+    await user.tab();
+    await user.keyboard('{Enter}');
+    current.mockResolvedValue(signedIn);
+    await advance(89_999);
+    expect(current).toHaveBeenCalledTimes(before);
+    await advance(1);
+    expect(current).toHaveBeenCalledTimes(before + 1);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  },
+);
+
+it('allows a manual retry once a short Retry-After elapses inside automatic backoff', async () => {
+  const { provider, current } = fixture({
+    ...outage,
+    retry: { kind: 'http', status: 503, retryAfterMs: 1000 },
+  });
+  mountAccountNotices(provider);
+  await advance(0);
+  current.mockResolvedValue(signedIn);
+  const button = screen.getByRole('button', { name: 'Retry now' });
+  expect(button).toBeDisabled();
+  await advance(1000);
+  expect(button).toBeEnabled();
+  expect(current).toHaveBeenCalledOnce();
+  await userEvent.setup({ advanceTimers: vi.advanceTimersByTime }).click(button);
+  await advance(0);
+  expect(current).toHaveBeenCalledTimes(2);
+});
+
+const outageWithoutWait: AuthState = { ...outage, retry: { kind: 'http', status: 503 } };
+
+it('ignores fast clicks during a retry and for one second after it settles', async () => {
+  const { provider, current } = fixture(outageWithoutWait);
+  mountAccountNotices(provider);
+  await advance(0);
+  const held = deferred<AuthState>();
+  current.mockReturnValueOnce(held.promise);
+  const retry = screen.getByRole('button', { name: 'Retry now' });
+  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+  await user.click(retry);
+  expect(current).toHaveBeenCalledTimes(2);
+  await advance(1500);
+  await user.dblClick(retry);
+  expect(current).toHaveBeenCalledTimes(2);
+  await act(() => held.resolve(outageWithoutWait));
+  await advance(0);
+  expect(current).toHaveBeenCalledTimes(2);
+
+  await advance(999);
+  await user.dblClick(retry);
+  expect(current).toHaveBeenCalledTimes(2);
+  await advance(1);
+  await user.click(retry);
+  expect(current).toHaveBeenCalledTimes(3);
+});
+
+it('ignores repeated keydown events while Enter is held across the retry cooldown', async () => {
+  const { provider, current } = fixture(outageWithoutWait);
+  mountAccountNotices(provider);
+  await advance(0);
+  const retry = screen.getByRole('button', { name: 'Retry now' });
+  const user = userEvent.setup({ delay: 250, advanceTimers: vi.advanceTimersByTime });
+  await user.tab();
+  expect(retry).toHaveFocus();
+  await user.keyboard('{Enter>7/}');
+  expect(current).toHaveBeenCalledTimes(2);
+  await user.keyboard('{Enter}');
+  expect(current).toHaveBeenCalledTimes(3);
+});
+
+it('shows and honors Retry-After on an empty 503 from the account service', async () => {
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(new Response(null, { status: 503, headers: { 'retry-after': '90' } }))
+    .mockImplementation(async () => response(200, { authenticated: true, subject: 'fixture' }));
+  vi.stubGlobal('fetch', fetch);
+  mountAccountNotices(createNyxidAuthProvider());
+  await advance(0);
+  expect(screen.getByRole('button', { name: 'Retry now' })).toBeDisabled();
+  expect(screen.getByText(/Try again after .* UTC\./)).toBeVisible();
+  await advance(89_999);
+  expect(fetch).toHaveBeenCalledTimes(1);
+  await advance(1);
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 });
 
 it.each(['90', 'Sun, 22 Nov 2026 00:01:30 GMT'])(
@@ -413,4 +578,75 @@ it.each([false, true])('cleans up on unmount with pending response %s', async (p
   await act(async () => finish(outage));
   await advance(180_000);
   expect(current).toHaveBeenCalledTimes(1);
+});
+
+it('shares a bound account request with transport and resumes once after hidden time', async () => {
+  const runtime = createReadRuntime();
+  const { provider, current } = fixture();
+  bindAuthRuntime(provider, runtime);
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  const web = render(
+    <ReadRuntimeProvider runtime={runtime}>
+      <AuthContextProvider provider={provider}>
+        <View />
+      </AuthContextProvider>
+    </ReadRuntimeProvider>,
+  );
+  const transport = currentTransportUser(provider, Infinity);
+  await act(async () => {
+    await expect(transport()).rejects.toMatchObject({ status: 503, retryAfterMs: 90_000 });
+  });
+  expect(current).toHaveBeenCalledOnce();
+  expect(screen.getByText('reads paused')).toBeInTheDocument();
+  await hints();
+  await advance(89_999);
+  expect(current).toHaveBeenCalledOnce();
+  current.mockResolvedValue(signedIn);
+  await advance(1);
+  expect(current).toHaveBeenCalledTimes(2);
+  expect(screen.getByText('verified')).toBeInTheDocument();
+  hidden.mockReturnValue(true);
+  visibility.mockReturnValue('hidden');
+  act(() => fireEvent(document, new Event('visibilitychange', { bubbles: true })));
+  await advance(60_000);
+  expect(current).toHaveBeenCalledTimes(2);
+  hidden.mockReturnValue(false);
+  visibility.mockReturnValue('visible');
+  await act(async () => {
+    fireEvent(document, new Event('visibilitychange', { bubbles: true }));
+    fireEvent.focus(window);
+    fireEvent.online(window);
+  });
+  expect(current).toHaveBeenCalledTimes(3);
+  web.unmount();
+  await advance(60_000);
+  expect(current).toHaveBeenCalledTimes(3);
+  runtime.queryClient.clear();
+});
+
+it('ordinary transport honors the bound account watcher retry floor', async () => {
+  const runtime = createReadRuntime();
+  const { provider, current } = fixture();
+  bindAuthRuntime(provider, runtime);
+  const web = render(
+    <ReadRuntimeProvider runtime={runtime}>
+      <AuthContextProvider provider={provider}>
+        <View />
+      </AuthContextProvider>
+    </ReadRuntimeProvider>,
+  );
+  try {
+    await advance(1000);
+    expect(current).toHaveBeenCalledOnce();
+    expect(screen.getByText('reads paused')).toBeInTheDocument();
+    await expect(currentTransportUser(provider)()).rejects.toMatchObject({
+      status: 503,
+      retryAfterMs: 90_000,
+    });
+    expect(current).toHaveBeenCalledOnce();
+  } finally {
+    web.unmount();
+    runtime.queryClient.clear();
+  }
 });

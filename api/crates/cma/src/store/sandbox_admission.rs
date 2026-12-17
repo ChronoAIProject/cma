@@ -23,6 +23,7 @@ mod canary;
 mod catalogue;
 mod global;
 mod names;
+mod owner_quota;
 mod public_owner;
 mod replay;
 mod retry;
@@ -31,6 +32,7 @@ pub(super) use replay::origin_filter;
 use replay::unique_origin_replay;
 use replay::{durable_origin_replay, durable_replay, replay_in_transaction};
 mod runtime_image_origin;
+mod trigger_machine;
 
 pub(super) enum AdmissionError {
     Domain(SandboxStoreError),
@@ -134,15 +136,16 @@ where
         .await
         .map_err(AdmissionError::Domain)?;
     let owner = admission.sandbox.owner.as_str();
-    store
+    let fence = store
         .sandbox_admissions
-        .update_one(
+        .find_one_and_update(
             doc! { "_id": owner },
             doc! {
                 "$inc": { "fence": 1_i64 },
                 "$setOnInsert": { "document_schema_version": DOCUMENT_SCHEMA_VERSION },
             },
         )
+        .projection(doc! { "owner_quota": 1 })
         .upsert(true)
         .session(&mut *session)
         .await
@@ -190,9 +193,8 @@ where
         session,
     )
     .await?;
-    if catalogue {
-        catalogue::admit(&database, &admission.sandbox, session).await?;
-    }
+    let trigger_machine =
+        catalogue && catalogue::admit(&database, &admission.sandbox, session).await?;
     if retrying
         && admission.admission_cause() == layer2_core::admission::AdmissionCause::Fresh
         && super::launch_home_capacity::precheck_fresh_home(
@@ -225,12 +227,12 @@ where
             .map_err(AdmissionError::Domain)?,
     );
     if admission.limit_class == SandboxLimitClass::Owner {
-        live_limit = live_limit.min(
+        live_limit = owner_quota::fenced_quota(fence.as_ref())?.effective_limit(
+            live_limit,
             store
                 .public_owner_sandbox_limit(&admission.sandbox.owner, Some(&mut *session))
                 .await
-                .map_err(AdmissionError::Driver)?
-                .unwrap_or(live_limit),
+                .map_err(AdmissionError::Driver)?,
         );
     }
     store
@@ -277,6 +279,9 @@ where
     image_admission
         .record_origin(store, &mut sandbox, session)
         .await?;
+    if trigger_machine {
+        trigger_machine::admit(store, &database, &mut sandbox, session).await?;
+    }
     sandbox.name = names::choose_name(store, session, owner, &admission.name).await?;
     let (prepared_outcome, warm_receiver_fence) =
         if let canary::ImageAdmission::Canary(lease) = image_admission {

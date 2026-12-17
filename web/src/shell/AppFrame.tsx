@@ -20,7 +20,8 @@ import {
 import { IconPanelLeftOutline16 } from '../ui/icons';
 import './AppFrame.css';
 import { usePlateFocus } from '../ui/plate';
-import { HomeMasthead } from './HomeMasthead';
+import { HomeMasthead, type NewAgentAction } from './HomeMasthead';
+import masthead from './HomeMasthead.module.css';
 
 /**
  * The page — the shared style contracts
@@ -56,13 +57,7 @@ interface AppFrameProps {
   readonly compactDetailsOverlay?: boolean;
   readonly compactDetailsInline?: boolean;
   readonly onDetailsClose?: () => void;
-  /**
-   * Whether the owner has asked for the sidebar to be closed.
-   *
-   * The frame owns the column widths, so the toggle has to reach it to change
-   * anything. Without this the sidebar re-laid its own contents into icon mode
-   * inside a track that was still 280px wide, and the control read as broken.
-   */
+  /** The frame owns the column width even when the sidebar expands. */
   readonly sidebarCollapsed?: boolean;
   /** Landing pages retain a collapsed rail without any expansion interaction. */
   readonly sidebarLocked?: boolean;
@@ -71,8 +66,9 @@ interface AppFrameProps {
   /** Things that float over every column — a banner, a dialog's own layer. */
   readonly overlay?: ReactNode;
   /** What the phone top bar names, beside its navigation button. */
-  readonly phoneTitle?: string;
+  readonly phoneTitle?: string | null;
   readonly homeMasthead?: boolean;
+  readonly homeAction?: NewAgentAction;
 }
 
 export function AppFrame({
@@ -93,6 +89,7 @@ export function AppFrame({
   onSidebarCollapsedChange,
   phoneTitle = 'CMA',
   homeMasthead = false,
+  homeAction,
 }: AppFrameProps) {
   const frameRef = useRef<HTMLDivElement>(null);
   const detailsRef = useRef<HTMLDivElement>(null);
@@ -273,6 +270,9 @@ export function AppFrame({
     }
   };
   const sidebarOwnsToggle = typeof sidebar === 'function';
+  const homeHeader = homeMasthead
+    ? `${masthead.mastheadHeader} ${homeAction ? masthead.mastheadHasAction : ''}`
+    : '';
   const renderedSidebar = sidebarOwnsToggle
     ? sidebar({
         collapsed: effectiveSidebarCollapsed,
@@ -392,14 +392,17 @@ export function AppFrame({
         {/* The drawer wraps reverse Tab from its first control to this link. */}
         {sidebarOverlay ? skipLink : null}
       </div>
-      <div className="frame__center" inert={sidebarOverlay || detailsModal || undefined}>
+      <div
+        className={`frame__center ${masthead.center}`}
+        inert={sidebarOverlay || detailsModal || undefined}
+      >
         {phone && sidebarOwnsToggle ? (
-          <header className="frame__topbar">
+          <header className={`frame__topbar ${homeHeader}`}>
             {sidebarLocked ? null : (
               <button
                 ref={sidebarOpener}
                 type="button"
-                className="frame__menu"
+                className={`frame__menu ${homeMasthead ? masthead.mastheadMenu : ''}`}
                 aria-label="Show navigation"
                 aria-expanded={!effectiveSidebarCollapsed}
                 onClick={toggleSidebar}
@@ -407,7 +410,11 @@ export function AppFrame({
                 <IconPanelLeftOutline16 />
               </button>
             )}
-            {homeMasthead ? <HomeMasthead /> : <span className="frame__title">{phoneTitle}</span>}
+            {homeMasthead ? (
+              <HomeMasthead action={sidebarOverlay ? undefined : homeAction} />
+            ) : phoneTitle !== null ? (
+              <span className="frame__title">{phoneTitle}</span>
+            ) : null}
           </header>
         ) : null}
         {center}

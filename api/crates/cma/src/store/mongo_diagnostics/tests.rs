@@ -79,7 +79,14 @@ async fn slow_success_failure_and_hold_emit_safe_fields_without_parent_values() 
             .unwrap()
             .commands
             .insert((1, id), command.clone());
-        diagnostics.finished(1, id, Duration::from_millis(101), None, id == 2, true);
+        diagnostics.finished(
+            1,
+            id,
+            Duration::from_millis(101),
+            None,
+            (id == 2).then(Default::default),
+            true,
+        );
     }
     // Check-in runs outside the originating task; it must retain its labels.
     diagnostics.0.lock().unwrap().holds.insert(
@@ -175,7 +182,7 @@ fn fast_events_are_sampled_but_totals_and_closed_connection_cleanup_are_complete
             .unwrap()
             .commands
             .insert((1, id), metadata("find", "agents", false, false));
-        diagnostics.finished(1, id, Duration::from_micros(10), Some(1), false, true);
+        diagnostics.finished(1, id, Duration::from_micros(10), Some(1), None, true);
     }
     assert!(diagnostics.0.lock().unwrap().commands.is_empty());
     diagnostics
@@ -212,7 +219,7 @@ fn callback_overhead_is_bounded_without_log_output() {
             .unwrap()
             .commands
             .insert((1, id), command.clone());
-        diagnostics.finished(1, id, Duration::ZERO, Some(1), false, true);
+        diagnostics.finished(1, id, Duration::ZERO, Some(1), None, true);
     }
     let per_command_ns = start.elapsed().as_nanos() / 100_000;
     eprintln!("diagnostic_callback_ns={per_command_ns}");

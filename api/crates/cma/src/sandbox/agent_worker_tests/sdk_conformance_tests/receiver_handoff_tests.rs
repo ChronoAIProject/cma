@@ -174,33 +174,18 @@ async fn queued_message_recovers_closed_writer_without_binding_twice() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn segmented_claimed_response_recovers_missing_receiver_after_owner_handoff_once() {
+    use super::super::first_message_contention_tests::scoped_startup::Fixture;
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();
     let client = mongodb::Client::with_uri_str(&uri).await.unwrap();
-    let name = format!("cma_receiver_handoff_{}", uuid::Uuid::new_v4().simple());
-    let store = Arc::new(
-        MongoSandboxStore::open(&client, &name)
-            .await
-            .unwrap()
-            .with_segment_adoption_enabled(true)
-            .enable_agent_ownership("first-manager".into())
-            .await
-            .unwrap(),
-    );
-    let old = OwnershipCoordinator::register(
-        store.agent_ownership.as_ref().unwrap().clone(),
-        member("first-manager"),
-    )
-    .await
-    .unwrap();
-    let mut harness = Harness::with_store(store, Arc::new(EmptyAgentSkillResolver), 1).await;
-    harness.now = SystemTime::now();
-    let admitted_agent = harness.admit("segmented-receiver-handoff", vec![]).await;
-    harness.registry.install_ownership(old.clone());
-    let first_owner = old.acquire(&admitted_agent.id).await.unwrap().unwrap();
-    let ready = first_owner
-        .run(harness.drive_ready(&admitted_agent.id))
-        .await
-        .unwrap();
+    let fixture = Fixture::with_segment_adoption(client.clone(), true).await;
+    let admitted = fixture.admit("segmented-receiver-handoff", None).await;
+    fixture.run_startup(&admitted.id).await;
+    let ready = fixture.stored(&admitted.id).await;
+    assert_eq!(ready.status, AgentStatus::Ready);
+    let first_owner = fixture.authority(&ready).await;
+    let old = fixture.coordinator;
+    let harness = fixture.harness;
+    let database = fixture.database;
     crate::store::skill_result_test_support::enable_segments(&harness.store, &ready).await;
     first_owner
         .run(harness.store.append_agent_log_keyed(
@@ -218,7 +203,7 @@ async fn segmented_claimed_response_recovers_missing_receiver_after_owner_handof
     crate::store::skill_result_test_support::assert_format(&harness.store, &ready.id, true).await;
     let agent = harness.stored(&ready.id).await;
     let successor_store = Arc::new(
-        MongoSandboxStore::open(&client, &name)
+        MongoSandboxStore::open(&client, database.name())
             .await
             .unwrap()
             .with_segment_adoption_enabled(true)
@@ -234,7 +219,6 @@ async fn segmented_claimed_response_recovers_missing_receiver_after_owner_handof
     )
     .await
     .unwrap();
-    let database = client.database(&name);
     exercise(
         harness,
         agent.clone(),

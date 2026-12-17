@@ -1,4 +1,7 @@
 import { parseRoute, routePath, type AppRoute } from '../routing/routes';
+import { parseTaskPrefill } from '../routing/taskPrefill';
+
+export const billingReturnPath = '/usage?billing_return=1';
 
 const RETURN_TARGET_MAX_LENGTH = 256;
 const RETURN_TARGET_SEGMENT = /^[A-Za-z0-9._~-]+$/;
@@ -34,6 +37,7 @@ export function canonicalReturnRoute(value: string): AppRoute | undefined {
       if (
         keys.has(key) ||
         !(
+          value === billingReturnPath ||
           (path === '/bots/new' && key === 'setup') ||
           (path.startsWith('/sandboxes/') && key === 'tab')
         )
@@ -48,6 +52,11 @@ export function canonicalReturnRoute(value: string): AppRoute | undefined {
 
 type ReturnTarget =
   { readonly kind: 'restore' | 'fallback'; readonly target: string } | { readonly kind: 'reject' };
+
+export function classifyLoginReturnTarget(value: string): ReturnTarget {
+  const prefill = parseTaskPrefill(value);
+  return prefill ? { kind: 'restore', target: prefill.returnTo } : classifyReturnTarget(value);
+}
 
 export function classifyReturnTarget(value: string): ReturnTarget {
   switch (canonicalReturnRoute(value)?.kind) {

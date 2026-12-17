@@ -17,6 +17,8 @@ use crate::store::agent_lifecycle_operations::{LifecycleBehavior, LifecycleRecor
 use crate::store::native_retirement_action::REVIEWED_RECEIPT_FIELD;
 use layer2_core::sandbox::reviewed_retirement::ReviewedRetirementReceipt;
 
+mod initial_agent;
+pub(in crate::store) use initial_agent::exclusive_failed_bootstrap;
 mod retire;
 pub(in crate::store) use retire::{
     finish_repository_retirement, prepare_repository_retirement, settle,

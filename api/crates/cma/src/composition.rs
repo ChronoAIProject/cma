@@ -22,6 +22,8 @@ mod legal_consent;
 mod media;
 mod observation;
 mod outbox;
+#[cfg(test)]
+pub(crate) use outbox::absent_native_allocation;
 mod profiles;
 mod routes;
 mod runtime;

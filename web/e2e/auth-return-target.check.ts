@@ -27,7 +27,8 @@ for (const width of [390, 1600]) {
       await page.clock.pauseAt(time);
       await page.goto('/agent-manager');
 
-      const alert = page.getByRole('alert');
+      const alert = page.getByRole('alert').filter({ hasText: /\S/ });
+      await expect(alert).toHaveCount(1);
       await expect(alert).toMatchAriaSnapshot(`
         - alert:
           - /children: equal

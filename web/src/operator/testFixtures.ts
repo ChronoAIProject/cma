@@ -120,6 +120,9 @@ export const publicProfile = (kind: ProfileKind) => ({
 });
 export function operatorClient() {
   const admin = {
+    readOwnerSandboxQuota: vi.fn<OperatorClient['admin']['readOwnerSandboxQuota']>(),
+    listOwnerRequests: vi.fn<OperatorClient['admin']['listOwnerRequests']>(),
+    changeOwnerSandboxQuota: vi.fn<OperatorClient['admin']['changeOwnerSandboxQuota']>(),
     searchActivityActors: vi
       .fn<OperatorClient['admin']['searchActivityActors']>()
       .mockResolvedValue([]),
@@ -150,6 +153,14 @@ export function operatorClient() {
         id,
         revision: body.expected_revision,
       })),
+    sandboxOverview: vi.fn<OperatorClient['admin']['sandboxOverview']>().mockResolvedValue({
+      observed_at: '2026-01-01T12:00:00Z',
+      running: 12,
+      paused: 4,
+      transitioning: 1,
+      retiring: 2,
+      failed: 0,
+    }),
     listSandboxes: vi
       .fn<OperatorClient['admin']['listSandboxes']>()
       .mockResolvedValue({ items: [sandboxRow], next: null }),

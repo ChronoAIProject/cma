@@ -60,8 +60,7 @@ impl AgentCommandService {
         let request = QueuedCancellationReservation {
             command,
             target: submission.target,
-            observed_agent_revision: agent.revision,
-            agent_created_at: agent.created_at.clone(),
+            observed_agent: agent.clone().into(),
         };
         request.validate()?;
         let capability = ResourceCapability::OperateAgent;

@@ -350,6 +350,13 @@ async fn model_credit_releases_definitive_refusal_and_keeps_the_same_key_winner_
     let worker = AgentCommandWorker::new(store, Arc::new(NoRedispatch), "successor".into())
         .unwrap()
         .with_model_funding(Some(funding));
+    assert!(worker
+        .discover_scheduled_page(&page, true)
+        .await
+        .unwrap()
+        .page
+        .items
+        .is_empty());
     assert_eq!(
         &worker.discover_scheduled(&page).await.unwrap().page.items[0].id,
         id

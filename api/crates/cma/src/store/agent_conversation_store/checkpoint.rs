@@ -20,6 +20,31 @@ use tokio::time::Instant;
 pub(in crate::store) const FIELD: &str = "agent_message_checkpoint";
 pub(super) const LEASE_FIELD: &str = "agent_message_checkpoint_lease";
 
+#[derive(Clone, Copy)]
+pub(in crate::store) enum Publication<'a> {
+    Live(&'a AgentMessageCheckpoint),
+    Settlement(&'a AgentMessageCheckpoint),
+}
+
+impl Publication<'_> {
+    pub(in crate::store) fn install(
+        self,
+        row: &Document,
+        fields: &mut Document,
+    ) -> Result<(), SandboxStoreError> {
+        match self {
+            Self::Live(value) => {
+                fields.insert(
+                    LEASE_FIELD,
+                    publication::checkpoint_lease_record(row, &value.update_id),
+                );
+                set_field(fields, value)
+            }
+            Self::Settlement(value) => set_field(fields, value),
+        }
+    }
+}
+
 pub(in crate::store) fn set_field(
     fields: &mut Document,
     value: &AgentMessageCheckpoint,
@@ -142,6 +167,17 @@ pub(super) fn commit(
     ))
 }
 
+// A refusal before commit cannot have published this checkpoint. Preserve
+// ambiguity only once a commit has actually been attempted.
+fn before_commit(error: SandboxStoreError) -> SandboxStoreError {
+    match error {
+        SandboxStoreError::Unavailable(detail) => {
+            SandboxStoreError::AgentMessageUpdateUnpublished(detail)
+        }
+        other => other,
+    }
+}
+
 async fn commit_inner(
     store: &MongoSandboxStore,
     current: Agent,
@@ -152,30 +188,23 @@ async fn commit_inner(
 ) -> Result<AgentUpdateOutcome, SandboxStoreError> {
     next.validate()?;
     let owner = layer2_core::agent_ownership::execution_owner();
-    let _writer = store.agent_writes.lock(&current.id).await;
-    let _platform = match &mutation {
-        Some(mutation) => store.conversation_platform_guard(mutation).await,
-        None => None,
-    };
-    let reanchor = mutation.is_none()
-        && previous
-            .as_ref()
-            .and_then(|value| value.reanchored(&current))
-            .as_ref()
-            == Some(&next);
     if let Some(mutation) = &mutation {
         ensure_append_batch_size(mutation.agent_logs.len())?;
     }
+    let acquire = || async {
+        let writer = store.agent_writes.lock(&current.id).await;
+        let platform = match &mutation {
+            Some(mutation) => store.conversation_platform_guard(mutation).await,
+            None => None,
+        };
+        (writer, platform)
+    };
+    let mut preflight = Some(acquire().await);
     let adoption = match (&authority, mutation.as_ref()) {
         (Authority::Live, Some(mutation)) => {
             Box::pin(scoped::adoption::prepare(store, mutation, Some(&next)))
                 .await
-                .map_err(|error| match error {
-                    SandboxStoreError::Unavailable(detail) => {
-                        SandboxStoreError::AgentMessageUpdateUnpublished(detail)
-                    }
-                    error => error,
-                })?
+                .map_err(before_commit)?
         }
         _ => None,
     };
@@ -187,13 +216,19 @@ async fn commit_inner(
     commit_started();
     for attempt in 0..TRANSACTION_ATTEMPTS {
         contention::backoff(attempt).await;
+        // Yield to queued controls between confirmed aborts. Every attempt
+        // revalidates the same publication in a fresh transaction.
+        let _guards = match preflight.take() {
+            Some(guards) => guards,
+            None => acquire().await,
+        };
         let (mut session, admission) = match store
             .open_admitted_session(member.as_deref(), store_deadline(), "agent_checkpoint")
             .await
         {
             Ok(opened) => opened,
             Err(AdmittedOpenError::Timeout) => {
-                return Err(SandboxStoreError::Unavailable(
+                return Err(SandboxStoreError::AgentMessageUpdateUnpublished(
                     "member write admission deadline exceeded".into(),
                 ))
             }
@@ -203,18 +238,11 @@ async fn commit_inner(
                 continue;
             }
             Err(AdmittedOpenError::Driver(error)) => {
-                return Err(SandboxStoreError::Unavailable(error.to_string()));
+                return Err(SandboxStoreError::AgentMessageUpdateUnpublished(
+                    error.to_string(),
+                ));
             }
         };
-        let capacity = match &authority {
-            Authority::Capacity(proof) => Some(proof),
-            _ => None,
-        };
-        let expected = (matches!(authority, Authority::Live) || capacity.is_some()).then(|| {
-            mutation
-                .as_ref()
-                .map_or(&current, |mutation| &mutation.agent)
-        });
         let previous_revision = mutation
             .as_ref()
             .map(|mutation| mutation.expected_agent_revision);
@@ -226,44 +254,14 @@ async fn commit_inner(
                     last_transient = Some(error.to_string());
                     return Ok(None);
                 }
-                Err(error) => return Err(SandboxStoreError::Unavailable(error.to_string())),
-            };
-            if let Err(error) =
-                scoped::fence_checkpoint_writer(store, &current.id, owner.as_ref(), &mut scope)
-                    .await
-            {
-                let _ = scope.release().abort_guarded().await;
-                return match error {
-                    crate::store::agent_ownership::FenceError::Domain(error) => Err(error),
-                    crate::store::agent_ownership::FenceError::Driver(error)
-                        if is_transient(&error) =>
-                    {
-                        commit_retry(Outcome::Conflict);
-                        last_transient = Some("checkpoint ownership fence aborted".into());
-                        Ok(None)
-                    }
-                    crate::store::agent_ownership::FenceError::Driver(_) => {
-                        Err(SandboxStoreError::Unavailable(
-                            "checkpoint ownership fence unavailable".into(),
-                        ))
-                    }
-                };
-            }
-            let applied = box_future(|| async {
-                if let Some(expected) = expected {
-                    scoped::fence_checkpoint_replay(
-                        store,
-                        publication::ReplayAuthority {
-                            expected,
-                            capacity: capacity.is_some(),
-                            repair_anchor: reanchor,
-                        },
-                        &next,
-                        &mut scope,
-                    )
-                    .await?;
+                Err(error) => {
+                    return Err(SandboxStoreError::AgentMessageUpdateUnpublished(
+                        error.to_string(),
+                    ))
                 }
-                scoped::checkpoint::apply(
+            };
+            let applied = box_future(|| async {
+                let result = scoped::checkpoint::apply(
                     store,
                     (&current, adoption.as_ref()),
                     previous.as_ref(),
@@ -272,7 +270,14 @@ async fn commit_inner(
                     &authority,
                     &mut scope,
                 )
-                .await
+                .await?;
+                // A fresh publication fences this owner in publication::before.
+                // Replays (even with a mutation) and quiet checkpoints do not.
+                if result.1.is_none() {
+                    scoped::fence_checkpoint_writer(store, &current.id, owner.as_ref(), &mut scope)
+                        .await?;
+                }
+                Ok(result)
             })
             .await;
             scope.release();
@@ -283,7 +288,7 @@ async fn commit_inner(
                         commit_retry(Outcome::Conflict);
                     }
                     let _ = session.abort_guarded().await;
-                    return Err(error);
+                    return Err(before_commit(error));
                 }
                 Err(ApplyError::Driver(error)) if is_transient(&error) => {
                     commit_retry(Outcome::Conflict);
@@ -293,11 +298,15 @@ async fn commit_inner(
                 }
                 Err(ApplyError::Driver(error)) => {
                     let _ = session.abort_guarded().await;
-                    return Err(SandboxStoreError::Unavailable(error.to_string()));
+                    return Err(SandboxStoreError::AgentMessageUpdateUnpublished(
+                        error.to_string(),
+                    ));
                 }
             };
             if let Some(mutation) = &mutation {
-                admission::require_current(mutation, &mut session).await?;
+                admission::require_current(mutation, &mut session)
+                    .await
+                    .map_err(before_commit)?;
             }
             match commit_checkpoint(&mut session).await {
                 CommitOutcome::Committed => Ok(Some(Ok((outcome, publication)))),
@@ -342,9 +351,24 @@ async fn commit_inner(
                 let commit_error = error.to_string();
                 let unresolved = commit_error.clone();
                 let store = store.clone();
-                let capacity = capacity.cloned();
+                let capacity = match &authority {
+                    Authority::Capacity(proof) => Some(proof.clone()),
+                    _ => None,
+                };
                 let observed = commit_is_observed();
-                let expected = expected.cloned();
+                let expected =
+                    (matches!(authority, Authority::Live) || capacity.is_some()).then(|| {
+                        mutation
+                            .as_ref()
+                            .map_or(&current, |mutation| &mutation.agent)
+                            .clone()
+                    });
+                let reanchor = mutation.is_none()
+                    && previous
+                        .as_ref()
+                        .and_then(|value| value.reanchored(&current))
+                        .as_ref()
+                        == Some(&next);
                 let (confirmed, confirmed_at) =
                     wait_for_reconciliation("agent message commit", async move {
                         let confirmed = Box::pin(publication::reconcile_checkpoint(
@@ -424,12 +448,11 @@ pub(in crate::store) async fn write_from_row(
 ) -> Result<(), ApplyError> {
     let update = match checkpoint {
         Some(checkpoint) => {
-            checkpoint.validate().map_err(ApplyError::Domain)?;
-            let value: Bson = record_bson(checkpoint)
-                .map_err(SandboxStoreError::Corrupt)
+            let mut fields = Document::new();
+            Publication::Live(checkpoint)
+                .install(row, &mut fields)
                 .map_err(ApplyError::Domain)?;
-            let lease = publication::checkpoint_lease_record(row, &checkpoint.update_id);
-            doc! { "$set": { FIELD: value, LEASE_FIELD: lease } }
+            doc! { "$set": fields }
         }
         None => doc! { "$unset": { FIELD: "", LEASE_FIELD: "" } },
     };

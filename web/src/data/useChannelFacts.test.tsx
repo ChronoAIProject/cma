@@ -24,6 +24,30 @@ it('deduplicates active requests and returns partial facts when a resource is re
   expect(read.mock.calls.map(([id]) => id)).toEqual(['agt_first', 'agt_second']);
 });
 
+it('keeps settled idle facts without polling, then reads again for a different scope', async () => {
+  vi.useFakeTimers();
+  try {
+    const sdk = createClient({ fetch: vi.fn() });
+    const read = vi.spyOn(sdk.agents, 'channelUsage').mockResolvedValue({
+      agent_id: 'agt_first',
+      channel_usage: fact,
+    });
+    const hook = renderHook(({ scope }) => useChannelFacts(sdk, ['agt_first'], true, scope), {
+      initialProps: { scope: 'initial' },
+    });
+    await act(async () => {});
+    await act(() => vi.advanceTimersByTimeAsync(120_000));
+    expect(hook.result.current.get('agt_first')).toEqual(fact);
+    expect(read).toHaveBeenCalledOnce();
+    hook.rerender({ scope: 'selected' });
+    await act(async () => {});
+    expect(read).toHaveBeenCalledTimes(2);
+    hook.unmount();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it('withdraws prior facts during a scope change and retries a failed row in the new scope', async () => {
   const sdk = createClient({ fetch: vi.fn() });
   const read = vi

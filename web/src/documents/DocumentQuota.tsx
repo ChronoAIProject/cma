@@ -23,23 +23,25 @@ export function DocumentQuota({
   snapshot,
   failed,
   waitingForDeletion,
+  placement,
   onRefresh,
 }: {
   readonly snapshot?: Snapshot;
   readonly failed: boolean;
   readonly waitingForDeletion: boolean;
+  readonly placement?: string;
   readonly onRefresh: () => void;
 }) {
   if (!snapshot && !failed && !waitingForDeletion) return null;
   if (snapshot?.state === 'disabled' && !waitingForDeletion) return null;
   const refresh = (
-    <Button size="sm" onClick={onRefresh}>
+    <Button variant="outline" size="sm" onClick={onRefresh}>
       Refresh document usage
     </Button>
   );
   if (!snapshot || snapshot.state !== 'ready')
     return (
-      <Alert tone="info" actions={refresh}>
+      <Alert placement={placement} tone="info" actions={refresh}>
         {waitingForDeletion
           ? 'Document deleted. Quota release has yet to be confirmed.'
           : 'Document usage is unavailable.'}
@@ -49,7 +51,7 @@ export function DocumentQuota({
   const pair = ({ used, limit }: { used: number; limit: number }) =>
     `${numbers.format(used)} of ${numbers.format(limit)}`;
   return (
-    <Alert tone="info" title="Your document usage" actions={refresh}>
+    <Alert placement={placement} tone="info" title="Your document usage" actions={refresh}>
       <p>
         Document slots: {pair(document_count)} · Retained bytes: {pair(retained_bytes)} · Retained
         objects: {pair(retained_objects)}

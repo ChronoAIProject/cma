@@ -18,6 +18,8 @@ pub(crate) mod github_scope;
 mod github_write;
 #[path = "upstream_headers.rs"]
 mod headers;
+#[path = "upstream_transport.rs"]
+mod transport;
 pub(crate) use headers::{copy_request_headers, copy_response_headers, encoded, headers_contain};
 
 const MAX_REQUEST_BYTES: usize = 16 * 1024 * 1024;
@@ -138,7 +140,7 @@ impl CredentialHolder {
 struct ProxyState {
     target: TargetBase,
     credential: CredentialHolder,
-    client: reqwest::Client,
+    client: transport::Client,
     github_client: Option<reqwest::Client>,
     allowed_host: Option<&'static str>,
     model_proxy: bool,
@@ -267,11 +269,10 @@ fn proxy_router(
     model_proxy: bool,
     model_credit_required: bool,
 ) -> Router {
-    let client = proxy_client(reqwest::Client::builder());
     let state = ProxyState {
+        client: transport::Client::new(&target, model_proxy),
         target,
         credential,
-        client,
         github_client: (!model_proxy).then(github_write::client),
         allowed_host,
         model_proxy,
@@ -280,8 +281,9 @@ fn proxy_router(
     Router::new().fallback(any(forward)).with_state(state)
 }
 
-fn proxy_client(builder: reqwest::ClientBuilder) -> reqwest::Client {
+fn proxy_client(builder: reqwest::ClientBuilder, model: bool) -> reqwest::Client {
     builder
+        .http2_initial_stream_window_size(model.then_some(crate::tool_proxy::STREAM_WINDOW))
         .redirect(reqwest::redirect::Policy::none())
         .timeout(std::time::Duration::from_secs(600))
         .build()
@@ -415,12 +417,8 @@ async fn forward(State(state): State<ProxyState>, request: Request) -> Response 
         return unusable_credential(error);
     }
     *outbound.body_mut() = Some(body.to_vec().into());
-    let response = match state.client.execute(outbound).await {
-        Ok(response) => response,
-        Err(error) => {
-            tracing::warn!(error = %error.without_url(), "credential proxy upstream request failed");
-            return (StatusCode::BAD_GATEWAY, "upstream request failed").into_response();
-        }
+    let Some(response) = transport::execute(&state, outbound, body.len(), received_at).await else {
+        return (StatusCode::BAD_GATEWAY, "upstream request failed").into_response();
     };
     if encoded(response.headers())
         || headers_contain(response.headers(), credential.value.as_bytes())

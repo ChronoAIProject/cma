@@ -15,7 +15,7 @@ async function agents(page: Page) {
   const main = page.getByRole('main');
   await expect(main.getByRole('heading', { name: 'Agents', exact: true })).toBeVisible();
   const rows = main.getByRole('list', { name: 'Agents in this scope' });
-  const empty = main.getByText('No Agents match this scope and these filters.', { exact: true });
+  const empty = main.getByText('No tasks', { exact: true });
   await expect(rows.or(empty)).toBeVisible();
   const link = rows.locator('a[href^="/agents/"]').first();
   return (await link.count()) ? link.getAttribute('href') : null;

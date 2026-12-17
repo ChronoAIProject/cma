@@ -12,6 +12,8 @@ import { IconCloseOutline16 } from '../ui/icons';
 import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
 import { Alert } from '../ui/Alert';
 import { presenceAttributes, usePresence } from '../ui/Presence';
+import sizing from '../ui/AutosizeTextarea.module.css';
+import styles from './DocumentComments.module.css';
 
 import { useDocumentQuery } from '../data/documents/query';
 import {
@@ -197,15 +199,17 @@ export function DocumentComments({
           </article>
         ))}
         {next ? (
-          <Button size="sm" onClick={() => setCursor(next)}>
-            More comments
-          </Button>
+          <div className="document-comments__more">
+            <Button variant="outline" size="sm" onClick={() => setCursor(next)}>
+              More comments
+            </Button>
+          </div>
         ) : null}
         {readError ? (
           <Alert
             tone="error"
             actions={
-              <Button size="sm" onClick={() => setReload((value) => value + 1)}>
+              <Button variant="outline" size="sm" onClick={() => setReload((value) => value + 1)}>
                 Retry loading
               </Button>
             }
@@ -226,16 +230,19 @@ export function DocumentComments({
             void post();
           }}
         >
-          <textarea
-            ref={input}
-            aria-label="Add a comment"
-            placeholder="Add a comment…"
-            value={text}
-            aria-invalid={exceedsLimit || undefined}
-            aria-describedby={exceedsLimit ? lengthErrorId : undefined}
-            disabled={busy || intent !== undefined}
-            onChange={(event) => setText(event.target.value)}
-          />
+          <div className={`${sizing.insetPanel} ${styles.draftPanel}`}>
+            <textarea
+              className={sizing.endInset}
+              ref={input}
+              aria-label="Add a comment"
+              placeholder="Add a comment…"
+              value={text}
+              aria-invalid={exceedsLimit || undefined}
+              aria-describedby={exceedsLimit ? lengthErrorId : undefined}
+              disabled={busy || intent !== undefined}
+              onChange={(event) => setText(event.target.value)}
+            />
+          </div>
           {exceedsLimit ? (
             <p id={lengthErrorId} role="alert">
               Shorten your comment to 8 KiB or less.

@@ -10,6 +10,7 @@ export function createProjectionPublication<Metadata>(
   authorize: () => Promise<void>,
   guard: () => void,
   signal: AbortSignal,
+  superseded?: () => boolean,
 ) {
   let context: { value: Metadata } | undefined;
   let pending: Publication<Metadata>[] = [];
@@ -37,6 +38,10 @@ export function createProjectionPublication<Metadata>(
     pending = [];
     try {
       signal.throwIfAborted();
+      if (superseded?.()) {
+        for (const item of batch) item.resolve();
+        return;
+      }
       await authorize();
       for (const item of batch) {
         assertOpen();
@@ -64,7 +69,8 @@ export function createProjectionPublication<Metadata>(
     const result = new Promise<void>((resolve, reject) => {
       pending.push({ publish, resolve, reject });
     });
-    queueMicrotask(() => void flush());
+    // Metadata arrival already schedules the first batch.
+    if (context) queueMicrotask(() => void flush());
     return result;
   };
   return Object.assign(offer, {

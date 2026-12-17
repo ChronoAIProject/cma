@@ -6,8 +6,11 @@ import { metricsClient, reportFixture } from '../usage/metrics/testFixtures';
 import {
   agentShareHandoffPrefix,
   botSetupHandoffKey,
+  documentCreationRecoveryPrefix,
   documentShareHandoffPrefix,
+  sandboxCreationRecoveryPrefix,
   tabStorage,
+  triggerCreateRecoveryPrefix,
 } from '../state/persisted';
 import { publishSignOutNotice } from '../state/authRecovery';
 import { readDraftRecoverySnapshot, replaceDraftRecovery } from '../state/publicJourney';
@@ -47,6 +50,33 @@ it('retires tab records and in-memory drafts on account replacement', () => {
   expect(records.map((key) => sessionStorage.getItem(key))).toEqual([null, null, null]);
   expect(documentDraft('fixture-owner', 'fixture-document')).toBeUndefined();
 });
+
+it.each(['this tab', 'another tab'])(
+  'clears saved creation requests on sign-out in %s',
+  (where) => {
+    const owner = 'fixture-owner';
+    retainVerifiedTabOwner(owner);
+    const requests = [
+      triggerCreateRecoveryPrefix + owner,
+      documentCreationRecoveryPrefix + JSON.stringify([location.origin, owner]),
+      sandboxCreationRecoveryPrefix + owner,
+    ];
+    for (const key of requests) tabStorage().setItem(key, 'fixture');
+    retainVerifiedTabOwner('other-owner');
+    retainVerifiedTabOwner(owner);
+    expect(requests.map((key) => tabStorage().getItem(key))).toEqual([
+      'fixture',
+      'fixture',
+      'fixture',
+    ]);
+    if (where === 'this tab') clearSignedOutTab();
+    else {
+      publishSignOutNotice();
+      retainVerifiedTabOwner(owner);
+    }
+    expect(requests.map((key) => tabStorage().getItem(key))).toEqual([null, null, null]);
+  },
+);
 
 it('keeps an unresolved Start receipt available for the original account during refresh', () => {
   retainVerifiedTabOwner('fixture-owner');

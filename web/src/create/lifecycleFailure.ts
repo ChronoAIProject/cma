@@ -1,6 +1,7 @@
 import { ApiError } from '@cma/client';
 import { limitMessage, retryDeadline } from '../vocabulary/limits';
 import { AgentLifecycleCreateError } from '../api/client';
+import { createAccountMessages } from '../auth/createAccount';
 
 const identityMessages = new Set([
   'Invalid operation identity',
@@ -11,6 +12,8 @@ const identityMessages = new Set([
 
 export type LifecycleFailure =
   | { readonly kind: 'message'; readonly message: string }
+  | { readonly kind: 'account' }
+  | { readonly kind: 'account-unconfirmed' }
   | { readonly kind: 'limit'; readonly message: string; readonly retryAt?: number }
   | { readonly kind: 'quota'; readonly limit: number; readonly live: number }
   | { readonly kind: 'unconfirmed' | 'status-unavailable'; readonly task: boolean };
@@ -72,6 +75,8 @@ export function lifecycleFailureMessage(
   action: LifecycleFailureAction,
 ): string | undefined {
   if (!failure) return undefined;
+  if (failure.kind === 'account' || failure.kind === 'account-unconfirmed')
+    return createAccountMessages[failure.kind];
   if (failure.kind === 'message') return failure.message;
   if (failure.kind === 'limit') return `${failure.message} Your original request is saved.`;
   if (failure.kind === 'quota')

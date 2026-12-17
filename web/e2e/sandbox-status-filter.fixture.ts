@@ -7,6 +7,15 @@ export async function choose(page: Page, picker: string, option: string) {
   await page.getByRole('option', { name: option, exact: true }).click();
 }
 
+export async function refreshHierarchy(page: Page) {
+  await page.clock.fastForward(60_100);
+  const list = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === '/api/v1/sandboxes' && response.ok(),
+  );
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await list;
+}
+
 export class LocalSandboxFilters {
   readonly boundary = new LocalStartup();
   viewer = 'local-owner';

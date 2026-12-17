@@ -108,6 +108,8 @@ pub(super) async fn fetch_introspection(
     meta: &ProviderMetadata,
     access_token: &str,
     deadline: tokio::time::Instant,
+    epoch: &super::identity_flight::TokenEpoch,
+    profile: bool,
 ) -> Result<Option<IntrospectionResponse>, ProviderVerificationError> {
     use ProviderVerificationError::Unavailable;
     let Some(endpoint) = meta.introspection_endpoint.as_ref() else {
@@ -133,17 +135,25 @@ pub(super) async fn fetch_introspection(
         ("client_id", client_id.as_str()),
         ("client_secret", client_secret.as_str()),
     ];
-    let transport_url = auth.transport_url(endpoint);
-    // The form carries the secret, so nothing here logs it.
-    let body = super::identity_cooldown::json(
-        auth,
-        access_token,
-        endpoint,
-        super::verification_diagnostics::Endpoint::Introspection,
-        auth.http.post(&transport_url).form(&form),
+    let flight = epoch.introspection(endpoint, profile);
+    let body = tokio::time::timeout_at(
         deadline,
+        flight.get_or_init(|| async {
+            let transport_url = auth.transport_url(endpoint);
+            super::identity_cooldown::json(
+                auth,
+                access_token,
+                endpoint,
+                Endpoint::Introspection,
+                auth.http.post(&transport_url).form(&form),
+                deadline,
+            )
+            .await
+        }),
     )
-    .await?;
+    .await
+    .map_err(|_| ProviderVerificationError::Transient("timeout"))?
+    .clone()?;
     claims(
         Endpoint::Introspection,
         (|| {
@@ -169,6 +179,16 @@ pub(super) async fn fetch_introspection(
 }
 
 impl IntrospectionResponse {
+    pub(super) fn require_live_access(&self) -> Result<(), ProviderVerificationError> {
+        // fetch_introspection already validates every supplied expiry.
+        if self.0["token_type"] != "access" || self.0.get("exp").is_none() {
+            return Err(ProviderVerificationError::Rejected(
+                "retained token requires live access-token evidence".into(),
+            ));
+        }
+        Ok(())
+    }
+
     pub(super) fn subject(&self) -> Result<String, ProviderVerificationError> {
         claims(
             Endpoint::Introspection,

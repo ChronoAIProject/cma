@@ -1,3 +1,4 @@
+import { PersonalSandboxHandoff } from './personalSandboxHandoff';
 import { focusTarget } from '../ui/focus';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { SidebarContext } from './sidebarContext';
@@ -7,12 +8,12 @@ import {
   useLayoutEffect,
   useRef,
   useState,
-  type ReactNode,
   type Ref,
 } from 'react';
 import { RetiredAgentRow } from './PersonalAgentTree';
 import { Tree as NavigationTree } from '../ui/Tree';
 import { DeletionProgressList } from './DeletionProgressList';
+import deletionStyles from '../DeletionProgress.module.css';
 import { runtimeAttention, type RuntimeAttention } from './runtimeAttention';
 import { SkeletonRows } from '../ui/Skeleton';
 import type { AgentDetail, SandboxSummary } from '../api/types';
@@ -29,45 +30,16 @@ import { Button } from '../ui/Button';
 import { sameAgent } from '../agent/status';
 import type { ActivityStatus } from '../agent/activityStatus';
 import { Tree, type TreeAction, type TreePermissions } from './Tree';
-import type { NavigationState } from './navigation';
+import type { useNavigation } from './navigation';
 import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
 import { NavigationFilters, type NavigationView } from './NavigationFilters';
 import { TreeCreationScope } from './treeCreationScope';
 import { useNavigationFilterState } from './navigationFilterState';
+import { useTreeFocus } from './useTreeFocus';
+import type { EnvironmentNavigationHandle } from './useEnvironmentNavigation';
 
-export interface EnvironmentNavigationHandle {
-  openEnvironments(options?: {
-    readonly scope?: 'personal';
-    readonly sandboxId?: string;
-    readonly status?: 'failed';
-  }): void;
-}
-
-export function useEnvironmentNavigation(
-  navigation: NavigationState,
-  accepted: ReadonlySet<string>,
-  unknown: ReadonlySet<string>,
-) {
-  const ref = useRef<EnvironmentNavigationHandle>(null);
-  const attention = runtimeAttention(navigation, { accepted, unknown });
-  return {
-    ref,
-    attention,
-    home: {
-      attention,
-      onEnvironments: () => ref.current!.openEnvironments({ scope: 'personal' }),
-      onReviewRuntime: () =>
-        ref.current!.openEnvironments({
-          scope: 'personal',
-          status: 'failed',
-          sandboxId:
-            attention.failedSandboxes.length === 1
-              ? attention.failedSandboxes[0]?.sandboxId
-              : undefined,
-        }),
-    },
-  };
-}
+export { useEnvironmentNavigation } from './useEnvironmentNavigation';
+export type { EnvironmentNavigationHandle } from './useEnvironmentNavigation';
 
 export function ManagerNavigation(props: Parameters<typeof ViewerNavigation>[0]) {
   return <ViewerNavigation key={`${props.viewerId}:${props.authEpoch ?? 0}`} {...props} />;
@@ -107,7 +79,7 @@ function ViewerNavigation({
   settledDeletions,
   onScope,
   onViewDeletion,
-  deletionNotice,
+  onViewAllDeletions,
   onNavigate,
   onRestoreTaskRoute = onNavigate,
   onAgentIntent,
@@ -127,7 +99,7 @@ function ViewerNavigation({
   readonly choices?: NavigationScopeChoices;
   readonly route: AppRoute;
   readonly viewerId: string;
-  readonly navigation: NavigationState & { refresh: () => void };
+  readonly navigation: ReturnType<typeof useNavigation>;
   readonly currentAgent?: AgentDetail;
   readonly currentActivity?: ActivityStatus;
   readonly currentTurnId?: string;
@@ -138,12 +110,13 @@ function ViewerNavigation({
   readonly settledDeletions?: readonly DeletionRequest[];
   readonly onScope: (scope: string) => void;
   readonly onViewDeletion: (id: string) => void;
-  readonly deletionNotice?: ReactNode;
+  readonly onViewAllDeletions?: () => void;
   readonly onNavigate: (route: AppRoute) => void;
   readonly onRestoreTaskRoute?: (route: AppRoute) => void;
   readonly onAgentIntent?: (agentId: string, active: boolean) => void;
   readonly onAction: (action: TreeAction) => void;
 }) {
+  const takePersonalSandboxHandoff = useContext(PersonalSandboxHandoff);
   const [view, setView] = useState<NavigationView>('agent');
   const [environmentScope, setEnvironmentScope] = useState('');
   const sidebar = useContext(SidebarContext);
@@ -152,6 +125,7 @@ function ViewerNavigation({
   const root = useRef<HTMLDivElement>(null);
   const statusButtonRef = useRef<HTMLButtonElement>(null);
   const filterButtonRef = useRef<HTMLButtonElement>(null);
+  const tasksButtonRef = useRef<HTMLButtonElement>(null);
   const { itemRef } = useFocusRecovery({
     rootRef: root,
     keys: ['show-all'],
@@ -163,6 +137,12 @@ function ViewerNavigation({
   const taskPanel = useRef<HTMLDivElement>(null);
   const taskFocus = useRef<HTMLElement | null>(null);
   const activeScope = view === 'sandbox' ? environmentScope : scope;
+  const personalFocus = useFocusRecovery({
+    rootRef: root,
+    keys: scope ? ['personal'] : [],
+    fallbackRef: tasksButtonRef,
+    active: view === 'agent' && !sidebar?.collapsed,
+  });
   const localChoices = useNavigationScope(choices === undefined ? client : undefined, activeScope);
   const scopeChoices = choices ?? localChoices;
   const filters = useNavigationFilterState(viewerId, activeScope);
@@ -212,16 +192,28 @@ function ViewerNavigation({
     }
     setView(next);
   }
-  useImperativeHandle(ref, () => ({
-    openEnvironments(options) {
-      const targetScope = options?.scope === 'personal' ? '' : environmentScope;
-      if (targetScope !== environmentScope) setEnvironmentScope(targetScope);
-      selectView('sandbox', targetScope);
-      if (view === 'sandbox' && scope !== targetScope) onScope(targetScope);
-      if (options?.status) filters.select('sandbox', options.status, targetScope);
-      if (options?.sandboxId) onNavigate({ kind: 'sandbox', sandboxId: options.sandboxId });
-    },
-  }));
+  function openEnvironments(
+    options?: Parameters<EnvironmentNavigationHandle['openEnvironments']>[0],
+  ) {
+    const targetScope = options?.scope === 'personal' ? '' : environmentScope;
+    if (targetScope !== environmentScope) setEnvironmentScope(targetScope);
+    selectView('sandbox', targetScope);
+    if (view === 'sandbox' && scope !== targetScope) onScope(targetScope);
+    if (options?.status) filters.select('sandbox', options.status, targetScope);
+    if (options?.sandboxId) onNavigate({ kind: 'sandbox', sandboxId: options.sandboxId });
+  }
+  useImperativeHandle(ref, () => ({ openEnvironments }));
+  useLayoutEffect(() => {
+    if (route.kind !== 'agent_manager' || !takePersonalSandboxHandoff) return;
+    let mounted = true;
+    queueMicrotask(() => {
+      if (mounted && takePersonalSandboxHandoff(viewerId, authEpoch))
+        openEnvironments({ scope: 'personal' });
+    });
+    return () => {
+      mounted = false;
+    };
+  });
   useLayoutEffect(() => {
     if (currentAgent === undefined || navigation.status !== 'ready') return;
     const summary = navigation.items
@@ -235,7 +227,7 @@ function ViewerNavigation({
     const request = `${currentAgent.id}:${currentAgent.updatedAt}`;
     if (refreshRequestedFor.current === request) return;
     refreshRequestedFor.current = request;
-    navigation.refresh();
+    navigation.refreshFromEvent();
   }, [currentAgent, navigation]);
   useLayoutEffect(() => {
     if (!modeChanged.current || sidebar?.collapsed) return;
@@ -288,7 +280,7 @@ function ViewerNavigation({
             ...deletions.get(sandbox.id),
             id: sandbox.id,
             name: sandbox.name,
-            status: sandbox.status,
+            status: navigation.refreshError ? undefined : sandbox.status,
             lifecycle: navigation.refreshError ? undefined : sandbox.lifecycle,
             unknown: sandbox.status === 'retiring' ? false : deletions.get(sandbox.id)?.unknown,
           });
@@ -300,6 +292,12 @@ function ViewerNavigation({
           deletions.delete(sandbox.id);
       }
   }
+  // The tree can unmount during account renewal while its focused row still has a parent.
+  const environmentFocus = useTreeFocus(
+    view === 'sandbox' && environmentScope === '',
+    filtersOpen ? statusButtonRef : filterButtonRef,
+    navigation.status === 'loading',
+  );
   const navigationPanel = (panelView: NavigationView) => (
     <ScopedNavigation
       route={panelView === 'agent' && view === 'sandbox' ? taskReturn.route : route}
@@ -309,6 +307,13 @@ function ViewerNavigation({
       }
       choices={scopeChoices}
       view={panelView}
+      onReturnToPersonal={() => {
+        filters.select('agent', statuses.agent, '');
+        setFiltersOpen(false);
+        selectScope('');
+        personalFocus.focusFallback();
+      }}
+      returnToPersonalRef={panelView === 'agent' ? personalFocus.itemRef('personal') : undefined}
       statusFilter={
         panelView === 'agent' && view === 'sandbox' ? taskReturn.status : statuses[panelView]
       }
@@ -327,6 +332,7 @@ function ViewerNavigation({
                 onShowAll={() => filters.select('agent', 'all')}
                 showAllRef={panelView === 'agent' ? itemRef('show-all') : undefined}
                 focusFallbackRef={filtersOpen ? statusButtonRef : filterButtonRef}
+                restoreRowFocus={panelView !== 'sandbox'}
                 attention={observedAttention}
                 showDeletionProgress={false}
                 currentTask={
@@ -403,6 +409,7 @@ function ViewerNavigation({
   return (
     <div ref={root} tabIndex={-1} className="manager-navigation" data-navigation-view={view}>
       <NavigationFilters
+        tasksButtonRef={tasksButtonRef}
         statusButtonRef={statusButtonRef}
         filterButtonRef={filterButtonRef}
         scope={
@@ -438,7 +445,6 @@ function ViewerNavigation({
           Filters apply now but cannot be remembered after refresh.
         </AsyncStatus>
       ) : null}
-      {view === 'sandbox' && !sidebar?.collapsed ? deletionNotice : null}
       <div
         ref={scrollport}
         className="manager-navigation__list"
@@ -459,10 +465,23 @@ function ViewerNavigation({
             {navigationPanel('agent')}
           </div>
           {environmentsOpened ? (
-            <div hidden={view !== 'sandbox'}>{navigationPanel('sandbox')}</div>
+            <div hidden={view !== 'sandbox'} {...environmentFocus}>
+              {navigationPanel('sandbox')}
+            </div>
           ) : null}
         </TreeCreationScope>
       </div>
+      {onViewAllDeletions && !sidebar?.collapsed ? (
+        <Button
+          variant="ghost"
+          size="sm"
+          placement={deletionStyles.control}
+          data-deletion-recovery
+          onClick={onViewAllDeletions}
+        >
+          View deletion receipts
+        </Button>
+      ) : null}
       <DeletionProgressList
         footer
         sandboxes={[...deletions.values()]}

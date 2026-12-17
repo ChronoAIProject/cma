@@ -44,6 +44,30 @@ class GateTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 evaluate(track, data)
 
+    def test_web_requires_results_for_both_callers(self):
+        self.assertEqual(EXPECTED['web'], {'web', 'web-images'})
+        for split in (False, True):
+            for status in ('failure', 'timed_out', 'cancelled', 'skipped', None):
+                with self.subTest(split=split, status=status), self.assertRaises(ValueError):
+                    data = needs('web')
+                    data['web']['result'] = status
+                    evaluate('web', data, split=split)
+            data = needs('web')
+            del data['web']
+            with self.assertRaisesRegex(ValueError, 'missing or unexpected'):
+                evaluate('web', data, split=split)
+            self.assertEqual(evaluate('web', needs('web'), split=split), 'passed')
+            self.assertEqual(evaluate('web', needs('web', False), split=split), 'skipped-by-path')
+
+    def test_web_image_exception_still_requires_web_tests(self):
+        data = needs('web')
+        data['changes']['outputs']['pr_image_candidate'] = 'mongo-validation-only'
+        data['web-images']['result'] = 'skipped'
+        self.assertEqual(evaluate('web', data, split=True, image_skip_enabled=True), 'passed')
+        data['web']['result'] = 'skipped'
+        with self.assertRaisesRegex(ValueError, 'unexpected result for web: skipped'):
+            evaluate('web', data, split=True, image_skip_enabled=True)
+
     def test_malformed_outputs_never_skip(self):
         for key, value in [('am', ''), ('eg', 'False'), ('repo', 'false'), ('test_tracks', '{}'), ('deployables', 'null'), ('am_packages', 'null'), ('eg_packages', '["cmaeg"]'), ('test_tracks', '{"repo":1,"am":false,"eg":false,"web":false}'), ('deployables', '["private-target"]')]:
             data = needs('am', False)

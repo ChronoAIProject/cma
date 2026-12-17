@@ -74,20 +74,27 @@ for (const status of ['ready', 'stopped', 'failed'] as const) {
         exports += 1;
         return route.fulfill({ json: transcript });
       });
-      await page.route('**/api/v1/agents/agt_contract/history', (route) =>
-        route.fulfill({
+      let rawReads = 0;
+      const upstreamDetail = 'Synthetic raw dependency failure';
+      await page.route('**/api/v1/agents/agt_contract/history', (route) => {
+        expect(route.request().method()).toBe('GET');
+        rawReads += 1;
+        return route.fulfill({
           status: 503,
           contentType: 'application/problem+json',
-          json: { code: 'history_export_unavailable', detail: 'Synthetic raw dependency failure' },
-        }),
-      );
+          json: { code: 'history_export_unavailable', detail: upstreamDetail },
+        });
+      });
       await page.goto('/agents/agt_contract');
       await page.getByRole('button', { name: 'More Agent actions' }).click();
       if (sandboxStatus === 'active') {
         await page.getByRole('menuitem', { name: 'Export raw history', exact: true }).click();
         await expect(
-          page.getByText(/Raw history is currently unavailable from the runtime/),
+          page
+            .getByRole('list', { name: 'Current notifications' })
+            .getByText('Couldn’t export the conversation. Try again.', { exact: true }),
         ).toBeVisible();
+        await expect(page.getByText(upstreamDetail)).toHaveCount(0);
       } else {
         await expect(page.getByRole('menuitem', { name: /Export raw history/ })).toHaveAttribute(
           'aria-disabled',
@@ -132,6 +139,7 @@ for (const status of ['ready', 'stopped', 'failed'] as const) {
         outcome: { failure: { class: 'conversation_output_gap' } },
       });
       expect(exports).toBeGreaterThan(before);
+      expect(rawReads).toBe(sandboxStatus === 'active' ? 1 : 0);
       expect(fixture.writes).toEqual([]);
       expect(fixture.unexpected).toEqual([]);
       expect(fixture.errors).toEqual([]);

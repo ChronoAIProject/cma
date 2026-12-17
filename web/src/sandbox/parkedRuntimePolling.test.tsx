@@ -9,7 +9,9 @@ import { OwnerWorkspacePage } from '../resources/OwnerWorkspacePage';
 import { WherePicker } from '../create/WherePicker';
 import { SandboxPage } from './SandboxPage';
 import { LaunchSandboxProgress } from './LaunchSandboxProgress';
-import { SandboxActionStatus } from './SandboxActionStatus';
+import { SandboxActionObservation } from './useSandboxActionObservation';
+import { setToastScope, invalidateToasts } from '../state/toasts';
+import { ToastRegion } from '../ui/ToastRegion';
 
 const tick = (ms = 0) => act(() => vi.advanceTimersByTimeAsync(ms));
 const permissions = {
@@ -26,6 +28,7 @@ beforeEach(() => vi.useFakeTimers());
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
+  invalidateToasts({});
 });
 
 for (const surface of ['Sandbox', 'Workspace', 'Picker', 'Launch'] as const) {
@@ -90,8 +93,9 @@ for (const surface of ['Sandbox', 'Workspace', 'Picker', 'Launch'] as const) {
       if (surface !== 'Workspace')
         expect(readSandboxEvents.mock.calls.length).toBeGreaterThan(events);
       sandbox = { ...sandboxFixture(), workspaces: [] };
-      // Each Workspace poll owns its signal. Keep the last read in flight for teardown.
-      if (surface === 'Workspace') readSandbox.mockImplementationOnce(() => new Promise(() => {}));
+      // Hold the last request open so teardown can prove cancellation.
+      if (surface === 'Workspace' || surface === 'Sandbox')
+        readSandbox.mockImplementationOnce(() => new Promise(() => {}));
       await tick(5000);
       expect(readSandbox).toHaveBeenCalledTimes(3);
       const signal = readSandbox.mock.calls.at(-1)?.[1]?.signal;
@@ -108,21 +112,34 @@ for (const surface of ['Sandbox', 'Workspace', 'Picker', 'Launch'] as const) {
 it('an accepted resume stops fast waiting on the generic parked result without declaring success', async () => {
   const readSandbox = vi.fn(async () => parkedRuntimeResultFixture('paused'));
   const onSettled = vi.fn();
+  const scope = {
+    viewerId: 'owner',
+    authEpoch: 0,
+    resource: 'agent-manager:sandbox:sbx_1',
+    stateRevision: 'original-intent',
+  };
+  setToastScope(scope);
   render(
-    <SandboxActionStatus
-      client={agentClient({ readSandbox })}
-      request={{
-        action: { kind: 'revive_sandbox', sandboxId: 'sbx_1' },
-        key: 'original-intent',
-        phase: 'accepted',
-      }}
-      onSettled={onSettled}
-      onClose={vi.fn()}
-    />,
+    <>
+      <SandboxActionObservation
+        enabled
+        client={agentClient({ readSandbox })}
+        request={{
+          action: { kind: 'revive_sandbox', sandboxId: 'sbx_1' },
+          key: 'original-intent',
+          phase: 'accepted',
+          scope,
+        }}
+        onSettled={onSettled}
+      />
+      <ToastRegion />
+    </>,
   );
   await tick();
   expect(onSettled).toHaveBeenCalledExactlyOnceWith(false);
-  expect(screen.getByRole('alert')).toHaveTextContent('runtime update needs attention');
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    'The Sandbox update needs attention. Open Sandbox details to try the update again.',
+  );
   await tick(60_000);
   expect(readSandbox).toHaveBeenCalledTimes(1);
 });

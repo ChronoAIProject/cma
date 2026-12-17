@@ -4,9 +4,11 @@ import { routePath } from './routing/routes';
 import { ProvisioningProgress } from './sandbox/ProvisioningProgress';
 import { LiveActivity } from './sandbox/LiveActivity';
 import { activityEntries } from './sandbox/activity';
-import { Button } from './ui/Button';
+import { AsyncStatus } from './ui/AsyncStatus';
+import { Button, PressButton } from './ui/Button';
 import { IconCheckOutline16, IconCopyOutline16, IconWarningOutline16 } from './ui/icons';
 import './DeletionPresentation.css';
+import styles from './DeletionStatusPanel.module.css';
 import {
   blockedBeforeDelete,
   deleteMayHaveBeenSent,
@@ -27,9 +29,8 @@ export function DeletionReference({ request }: { readonly request: DeletionReque
   const [copy, setCopy] = useState<'copied' | 'failed'>();
   return (
     <div className="deletion-reference">
-      <span>Request reference</span>
-      <code>{request.key}</code>
       <Button
+        variant="outline"
         size="sm"
         icon={<IconCopyOutline16 />}
         onClick={() => {
@@ -41,13 +42,13 @@ export function DeletionReference({ request }: { readonly request: DeletionReque
             );
         }}
       >
-        Copy reference
+        Copy support reference
       </Button>
       {copy === undefined ? null : (
         <p role="status">
           {copy === 'copied'
-            ? 'Reference copied.'
-            : 'Copy unavailable. Select the full reference above.'}
+            ? 'Support reference copied.'
+            : 'Couldn’t copy the support reference. Try again.'}
         </p>
       )}
     </div>
@@ -60,6 +61,7 @@ export function DeletionStatusActions({
   sending,
   enabled,
   canRefresh,
+  readyToDelete = false,
   onClose,
   onRetry,
   onAbandon,
@@ -70,6 +72,7 @@ export function DeletionStatusActions({
   readonly sending: boolean;
   readonly enabled: boolean;
   readonly canRefresh: boolean;
+  readonly readyToDelete?: boolean;
   readonly onClose: () => void;
   readonly onRetry: () => void;
   readonly onAbandon: () => void;
@@ -77,40 +80,52 @@ export function DeletionStatusActions({
 }) {
   return (
     <>
-      <Button disabled={sending} onClick={onClose}>
+      <Button variant="outline" disabled={sending} onClick={onClose}>
         {complete ? 'Done' : 'Close'}
       </Button>
       {!request.accepted && !complete ? (
-        <Button
+        <PressButton
           variant="primary"
-          disabled={sending || blockedBeforeDelete(request) || !enabled}
-          onClick={onRetry}
+          isDisabled={sending || blockedBeforeDelete(request) || !enabled}
+          onPress={onRetry}
         >
-          {request.stop?.phase === 'requested' && !deleteMayHaveBeenSent(request)
-            ? 'Retry stop request'
-            : 'Check request'}
-        </Button>
+          {readyToDelete
+            ? 'Delete Agent'
+            : request.stop?.phase === 'requested' && !deleteMayHaveBeenSent(request)
+              ? 'Retry stop request'
+              : 'Check request'}
+        </PressButton>
       ) : null}
       {request.stop?.phase === 'blocked' && !request.accepted && !complete ? (
-        <Button onClick={onAbandon}>End this request</Button>
+        <Button variant="danger" onClick={onAbandon}>
+          End this request
+        </Button>
       ) : null}
-      {canRefresh && !complete ? <Button onClick={onRefresh}>Refresh status</Button> : null}
+      {canRefresh && !complete ? (
+        <Button variant="outline" onClick={onRefresh}>
+          Refresh status
+        </Button>
+      ) : null}
     </>
   );
 }
 
 export function DeletionStatusPanel({
   request,
+  needsVerification = false,
   observation,
   complete = observation?.complete === true,
   sending,
+  checkingSignIn = false,
   readError,
   commandError,
 }: {
   readonly request: DeletionRequest;
   readonly observation?: DeletionObservation;
+  readonly needsVerification?: boolean;
   readonly complete?: boolean;
   readonly sending: boolean;
+  readonly checkingSignIn?: boolean;
   readonly readError?: string;
   readonly commandError?: string;
 }) {
@@ -124,47 +139,62 @@ export function DeletionStatusPanel({
     observation?.agent?.status !== 'stopped';
   const state = complete
     ? 'Deleted'
-    : blocked
-      ? 'Needs attention'
-      : readError
-        ? 'Status unavailable'
-        : sending
-          ? 'Submitting'
-          : observation?.retirementFailed
-            ? 'Cleanup stopped'
-            : observation?.failure
-              ? 'Cleanup needs attention'
-              : observation?.retirementDelayed
-                ? 'Cleanup taking longer'
-                : observation?.inProgress
-                  ? 'Deleting'
-                  : request.accepted
-                    ? 'Deletion requested'
-                    : !unknownDelete && request.stop?.phase === 'accepted'
-                      ? 'Stopping'
-                      : 'Request unconfirmed';
+    : needsVerification
+      ? 'Needs verification'
+      : blocked
+        ? 'Needs attention'
+        : readError
+          ? 'Status unavailable'
+          : sending
+            ? 'Submitting'
+            : observation?.retirementFailed
+              ? 'Cleanup stopped'
+              : observation?.failure
+                ? 'Cleanup needs attention'
+                : observation?.retirementDelayed
+                  ? 'Cleanup taking longer'
+                  : observation?.inProgress
+                    ? 'Deleting'
+                    : request.accepted
+                      ? 'Deletion requested'
+                      : !unknownDelete && request.stop?.phase === 'accepted'
+                        ? 'Stopping'
+                        : 'Request unconfirmed';
   return (
     <section className="deletion-status" aria-label="Deletion status">
-      <span className="deletion-status__badge" data-complete={complete}>
+      <span
+        className={
+          sending || checkingSignIn
+            ? `deletion-status__badge ${styles.pendingBadge}`
+            : 'deletion-status__badge'
+        }
+        data-complete={complete}
+      >
         {complete ? <IconCheckOutline16 /> : <IconWarningOutline16 />}
-        {state}
+        {checkingSignIn ? (
+          <AsyncStatus as="span" kind="refresh" message="Checking your sign-in..." />
+        ) : (
+          state
+        )}
       </span>
       <p role="status">
         {complete
           ? `${target} deletion is confirmed.`
-          : unknownDelete
-            ? 'Delete may already have started. Its result is unconfirmed; keep checking the original request.'
-            : blocked
-              ? stoppedProofMissing
-              : stopping
-                ? 'Waiting for the Agent to stop. Deletion will follow only after stopping is confirmed.'
-                : sending
-                  ? 'Submitting delete request.'
-                  : observation?.retirementFailed
-                    ? 'Automatic cleanup stopped after repeated failures. Contact support with this request reference.'
-                    : request.accepted
-                      ? 'Delete request accepted. Cleanup continues even if you close this page.'
-                      : 'The delete request has not been confirmed. Check the same request before trying another action.'}
+          : needsVerification
+            ? 'Delete request accepted. Completion is unverified. The receipt is saved for a status check.'
+            : unknownDelete
+              ? 'Delete may already have started. Its result is unconfirmed; keep checking the original request.'
+              : blocked
+                ? stoppedProofMissing
+                : stopping
+                  ? 'Waiting for the Agent to stop. Deletion will follow only after stopping is confirmed.'
+                  : sending
+                    ? 'Submitting delete request.'
+                    : observation?.retirementFailed
+                      ? 'Automatic cleanup stopped after repeated failures. Contact support with this request reference.'
+                      : request.accepted
+                        ? 'Delete request accepted. Cleanup continues even if you close this page.'
+                        : 'The delete request has not been confirmed. Check the same request before trying another action.'}
       </p>
       {!complete && !request.accepted ? (
         <p>
@@ -190,11 +220,12 @@ export function DeletionStatusPanel({
         </p>
       ) : target === 'Sandbox' &&
         request.accepted &&
+        !needsVerification &&
         !complete &&
         !observation?.retirementFailed ? (
         <p>Check Environments for your current Sandbox capacity while deletion finishes.</p>
       ) : null}
-      {!complete && !readError && observation?.retirementDelayed ? (
+      {!complete && !needsVerification && !readError && observation?.retirementDelayed ? (
         <p>
           The Sandbox has exceeded its expected deletion time. Cleanup is still pending. Keep
           checking this request for confirmation.
@@ -211,9 +242,7 @@ export function DeletionStatusPanel({
         </p>
       ) : null}
       {observation?.failure === undefined || complete ? null : (
-        <p role="alert">
-          Cleanup reported: {observation.failure.detail}. Deletion is not complete.
-        </p>
+        <p role="alert">Deletion hasn’t finished. Open Cleanup progress for the latest status.</p>
       )}
       {complete ||
       commandError === undefined ||
@@ -222,21 +251,25 @@ export function DeletionStatusPanel({
       )}
       {readError === undefined || complete ? null : <p role="alert">{readError}</p>}
       <DeletionReference key={request.key} request={request} />
-      <details className="deletion-status__details">
-        <summary>Cleanup progress</summary>
-        {observation === undefined || complete ? null : (
-          <ProvisioningProgress title="Deletion progress" steps={observation.steps} />
-        )}
-        <LiveActivity
-          entries={activityEntries(
-            observation?.agentEvents ?? observation?.events ?? [],
-            request.action.kind === 'delete_agent' ? 'agent' : 'sandbox',
+      {!needsVerification && (
+        <details className="deletion-status__details">
+          <summary>Cleanup progress</summary>
+          {observation === undefined || complete ? null : (
+            <ProvisioningProgress title="Deletion progress" steps={observation.steps} />
           )}
-          syncedAt={observation?.observedAt}
-          stale={!complete && readError !== undefined}
-          loading={!complete && observation === undefined && readError === undefined}
-        />
-      </details>
+          <LiveActivity
+            entries={activityEntries(
+              observation?.agentEvents ?? observation?.events ?? [],
+              request.action.kind === 'delete_agent' ? 'agent' : 'sandbox',
+            ).map(({ agentId, ...entry }) =>
+              agentId === undefined ? entry : { ...entry, message: `Agent: ${entry.message}` },
+            )}
+            syncedAt={observation?.observedAt}
+            stale={!complete && readError !== undefined}
+            loading={!complete && observation === undefined && readError === undefined}
+          />
+        </details>
+      )}
     </section>
   );
 }

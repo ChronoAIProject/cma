@@ -30,7 +30,7 @@ it('uses the same long-run units in sidebar badges while preserving short-run la
 });
 
 afterEach(() => vi.useRealTimers());
-it('renders compact hours in Thinking and days in the interrupted response status', () => {
+it('renders compact hours while working and stays quiet after an interrupted turn', () => {
   vi.useFakeTimers();
   const start = '2026-11-06T00:00:00Z';
   vi.setSystemTime(Date.parse(start) + 3_900_000);
@@ -55,9 +55,7 @@ it('renders compact hours in Thinking and days in the interrupted response statu
       })}
     />,
   );
-  expect(screen.getByRole('status')).toHaveTextContent(
-    'Response interrupted after 2d 3h. Running Sandbox commands may continue.',
-  );
+  expect(screen.queryByRole('status')).not.toBeInTheDocument();
 });
 
 it.each([
@@ -65,17 +63,24 @@ it.each([
   ['2026-11-05T14:33:00Z', undefined],
   ['invalid', '2026-11-05T14:33:00Z'],
   ['2026-11-05T14:33:00Z', 'invalid'],
-  ['2026-11-05T14:33:00Z', '2026-11-05T14:33:00Z'],
   ['2026-11-05T14:33:01Z', '2026-11-05T14:33:00Z'],
 ])('does not infer tool time from unusable endpoints %s -> %s', (start, end) => {
   expect(toolDuration(start, end)).toBeUndefined();
 });
 
+it('accepts equal whole-second timestamps and renders the recorded precision', () => {
+  const at = '2026-11-05T14:33:00Z';
+  const duration = toolDuration(at, at);
+  expect(duration?.ticks).toBe(0n);
+  expect(duration && durationLabel(duration)).toBe('<1s');
+});
+
 it.each([
+  [0, '<0.1s'],
   [20, '<0.1s'],
   [99, '<0.1s'],
   [100, '0.1s'],
   [550, '0.6s'],
-])('preserves positive recorded time without rounding %i ms to zero', (value, label) => {
-  expect(durationLabel(value)).toBe(label);
+])('preserves recorded time without rounding %i ms to zero', (value, label) => {
+  expect(durationLabel({ ticks: BigInt(value), ticksPerSecond: 1000n })).toBe(label);
 });

@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { WarmPools } from './WarmPools';
 import { isDrainedHistoricalPool } from './WarmPoolRuntime';
 import { operatorClient, warmPool } from './testFixtures';
-import { cell } from './warmPoolTestHelpers';
+import { cell } from '../test/warmPoolTestHelpers';
 
 const previousImage = `registry.example/cma-runtime@sha256:${'b'.repeat(64)}`;
 const desktopImage = `registry.example/cma-runtime-omarchy@sha256:${'d'.repeat(64)}`;
@@ -128,8 +128,9 @@ describe('warm pool previous history separation and diagnostics', () => {
     expect(within(cell(row, 'Actions')).getByText('Drained')).toBeVisible();
 
     await user.click(within(row).getByText('Pool diagnostics'));
-    expect(within(row).getByText('cma-wp-drained-1')).toBeVisible();
-    expect(within(cell(row, 'Size')).getByText('Drained')).toBeVisible();
+    const diagnostics = within(screen.getByRole('dialog', { name: /^Pool diagnostics/ }));
+    expect(diagnostics.getByText('cma-wp-drained-1')).toBeVisible();
+    expect(diagnostics.getByText('Drained')).toBeVisible();
   });
 
   it('keeps unknown, pending, and failing previous rows visible with structured diagnostics and next retry time', async () => {
@@ -204,14 +205,20 @@ describe('warm pool previous history separation and diagnostics', () => {
 
     const noteRow = stuckRow.nextElementSibling as HTMLElement;
     expect(noteRow).toHaveClass('table__note');
-    expect(within(noteRow).getByText('Pool diagnostics')).toBeVisible();
-    expect(within(noteRow).getByText('cma-wp-stuck-barrier')).toBeVisible();
-    expect(within(noteRow).getByText('Pending')).toBeVisible();
-    expect(within(noteRow).getByText('retirement')).toBeVisible();
-    expect(within(noteRow).getByText('provider_barrier')).toBeVisible();
-    expect(within(noteRow).getByText('Next retry')).toBeVisible();
+    expect(within(noteRow).getByText(/Reconciliation failed. Next retry/)).toBeVisible();
+    expect(noteRow.querySelector('time')).toHaveAttribute(
+      'dateTime',
+      new Date(retryAfterMs).toISOString(),
+    );
+    await userEvent.click(within(noteRow).getByRole('button', { name: /^Pool diagnostics/ }));
+    const diagnostics = screen.getByRole('dialog', { name: /^Pool diagnostics/ });
+    expect(within(diagnostics).getByText('cma-wp-stuck-barrier')).toBeVisible();
+    expect(within(diagnostics).getByText('Pending')).toBeVisible();
+    expect(within(diagnostics).getByText('retirement')).toBeVisible();
+    expect(within(diagnostics).getByText('provider_barrier')).toBeVisible();
+    expect(within(diagnostics).getByText('Next retry')).toBeVisible();
 
-    const times = noteRow.querySelectorAll('time');
+    const times = diagnostics.querySelectorAll('time');
     expect(times).toHaveLength(2);
     expect(times[0]).toHaveAttribute('dateTime', new Date(observedAtMs).toISOString());
     expect(times[1]).toHaveAttribute('dateTime', new Date(retryAfterMs).toISOString());
@@ -261,9 +268,11 @@ describe('warm pool previous history separation and diagnostics', () => {
     const row = within(table).getByRole('row', { name: /Warm pool/ });
     const noteRow = row.nextElementSibling as HTMLElement;
     expect(noteRow).toHaveClass('table__note');
-    expect(within(noteRow).getByText('provider_barrier')).toBeVisible();
-    expect(within(noteRow).getAllByText('Unknown')).toHaveLength(2);
-    expect(noteRow.querySelectorAll('time')).toHaveLength(0);
+    await userEvent.click(within(noteRow).getByRole('button', { name: /^Pool diagnostics/ }));
+    const diagnostics = screen.getByRole('dialog', { name: /^Pool diagnostics/ });
+    expect(within(diagnostics).getByText('provider_barrier')).toBeVisible();
+    expect(within(diagnostics).getAllByText('Unknown')).toHaveLength(2);
+    expect(diagnostics.querySelectorAll('time')).toHaveLength(0);
   });
 
   it('keeps Disable pool available for current rows and target > 0 previous rows, with unique table labels across runtimes', async () => {

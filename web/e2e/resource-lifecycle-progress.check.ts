@@ -62,6 +62,7 @@ for (const width of [1440, 390]) {
       baseURL,
     }, info) => {
       await page.setViewportSize({ width, height: 900 });
+      await page.clock.install();
       const boundary = new LocalStartup();
       const startedAt = new Date(Date.now() - 185_000).toISOString();
       const operation = {
@@ -114,13 +115,26 @@ for (const width of [1440, 390]) {
       );
       if (surface === 'sandbox')
         await page.getByRole('button', { name: 'View progress', exact: true }).click();
+      const activity = page.getByRole('button', { name: 'Activity details', exact: true });
+      if (surface === 'launch') {
+        const timeline = page.locator('.public-timeline');
+        await expect(timeline.getByText(/Elapsed: 3m/)).toBeVisible();
+        const position = await timeline.boundingBox();
+        await activity.click();
+        await expect(page.getByRole('dialog', { name: 'Sandbox progress' })).toBeVisible();
+        expect(await timeline.boundingBox()).toEqual(position);
+        await page.keyboard.press('Escape');
+        await expect(activity).toBeFocused();
+        expect(await timeline.boundingBox()).toEqual(position);
+        await activity.click();
+      }
       const progress = page.getByRole('region', { name: 'Sandbox progress' });
       await expect(progress).toBeVisible();
       await expect(progress.getByText(/Elapsed: 3m/)).toBeVisible();
       await expect(
         progress.getByText('The Sandbox is carrying out the recorded operation.'),
       ).toBeVisible();
-      await progress.getByText('Activity details').click();
+      if (surface === 'launch') await progress.getByText('Activity details').click();
       await expect(progress.getByText('In progress', { exact: true })).toBeVisible();
       await expect(progress.getByText('Done', { exact: true })).toHaveCount(0);
       for (const dark of [false, true]) {
@@ -143,9 +157,9 @@ for (const width of [1440, 390]) {
           ? route.fulfill({ status: 503, json: { title: 'Temporarily unavailable' } })
           : route.fulfill({ json: boundary.sandbox });
       });
-      await expect(progress.getByText(/Status updates interrupted/)).toBeVisible({
-        timeout: 10_000,
-      });
+      // Run the normal poll and its recovery delay without waiting in real time.
+      await page.clock.runFor(2000);
+      await expect(progress.getByText(/Status updates interrupted/)).toBeVisible();
       await expect(progress.getByText('Last confirmed stage', { exact: true })).toBeVisible();
       failReads = false;
       boundary.sandbox = {
@@ -155,13 +169,16 @@ for (const width of [1440, 390]) {
           operation: { ...operation, phase: 'fencing_rollback' },
         },
       };
-      await expect(progress.getByText('Rolling back the operation', { exact: true })).toBeVisible({
-        timeout: 10_000,
-      });
+      await page.clock.runFor(5000);
+      await expect(
+        progress.getByText('The environment is returning to a safe state.', { exact: true }),
+      ).toBeVisible();
+      await expect(progress.getByRole('listitem')).toContainText('Recovering environment');
       await expect(progress.getByText('Done', { exact: true })).toHaveCount(0);
       await expect(progress.getByText('In progress', { exact: true })).toBeVisible();
       await expect(progress.getByText(/Status updates interrupted/)).toHaveCount(0);
       await page.reload();
+      if (surface === 'launch') await activity.click();
       await expect(progress).toBeVisible();
       await expect(progress.getByText(/Elapsed: 3m/)).toBeVisible();
       expect(boundary.writes).toEqual([]);

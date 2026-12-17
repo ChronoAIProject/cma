@@ -202,6 +202,18 @@ for (const width of [390, 1600]) {
       const refresh = new Promise<void>((resolve) => {
         releaseRefresh = resolve;
       });
+      let releasePage!: () => void;
+      const replacementPage = new Promise<void>((resolve) => {
+        releasePage = resolve;
+      });
+      let requestedPage = false;
+      await page.route('**/api/v1/usage/metrics/reports/*/sandboxes?*', async (route) => {
+        if (metrics.creates.length > 1) {
+          requestedPage = true;
+          await replacementPage;
+        }
+        return route.fallback();
+      });
       let initialRead = true;
       let refreshedRead: string | undefined;
       const memberPath = `/sandboxes/${sandboxId}`;
@@ -227,6 +239,13 @@ for (const width of [390, 1600]) {
       await closeHistory.scrollIntoViewIfNeeded();
       await closeHistory.focus();
       const body = dialog.locator('.modal__body');
+      const inventory = dialog.getByRole('region', { name: 'Usage inventory' });
+      const table = inventory.getByRole('table', { name: 'Sandbox inventory' });
+      const tableNode = await table.elementHandle();
+      const originalRow = inventory.getByRole('button', {
+        name: 'Example environment',
+        exact: true,
+      });
       const scrollTop = await body.evaluate((node) => node.scrollTop);
       expect(scrollTop).toBeGreaterThan(0);
       metrics.presentationRows = metrics.presentationRows!.map((row) =>
@@ -235,6 +254,17 @@ for (const width of [390, 1600]) {
 
       try {
         await page.clock.fastForward(60_001);
+        await expect.poll(() => requestedPage).toBe(true);
+        await expect(table).toBeAttached();
+        expect(await tableNode?.evaluate((node) => node.isConnected)).toBe(true);
+        await expect(originalRow).toBeDisabled();
+        await expect(inventory.getByRole('table')).toHaveAttribute('aria-busy', 'true');
+        await expect(inventory.getByRole('button', { name: 'Next usage page' })).toBeDisabled();
+        await expect(closeHistory).toBeFocused();
+        expect(
+          Math.abs((await body.evaluate((node) => node.scrollTop)) - scrollTop),
+        ).toBeLessThanOrEqual(1);
+        releasePage();
         await expect(
           dialog.getByRole('button', { name: 'Updated environment', exact: true }),
         ).toBeVisible();
@@ -248,6 +278,7 @@ for (const width of [390, 1600]) {
           detail.getByRole('heading', { name: 'Example environment', exact: true }),
         ).toBeVisible();
       } finally {
+        releasePage();
         releaseRefresh();
       }
 
@@ -266,4 +297,84 @@ for (const width of [390, 1600]) {
       await expect(history).toBeVisible();
     });
   }
+}
+
+for (const action of ['Sandbox row', 'Next page', 'Runtime details', 'Close details'] as const) {
+  test(`LOCAL Usage refresh focus stays on the logical control for ${action}`, async ({
+    page,
+    baseURL,
+  }) => {
+    const { boundary, metrics } = await setupUsageRedesign(page, baseURL!);
+    const admin = action === 'Runtime details';
+    if (admin) await metrics.session(page, ['use_own_sandboxes', 'read_all_sandboxes']);
+    if (action === 'Next page') metrics.presentationRows = undefined;
+    await page.clock.install();
+
+    let releasePage!: () => void;
+    const replacementPage = new Promise<void>((resolve) => {
+      releasePage = resolve;
+    });
+    let replacementRequested = false;
+    await page.route('**/api/v1/**usage/metrics/reports/*/sandboxes?*', async (route) => {
+      if (metrics.creates.length > 1) {
+        replacementRequested = true;
+        await replacementPage;
+      }
+      return route.fallback();
+    });
+    await page.goto(admin ? '/operations?tab=sandboxes' : '/usage');
+    const inventory = page.getByRole('region', { name: 'Usage inventory' });
+    const trigger = inventory.getByRole('button', {
+      name:
+        action === 'Next page'
+          ? 'Next usage page'
+          : admin
+            ? 'Details for Example environment'
+            : 'Example environment',
+      exact: true,
+    });
+    if (admin) await trigger.press('Enter');
+    const control = admin
+      ? page
+          .getByRole('dialog', { name: 'Sandbox details for Example environment', exact: true })
+          .getByRole('button', { name: 'Runtime details for Example environment', exact: true })
+      : trigger;
+    const usageDetail = page.getByRole('region', { name: 'Sandbox usage details' });
+    const runtimeDetail = page.getByRole('dialog', { name: 'Sandbox details', exact: true });
+    await expect(control).toBeEnabled();
+    await control.focus();
+    await expect(control).toBeFocused();
+    if (action === 'Close details') {
+      await page.keyboard.press('Enter');
+      await expect(usageDetail).toBeVisible();
+    }
+    try {
+      await page.clock.fastForward(60_001);
+      await expect.poll(() => replacementRequested).toBe(true);
+      if (admin) await expect(trigger).toBeEnabled();
+      await expect(control).toBeDisabled();
+      if (action === 'Close details') {
+        const close = usageDetail.getByRole('button', { name: 'Close usage details' });
+        await close.focus();
+        await page.keyboard.press('Enter');
+      }
+      await expect(control).toBeFocused();
+      await page.keyboard.press('Enter');
+      await page.keyboard.press('Space');
+      await control.dispatchEvent('click');
+      await expect(usageDetail).toHaveCount(0);
+      await expect(runtimeDetail).toHaveCount(0);
+      if (admin) {
+        await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+        expect(boundary.unexpected).toEqual([]);
+      }
+      await expect(inventory.getByText(/50 per page · page 1$/)).toBeVisible();
+      expect(metrics.reads.some((url) => url.searchParams.has('cursor'))).toBe(false);
+      expect(boundary.writes).toEqual([]);
+    } finally {
+      releasePage();
+    }
+    await expect(control).toBeEnabled();
+    await expect(control).toBeFocused();
+  });
 }

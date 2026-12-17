@@ -90,29 +90,18 @@ const inertComponents: Components = {
   ...components,
   a: ({ children }) => <span>{children}</span>,
   img: ({ alt }) => <span>{alt}</span>,
+  pre: ({ children }) => <CodeBlock keyboardScroll>{children}</CodeBlock>,
 };
 export const MessageContent = memo(function MessageContent({
   content,
   streaming = false,
   inertResources = false,
-  prefixUnverified = false,
 }: {
   readonly content: string;
   readonly streaming?: boolean;
   readonly inertResources?: boolean;
-  readonly prefixUnverified?: boolean;
 }) {
   const access = useContext(MessageMediaContext);
-  // A missing prefix can change the meaning of every subsequent Markdown delimiter.
-  if (prefixUnverified)
-    return (
-      <div className="agent-content" data-streaming={streaming ? '' : undefined}>
-        <p>
-          {content}
-          {streaming && content.trim() ? <span data-streaming-caret="" aria-hidden="true" /> : null}
-        </p>
-      </div>
-    );
   return (
     <CodeStreamingContext.Provider value={streaming}>
       <div className="agent-content" data-streaming={streaming ? '' : undefined}>

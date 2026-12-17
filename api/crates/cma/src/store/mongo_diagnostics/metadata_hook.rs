@@ -1,5 +1,5 @@
 //! Consume only driver span metadata; never install the eager BSON command observer.
-use super::{metadata, Diagnostics};
+use super::{metadata, Diagnostics, DriverFailure};
 use mongodb::{options::ClientOptions, otel::OpentelemetryOptions};
 use opentelemetry::{
     trace::{Span, SpanBuilder, SpanContext, Status, Tracer, TracerProvider},
@@ -67,7 +67,9 @@ impl Tracer for Provider {
             started: Instant::now(),
             context: SpanContext::NONE,
             failed: false,
+            failure: DriverFailure::default(),
             succeeded: false,
+            command: command.is_some(),
             startup_progress: command.is_some() && crate::startup_timing::tracking_progress(),
         }
     }
@@ -116,20 +118,27 @@ struct MetadataSpan {
     started: Instant,
     context: SpanContext,
     failed: bool,
+    failure: DriverFailure,
     succeeded: bool,
+    command: bool,
     startup_progress: bool,
 }
 impl MetadataSpan {
     fn complete(&mut self) {
+        if !std::mem::take(&mut self.command) {
+            return;
+        }
+        let elapsed = self.started.elapsed();
+        metrics::histogram!("cma_mongo_command_duration_seconds").record(elapsed.as_secs_f64());
         if let (Some(diagnostics), Some((connection, id))) =
             (&self.diagnostics, self.tracked.take())
         {
             diagnostics.finished(
                 connection,
                 id,
-                self.started.elapsed(),
+                elapsed,
                 None,
-                self.failed,
+                self.failed.then_some(self.failure),
                 self.failed || self.succeeded,
             );
         }
@@ -155,6 +164,32 @@ impl Span for MetadataSpan {
         self.tracked.is_some() || self.startup_progress
     }
     fn set_attribute(&mut self, attribute: KeyValue) {
+        // Driver 3.9.1 reports a stringified numeric command status. Keep
+        // only its parsed value and fixed classes, never exception text.
+        match (attribute.key.as_str(), &attribute.value) {
+            ("db.response.status_code", Value::String(code)) => {
+                self.failure.code = code.as_str().parse().ok();
+            }
+            ("db.response.status_code", Value::I64(code)) => {
+                self.failure.code = i32::try_from(*code).ok();
+            }
+            ("exception.type", Value::String(kind)) => {
+                self.failure.kind = Some(match kind.as_str() {
+                    "Command" => "command",
+                    "Io" => "io",
+                    "ConnectionPoolCleared" => "pool_cleared",
+                    "ServerSelection" => "server_selection",
+                    "DnsResolve" => "dns",
+                    "InvalidResponse" => "invalid_response",
+                    "Write" => "write",
+                    "Authentication" => "authentication",
+                    "Transaction" => "transaction",
+                    "Bson" | "BsonDeserialization" | "BsonSerialization" => "bson",
+                    _ => "other",
+                });
+            }
+            _ => {}
+        }
         // The driver sets this only after a successful cursor command. Never
         // retain its value. Other successful commands and cancellation have no
         // positive outcome marker in this API and remain explicitly unknown.

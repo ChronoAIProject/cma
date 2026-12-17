@@ -4,6 +4,7 @@ import { channelNodes, consumerConfig, list, object } from './channelTopology';
 import { Section } from './studio/FieldControls';
 import { useRelayCapabilities, type AgentToolCapability } from './RelayCapabilities';
 import { Button } from '../ui/Button';
+import actions from './ServiceActions.module.css';
 import { Presence } from '../ui/Presence';
 
 const labels: Readonly<Record<string, string>> = {
@@ -127,7 +128,7 @@ export function ChannelToolsets({ channel }: { readonly channel: Channel }) {
             ) : null}
           </>
         ) : (
-          <AsyncStatus as="p" className="channel-field-hint" live="polite">
+          <AsyncStatus as="p" className={`channel-field-hint ${actions.retryNotice}`} live="polite">
             {discovery.agentTools
               ? 'This gateway advertises no agent tools.'
               : discovery.status === 'loading'
@@ -136,7 +137,9 @@ export function ChannelToolsets({ channel }: { readonly channel: Channel }) {
                   ? 'Agent tool availability could not be loaded.'
                   : 'Tool availability is not reported by this gateway.'}
             {discovery.status === 'failed' && discovery.retry ? (
-              <Button onClick={discovery.retry}>Retry capability check</Button>
+              <Button variant="outline" size="sm" onClick={discovery.retry}>
+                Retry capability check
+              </Button>
             ) : null}
           </AsyncStatus>
         )}

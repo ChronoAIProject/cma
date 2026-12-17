@@ -118,11 +118,23 @@ pub(super) async fn verify(
             api_bearer_custody: PostAuthDeferred::spawned_custody(custody_task),
         });
     }
-    if is_agent_command_admission_route(&method, matched_path) && resolved.binding.is_none() {
+    let response_command = is_response_command_route(&method, matched_path);
+    if (response_command || is_agent_command_admission_route(&method, matched_path))
+        && resolved.binding.is_none()
+    {
         if auth.standing_cached_denial(&resolved.subject) {
             return Err(super::super::account_standing::deletion_problem());
         }
-        let standing_task = auth.spawn_opening_standing(&resolved.subject);
+        // The first V2 admission consumes the check after body extraction.
+        // A slow upload must not carry an old allow into command reservation.
+        let standing_task = if response_command {
+            super::super::identity_lifetime::DeferredStandingTask::on_submission(
+                auth.standing.clone(),
+                resolved.subject.clone(),
+            )
+        } else {
+            auth.spawn_opening_standing(&resolved.subject)
+        };
         let custody_task = auth.spawn_api_bearer_custody_prefetch(resolved, &method, matched_path);
         if let Some(actor) = audit_actor {
             if request_audit::bind(actor).await.is_err() {
@@ -186,6 +198,21 @@ pub(super) async fn verify(
         opening_standing,
         api_bearer_custody: PostAuthDeferred::ready_custody(api_bearer_custody),
     })
+}
+
+pub(super) fn is_response_command_route(method: &Method, matched_path: Option<&str>) -> bool {
+    *method == Method::POST
+        && matches!(
+            matched_path,
+            Some(
+                "/api/v2/responses"
+                    | "/api/v2/agents/{agent_id}/responses"
+                    | "/api/v2/agents/{agent_id}/responses/{response_id}/controls"
+                    | "/api/v2/agents/{agent_id}/responses/{response_id}/interrupt"
+                    | "/api/v2/agents/{agent_id}/responses/{response_id}/queued-cancellation"
+                    | "/api/v2/agents/{agent_id}/responses/{response_id}/queued-input"
+            )
+        )
 }
 
 fn is_agent_command_admission_route(method: &Method, matched_path: Option<&str>) -> bool {

@@ -125,13 +125,15 @@ it('keeps Thinking below new text and moves concurrent tools into separate compl
     'Tool call: Read package',
     'Tool call: Run tests',
   ]);
-  expect(cards[1]).toHaveTextContent('One assertion failed');
+  expect(within(cards[1]!).getByRole('img', { name: 'Failed' })).toBeVisible();
   expect(screen.getByRole('button', { name: /Read package · Run tests/ })).toHaveAttribute(
     'aria-expanded',
     'true',
   );
   fireEvent.click(within(cards[1]!).getByRole('button', { name: /Run tests/ }));
-  expect(within(cards[1]!).getAllByText('One assertion failed')[0]).toBeVisible();
+  const toolDetails = screen.getByRole('dialog', { name: 'Tool details' });
+  expect(within(toolDetails).getByText('One assertion failed', { selector: 'pre' })).toBeVisible();
+  fireEvent.click(within(toolDetails).getByRole('button', { name: 'Close' }));
   expect(within(dock).queryByRole('list')).not.toBeInTheDocument();
   expect(toggle).toHaveAttribute('aria-expanded', 'true');
 
@@ -143,7 +145,7 @@ it('keeps Thinking below new text and moves concurrent tools into separate compl
   expect(screen.queryByText('Inspecting dependencies')).not.toBeInTheDocument();
 });
 
-it('shows exactly one transient row before the first reply and before queued follow-up messages', () => {
+it('keeps a single live status outside the scrolling messages and their announcement region', () => {
   const state = start();
   const { container } = render(
     <MessageStream
@@ -155,13 +157,14 @@ it('shows exactly one transient row before the first reply and before queued fol
     />,
   );
   const thinking = screen.getByRole('region', { name: 'What the agent is working through' });
-  expect(thinking.closest('.message-stream')).not.toBeNull();
+  expect(thinking.closest('.agent-surface__conversation, [aria-live]')).toBeNull();
+  expect(within(thinking).getAllByRole('status')).toHaveLength(1);
   expect(thinking.closest('article')).toBeNull();
   expect(container.querySelectorAll('.active-thinking')).toHaveLength(1);
   expect(within(thinking).getByText('Working')).toBeVisible();
   expect(thinking.querySelector('.agent-mascot')).toBeNull();
   expect(
-    thinking.compareDocumentPosition(screen.getByText('Next question')) &
+    screen.getByText('Next question').compareDocumentPosition(thinking) &
       Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
   expect(container.querySelector('.agent-surface__input .thinking')).toBeNull();

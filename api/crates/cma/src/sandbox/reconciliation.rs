@@ -4,19 +4,18 @@
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime};
 
 use layer2_core::sandbox::store::{
     ReconciliationSandbox, SandboxMaintenanceStore, SandboxReconciliationStore,
     SandboxRuntimeLossOutcome, SandboxRuntimeLossRequest, SandboxStoreError,
 };
 use layer2_core::sandbox::{AgentService, Sandbox, SandboxPolicySource, SandboxStatus};
-use layer2_core::{rfc3339_at, seconds_from_rfc3339, SandboxId};
-use layer3_adapter::binding_diagnostics::{adapter_outcome, measure, Outcome, Stage};
-use layer3_adapter::{RuntimeAdoptionRequest, RuntimeObservation, SandboxAdapter};
+use layer2_core::{rfc3339_at, SandboxId};
+use layer3_adapter::binding_diagnostics::{measure, Stage};
+use layer3_adapter::{RuntimeObservation, SandboxAdapter};
 
 use self::transient::provider_error;
-use super::runtime_mapping::sandbox_spec;
 use crate::agent_manager::shard_router::{DispatchRouting, ShardView};
 
 #[path = "reconciliation_supervision.rs"]
@@ -78,7 +77,6 @@ pub(crate) struct SandboxReconciler {
     revive_recovery_worker: Option<Arc<super::worker::SandboxWorker>>,
     binding_publisher: Option<loss_observation::BindingPublisher>,
     binding_holds: Arc<binding_holds::BindingHolds>,
-    startup_native_home_hold_enabled: bool,
     platform_spend: Option<Arc<dyn platform::PlatformSpendSweep>>,
     platform_schedule: platform::PlatformSpendSchedule,
     background_work: crate::background::BackgroundWork,
@@ -86,7 +84,6 @@ pub(crate) struct SandboxReconciler {
     wake: Arc<tokio::sync::Notify>,
     runtime_update_handoff: Arc<crate::agent_manager::relay::RuntimeUpdateHandoff>,
     resume_background: bool,
-    runtime_loss_bounded_proof_enabled: bool,
     pending_homes: Option<Arc<dyn pending_homes::PendingHomesSweep>>,
     pending_homes_schedule: tokio::sync::Mutex<pending_homes::PendingHomesSchedule>,
     skip_k8s_orphan_inventory: AtomicBool,
@@ -120,7 +117,6 @@ impl SandboxReconciler {
             revive_recovery_worker: None,
             binding_publisher: None,
             binding_holds: Default::default(),
-            startup_native_home_hold_enabled: false,
             platform_spend: None,
             platform_schedule: Default::default(),
             background_work: crate::background::BackgroundWork::new(
@@ -133,7 +129,6 @@ impl SandboxReconciler {
             wake: Arc::new(tokio::sync::Notify::new()),
             runtime_update_handoff: Arc::default(),
             resume_background: false,
-            runtime_loss_bounded_proof_enabled: false,
             pending_homes: None,
             pending_homes_schedule: Default::default(),
             skip_k8s_orphan_inventory: AtomicBool::new(false),
@@ -368,133 +363,6 @@ impl SandboxReconciler {
                 return Ok(authority.items);
             }
         }
-    }
-
-    async fn reconcile_binding(
-        &self,
-        sandbox: &Sandbox,
-        inventory: &[RuntimeObservation],
-        now: SystemTime,
-        startup: bool,
-    ) -> Result<bool, SandboxStoreError> {
-        if self.wake_persisted_recovery(&sandbox.id).await? {
-            return Ok(true);
-        }
-        // A durable suspension intent may have stopped the Pod before its DB
-        // acknowledgement. Let the same worker retry and verify Pod absence.
-        if super::runtime_attachment::native_pause_teardown(sandbox)
-            || (sandbox.status == SandboxStatus::Retiring
-                && sandbox.lifecycle.home.is_some()
-                && sandbox
-                    .runtime
-                    .as_ref()
-                    .is_some_and(|binding| binding.runtime_id.starts_with("agent-sandbox:")))
-        {
-            // Native retirement also needs the original UID after CRD disappearance:
-            // only its delete waiter can prove the last owned Pod has stopped.
-            return Ok(true);
-        }
-        let Some(binding) = &sandbox.runtime else {
-            if sandbox.requires_runtime_loss_recovery() {
-                // The durable row is the only absence proof on this path. Take
-                // its boundary immediately before the optional diagnostic and
-                // carry that exact evidence into the CAS.
-                let boundary = fresh_recovery_boundary(sandbox, now);
-                if boundary.stale {
-                    return Ok(false);
-                }
-                return self
-                    .recover_missing(sandbox, boundary.observed_at, startup)
-                    .await;
-            }
-            return Ok(true);
-        };
-        if let Some(observation) = inventory
-            .iter()
-            .find(|item| item.handle.0 == binding.runtime_id)
-        {
-            if self.adopt(sandbox, observation, now).await? {
-                return Ok(true);
-            }
-        }
-        // The inventory can predate a concurrently persisted runtime binding.
-        // Absence is only actionable after a fresh provider observation.
-        // Capture the boundary before that provider read: an Agent update
-        // arriving while it is in flight must supersede this evidence rather
-        // than being hidden by a later wall-clock timestamp.
-        let boundary = fresh_recovery_boundary(sandbox, now);
-        let fresh = measure(
-            Stage::FinalLossObservation,
-            self.observe_bound_runtime_fresh(&binding.runtime_id),
-            adapter_outcome,
-        )
-        .await
-        .map_err(provider_error)?;
-        self.binding_holds.observe_inventory(sandbox, &fresh);
-        if sandbox.status == SandboxStatus::Retiring
-            && fresh.iter().any(|item| {
-                item.handle.0 == binding.runtime_id || item.sandbox_id == sandbox.id.as_str()
-            })
-        {
-            // An unhealthy or terminating runtime can still own processes and
-            // writers. Retirement may settle them only after provider absence.
-            return Ok(true);
-        }
-        if let Some(observation) = fresh
-            .iter()
-            .find(|item| item.handle.0 == binding.runtime_id)
-        {
-            if self.adopt(sandbox, observation, now).await? {
-                return Ok(true);
-            }
-        }
-        if boundary.stale {
-            // A durable writer or caller floor is ahead of the provider read.
-            // That read cannot authorize recovery; retain the hold and retry
-            // after a new boundary instead of dating it in the future.
-            return Ok(false);
-        }
-        if sandbox.requires_runtime_loss_recovery() {
-            return self
-                .recover_missing(sandbox, boundary.observed_at, startup)
-                .await;
-        }
-        Ok(true)
-    }
-
-    async fn observe_bound_runtime_fresh(
-        &self,
-        runtime_id: &str,
-    ) -> layer3_adapter::Result<Vec<RuntimeObservation>> {
-        if runtime_id.trim().is_empty() {
-            return Err(layer3_adapter::AdapterError::Unavailable(
-                "bound runtime handle is missing".into(),
-            ));
-        }
-        let handle = layer3_adapter::RuntimeHandle(runtime_id.to_owned());
-        super::runtime_attachment::observe_runtime_or_inventory(
-            self.adapter.as_ref(),
-            &handle,
-            self.skip_k8s_orphan_inventory(),
-        )
-        .await
-    }
-}
-
-#[derive(Clone, Copy)]
-struct RecoveryBoundary {
-    observed_at: SystemTime,
-    stale: bool,
-}
-
-fn fresh_recovery_boundary(sandbox: &Sandbox, floor: SystemTime) -> RecoveryBoundary {
-    let observed_at = SystemTime::now();
-    let durable = seconds_from_rfc3339(&sandbox.updated_at)
-        .map(|seconds| UNIX_EPOCH + Duration::from_secs(seconds))
-        .unwrap_or(UNIX_EPOCH);
-    RecoveryBoundary {
-        observed_at,
-        stale: floor > observed_at || durable > observed_at,
     }
 }
 

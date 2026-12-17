@@ -1,12 +1,18 @@
 import assert from 'node:assert/strict';
-import { createHash, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, lstatSync, readdirSync, readlinkSync, rmSync, symlinkSync, existsSync } from 'node:fs';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
+// One direction only: no module imported here imports this one back. An import
+// back would leave this entry module's top-level await unsettled, and Node
+// would end the probe before its handler ran.
+import { assertInstallReceipt, assertReadiness, bootstrapPath, bootstrapRequest, negotiatedStatus,
+  requestHttp, responseJson, startRuntime, stopRuntime } from './runtime-bootstrap-probe.mjs';
 import { githubProxyProbe } from './runtime-github-probe.mjs';
+import { assertPublicHomeSeed, homeSnapshot, sha256 } from './runtime-home-probe.mjs';
 
 export const historicalChecks = [
   'installed-artifacts', 'non-root-read-only', 'empty-volume-initialization', 'credential-before-install-refused',
@@ -34,7 +40,6 @@ export const diagnosticStages = [
   'agent-home-helper-process', 'agent-home-helper-layout', 'agent-home-helper-targets',
   'agent-home-helper-target-read', 'agent-home-helper-target-mismatch',
 ];
-export const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
 // Repository harnesses call these by name: ps answers lock-owner liveness and
 // jq filters GitHub CLI output. Every runtime variant ships both on PATH.
@@ -88,36 +93,6 @@ export async function waitForWriterProgress(read, { timeoutMs = 5000, intervalMs
     await delay(intervalMs);
   }
   assert.fail('background writer did not advance before the deadline');
-}
-
-function homeSnapshot(root) {
-  const entries = [];
-  const visit = (relative) => {
-    const path = join(root, relative);
-    const stat = lstatSync(path);
-    const entry = { path: relative, mode: stat.mode };
-    if (stat.isDirectory()) {
-      entries.push({ ...entry, kind: 'directory' });
-      for (const child of readdirSync(path).sort()) visit(join(relative, child));
-    } else if (stat.isFile()) entries.push({ ...entry, kind: 'file', sha256: sha256(readFileSync(path)) });
-    else if (stat.isSymbolicLink()) entries.push({ ...entry, kind: 'symlink', target: readlinkSync(path) });
-    else assert.fail('sandbox home has an unsupported entry');
-  };
-  visit('');
-  return sha256(JSON.stringify(entries));
-}
-
-export function assertPublicHomeSeed(source) {
-  const pending = [source];
-  while (pending.length) {
-    const path = pending.pop();
-    const stat = lstatSync(path);
-    assert.ok(stat.isDirectory() || stat.isFile(), 'public home seed must contain only ordinary entries');
-    if (stat.isDirectory()) for (const child of readdirSync(path)) pending.push(join(path, child));
-  }
-  const skill = join(source, '.codex', 'skills', 'nyxid');
-  assert.deepEqual(readFileSync(join(skill, 'POST_INSTALL.md')), readFileSync(join(skill, 'references', 'post-install.md')));
-  assert.equal(homeSnapshot(join(skill, 'tools')), homeSnapshot(join(skill, 'scripts')));
 }
 
 function initializeEmptyVolume(onStage, fullHome = false) {
@@ -228,7 +203,7 @@ const operation = {
   restart: 'f6733c934d6213049fbdf30c1306344af45c5cf2e7c73d7140ddd07da906c715',
 };
 
-async function workspaceProof(base, token, runtime, requestHttp, responseJson) {
+async function workspaceProof(base, token, runtime) {
   const envelope = { authority_fence: 2, provenance: { originating_fence: 2, runtime },
     request: { rt_op_id: operation.workspace,
       workspace: { workspace_id: 'release-probe-workspace', name: 'ci-batch',
@@ -253,41 +228,94 @@ async function workspaceProof(base, token, runtime, requestHttp, responseJson) {
   return published.receipt.workspace;
 }
 
-export async function qualifySlotControls(issue, provenance, plan, opened, credential, complete) {
+const slotOrphan = '/home/cma/ci-slot-orphan';
+const writerCounter = '/home/cma/ci-writer';
+
+function liveProcess(pid, read) {
+  let stat;
+  try { stat = read(`/proc/${pid}/stat`, 'utf8'); }
+  catch (error) { if (error.code === 'ENOENT' || error.code === 'ESRCH') return undefined; throw error; }
+  // The command can contain spaces and parentheses. Fields 3, 6 and 22
+  // carry the process state, session leader and start time in clock ticks.
+  assert.ok(stat.startsWith(`${pid} (`) && stat.includes(') '));
+  const fields = stat.slice(stat.lastIndexOf(')') + 2).trim().split(/\s+/);
+  assert.match(fields[0], /^[A-Za-z]$/);
+  assert.match(fields[19], /^\d+$/);
+  if (['Z', 'X'].includes(fields[0])) return undefined;
+  return { pid, session: Number(fields[3]), start: fields[19] };
+}
+
+async function waitForSlotOrphan(read) {
+  const deadline = performance.now() + 5000;
+  while (performance.now() < deadline) {
+    let pid;
+    try { pid = Number(read(slotOrphan, 'utf8')); }
+    catch (error) { if (error.code !== 'ENOENT') throw error; }
+    const orphan = Number.isSafeInteger(pid) && pid > 1 ? liveProcess(pid, read) : undefined;
+    if (orphan) {
+      // The orphan is in its own session, outside any delegated slot cgroup.
+      assert.equal(orphan.session, pid);
+      assert.equal(read(`/proc/${pid}/cgroup`, 'utf8'), read('/proc/1/cgroup', 'utf8'));
+      return orphan;
+    }
+    await delay(25);
+  }
+  assert.fail('slot orphan did not start');
+}
+
+export async function qualifySlotControls(issue, provenance, plan, opened, credential, complete, read = readFileSync) {
   const authority_fence = provenance.originating_fence;
   const { resources, conversation_id } = opened;
   const { launch } = plan;
   const slot = resources.agent_id;
   const control = async (t, request, receipt) => {
-    assert.deepEqual(await issue('/runtime/control', { t, d: { authority_fence, provenance, request } }),
-      { t, d: { authority_fence, receipt: { rt_op_id: request.rt_op_id, ...receipt } } });
+    const response = await issue('/runtime/control', { t, d: { authority_fence, provenance, request } });
+    if (t === 'prepare_agent_resources_v4') {
+      const stream = response.d.receipt.output_stream_id;
+      assert.match(stream, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+      assert.notEqual(stream, '00000000-0000-0000-0000-000000000000');
+      receipt = { ...receipt, output_stream_id: stream };
+    }
+    assert.deepEqual(response, { t, d: { authority_fence, receipt: { rt_op_id: request.rt_op_id, ...receipt } } });
   };
   await control('prepare_agent_resources_v4', {
     rt_op_id: operation.prepare, credential, resources: plan.resources, conversation_id, launch,
   }, { resources, conversation_id });
   complete('slot-prepare-retains-identity');
+  const counter = () => read(writerCounter, 'utf8');
+  await waitForWriterProgress(counter);
+  const orphan = await waitForSlotOrphan(read);
   await control('stop_agent', { rt_op_id: operation.stop, slot }, { slot, live_processes: 0 });
+  assert.notEqual(liveProcess(orphan.pid, read)?.start, orphan.start, 'slot stop left its detached orphan');
+  await waitForWriterProgress(counter);
   await control('restart_agent', { rt_op_id: operation.restart, agent: {
     agent_id: slot, conversation_id, cwd: resources.worktree_path, home: resources.home, launch,
   } }, { reopened: { agent_id: slot, conversation_id } });
   complete('slot-restart-retains-conversation');
 }
 
-async function slotProof(base, token, runtime, workspace, credential, requestHttp, responseJson, complete) {
+export const slotConversationShell = [
+  'record="$HOME/sessions/rollout.jsonl"',
+  'while IFS= read -r request; do',
+  '  case "$request" in',
+  `    *session/new*) test ! -e "$record" && mkdir -p "$HOME/sessions" || exit 1`,
+  `      printf '%s\\n' '{"type":"session_meta","payload":{"id":"smoke-conversation"}}' > "$record" || exit 1`,
+  `      result='{"sessionId":"smoke-conversation"}' ;;`,
+  `    *session/load*) session=$(printf '%s\\n' "$request" | jq -er .params.sessionId) || exit 1`,
+  `      retained=$(jq -er '.payload.id' "$record") && test "$session" = "$retained" || exit 1; result='{}' ;;`,
+  `    *) result='{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}' ;;`,
+  '  esac',
+  '  id=$(printf "%s\n" "$request" | jq -c .id)',
+  `  printf '{"jsonrpc":"2.0","id":%s,"result":%s}\\n' "$id" "$result"`,
+  'done',
+].join('\n');
+
+async function slotProof(base, token, runtime, workspace, credential, complete) {
   const slot = 'ci-batch-agent';
   const worktree = { workspace: workspace.name, name: slot };
   const shell = [
-    'while IFS= read -r request; do',
-    '  case "$request" in',
-    `    *session/new*) test ! -e .cma-probe-conversation || exit 1`,
-    `      printf '%s\\n' smoke-conversation > .cma-probe-conversation; result='{"sessionId":"smoke-conversation"}' ;;`,
-    `    *session/load*) session=$(printf '%s\\n' "$request" | jq -er .params.sessionId) || exit 1`,
-    `      test "$session" = "$(cat .cma-probe-conversation)" || exit 1; result='{}' ;;`,
-    `    *) result='{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}' ;;`,
-    '  esac',
-    '  id=$(printf "%s\n" "$request" | jq -c .id)',
-    `  printf '{"jsonrpc":"2.0","id":%s,"result":%s}\\n' "$id" "$result"`,
-    'done',
+    `test -e ${slotOrphan} || setsid -f /bin/sh -c 'echo "$$" > ${slotOrphan}; exec sleep 600' </dev/null >/dev/null 2>&1`,
+    slotConversationShell,
   ].join('\n');
   const issue = async (path, request) => {
     const response = await requestHttp(base + path, request, token);
@@ -351,8 +379,6 @@ export async function probe(onStage = () => {}) {
   const token = process.env.CHRONO_RUNTIME_CONTROL_TOKEN;
   const homeIdentity = process.env.CHRONO_RUNTIME_HOME_IDENTITY;
   const base = 'http://127.0.0.1:9090';
-  const { bootstrapPath, bootstrapRequest, assertInstallReceipt, assertReadiness, negotiatedStatus,
-    requestHttp, responseJson } = await import('./runtime-bootstrap-probe.mjs');
   assert.match(token, /^[0-9a-f]{64}$/);
   assert.match(homeIdentity, /^[A-Za-z0-9_-]{43}$/);
   let ready;
@@ -402,18 +428,8 @@ export async function probe(onStage = () => {}) {
     sandbox_id: process.env.CHRONO_SANDBOX_ID, generation: 1, home_identity: homeIdentity },
     token, ready.boot_id);
   const credential = { value: secret, custody_generation: 1 };
-  // The detached writer remains an adopted supervisor child after installation.
-  const writer = [
-    'import os,time', 'pid=os.fork()', 'if pid: os._exit(0)', 'os.setsid()',
-    'pid=os.fork()', 'if pid: os._exit(0)', 'n=0',
-    'while True:', ' n+=1',
-    ' with open("/home/cma/ci-writer-next", "w") as f: f.write(str(n))',
-    ' os.replace("/home/cma/ci-writer-next", "/home/cma/ci-writer")',
-    ' time.sleep(0.02)',
-  ].join('\n');
   const request = bootstrapRequest(runtime, secret, [
     'test "$(id -u)" = 10001 && test -z "${CHRONO_SANDBOX_ID+x}"',
-    "python3 -c '" + writer + "' </dev/null >/dev/null 2>&1",
   ]);
   request.request.rt_op_id = operation.bootstrap;
   const bootstrap = async () => {
@@ -425,9 +441,19 @@ export async function probe(onStage = () => {}) {
   assertInstallReceipt(installed, request);
   assert.deepEqual(await bootstrap(), installed);
   complete('fenced-bootstrap-replay');
-  const workspace = await workspaceProof(base, token, runtime, requestHttp, responseJson);
+  const workspace = await workspaceProof(base, token, runtime);
   complete('workspace-replay-retains-files');
-  const slot = await slotProof(base, token, runtime, workspace, credential, requestHttp, responseJson, complete);
+  // Keep this independent writer alive across Stop, restart and purge.
+  const writer = [
+    'import os,time', 'pid=os.fork()', 'if pid: os._exit(0)', 'os.setsid()',
+    'pid=os.fork()', 'if pid: os._exit(0)', 'n=0',
+    'while True:', ' n+=1',
+    ' with open("/home/cma/ci-writer-next", "w") as f: f.write(str(n))',
+    ' os.replace("/home/cma/ci-writer-next", "/home/cma/ci-writer")',
+    ' time.sleep(0.02)',
+  ].join('\n');
+  execFileSync('/usr/bin/python3', ['-c', writer], { timeout: 5000, stdio: 'ignore' });
+  const slot = await slotProof(base, token, runtime, workspace, credential, complete);
   await githubProxyProbe(credential, async (fixture) => {
     const generation = fixture.custody_generation;
     const fence = generation + 1;
@@ -444,7 +470,7 @@ export async function probe(onStage = () => {}) {
     return { t: 'credential', operation_id: fixture.operation_id, installed: true };
   });
   complete('github-api-proxy');
-  const counter = () => readFileSync('/home/cma/ci-writer', 'utf8');
+  const counter = () => readFileSync(writerCounter, 'utf8');
   await waitForWriterProgress(counter);
   complete('daemon-writer-active');
   const agentHome = '/home/cma/.cma/agents/ci-agent/home';
@@ -495,6 +521,16 @@ export async function probe(onStage = () => {}) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   let stage = 'runtime-ready';
-  try { process.stdout.write(`${JSON.stringify(await probe((value) => { stage = value; }))}\n`); }
-  catch { process.stderr.write(`runtime image probe failed at ${stage}; raw runtime data withheld\n`); process.exitCode = 1; }
+  // The runtime can establish writer finality when its probe is an ancestor.
+  const running = startRuntime(process.env, []);
+  try {
+    const proof = await probe((value) => { stage = value; });
+    await stopRuntime(running, true);
+    process.stdout.write(`${JSON.stringify(proof)}\n`);
+  } catch {
+    process.stderr.write(`runtime image probe failed at ${stage}; raw runtime data withheld\n`);
+    process.exitCode = 1;
+  } finally {
+    await stopRuntime(running);
+  }
 }

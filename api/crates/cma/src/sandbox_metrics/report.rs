@@ -1,7 +1,7 @@
 use super::projection::{add_summary, Accumulator};
 use super::report_trace::{report_hash, ReportTrace, Stage};
 use super::*;
-use crate::store::usage_reports::{chart_documents, now, ReportLease};
+use crate::store::usage_reports::{chart_documents, now, track_report_pressure, ReportLease};
 use layer2_core::sandbox_metrics::*;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -35,10 +35,10 @@ impl MetricsWorkers {
             match self.store.claim_report(&slot, &holder).await {
                 Ok(Some(lease)) => {
                     let start = std::time::Instant::now();
-                    let generation = tokio::time::timeout(
+                    let (generation, pressure) = track_report_pressure(tokio::time::timeout(
                         Duration::from_secs(self.store.budgets.report_seconds),
                         self.generate(&lease),
-                    )
+                    ))
                     .await;
                     let failure_class = match &generation {
                         Err(_) => "deadline",
@@ -55,6 +55,22 @@ impl MetricsWorkers {
                     let result = generation.unwrap_or(Err(MetricsError::Unavailable));
                     let generation_ms = start.elapsed().as_millis() as u64;
                     let digest = report_hash(&lease.report.report_id);
+                    if pressure && matches!(result, Err(MetricsError::Busy)) {
+                        match self.store.defer_for_pressure(&lease).await {
+                            Ok(true) => {
+                                tracing::info!(report_hash = %digest, generation_ms,
+                                    "sandbox report deferred after pool pressure");
+                                continue;
+                            }
+                            Err(error) => {
+                                // The write may already have committed. Let the fenced
+                                // lease expire instead of publishing an ambiguous failure.
+                                tracing::warn!(%error, "sandbox report deferral unconfirmed");
+                                continue;
+                            }
+                            Ok(false) => {}
+                        }
+                    }
                     if let Err(error) = &result {
                         tracing::warn!(error=%error, "sandbox report generation failed");
                     }

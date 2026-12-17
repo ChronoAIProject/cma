@@ -1,10 +1,15 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import type { CmaWebClient } from '../api/client';
 import { useAgentAccess } from './agentAccess';
 import { useOwnerViews } from './retainedOwnerViews';
 import { useOpeningPreparation } from '../agent/useOpeningPreparation';
 import { useIdentityUncertain } from '../auth/context';
+import { clearOwnerDrafts } from '../agent/draftStorage';
 import { parseRoute, type AppRouter } from '../routing/routes';
+import { useQuerySession } from '../data/queryIdentity';
+import { usePageFocused } from '../data/pageFocus';
+import { useFileSaveOwner } from '../data/agentFiles/save';
+import { useFileDownloadNotice } from './useFileDownloadNotice';
 
 /** Keep personal routing and retained origin data inside the same access boundary. */
 export function useConsoleAgentAccess(
@@ -14,68 +19,84 @@ export function useConsoleAgentAccess(
   authEpoch: number,
   navigate: AppRouter['navigate'],
   visible: boolean,
+  authorityObservation?: Parameters<typeof useAgentAccess>[4],
 ) {
   const ownerViews = useOwnerViews();
   const authority = useMemo(() => ({ client, authEpoch }), [client, authEpoch]);
-  const agentAccess = useAgentAccess(client.resourceViews, agentId, viewerId, authority);
-  const denied =
-    agentAccess.state.status === 'error' &&
-    (agentAccess.state.httpStatus === 403 || agentAccess.state.httpStatus === 404);
+  const agentAccess = useAgentAccess(
+    client.resourceViews,
+    agentId,
+    viewerId,
+    authority,
+    authorityObservation,
+    visible,
+  );
   const identityUncertain = useIdentityUncertain();
-  const mayRedirect = visible && !identityUncertain;
+  const hasCurrentIdentity = visible && !identityUncertain;
+  const accessStatus =
+    agentAccess.state.status === 'error' && !agentAccess.state.transient
+      ? agentAccess.state.httpStatus
+      : undefined;
+  const taskUnavailable = hasCurrentIdentity && (accessStatus === 403 || accessStatus === 404);
+  const fileSaves = useFileSaveOwner();
+  const clearAgentSaves = fileSaves?.clearAgent;
+  const withdrawAgentSaves = fileSaves?.withdraw;
+  const accessRefused = agentAccess.state.status === 'error' && !agentAccess.state.transient;
+  const accessShared =
+    agentAccess.state.status === 'ready' && agentAccess.state.value.detail.access === 'shared';
+  useLayoutEffect(() => {
+    if (identityUncertain || agentId === undefined) return;
+    if (accessRefused) clearAgentSaves?.(agentId);
+    else if (accessShared && client.files)
+      withdrawAgentSaves?.({ client: client.files, agentId, viewerId, shared: false }, 'withdrawn');
+  }, [
+    accessRefused,
+    accessShared,
+    agentId,
+    clearAgentSaves,
+    client.files,
+    identityUncertain,
+    viewerId,
+    withdrawAgentSaves,
+  ]);
+
   useEffect(() => {
-    if (import.meta.env.VITE_DENIED_AGENT_HOME_ENABLED !== 'true' || !mayRedirect || !denied)
+    if (
+      import.meta.env.VITE_DENIED_AGENT_HOME_ENABLED !== 'true' ||
+      !hasCurrentIdentity ||
+      accessStatus !== 410
+    )
       return;
     // The retained Agent view can receive a refusal while another service is active.
     const current = parseRoute(window.location.pathname);
     if (current.kind === 'agent' && current.agentId === agentId)
       navigate({ kind: 'agent_manager' }, { replace: true });
-  }, [agentId, denied, mayRedirect, navigate]);
+  }, [agentId, accessStatus, hasCurrentIdentity, navigate]);
   const downloadScope = useMemo(
     () => ({ authority, agentId, viewerId }),
     [authority, agentId, viewerId],
   );
-  const [downloadNotice, setDownloadNotice] = useState<{
-    scope: typeof downloadScope;
-    attempt?: object;
-    message?: string;
-  }>({ scope: downloadScope });
-  if (downloadNotice.scope !== downloadScope) setDownloadNotice({ scope: downloadScope });
-  const beginDownload = useCallback(() => {
-    const attempt = {};
-    setDownloadNotice((current) =>
-      current.scope === downloadScope ? { scope: downloadScope, attempt } : current,
-    );
-    return (message: string) => {
-      setDownloadNotice((current) =>
-        current.scope === downloadScope && current.attempt === attempt
-          ? { scope: downloadScope, message }
-          : current,
-      );
-    };
-  }, [downloadScope]);
+  const session = useQuerySession();
+  const pageFocused = usePageFocused();
+  const accessLost =
+    (agentAccess.state.status === 'error' && !agentAccess.state.transient) ||
+    (agentAccess.state.status === 'ready' &&
+      (agentAccess.state.value.detail.access !== 'shared' ||
+        agentAccess.state.value.access?.capabilities.includes('view_files') !== true));
+  const { notice, beginDownload, clear } = useFileDownloadNotice(downloadScope, accessLost);
   const reload = agentAccess.reload;
-  const onFileAccessChanged = useCallback(
-    (message?: string) => {
-      if (message)
-        setDownloadNotice((current) =>
-          current.scope === downloadScope ? { scope: downloadScope, message } : current,
-        );
-      reload();
-    },
-    [downloadScope, reload],
-  );
+  const onFileAccessChanged = useCallback(() => {
+    clear();
+    reload();
+  }, [clear, reload]);
   // A returning personal view already owns a transport. Its reopen path checks
   // identity itself; preparing another selection would add competing reads.
   const [opening, setOpening] = useState({
-    client,
-    agentId,
-    viewerId,
+    scope: downloadScope,
     retained: agentAccess.personalReady,
   });
-  if (opening.client !== client || opening.agentId !== agentId || opening.viewerId !== viewerId)
-    setOpening({ client, agentId, viewerId, retained: agentAccess.personalReady });
-  const accessUncertain = agentAccess.personalReadOnly;
+  if (opening.scope !== downloadScope)
+    setOpening({ scope: downloadScope, retained: agentAccess.personalReady });
   useEffect(() => {
     if (
       agentId !== undefined &&
@@ -89,6 +110,15 @@ export function useConsoleAgentAccess(
     agentAccess.state.status === 'ready' && agentAccess.state.value.detail.access === 'shared'
       ? agentAccess.state.value.detail
       : undefined;
+  const [previousSharedScope, setPreviousSharedScope] = useState<typeof downloadScope>();
+  const checking =
+    agentAccess.state.status === 'loading' ||
+    (agentAccess.state.status === 'error' && agentAccess.state.transient === true);
+  const sharedPanel = shared !== undefined || (checking && previousSharedScope === downloadScope);
+  const sharedScope = sharedPanel ? downloadScope : undefined;
+  if (sharedScope !== previousSharedScope) setPreviousSharedScope(sharedScope);
+  const accessUncertain =
+    !visible || identityUncertain || agentAccess.personalReadOnly || (!shared && sharedPanel);
   const personalAgentId =
     client.resourceViews === undefined || agentAccess.personalReady ? agentId : undefined;
   const detail = agentAccess.state.status === 'ready' ? agentAccess.state.value.detail : undefined;
@@ -98,20 +128,51 @@ export function useConsoleAgentAccess(
     agentId,
     viewerId,
     personalAgentId !== undefined && !accessUncertain,
-    opening.retained ||
+    !visible ||
+      opening.retained ||
       shared !== undefined ||
       agentAccess.state.status === 'error' ||
       (client.resourceViews !== undefined && detail === undefined) ||
       retired,
     agentAccess.personalLineage,
+    authEpoch,
   );
+  const showDownloadNotice =
+    visible &&
+    pageFocused &&
+    session.ready &&
+    session.signal !== undefined &&
+    !session.signal.aborted &&
+    session.subject === viewerId &&
+    session.epoch === authEpoch &&
+    (shared !== undefined || (agentAccess.state.status === 'error' && agentAccess.state.transient));
   const fileDownload = {
-    message: downloadNotice.scope === downloadScope ? downloadNotice.message : undefined,
-    dismiss: () =>
-      setDownloadNotice((current) =>
-        current === downloadNotice ? { scope: downloadScope } : current,
-      ),
+    notice: showDownloadNotice ? notice : undefined,
     sidePanel: { beginFileDownload: beginDownload, onAccessChanged: onFileAccessChanged },
   };
-  return { agentAccess, accessUncertain, shared, personalAgentId, fileDownload };
+  const canKeepPersonalView = personalAgentId !== undefined && !identityUncertain;
+  return {
+    agentAccess,
+    taskUnavailable,
+    accessUncertain,
+    canKeepPersonalView,
+    recheckingPersonalView:
+      visible &&
+      canKeepPersonalView &&
+      agentAccess.personalReadOnly &&
+      agentAccess.state.status === 'loading',
+    shared,
+    sharedPanel,
+    personalAgentId,
+    fileDownload,
+    selectedAgent: agentId,
+  };
+}
+
+export function leaveDeletedAgent(owner: string, navigate: AppRouter['navigate']) {
+  try {
+    clearOwnerDrafts(owner);
+  } finally {
+    navigate({ kind: 'home' });
+  }
 }

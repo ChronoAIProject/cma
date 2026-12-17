@@ -15,9 +15,10 @@ import type { OperatorClient } from './client';
 import { operatorFailure } from './failure';
 import { useWarmPools } from '../data/operator';
 import { FailureNotice } from './records';
+import { warmPoolsLabel } from './settingsSections';
 import { WarmPoolCreate } from './WarmPoolCreate';
 import { WarmPoolRuntime } from './WarmPoolRuntime';
-import './WarmPools.css';
+import styles from './WarmPools.module.css';
 
 function selectablePool(list: WarmPoolList, machine: boolean): WarmPoolView | null | undefined {
   if (!list.available) return undefined;
@@ -82,6 +83,7 @@ export function WarmPools({ client }: { readonly client: OperatorClient }) {
         value: 'standard' as const,
         label: 'Standard runtime',
         image: standardImage,
+        version: data.runtime_versions?.find((release) => release.image === standardImage)?.version,
         selected: standard,
       });
     if (machineImage)
@@ -89,21 +91,16 @@ export function WarmPools({ client }: { readonly client: OperatorClient }) {
         value: 'machine' as const,
         label: 'Shared desktop runtime',
         image: machineImage,
+        version: data.runtime_versions?.find((release) => release.image === machineImage)?.version,
         selected: machine,
       });
   }
   const changed = (pool: WarmPoolView) => void read.accept(pool);
   return (
-    <section className="warm-pools" aria-label="Warm pools">
-      <header className="warm-pool-header">
-        <div>
-          <h2>Warm pools</h2>
-          <p className="operator-notice">
-            Agent Manager reports the selected pool, its resources and its available spares for each
-            runtime.
-          </p>
-        </div>
-        <ActionButton action={refresh} icon={<IconRefreshOutline16 />}>
+    <section className={styles.pools} aria-label={warmPoolsLabel}>
+      <header className={styles.header}>
+        <h2>{warmPoolsLabel}</h2>
+        <ActionButton variant="outline" size="sm" action={refresh} icon={<IconRefreshOutline16 />}>
           Refresh pools
         </ActionButton>
         {initialLoading && (
