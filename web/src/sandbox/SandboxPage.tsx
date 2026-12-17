@@ -32,6 +32,7 @@ import type { TreeAction, TreePermissions } from '../shell/Tree';
 import { Button } from '../ui/Button';
 import { IconPauseOutline16, IconPlayOutline16 } from '../ui/icons';
 import { MoreActions } from '../ui/MoreActions';
+import { SandboxActionsAnchor } from './SandboxActionsAnchor';
 import { sandboxCreateReason, sandboxHeaderMenu } from './sandboxHeaderActions';
 import {
   canResumeSandbox,
@@ -77,7 +78,11 @@ export function SandboxPage({
   readonly permissions: TreePermissions;
   readonly busy: boolean;
   readonly lifecycleBusy?: boolean;
-  readonly onAction: (action: TreeAction, eligibility?: AbortSignal) => void;
+  readonly onAction: (
+    action: TreeAction,
+    eligibility?: AbortSignal,
+    getReturnFocus?: () => HTMLElement | null,
+  ) => void;
   readonly onNavigate: (route: AppRoute) => void;
   readonly viewerId?: string;
   readonly accessUncertain?: boolean;
@@ -158,6 +163,8 @@ export function SandboxPage({
     return () => resumeCheck?.controller.abort();
   }, [canResume, request, resumeCheck]);
   const runtimePanel = useRef<HTMLDivElement>(null);
+  const localActionsAnchor = useRef<HTMLButtonElement>(null);
+  const moreActions = useContext(SandboxActionsAnchor) ?? localActionsAnchor;
   const sharingClient = stale ? undefined : client.resourceViews;
   const sharingAllowed = useSharingAllowed(sharingClient, { kind: 'sandbox', id: sandboxId });
   // Opened for one client, so a changed or withdrawn client closes the dialog.
@@ -424,13 +431,19 @@ export function SandboxPage({
               </Button>
             ) : null}
             <MoreActions
+              anchorRef={moreActions}
               size="responsive"
               items={sandboxHeaderMenu(sandbox, permissions, actionContext, sharingAllowed)}
               onSelect={(id) => {
                 if (id === 'new_agent')
                   onAction({ kind: 'new_agent', sandboxId, sandboxLabel: sandbox.name });
                 else if (id === 'new_workspace') onAction({ kind: 'new_workspace', sandboxId });
-                else if (id === 'delete_sandbox') onAction({ kind: 'delete_sandbox', sandboxId });
+                else if (id === 'delete_sandbox')
+                  onAction(
+                    { kind: 'delete_sandbox', sandboxId },
+                    undefined,
+                    () => moreActions.current,
+                  );
                 else if (id === 'sharing') setSharingFor(sharingClient);
                 else if (id === 'machine') selectTab('machine');
               }}

@@ -3,6 +3,8 @@ import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { QueryIdentity } from '../data/queryIdentity';
 import { needsNavigationConfirmation, requestNavigation } from '../routing/navigationGuard';
+import { ServiceBody } from '../services/ServiceBody';
+import { deferred } from '../data/testing/deferred.test-support';
 import { renderWithQueryClient as render } from '../test/query';
 import { PlatformSettings } from './PlatformSettings';
 import { openSettingsEditors } from '../test/settingsTestSupport';
@@ -35,6 +37,35 @@ it('protects Settings edits until save succeeds', async () => {
   await waitFor(() => expect(screen.getByText(/Settings saved at revision/)).toBeVisible());
   expect(needsNavigationConfirmation(destination)).toBe(false);
   expect(warnsOnReload()).toBe(false);
+});
+
+it('pauses navigation warnings when leaving Platform Settings during a pending save', async () => {
+  const user = userEvent.setup();
+  const pending = deferred<typeof stored>();
+  const client = operatorClient();
+  client.admin.replaceSettings.mockReturnValue(pending.promise);
+  const view = (visible: boolean) => (
+    <ServiceBody visible={visible}>
+      <PlatformSettings client={client} />
+    </ServiceBody>
+  );
+  const { rerender } = render(view(true));
+  await user.click(await screen.findByRole('button', { name: 'Save settings' }));
+  expect(warnsOnReload()).toBe(true);
+
+  await act(() => requestNavigation(destination, () => rerender(view(false))));
+  await user.click(screen.getByRole('button', { name: 'Leave without saving' }));
+  expect(needsNavigationConfirmation({ url: '/event-gateway', state: null })).toBe(false);
+  expect(warnsOnReload()).toBe(false);
+
+  await act(() => pending.reject(new Error('Disconnected')));
+  expect(needsNavigationConfirmation({ url: '/event-gateway', state: null })).toBe(false);
+  expect(warnsOnReload()).toBe(false);
+
+  rerender(view(true));
+  expect(await screen.findByText(/Your draft is retained/)).toBeVisible();
+  expect(needsNavigationConfirmation(destination)).toBe(true);
+  expect(warnsOnReload()).toBe(true);
 });
 
 it('protects an unconfirmed clean write until explicit discard', async () => {

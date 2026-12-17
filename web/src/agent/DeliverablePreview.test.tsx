@@ -192,8 +192,8 @@ it('renders Markdown without activating untrusted links, images, HTML or SVG', a
   expect(panel().queryByRole('link')).toBeNull();
   expect(panel().queryByRole('img')).toBeNull();
   expect(
-    screen
-      .getByRole('complementary', { name: 'Deliverable preview' })
+    panel()
+      .getByRole('region', { name: 'Preview content' })
       .querySelector('script, svg, iframe, object, embed'),
   ).toBeNull();
 });

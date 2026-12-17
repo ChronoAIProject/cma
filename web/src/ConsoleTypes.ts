@@ -1,6 +1,7 @@
 import type { User } from './auth/types';
 import type { AppRoute, AppRouter } from './routing/routes';
 import type { CreateAction } from './ResourceActions';
+import type { useDeletionNoticeReconciliation } from './useDeletionNoticeReconciliation';
 
 export interface ConsoleProps {
   readonly user: User;
@@ -15,3 +16,8 @@ export interface ConsoleProps {
   readonly onCreate?: (action: CreateAction) => void;
   readonly hierarchyRevision?: number;
 }
+
+export type ConsoleContentProps = ConsoleProps &
+  Pick<ReturnType<typeof useDeletionNoticeReconciliation>, 'settlements' | 'selectedRetired'> & {
+    readonly retirementPending?: boolean;
+  };

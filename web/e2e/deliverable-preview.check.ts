@@ -249,7 +249,8 @@ for (const width of [1440, 390]) {
           expect(await image.evaluate((element: HTMLImageElement) => element.naturalWidth)).toBe(1);
         }
         expect(await preview.locator('script, iframe, object, embed, a[href]').count()).toBe(0);
-        await expect(preview.locator('svg')).toHaveCount(name === 'pixel.png' ? 1 : 0);
+        const content = preview.getByRole('region', { name: 'Preview content', exact: true });
+        await expect(content.locator('svg')).toHaveCount(name === 'pixel.png' ? 1 : 0);
         if (name === 'pixel.png') {
           await expect(
             preview.getByRole('button', { name: 'Open full-screen image' }).locator('svg'),
@@ -332,3 +333,147 @@ test('keeps the saved editor across Screen and a compact layout after closing', 
   expect(await readStoredNotes(page)).toBe('Confirmed through layout change');
   expect(control.saveAborts).toBe(0);
 });
+
+for (const width of [1440, 390]) {
+  for (const theme of ['light', 'dark']) {
+    test(`Markdown deliverable keeps its extension and one scrollable surface at ${width}px in ${theme}`, async ({
+      page,
+      baseURL,
+    }, info) => {
+      const name =
+        '中文项目交付说明和实施计划以及跨团队审核验收和后续工作记录附录范围风险与维护指南.md';
+      const heading = '项目交付说明';
+      const code = 'const reviewSummary = ' + 'reviewStep'.repeat(35) + ';';
+      const inline = '0123456789abcdef'.repeat(5);
+      const link = 'https://example.invalid/' + 'review-notes'.repeat(15);
+      const table = [
+        Array.from({ length: 16 }, (_, index) => `Column ${index + 1}`),
+        Array(16).fill('---'),
+        Array(16).fill('Review complete'),
+      ]
+        .map((cells) => `| ${cells.join(' | ')} |`)
+        .join('\n');
+      const body = Buffer.from(
+        `# ${heading}\n\n## 实施计划\n\n长代码示例 \`${inline}\`\n\n` +
+          `\`\`\`js\n${code}\n\`\`\`\n\n[${link}](${link})\n\n${table}\n\n` +
+          '请核对交付范围及后续工作。\n\n'.repeat(65) +
+          '## 审核结束\n',
+      );
+      await page.setViewportSize({ width, height: width === 1440 ? 900 : 844 });
+      await page.addInitScript((mode) => localStorage.setItem('cma:appearance', mode), theme);
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      const { boundary } = await previewBoundary(page, baseURL!, [[name, body]], {
+        kind: 'document',
+        id: `doc_${'c'.repeat(32)}`,
+        revision: 1,
+      });
+      await page.goto(agentPath);
+      await page.getByText('Verified deliveries.', { exact: true }).scrollIntoViewIfNeeded();
+      const opener = page.getByRole('button', { name: `Preview ${name}`, exact: true });
+      await expect(opener).toBeVisible();
+      await opener.focus();
+      await opener.press('Enter');
+      const preview = page.getByRole('complementary', { name: 'Deliverable preview' });
+      const title = preview.getByRole('heading', { name, exact: true });
+      const content = preview.getByRole('heading', { name: heading, exact: true });
+      const download = preview.getByRole('button', { name: `Download ${name}`, exact: true });
+      const close = preview.getByRole('button', { name: 'Close preview', exact: true });
+      await expect(content).toBeVisible();
+      await expect(close).toBeFocused();
+      await page.evaluate(() => document.fonts.ready.then(() => undefined));
+      const top = (await content.boundingBox())!.y - (await preview.boundingBox())!.y;
+      const geometry = await preview.evaluate((panel) => {
+        const header = panel.firstElementChild;
+        const body = header?.nextElementSibling;
+        if (!header || !body) throw new Error('Preview layout is missing');
+        const start = body.querySelector('h2');
+        if (!start?.parentElement) throw new Error('Document heading is missing');
+        return {
+          headerHeight: header.getBoundingClientRect().height,
+          textStartY: start.parentElement.getBoundingClientRect().top,
+          headingY: start.getBoundingClientRect().top,
+          previewOverflow: panel.scrollWidth - panel.clientWidth,
+          bodyOverflow: body.scrollWidth - body.clientWidth,
+          pageOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        };
+      });
+      await info.attach('preview geometry', {
+        body: JSON.stringify({ width, theme, top, ...geometry }),
+        contentType: 'application/json',
+      });
+      const captures = process.env.CMA_MARKDOWN_PREVIEW_CAPTURES;
+      if (captures)
+        await page.screenshot({
+          path: `${captures}/${width}-${theme}.png`,
+          animations: 'disabled',
+        });
+
+      const focusRing = await close.evaluate((button) => {
+        const bounds = button.getBoundingClientRect();
+        const style = window.getComputedStyle(button);
+        const outset =
+          Number.parseFloat(style.outlineWidth) + Number.parseFloat(style.outlineOffset);
+        return { style: style.outlineStyle, top: bounds.top - outset };
+      });
+      expect(focusRing.style).toBe('solid');
+      expect(focusRing.top).toBeGreaterThanOrEqual(0);
+      await expect(title).toHaveAttribute('title', name);
+      const header = preview.locator('header').filter({
+        has: page.getByRole('heading', { name, exact: true }),
+      });
+      await expect(header.getByText('Document revision 1')).toBeVisible();
+      await expect(header.getByText('.md', { exact: true })).toBeInViewport();
+      await expect(
+        header.getByRole('button', { name: `Download ${name}`, exact: true }),
+      ).toBeVisible();
+      await expect(
+        header.getByRole('button', { name: 'Close preview', exact: true }),
+      ).toBeVisible();
+      await expect(preview.getByText('Ready to download', { exact: true })).toHaveCount(0);
+      expect(top).toBeLessThan(100);
+      expect(geometry).toMatchObject({ previewOverflow: 0, bodyOverflow: 0, pageOverflow: 0 });
+      expect(geometry.headerHeight).toBeLessThanOrEqual(49);
+      for (const text of [inline, link]) {
+        const rendered = preview.getByText(text, { exact: true });
+        expect(
+          await rendered.evaluate((element) => element.getClientRects().length),
+        ).toBeGreaterThan(1);
+      }
+      await expect(preview.getByRole('link')).toHaveCount(0);
+      const block = preview.locator('pre').filter({ hasText: code });
+      await expect(block).toBeVisible();
+      expect(await block.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(
+        true,
+      );
+      await preview.getByRole('button', { name: 'Copy code' }).focus();
+      await page.keyboard.press('Tab');
+      await expect(block).toBeFocused();
+      await page.keyboard.press('ArrowRight');
+      await expect.poll(() => block.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
+      const tableScroll = preview.getByRole('table').locator('..');
+      expect(
+        await tableScroll.evaluate((element) => element.scrollWidth > element.clientWidth),
+      ).toBe(true);
+      await tableScroll.focus();
+      await expect(tableScroll).toBeFocused();
+      await page.keyboard.press('ArrowRight');
+      await expect
+        .poll(() => tableScroll.evaluate((element) => element.scrollLeft))
+        .toBeGreaterThan(0);
+      await expect(preview.getByRole('heading', { name: '审核结束' })).not.toBeInViewport();
+      await preview.getByRole('heading', { name: '审核结束' }).scrollIntoViewIfNeeded();
+      await expect(preview.getByRole('heading', { name: '审核结束' })).toBeInViewport();
+      await expect(close).toBeInViewport();
+
+      const downloaded = page.waitForEvent('download');
+      await download.click();
+      const file = await downloaded;
+      expect(file.suggestedFilename()).toBe(name);
+      expect(await readFile((await file.path())!)).toEqual(body);
+      await page.keyboard.press('Escape');
+      await expect(preview).not.toBeVisible();
+      await expect(opener).toBeFocused();
+      expect(boundary.unexpected).toEqual([]);
+    });
+  }
+}
