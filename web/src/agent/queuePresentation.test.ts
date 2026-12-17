@@ -166,7 +166,7 @@ it('shows the confirmed edit in the matching optimistic message after a stale qu
     receipt: { commandId: 'b', responseId: 'resp_other' },
   };
   expect(queuePresentation(active('b'), [otherResponse], control).messages).toEqual([
-    { ...otherResponse, queued: false },
+    otherResponse,
   ]);
 });
 

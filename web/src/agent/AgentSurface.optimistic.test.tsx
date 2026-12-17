@@ -152,9 +152,11 @@ it('preserves the draft and original request through a lost acknowledgement, rel
   const recover = await screen.findByRole('button', { name: 'Recover pending request' });
   h.inputReceipt.mockImplementationOnce(async () => json(status(1, 'completed')));
   fireEvent.click(recover);
-  await waitFor(() =>
-    expect(screen.getByText('Sent', { selector: '.message__delivery' })).toBeInTheDocument(),
-  );
+  await waitFor(() => expect(recover).not.toBeInTheDocument());
+  await act(async () => {
+    h.durable(1, { type: 'turn_started', turn_sequence: 1 }, binding);
+    h.durable(2, { type: 'message', role: 'user', content: 'Immediate local message' });
+  });
   expect(h.post).toHaveBeenCalledOnce();
   expect(h.inputReceipt.mock.calls.length).toBeGreaterThan(reads);
   for (const [lookup] of h.inputReceipt.mock.calls) {

@@ -2,6 +2,7 @@ import type { V2CommandStatus } from '@cma/client';
 
 export const queuedOutcomeText = {
   unknown: 'Message status could not be confirmed. Refresh status.',
+  checking: 'Checking status',
   waiting: undefined,
   starting: undefined,
   review: 'Needs review',

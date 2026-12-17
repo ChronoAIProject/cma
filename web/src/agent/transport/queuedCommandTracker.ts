@@ -10,6 +10,7 @@ import {
   applyConfirmedQueueEdits,
   confirmedQueueEdits,
   mergeQueueRow,
+  savedWaitingRows,
   type KnownCommand,
 } from './queuedCommandText';
 import { matchRecordedQueueInput, queueSnapshot } from './queuedCommandPresentation';
@@ -26,6 +27,7 @@ const queueError = 'The message queue could not be refreshed. Your messages are 
 
 export class QueuedCommandTracker {
   private readonly known = new Map<string, KnownCommand>();
+  private savedRows?: readonly QueuedInputRow[];
   private generation = 0;
   private cursor = 0;
   private discoveryRetryAt = 0;
@@ -197,8 +199,13 @@ export class QueuedCommandTracker {
     }
   }
 
+  restore() {
+    if (this.savedRows === undefined) this.savedRows = savedWaitingRows(this.session.journal);
+    return this.snapshot();
+  }
+
   snapshot() {
-    return queueSnapshot(this.known, this.storageError ?? this.discoveryError);
+    return queueSnapshot(this.known, this.storageError ?? this.discoveryError, this.savedRows);
   }
 
   refresh(mode: 'background' | 'user' | 'retry' = 'background') {
@@ -313,6 +320,7 @@ export class QueuedCommandTracker {
             if (entry.present && !removals.some((intent) => intent.commandId === entry.commandId))
               entry.due = 0;
           }
+          this.savedRows = [];
           this.retire(quiet, listed);
           this.discoveryError = undefined;
           this.discoveryFailures = 0;

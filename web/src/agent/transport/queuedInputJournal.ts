@@ -71,7 +71,11 @@ function parseManaged(value: unknown): ManagedQueuedCommand {
         outcome:
           outcome &&
           outcome.kind !== 'unknown' &&
-          (delivered || outcome.terminal || queueAttention(outcome.kind))
+          (delivered ||
+            outcome.terminal ||
+            outcome.kind === 'waiting' ||
+            outcome.kind === 'starting' ||
+            queueAttention(outcome.kind))
             ? { kind: outcome.kind, terminal: outcome.terminal }
             : undefined,
       };

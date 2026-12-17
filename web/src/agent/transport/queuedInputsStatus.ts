@@ -24,6 +24,7 @@ export interface QueuedInputRow {
   readonly pendingEdit?: string;
 }
 export interface QueuedInputsControl {
+  readonly observing?: boolean;
   readonly items: readonly QueuedInputRow[];
   readonly outcomes: readonly QueuedInputOutcome[];
   readonly confirmedEdits?: ReadonlyMap<string, ConfirmedQueuedEdit>;
@@ -65,7 +66,7 @@ export function useQueuedInputs(
     [session, epoch],
   );
   const lifetime = useMemo(
-    () => (enabled && tracker ? { tracker } : undefined),
+    () => (enabled && tracker ? { tracker, initial: tracker.restore() } : undefined),
     [tracker, enabled],
   );
   const [stored, setStored] = useState<{
@@ -107,7 +108,7 @@ export function useQueuedInputs(
     requestRevision,
     reconnectRevision,
   });
-  const current = lifetime && stored?.lifetime === lifetime ? stored.view : undefined;
+  const current = stored?.lifetime === lifetime ? stored?.view : lifetime?.initial;
   const bump = useCallback(
     () =>
       setOperations({
@@ -404,6 +405,7 @@ export function useQueuedInputs(
   const reviews = review ? [review] : (discovery?.reviews ?? []);
   const reviewedIds = new Set(reviews.map((item) => item.commandId));
   return {
+    observing: lifetime !== undefined,
     managedCommandIds: enabled ? (current?.managedCommandIds ?? new Set()) : new Set(),
     confirmedEdits: enabled ? current?.confirmedEdits : undefined,
     outcomes: reviews.length

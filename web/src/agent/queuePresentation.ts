@@ -46,10 +46,10 @@ export function queuePresentation(
 ) {
   const command = (message: OptimisticMessage) =>
     message.receipt && 'commandId' in message.receipt ? message.receipt.commandId : undefined;
-  const active =
-    conversation.activeRunId === String(conversation.responseBinding?.turnSequence)
-      ? conversation.responseBinding?.commandId
-      : undefined;
+  const binding = conversation.responseBinding;
+  const active = conversation.activeRunId === String(binding?.turnSequence) ? binding : undefined;
+  const isActive = (item: { commandId: string; responseId: string }) =>
+    item.commandId === active?.commandId && item.responseId === active.responseId;
   const delivered = new Map(
     conversation.messages
       .filter((message) => message.role === 'user')
@@ -116,7 +116,7 @@ export function queuePresentation(
       ((awaitingReceipt === undefined ||
         awaitingReceipt.queueBeforeSend!.includes(item.commandId)) &&
         !direct.has(item.commandId) &&
-        item.commandId !== active &&
+        !isActive(item) &&
         !delivered.has(item.commandId)),
   );
   // Keep immediate sends visible until their user frame arrives. An omitted
@@ -136,7 +136,7 @@ export function queuePresentation(
         outcome.kind === 'uncertain' ||
         (outcome.terminal && outcome.kind !== 'completed') ||
         (!delivered.has(outcome.commandId) &&
-          (outcome.commandId !== active || outcome.input === undefined) &&
+          (!isActive(outcome) || outcome.input === undefined) &&
           !direct.has(outcome.commandId) &&
           (!accepted.has(outcome.commandId) ||
             (outcome.kind === 'unknown' &&
@@ -144,8 +144,37 @@ export function queuePresentation(
               accepted.get(outcome.commandId)?.queued === true)))),
   );
   const represented = new Set([...items, ...outcomes].map((entry) => entry.commandId));
+  const unconfirmed = new Set<string>();
+  for (const message of messages) {
+    const receipt = message.receipt;
+    if (!message.restored || !receipt || !('commandId' in receipt)) continue;
+    const { commandId, responseId } = receipt;
+    const observation = queue?.outcomes.find(
+      (item) => item.commandId === commandId && item.responseId === responseId,
+    );
+    const started = isActive(receipt) || observation?.kind === 'running';
+    if (started) continue;
+    unconfirmed.add(message.id);
+    if (
+      queue?.observing &&
+      ![...items, ...outcomes].some(
+        (item) => item.commandId === commandId && item.responseId === responseId,
+      ) &&
+      !observation?.terminal &&
+      delivered.get(commandId)?.responseId !== responseId
+    ) {
+      outcomes.push({
+        commandId,
+        responseId,
+        input: message.content,
+        kind: 'checking',
+        terminal: false,
+      });
+    }
+  }
   const visible = messages
     .filter((message) => {
+      if (unconfirmed.has(message.id)) return false;
       const id = command(message);
       return id === undefined || (!represented.has(id) && !delivered.has(id));
     })
@@ -154,22 +183,21 @@ export function queuePresentation(
       if (!receipt || !('commandId' in receipt)) return message;
       const edit = queue?.confirmedEdits?.get(receipt.commandId);
       const content = edit?.responseId === receipt.responseId ? edit.text : message.content;
-      const queued = receipt.commandId === active ? false : message.queued;
+      const queued = isActive(receipt) || message.restored ? false : message.queued;
       return content === message.content && queued === message.queued
         ? message
         : { ...message, content, queued };
     });
   // A restored queue entry can start before its durable user-message frame arrives.
   const starting = [...rows, ...(queue?.outcomes ?? [])].find(
-    (item) =>
-      item.commandId === active && item.input !== undefined && !recovering.has(item.commandId),
+    (item) => isActive(item) && item.input !== undefined && !recovering.has(item.commandId),
   );
   if (
     starting &&
     !represented.has(starting.commandId) &&
     (pending === undefined || pending.queueBeforeSend!.includes(starting.commandId)) &&
-    !delivered.has(active) &&
-    !visible.some((message) => command(message) === active)
+    !delivered.has(starting.commandId) &&
+    !visible.some((message) => command(message) === starting.commandId)
   )
     visible.push({
       id: `starting:${starting.commandId}`,

@@ -25,7 +25,11 @@ export function matchRecordedQueueInput(
   };
 }
 
-export function queueSnapshot(known: ReadonlyMap<string, KnownCommand>, error?: string) {
+export function queueSnapshot(
+  known: ReadonlyMap<string, KnownCommand>,
+  error?: string,
+  savedRows: readonly QueuedInputRow[] = [],
+) {
   const items: QueuedInputRow[] = [];
   const outcomes: QueuedInputOutcome[] = [];
   let unresolvedIdentity = false;
@@ -43,7 +47,18 @@ export function queueSnapshot(known: ReadonlyMap<string, KnownCommand>, error?: 
     else if (!entry.delivered && !quietOutcome(entry.outcome)) unresolvedIdentity = true;
   }
   return {
-    items,
+    items: [
+      ...items,
+      ...savedRows.filter(({ commandId }) => {
+        const entry = known.get(commandId);
+        return (
+          !entry ||
+          (!entry.present &&
+            !entry.delivered &&
+            ['waiting', 'unknown'].includes(entry.outcome.kind))
+        );
+      }),
+    ],
     outcomes,
     confirmedEdits: confirmedQueueEdits(known.values()),
     managedCommandIds: new Set(known.keys()),

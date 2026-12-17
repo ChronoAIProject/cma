@@ -12,6 +12,7 @@ export interface OptimisticMessage {
   readonly receipt?: MessageAcceptance;
   readonly key?: string;
   readonly queued?: boolean;
+  readonly restored?: true;
   readonly queueBeforeSend?: readonly string[];
   readonly source?: 'steer' | 'interrupt';
 }
@@ -111,6 +112,7 @@ export function useOptimisticMessages(
               content: restoredInput(previous.receipt, previous.input),
               state: 'accepted' as const,
               receipt: previous.receipt ?? undefined,
+              ...(session && !source && { restored: true as const }),
               source,
             },
           ]
@@ -214,6 +216,7 @@ export function useOptimisticMessages(
             content: restoredInput(record.receipt, record.input),
             state: record.state === 'pending' ? ('unconfirmed' as const) : ('accepted' as const),
             receipt: record.receipt ?? undefined,
+            ...(session && !source && record.state === 'accepted' && { restored: true as const }),
             source,
           },
         ]
@@ -256,7 +259,10 @@ export function useOptimisticMessages(
             message.role === 'user' &&
             row.receipt !== undefined &&
             ('commandId' in row.receipt
-              ? message.commandId === row.receipt.commandId
+              ? message.commandId === row.receipt.commandId &&
+                (!row.restored ||
+                  message.responseId === undefined ||
+                  message.responseId === row.receipt.responseId)
               : message.runId === row.receipt.runId),
         ),
     );

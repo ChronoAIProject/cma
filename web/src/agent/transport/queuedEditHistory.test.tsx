@@ -133,7 +133,7 @@ it('keeps a confirmed edit visible and locked when a reloaded queue lists an old
   ]);
 });
 
-it('uses the confirmed edit in the restored message before discovery runs', async () => {
+it('shows the saved edit as a locked queue row before discovery runs', async () => {
   const h = reconciliationHarness();
   const receipt = { commandId: 'cmd_1', responseId: 'resp_1' };
   const admission = h.journal.retain('Original message');
@@ -144,13 +144,14 @@ it('uses the confirmed edit in the restored message before discovery runs', asyn
   const conversation = conversationFromTranscript({ agentId: 'agt_1', throughSeq: 0, turns: [] });
   const scope = {};
   const hook = renderHook(() => {
-    const queue = useQueuedInputs(h.session, false, false, '0', identity);
+    const queue = useQueuedInputs(h.session, true, false, '0', identity);
     const { messages } = useOptimisticMessages(scope, true, conversation, h.session);
     return queuePresentation(conversation, messages, queue);
   });
   expect(h.list).not.toHaveBeenCalled();
-  expect(hook.result.current.messages).toMatchObject([
-    { key: admission.key, receipt, state: 'accepted', content: 'Saved edit' },
+  expect(hook.result.current.messages).toEqual([]);
+  expect(hook.result.current.items).toMatchObject([
+    { ...receipt, revision: 8, input: 'Saved edit', busy: true },
   ]);
 });
 
