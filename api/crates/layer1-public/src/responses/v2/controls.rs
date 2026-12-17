@@ -61,7 +61,8 @@ pub(super) fn decode_body(
 }
 
 #[utoipa::path(get, path = "/api/v2/agents/{agent_id}/responses/{response_id}/controls", tag = "response controls v2",
-    params(("agent_id" = String, Path), ("response_id" = String, Path)),
+    params(("agent_id" = String, Path), ("response_id" = String, Path),
+        ("Prefer" = Option<String>, Header, description = "Use cma-send-now to request support for sending queued input now.")),
     responses((status = 200, body = V2ResponseControls), (status = 401, body = serde_json::Value), (status = 403, body = serde_json::Value),
         (status = 404, body = serde_json::Value), (status = 422, body = serde_json::Value), (status = 503, body = serde_json::Value)))]
 pub(super) async fn observe(
@@ -69,6 +70,7 @@ pub(super) async fn observe(
     auth: Auth,
     opening: super::routes::Opening,
     Path((agent_id, response_id)): Path<(String, String)>,
+    headers: HeaderMap,
     query: QueryResult,
 ) -> Response {
     let Ok(auth) = auth else {
@@ -90,7 +92,10 @@ pub(super) async fn observe(
         )
         .await
     {
-        Ok(value) => Json(V2ResponseControls::from(value)).into_response(),
+        Ok(mut value) => {
+            value.send_now &= super::send_now::requested(&headers);
+            super::send_now::observation(V2ResponseControls::from(value))
+        }
         Err(value) => error::admission(value),
     }
 }
