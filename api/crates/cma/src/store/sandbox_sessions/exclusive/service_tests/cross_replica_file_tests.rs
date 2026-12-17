@@ -91,7 +91,7 @@ pub(super) fn read_marker(
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI disposable replica set"]
 async fn delivered_file_reads_from_both_replicas() {
-    use crate::agent_manager::relay::tests::{acquire, cluster};
+    use crate::agent_manager::relay::tests::{acquire, cluster, public_routes};
     use layer2_core::{
         agent_ownership::OwnershipStore,
         document_artifacts::{
@@ -214,9 +214,10 @@ async fn delivered_file_reads_from_both_replicas() {
             Arc::new(MemoryDocuments::default()),
             Arc::new(MemoryDocumentBlobs::default()),
         );
-        layer1_public::rest::answer_deliverables_router(crate::composition::deliverables(
-            store, "fixture", reads, access, documents, adapter,
-        ))
+        let routes = layer1_public::rest::answer_deliverables_router(
+            crate::composition::deliverables(store, "fixture", reads, access, documents, adapter),
+        );
+        public_routes(&members[replica].relay, routes)
     };
     let owner = &services.caller;
     let file_reads = || native.state.file_reads.load(Ordering::SeqCst);
