@@ -178,12 +178,12 @@ export async function loadV2Agent(
     return conversation;
   });
   const loadHistory = async () => {
-    const [{ detail, workspace, preview }, firstPage, head] = await Promise.all([
+    const [{ detail, workspace, preview }, firstPage, head, previewUsage] = await Promise.all([
       projections,
       firstPageRead,
       liveHead,
-      hierarchyPublished,
       onInputReady === undefined ? usageRead : undefined,
+      hierarchyPublished,
     ]);
     const usageReadyBeforeCheck = usageComplete;
     // Check authority after every early publication callback.
@@ -251,13 +251,11 @@ export async function loadV2Agent(
       // briefly resurrects old turns and makes the conversation jump backwards.
       if (!previewPublished && preview !== undefined) {
         if (onProgress !== undefined) {
-          const usage = await usageRead;
-          signal.throwIfAborted();
           pageHandoff = undefined;
           onProgress({
             detail,
             workspace,
-            conversation: { ...preview, usage },
+            conversation: { ...preview, usage: previewUsage },
             v2,
             v2Items: [],
             historyLoading: true,
@@ -289,7 +287,10 @@ export async function loadV2Agent(
   return {
     detail: history.detail,
     workspace: history.workspace,
-    conversation: { ...history.visible, usage },
+    conversation:
+      usage.throughSeq >= (history.visible.usage?.throughSeq ?? 0)
+        ? { ...history.visible, usage }
+        : history.visible,
     v2,
     v2Items: history.items,
     durableEvents: [],
