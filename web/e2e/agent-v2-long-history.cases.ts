@@ -540,6 +540,48 @@ for (const state of ['queued', 'recovery_required', 'dispatch_fenced'] as const)
   });
 }
 
+test('LOCAL keeps Stop available for the verified first turn while follow-ups are locked', async ({
+  page,
+  baseURL,
+}) => {
+  const fixture = new LocalAgentV2();
+  fixture.boundary.agent = {
+    ...fixture.boundary.agent,
+    status: 'working',
+    first_message: {
+      purpose: 'task',
+      state: 'dispatch_fenced',
+      queued_at: fixture.started,
+      turn_sequence: 1,
+    },
+  };
+  fixture.append({ type: 'turn_started', turn_sequence: 1 }, binding);
+  fixture.append({ type: 'message', role: 'assistant', content: 'Recorded partial reply.' });
+  try {
+    await fixture.route(page, baseURL!);
+    await page.goto(`/agents/${agent}`);
+    const stop = page.getByRole('button', { name: 'Stop response', exact: true });
+    await expect(stop).toBeEnabled();
+    const field = page.getByRole('textbox', { name: 'Message', exact: true });
+    await field.fill('Keep this follow-up.');
+    await expect(page.getByRole('button', { name: /^(Send|Queue) message$/ })).toBeDisabled();
+    await field.press('Control+Enter');
+    await stop.click();
+    await expect
+      .poll(() => fixture.writes.map(({ path, body }) => ({ path, body })))
+      .toEqual([
+        {
+          path: `/api/v2/agents/${agent}/responses/resp_1/controls`,
+          body: expect.objectContaining({ command: { type: 'cancel' }, turn_sequence: 1 }),
+        },
+      ]);
+    await expect(field).toHaveValue('Keep this follow-up.');
+    expect(fixture.boundary.writes).toEqual([]);
+  } finally {
+    await fixture.close(page);
+  }
+});
+
 test('LOCAL retries both history reads from preparation without repeating the first task', async ({
   page,
   baseURL,
