@@ -49,6 +49,8 @@ export const localCodes = new Map([
   ['filesystem-content-reject-invalid-max-bytes', 'invalid_file_request'],
   ['filesystem-write-reject-malformed-json', 'invalid_file_request'],
   ['admin-runtime-update-invalid-json', 'invalid_runtime_update'],
+  ['send-now-v2-invalid-revision', 'invalid_control_observation'],
+  ['send-now-v2-reject-text', 'invalid_send_now_request'],
   ['interruption-v2-invalid-revision', 'invalid_control_observation'],
   ['interruption-v2-empty-text', 'invalid_interrupt_request'],
   ['interruption-v2-whitespace-text', 'invalid_interrupt_request'],
@@ -151,6 +153,7 @@ const protectedQueries = new Map([
   ['filesystem-content-reject-unknown-query', ['owner_access']],
   ['filesystem-download-reject-unknown-query', ['owner_access']],
   ['filesystem-delete-reject-unknown-query', ['owner_access']],
+  ['send-now-v2-query', ['unexpected']],
   ['interruption-v2-query', ['unexpected']],
   ['queued-cancellation-v2-query-observe', ['unexpected']],
   ['queued-cancellation-v2-query-submit', ['unexpected']],
@@ -390,6 +393,18 @@ export function expectedRequestUrl(fixture: ContractCase): URL {
 }
 
 export function expectedProjection(fixture: ContractCase): unknown {
+  if (fixture.operation === 'GET /api/v2/agents/{agent_id}/responses/{response_id}/controls') {
+    const body = fixture.response.body as Record<string, unknown> & {
+      runtime_support: Record<string, boolean>;
+    };
+    return { ...body, runtime_support: { send_now: false, ...body.runtime_support } };
+  }
+  if (fixture.operation === 'GET /api/v2/agents/{agent_id}/queued-inputs') {
+    const body = fixture.response.body as Record<string, unknown> & {
+      data: Record<string, unknown>[];
+    };
+    return { ...body, data: body.data.map((item) => ({ send_now_eligible: false, ...item })) };
+  }
   if (fixture.id.startsWith('revocation-success-')) {
     const body = fixture.response.body as Record<string, unknown> & {
       revocation: { operation_id: string };

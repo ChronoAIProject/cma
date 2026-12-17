@@ -16,6 +16,7 @@ import * as controls from './responses-v2/controls.js';
 import { readCommandReviews } from './responses-v2/command-review.js';
 import * as interruption from './responses-v2/interruption.js';
 import type { V2ResponseInterruptionRequest } from './responses-v2/interruption.js';
+import { sendNow, type V2SendNowRequest } from './responses-v2/send-now.js';
 import * as queuedCancellation from './responses-v2/queued-cancellation.js';
 import * as queuedInput from './responses-v2/queued-input.js';
 import type { V2QueuedInputRequest } from './responses-v2/queued-input-types.js';
@@ -45,6 +46,7 @@ export type {
 } from './responses-v2/interruption.js';
 export type * from './responses-v2/queued-cancellation-types.js';
 export type * from './responses-v2/queued-input-types.js';
+export { v2SendNowRequest, type V2SendNowRequest } from './responses-v2/send-now.js';
 export { commandIsTerminal } from './responses-v2/controls-types.js';
 
 export interface V2ResponseStreamOptions extends OperationOptions {
@@ -106,6 +108,14 @@ export class ResponsesV2 {
     options: DispatchOptions,
   ) {
     return interruption.interruptWithInput(this.config, agentId, responseId, body, options);
+  }
+  sendNow(
+    agentId: string,
+    queuedResponseId: string,
+    body: V2SendNowRequest,
+    options: DispatchOptions,
+  ) {
+    return sendNow(this.config, agentId, queuedResponseId, body, options);
   }
   /** Owner-only parked Responses discovery, independent of turn history. */
   listCommandReviews(

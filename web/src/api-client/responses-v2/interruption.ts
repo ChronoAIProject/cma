@@ -16,7 +16,7 @@ export const v2InterruptionRequest = strict({
     return parsed;
   },
 });
-const interruption = strict({
+export const interruption = strict({
   object: enumeration('cma.response.interruption'),
   control: v2CommandStatus,
   response: v2CommandStatus,
@@ -56,6 +56,16 @@ export async function interruptWithInput(
     interruption,
     { ...options, method: 'POST', body: intent, headers, expectedStatus: 202 },
   );
+  requireInterruptionTarget(result, agent, response, intent);
+  return result;
+}
+
+export function requireInterruptionTarget(
+  result: V2ResponseInterruption,
+  agent: string,
+  response: string,
+  intent: Pick<V2ResponseInterruptionRequest, 'turn_sequence' | 'expected_agent_revision'>,
+) {
   const cancel = result.control;
   const next = result.response;
   if (
@@ -74,5 +84,4 @@ export async function interruptWithInput(
     throw new ProtocolError(
       'interruption receipt did not match the original target and new response',
     );
-  return result;
 }

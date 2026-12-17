@@ -195,6 +195,12 @@ describe('shared public contract', () => {
         expect([...actual.searchParams].sort()).toEqual([...expected.searchParams].sort());
         expect(init?.method).toBe(currentFixture.request.method);
         const headers = new Headers(init?.headers);
+        if (
+          currentFixture.operation ===
+            'GET /api/v2/agents/{agent_id}/responses/{response_id}/controls' ||
+          currentFixture.operation === 'GET /api/v2/agents/{agent_id}/queued-inputs'
+        )
+          expect(headers.get('prefer')).toBe('cma-send-now');
         if (mode === 'serializer-protection' && currentFixture.id.endsWith('-missing-media-type'))
           expect(headers.get('content-type')).toBe('application/json');
         for (const [name, value] of Object.entries(currentFixture.request.headers)) {
