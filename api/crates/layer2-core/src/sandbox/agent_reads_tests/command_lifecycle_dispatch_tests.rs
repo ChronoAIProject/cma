@@ -148,3 +148,102 @@ async fn transaction_refuses_claimed_input_before_active_publication() {
         );
     }
 }
+
+#[tokio::test]
+async fn followup_is_dispatched_once_after_a_long_turn() {
+    verify_followup_dispatch(780).await;
+}
+
+#[tokio::test]
+async fn followup_is_dispatched_once_after_the_ordinary_deadline() {
+    verify_followup_dispatch(301).await;
+}
+
+async fn verify_followup_dispatch(elapsed: u64) {
+    let (store, access, authority, mut agent) = execution_fixture(MAX_MEMBERSHIP_AGE).await;
+    let revision = agent.revision;
+    agent.status = AgentStatus::Working;
+    agent.conversation.active_turn = Some(1);
+    agent.revision += 1;
+    store.save_agent(revision, agent.clone()).await.unwrap();
+    let access = Arc::new(access);
+    let service = AgentCommandService::new(store.clone(), access.clone(), authority);
+    let owner = context("owner");
+    let request = submission("long-turn-followup");
+    let admit = || {
+        service.admit(
+            &owner,
+            "selected-credential",
+            CommandSubmissionSource::Api,
+            request.clone(),
+        )
+    };
+    let accepted = admit().await.unwrap();
+    let id = &accepted.receipt.command_id;
+    let original = store.get_command(id).await.unwrap().unwrap();
+    let start = crate::seconds_from_rfc3339(&original.receipt.admitted_at).unwrap();
+    let at = |elapsed| {
+        crate::rfc3339_at(SystemTime::UNIX_EPOCH + Duration::from_secs(start + elapsed))
+    };
+    assert_eq!(original.status, AgentResponseStatus::Queued);
+    assert!(!command_ready_for_claim(&original, Some(&agent), &at(300)));
+
+    let changed = service
+        .edit_queued_input(
+            &owner,
+            "selected-credential",
+            CommandSubmissionSource::Api,
+            QueuedInputSubmission {
+                agent_id: agent.id.clone(),
+                target: QueuedCancellationTarget {
+                    response_id: accepted.receipt.response_id.clone().unwrap(),
+                    source_command_id: id.clone(),
+                    expected_command_revision: original.revision,
+                },
+                idempotency_key: "edit-followup".into(),
+                text: "revised follow-up".into(),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(changed.binding.text, "revised follow-up");
+    let edited = store.get_command(id).await.unwrap().unwrap();
+    assert_eq!(edited.queue_deadline, original.queue_deadline);
+
+    let revision = agent.revision;
+    agent.status = AgentStatus::Ready;
+    agent.conversation.active_turn = None;
+    agent.revision += 1;
+    store.save_agent(revision, agent.clone()).await.unwrap();
+    let repeated = admit().await.unwrap();
+    assert_eq!(repeated.receipt, accepted.receipt);
+    assert_eq!(repeated.queue_deadline, original.queue_deadline);
+    let claimed = store
+        .claim_next_command(CommandClaimRequest {
+            agent_id: agent.id.clone(),
+            holder: "successor".into(),
+            now: at(elapsed),
+            expires_at: at(elapsed + 30),
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(&claimed.receipt.envelope.command_id, id);
+    assert_eq!(claimed.queue_deadline, original.queue_deadline);
+    assert!(!claimed.queue_expired(&at(elapsed)));
+    let authorization = access
+        .authorize_command_execution(&owner, "selected-credential", &claimed.receipt.envelope)
+        .await
+        .unwrap();
+    let (runtime, sends) = runtime(store.clone(), None, 0);
+    let operations = AgentOperationService::new(store.clone(), runtime);
+    operations
+        .execute_resource_claim(&authorization, &claimed)
+        .await
+        .unwrap();
+    assert!(operations
+        .execute_resource_claim(&authorization, &claimed)
+        .await
+        .is_err());
+    assert_eq!(sends.load(Ordering::SeqCst), 1);
+}
