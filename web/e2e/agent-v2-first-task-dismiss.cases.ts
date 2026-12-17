@@ -68,6 +68,18 @@ test.describe('First task notice', () => {
             body: await page.screenshot({ fullPage: true }),
             contentType: 'image/png',
           });
+          if (width === 390 && theme === 'light') {
+            const reopened = await page.context().newPage();
+            try {
+              await fixture.route(reopened, baseURL!);
+              await reopened.goto('/agents/agt_contract');
+              await expect(reopened.getByRole('textbox', { name: 'Message' })).toBeVisible();
+              await expect.poll(() => fixture.streams.size).toBe(2);
+              await expect(reopened.getByText('First task failed', { exact: true })).toHaveCount(0);
+            } finally {
+              await reopened.close();
+            }
+          }
 
           fixture.append({ type: 'turn_started', turn_sequence: 1 });
           fixture.append({

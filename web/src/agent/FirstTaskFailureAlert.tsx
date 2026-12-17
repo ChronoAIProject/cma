@@ -1,5 +1,8 @@
 import { useState } from 'react';
-import { browserStorage } from '../state/persisted';
+import {
+  firstTaskFailureDismissed,
+  rememberFirstTaskFailureDismissal,
+} from '../state/firstTaskFailureDismissal';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { focusTarget } from '../ui/focus';
@@ -17,14 +20,9 @@ export function FirstTaskFailureAlert({
   readonly agentId: string;
   readonly attempt: string;
 }) {
-  const storageKey = `cma:first-task-failure:${JSON.stringify([owner, agentId])}`;
-  const [dismissed, setDismissed] = useState(() => {
-    try {
-      return browserStorage().getItem(storageKey) === attempt;
-    } catch {
-      return false;
-    }
-  });
+  const [dismissed, setDismissed] = useState(() =>
+    firstTaskFailureDismissed(owner, agentId, attempt),
+  );
   if (dismissed) return null;
   return (
     <Alert
@@ -38,11 +36,7 @@ export function FirstTaskFailureAlert({
           aria-label={dismissLabel}
           title={dismissLabel}
           onClick={(event) => {
-            try {
-              browserStorage().setItem(storageKey, attempt);
-            } catch {
-              // The current view can still dismiss the notice.
-            }
+            rememberFirstTaskFailureDismissal(owner, agentId, attempt);
             const surface = event.currentTarget.closest('[data-active-conversation]');
             focusTarget(
               surface?.querySelector<HTMLElement>('.agent-composer textarea:not(:disabled)') ??
