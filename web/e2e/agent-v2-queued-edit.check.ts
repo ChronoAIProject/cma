@@ -169,21 +169,21 @@ for (const theme of ['light', 'dark']) {
       await expect(page.getByRole('button', { name: 'Remove queued message 1' })).toBeDisabled();
       needsReview = true;
       await page.reload();
-      const recovery = page.getByRole('article', { name: 'Queued edit recovery', exact: true });
+      const recovery = page.getByRole('article', { name: 'Queued message 1', exact: true });
       await expect(recovery.getByText('Needs review', { exact: true })).toBeVisible();
-      await expect(recovery.getByRole('button', { name: 'Refresh status' })).toBeVisible();
+      await expect(page.getByRole('region', { name: 'Message status', exact: true })).toHaveCount(
+        0,
+      );
+      await expect(recovery.getByRole('button', { name: 'Refresh status' })).toBeEnabled();
       await expect(saved).toHaveValue(text);
       await expect(page.getByText('Original queued message', { exact: true })).toHaveCount(1);
       expect(edits).toHaveLength(1);
-      await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
-      await page.getByRole('button', { name: 'Copy edit', exact: true }).click();
-      await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(text);
       await page.evaluate(
         (dark) => document.body.toggleAttribute('data-ds-dark-theme', dark),
         theme === 'dark',
       );
-      for (const width of [1440, 320]) {
-        await page.setViewportSize({ width, height: 900 });
+      for (const width of [1440, 390, 320]) {
+        await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
         await saved.scrollIntoViewIfNeeded();
         expect(
           await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
@@ -193,8 +193,10 @@ for (const theme of ['light', 'dark']) {
           animations: 'disabled',
         });
       }
-      expect(edits).toHaveLength(1);
-      const recover = page.getByRole('button', { name: 'Retry edit', exact: true });
+      await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+      await recovery.getByRole('button', { name: 'Copy edit', exact: true }).click();
+      await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(text);
+      const recover = recovery.getByRole('button', { name: 'Retry edit', exact: true });
       await recover.click();
       await expect.poll(() => edits.length).toBe(2);
       await expect(saved).toHaveValue(text);

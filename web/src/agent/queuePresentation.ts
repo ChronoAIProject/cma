@@ -3,10 +3,6 @@ import type { OptimisticMessage } from './optimisticMessages';
 import type { QueuedInputOutcome } from './transport/queuedCommandOutcomes';
 import type { QueuedInputsControl } from './transport/queuedInputsStatus';
 
-export interface PresentedQueueOutcome extends QueuedInputOutcome {
-  readonly inputShownInRecovery?: true;
-}
-
 export function hasConfirmedCompletion(outcome: QueuedInputOutcome | undefined) {
   return outcome?.kind === 'completed' && outcome.executionObserved === true;
 }
@@ -133,22 +129,23 @@ export function queuePresentation(
       message.queueBeforeSend !== undefined,
   );
   const awaitingReceipt = pending?.state === 'sending' ? pending : undefined;
-  const visibleRows = rows.filter((item) => {
-    if (item.needsRecovery) return true;
-    if (outcomeFor(item)?.kind === 'review') return false;
-    return (
-      (awaitingReceipt === undefined ||
-        awaitingReceipt.queueBeforeSend!.includes(item.commandId)) &&
-      !direct.has(item.commandId) &&
-      !isActive(item) &&
-      !delivered.has(item.commandId)
+  const items = rows
+    .filter((item) => {
+      if (item.needsRecovery) return true;
+      if (outcomeFor(item)?.kind === 'review') return false;
+      return (
+        (awaitingReceipt === undefined ||
+          awaitingReceipt.queueBeforeSend!.includes(item.commandId)) &&
+        !direct.has(item.commandId) &&
+        !isActive(item) &&
+        !delivered.has(item.commandId)
+      );
+    })
+    .map((item) =>
+      item.needsRecovery && outcomeFor(item)?.kind === 'review'
+        ? { ...item, needsReview: true as const }
+        : item,
     );
-  });
-  const items = visibleRows.map((item) =>
-    item.needsRecovery && item.pendingEdit !== undefined && outcomeFor(item)?.kind === 'review'
-      ? { ...item, needsReview: true as const }
-      : item,
-  );
   // Keep immediate sends visible until their user frame arrives. An omitted
   // queue entry still needs its own status refresh when its command is unknown.
   const accepted = new Map(
@@ -170,15 +167,14 @@ export function queuePresentation(
         : undefined);
     return input === undefined ? outcome : { ...outcome, input };
   };
-  const outcomes = serverOutcomes.flatMap<PresentedQueueOutcome>((outcome) => {
+  const outcomes = serverOutcomes.flatMap((outcome) => {
     const { commandId, responseId, kind } = outcome;
     if (kind === 'review') {
-      const recovery = items.find(
+      const recovery = items.some(
         (item) =>
           item.needsRecovery && item.commandId === commandId && item.responseId === responseId,
       );
-      if (recovery && 'needsReview' in recovery) return [];
-      return [recovery ? { ...outcome, inputShownInRecovery: true } : withRetainedInput(outcome)];
+      return recovery ? [] : [withRetainedInput(outcome)];
     }
     if (
       items.some((item) => item.commandId === commandId) ||

@@ -1,9 +1,8 @@
 import { ApiError } from '@cma/client';
 import { useQueuedMessageMutation } from '../data/queuedMessageMutation';
 import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
-import { useAutosizeTextarea } from '../ui/useAutosizeTextarea';
 import { AsyncStatus } from '../ui/AsyncStatus';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '../ui/Button';
 import { Presence } from '../ui/Presence';
 import { presentUserMessage, type UploadAttachment } from './attachments';
@@ -13,6 +12,7 @@ import { QueuedMessageEditor } from './QueuedMessageEditor';
 import { UserMessage } from './UserMessage';
 import { restoreComposerFocus } from './queueFocus';
 import { queuedInputFeedback } from './transport/queuedInputs';
+import { queuedOutcomeText } from './transport/queuedCommandOutcomes';
 import styles from './QueuedMessageEditor.module.css';
 import './QueuedMessages.css';
 import timeline from './TurnLayout.module.css';
@@ -73,6 +73,7 @@ export function QueuedMessages({
   const retained = stored.rows.filter(
     (item) => editingKeys.has(keyOf(item)) && !current.has(keyOf(item)),
   );
+  const recoveringEdit = items.some((item) => item.needsReview && item.pendingEdit !== undefined);
   if (stored.source !== items)
     setStored({
       source: items,
@@ -105,7 +106,7 @@ export function QueuedMessages({
     <Presence>
       {items.length || retained.length ? (
         <section
-          className={`queued-messages ${timeline.queuedMessages}${editingKeys.size ? ` ${styles.editingQueue}` : ''}${retained.length ? ` ${styles.retainedQueue}` : ''}${items.some((item) => item.needsReview) ? ` ${styles.reviewQueue}` : ''}`}
+          className={`queued-messages ${timeline.queuedMessages}${editingKeys.size || recoveringEdit ? ` ${styles.editingQueue}` : ''}${retained.length ? ` ${styles.retainedQueue}` : ''}`}
           aria-label={items.length ? 'Queued messages' : 'Retained drafts'}
         >
           <h3 className="sr-only">
@@ -166,11 +167,12 @@ function QueueRow({
   }, [unavailable]);
   const row = useRef<HTMLElement>(null);
   const opener = useRef<HTMLDivElement>(null);
-  const reviewEdit = !unavailable && item.needsReview ? item.pendingEdit : undefined;
+  const visibleEditor =
+    !unavailable && item.needsReview && item.pendingEdit !== undefined ? undefined : editing;
   const { itemRef } = useFocusRecovery({
     rootRef: row,
-    keys: editing && reviewEdit === undefined ? ['editor'] : [],
-    fallbackRef: editing || reviewEdit !== undefined ? row : opener,
+    keys: visibleEditor ? ['editor'] : [],
+    fallbackRef: visibleEditor ? row : opener,
   });
   const working = useQueuedMessageMutation(async (action: NonNullable<typeof onRemove>) =>
     action(item),
@@ -196,7 +198,9 @@ function QueueRow({
   const canRecover = item.needsRecovery && onRecover;
   const recovery = queuedInputFeedback[item.pendingEdit === undefined ? 'remove' : 'edit'];
   const feedback =
-    error ?? item.error ?? (!unavailable && item.needsRecovery ? recovery.uncertain : undefined);
+    error ??
+    item.error ??
+    (!unavailable && item.needsRecovery && !item.needsReview ? recovery.uncertain : undefined);
   async function run(kind: 'remove' | 'recover') {
     if (unavailable || active.current || busy || (kind === 'remove' && locked)) return;
     const action = kind === 'remove' ? onRemove : onRecover;
@@ -212,28 +216,6 @@ function QueueRow({
       active.current = false;
     }
   }
-  const retry = canRecover ? (
-    <Button
-      size="sm"
-      disabled={busy}
-      placement={reviewEdit === undefined ? undefined : styles.reviewRetry}
-      title={recovery.description}
-      onClick={() => void run('recover')}
-    >
-      {working.isPending && working.variables === onRecover ? recovery.retrying : recovery.retry}
-    </Button>
-  ) : null;
-  if (reviewEdit !== undefined)
-    return (
-      <article ref={row} tabIndex={-1} className="queued-message" aria-label="Queued edit recovery">
-        <SavedQueuedEdit
-          key={reviewEdit}
-          text={reviewEdit}
-          label="Edit awaiting confirmation"
-          review={{ original: item.input, onRefresh, retry }}
-        />
-      </article>
-    );
   return (
     <article
       ref={row}
@@ -245,7 +227,16 @@ function QueueRow({
         {!unavailable ? (
           <>
             <div className="queued-message__heading">
-              <span className="queued-message__status">Queued ·</span>
+              {item.needsReview ? (
+                <AsyncStatus
+                  as="span"
+                  className="queued-message__status"
+                  kind="refresh"
+                  message={queuedOutcomeText.review}
+                />
+              ) : (
+                <span className="queued-message__status">Queued ·</span>
+              )}
             </div>
             <div
               className="queued-message__content"
@@ -254,7 +245,7 @@ function QueueRow({
               tabIndex={locked ? -1 : 0}
               aria-disabled={locked}
               aria-label="Edit queued message content"
-              hidden={editing !== undefined}
+              hidden={visibleEditor !== undefined}
               onClick={edit}
               onKeyDown={(event) => {
                 if (event.key === 'Enter' || event.key === ' ') {
@@ -268,11 +259,11 @@ function QueueRow({
           </>
         ) : null}
         <Presence>
-          {editing ? (
+          {visibleEditor ? (
             <div className="queued-message__editor-frame" ref={itemRef('editor')}>
               <QueuedMessageEditor
                 key={editSequence}
-                input={editing.input}
+                input={visibleEditor.input}
                 disabled={busy || (!unavailable && item.needsRecovery === true)}
                 unavailable={unavailable}
                 uploadAttachment={uploadAttachment}
@@ -280,7 +271,7 @@ function QueueRow({
                 onSave={async (input) => {
                   if (unavailable) throw new Error('This message is no longer queued.');
                   try {
-                    await onEdit(editing, input);
+                    await onEdit(visibleEditor, input);
                     if (available.current) close();
                   } catch (cause) {
                     if (cause instanceof ApiError && cause.code === 'queued_input_conflict')
@@ -295,9 +286,9 @@ function QueueRow({
         {!unavailable && item.needsRecovery && item.pendingEdit !== undefined ? (
           <PendingQueuedEdit key={item.pendingEdit} text={item.pendingEdit} />
         ) : null}
-        {!unavailable && (!editing || canRecover) ? (
+        {!unavailable && (!visibleEditor || canRecover) ? (
           <div className="queued-message__actions">
-            {editing ? null : (
+            {visibleEditor || item.needsReview ? null : (
               <Button
                 size="sm"
                 icon={<IconCloseOutline16 />}
@@ -307,7 +298,23 @@ function QueueRow({
                 onClick={() => void run('remove')}
               />
             )}
-            {retry}
+            {canRecover ? (
+              <Button
+                size="sm"
+                disabled={busy}
+                title={recovery.description}
+                onClick={() => void run('recover')}
+              >
+                {working.isPending && working.variables === onRecover
+                  ? recovery.retrying
+                  : recovery.retry}
+              </Button>
+            ) : null}
+            {item.needsReview && onRefresh ? (
+              <Button size="sm" onClick={onRefresh}>
+                Refresh status
+              </Button>
+            ) : null}
           </div>
         ) : null}
         {!unavailable && feedback ? (
@@ -362,71 +369,15 @@ function SavedQueuedEdit({
   description,
   onDismiss,
   canUse,
-  review,
 }: {
   readonly text: string;
   readonly label: string;
-  readonly description?: string;
+  readonly description: string;
   readonly onDismiss?: () => void;
   readonly canUse?: () => boolean;
-  readonly review?: {
-    readonly original: string;
-    readonly onRefresh?: () => void;
-    readonly retry: ReactNode;
-  };
 }) {
   const [copy, setCopy] = useState<'idle' | 'copying' | 'copied' | 'failed'>('idle');
   const [dismissFailed, setDismissFailed] = useState(false);
-  const reviewField = useRef<HTMLTextAreaElement>(null);
-  useAutosizeTextarea(reviewField, review ? text : undefined);
-  const copyButton = (
-    <Button
-      size="sm"
-      disabled={copy === 'copying'}
-      onClick={async () => {
-        if (canUse?.() === false) return;
-        setCopy('copying');
-        try {
-          await navigator.clipboard.writeText(text);
-          setCopy('copied');
-        } catch {
-          setCopy('failed');
-        }
-      }}
-    >
-      Copy edit
-    </Button>
-  );
-  const copyFeedback =
-    copy === 'copied' ? (
-      <AsyncStatus kind="complete" message="Edit copied." />
-    ) : copy === 'failed' ? (
-      <AsyncStatus kind="refresh" message="Copy was unavailable. Select and copy the edit above." />
-    ) : null;
-  if (review)
-    return (
-      <div className={styles.reviewCard}>
-        <div className={styles.reviewHeader}>
-          <AsyncStatus as="span" kind="refresh" message="Needs review" />
-          <Button size="sm" onClick={review.onRefresh}>
-            Refresh status
-          </Button>
-        </div>
-        <div className={styles.reviewContent}>
-          <span>Original</span>
-          <div tabIndex={0} role="group" aria-label="Original" className={styles.reviewOriginal}>
-            <UserMessage message={presentUserMessage(review.original)} />
-          </div>
-          <span aria-hidden="true">Your edit</span>
-          <textarea ref={reviewField} readOnly value={text} rows={1} aria-label={label} />
-        </div>
-        <div className={styles.reviewActions}>
-          {copyButton}
-          {review.retry}
-        </div>
-        {copyFeedback}
-      </div>
-    );
   return (
     <div className="queued-message__editor-frame queued-message-editor">
       <label>
@@ -434,7 +385,22 @@ function SavedQueuedEdit({
         <textarea readOnly value={text} rows={3} />
       </label>
       <p>{description}</p>
-      {copyButton}
+      <Button
+        size="sm"
+        disabled={copy === 'copying'}
+        onClick={async () => {
+          if (canUse?.() === false) return;
+          setCopy('copying');
+          try {
+            await navigator.clipboard.writeText(text);
+            setCopy('copied');
+          } catch {
+            setCopy('failed');
+          }
+        }}
+      >
+        Copy edit
+      </Button>
       {onDismiss ? (
         <Button
           size="sm"
@@ -450,7 +416,13 @@ function SavedQueuedEdit({
           Dismiss draft
         </Button>
       ) : null}
-      {copyFeedback}
+      {copy === 'copied' ? <AsyncStatus kind="complete" message="Edit copied." /> : null}
+      {copy === 'failed' ? (
+        <AsyncStatus
+          kind="refresh"
+          message="Copy was unavailable. Select and copy the edit above."
+        />
+      ) : null}
       {dismissFailed ? (
         <AsyncStatus kind="refresh" message="The draft could not be dismissed." />
       ) : null}

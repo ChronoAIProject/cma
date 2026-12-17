@@ -5,8 +5,7 @@ import { IconCloseOutline16 } from '../ui/icons';
 import { UserMessage } from './UserMessage';
 import { presentUserMessage } from './attachments';
 import { restoreComposerFocus } from './queueFocus';
-import type { PresentedQueueOutcome } from './queuePresentation';
-import { queuedOutcomeText } from './transport/queuedCommandOutcomes';
+import { queuedOutcomeText, type QueuedInputOutcome } from './transport/queuedCommandOutcomes';
 import type { QueuedInputJournal } from './transport/queuedInputJournal';
 import styles from './QueuedInputOutcomes.module.css';
 import './QueuedInputOutcomes.css';
@@ -21,7 +20,7 @@ export function QueuedInputOutcomes({
   expiryJournal,
 }: {
   readonly error?: string;
-  readonly items: readonly PresentedQueueOutcome[];
+  readonly items: readonly QueuedInputOutcome[];
   readonly onRefresh: () => void;
   readonly onRestore?: (text: string) => void;
   readonly restoreDisabled?: boolean;
@@ -110,7 +109,7 @@ function OutcomeList({
   onRestore,
   restoreDisabled,
 }: {
-  readonly items: readonly (PresentedQueueOutcome & { readonly message: string })[];
+  readonly items: readonly (QueuedInputOutcome & { readonly message: string })[];
   readonly onDismiss: (id: string) => void;
   readonly onRestore?: (text: string) => void;
   readonly restoreDisabled?: boolean;
@@ -119,16 +118,8 @@ function OutcomeList({
     <ol className="queued-input-outcomes__list">
       {items.map((item) => (
         <li key={item.commandId}>
-          <article
-            aria-label={
-              item.inputShownInRecovery
-                ? undefined
-                : item.input
-                  ? 'You'
-                  : 'Previously submitted message'
-            }
-          >
-            {item.inputShownInRecovery ? null : item.input ? (
+          <article aria-label={item.input ? 'You' : 'Previously submitted message'}>
+            {item.input ? (
               <UserMessage message={presentUserMessage(item.input)} />
             ) : item.kind !== 'failed' ? (
               <p>Previously submitted message</p>

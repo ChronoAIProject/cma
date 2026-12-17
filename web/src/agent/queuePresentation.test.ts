@@ -271,7 +271,7 @@ it('does not use a previous turn binding to remove another queued entry', () => 
 });
 
 it.each(['exact', 'other response', 'other command'] as const)(
-  'combines review with a pending edit only for the exact pair (%s)',
+  'puts review inside the existing recovery row only for the exact pair (%s)',
   (match) => {
     const pending = { ...row('b'), needsRecovery: true, pendingEdit: 'Keep my edit' };
     const review = {
