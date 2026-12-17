@@ -55,7 +55,10 @@ const feedbackActions = ['dismiss', 'retry'] as const;
 
 export function ActiveAgentSurface(
   props: AgentSurfaceProps & {
-    readonly lifecycleFeedback?: (dismissRef: RefCallback<HTMLButtonElement>) => ReactNode;
+    readonly lifecycleFeedback?: (
+      dismissRef: RefCallback<HTMLButtonElement>,
+      restoreDismissFocus: () => void,
+    ) => ReactNode;
   },
 ) {
   const {
@@ -111,7 +114,7 @@ export function ActiveAgentSurface(
     }),
     [],
   );
-  const { itemRef: feedbackActionRef } = useFocusRecovery({
+  const { itemRef: feedbackActionRef, focusFallback } = useFocusRecovery({
     rootRef: surfaceRef,
     keys: feedbackActions,
     fallbackRef: feedbackFallback,
@@ -345,7 +348,7 @@ export function ActiveAgentSurface(
               controller.clearActionError();
             }}
           />
-          {lifecycleFeedback?.(dismissRef)}
+          {lifecycleFeedback?.(dismissRef, () => focusFallback({ preventScroll: true }))}
         </div>
         <AgentHistoryFeedback
           message={historyIssue}

@@ -213,7 +213,7 @@ function PreparationHost(
     return (
       <ActiveAgentSurface
         {...props}
-        lifecycleFeedback={(dismissRef) => (
+        lifecycleFeedback={(dismissRef, restoreDismissFocus) => (
           <>
             {showFirstTaskFailure &&
               (failedTurn === undefined ? (
@@ -225,6 +225,7 @@ function PreparationHost(
                   agentId={agentId}
                   attempt={failedAttempt}
                   dismissRef={dismissRef}
+                  restoreDismissFocus={restoreDismissFocus}
                 />
               ))}
             {detail && authorized && !intent ? (

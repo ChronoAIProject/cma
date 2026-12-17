@@ -15,11 +15,13 @@ export function FirstTaskFailureAlert({
   agentId,
   attempt,
   dismissRef,
+  restoreDismissFocus,
 }: {
   readonly owner: string;
   readonly agentId: string;
   readonly attempt: string;
   readonly dismissRef?: Ref<HTMLButtonElement>;
+  readonly restoreDismissFocus?: () => void;
 }) {
   const [dismissed, setDismissed] = useState(() =>
     firstTaskFailureDismissed(owner, agentId, attempt),
@@ -39,6 +41,7 @@ export function FirstTaskFailureAlert({
           title={dismissLabel}
           onClick={() => {
             rememberFirstTaskFailureDismissal(owner, agentId, attempt);
+            restoreDismissFocus?.();
             setDismissed(true);
           }}
         />
