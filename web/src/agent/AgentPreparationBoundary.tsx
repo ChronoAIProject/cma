@@ -15,10 +15,7 @@ import { derivePreparationView } from '../preparation/preparationPresentation';
 import { useDocumentTitle } from '../ui/useDocumentTitle';
 import { Button } from '../ui/Button';
 import { Alert } from '../ui/Alert';
-import { failureRemediation } from '../vocabulary/errors';
 import { ActiveAgentSurface } from './ActiveAgentSurface';
-import { StreamEntry } from './StreamEntry';
-import { failureMessage } from './failureMessage';
 import type { AgentSurfaceProps } from './AgentSurfaceProps';
 import { agentDisplayTitle } from './presentation';
 import { setupEnvironmentRoute } from './setupEnvironment';
@@ -202,24 +199,16 @@ function PreparationHost(
         {...props}
         lifecycleFeedback={
           <>
-            {showFirstTaskFailure &&
-              (failedTurn === undefined ? (
-                <Alert tone="error">{failureRemediation('first_message_failed')}</Alert>
-              ) : (
-                <StreamEntry
-                  entry={{
-                    kind: 'recovery',
-                    item: {
-                      id: 'first-task-failure',
-                      runId: failedTurn,
-                      title: 'Agent run failed',
-                      ...failureMessage(undefined),
-                    },
-                  }}
-                  approvalBusy={false}
-                  onApproval={controller.approve}
-                />
-              ))}
+            {showFirstTaskFailure && (
+              <Alert
+                tone="error"
+                title={failedTurn === undefined ? 'First message failed' : 'First task failed'}
+              >
+                {failedTurn === undefined
+                  ? undefined
+                  : 'Check for partial results before retrying.'}
+              </Alert>
+            )}
             {detail && authorized && !intent ? (
               <PreparationDraftRecovery
                 client={client}

@@ -24,16 +24,23 @@ function readyAfterFailure(fixture: LocalAgentV2, turn?: number) {
 
 const composer = (page: Page) => page.getByRole('textbox', { name: 'Message', exact: true });
 const send = (page: Page) => page.getByRole('button', { name: 'Send message', exact: true });
-const notice = (page: Page) => page.getByText('Agent run failed', { exact: true });
+const notice = (page: Page, text = 'First task failed') => page.getByText(text, { exact: true });
 
-for (const history of ['empty', 'slow second page', 'unavailable second page'] as const) {
+for (const history of [
+  'empty',
+  'empty without an assigned turn',
+  'slow second page',
+  'unavailable second page',
+] as const) {
   test(`LOCAL: a ready Agent accepts a new message after a failed first task with ${history}`, async ({
     page,
     baseURL,
   }) => {
     const fixture = new LocalAgentV2();
-    readyAfterFailure(fixture, 1);
-    if (history !== 'empty') {
+    const hasTurn = history !== 'empty without an assigned turn';
+    const failureTitle = hasTurn ? 'First task failed' : 'First message failed';
+    readyAfterFailure(fixture, hasTurn ? 1 : undefined);
+    if (history === 'slow second page' || history === 'unavailable second page') {
       fixture.append({ type: 'first_message_changed', state: 'queued' });
       fixture.append({ type: 'first_message_changed', state: 'failed' });
       fixture.holdSnapshot = true;
@@ -64,7 +71,7 @@ for (const history of ['empty', 'slow second page', 'unavailable second page'] a
         await expect.poll(() => fixture.snapshotPending).toBe(true);
       if (history === 'unavailable second page')
         await expect.poll(() => failedPage).toBeGreaterThan(0);
-      await expect(notice(page)).toBeVisible();
+      await expect(notice(page, failureTitle)).toBeVisible();
       await composer(page).fill(draft);
       await expect(send(page)).toBeEnabled();
       if (history === 'slow second page') {
@@ -72,11 +79,11 @@ for (const history of ['empty', 'slow second page', 'unavailable second page'] a
       }
       if (history !== 'unavailable second page')
         await expect.poll(() => fixture.streams.size).toBe(1);
-      await expect(notice(page)).toBeVisible();
+      await expect(notice(page, failureTitle)).toBeVisible();
       await expect(composer(page)).toHaveValue(draft);
       expect(fixture.writes).toEqual([]);
       await page.reload();
-      await expect(notice(page)).toBeVisible();
+      await expect(notice(page, failureTitle)).toBeVisible();
       await expect(composer(page)).toHaveValue(draft);
       expect(fixture.writes).toEqual([]);
       await send(page).click();
@@ -94,6 +101,8 @@ test('LOCAL: a ready Agent opens while a long failed first turn is still loading
   baseURL,
 }, info) => {
   const fixture = new LocalAgentV2();
+  const viewport = info.project.use.viewport || { width: 320, height: 568 };
+  await page.setViewportSize(viewport);
   const through = 384 * 32;
   readyAfterFailure(fixture, 1);
   const outcome = { type: 'failed', at: fixture.started, failure };
@@ -176,20 +185,35 @@ test('LOCAL: a ready Agent opens while a long failed first turn is still loading
     await page.goto(`/agents/${agentId}`);
     await expect.poll(() => pages).toBe(2);
     await expect(notice(page)).toBeVisible();
+    await expect(notice(page, 'Check for partial results before retrying.')).toBeVisible();
     await composer(page).fill(draft);
     await expect(send(page)).toBeEnabled();
+    const before = await send(page).boundingBox();
+    if (!before) throw new Error('Send is missing while history loads');
+    expect(before.x).toBeGreaterThanOrEqual(0);
+    expect(before.y).toBeGreaterThanOrEqual(0);
+    expect(before.x + before.width).toBeLessThanOrEqual(viewport.width);
+    expect(before.y + before.height).toBeLessThanOrEqual(viewport.height);
     expect(fixture.writes).toEqual([]);
     await info.attach('history-pending', {
       body: await page.screenshot({ fullPage: true }),
       contentType: 'image/png',
     });
-    await send(page).click();
-    await expect.poll(() => fixture.writes.map(({ body }) => body.input)).toEqual([draft]);
     expect(pages).toBe(2);
     release();
     await expect(page.getByText(original, { exact: true })).toBeVisible({ timeout: 20_000 });
     expect(pages).toBe(through / 32);
-    await expect(notice(page)).toHaveCount(1);
+    await expect(notice(page, 'Agent run failed')).toHaveCount(1);
+    await expect(notice(page)).toHaveCount(0);
+    await expect(composer(page)).toHaveValue(draft);
+    await expect.poll(() => send(page).boundingBox()).toEqual(before);
+    await info.attach('history-settled', {
+      body: await page.screenshot({ fullPage: true }),
+      contentType: 'image/png',
+    });
+    expect(fixture.writes).toEqual([]);
+    await send(page).click();
+    await expect.poll(() => fixture.writes.map(({ body }) => body.input)).toEqual([draft]);
     expect(fixture.writes.map(({ body }) => body.input)).toEqual([draft]);
     expect(fixture.boundary.writes).toEqual([]);
     expect(fixture.errors).toEqual([]);

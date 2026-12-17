@@ -411,11 +411,11 @@ it.each([
     const view = reopen();
     const composer = screen.getByRole('textbox', { name: 'Message' });
     expect(composer).toHaveValue(text);
-    expect(
-      screen.getByText(
-        turnSequence === undefined ? /^Your first message could not be sent/ : 'Agent run failed',
-      ),
-    ).toBeVisible();
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      turnSequence === undefined
+        ? /^First message failed$/
+        : /^First task failedCheck for partial results before retrying\.$/,
+    );
     expect(screen.queryByRole('heading', { name: 'Cloud computer ready' })).toBeNull();
     expect(h.create).not.toHaveBeenCalled();
     expect(h.send).not.toHaveBeenCalled();
@@ -451,7 +451,7 @@ it('retains the follow-up when a failed first task moves from setup through Sand
   );
   const composer = await screen.findByRole('textbox', { name: 'Message' });
   await waitFor(() => expect(composer).toHaveValue(text));
-  expect(screen.getByText('Agent run failed')).toBeVisible();
+  expect(screen.getByText('First task failed')).toBeVisible();
   expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
 
   view.rerender(<h.Host environmentReady firstMessage={firstMessage} history="unavailable" />);
