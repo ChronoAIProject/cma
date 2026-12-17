@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import type { CmaWebClient } from '../api/client';
+import type { AgentDetail } from '../api/types';
+import type { DeleteAction } from '../deletion';
 import { useAgentAccess } from './agentAccess';
 import { useOwnerViews } from './retainedOwnerViews';
 import { useOpeningPreparation } from '../agent/useOpeningPreparation';
@@ -175,4 +177,29 @@ export function leaveDeletedAgent(owner: string, navigate: AppRouter['navigate']
   } finally {
     navigate({ kind: 'home' });
   }
+}
+
+export function leaveAfterSidebarDelete(
+  action: DeleteAction,
+  access: ReturnType<typeof useConsoleAgentAccess>,
+  detail: AgentDetail | undefined,
+  navigate: AppRouter['navigate'],
+  dismissSidebar: () => void,
+) {
+  const agentId = access.selectedAgent;
+  if (!agentId || access.accessUncertain) return false;
+  const parents = detail ?? access.agentAccess.personalLineage;
+  const lineage =
+    parents && ('id' in parents ? parents.id : parents.agentId) === agentId ? parents : undefined;
+  const matches =
+    action.kind === 'delete_agent'
+      ? action.agentId === agentId
+      : lineage &&
+        (action.kind === 'remove_workspace'
+          ? action.workspaceId === ('id' in lineage ? lineage.workspace.id : lineage.workspaceId)
+          : action.sandboxId === ('id' in lineage ? lineage.sandbox.id : lineage.sandboxId));
+  if (!matches) return false;
+  dismissSidebar();
+  navigate({ kind: 'home' }, { replace: true });
+  return true;
 }

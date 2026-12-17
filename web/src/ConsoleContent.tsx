@@ -41,7 +41,7 @@ import { ConsoleLanding, useHomeAgentEntry } from './ConsoleLanding';
 import { useTaskPreparationHandoff } from './preparation/TaskPreparationHandoff';
 import { openingPreparationFallback } from './preparation/OpeningPreparation';
 import './Console.css';
-import { leaveDeletedAgent, useConsoleAgentAccess } from './resources/consoleAgentAccess';
+import * as agentRoutes from './resources/consoleAgentAccess';
 import { useNavigationOpeningPreparation } from './agent/useOpeningPreparation';
 import { AgentSharePage } from './resources/AgentSharePage';
 import { ConsoleInventory } from './ConsoleInventory';
@@ -83,7 +83,7 @@ export function ConsoleContent({
   const scopeChoices = useNavigationScope(scopeClient, navigationScope);
   const draft = useAgentDraft(client, user.id, selectedAgent);
   const sandboxCommandScope = useMemo(() => ({ client, viewerId: user.id }), [client, user.id]);
-  const access = useConsoleAgentAccess(
+  const access = agentRoutes.useConsoleAgentAccess(
     client,
     selectedAgent,
     user.id,
@@ -119,7 +119,7 @@ export function ConsoleContent({
     authorizedLineage: agentAccess.personalLineage,
     summary: navigationAgent(navigation, selectedAgent)?.agent,
     onHierarchyChange: refresh,
-    onDeleted: () => leaveDeletedAgent(user.id, onNavigate),
+    onDeleted: () => agentRoutes.leaveDeletedAgent(user.id, onNavigate),
   });
   const ready = agent.state.status === 'ready' ? agent.state : undefined;
   const panelDetail =
@@ -161,11 +161,13 @@ export function ConsoleContent({
     { view: routePath(route), environment: route.kind === 'sandbox', agentId: personalAgentId },
     authEpoch,
     navigation,
+    (action, dismiss) =>
+      agentRoutes.leaveAfterSidebarDelete(action, access, ready?.detail, onNavigate, dismiss)
+        ? surfaceRef.current
+        : null,
   );
-  useConsoleFeedback(
-    { viewerId: user.id, authEpoch, route },
-    visible && !accessUncertain ? actions.error : undefined,
-  );
+  const feedback = visible && !accessUncertain ? actions.error : undefined;
+  useConsoleFeedback({ viewerId: user.id, authEpoch, route }, feedback);
   const environments = useEnvironmentNavigation(
     navigation,
     actions.deletingSandboxIds,
@@ -447,7 +449,7 @@ export function ConsoleContent({
                   onNavigate(target);
                 }}
                 onAgentIntent={navigationScope === '' ? onAgentIntent : undefined}
-                onAction={actions.select}
+                onAction={(action) => actions.selectFromSidebar(action, onSidebarNavigate)}
               />
             }
             account={consoleAccount(user, collapsed, onSignOut, onNavigate, onSidebarNavigate)}
