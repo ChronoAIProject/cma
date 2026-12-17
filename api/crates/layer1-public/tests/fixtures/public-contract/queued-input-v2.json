@@ -13,7 +13,8 @@
       "response": {
         "status": 200,
         "headers": {
-          "content-type": "application/json"
+          "content-type": "application/json",
+          "vary": "Prefer"
         },
         "body": {
           "object": "cma.agent.queued_inputs",
@@ -39,8 +40,7 @@
               },
               "command_revision": 1,
               "text": "Private source input",
-              "editable": true,
-              "send_now_eligible": true
+              "editable": true
             }
           ],
           "next_after": null
@@ -205,7 +205,8 @@
       "response": {
         "status": 200,
         "headers": {
-          "content-type": "application/json"
+          "content-type": "application/json",
+          "vary": "Prefer"
         },
         "body": {
           "object": "cma.agent.queued_inputs",
@@ -231,8 +232,7 @@
               },
               "command_revision": 2,
               "text": "Revised input\n<attachment>new</attachment>",
-              "editable": true,
-              "send_now_eligible": true
+              "editable": true
             }
           ],
           "next_after": null
@@ -424,7 +424,8 @@
       "response": {
         "status": 200,
         "headers": {
-          "content-type": "application/json"
+          "content-type": "application/json",
+          "vary": "Prefer"
         },
         "body": {
           "object": "cma.agent.queued_inputs",
@@ -938,7 +939,8 @@
       "response": {
         "status": 200,
         "headers": {
-          "content-type": "application/json"
+          "content-type": "application/json",
+          "vary": "Prefer"
         },
         "body": {
           "object": "cma.agent.queued_inputs",
@@ -964,8 +966,7 @@
               },
               "command_revision": 3,
               "text": "Latest input",
-              "editable": true,
-              "send_now_eligible": true
+              "editable": true
             }
           ],
           "next_after": null
