@@ -724,6 +724,7 @@ it('dismisses a first message failure without removing the history recovery acti
   expect(screen.getByText('First message failed')).toBeVisible();
   await userEvent.click(screen.getByRole('button', { name: 'Dismiss first message failure' }));
   expect(screen.queryByText('First message failed')).not.toBeInTheDocument();
+  expect(screen.getByRole('textbox', { name: 'Message' })).toHaveFocus();
   await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
   expect(h.reload).toHaveBeenCalledOnce();
   view.unmount();

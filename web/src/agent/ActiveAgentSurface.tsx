@@ -3,6 +3,7 @@ import { SuggestedReplies } from './SuggestedReplies';
 import { useAgentSuggestions } from './useAgentSuggestions';
 import { useCallback, useMemo, useRef, useState, type ReactNode, type RefCallback } from 'react';
 import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
+import { recoverFocus } from '../ui/plate';
 import { useConnectionGate } from '../connections/useConnectionGate';
 import type { AgentSurfaceProps } from './AgentSurfaceProps';
 import { SandboxFundingNotice } from '../usage/SandboxFundingNotice';
@@ -51,7 +52,8 @@ import { useComposerViewport } from './useComposerViewport';
 import styles from './AgentSurfaceStates.module.css';
 import { useForegroundPresentation } from './foregroundPresentation';
 
-const feedbackActions = ['dismiss', 'retry'] as const;
+const feedbackActions = ['dismiss'] as const;
+const historyActions = ['retry'] as const;
 
 export function ActiveAgentSurface(
   props: AgentSurfaceProps & {
@@ -102,27 +104,53 @@ export function ActiveAgentSurface(
     },
     [configureViewport],
   );
-  const feedbackFallback = useMemo(
+  const headingFallback = useMemo(
+    () => ({
+      get current() {
+        return surfaceRef.current?.querySelector<HTMLElement>('h1[tabindex]') ?? null;
+      },
+    }),
+    [],
+  );
+  const composerFallback = useMemo(
     () => ({
       get current() {
         return (
           surfaceRef.current?.querySelector<HTMLElement>(
             '.agent-composer textarea:not(:disabled)',
-          ) ??
-          surfaceRef.current?.querySelector<HTMLElement>('h1[tabindex]') ??
-          null
+          ) ?? headingFallback.current
         );
       },
     }),
-    [],
+    [headingFallback],
   );
-  const { itemRef: feedbackActionRef, focusFallback } = useFocusRecovery({
+  const { itemRef: feedbackActionRef } = useFocusRecovery({
     rootRef: surfaceRef,
     keys: feedbackActions,
-    fallbackRef: feedbackFallback,
+    fallbackRef: headingFallback,
   });
   const dismissRef = useMemo(() => feedbackActionRef('dismiss'), [feedbackActionRef]);
-  const retryRef = useMemo(() => feedbackActionRef('retry'), [feedbackActionRef]);
+  const manualHistoryRetry = useRef(false);
+  const historyFallback = useMemo(
+    () => ({
+      get current() {
+        return manualHistoryRetry.current ? composerFallback.current : headingFallback.current;
+      },
+    }),
+    [composerFallback, headingFallback],
+  );
+  const { itemRef: historyActionRef } = useFocusRecovery({
+    rootRef: surfaceRef,
+    keys: historyActions,
+    fallbackRef: historyFallback,
+  });
+  const retryRef = useMemo(() => {
+    const track = historyActionRef('retry');
+    return (button: HTMLButtonElement | null) => {
+      if (button) manualHistoryRetry.current = false;
+      track(button);
+    };
+  }, [historyActionRef]);
   const ownerAccess = useOwnerAgentAccess(props);
   const { state, source, provenance, originLabel, owner, readOnly, connection, feedback } =
     ownerAccess;
@@ -351,13 +379,22 @@ export function ActiveAgentSurface(
               controller.clearActionError();
             }}
           />
-          {lifecycleFeedback?.(dismissRef, () => focusFallback({ preventScroll: true }))}
+          {lifecycleFeedback?.(dismissRef, () =>
+            recoverFocus(composerFallback.current, { preventScroll: true }),
+          )}
         </div>
         <AgentHistoryFeedback
           message={historyIssue}
           loading={state.historyLoading === true}
           empty={conversation.messages.length === 0 && messageQueue.messages.length === 0}
-          onRetry={state.historyUnavailable && !readOnly ? controller.reload : undefined}
+          onRetry={
+            state.historyUnavailable && !readOnly
+              ? () => {
+                  manualHistoryRetry.current = true;
+                  controller.reload();
+                }
+              : undefined
+          }
           retryRef={retryRef}
         />
         <div

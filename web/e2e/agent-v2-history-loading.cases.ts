@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { cursor, LocalAgentV2 } from './agent-v2.fixture';
+import { binding, cursor, LocalAgentV2 } from './agent-v2.fixture';
 
 const reply = 'The saved conversation answer.';
 const agent = 'agt_contract';
@@ -145,6 +145,69 @@ for (const width of [1440, 390, 320]) {
       }
     });
   }
+}
+
+for (const mode of ['Enter', 'Escape', 'manual'] as const) {
+  test(`LOCAL ${mode} during history retry keeps the saved draft`, async ({ page, baseURL }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const fixture = new LocalAgentV2();
+    const replay = gate();
+    const running = mode === 'Escape';
+    let attempts = 0;
+    fixture.append({ type: 'turn_started', turn_sequence: 1 }, running ? binding : null);
+    fixture.append({ type: 'message', role: 'assistant', content: 'A saved reply.' });
+    if (!running) fixture.append({ type: 'turn_completed', turn_sequence: 1 });
+    try {
+      await fixture.route(page, baseURL!);
+      await page.route(`**/api/v2/agents/${agent}/events/head*`, (route) =>
+        route.fulfill({
+          json: {
+            object: 'cma.agent.event_head',
+            schema_version: 1,
+            agent_id: agent,
+            incarnation: cursor(0).split('.')[1],
+            through_cursor: cursor(fixture.items.length),
+            active_turn: running ? fixture.items[0] : null,
+          },
+        }),
+      );
+      await page.route(`**/api/v2/agents/${agent}/events/snapshot?*`, async (route) => {
+        if (++attempts <= 3)
+          return route.fulfill({ status: 503, headers: { 'Retry-After': '1' }, json: readFailure });
+        await replay.pending;
+        return route.fallback();
+      });
+      await page.goto(`/agents/${agent}`);
+      const field = page.getByRole('textbox', { name: 'Message', exact: true });
+      const draft = 'Keep this unsent draft.';
+      await field.fill(draft);
+      const retry = page.getByRole('button', { name: 'Try again', exact: true });
+      await retry.focus({ timeout: 12_000 });
+      await expect(retry).toBeFocused();
+      if (mode === 'manual') await page.keyboard.press('Enter');
+      await expect.poll(() => attempts, { timeout: 12_000 }).toBeGreaterThan(3);
+      await expect(retry).toHaveCount(0);
+      if (mode !== 'manual') await page.keyboard.press(mode);
+      replay.release();
+      await expect(page.getByText('Loading more messages…', { exact: true })).toHaveCount(0);
+      await expect(field).toHaveValue(draft);
+      expect(fixture.writes).toEqual([]);
+      expect(fixture.boundary.writes).toEqual([]);
+      if (mode === 'manual') {
+        await expect(field).toBeFocused();
+      } else {
+        await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
+        if (mode === 'Enter') {
+          await field.click();
+          await page.keyboard.press('Enter');
+          await expect.poll(() => fixture.writes.map(({ body }) => body.input)).toEqual([draft]);
+        }
+      }
+    } finally {
+      replay.release();
+      await fixture.close(page);
+    }
+  });
 }
 
 test.describe('touch history retry', () => {

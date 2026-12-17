@@ -523,13 +523,24 @@ for (const state of ['queued', 'recovery_required', 'dispatch_fenced'] as const)
         name: state === 'queued' ? 'Follow-up message' : 'Message',
         exact: true,
       });
+      const send = page.getByRole('button', {
+        name: state === 'queued' ? 'Send' : 'Send message',
+        exact: true,
+      });
       await field.fill('Keep this unsent draft.');
-      await expect(
-        page.getByRole('button', {
-          name: state === 'queued' ? 'Send' : 'Send message',
-          exact: true,
-        }),
-      ).toBeDisabled();
+      await expect(send).toBeDisabled();
+      if (state !== 'queued') {
+        const attach = page.getByRole('button', { name: 'Attach files', exact: true });
+        await expect(attach).toBeDisabled();
+        await page.setViewportSize({ width: 320, height: 568 });
+        await expect(page.getByText('Draft only', { exact: true })).toBeVisible();
+        const control = (await send.boundingBox())!;
+        const composer = (await page.locator('.agent-composer__box').boundingBox())!;
+        expect(control.x + control.width).toBeLessThanOrEqual(composer.x + composer.width);
+        expect(control.height).toBe(44);
+        await expect(attach).toBeHidden();
+        await expect(send).toBeDisabled();
+      }
       await field.press('Control+Enter');
       await expect(field).toHaveValue('Keep this unsent draft.');
       expect(fixture.writes).toEqual([]);
