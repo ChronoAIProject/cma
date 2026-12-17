@@ -152,7 +152,8 @@ export function queuePresentation(
     const observation = queue?.outcomes.find(
       (item) => item.commandId === commandId && item.responseId === responseId,
     );
-    const started = isActive(receipt) || observation?.kind === 'running';
+    const started =
+      message.executionObserved || isActive(receipt) || observation?.kind === 'running';
     if (started) continue;
     unconfirmed.add(message.id);
     if (
