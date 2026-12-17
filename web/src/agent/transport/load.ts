@@ -122,24 +122,28 @@ export async function loadV2Agent(
   );
   const blank = conversationFromTranscript({ agentId, turns: [], throughSeq: 0 });
   let recordedFirstTask: RecordedFirstTaskEvidence | undefined;
+  const emitPreview = (
+    metadata: Pick<ReadyAgent, 'detail' | 'workspace'>,
+    conversation: ConversationState,
+  ) =>
+    onInputReady?.({
+      ...metadata,
+      v2,
+      v2Items: [],
+      conversation,
+      historyLoading: true,
+      recordedFirstTask,
+    });
   const publishPreview = (preview: ConversationState, skipIfComplete = true) =>
     publish((metadata) => {
-      if (!skipIfComplete || !preparedHistoryComplete())
-        onInputReady?.({
-          ...metadata,
-          v2,
-          v2Items: [],
-          conversation: preview,
-          historyLoading: true,
-          recordedFirstTask,
-        });
+      if (!skipIfComplete || !preparedHistoryComplete()) emitPreview(metadata, preview);
     });
   const hierarchyPublished = onInputReady ? publishPreview(blank) : hierarchy;
-  let replayPreviewCursor: number | undefined;
+  let replayPreview: ConversationState | undefined;
   const publishTranscript = async (transcript: AgentTranscript | undefined) => {
     if (!transcript) return;
     const preview = conversationFromTranscript(transcript);
-    if (onInputReady && (replayPreviewCursor === undefined || preview.cursor > replayPreviewCursor))
+    if (onInputReady && (replayPreview === undefined || preview.cursor >= replayPreview.cursor))
       await publishPreview(preview);
     return preview;
   };
@@ -150,11 +154,6 @@ export async function loadV2Agent(
     completedTranscript === undefined
       ? tolerateIncomplete(() => reads.transcript).then(publishTranscript)
       : publishTranscript(completedTranscript);
-  let transcriptSettled = false;
-  const transcriptResult = transcriptPublished.then((preview) => {
-    transcriptSettled = true;
-    return preview;
-  });
   const observeFirstPage = (page: V2AgentEventPage | undefined) => {
     completedFirstPage = page;
     return page;
@@ -209,7 +208,7 @@ export async function loadV2Agent(
     // transcript still in flight must not block the independently read pages.
     const earlyPreview =
       onInputReady === undefined || reads.completedTranscript() !== undefined
-        ? await transcriptResult
+        ? await transcriptPublished
         : undefined;
     const usageReadyBeforeCheck = usageComplete;
     await authorize();
@@ -273,25 +272,44 @@ export async function loadV2Agent(
       for (const item of page.items) conversation = foldV2Item(conversation, item);
       items.push(...page.items);
       const pageCursor = page.next_page_cursor ?? undefined;
-      if (
+      const confirmedWork =
         firstTaskNeedsHistory &&
         recordedFirstTask === undefined &&
         !firstTaskTerminalObserved(first, earlyPreview?.turnOutcomes) &&
-        firstTaskTerminalObserved(first, conversation.turnOutcomes)
-      ) {
-        // A terminal event proves this Agent has an existing conversation. The
-        // fixed prefix still folds privately and supplies no new live controls.
-        recordedFirstTask = { incarnation, first };
+        firstTaskTerminalObserved(first, conversation.turnOutcomes);
+      if (confirmedWork) recordedFirstTask = { incarnation, first };
+      const saved = conversation.messages;
+      const publishSaved =
+        onInputReady !== undefined &&
+        saved.length > 0 &&
+        (reads.completedTranscript()?.throughSeq ?? -1) < conversation.cursor &&
+        (replayPreview?.messages !== saved || pageCursor === undefined);
+      if (publishSaved)
+        replayPreview = {
+          ...blank,
+          agentIncarnation: incarnation,
+          cursor: conversation.cursor,
+          messages: saved,
+          ...(pageCursor === undefined && {
+            latestTurnId: conversation.latestTurnId,
+            turnOutcomes: conversation.turnOutcomes,
+            turnTiming: conversation.turnTiming,
+            recovery: conversation.recovery,
+          }),
+        };
+      if (confirmedWork || publishSaved) {
+        // This page has passed the post-read identity check. Publish only saved
+        // text and separate work evidence, with no historical control cursor.
+        signal.throwIfAborted();
+        v2.journal.read();
         pageHandoff = undefined;
-        await publishPreview(blank, false);
+        emitPreview({ detail, workspace }, publishSaved ? replayPreview! : blank);
       }
       if (pageCursor === undefined) {
         conversation = { ...conversation, agentCursor: page.through_cursor };
         break;
       }
-      // One complete transcript is the visible baseline. Historical event pages
-      // rebuild tools and approvals offscreen; replaying each page in the view
-      // briefly resurrects old turns and makes the conversation jump backwards.
+      // Legacy progress callers only receive the complete transcript projection.
       if (!previewPublished && earlyPreview !== undefined) {
         if (onProgress !== undefined) pageHandoff = undefined;
         onProgress?.({
@@ -309,30 +327,11 @@ export async function loadV2Agent(
       pageHandoff = createIdentityHandoff(IDENTITY_HANDOFF_ENABLED);
     }
     const complete = page !== undefined;
-    if (complete && onInputReady && !transcriptSettled && conversation.messages.length > 0) {
-      replayPreviewCursor = conversation.cursor;
-      // Only the complete, freshly checked prefix may stand in for a late
-      // transcript. Approval and tool state still wait for final publication.
-      await publishPreview(
-        {
-          ...blank,
-          cursor: conversation.cursor,
-          messages: conversation.messages,
-          latestTurnId: conversation.latestTurnId,
-          activeRunId: conversation.activeRunId,
-          activeRunStartedAt: conversation.activeRunStartedAt,
-          turnOutcomes: conversation.turnOutcomes,
-          turnTiming: conversation.turnTiming,
-          recovery: conversation.recovery,
-        },
-        false,
-      );
-    }
     return { detail, workspace, conversation, items, complete, usageReadyBeforeCheck };
   };
   const loadHistory = async () => {
     const [{ detail, workspace, conversation, items, complete, usageReadyBeforeCheck }, preview] =
-      await Promise.all([replay(), transcriptResult]);
+      await Promise.all([replay(), transcriptPublished]);
     const caughtUp = complete && (preview === undefined || preview.cursor <= conversation.cursor);
     if (complete && !caughtUp && !allowIncomplete)
       throw new TransportError('Agent transcript is ahead of its available event history.');
@@ -340,7 +339,7 @@ export async function loadV2Agent(
       preview === undefined
         ? caughtUp
           ? conversation
-          : blank
+          : (replayPreview ?? blank)
         : caughtUp
           ? mergeTranscriptSnapshot(conversation, preview, conversation.cursor, true)
           : preview;

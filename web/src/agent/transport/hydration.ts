@@ -104,6 +104,12 @@ export class ConversationHydration extends HydrationEvents {
 
   override merge(snapshot: ConversationState, agent: string, complete: boolean) {
     if (this.approvalOverflow) throw new ApprovalBaselineRequired('overflow');
+    if (
+      snapshot.agentIncarnation !== undefined &&
+      this.incarnation !== undefined &&
+      snapshot.agentIncarnation !== this.incarnation
+    )
+      throw new Error('Agent snapshot changed conversation identity.');
     if (snapshot.agentIncarnation !== undefined && this.retainedPreview !== undefined) {
       const retained = this.retainedPreview;
       this.retainedPreview = undefined;
@@ -115,7 +121,7 @@ export class ConversationHydration extends HydrationEvents {
         this.transcript = retained.conversation;
     }
     if (!complete) {
-      if (snapshot.agentIncarnation === undefined) {
+      if (snapshot.agentCursor === undefined) {
         if (this.transcript === undefined || snapshot.cursor >= this.transcript.cursor)
           this.transcript = snapshot;
         snapshot = this.transcript;
@@ -141,10 +147,8 @@ export class ConversationHydration extends HydrationEvents {
         }
       }
     }
-    if (snapshot.agentIncarnation === undefined) return super.merge(snapshot, agent, complete);
-    if (this.incarnation !== undefined && snapshot.agentIncarnation !== this.incarnation)
-      throw new Error('Agent snapshot changed conversation identity.');
-    this.incarnation = snapshot.agentIncarnation;
+    this.incarnation = snapshot.agentIncarnation ?? this.incarnation;
+    if (snapshot.agentCursor === undefined) return super.merge(snapshot, agent, complete);
     if (this.authoritative === undefined || snapshot.cursor >= this.authoritative.cursor)
       this.authoritative = { cursor: snapshot.cursor, activeRunId: snapshot.activeRunId };
     let conversation = snapshot;

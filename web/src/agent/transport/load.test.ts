@@ -214,9 +214,10 @@ it.each([429, 503])(
   },
 );
 
-it('shows the complete fixed event prefix while a saved transcript is still pending', async () => {
+it('shows saved messages from verified pages while the later pages and transcript wait', async () => {
   const h = await setup();
   const transcript = deferred<typeof AGENT_TRANSCRIPT>();
+  const lastPage = deferred<Response>();
   vi.mocked(h.client.readAgentTranscript).mockReturnValue(transcript.promise);
   h.head.mockResolvedValue(
     json({
@@ -224,21 +225,39 @@ it('shows the complete fixed event prefix while a saved transcript is still pend
       schema_version: 1,
       agent_id: 'agt_1',
       incarnation,
-      through_cursor: cursor(4),
+      through_cursor: cursor(5),
       active_turn: null,
     }),
   );
   h.snapshot
-    .mockResolvedValueOnce(json(page([item(1, { type: 'turn_started', turn_sequence: 1 })], 4, 1)))
     .mockResolvedValueOnce(
       json(
         page(
           [
+            item(1, { type: 'turn_started', turn_sequence: 1 }),
             item(2, { type: 'message', role: 'user', content: 'Inspect this repository.' }),
-            item(3, { type: 'message', role: 'assistant', content: 'The repository is ready.' }),
-            item(4, { type: 'turn_cancelled', turn_sequence: 1 }),
+            item(3, {
+              type: 'approval_requested',
+              approval_id: 'history',
+              action: 'Historical approval',
+              detail: null,
+            }),
           ],
-          4,
+          5,
+          3,
+        ),
+      ),
+    )
+    .mockReturnValueOnce(lastPage.promise);
+  const finish = () =>
+    lastPage.resolve(
+      json(
+        page(
+          [
+            item(4, { type: 'message', role: 'assistant', content: 'The repository is ready.' }),
+            item(5, { type: 'turn_cancelled', turn_sequence: 1 }),
+          ],
+          5,
         ),
       ),
     );
@@ -254,6 +273,22 @@ it('shows the complete fixed event prefix while a saved transcript is still pend
     publish,
   );
   try {
+    await waitFor(() => expect(h.snapshot).toHaveBeenCalledTimes(2));
+    expect(publish).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        historyLoading: true,
+        conversation: expect.objectContaining({
+          messages: [expect.objectContaining({ content: 'Inspect this repository.' })],
+          approvals: [],
+          toolCalls: [],
+          activeRunId: undefined,
+        }),
+      }),
+    );
+    const preview = publish.mock.lastCall?.[0].conversation;
+    expect(preview?.responseBinding).toBeUndefined();
+    expect(preview?.agentCursor).toBeUndefined();
+    finish();
     await waitFor(() =>
       expect(publish).toHaveBeenLastCalledWith(
         expect.objectContaining({
@@ -269,6 +304,7 @@ it('shows the complete fixed event prefix while a saved transcript is still pend
     );
     expect(h.post).not.toHaveBeenCalled();
   } finally {
+    finish();
     transcript.resolve(AGENT_TRANSCRIPT);
     await result;
   }

@@ -442,7 +442,9 @@ test('LOCAL reopens a used Agent while paginated history is still loading', asyn
     await expect.poll(() => pages.size, { timeout: 30_000 }).toBe(195);
     const field = page.getByRole('textbox', { name: 'Message', exact: true });
     const send = page.getByRole('button', { name: 'Send message', exact: true });
-    await expect(page.getByText('Loading messages…', { exact: true })).toBeVisible();
+    await expect(page.getByText(completed, { exact: true })).toBeVisible();
+    await expect(page.getByText(latest, { exact: true })).toHaveCount(0);
+    await expect(page.getByText('Loading more messages…', { exact: true })).toBeVisible();
     await field.fill(draft);
     await expect(send).toBeEnabled();
 
@@ -454,7 +456,8 @@ test('LOCAL reopens a used Agent while paginated history is still loading', asyn
     await expect(page).toHaveURL(new RegExp(`/agents/${agent}$`));
     await expect(field).toHaveValue(draft);
     await expect(send).toBeEnabled();
-    await expect(page.getByText('Loading messages…', { exact: true })).toBeVisible();
+    await expect(page.getByText(completed, { exact: true })).toBeVisible();
+    await expect(page.getByText('Loading more messages…', { exact: true })).toBeVisible();
 
     releaseReopen();
     holdSnapshot();
