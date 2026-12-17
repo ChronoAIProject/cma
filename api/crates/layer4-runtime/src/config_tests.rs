@@ -66,12 +66,14 @@ fn other_nyxid_urls_keep_their_configured_child_value() {
 }
 
 #[test]
-fn authenticated_standard_runtime_defaults_to_stale_turn_seals() {
+fn authenticated_runtimes_default_to_stale_turn_seals() {
     let flag = crate::bridge::STALE_TURN_SEAL_FLAG;
     for (authenticated, machine, override_value, expected) in [
         (true, false, None, Some("1")),
         (true, false, Some("0"), Some("0")),
-        (true, true, None, None),
+        (true, true, None, Some("1")),
+        (true, true, Some("0"), Some("0")),
+        (false, true, None, None),
         (false, false, None, None),
     ] {
         let mut environment = runtime_environment();
