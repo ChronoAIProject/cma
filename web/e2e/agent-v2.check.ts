@@ -333,7 +333,8 @@ test('LOCAL: newest transcript and sending stay available during history loading
     await page.goto('/agents/agt_contract');
     await expect(page.getByText(previousReply, { exact: true })).toBeVisible();
     await expect.poll(() => usageReads).toBe(1);
-    await expect.poll(() => fixture.snapshots).toBe(1);
+    await expect.poll(() => fixture.snapshotPending).toBe(true);
+    expect(fixture.snapshots).toBe(2);
     await expect(page.locator('.active-thinking')).toHaveCount(0);
     await message(page).fill(nextInput);
     await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeEnabled();
