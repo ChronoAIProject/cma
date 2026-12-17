@@ -6,6 +6,7 @@ import type { ControlRecord } from './controlRecord';
 import type { RequestRecovery } from './requestRecovery';
 import { isIdentityChanged } from './identity';
 import { readWithIdentity } from './privateRead';
+import { stopRecoveryIsReadOnly } from './journal';
 
 export class SteeringNotSubmittedError extends Error {
   constructor(cause: unknown) {
@@ -86,16 +87,23 @@ async function submitV2ControlAttempt(
       key,
       responseId: target.responseId,
       commandId: null,
-      ...(command.type === 'cancel' ? { sourceCommandId: target.commandId } : {}),
       body: {
         turn_sequence: target.turnSequence,
         expected_agent_revision: observed.agent_revision,
         command,
       },
     };
-    intent = retainOnDispatch ? prepared : session.journal.retainControl(prepared);
+    intent = retainOnDispatch
+      ? prepared
+      : session.journal.retainControl(
+          prepared,
+          command.type === 'cancel' ? target.commandId : undefined,
+        );
   }
-  if (intent.stopConflict) return recoverStopConflict(session, intent, recovery);
+  const saved = session.journal.readStopRecovery(intent);
+  if (saved?.phase === 'refused') return replaceRefusedStop(session, intent, recovery);
+  if (saved?.phase === 'conflict' || saved?.phase === 'reconciled')
+    return recoverStopConflict(session, intent, recovery);
   try {
     return await send(session, intent, recovery, {
       lookupReceipt: retained?.commandId === null,
@@ -109,7 +117,7 @@ async function submitV2ControlAttempt(
     if (isPendingStopConflict(session, intent, error))
       return recoverStopConflict(session, intent, recovery);
     if (allowRevisionRetry && !recovery.retried && controlNotAdmitted(error)) {
-      if (command.type === 'cancel') return replaceRefusedStop(session, intent, recovery, error);
+      if (command.type === 'cancel') return replaceRefusedStop(session, intent, recovery);
       session.journal.refusedControl(intent.key);
       session.takeFirstReplyControls();
       return submitV2ControlAttempt(
@@ -174,7 +182,6 @@ function retainsControl(session: AgentV2Session, intent: ControlRecord) {
     retained?.key === intent.key &&
     retained.responseId === intent.responseId &&
     retained.commandId === intent.commandId &&
-    retained.sourceCommandId === intent.sourceCommandId &&
     JSON.stringify(retained.body) === JSON.stringify(intent.body)
   );
 }
@@ -188,7 +195,11 @@ export async function checkRestoredStop(
   const { key, responseId, body } = intent;
   if (body.command.type !== 'cancel' || intent.commandId !== null) return;
   await session.authorizeCancel(signal);
-  if (!retainsControl(session, intent)) return;
+  if (
+    !retainsControl(session, intent) ||
+    session.journal.readStopRecovery(intent)?.phase === 'refused'
+  )
+    return;
   const receipt = await session.responses.lookupControlReceipt(
     session.journal.agentId,
     responseId,
@@ -214,18 +225,31 @@ export async function recoverV2Control(
       recoverySignal.throwIfAborted();
       const intent = session.journal.readControl();
       if (intent?.commandId !== null) return;
-      if (intent.stopConflict) {
+      const saved = session.journal.readStopRecovery(intent);
+      if (saved?.phase === 'refused') {
+        await replaceRefusedStop(session, intent, recovery);
+        return;
+      }
+      if (saved?.phase === 'conflict' || saved?.phase === 'reconciled') {
         await recoverStopConflict(session, intent, recovery);
         return;
       }
       try {
         await send(session, intent, recovery, {
           lookupReceipt: true,
+          clearDefinitiveRefusal: saved?.sourceCommandId === undefined,
           beforeFreshSubmit: requireFunding,
         });
       } catch (error) {
-        if (!isPendingStopConflict(session, intent, error)) throw error;
-        await recoverStopConflict(session, intent, recovery);
+        if (isPendingStopConflict(session, intent, error))
+          await recoverStopConflict(session, intent, recovery);
+        else if (saved?.sourceCommandId !== undefined && controlNotAdmitted(error))
+          await replaceRefusedStop(session, intent, recovery);
+        else {
+          if (isDefinitiveRefusal(error) && retainsControl(session, intent))
+            session.journal.refusedControl(intent.key);
+          throw error;
+        }
       }
     },
     cancel,
@@ -235,15 +259,16 @@ export async function recoverV2Control(
 function isPendingStopConflict(session: AgentV2Session, intent: ControlRecord, error: unknown) {
   return (
     isControlConflict(error) &&
-    session.journal.readControl()?.stopConflict === true &&
-    retainsControl(session, intent)
+    retainsControl(session, intent) &&
+    session.journal.readStopRecovery(intent)?.phase === 'conflict'
   );
 }
 
-async function originalStopRevision(
+async function observeOriginalStop(
   session: AgentV2Session,
   intent: ControlRecord,
   recovery: RequestRecovery,
+  sourceCommandId: string | undefined,
 ) {
   const timeoutMs = recovery.timeoutMs ?? 5000;
   const observed = await readCancelControls(session, intent.responseId, recovery, timeoutMs);
@@ -251,19 +276,23 @@ async function originalStopRevision(
   if (
     !observed.target_active ||
     observed.target?.turn_sequence !== intent.body.turn_sequence ||
-    (intent.sourceCommandId !== undefined &&
-      observed.response.receipt.command_id !== intent.sourceCommandId)
+    (sourceCommandId !== undefined && observed.response.receipt.command_id !== sourceCommandId)
   ) {
     session.journal.updatePendingStop(intent.key, null);
     return;
   }
-  // Older saved Stops can still follow a receipt, but lack the source needed for a reissue.
-  if (intent.sourceCommandId === undefined) return;
-  if (!observed.runtime_support.cancel)
+  return observed;
+}
+
+async function requireOriginalStopAccess(
+  session: AgentV2Session,
+  cancelSupported: boolean,
+  recovery: RequestRecovery,
+) {
+  if (!cancelSupported)
     throw new Error('This Agent’s runtime does not support stopping this response.');
   await session.requireStopAccess(recovery.signal, recovery.timeoutMs ?? 5000);
   recovery.checkDeadline();
-  if (retainsControl(session, intent)) return observed.agent_revision;
 }
 
 async function recoverStopConflict(
@@ -281,7 +310,10 @@ async function recoverStopConflict(
     session.journal.acceptedControl(intent.key, accepted.control.receipt.command_id);
     return accepted;
   }
-  if ((await originalStopRevision(session, intent, recovery)) === undefined) return;
+  const saved = session.journal.readStopRecovery(intent);
+  const observed = await observeOriginalStop(session, intent, recovery, saved?.sourceCommandId);
+  if (!observed || stopRecoveryIsReadOnly(saved)) return;
+  await requireOriginalStopAccess(session, observed.runtime_support.cancel, recovery);
 
   // Lookup misses are inconclusive. Only the exact original POST can prove non-admission.
   try {
@@ -289,6 +321,7 @@ async function recoverStopConflict(
       lookupReceipt: false,
       clearDefinitiveRefusal: false,
       singleAttempt: true,
+      reconcileConflict: true,
     });
   } catch (error) {
     if (!controlNotAdmitted(error)) {
@@ -296,7 +329,7 @@ async function recoverStopConflict(
         session.journal.refusedControl(intent.key);
       throw error;
     }
-    return replaceRefusedStop(session, intent, recovery, error);
+    return replaceRefusedStop(session, intent, recovery);
   }
 }
 
@@ -304,20 +337,33 @@ async function replaceRefusedStop(
   session: AgentV2Session,
   intent: ControlRecord,
   recovery: RequestRecovery,
-  refusal: ApiError,
 ) {
-  const revision = await originalStopRevision(session, intent, recovery);
-  if (revision === undefined) return;
-  if (revision <= intent.body.expected_agent_revision) throw refusal;
+  const saved = session.journal.readStopRecovery(intent);
+  if (saved?.phase !== 'refused' || !retainsControl(session, intent)) return;
+  const { sourceCommandId } = saved;
+  const observed = await observeOriginalStop(session, intent, recovery, sourceCommandId);
+  if (!observed) return;
+  if (sourceCommandId === undefined) {
+    session.journal.updatePendingStop(intent.key, null);
+    return;
+  }
+  const revision = observed.agent_revision;
+  if (revision <= intent.body.expected_agent_revision)
+    throw new ApiError(
+      409,
+      'The action didn’t go through. Please try again.',
+      'response_control_not_admitted',
+    );
+  await requireOriginalStopAccess(session, observed.runtime_support.cancel, recovery);
+  if (!retainsControl(session, intent)) return;
   const next: ControlRecord = {
     key: retryKey(),
     responseId: intent.responseId,
-    sourceCommandId: intent.sourceCommandId,
     commandId: null,
     body: { ...intent.body, expected_agent_revision: revision },
   };
   // A second conflict belongs to the existing manual recovery, with the new key retained.
-  if (session.journal.updatePendingStop(intent.key, next))
+  if (session.journal.updatePendingStop(intent.key, next, sourceCommandId))
     return send(session, next, recovery, { lookupReceipt: false, singleAttempt: true });
 }
 
@@ -395,6 +441,7 @@ async function send(
     clearDefinitiveRefusal?: boolean;
     retainOnDispatch?: boolean;
     singleAttempt?: boolean;
+    reconcileConflict?: boolean;
     beforeFreshSubmit?: () => void;
   },
 ) {
@@ -427,6 +474,16 @@ async function send(
     });
     lookupReceipt = true;
   };
+  const beforeStopDispatch = () => {
+    requireRetained();
+    if (options.reconcileConflict) {
+      if (session.journal.advanceStopRecovery(intent, 'reconciled')) return;
+    } else {
+      const saved = session.journal.readStopRecovery(intent);
+      if (!saved || saved.phase === 'pending') return;
+    }
+    throw new Error('The retained control changed while its receipt was being recovered.');
+  };
   const sendAttempt = async () => {
     if (accepted === undefined) {
       await authorizeRetained();
@@ -449,13 +506,15 @@ async function send(
               idempotencyKey: intent.key,
               signal,
               timeoutMs: recovery.timeoutMs ?? (options.singleAttempt ? 5000 : undefined),
-              beforeDispatch: steer ? beforeDispatch : undefined,
+              beforeDispatch: cancel ? beforeStopDispatch : steer ? beforeDispatch : undefined,
             },
           );
         } catch (error) {
           busy ||= observe !== undefined && busyResponseControl(error);
           if (cancel && isControlConflict(error))
-            session.journal.updatePendingStop(intent.key, { ...intent, stopConflict: true });
+            session.journal.advanceStopRecovery(intent, 'conflict');
+          if (cancel && controlNotAdmitted(error))
+            session.journal.advanceStopRecovery(intent, 'refused');
           // Generic conflicts can hide an already-admitted receipt behind a fresh
           // authority/revision fence, including browser transport retries. Only a
           // definitive no-admission code or invalid body permits replacement.

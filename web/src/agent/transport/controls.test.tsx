@@ -494,9 +494,9 @@ it('retains an unknown control when a fresh observation conflict prevents receip
   await act(() => second.result.current.recoverPending!());
   expect(second.result.current.pendingControl).toBe(true);
   await act(() => second.result.current.recoverPending!());
-  expect(second.result.current.pendingControl).toBe(false);
+  expect(second.result.current.pendingControl).toBe(true);
   expect(h.observe).toHaveBeenCalledTimes(3);
-  expect(h.control).toHaveBeenCalledTimes(4);
+  expect(h.control).toHaveBeenCalledTimes(3);
   const original = h.control.mock.calls[0]![1]!;
   for (const [target, attempt] of h.control.mock.calls.slice(1)) {
     expect(target).toBe('resp_1');
@@ -530,9 +530,9 @@ it('retains the exact Stop after both automatic attempts conflict', async () => 
   expect(h.controlLookup).toHaveBeenCalledOnce();
   expect(h.control).toHaveBeenCalledTimes(2);
   await act(() => result.current.recoverPending!());
-  expect(result.current.pendingControl).toBe(false);
+  expect(result.current.pendingControl).toBe(true);
   expect(h.controlLookup).toHaveBeenCalledTimes(2);
-  expect(h.control).toHaveBeenCalledTimes(3);
+  expect(h.control).toHaveBeenCalledTimes(2);
   const first = h.control.mock.calls[0]![1]!;
   for (const [responseId, retry] of h.control.mock.calls.slice(1)) {
     expect(responseId).toBe('resp_1');

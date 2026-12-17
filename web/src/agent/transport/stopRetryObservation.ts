@@ -1,7 +1,11 @@
 export type StopRetryPhase =
   | { readonly phase: 'waiting-to-retry'; readonly retryAt: number }
   | { readonly phase: 'retrying' }
-  | { readonly phase: 'needs-recovery'; readonly automaticRetryEnded: boolean };
+  | {
+      readonly phase: 'needs-recovery';
+      readonly automaticRetryEnded: boolean;
+      readonly statusOnly?: boolean;
+    };
 
 type Snapshot = { readonly key: string; readonly stage?: StopRetryPhase };
 

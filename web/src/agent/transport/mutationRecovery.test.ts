@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ApiError, TransportError } from '@cma/client';
 import { accepted, harness, json } from './controller.fixture';
-import { commandStatus } from './controls.fixture';
+import { commandStatus, observation } from './controls.fixture';
 import { recoverV2Control, submitV2Control } from './controls';
 import { agentTransportJournal, clearAgentTransport } from './journal';
 import { isIdentityChanged } from './identity';
@@ -108,6 +108,59 @@ it.each([401, 403, 409])(
     expect(h.control).toHaveBeenCalledOnce();
     expect(h.session.journal.read()?.state).toBe('pending');
     expect(h.session.journal.readControl()?.commandId).toBeNull();
+  },
+);
+
+it.each(['pending', 'conflicted'] as const)(
+  'stores a %s Stop in the original transport record format',
+  async (state) => {
+    const h = await setup(false);
+    h.control.mockImplementation(async () => {
+      if (state === 'pending') throw new TypeError('lost receipt');
+      return errorResponse(409, 'response_control_conflict');
+    });
+    await expect(cancel(h)).rejects.toThrow();
+
+    const storageKey = Object.keys(sessionStorage).find((key) => key.endsWith(':alice:agt_1'))!;
+    const raw = JSON.parse(sessionStorage.getItem(storageKey)!);
+    expect(raw.control).toEqual({
+      key: 'original-key',
+      responseId: 'resp_1',
+      commandId: null,
+      body: { turn_sequence: 1, expected_agent_revision: 10, command: { type: 'cancel' } },
+    });
+  },
+);
+
+it.each(['initial', 'manual'] as const)(
+  'bounds the %s Stop click after four transient failures and a conflict',
+  async (mode) => {
+    const h = await setup();
+    if (mode === 'manual') {
+      h.control.mockResolvedValueOnce(errorResponse(409));
+      await expect(cancel(h)).rejects.toThrow();
+      h.control.mockClear();
+    }
+    h.observe
+      .mockResolvedValueOnce(json(observation('resp_1', 1, mode === 'initial' ? 10 : 12)))
+      .mockImplementation(async () => json(observation('resp_1', 1, 12)));
+    for (let retry = 0; retry < 4; retry += 1) h.control.mockResolvedValueOnce(errorResponse(503));
+    h.control
+      .mockResolvedValueOnce(errorResponse(409, 'response_control_conflict'))
+      .mockResolvedValueOnce(errorResponse(409, 'response_control_not_admitted'));
+    const operation =
+      mode === 'initial' ? cancel(h) : recoverV2Control(h.session, new AbortController().signal);
+    await vi.runAllTimersAsync();
+    await operation;
+
+    expect(h.control).toHaveBeenCalledTimes(7);
+    expect(h.controlLookup).toHaveBeenCalledTimes(mode === 'initial' ? 5 : 6);
+    expect(h.control.mock.calls.slice(0, 6).map(([, init]) => key(init))).toEqual(
+      Array(6).fill('original-key'),
+    );
+    const [, fresh] = h.control.mock.calls[6]!;
+    expect(key(fresh)).not.toBe('original-key');
+    expect(JSON.parse(String(fresh?.body)).expected_agent_revision).toBe(12);
   },
 );
 

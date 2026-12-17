@@ -71,12 +71,8 @@ export function useStopObservation(
       visibleSession.current = undefined;
     };
   }, [session]);
-  const { notice, stopRequest, presentation, stopOwnsNotice, pendingStopKey } = useControlStatus(
-    session,
-    binding,
-    onIdentityChange,
-    stop,
-  );
+  const { notice, stopRequest, presentation, stopOwnsNotice, pendingStopKey, pendingStopReadOnly } =
+    useControlStatus(session, binding, onIdentityChange, stop);
   const retry = useSyncExternalStore(
     session?.stopRetry.subscribe ?? noSubscription,
     session?.stopRetry.read ?? noObservation,
@@ -114,6 +110,8 @@ export function useStopObservation(
     stopRetry =
       stage ??
       (pending === undefined ? { phase: 'needs-recovery', automaticRetryEnded: false } : undefined);
+    if (stopRetry?.phase === 'needs-recovery' && pendingStopReadOnly)
+      stopRetry = { ...stopRetry, statusOnly: true };
   }
   const stopPresentation = presentation && {
     phase: presentation.phase,
