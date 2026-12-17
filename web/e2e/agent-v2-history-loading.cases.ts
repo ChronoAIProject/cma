@@ -146,3 +146,99 @@ for (const width of [1440, 390, 320]) {
     });
   }
 }
+
+test.describe('touch history retry', () => {
+  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+
+  for (const pinned of [true, false]) {
+    test(`LOCAL history retry preserves the ${pinned ? 'bottom' : 'reading'} position`, async ({
+      page,
+      baseURL,
+    }) => {
+      const fixture = new LocalAgentV2();
+      const replay = gate();
+      const at = fixture.started;
+      let recovered = false;
+      const turns = Array.from({ length: 14 }, (_, index) => {
+        const turn = fixture.items.length + 1;
+        const question = `Review section ${index + 1}.`;
+        const answer = `The links in section ${index + 1} are correct.`;
+        fixture.append({ type: 'turn_started', turn_sequence: turn });
+        fixture.append({ type: 'message', role: 'user', content: question });
+        fixture.append({ type: 'message', role: 'assistant', content: answer });
+        fixture.append({ type: 'turn_completed', turn_sequence: turn });
+        return {
+          turn_sequence: turn,
+          started_at: at,
+          owner_message: question,
+          agent_messages: [answer],
+          messages: [
+            { sequence: turn + 1, role: 'user', content: question, appended_at: at },
+            { sequence: turn + 2, role: 'assistant', content: answer, appended_at: at },
+          ],
+          outcome: { type: 'completed', at },
+        };
+      });
+      const through = fixture.items.length;
+      try {
+        await fixture.route(page, baseURL!);
+        await page.route(`**/api/v1/agents/${agent}/transcript*`, (route) =>
+          route.fulfill({ json: { agent_id: agent, through_seq: through, turns } }),
+        );
+        await page.route(`**/api/v2/agents/${agent}/events/head*`, (route) =>
+          route.fulfill({
+            json: {
+              object: 'cma.agent.event_head',
+              schema_version: 1,
+              agent_id: agent,
+              incarnation: cursor(0).split('.')[1],
+              through_cursor: cursor(through),
+              active_turn: null,
+            },
+          }),
+        );
+        await page.route(`**/api/v2/agents/${agent}/events/snapshot?*`, async (route) => {
+          await replay.pending;
+          return recovered ? route.fallback() : route.fulfill({ status: 503, json: readFailure });
+        });
+        await page.goto(`/agents/${agent}`);
+        const loading = page.getByText('Loading more messages…', { exact: true });
+        await expect(loading).toBeVisible();
+        const field = page.getByRole('textbox', { name: 'Message', exact: true });
+        await field.fill('Keep this draft after retry.');
+        const scrollport = page.locator('.agent-surface__conversation');
+        const before = await scrollport.evaluate(async (view, pin) => {
+          const end = view.scrollHeight - view.clientHeight;
+          view.scrollTop = pin ? end : end / 2;
+          await new Promise(requestAnimationFrame);
+          await new Promise(requestAnimationFrame);
+          return { top: view.scrollTop, end };
+        }, pinned);
+        expect(before.end).toBeGreaterThan(500);
+        replay.release();
+        const retry = page.getByRole('button', { name: 'Try again', exact: true });
+        await expect(retry).toBeVisible({ timeout: 12_000 });
+        recovered = true;
+        // Touch WebKit can move native focus when the retry button is removed.
+        await retry.tap();
+        await expect(page.locator('[data-history-feedback] [role="status"]')).toHaveCount(0);
+        const after = await scrollport.evaluate(async (view) => {
+          await new Promise(requestAnimationFrame);
+          await new Promise(requestAnimationFrame);
+          return { top: view.scrollTop, end: view.scrollHeight - view.clientHeight };
+        });
+        expect(after).toEqual(before);
+        if (pinned) {
+          await expect(
+            page.getByText(turns.at(-1)!.agent_messages[0]!, { exact: true }),
+          ).toBeInViewport();
+        }
+        await expect(field).toHaveValue('Keep this draft after retry.');
+        expect(fixture.writes).toEqual([]);
+      } finally {
+        replay.release();
+        await fixture.close(page);
+      }
+    });
+  }
+});

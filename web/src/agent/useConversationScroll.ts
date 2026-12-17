@@ -38,6 +38,7 @@ export function useConversationScroll(
     let pinned = position?.pinned ?? true;
     let restore = !pinned && position !== undefined;
     let previousTop = scroller.scrollTop;
+    let historyIncomplete = false;
     let readerScroll: { top: number; direction: number; expires: number } | undefined;
     let scrollbarDrag: { pointerId: number; top: number } | undefined;
     let removeRestoreInputs: (() => void) | undefined;
@@ -204,10 +205,10 @@ export function useConversationScroll(
       position.persist?.();
     };
 
-    const follow = () => {
+    const follow = (settledHistory = false) => {
       if (!pinned) return;
       const top = scroller.scrollTop;
-      if (top < previousTop && !isNearEnd(top)) {
+      if (!settledHistory && top < previousTop && !isNearEnd(top)) {
         track();
         return;
       }
@@ -216,6 +217,8 @@ export function useConversationScroll(
     };
 
     syncLayout.current = (loading) => {
+      const settledHistory = historyIncomplete && !loading;
+      historyIncomplete = loading;
       if (restore) track();
       if (restore && position !== undefined && !loading) {
         const anchor = position.anchor;
@@ -232,11 +235,13 @@ export function useConversationScroll(
         previousTop = scroller.scrollTop;
         finishRestore();
       }
-      follow();
+      // Native anchoring may move the scroll offset as history feedback disappears.
+      follow(settledHistory);
     };
     scroller.addEventListener('scroll', track, { passive: true });
     window.addEventListener('pagehide', track);
-    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(follow);
+    const observer =
+      typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(() => follow());
     observer?.observe(scroller);
     for (const child of scroller.children) observer?.observe(child);
     return () => {
