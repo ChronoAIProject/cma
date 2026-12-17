@@ -144,6 +144,8 @@ for (const theme of ['light', 'dark']) {
       await page.reload();
       await expect(saved).toHaveValue(text);
       await expect(saved).toHaveAttribute('readonly', '');
+      const retained = page.getByRole('region', { name: 'Retained message draft', exact: true });
+      await expect(retained).toContainText(text.split('\n')[0]!);
       await expect(composer).toHaveValue('Keep my separate draft');
       await expect(page.getByRole('button', { name: 'Remove queued message 1' })).toBeDisabled();
       expect(edits).toHaveLength(1);
@@ -174,6 +176,10 @@ for (const theme of ['light', 'dark']) {
       conflict = false;
       await recover.click();
       await expect(saved).toHaveCount(0);
+      await expect(retained).toHaveCount(0);
+      await page.reload();
+      await expect(composer).toHaveValue('Keep my separate draft');
+      await expect(retained).toHaveCount(0);
       expect(edits).toHaveLength(3);
       expect(edits[0]!.body).toEqual({
         source_command_id: 'cmd_1',

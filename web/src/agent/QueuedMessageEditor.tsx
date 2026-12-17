@@ -1,6 +1,14 @@
 import { useQueuedMessageMutation } from '../data/queuedMessageMutation';
 import { AsyncStatus } from '../ui/AsyncStatus';
-import { useCallback, useId, useLayoutEffect, useRef, useState, type SetStateAction } from 'react';
+import {
+  useCallback,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type SetStateAction,
+} from 'react';
 import { Button } from '../ui/Button';
 import { IconCloseOutline16, IconPaperclipOutline16 } from '../ui/icons';
 import { usePresenceExiting } from '../ui/Presence';
@@ -19,6 +27,19 @@ import { ComposerAttachmentPicker, ComposerAttachments } from './ComposerAttachm
 import { useComposerAttachments } from './useComposerAttachments';
 import sizing from '../ui/AutosizeTextarea.module.css';
 import styles from './QueuedMessageEditor.module.css';
+import {
+  subscribeDrafts,
+  writeQueuedDraft,
+  type QueuedDraftScope,
+  type QueuedDraftValue,
+} from '../state/agentDrafts';
+import { useUnsavedFormNavigation } from '../ui/forms/useUnsavedFormNavigation';
+
+const unsavedPrompt = {
+  title: 'Leave this draft?',
+  description: 'Browser storage could not save this edit. Stay to copy it before leaving.',
+  leaveLabel: 'Leave without draft',
+};
 
 /** Existing attachments remain server-issued references; only new files are uploaded. */
 export function QueuedMessageEditor({
@@ -26,6 +47,9 @@ export function QueuedMessageEditor({
   disabled,
   unavailable = false,
   uploadAttachment,
+  restored,
+  draftScope,
+  draftKey,
   onSave,
   onCancel,
 }: {
@@ -33,14 +57,26 @@ export function QueuedMessageEditor({
   readonly disabled: boolean;
   readonly unavailable?: boolean;
   readonly uploadAttachment?: UploadAttachment;
-  readonly onSave: (input: string) => Promise<void>;
+  readonly restored?: QueuedDraftValue;
+  readonly draftScope?: QueuedDraftScope & { readonly canUse: () => boolean };
+  readonly draftKey?: string;
+  readonly onSave?: (input: string, clearDraft: () => void, revision?: string) => Promise<void>;
   readonly onCancel: () => void;
 }) {
-  const [original] = useState(() => splitAttachmentMessage(input));
+  const [original] = useState(() =>
+    restored
+      ? { text: restored.content, files: restored.keptFiles }
+      : splitAttachmentMessage(input),
+  );
   const [text, setText] = useState(original?.text ?? input);
   const [existing, setExisting] = useState(original?.files ?? []);
-  const [files, setFiles] = useState<readonly DraftAttachment[]>([]);
-  const mutation = useQueuedMessageMutation(onSave);
+  const [files, setFiles] = useState<readonly DraftAttachment[]>(restored?.attachments ?? []);
+  const mutation = useQueuedMessageMutation(async (input: string) => {
+    const revision = written.current?.revision;
+    const clearDraft = () => clear(revision);
+    if (revision && written.current === snapshot) await onSave?.(input, clearDraft, revision);
+    else await onSave?.(input, clearDraft);
+  });
   const saving = mutation.isPending;
   const [error, setError] = useState<string>();
   const [copyResult, setCopyResult] = useState<'copied' | 'failed'>();
@@ -69,12 +105,79 @@ export function QueuedMessageEditor({
     uploadAttachment,
     !locked,
   );
-  const discardUnchanged =
-    canFinishEditing &&
-    text === (original?.text ?? input) &&
-    existing.length === (original?.files.length ?? 0) &&
-    existing.every((file, index) => file === original?.files[index]) &&
-    files.length === 0;
+  const changed =
+    (text !== '' || existing.length + files.length > 0) &&
+    (text !== (original?.text ?? input) ||
+      existing.length !== (original?.files.length ?? 0) ||
+      files.length > 0);
+  const snapshot = useMemo(
+    () => ({
+      revision: crypto.randomUUID(),
+      content: text,
+      keptFiles: existing,
+      attachments: files,
+    }),
+    [text, existing, files],
+  );
+  const written = useRef<QueuedDraftValue | undefined>(undefined);
+  const [storageFailed, setStorageFailed] = useState(false);
+  const [dismissFailed, setDismissFailed] = useState(false);
+  const { navigationPrompt } = useUnsavedFormNavigation(storageFailed, unsavedPrompt);
+
+  useLayoutEffect(() => {
+    if (exiting || !draftKey || !draftScope?.canUse() || written.current === snapshot) return;
+    const report = (failed: boolean) => queueMicrotask(() => setStorageFailed(failed));
+    if (!changed && !written.current) {
+      report(false);
+      return;
+    }
+    try {
+      writeQueuedDraft(
+        draftScope,
+        draftKey,
+        written.current?.revision,
+        changed ? snapshot : undefined,
+      );
+      written.current = changed ? snapshot : undefined;
+      report(false);
+    } catch {
+      report(true);
+    }
+  }, [changed, draftKey, draftScope, exiting, snapshot]);
+
+  useLayoutEffect(
+    () =>
+      subscribeDrafts((owner, agent, revision) => {
+        if (
+          draftScope?.owner === owner &&
+          draftScope.agentId === agent &&
+          revision === snapshot.revision &&
+          written.current === snapshot
+        ) {
+          written.current = undefined;
+          onCancel();
+        }
+      }),
+    [draftScope, onCancel, snapshot],
+  );
+
+  function clear(revision: string | undefined) {
+    if (!draftKey || revision === undefined) return;
+    if (!draftScope?.canUse()) throw new Error('The saved draft could not be removed.');
+    writeQueuedDraft(draftScope, draftKey, revision);
+    written.current = undefined;
+  }
+
+  function dismiss() {
+    try {
+      clear(written.current?.revision);
+      onCancel();
+    } catch {
+      setDismissFailed(true);
+    }
+  }
+
+  const discardUnchanged = canFinishEditing && !restored && !changed && !storageFailed;
   useLayoutEffect(() => {
     if (discardUnchanged) onCancel();
   }, [discardUnchanged, onCancel]);
@@ -96,7 +199,7 @@ export function QueuedMessageEditor({
       : content;
   }
   async function copy() {
-    if (exiting) return;
+    if (exiting || ((draftKey || restored) && !draftScope?.canUse())) return;
     setCopyResult(undefined);
     try {
       await navigator.clipboard.writeText(draftMessage(text));
@@ -152,7 +255,13 @@ export function QueuedMessageEditor({
       >
         <div className={styles.retainedHeader}>
           <AsyncStatus as="span" live="polite">
-            {copyResult === 'failed' ? 'Copy failed' : 'Draft retained'}
+            {dismissFailed
+              ? 'Dismiss failed'
+              : copyResult === 'failed'
+                ? 'Copy failed'
+                : storageFailed
+                  ? 'Draft not saved'
+                  : 'Draft retained'}
           </AsyncStatus>
           <div className={styles.retainedActions}>
             <Button
@@ -163,7 +272,7 @@ export function QueuedMessageEditor({
             >
               Copy
             </Button>
-            <Button size="sm" disabled={exiting} onClick={onCancel}>
+            <Button size="sm" disabled={exiting} onClick={dismiss}>
               Dismiss
             </Button>
           </div>
@@ -206,6 +315,7 @@ export function QueuedMessageEditor({
             {error}
           </p>
         ) : null}
+        {navigationPrompt}
       </div>
     );
   }
@@ -277,7 +387,7 @@ export function QueuedMessageEditor({
             if (event.key === 'Escape' && !editorLocked) {
               event.preventDefault();
               event.stopPropagation();
-              onCancel();
+              dismiss();
             }
             if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
               event.preventDefault();
@@ -317,12 +427,29 @@ export function QueuedMessageEditor({
           {error}
         </p>
       ) : null}
+      {storageFailed || dismissFailed ? (
+        <div>
+          <AsyncStatus as="span" live="polite">
+            {dismissFailed
+              ? 'Dismiss failed'
+              : copyResult === 'failed'
+                ? 'Copy failed'
+                : copyResult === 'copied'
+                  ? 'Draft copied'
+                  : 'Draft not saved'}
+          </AsyncStatus>
+          <Button size="sm" onClick={() => void copy()}>
+            Copy draft
+          </Button>
+        </div>
+      ) : null}
+      {navigationPrompt}
       <div className="queued-message-editor__actions">
         {uploadAttachment && !unavailable ? (
           <ComposerAttachmentPicker enabled={!locked} locked={locked} add={add} />
         ) : null}
         <div className={styles.editButtons}>
-          <Button size="sm" disabled={editorLocked} onClick={onCancel}>
+          <Button size="sm" disabled={editorLocked} onClick={dismiss}>
             Cancel
           </Button>
           <Button

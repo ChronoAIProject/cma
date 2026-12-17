@@ -1,9 +1,7 @@
 import { useEffect, useRef } from 'react';
 import type { AgentAccessValue } from '../resources/agentAccess';
 import type { AuthorizedRead } from '../data/authorizedTypes';
-import { clearOwnerDrafts } from './draftStorage';
-import { hasLegacyAgentDraft } from '../state/legacyDrafts';
-import { retainAgentDraftOwner } from './draftIdentity';
+import { agentDraftCleanupPending, clearAgentDrafts } from '../state/agentDrafts';
 
 export function useDraftAccess(
   owner: string,
@@ -11,32 +9,32 @@ export function useDraftAccess(
   access: AuthorizedRead<AgentAccessValue>,
   deleted: boolean,
 ) {
-  const prior = useRef({ owner, personal: new Set<string>() });
+  const cleared = useRef({ owner, agents: new Set<string>() });
   useEffect(() => {
-    if (prior.current.owner !== owner) prior.current = { owner, personal: new Set() };
+    if (cleared.current.owner !== owner) cleared.current = { owner, agents: new Set() };
     if (!agentId) return;
+    const id = agentId;
     const detail = access.status === 'ready' ? access.value.detail : undefined;
     if (detail && detail.id !== agentId) return;
     const unavailable = deleted || detail?.status === 'deleted';
-    if (detail && detail.access !== 'shared' && !unavailable) prior.current.personal.add(agentId);
     const lost =
       unavailable ||
       (access.status === 'error' && !access.transient) ||
       detail?.access === 'shared';
-    if (!lost) return;
-    if (!prior.current.personal.has(agentId)) {
+    if (!lost && detail) cleared.current.agents.delete(agentId);
+    if (cleared.current.agents.has(agentId)) return;
+    let retry: number | undefined;
+    const clean = () => {
       try {
-        // A persisted personal draft retains the prior scope across reloads.
-        if (!hasLegacyAgentDraft(owner, agentId)) return;
+        if (lost || agentDraftCleanupPending(owner, id)) {
+          clearAgentDrafts(owner, id);
+          if (lost) cleared.current.agents.add(id);
+        }
       } catch {
-        return;
+        retry = window.setTimeout(clean, 500);
       }
-    }
-    prior.current.personal.clear();
-    try {
-      clearOwnerDrafts(owner);
-    } catch {
-      retainAgentDraftOwner();
-    }
+    };
+    clean();
+    return () => window.clearTimeout(retry);
   }, [owner, agentId, access, deleted]);
 }

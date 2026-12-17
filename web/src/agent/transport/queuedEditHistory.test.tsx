@@ -1,5 +1,6 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { queuedDraftKey, readQueuedDrafts, writeQueuedDraft } from '../../state/agentDrafts';
 import { createClient } from '@cma/client';
 import { conversationFromTranscript } from '../conversation';
 import { useOptimisticMessages } from '../optimisticMessages';
@@ -257,3 +258,33 @@ it.each(['alice', 'bob'])(
     });
   },
 );
+
+it('removes only the kept revision whose edit is confirmed by a retry', async () => {
+  const h = reconciliationHarness();
+  const scope = { owner: h.session.owner, agentId: h.session.journal.agentId };
+  const responseId = 'resp_1';
+  const commandId = 'cmd_1';
+  const kept = {
+    revision: crypto.randomUUID(),
+    content: 'Same text',
+    attachments: [],
+    keptFiles: [],
+  };
+  const other = { ...kept, revision: crypto.randomUUID() };
+  for (const value of [kept, other])
+    writeQueuedDraft(scope, queuedDraftKey(scope, responseId, commandId), undefined, value);
+  h.session.recordAcceptedInput({ commandId, responseId }, 'Original');
+  h.setRows([1]);
+  const hook = renderHook(() => useQueuedInputs(h.session, true, false, '0', identity));
+  await advance();
+  h.edit.mockResolvedValueOnce(unavailable(503));
+  await act(async () => {
+    await expect(
+      hook.result.current.edit(hook.result.current.items[0]!, kept.content, kept.revision),
+    ).rejects.toThrow();
+  });
+  expect(readQueuedDrafts(scope).drafts).toHaveLength(2);
+  h.edit.mockResolvedValueOnce(editReceipt(1, 8, kept.content));
+  await act(() => hook.result.current.recover(hook.result.current.items[0]!));
+  expect(readQueuedDrafts(scope).drafts.map(({ value }) => value)).toEqual([other]);
+});

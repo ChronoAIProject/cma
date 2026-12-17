@@ -14,6 +14,7 @@ export function AgentInputQueue({
   controlReady,
   verified,
   draftJournal,
+  draftOwner,
   draftIdentityCurrent,
   draftBlocked,
   onRestore,
@@ -26,6 +27,7 @@ export function AgentInputQueue({
   readonly controlReady: boolean;
   readonly verified: boolean;
   readonly draftJournal?: AgentTransportJournal;
+  readonly draftOwner?: string;
   readonly draftIdentityCurrent: () => boolean;
   readonly draftBlocked?: boolean;
   readonly onRestore: (text: string) => void;
@@ -72,6 +74,15 @@ export function AgentInputQueue({
       />
       <QueuedMessages
         items={queue.items}
+        draftScope={
+          draftScope && draftOwner
+            ? {
+                owner: draftOwner,
+                agentId: draftScope.journal.agentId,
+                canUse: canUseDrafts,
+              }
+            : undefined
+        }
         disabled={readOnly || !controlReady || !controller.inputAvailability.allowed}
         onEdit={inputs.edit}
         onRemove={inputs.remove}

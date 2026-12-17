@@ -119,7 +119,7 @@ export function ConsoleContent({
     authorizedLineage: agentAccess.personalLineage,
     summary: navigationAgent(navigation, selectedAgent)?.agent,
     onHierarchyChange: refresh,
-    onDeleted: () => leaveDeletedAgent(user.id, onNavigate),
+    onDeleted: () => leaveDeletedAgent(user.id, personalAgentId, onNavigate),
   });
   const ready = agent.state.status === 'ready' ? agent.state : undefined;
   const panelDetail =

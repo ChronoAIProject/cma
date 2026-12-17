@@ -42,6 +42,7 @@ export default defineConfig({
     'agent-v2-queued.check.ts',
     'agent-input-axis.check.ts',
     'agent-v2-queued-edit.check.ts',
+    'agent-queued-draft-persistence.check.ts',
     'agent-v2-composer.check.ts',
     'agent-composer-autogrow.check.ts',
     'agent-composer-stop-layout.check.ts',

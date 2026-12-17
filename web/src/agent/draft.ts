@@ -34,6 +34,7 @@ export interface AgentDraft {
   readonly setAttachments: Dispatch<SetStateAction<readonly DraftAttachment[]>>;
   readonly error?: string;
   readonly recoveryBlocked?: boolean;
+  readonly unsaved?: boolean;
   readonly retryStorage?: () => void;
   readonly discardSaved?: () => void;
   readonly beginSubmission?: (message: string) => { accepted: () => void; settled: () => void };
@@ -42,6 +43,7 @@ interface Entry {
   readonly value: DraftValue;
   readonly error?: string;
   readonly unread?: boolean;
+  readonly unsaved?: boolean;
 }
 function restore(owner: string, agentId?: string): Entry {
   if (!owner || !agentId) return { value: emptyDraft };
@@ -59,7 +61,7 @@ function persist(owner: string, agentId: string | undefined, value: DraftValue):
     saveAgentDraft(owner, agentId, value);
     return { value };
   } catch {
-    return { value, error: draftWriteError };
+    return { value, error: draftWriteError, unsaved: value.revision !== '' };
   }
 }
 
@@ -113,14 +115,16 @@ export function useAgentDraft(
               cache: new Map(),
             };
           const cache = new Map(previous.cache);
-          if (cache.get(acceptedAgent)?.value.revision === revision) cache.delete(acceptedAgent);
+          if (revision === undefined || cache.get(acceptedAgent)?.value.revision === revision)
+            cache.delete(acceptedAgent);
+          const cleared =
+            acceptedAgent === scope.agentId &&
+            (revision === undefined || previous.entry.value.revision === revision);
           return {
             ...previous,
+            scope: cleared && revision === undefined ? { ...scope } : scope,
             cache,
-            entry:
-              acceptedAgent === scope.agentId && previous.entry.value.revision === revision
-                ? { value: emptyDraft, error }
-                : previous.entry,
+            entry: cleared ? { value: emptyDraft, error } : previous.entry,
           };
         });
       }),
@@ -136,7 +140,7 @@ export function useAgentDraft(
         const value = { ...change(previous.entry.value), revision, commandKey: undefined };
         // A damaged record is preserved until the owner explicitly discards or recovers it.
         const entry = previous.entry.unread
-          ? { ...previous.entry, value }
+          ? { ...previous.entry, value, unsaved: true }
           : persist(scope.viewerId, scope.agentId, value);
         return { ...previous, entry };
       });
@@ -300,6 +304,7 @@ export function useAgentDraft(
     ...entry.value,
     error: entry.error,
     recoveryBlocked: entry.unread,
+    unsaved: entry.unsaved,
     setContent,
     setAttachments,
     retryStorage,

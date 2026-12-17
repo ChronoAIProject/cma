@@ -4,7 +4,7 @@ import { useAgentAccess } from './agentAccess';
 import { useOwnerViews } from './retainedOwnerViews';
 import { useOpeningPreparation } from '../agent/useOpeningPreparation';
 import { useIdentityUncertain } from '../auth/context';
-import { clearOwnerDrafts } from '../agent/draftStorage';
+import { clearAgentDrafts } from '../agent/draftStorage';
 import { parseRoute, type AppRouter } from '../routing/routes';
 import { useQuerySession } from '../data/queryIdentity';
 import { usePageFocused } from '../data/pageFocus';
@@ -169,9 +169,13 @@ export function useConsoleAgentAccess(
   };
 }
 
-export function leaveDeletedAgent(owner: string, navigate: AppRouter['navigate']) {
+export function leaveDeletedAgent(
+  owner: string,
+  agentId: string | undefined,
+  navigate: AppRouter['navigate'],
+) {
   try {
-    clearOwnerDrafts(owner);
+    if (agentId) clearAgentDrafts(owner, agentId);
   } finally {
     navigate({ kind: 'home' });
   }

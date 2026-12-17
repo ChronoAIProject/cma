@@ -1,7 +1,8 @@
 import { useRef } from 'react';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, expect, it, vi } from 'vitest';
+import { requestNavigation } from '../routing/navigationGuard';
 import { agentClient } from '../test/agent';
 import { Composer } from './Composer';
 import type { ComposerSuggestionEditorHandle } from './ComposerSuggestionEditor';
@@ -170,4 +171,26 @@ it('cancels restoration confirmation when another request becomes pending', asyn
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   expect(field()).toHaveValue('Keep this request draft');
   expect(send).not.toHaveBeenCalled();
+});
+
+it('guards navigation and reload while a composer edit exists only in memory', async () => {
+  const { field } = setup();
+  const failure = vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => {
+    throw new Error('Storage full');
+  });
+  try {
+    fireEvent.change(field(), { target: { value: 'My unsaved composer draft' } });
+    expect(field()).toHaveValue('My unsaved composer draft');
+    expect(window.dispatchEvent(new Event('beforeunload', { cancelable: true }))).toBe(false);
+    const leave = vi.fn();
+    act(() => requestNavigation({ url: '/agents/agt_2', state: null }, leave));
+    expect(leave).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('button', { name: 'Stay' }));
+    expect(field()).toHaveValue('My unsaved composer draft');
+    await userEvent.click(screen.getByRole('button', { name: 'Retry draft storage' }));
+    expect(readAgentDraft('alice', 'agt_1').content).toBe('My unsaved composer draft');
+    expect(window.dispatchEvent(new Event('beforeunload', { cancelable: true }))).toBe(true);
+  } finally {
+    failure.mockRestore();
+  }
 });

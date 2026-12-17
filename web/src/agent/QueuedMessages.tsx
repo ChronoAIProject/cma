@@ -12,9 +12,19 @@ import { IconCloseOutline16 } from '../ui/icons';
 import { QueuedMessageEditor } from './QueuedMessageEditor';
 import { UserMessage } from './UserMessage';
 import { queuedInputFeedback } from './transport/queuedInputs';
+import type { QueuedInputsControl } from './transport/queuedInputsStatus';
 import styles from './QueuedMessageEditor.module.css';
 import './QueuedMessages.css';
 import timeline from './TurnLayout.module.css';
+import {
+  queuedDraftKey,
+  readQueuedDrafts,
+  subscribeDrafts,
+  writeQueuedDraft,
+  type QueuedDraftScope,
+} from '../state/agentDrafts';
+
+type DraftScope = QueuedDraftScope & { readonly canUse: () => boolean };
 
 export interface QueuedMessageItem {
   readonly responseId: string;
@@ -28,11 +38,12 @@ export interface QueuedMessageItem {
 }
 interface QueueActions {
   readonly disabled?: boolean;
-  readonly onEdit: (item: QueuedMessageItem, input: string) => Promise<void>;
-  readonly onRemove: (item: QueuedMessageItem) => Promise<void>;
-  readonly onRecover?: (item: QueuedMessageItem) => Promise<void>;
+  readonly onEdit: QueuedInputsControl['edit'];
+  readonly onRemove: QueuedInputsControl['remove'];
+  readonly onRecover?: QueuedInputsControl['recover'];
   readonly uploadAttachment?: UploadAttachment;
   readonly user?: MessageUser;
+  readonly draftScope?: DraftScope;
 }
 const keyOf = (item: QueuedMessageItem) => `${item.responseId}:${item.commandId}`;
 function retainExitingRows(
@@ -58,6 +69,49 @@ export function QueuedMessages({
   // Keep removed rows for Presence's inert exit frame; stable keys retain other drafts.
   const [stored, setStored] = useState({ source: items, rows: items });
   const [editingKeys, setEditingKeys] = useState<ReadonlySet<string>>(new Set());
+  const [saved, setSaved] = useState<QueuedDraftScope & ReturnType<typeof readQueuedDrafts>>();
+  const scope = actions.draftScope;
+  const currentScope = scope && saved?.owner === scope.owner && saved.agentId === scope.agentId;
+  useEffect(() => {
+    if (currentScope || !scope?.canUse()) return;
+    const { owner, agentId } = scope;
+    queueMicrotask(() => {
+      if (!scope.canUse()) return;
+      try {
+        setSaved({ owner, agentId, ...readQueuedDrafts(scope) });
+      } catch {
+        setSaved({ owner, agentId, drafts: [], unreadable: true });
+      }
+    });
+  }, [scope, currentScope]);
+  useEffect(
+    () =>
+      subscribeDrafts((owner, agent, revision) => {
+        setSaved((current) => {
+          if (!current || current.owner !== owner || (agent && agent !== current.agentId))
+            return current;
+          if (revision === undefined) return { ...current, drafts: [], unreadable: false };
+          return {
+            ...current,
+            drafts: current.drafts.filter(({ value }) => value.revision !== revision),
+          };
+        });
+      }),
+    [],
+  );
+  const restored = currentScope ? saved.drafts : [];
+  const savedUnreadable = currentScope && saved.unreadable;
+  const dismissRestored = (draft: (typeof restored)[number]) => {
+    if (!scope?.canUse()) return;
+    writeQueuedDraft(scope, draft.key, draft.value.revision);
+    setSaved(
+      (current) =>
+        current && {
+          ...current,
+          drafts: current.drafts.filter(({ key }) => key !== draft.key),
+        },
+    );
+  };
   const retainEditor = useCallback((key: string, editing: boolean) => {
     setEditingKeys((previous) => {
       const next = new Set(previous);
@@ -100,15 +154,18 @@ export function QueuedMessages({
   }, [items, editingKeys]);
   return (
     <Presence>
-      {items.length || retained.length ? (
+      {items.length || retained.length || restored.length || savedUnreadable ? (
         <section
-          className={`queued-messages ${timeline.queuedMessages}${editingKeys.size ? ` ${styles.editingQueue}` : ''}${retained.length ? ` ${styles.retainedQueue}` : ''}`}
+          className={`queued-messages ${timeline.queuedMessages}${editingKeys.size || restored.length ? ` ${styles.editingQueue}` : ''}${retained.length || restored.length ? ` ${styles.retainedQueue}` : ''}`}
           aria-label={items.length ? 'Queued messages' : 'Retained drafts'}
         >
           <h3 className="sr-only">
             {items.length ? 'Queued' : 'Retained drafts'}{' '}
-            <span>{items.length || retained.length}</span>
+            <span>{items.length || retained.length + restored.length}</span>
           </h3>
+          {savedUnreadable ? (
+            <AsyncStatus kind="refresh" message="A saved draft could not be recovered." />
+          ) : null}
           <ol className="queued-messages__list">
             {stored.rows.map((item) => (
               <Presence key={keyOf(item)}>
@@ -129,6 +186,23 @@ export function QueuedMessages({
                 ) : null}
               </Presence>
             ))}
+            {restored.map((draft, index) => (
+              <li key={draft.key} className="queued-messages__item">
+                <article
+                  className="queued-message"
+                  aria-label={`Retained message draft ${retained.length + index + 1}`}
+                >
+                  <QueuedMessageEditor
+                    input={draft.value.content}
+                    restored={draft.value}
+                    draftScope={scope}
+                    disabled
+                    unavailable
+                    onCancel={() => dismissRestored(draft)}
+                  />
+                </article>
+              </li>
+            ))}
           </ol>
         </section>
       ) : null}
@@ -146,6 +220,7 @@ function QueueRow({
   onRemove,
   onRecover,
   uploadAttachment,
+  draftScope,
 }: QueueActions & {
   readonly item: QueuedMessageItem;
   readonly position: number;
@@ -154,6 +229,7 @@ function QueueRow({
 }) {
   const [editing, setEditing] = useState<QueuedMessageItem>();
   const [editSequence, setEditSequence] = useState(0);
+  const [editKey, setEditKey] = useState<string>();
   const [error, setError] = useState<string>();
   const active = useRef(false);
   const available = useRef(!unavailable);
@@ -167,9 +243,7 @@ function QueueRow({
     keys: editing ? ['editor'] : [],
     fallbackRef: editing ? row : opener,
   });
-  const working = useQueuedMessageMutation(async (action: NonNullable<typeof onRemove>) =>
-    action(item),
-  );
+  const working = useQueuedMessageMutation((action: NonNullable<typeof onRecover>) => action(item));
   const busy = disabled || (!unavailable && item.busy === true) || working.isPending;
   const locked = busy || item.needsRecovery === true || unavailable;
   const close = () => {
@@ -192,6 +266,7 @@ function QueueRow({
     if (!locked) {
       setError(undefined);
       setEditSequence((sequence) => sequence + 1);
+      setEditKey(draftScope && queuedDraftKey(draftScope, item.responseId, item.commandId));
       setEditing(item);
       onEditingChange(true);
     }
@@ -207,8 +282,8 @@ function QueueRow({
     active.current = true;
     setError(undefined);
     try {
-      await working.mutateAsync(action);
-      if (kind === 'recover' && available.current) close();
+      const confirmed = await working.mutateAsync(action);
+      if (kind === 'recover' && confirmed !== false && available.current) close();
     } catch {
       setError(kind === 'remove' ? queuedInputFeedback.remove.uncertain : recovery.uncertain);
     } finally {
@@ -257,12 +332,20 @@ function QueueRow({
                 disabled={busy || (!unavailable && item.needsRecovery === true)}
                 unavailable={unavailable}
                 uploadAttachment={uploadAttachment}
+                draftScope={draftScope}
+                draftKey={editKey}
                 onCancel={unavailable ? closeUnavailable : close}
-                onSave={async (input) => {
+                onSave={async (input, clearDraft, revision) => {
                   if (unavailable) throw new Error('This message is no longer queued.');
                   try {
-                    await onEdit(editing, input);
-                    if (available.current) close();
+                    const confirmed = revision
+                      ? await onEdit(editing, input, revision)
+                      : await onEdit(editing, input);
+                    if (confirmed === false) throw new Error(queuedInputFeedback.edit.uncertain);
+                    if (available.current) {
+                      clearDraft();
+                      close();
+                    }
                   } catch (cause) {
                     if (cause instanceof ApiError && cause.code === 'queued_input_conflict')
                       throw new Error(queuedInputFeedback.edit.uncertain, { cause });

@@ -3,7 +3,12 @@ import {
   storeAttachments,
   type StoredAttachment,
 } from '../agent/draftAttachments';
-import type { DraftAttachment } from '../agent/attachments';
+import {
+  attachmentMarker,
+  splitAttachmentMessage,
+  type DraftAttachment,
+  type MessageAttachment,
+} from '../agent/attachments';
 import { tabStorage } from './persisted';
 
 export const agentDraftPrefix = 'cma:agent-draft:';
@@ -17,6 +22,13 @@ export interface DraftValue {
   readonly attachments: readonly DraftAttachment[];
   readonly commandKey?: string;
 }
+export interface QueuedDraftScope {
+  readonly owner: string;
+  readonly agentId: string;
+}
+export interface QueuedDraftValue extends DraftValue {
+  readonly keptFiles: readonly MessageAttachment[];
+}
 interface StoredDraft {
   readonly version: 1;
   readonly owner: string;
@@ -24,6 +36,7 @@ interface StoredDraft {
   readonly revision: string;
   readonly text: string;
   readonly attachments: readonly StoredAttachment[];
+  readonly keptFiles?: readonly MessageAttachment[];
   readonly commandKey?: string;
 }
 export const emptyDraft: DraftValue = { revision: '', content: '', attachments: [] };
@@ -33,6 +46,8 @@ export const draftWriteError =
   'Your draft was not saved to this browser. Copy your text, then restore session storage or free space in your other Agent drafts and retry saving.';
 type DraftListener = (owner: string, agentId?: string, revision?: string, error?: string) => void;
 const listeners = new Set<DraftListener>();
+const pendingAgentCleanup = new Set<string>();
+const cleanupSuffix = ',"cleanup",true]';
 
 export function subscribeDrafts(listener: DraftListener) {
   listeners.add(listener);
@@ -51,6 +66,111 @@ function keys(storage: DraftStorage) {
     (key): key is string => key?.startsWith(agentDraftPrefix) === true,
   );
 }
+function scopedKeys({ owner, agentId }: QueuedDraftScope, storage: DraftStorage) {
+  const prefix = agentDraftKey(owner, agentId).slice(0, -1);
+  return keys(storage).filter((key) => key === prefix + ']' || key.startsWith(prefix + ','));
+}
+
+export function queuedDraftKey(scope: QueuedDraftScope, responseId: string, commandId: string) {
+  return (
+    agentDraftPrefix +
+    JSON.stringify([
+      location.origin,
+      scope.owner,
+      scope.agentId,
+      'queued',
+      responseId,
+      commandId,
+      crypto.randomUUID(),
+    ])
+  );
+}
+
+function queuedPrefix({ owner, agentId }: QueuedDraftScope) {
+  return agentDraftKey(owner, agentId).slice(0, -1) + ',"queued",';
+}
+
+function cleanupKey(owner: string, agentId: string) {
+  return agentDraftKey(owner, agentId).slice(0, -1) + cleanupSuffix;
+}
+
+export function agentDraftCleanupPending(owner: string, agentId: string, storage?: DraftStorage) {
+  const key = cleanupKey(owner, agentId);
+  return pendingAgentCleanup.has(key) || (storage ?? tabStorage()).getItem(key) !== null;
+}
+
+export function readQueuedDrafts(scope: QueuedDraftScope) {
+  requireDraftIdentity();
+  const storage = tabStorage();
+  if (agentDraftCleanupPending(scope.owner, scope.agentId, storage))
+    return { drafts: [], unreadable: false };
+  const prefix = queuedPrefix(scope);
+  const drafts: { key: string; value: QueuedDraftValue }[] = [];
+  let unreadable = false;
+  for (const key of scopedKeys(scope, storage)) {
+    if (!key.startsWith(prefix)) continue;
+    try {
+      const raw = storage.getItem(key)!;
+      const value = parseAgentDraft(raw, scope.owner, scope.agentId);
+      const files: unknown = JSON.parse(raw).keptFiles;
+      const keptFiles = splitAttachmentMessage(attachmentMarker + JSON.stringify(files))?.files;
+      unreadable ||= files !== undefined && keptFiles === undefined;
+      drafts.push({ key, value: { ...value, keptFiles: keptFiles ?? [] } });
+    } catch {
+      unreadable = true;
+    }
+  }
+  return { drafts, unreadable };
+}
+
+export function writeQueuedDraft(
+  scope: QueuedDraftScope,
+  key: string,
+  revision: string | undefined,
+  value?: QueuedDraftValue,
+) {
+  requireDraftIdentity();
+  if (!key.startsWith(queuedPrefix(scope))) throw new Error(draftWriteError);
+  const { owner, agentId } = scope;
+  const storage = tabStorage();
+  if (agentDraftCleanupPending(owner, agentId, storage)) throw new Error(draftWriteError);
+  const previous = storage.getItem(key);
+  if (previous === null && value === undefined) return;
+  if (
+    (previous === null ? undefined : parseAgentDraft(previous, owner, agentId).revision) !==
+    revision
+  )
+    throw new Error(draftWriteError);
+  if (value) saveDraft(owner, agentId, key, value, storage, value.keptFiles);
+  else storage.removeItem(key);
+}
+export function clearConfirmedQueuedDraft(
+  scope: QueuedDraftScope,
+  responseId: string,
+  commandId: string,
+  revision: string,
+  storage: DraftStorage,
+) {
+  const { owner, agentId } = scope;
+  if (agentDraftCleanupPending(owner, agentId, storage)) return;
+  const target = queuedPrefix(scope) + JSON.stringify([responseId, commandId]).slice(1, -1) + ',';
+  for (const key of scopedKeys(scope, storage)) {
+    if (!key.startsWith(target)) continue;
+    const raw = storage.getItem(key);
+    if (raw === null) continue;
+    let savedRevision: string;
+    try {
+      savedRevision = parseAgentDraft(raw, owner, agentId).revision;
+    } catch {
+      continue;
+    }
+    if (savedRevision !== revision) continue;
+    storage.removeItem(key);
+    for (const notify of listeners) notify(owner, agentId, revision);
+    return;
+  }
+}
+
 export function parseAgentDraft(raw: string, owner: string, agentId: string): DraftValue {
   if (bytes(raw) > draftStorageLimit) throw new Error(draftReadError);
   const row = JSON.parse(raw) as StoredDraft | null;
@@ -80,6 +200,7 @@ export function readAgentDraft(
   agentId: string,
   storage: DraftStorage = tabStorage(),
 ): DraftValue {
+  if (agentDraftCleanupPending(owner, agentId, storage)) return emptyDraft;
   const raw = storage.getItem(agentDraftKey(owner, agentId));
   return raw === null ? emptyDraft : parseAgentDraft(raw, owner, agentId);
 }
@@ -89,12 +210,24 @@ export function saveAgentDraft(
   value: DraftValue,
   storage: DraftStorage = tabStorage(),
 ) {
-  if (!owner || !agentId || bytes(value.content) > draftTextLimit) throw new Error(draftWriteError);
+  if (agentDraftCleanupPending(owner, agentId, storage)) throw new Error(draftWriteError);
   const key = agentDraftKey(owner, agentId);
   if (value.content === '' && value.attachments.length === 0) {
     storage.removeItem(key);
     return;
   }
+  saveDraft(owner, agentId, key, value, storage);
+}
+
+function saveDraft(
+  owner: string,
+  agentId: string,
+  key: string,
+  value: DraftValue,
+  storage: DraftStorage,
+  keptFiles?: readonly MessageAttachment[],
+) {
+  if (!owner || !agentId || bytes(value.content) > draftTextLimit) throw new Error(draftWriteError);
   const record: StoredDraft = {
     version: 1,
     owner,
@@ -102,11 +235,17 @@ export function saveAgentDraft(
     revision: value.revision,
     text: value.content,
     attachments: storeAttachments(value.attachments),
+    ...(keptFiles?.length ? { keptFiles } : {}),
     ...(value.commandKey === undefined ? {} : { commandKey: value.commandKey }),
   };
   const raw = JSON.stringify(record);
   parseAgentDraft(raw, owner, agentId);
-  const other = keys(storage).filter((entry) => entry !== key);
+  // The Composer and kept edits each have a budget in the same tab store.
+  const queued = keptFiles !== undefined;
+  const other = keys(storage).filter(
+    (entry) =>
+      entry !== key && !entry.endsWith(cleanupSuffix) && entry.includes(',"queued",') === queued,
+  );
   const total = other.reduce(
     (size, entry) => size + bytes(entry) + bytes(storage.getItem(entry) ?? ''),
     bytes(key) + bytes(raw),
@@ -120,6 +259,7 @@ export function removeAgentDraft(
   agentId: string,
   storage: DraftStorage = tabStorage(),
 ) {
+  if (agentDraftCleanupPending(owner, agentId, storage)) throw new Error(draftWriteError);
   storage.removeItem(agentDraftKey(owner, agentId));
 }
 
@@ -161,6 +301,28 @@ export function clearOwnerDrafts(owner: string, storage: DraftStorage = tabStora
     }
     if (Array.isArray(identity) && identity[1] === owner) storage.removeItem(key);
   }
+}
+
+export function clearAgentDrafts(owner: string, agentId: string) {
+  const marker = cleanupKey(owner, agentId);
+  const firstAttempt = !pendingAgentCleanup.has(marker);
+  pendingAgentCleanup.add(marker);
+  if (firstAttempt) {
+    for (const notify of listeners) notify(owner, agentId);
+  }
+
+  const storage = tabStorage();
+  try {
+    for (const key of scopedKeys({ owner, agentId }, storage)) {
+      if (key !== marker) storage.removeItem(key);
+    }
+    if (storage.getItem(marker) !== null) storage.removeItem(marker);
+  } catch (error) {
+    // Keep a tombstone across reloads even if deletion is temporarily unavailable.
+    storage.setItem(marker, '1');
+    throw error;
+  }
+  pendingAgentCleanup.delete(marker);
 }
 export function acceptDraftCommand(
   owner: string,
@@ -225,6 +387,7 @@ export function retainAgentDraftOwner(owner?: string) {
         storage.removeItem(key);
     }
     if (owner) storage.setItem(marker, owner);
+    if (cleanupRequired) pendingAgentCleanup.clear();
     isolated = true;
     cleanupRequired = false;
   } catch {
