@@ -141,7 +141,12 @@ it.each([
   ['provider_turn_failed', 'The model service reported an error', 'Model service error', 503],
   ['upstream_timeout', 'Service request timed out', 'Upstream request timed out', 504],
   ['upstream_unavailable', 'Service temporarily unavailable', 'Upstream service unavailable', 502],
-  ['insufficient_credits', 'Out of model credits', 'Insufficient model credits', 402],
+  [
+    'insufficient_credits',
+    'Not enough credits for this request',
+    'Insufficient model credits',
+    402,
+  ],
 ] as const)(
   'opens category-only details from the keyboard for %s',
   async (category, heading, label, providerStatus) => {
@@ -280,7 +285,9 @@ it.each([
 ])('omits an absent or unsafe credits URL (%s)', async (configuredUrl) => {
   const state = failed('live', 'insufficient_credits', creditsUrl);
   await renderCreditsRecovery(state, configuredUrl);
-  expect(screen.getByRole('heading', { name: 'Out of model credits' })).toBeVisible();
+  expect(
+    screen.getByRole('heading', { name: 'Not enough credits for this request' }),
+  ).toBeVisible();
   expect(screen.queryByRole('link', { name: /check credits in NyxID/i })).not.toBeInTheDocument();
 });
 
@@ -302,8 +309,8 @@ const cards = [
   ],
   [
     'insufficient_credits',
-    'Out of model credits',
-    'Add credits in NyxID, then send a message to continue.',
+    'Not enough credits for this request',
+    'Check the billing account used for this request and its available credits.',
   ],
   [
     'owner_budget_exhausted',
