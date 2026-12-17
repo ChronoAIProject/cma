@@ -1,6 +1,7 @@
 import './agent-foreground-layout.cases';
 import './agent-model-limits.cases';
 import './agent-v2-tool-timing.cases';
+import './agent-v2-first-task.cases';
 import { test, expect, type Page } from '@playwright/test';
 import { binding, LocalAgentV2 } from './agent-v2.fixture';
 import {
