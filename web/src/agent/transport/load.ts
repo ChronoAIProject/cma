@@ -39,8 +39,12 @@ export async function loadV2Agent(
   signal.throwIfAborted();
   v2.journal.read();
   const prepared = opening === undefined ? undefined : await opening();
-  signal.throwIfAborted();
-  prepared?.assertCurrent();
+  const assertCurrent = () => {
+    signal.throwIfAborted();
+    prepared?.assertCurrent();
+    v2.journal.read();
+  };
+  assertCurrent();
   if (prepared !== undefined && prepared.owner !== v2.owner) throw new IdentityChangedError();
   const reads =
     prepared?.reads ??
@@ -116,7 +120,7 @@ export async function loadV2Agent(
       previewChecked = undefined;
       if (!checked) await authorize();
     },
-    () => v2.journal.read(),
+    assertCurrent,
     signal,
     preparedHistoryComplete,
   );
@@ -150,10 +154,15 @@ export async function loadV2Agent(
   // A completed route read can join metadata's fresh publication check now.
   // Pending data still waits for completion and can only join a later batch.
   const completedTranscript = reads.completedTranscript();
-  const transcriptPublished =
+  const transcriptPreview =
     completedTranscript === undefined
       ? tolerateIncomplete(() => reads.transcript).then(publishTranscript)
       : publishTranscript(completedTranscript);
+  let transcriptSettled = false;
+  const transcriptPublished = transcriptPreview.then((preview) => {
+    transcriptSettled = true;
+    return preview;
+  });
   const observeFirstPage = (page: V2AgentEventPage | undefined) => {
     completedFirstPage = page;
     return page;
@@ -210,9 +219,14 @@ export async function loadV2Agent(
       onInputReady === undefined || reads.completedTranscript() !== undefined
         ? await transcriptPublished
         : undefined;
-    const usageReadyBeforeCheck = usageComplete;
-    await authorize();
-    pageHandoff = createIdentityHandoff(IDENTITY_HANDOFF_ENABLED);
+    let finalReadAuthorized = false;
+    const authorizePage = async () => {
+      const projectionsSettled = transcriptSettled && usageComplete;
+      await authorize();
+      finalReadAuthorized = projectionsSettled;
+      pageHandoff = createIdentityHandoff(IDENTITY_HANDOFF_ENABLED);
+    };
+    await authorizePage();
     let conversation = blank;
     const items: V2AgentEventItem[] = [];
     let incarnation: string | undefined;
@@ -227,8 +241,7 @@ export async function loadV2Agent(
         Number(page.through_cursor.split('.').at(-1))
     ) {
       page = await readPage();
-      await authorize();
-      pageHandoff = createIdentityHandoff(IDENTITY_HANDOFF_ENABLED);
+      await authorizePage();
       if (
         page !== undefined &&
         Math.max(reads.completedTranscript()?.throughSeq ?? 0, head?.cursor ?? 0) >
@@ -300,8 +313,7 @@ export async function loadV2Agent(
       if (confirmedWork || publishSaved) {
         // This page has passed the post-read identity check. Publish only saved
         // text and separate work evidence, with no historical control cursor.
-        signal.throwIfAborted();
-        v2.journal.read();
+        assertCurrent();
         pageHandoff = undefined;
         emitPreview({ detail, workspace }, publishSaved ? replayPreview! : blank);
       }
@@ -311,7 +323,10 @@ export async function loadV2Agent(
       }
       // Legacy progress callers only receive the complete transcript projection.
       if (!previewPublished && earlyPreview !== undefined) {
-        if (onProgress !== undefined) pageHandoff = undefined;
+        if (onProgress !== undefined) {
+          assertCurrent();
+          pageHandoff = undefined;
+        }
         onProgress?.({
           detail,
           workspace,
@@ -323,14 +338,13 @@ export async function loadV2Agent(
         previewPublished = true;
       }
       page = await readPage(pageCursor);
-      await authorize();
-      pageHandoff = createIdentityHandoff(IDENTITY_HANDOFF_ENABLED);
+      await authorizePage();
     }
     const complete = page !== undefined;
-    return { detail, workspace, conversation, items, complete, usageReadyBeforeCheck };
+    return { detail, workspace, conversation, items, complete, finalReadAuthorized };
   };
   const loadHistory = async () => {
-    const [{ detail, workspace, conversation, items, complete, usageReadyBeforeCheck }, preview] =
+    const [{ detail, workspace, conversation, items, complete, finalReadAuthorized }, preview] =
       await Promise.all([replay(), transcriptPublished]);
     const caughtUp = complete && (preview === undefined || preview.cursor <= conversation.cursor);
     if (complete && !caughtUp && !allowIncomplete)
@@ -345,12 +359,13 @@ export async function loadV2Agent(
           : preview;
     if (caughtUp && onInputReady !== undefined && !usageComplete)
       await publishPreview(visible, false);
-    return { detail, workspace, visible, items, caughtUp, usageReadyBeforeCheck };
+    return { detail, workspace, visible, items, caughtUp, finalReadAuthorized };
   };
   const [history, usage] = await Promise.all([loadHistory(), usageRead]).finally(() =>
     publish.dispose(),
   );
-  if (!history.usageReadyBeforeCheck) await authorize();
+  if (!history.finalReadAuthorized) await authorize();
+  assertCurrent();
   return {
     detail: history.detail,
     workspace: history.workspace,
