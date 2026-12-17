@@ -271,7 +271,7 @@ for (const viewport of viewports) {
           expect(feedback.scrollHeight).toBe(feedback.clientHeight);
           expect(feedback.bottom).toBeLessThanOrEqual(retry[2]!.y);
           expect(feedback.bottom).toBeLessThanOrEqual(retry[3]!.y);
-          if (viewport.width === 195) expect(feedback.lines).toBeGreaterThan(1);
+          if (viewport.width === 195) expect(feedback.lines).toBe(2);
           if (viewport.width === 1440 || viewport.width === 390)
             expectStableAnchors(initial, retry);
           expect(

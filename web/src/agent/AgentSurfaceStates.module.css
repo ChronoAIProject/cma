@@ -99,8 +99,9 @@ section.failure {
   }
 
   .historyStatus {
+    --history-status-line-height: 22px;
     gap: 4px;
-    line-height: 22px;
+    line-height: var(--history-status-line-height);
   }
 
   .historyStatus > .historyRetry {
