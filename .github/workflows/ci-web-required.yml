@@ -6,7 +6,7 @@ permissions:
   actions: "read"
 jobs:
   web-units:
-    name: "Web units (${{ matrix.shard }}/4)"
+    name: "Web units (${{ matrix.shard }}/8)"
     runs-on: "ubuntu-latest"
     defaults: &web_defaults
       run:
@@ -14,9 +14,9 @@ jobs:
     timeout-minutes: 60
     strategy:
       fail-fast: false
-      max-parallel: 4
+      max-parallel: 8
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - &web_checkout
         uses: "actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09"

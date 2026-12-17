@@ -208,12 +208,12 @@ def check_web_jobs(documents)
 end
 
 def check_web_units(jobs)
-  require_check(jobs['web-units']['name'] == 'Web units (${{ matrix.shard }}/4)' &&
+  require_check(jobs['web-units']['name'] == 'Web units (${{ matrix.shard }}/8)' &&
     jobs['web-critical-coverage']['name'] == 'Web critical coverage' &&
     jobs['web-units']['strategy'] == {
-    'fail-fast' => false, 'max-parallel' => 4, 'matrix' => {'shard' => [1, 2, 3, 4]}
+    'fail-fast' => false, 'max-parallel' => 8, 'matrix' => {'shard' => (1..8).to_a}
   } && jobs.reject { |name, _| name == 'web-units' }.values.none? { |job| job.key?('strategy') },
-    'Web units must run all four native shards independently')
+    'Web units must run all eight shards independently')
   steps = {
     'web-units' => ['Run complete Web unit shard', 'node scripts/ci-unit.mjs shard "$SHARD"',
       {'SHARD' => '${{ matrix.shard }}'}, 'Upload Web unit shard report', 'shard-${{ matrix.shard }}'],

@@ -22,9 +22,9 @@ const criticalTests = [
 const [mode, shard, ...extra] = process.argv.slice(2);
 if (
   extra.length ||
-  !((mode === 'shard' && /^[1-4]$/.test(shard)) || (mode === 'coverage' && shard === undefined))
+  !((mode === 'shard' && /^[1-8]$/.test(shard)) || (mode === 'coverage' && shard === undefined))
 ) {
-  throw new Error('Expected ci-unit.mjs shard <1–4> or ci-unit.mjs coverage');
+  throw new Error('Expected ci-unit.mjs shard <1–8> or ci-unit.mjs coverage');
 }
 if (!process.env.RUNNER_TEMP)
   throw new Error('RUNNER_TEMP must identify the report parent directory');
@@ -69,7 +69,7 @@ const common = [
 ];
 if (mode === 'shard') {
   process.exitCode = vitest(
-    ['run', `--shard=${shard}/4`, '--coverage.enabled=false', ...common],
+    ['run', `--shard=${shard}/8`, '--coverage.enabled=false', ...common],
     true,
   );
 } else {
