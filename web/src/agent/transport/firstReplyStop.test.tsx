@@ -5,7 +5,7 @@ import { watchCurrentAccount } from '../../auth/retryMetadata';
 import type { AuthProvider } from '../../auth/types';
 import { connectionClient } from '../../connections/client';
 import { bindAuthRuntime, createReadRuntime, registerReadAuthority } from '../../data/readRuntime';
-import { AGENT_DETAIL } from '../../test/agent';
+import { AGENT_DETAIL, AGENT_USAGE } from '../../test/agent';
 import { renderWithQueryClient } from '../../test/query';
 import { accessRequests } from '../accessRequests';
 import { AgentSurface } from '../AgentSurface';
@@ -237,6 +237,38 @@ it.each([
     expect(transport.control).not.toHaveBeenCalled();
   },
 );
+
+it('enables Stop for a turn in the event snapshot while usage is pending', async () => {
+  const { transport, mount } = openFirstReply();
+  const usage = deferred<typeof AGENT_USAGE>();
+  const readUsage = vi.spyOn(transport.client, 'readAgentUsage').mockReturnValue(usage.promise);
+  transport.head.mockResolvedValueOnce(
+    json({
+      object: 'cma.agent.event_head',
+      schema_version: 1,
+      agent_id: agentId,
+      incarnation,
+      through_cursor: cursor(0),
+      active_turn: null,
+    }),
+  );
+  transport.snapshot.mockResolvedValueOnce(json(page([item(1, firstTurn, binding)], 1)));
+  const view = mount();
+  try {
+    await waitFor(() => expect(readUsage).toHaveBeenCalledOnce());
+    await waitFor(() => expect(stop()).toBeEnabled());
+    await waitFor(() => expect(transport.streaming).toBe(true));
+    await act(async () => transport.durable(2, { type: 'turn_completed', turn_sequence: 1 }));
+    expect(screen.queryByRole('button', { name: 'Stop response' })).not.toBeInTheDocument();
+
+    await act(async () => usage.resolve(AGENT_USAGE));
+    await screen.findByRole('button', { name: 'Context usage: 40%' });
+    expect(screen.queryByRole('button', { name: 'Stop response' })).not.toBeInTheDocument();
+  } finally {
+    view.unmount();
+    usage.resolve(AGENT_USAGE);
+  }
+});
 
 it('recovers the original Stop after a lost acknowledgement while the reply stays active', async () => {
   const { transport, mount } = openFirstReply();

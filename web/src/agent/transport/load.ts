@@ -200,11 +200,11 @@ export async function loadV2Agent(
     return conversation;
   });
   const replay = async () => {
-    const [{ detail, workspace }, usage, firstPage, head] = await Promise.all([
+    const [{ detail, workspace }, firstPage, head, previewUsage] = await Promise.all([
       hierarchy,
-      usageRead,
       firstPageRead,
       liveHead,
+      onInputReady === undefined ? usageRead : undefined,
       hierarchyPublished,
     ]);
     // Keep the authorization after any completed preview publication. A
@@ -213,9 +213,10 @@ export async function loadV2Agent(
       onInputReady === undefined || reads.completedTranscript() !== undefined
         ? await transcriptResult
         : undefined;
+    const usageReadyBeforeCheck = usageComplete;
     await authorize();
     pageHandoff = createIdentityHandoff(IDENTITY_HANDOFF_ENABLED);
-    let conversation: ConversationState = { ...blank, usage };
+    let conversation = blank;
     const items: V2AgentEventItem[] = [];
     let incarnation: string | undefined;
     let page = firstPage;
@@ -280,7 +281,7 @@ export async function loadV2Agent(
         onProgress?.({
           detail,
           workspace,
-          conversation: { ...earlyPreview, usage },
+          conversation: { ...earlyPreview, usage: previewUsage },
           v2,
           v2Items: [],
           historyLoading: true,
@@ -311,32 +312,38 @@ export async function loadV2Agent(
         false,
       );
     }
-    return { detail, workspace, usage, conversation, items, complete };
+    return { detail, workspace, conversation, items, complete, usageReadyBeforeCheck };
   };
-  const [{ detail, workspace, usage, conversation, items, complete }, latest] = await Promise.all([
-    replay(),
-    transcriptResult,
-  ]).finally(() => publish.dispose());
-  const preview = latest === undefined ? undefined : { ...latest, usage };
-  const caughtUp = complete && (preview === undefined || preview.cursor <= conversation.cursor);
-  if (complete && !caughtUp && !allowIncomplete)
-    throw new TransportError('Agent transcript is ahead of its available event history.');
-  const visible =
-    preview === undefined
-      ? caughtUp
-        ? conversation
-        : { ...blank, usage }
-      : caughtUp
-        ? mergeTranscriptSnapshot(conversation, preview, conversation.cursor, true)
-        : preview;
+  const loadHistory = async () => {
+    const [{ detail, workspace, conversation, items, complete, usageReadyBeforeCheck }, preview] =
+      await Promise.all([replay(), transcriptResult]);
+    const caughtUp = complete && (preview === undefined || preview.cursor <= conversation.cursor);
+    if (complete && !caughtUp && !allowIncomplete)
+      throw new TransportError('Agent transcript is ahead of its available event history.');
+    const visible =
+      preview === undefined
+        ? caughtUp
+          ? conversation
+          : blank
+        : caughtUp
+          ? mergeTranscriptSnapshot(conversation, preview, conversation.cursor, true)
+          : preview;
+    if (caughtUp && onInputReady !== undefined && !usageComplete)
+      await publishPreview(visible, false);
+    return { detail, workspace, visible, items, caughtUp, usageReadyBeforeCheck };
+  };
+  const [history, usage] = await Promise.all([loadHistory(), usageRead]).finally(() =>
+    publish.dispose(),
+  );
+  if (!history.usageReadyBeforeCheck) await authorize();
   return {
-    detail,
-    workspace,
-    conversation: visible,
+    detail: history.detail,
+    workspace: history.workspace,
+    conversation: { ...history.visible, usage },
     v2,
-    v2Items: items,
+    v2Items: history.items,
     durableEvents: [],
     historyLoading: false,
-    historyUnavailable: !caughtUp,
+    historyUnavailable: !history.caughtUp,
   };
 }
