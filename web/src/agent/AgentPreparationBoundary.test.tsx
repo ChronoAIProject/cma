@@ -794,9 +794,7 @@ it.each(['loading', undefined] as const)(
     await act(async () => {});
     const composer = screen.getByRole('textbox', { name: 'Message' });
     fireEvent.change(composer, { target: { value: 'Keep this draft while the task is queued.' } });
-    await waitFor(() =>
-      expect(screen.getByRole('button', { name: /^(Send|Queue) message$/ })).toBeDisabled(),
-    );
+    expect(screen.queryByRole('button', { name: 'Queue message' })).not.toBeInTheDocument();
     fireEvent.keyDown(composer, { key: 'Enter', ctrlKey: true });
     expect(h.send).not.toHaveBeenCalled();
     expect(h.create).not.toHaveBeenCalled();

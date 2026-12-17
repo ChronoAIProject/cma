@@ -486,7 +486,7 @@ export function ActiveAgentSurface(
             status={status}
             pausedNotice={foreground.pausedNotice}
             running={running}
-            queueWhileRunning={state.v2 !== undefined}
+            queueWhileRunning={state.v2 !== undefined && !firstTaskUnconfirmed}
             queueWhileStarting={state.v2 !== undefined}
             starting={starting}
             controlsUnavailable={controller.controlsUnavailable || !controlReady}

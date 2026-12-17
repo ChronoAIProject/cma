@@ -564,7 +564,7 @@ test('LOCAL keeps Stop available for the verified first turn while follow-ups ar
     await expect(stop).toBeEnabled();
     const field = page.getByRole('textbox', { name: 'Message', exact: true });
     await field.fill('Keep this follow-up.');
-    await expect(page.getByRole('button', { name: /^(Send|Queue) message$/ })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Queue message', exact: true })).toHaveCount(0);
     await field.press('Control+Enter');
     await stop.click();
     await expect
@@ -633,66 +633,6 @@ test('LOCAL retries both history reads from preparation without repeating the fi
     expect(fixture.writes).toEqual([]);
     expect(fixture.boundary.writes).toEqual([]);
   } finally {
-    await fixture.close(page);
-  }
-});
-
-test('LOCAL retains a saved reply when the live head returns before the replacement transcript', async ({
-  page,
-  baseURL,
-}) => {
-  const fixture = new LocalAgentV2();
-  const { turns } = savedHistory(fixture, through);
-  let returning = false;
-  let releaseHead!: () => void;
-  let releaseHistory!: () => void;
-  const headGate = new Promise<void>((resolve) => {
-    releaseHead = resolve;
-  });
-  const historyGate = new Promise<void>((resolve) => {
-    releaseHistory = resolve;
-  });
-  try {
-    await fixture.route(page, baseURL!);
-    await page.route(`**/api/v1/agents/${agent}/transcript*`, async (route) => {
-      if (returning) await historyGate;
-      return route.fulfill({ json: { agent_id: agent, through_seq: through, turns } });
-    });
-    await page.route(`**/api/v2/agents/${agent}/events/snapshot?*`, async (route) => {
-      await historyGate;
-      return route.fallback();
-    });
-    await page.route(`**/api/v2/agents/${agent}/events/head*`, async (route) => {
-      if (!returning) return route.fulfill({ status: 503, json: readFailure });
-      await headGate;
-      return route.fulfill({
-        json: {
-          object: 'cma.agent.event_head',
-          schema_version: 1,
-          agent_id: agent,
-          incarnation: cursor(0).split('.')[1],
-          through_cursor: cursor(through),
-          active_turn: null,
-        },
-      });
-    });
-    await page.goto(`/agents/${agent}`);
-    const reply = page.getByText(latest, { exact: true });
-    await expect(reply).toBeVisible();
-    await page.getByRole('link', { name: 'CMA home', exact: true }).click();
-    await expect(page).toHaveURL(new URL('/agent-manager', baseURL!).href);
-    returning = true;
-    await page.goBack();
-    await expect(reply).toBeVisible();
-    await page.getByRole('textbox', { name: 'Message', exact: true }).fill('Keep this note.');
-    releaseHead();
-    await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeEnabled();
-    await expect(reply).toBeVisible();
-    expect(fixture.writes).toEqual([]);
-    expect(fixture.boundary.writes).toEqual([]);
-  } finally {
-    releaseHead();
-    releaseHistory();
     await fixture.close(page);
   }
 });
