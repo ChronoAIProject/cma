@@ -941,6 +941,12 @@ caller-supplied owner alone.
 
 ### Retained activity history
 
+Recent activity responses and stream snapshots can include `history_available`.
+When it is false, the reader is disabled or the backend lacks history support.
+When it is true, clients can request retained records even if capture is off.
+An absent or null value leaves support unknown. The field grants no access
+and does not guarantee storage availability or complete coverage.
+
 History enumerates captured ingress receipts and their current bounded summaries,
 independently of the recent view's 50-event limit. It is not an immutable archive
 of every processing or delivery transition. The reader and capture switches are
