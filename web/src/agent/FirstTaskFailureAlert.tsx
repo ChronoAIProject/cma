@@ -8,18 +8,18 @@ import { Button } from '../ui/Button';
 import { IconCloseOutline16 } from '../ui/icons';
 import styles from './AgentSurfaceStates.module.css';
 
-const dismissLabel = 'Dismiss first task failure';
-
 export function FirstTaskFailureAlert({
   owner,
   agentId,
   attempt,
+  hasTurn,
   dismissRef,
   restoreDismissFocus,
 }: {
   readonly owner: string;
   readonly agentId: string;
   readonly attempt: string;
+  readonly hasTurn: boolean;
   readonly dismissRef?: Ref<HTMLButtonElement>;
   readonly restoreDismissFocus?: () => void;
 }) {
@@ -27,11 +27,12 @@ export function FirstTaskFailureAlert({
     firstTaskFailureDismissed(owner, agentId, attempt),
   );
   if (dismissed) return null;
+  const dismissLabel = hasTurn ? 'Dismiss first task failure' : 'Dismiss first message failure';
   return (
     <Alert
       placement={styles.firstTaskFailure}
       tone="error"
-      title="First task failed"
+      title={hasTurn ? 'First task failed' : 'First message failed'}
       actions={
         <Button
           ref={dismissRef}
@@ -47,7 +48,7 @@ export function FirstTaskFailureAlert({
         />
       }
     >
-      Check for partial results before retrying.
+      {hasTurn ? 'Check for partial results before retrying.' : null}
     </Alert>
   );
 }

@@ -14,9 +14,16 @@ export function firstTaskTerminalObserved(
 ) {
   if (firstTaskNeedsExactOutcome(first))
     return first.turnSequence !== undefined && outcomes?.[first.turnSequence] !== undefined;
-  return Object.keys(outcomes ?? {}).some(
-    (id) => Number.isSafeInteger(Number(id)) && Number(id) > 0,
-  );
+  const queuedTurn = first.state === 'queued' ? first.turnSequence : undefined;
+  return Object.entries(outcomes ?? {}).some(([id, outcome]) => {
+    const turn = Number(id);
+    if (!Number.isSafeInteger(turn) || turn <= 0) return false;
+    return (
+      queuedTurn === undefined ||
+      turn > queuedTurn ||
+      (turn === queuedTurn && outcome === 'completed')
+    );
+  });
 }
 
 export interface RecordedFirstTaskEvidence {

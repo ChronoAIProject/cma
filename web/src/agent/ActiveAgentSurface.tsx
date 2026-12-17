@@ -55,6 +55,7 @@ const feedbackActions = ['dismiss', 'retry'] as const;
 
 export function ActiveAgentSurface(
   props: AgentSurfaceProps & {
+    readonly firstTaskUnconfirmed?: boolean;
     readonly lifecycleFeedback?: (
       dismissRef: RefCallback<HTMLButtonElement>,
       restoreDismissFocus: () => void,
@@ -63,6 +64,7 @@ export function ActiveAgentSurface(
 ) {
   const {
     lifecycleFeedback,
+    firstTaskUnconfirmed,
     computerObservation,
     onViewDeletionStatus,
     suggestedReplies,
@@ -151,7 +153,7 @@ export function ActiveAgentSurface(
     conversation: state.status === 'ready' ? state.conversation : undefined,
     viewerId: viewerId ?? verified?.owner ?? '',
     agentId,
-    enabled: canUseConnection,
+    enabled: canUseConnection && !firstTaskUnconfirmed,
     acceptedInput: optimistic.messages.some((message) => message.state === 'accepted'),
     provided: suggestedReplies,
     controller,
@@ -164,6 +166,7 @@ export function ActiveAgentSurface(
     owner: viewerId,
     authEpoch: firstSendContext?.authEpoch ?? 0,
     eligibleView:
+      !firstTaskUnconfirmed &&
       firstSendContext?.visible === true &&
       accessAuthorized &&
       !readOnly &&
@@ -219,7 +222,7 @@ export function ActiveAgentSurface(
     connections,
     agentId,
     viewerId,
-    readOnly,
+    readOnly: readOnly || firstTaskUnconfirmed === true,
     steeringMode,
     v2: state.v2,
   });
@@ -502,7 +505,11 @@ export function ActiveAgentSurface(
             uploadAttachment={uploadAttachment}
             attachmentMedia={conversationMedia(agentId, lifecycleClient?.files, canReadFiles)}
             firstTextSend={firstTextSend}
-            inputAvailability={foreground.inputAvailability}
+            inputAvailability={
+              firstTaskUnconfirmed
+                ? { allowed: false, notice: foreground.inputAvailability.notice }
+                : foreground.inputAvailability
+            }
             busy={
               connections.pending ||
               (controller.pending !== undefined && controller.pending !== 'send')

@@ -490,7 +490,7 @@ test('LOCAL reopens a used Agent while paginated history is still loading', asyn
   }
 });
 
-for (const state of ['queued', 'recovery_required'] as const) {
+for (const state of ['queued', 'recovery_required', 'dispatch_fenced'] as const) {
   test(`LOCAL protects a ${state} first task without a matching recorded result`, async ({
     page,
     baseURL,
@@ -503,11 +503,12 @@ for (const state of ['queued', 'recovery_required'] as const) {
         purpose: 'task',
         state,
         queued_at: fixture.started,
-        ...(state === 'recovery_required' ? { turn_sequence: 1, failed_at: fixture.started } : {}),
+        ...(state === 'queued' ? {} : { turn_sequence: 1 }),
+        ...(state === 'recovery_required' ? { failed_at: fixture.started } : {}),
       },
     };
     // A later result cannot settle an uncertain original attempt.
-    if (state === 'recovery_required') {
+    if (state !== 'queued') {
       fixture.append({ type: 'first_message_changed', state });
       fixture.append({ type: 'turn_started', turn_sequence: 2 });
       fixture.append({ type: 'message', role: 'assistant', content: 'A separate saved result.' });
@@ -516,10 +517,21 @@ for (const state of ['queued', 'recovery_required'] as const) {
     try {
       await fixture.route(page, baseURL!);
       await page.goto(`/agents/${agent}`);
-      const preparation = page.getByRole('region', { name: 'Task preparation' });
-      const field = preparation.getByRole('textbox', { name: 'Follow-up message' });
+      if (state !== 'queued')
+        await expect(page.getByText('A separate saved result.')).toBeVisible();
+      const field = page.getByRole('textbox', {
+        name: state === 'queued' ? 'Follow-up message' : 'Message',
+        exact: true,
+      });
       await field.fill('Keep this unsent draft.');
-      await expect(preparation.getByRole('button', { name: 'Send', exact: true })).toBeDisabled();
+      await expect(
+        page.getByRole('button', {
+          name: state === 'queued' ? 'Send' : 'Send message',
+          exact: true,
+        }),
+      ).toBeDisabled();
+      await field.press('Control+Enter');
+      await expect(field).toHaveValue('Keep this unsent draft.');
       expect(fixture.writes).toEqual([]);
       expect(fixture.boundary.writes).toEqual([]);
     } finally {
@@ -527,3 +539,118 @@ for (const state of ['queued', 'recovery_required'] as const) {
     }
   });
 }
+
+test('LOCAL retries both history reads from preparation without repeating the first task', async ({
+  page,
+  baseURL,
+}) => {
+  const fixture = new LocalAgentV2();
+  fixture.boundary.agent = {
+    ...fixture.boundary.agent,
+    status: 'ready',
+    first_message: {
+      purpose: 'task',
+      state: 'queued',
+      queued_at: fixture.started,
+    },
+  };
+  let allowReads = false;
+  let transcripts = 0;
+  let snapshots = 0;
+  try {
+    await fixture.route(page, baseURL!);
+    await page.route(`**/api/v1/agents/${agent}/transcript*`, (route) => {
+      transcripts++;
+      return allowReads
+        ? route.fulfill({ json: { agent_id: agent, through_seq: 0, turns: [] } })
+        : route.fulfill({ status: 503, json: readFailure });
+    });
+    await page.route(`**/api/v2/agents/${agent}/events/snapshot?*`, (route) => {
+      snapshots++;
+      return allowReads ? route.fallback() : route.fulfill({ status: 503, json: readFailure });
+    });
+    await page.goto(`/agents/${agent}`);
+    const field = page.getByRole('textbox', { name: 'Follow-up message', exact: true });
+    const send = page.getByRole('button', { name: 'Send', exact: true });
+    await field.fill('Keep this draft after the history retry.');
+    await expect(page.getByText('Conversation updates interrupted.', { exact: false })).toBeVisible(
+      { timeout: 12_000 },
+    );
+    expect(transcripts).toBe(3);
+    expect(snapshots).toBe(3);
+    await expect(send).toBeDisabled();
+    allowReads = true;
+    await page.getByRole('button', { name: 'Try again', exact: true }).click();
+    await expect(page.getByText('Conversation updates interrupted.', { exact: false })).toHaveCount(
+      0,
+    );
+    expect(transcripts).toBe(4);
+    expect(snapshots).toBe(4);
+    await expect(field).toHaveValue('Keep this draft after the history retry.');
+    await expect(send).toBeDisabled();
+    expect(fixture.writes).toEqual([]);
+    expect(fixture.boundary.writes).toEqual([]);
+  } finally {
+    await fixture.close(page);
+  }
+});
+
+test('LOCAL retains a saved reply when the live head returns before the replacement transcript', async ({
+  page,
+  baseURL,
+}) => {
+  const fixture = new LocalAgentV2();
+  const { turns } = savedHistory(fixture, through);
+  let returning = false;
+  let releaseHead!: () => void;
+  let releaseHistory!: () => void;
+  const headGate = new Promise<void>((resolve) => {
+    releaseHead = resolve;
+  });
+  const historyGate = new Promise<void>((resolve) => {
+    releaseHistory = resolve;
+  });
+  try {
+    await fixture.route(page, baseURL!);
+    await page.route(`**/api/v1/agents/${agent}/transcript*`, async (route) => {
+      if (returning) await historyGate;
+      return route.fulfill({ json: { agent_id: agent, through_seq: through, turns } });
+    });
+    await page.route(`**/api/v2/agents/${agent}/events/snapshot?*`, async (route) => {
+      await historyGate;
+      return route.fallback();
+    });
+    await page.route(`**/api/v2/agents/${agent}/events/head*`, async (route) => {
+      if (!returning) return route.fulfill({ status: 503, json: readFailure });
+      await headGate;
+      return route.fulfill({
+        json: {
+          object: 'cma.agent.event_head',
+          schema_version: 1,
+          agent_id: agent,
+          incarnation: cursor(0).split('.')[1],
+          through_cursor: cursor(through),
+          active_turn: null,
+        },
+      });
+    });
+    await page.goto(`/agents/${agent}`);
+    const reply = page.getByText(latest, { exact: true });
+    await expect(reply).toBeVisible();
+    await page.getByRole('link', { name: 'CMA home', exact: true }).click();
+    await expect(page).toHaveURL(new URL('/agent-manager', baseURL!).href);
+    returning = true;
+    await page.goBack();
+    await expect(reply).toBeVisible();
+    await page.getByRole('textbox', { name: 'Message', exact: true }).fill('Keep this note.');
+    releaseHead();
+    await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeEnabled();
+    await expect(reply).toBeVisible();
+    expect(fixture.writes).toEqual([]);
+    expect(fixture.boundary.writes).toEqual([]);
+  } finally {
+    releaseHead();
+    releaseHistory();
+    await fixture.close(page);
+  }
+});

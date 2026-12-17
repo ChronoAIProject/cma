@@ -14,7 +14,7 @@ import { usePreparationTimestampFocus } from '../preparation/usePreparationTimes
 import { derivePreparationView } from '../preparation/preparationPresentation';
 import { useDocumentTitle } from '../ui/useDocumentTitle';
 import { Button } from '../ui/Button';
-import { Alert } from '../ui/Alert';
+import { useRetryCooldown } from '../ui/useRetryCooldown';
 import { ActiveAgentSurface } from './ActiveAgentSurface';
 import type { AgentSurfaceProps } from './AgentSurfaceProps';
 import { agentDisplayTitle } from './presentation';
@@ -88,6 +88,7 @@ function PreparationHost(
       ? controller.state
       : undefined;
   const detail = ready?.detail;
+  const historyCoolingDown = useRetryCooldown(ready?.historyRetryAt);
   const authorized = props.accessAuthorized === true && !props.accessUncertain;
   const matched =
     intent?.agentId === agentId &&
@@ -103,18 +104,22 @@ function PreparationHost(
     first !== undefined &&
     (matchesFirstTask(ready?.recordedFirstTask, first) ||
       firstTaskTerminalObserved(first, ready?.conversation.turnOutcomes));
+  const firstTaskUnconfirmed =
+    first?.purpose === 'task' &&
+    (first.state === 'queued' || firstTaskNeedsExactOutcome(first)) &&
+    !recordedFirstTask;
+  const hasHistory = Boolean(
+    ready?.conversation.latestTurnId ||
+    ready?.conversation.activeRunId ||
+    ready?.conversation.messages.length,
+  );
   const started =
     firstTaskFailed ||
     recordedFirstTask ||
-    (!firstTaskNeedsExactOutcome(first) &&
-      Boolean(
-        detail?.status === 'working' ||
-        ready?.conversation.latestTurnId ||
-        ready?.conversation.activeRunId ||
-        ready?.conversation.messages.length ||
-        (first?.purpose === 'task' &&
-          (first.state === 'execution_observed' || first.state === 'completed')),
-      ));
+    hasHistory ||
+    detail?.status === 'working' ||
+    (first?.purpose === 'task' &&
+      (first.state === 'execution_observed' || first.state === 'completed'));
   const hasRequest = intent?.body.initial_message !== undefined || first?.purpose === 'task';
   const preparing =
     authorized &&
@@ -213,21 +218,20 @@ function PreparationHost(
     return (
       <ActiveAgentSurface
         {...props}
+        firstTaskUnconfirmed={firstTaskUnconfirmed}
         lifecycleFeedback={(dismissRef, restoreDismissFocus) => (
           <>
-            {showFirstTaskFailure &&
-              (failedTurn === undefined ? (
-                <Alert tone="error" title="First message failed" />
-              ) : (
-                <FirstTaskFailureAlert
-                  key={JSON.stringify([viewerId, agentId, failedAttempt])}
-                  owner={viewerId}
-                  agentId={agentId}
-                  attempt={failedAttempt}
-                  dismissRef={dismissRef}
-                  restoreDismissFocus={restoreDismissFocus}
-                />
-              ))}
+            {showFirstTaskFailure && (
+              <FirstTaskFailureAlert
+                key={JSON.stringify([viewerId, agentId, failedAttempt])}
+                owner={viewerId}
+                agentId={agentId}
+                attempt={failedAttempt}
+                hasTurn={failedTurn !== undefined}
+                dismissRef={dismissRef}
+                restoreDismissFocus={restoreDismissFocus}
+              />
+            )}
             {detail && authorized && !intent ? (
               <PreparationDraftRecovery
                 client={client}
@@ -320,9 +324,14 @@ function PreparationHost(
               starting={detail.status === 'starting'}
             />
             {ready?.historyUnavailable ? (
-              <p role="alert">
-                Conversation updates interrupted. Earlier activity is not confirmed.
-              </p>
+              <>
+                <p role="alert">
+                  Conversation updates interrupted. Earlier activity is not confirmed.
+                </p>
+                <Button variant="outline" onClick={controller.reload} disabled={historyCoolingDown}>
+                  Try again
+                </Button>
+              </>
             ) : null}
             {controller.actionError ? <p role="alert">{controller.actionError}</p> : null}
             {controller.progressObservation?.stale ? (
