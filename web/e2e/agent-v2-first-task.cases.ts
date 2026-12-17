@@ -104,7 +104,7 @@ test('LOCAL: Send resumes a paused Sandbox after the first task fails', async ({
   readyAfterFailure(fixture, 1);
   const ready = fixture.boundary.agent;
   const active = { ...fixture.boundary.sandbox, status: 'active' as const };
-  const paused = {
+  const paused: typeof fixture.boundary.sandbox = {
     ...active,
     status: 'paused' as const,
     lifecycle: { pause: { allowed: false, reason: 'not_active' }, revive: { allowed: true } },
