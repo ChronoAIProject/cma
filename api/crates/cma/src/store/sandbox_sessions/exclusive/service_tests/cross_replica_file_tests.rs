@@ -63,6 +63,209 @@ pub(super) fn list_marker(request: &AgentFileListRequest) -> ResponseFrame {
     )
 }
 
+const MARKER_PATH: &str = "cma/desktop/marker.txt";
+const MARKER_BYTES: &str = "abc";
+const MARKER_DIGEST: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+
+pub(super) fn read_marker(request: &layer3_adapter::AgentFileReadRequest) -> ResponseFrame {
+    assert!(request.owner_access);
+    assert_eq!(request.runtime_generation, 1);
+    assert_eq!(request.path, MARKER_PATH);
+    assert!(
+        request.max_bytes == MARKER_BYTES.len() as u64
+            || request.max_bytes == layer3_adapter::MAX_AGENT_FILE_BYTES
+    );
+    ResponseFrame::ReadAgentFile(layer3_adapter::AgentFileReadReceipt {
+        path: request.path.clone(),
+        size_bytes: MARKER_BYTES.len() as u64,
+        sha256: MARKER_DIGEST.into(),
+        content_base64: "YWJj".into(),
+    })
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI disposable replica set"]
+async fn delivered_file_reads_from_both_replicas() {
+    use layer2_core::{
+        document_artifacts::{
+            memory::{MemoryDocumentBlobs, MemoryDocuments},
+            DocumentService,
+        },
+        sandbox::{
+            answer_deliverables::{DeliverableReference, DeliverableResource},
+            store::AgentLogStore,
+            AgentLogKind, AgentReadService,
+        },
+    };
+    let services = Services::new(true).await;
+    let stores = [&services.stores.left, &services.stores.right];
+    let mut sandbox = stores[0]
+        .get_sandbox(&services.stores.request.sandbox_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let revision = sandbox.revision;
+    sandbox.revision += 1;
+    let native = NativeReceiver::start(&mut sandbox).await;
+    stores[0]
+        .save_sandbox(revision, sandbox.clone())
+        .await
+        .unwrap();
+    let binding = crate::sandbox::runtime_attachment::retained_runtime_request(
+        &sandbox,
+        sandbox.runtime.as_ref().unwrap(),
+        "fixture",
+    )
+    .unwrap();
+    let adopter = native.replica().0;
+    adopter.adopt_runtime(&binding).await.unwrap().unwrap();
+    let peer = native.replica().0;
+    assert!(peer.runtime_status(&binding.handle).await.is_err());
+    let agent = &services.agents[0];
+    let resource = DeliverableResource::LiveFile {
+        path: MARKER_PATH.into(),
+    };
+    let reference = DeliverableReference {
+        agent_id: agent.clone(),
+        resource: resource.clone(),
+        name: "marker.txt".into(),
+        media_type: "application/octet-stream".into(),
+        size_bytes: MARKER_BYTES.len() as u64,
+        sha256: MARKER_DIGEST.into(),
+    };
+    let mut answer = None;
+    for kind in [
+        AgentLogKind::TurnStarted {
+            turn_sequence: 2,
+            origin_key: None,
+            model: None,
+        },
+        AgentLogKind::OwnerMessage {
+            content: "Read the report".into(),
+        },
+        AgentLogKind::AgentMessage {
+            content: reference.marker().unwrap(),
+        },
+        AgentLogKind::TurnCompleted { turn_sequence: 2 },
+    ] {
+        let is_answer = matches!(kind, AgentLogKind::AgentMessage { .. });
+        let entry = stores[0]
+            .append_agent_log(agent, layer2_core::now_rfc3339(), kind)
+            .await
+            .unwrap();
+        if is_answer {
+            answer = Some(entry.seq);
+        }
+    }
+    let path = format!(
+        "/api/v1/agents/{agent}/answers/event:{}/deliverables/{}",
+        answer.unwrap(),
+        reference.id().unwrap()
+    );
+    let router = |replica: usize, adapter: Arc<layer3_adapter::codex::CodexAdapter>| {
+        let store = Arc::new(stores[replica].clone());
+        let access = Arc::new(ResourceAccessService::new(
+            store.clone(),
+            Arc::new(fixture::NoOrganizations),
+        ));
+        let reads = AgentReadService::new(store.clone(), Arc::new(fixture::Resources))
+            .with_resource_access(access.clone());
+        let documents = DocumentService::new(
+            Arc::new(MemoryDocuments::default()),
+            Arc::new(MemoryDocumentBlobs::default()),
+        );
+        layer1_public::rest::answer_deliverables_router(crate::composition::deliverables(
+            store, reads, access, documents, adapter,
+        ))
+    };
+    let owner = &services.caller;
+    let owner_router = router(0, adopter);
+    let peer_router = router(1, peer);
+    let download = format!("{path}/download");
+    for (replica, app) in [&owner_router, &peer_router].into_iter().enumerate() {
+        let (status, body) = deliverable_request(app, owner, "GET", &download, Body::empty()).await;
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "replica {replica}: {}",
+            String::from_utf8_lossy(&body)
+        );
+        assert_eq!(body.as_ref(), MARKER_BYTES.as_bytes());
+    }
+
+    let verify = format!("{path}?verify=true");
+    let cold_peer = native.replica().0;
+    assert!(cold_peer.runtime_status(&binding.handle).await.is_err());
+    let verify_peer = router(1, cold_peer);
+    for (replica, app) in [&owner_router, &verify_peer].into_iter().enumerate() {
+        let (status, body) = deliverable_request(app, owner, "GET", &verify, Body::empty()).await;
+        assert_eq!(status, StatusCode::OK, "verify on replica {replica}");
+        let reading: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(
+            reading["item"]["status"], "ready",
+            "verify on replica {replica}: {reading}"
+        );
+    }
+
+    // The reference request also works as the first file read on a fresh peer.
+    let cold_router = router(1, native.replica().0);
+    let describe = format!("/api/v1/agents/{agent}/deliverable-references");
+    let (status, body) = deliverable_request(
+        &cold_router,
+        owner,
+        "POST",
+        &describe,
+        Body::from(serde_json::to_vec(&resource).unwrap()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let description: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(description["reference"]["sha256"], MARKER_DIGEST);
+
+    let stranger = Caller::new(
+        layer2_core::SubjectId::new("other-owner"),
+        owner.authorization.clone(),
+    );
+    let (status, _) =
+        deliverable_request(&peer_router, &stranger, "GET", &download, Body::empty()).await;
+    assert!(matches!(
+        status,
+        StatusCode::NOT_FOUND | StatusCode::FORBIDDEN
+    ));
+    *native.state.boot_id.lock().unwrap() = "cccccccccccccccccccccccccccccccc";
+    let (status, _) =
+        deliverable_request(&peer_router, owner, "GET", &download, Body::empty()).await;
+    assert!(!status.is_success(), "the bound boot changed");
+    assert_eq!(native.state.file_reads.load(Ordering::SeqCst), 5);
+    assert_eq!(native.state.assignments.load(Ordering::SeqCst), 1);
+    services.stores.db.drop().await.unwrap();
+}
+
+async fn deliverable_request(
+    router: &Router,
+    caller: &Caller,
+    method: &str,
+    path: &str,
+    body: Body,
+) -> (StatusCode, axum::body::Bytes) {
+    let request = Request::builder()
+        .method(method)
+        .uri(path)
+        .header(header::CONTENT_TYPE, "application/json")
+        .extension(layer1_public::AuthenticatedSubject(caller.subject.clone()))
+        .extension(caller.authorization.clone())
+        .body(body)
+        .unwrap();
+    let response = router.clone().oneshot(request).await.unwrap();
+    let status = response.status();
+    (
+        status,
+        axum::body::to_bytes(response.into_body(), 8192)
+            .await
+            .unwrap(),
+    )
+}
+
 async fn list(
     router: &Router,
     caller: &Caller,

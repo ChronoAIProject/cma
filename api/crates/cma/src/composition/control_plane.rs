@@ -287,7 +287,7 @@ impl ControlPlaneComposition {
             connection_prerequisite.clone(),
         );
         let deliverables = access::deliverables(
-            &stores,
+            stores.sandbox_model.clone(),
             projections.reads(),
             resource_access.clone(),
             documents.clone(),

@@ -66,8 +66,8 @@ pub(super) fn sandbox_control(
     )
 }
 
-pub(super) fn deliverables(
-    stores: &MongoStores,
+pub(crate) fn deliverables(
+    store: Arc<crate::store::MongoSandboxStore>,
     reads: Arc<AgentReadService>,
     access: Arc<ResourceAccessService>,
     documents: Arc<DocumentService>,
@@ -75,11 +75,11 @@ pub(super) fn deliverables(
 ) -> Arc<AnswerDeliverableService> {
     AnswerDeliverableService::new(
         reads,
-        AgentArtifactService::new(stores.sandbox_model.clone(), access.clone()),
+        AgentArtifactService::new(store.clone(), access.clone()),
     )
     .with_documents(documents)
     .with_files(AgentFileService::new(access, adapter))
-    .with_task_store(stores.sandbox_model.clone())
+    .with_task_store(store)
 }
 
 pub(super) fn compose(

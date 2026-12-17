@@ -1,4 +1,6 @@
 mod access;
+#[cfg(test)]
+pub(crate) use access::deliverables;
 mod account_deletion;
 pub(crate) mod account_erasure;
 mod account_quota;

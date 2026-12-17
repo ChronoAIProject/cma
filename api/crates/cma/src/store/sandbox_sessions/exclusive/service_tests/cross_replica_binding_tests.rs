@@ -158,6 +158,7 @@ struct ReceiverState {
     replay_started: tokio::sync::Notify,
     reply_to_replay: tokio::sync::Notify,
     file_lists: AtomicUsize,
+    file_reads: AtomicUsize,
     controls: controls::ControlWitness,
 }
 
@@ -245,6 +246,7 @@ impl NativeReceiver {
             replay_started: Default::default(),
             reply_to_replay: Default::default(),
             file_lists: AtomicUsize::new(0),
+            file_reads: AtomicUsize::new(0),
             controls: Default::default(),
         });
         let router =
@@ -406,6 +408,11 @@ async fn ready_response(mut socket: WebSocket, state: Arc<ReceiverState>) {
             RequestFrame::ListAgentFiles(request) => {
                 state.file_lists.fetch_add(1, Ordering::SeqCst);
                 files::list_marker(&request)
+            }
+            RequestFrame::ReadAgentFile(request) => {
+                state.file_reads.fetch_add(1, Ordering::SeqCst);
+                assert_eq!(request.boot_id, boot_id);
+                files::read_marker(&request)
             }
             RequestFrame::RuntimeStatus(status) => {
                 let annotations = &state.sandbox["metadata"]["annotations"];
