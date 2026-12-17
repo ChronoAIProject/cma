@@ -18,6 +18,8 @@ import {
 export const WORKSPACE_READ_RECONNECTING =
   'Workspace status is temporarily unavailable (HTTP 503). Reconnecting.';
 
+export const MESSAGE_NOT_SENT = 'Your message wasn’t sent. Please try again.';
+
 const expiredSignIn = 'Your sign-in has expired. Reload the page to sign in again.';
 const deniedAccess = 'You do not have access to this Agent.';
 
@@ -97,7 +99,7 @@ export function errorMessage(error: unknown): string {
     error instanceof ApiError &&
     ['invalid_interrupt_request', 'response_interrupt_not_admitted'].includes(error.code ?? '')
   )
-    return 'Your message wasn’t sent. Please try again.';
+    return MESSAGE_NOT_SENT;
   if (
     error instanceof ApiError &&
     ['invalid_control_request', 'response_control_not_admitted'].includes(error.code ?? '')

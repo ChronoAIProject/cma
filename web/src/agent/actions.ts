@@ -1,7 +1,7 @@
 import { legacyAgentInput } from './legacyAgentInput';
 import { useFundingDispatchGuard } from '../data/useFundingDispatchGuard';
 import { FundingDispatchDenied } from '../data/fundingDispatchDenied';
-import { useCallback, useContext, useState } from 'react';
+import { useCallback, useContext, useLayoutEffect, useRef, useState } from 'react';
 import {
   matchesCurrentAnswer,
   requireInputAvailability,
@@ -17,6 +17,7 @@ import { DraftBindingError } from './draftDelivery';
 import {
   isLegacySuggestionRefusal,
   isV2InputRefusal,
+  MESSAGE_NOT_SENT,
   stoppedInputMessage,
 } from './controllerError';
 import { pausedSendRefused, trackPausedSend } from './pausedSendObservation';
@@ -62,6 +63,10 @@ export function useAgentActions({
     inputAvailability.allowed,
     commandsBlocked,
   );
+  const latestVerifyInput = useRef(verifyInput);
+  useLayoutEffect(() => {
+    latestVerifyInput.current = verifyInput;
+  }, [verifyInput]);
   const ownsAction = useCallback(
     () => currentContext.current === context,
     [context, currentContext],
@@ -110,9 +115,31 @@ export function useAgentActions({
         setActionError('This answer has changed. Use the latest answer or write a new message.');
         return;
       }
-      const session = current.v2;
+      let session = current.v2;
+      let actionContext = context;
+      const ordinarySend = typeof approval === 'string' && mode === 'send';
+      const sandboxId = current.detail.sandbox.id;
+      const workspaceId = current.detail.workspace.id;
+      const sameTarget = (
+        target: typeof stateRef.current,
+      ): target is Extract<typeof stateRef.current, { status: 'ready' }> =>
+        target.status === 'ready' &&
+        target.detail.id === agentId &&
+        target.detail.sandbox.id === sandboxId &&
+        target.detail.workspace.id === workspaceId;
+      const ownsDispatch = () => {
+        const target = stateRef.current;
+        return (
+          currentContext.current === actionContext &&
+          (!ordinarySend ||
+            (actionAbortRef.current === controller &&
+              !controller.signal.aborted &&
+              sameTarget(target) &&
+              target.v2 === session))
+        );
+      };
       const requireFunding = () => {
-        if (currentContext.current !== context || !canSpend()) throw new FundingDispatchDenied();
+        if (!ownsDispatch() || !canSpend()) throw new FundingDispatchDenied();
       };
       const legacy =
         session === undefined
@@ -154,21 +181,65 @@ export function useAgentActions({
       let paused: ReturnType<typeof trackPausedSend> | undefined;
       const ownsReceipt = () =>
         !controller.signal.aborted &&
-        (currentContext.current === context ||
+        (currentContext.current === actionContext ||
           (paused?.dispatched() && currentContext.current?.scope === context.scope));
+      const refuseSend = () => {
+        if (
+          actionAbortRef.current === controller &&
+          currentContext.current?.scope === context.scope
+        )
+          setActionError(MESSAGE_NOT_SENT);
+        onRefused?.();
+      };
       try {
-        const observation = trackPausedSend(
-          await requireInputAvailability(verifyInput, controller.signal, session, legacy),
+        let onPausedDispatch = await requireInputAvailability(
+          verifyInput,
+          controller.signal,
+          session,
+          legacy,
         );
+        if (!ownsDispatch()) {
+          if (!ordinarySend) return;
+          const nextContext = currentContext.current;
+          const target = stateRef.current;
+          if (
+            actionAbortRef.current !== controller ||
+            controller.signal.aborted ||
+            nextContext?.scope !== context.scope ||
+            !nextContext.allowed ||
+            !sameTarget(target) ||
+            target.v2?.owner !== session?.owner ||
+            (target.detail.status === 'starting' && target.v2 === undefined) ||
+            answerContext !== undefined ||
+            latestVerifyInput.current === undefined
+          ) {
+            refuseSend();
+            return;
+          }
+          actionContext = nextContext;
+          session = target.v2;
+          onPausedDispatch = await requireInputAvailability(
+            latestVerifyInput.current,
+            controller.signal,
+            session,
+            legacy,
+            'required',
+          );
+          if (!ownsDispatch()) {
+            refuseSend();
+            return;
+          }
+        }
+        const observation = trackPausedSend(onPausedDispatch);
         paused = observation;
-        if (currentContext.current !== context) return;
         checked = true;
         if (session !== undefined) {
+          const dispatchSession = session;
           const sendInput = async (text: string, fallbackTurn?: () => number) => {
             submittedMode = 'send';
-            recoveringInput = session.journal.read()?.state === 'pending';
+            recoveringInput = dispatchSession.journal.read()?.state === 'pending';
             setInitialSend(recoveringInput ? undefined : 'send');
-            const result = await session.send(
+            const result = await dispatchSession.send(
               text,
               (receipt) => {
                 if (!ownsReceipt()) return;
@@ -182,9 +253,10 @@ export function useAgentActions({
               },
               answerContext,
               (key) => {
-                retainedInput = { session, key };
+                retainedInput = { session: dispatchSession, key };
               },
               () => {
+                if (ordinarySend && !ownsDispatch()) throw new FundingDispatchDenied();
                 if (!recoveringInput) requireFunding();
                 return fallbackTurn?.();
               },
@@ -193,7 +265,7 @@ export function useAgentActions({
             if (result === 'refused') observation.settle();
             if (result === 'refused' && ownsReceipt()) {
               onRefused?.();
-              setActionError(inputRateLimited(session.journal));
+              setActionError(inputRateLimited(dispatchSession.journal));
             }
           };
           if (approving) {
@@ -290,12 +362,18 @@ export function useAgentActions({
         // Once AG-UI accepted the run, the read-only replay resumed below owns
         // its outcome. Losing the POST stream is no reason to resend a message.
         if (session === undefined && accepted && error instanceof TransportError) return;
-        if (pausedSendRefused(error)) paused?.settle();
-        if (error instanceof FundingDispatchDenied) {
-          if (currentContext.current === context && !controller.signal.aborted) onRefused?.();
+        if (ordinarySend && !checked && !ownsDispatch()) {
+          refuseSend();
           return;
         }
-        if (!controller.signal.aborted && !accepted && currentContext.current === context)
+        if (pausedSendRefused(error)) paused?.settle();
+        if (error instanceof FundingDispatchDenied) {
+          if (ordinarySend && !ownsDispatch()) refuseSend();
+          else if (currentContext.current === actionContext && !controller.signal.aborted)
+            onRefused?.();
+          return;
+        }
+        if (!controller.signal.aborted && !accepted && currentContext.current === actionContext)
           reportFundingRefusal?.(error);
         if (
           ownsReceipt() &&
@@ -336,6 +414,7 @@ export function useAgentActions({
               ? 'answer_changed'
               : undefined,
           );
+        if (ordinarySend && !checked && session === undefined) onRefused?.();
         if (!controller.signal.aborted && !onIdentityChange(error))
           setActionError(
             (!approving && !accepted && stoppedInputMessage(error, stateRef.current, agentId)) ||
