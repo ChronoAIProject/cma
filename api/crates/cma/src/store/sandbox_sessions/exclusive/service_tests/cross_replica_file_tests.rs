@@ -67,7 +67,11 @@ const MARKER_PATH: &str = "cma/desktop/marker.txt";
 const MARKER_BYTES: &str = "abc";
 const MARKER_DIGEST: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
 
-pub(super) fn read_marker(request: &layer3_adapter::AgentFileReadRequest) -> ResponseFrame {
+pub(super) fn read_marker(
+    request: &layer3_adapter::AgentFileReadRequest,
+    changed: bool,
+) -> ResponseFrame {
+    use base64::Engine as _;
     assert!(request.owner_access);
     assert_eq!(request.runtime_generation, 1);
     assert_eq!(request.path, MARKER_PATH);
@@ -75,26 +79,29 @@ pub(super) fn read_marker(request: &layer3_adapter::AgentFileReadRequest) -> Res
         request.max_bytes == MARKER_BYTES.len() as u64
             || request.max_bytes == layer3_adapter::MAX_AGENT_FILE_BYTES
     );
+    let bytes = if changed { "xyz" } else { MARKER_BYTES };
     ResponseFrame::ReadAgentFile(layer3_adapter::AgentFileReadReceipt {
         path: request.path.clone(),
         size_bytes: MARKER_BYTES.len() as u64,
-        sha256: MARKER_DIGEST.into(),
-        content_base64: "YWJj".into(),
+        sha256: layer2_core::document_artifacts::digest(bytes.as_bytes()),
+        content_base64: base64::engine::general_purpose::STANDARD.encode(bytes),
     })
 }
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI disposable replica set"]
 async fn delivered_file_reads_from_both_replicas() {
+    use crate::agent_manager::relay::tests::{acquire, cluster};
     use layer2_core::{
+        agent_ownership::OwnershipStore,
         document_artifacts::{
             memory::{MemoryDocumentBlobs, MemoryDocuments},
             DocumentService,
         },
         sandbox::{
             answer_deliverables::{DeliverableReference, DeliverableResource},
-            store::AgentLogStore,
-            AgentLogKind, AgentReadService,
+            store::{AgentLogStore, AgentStore},
+            AgentLogKind, AgentReadService, AgentStatus, SandboxStatus,
         },
     };
     let services = Services::new(true).await;
@@ -122,6 +129,10 @@ async fn delivered_file_reads_from_both_replicas() {
     let peer = native.replica().0;
     assert!(peer.runtime_status(&binding.handle).await.is_err());
     let agent = &services.agents[0];
+    let (ownership, members) = cluster(2).await;
+    ownership.set_parent(agent.clone(), sandbox.id.clone());
+    let (holder, authority) = acquire(&ownership, &members, agent).await;
+    let other = 1 - holder;
     let resource = DeliverableResource::LiveFile {
         path: MARKER_PATH.into(),
     };
@@ -162,6 +173,35 @@ async fn delivered_file_reads_from_both_replicas() {
         answer.unwrap(),
         reference.id().unwrap()
     );
+    let turn_sequence = stores[0]
+        .get_agent(agent)
+        .await
+        .unwrap()
+        .unwrap()
+        .conversation
+        .last_seq
+        + 1;
+    stores[holder]
+        .append_agent_log(
+            agent,
+            layer2_core::now_rfc3339(),
+            AgentLogKind::TurnStarted {
+                turn_sequence,
+                origin_key: None,
+                model: None,
+            },
+        )
+        .await
+        .unwrap();
+    let mut running = stores[holder].get_agent(agent).await.unwrap().unwrap();
+    let revision = running.revision;
+    running.revision += 1;
+    running.status = AgentStatus::Working;
+    running.conversation.active_turn = Some(turn_sequence);
+    stores[holder]
+        .save_agent(revision, running.clone())
+        .await
+        .unwrap();
     let router = |replica: usize, adapter: Arc<layer3_adapter::codex::CodexAdapter>| {
         let store = Arc::new(stores[replica].clone());
         let access = Arc::new(ResourceAccessService::new(
@@ -179,8 +219,8 @@ async fn delivered_file_reads_from_both_replicas() {
         ))
     };
     let owner = &services.caller;
-    let owner_router = router(0, adopter);
-    let peer_router = router(1, peer);
+    let owner_router = router(holder, adopter);
+    let peer_router = router(other, peer);
     let download = format!("{path}/download");
     for (replica, app) in [&owner_router, &peer_router].into_iter().enumerate() {
         let (status, body) = deliverable_request(app, owner, "GET", &download, Body::empty()).await;
@@ -196,7 +236,7 @@ async fn delivered_file_reads_from_both_replicas() {
     let verify = format!("{path}?verify=true");
     let cold_peer = native.replica().0;
     assert!(cold_peer.runtime_status(&binding.handle).await.is_err());
-    let verify_peer = router(1, cold_peer);
+    let verify_peer = router(other, cold_peer);
     for (replica, app) in [&owner_router, &verify_peer].into_iter().enumerate() {
         let (status, body) = deliverable_request(app, owner, "GET", &verify, Body::empty()).await;
         assert_eq!(status, StatusCode::OK, "verify on replica {replica}");
@@ -208,7 +248,7 @@ async fn delivered_file_reads_from_both_replicas() {
     }
 
     // The reference request also works as the first file read on a fresh peer.
-    let cold_router = router(1, native.replica().0);
+    let cold_router = router(other, native.replica().0);
     let describe = format!("/api/v1/agents/{agent}/deliverable-references");
     let (status, body) = deliverable_request(
         &cold_router,
@@ -222,6 +262,26 @@ async fn delivered_file_reads_from_both_replicas() {
     let description: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(description["reference"]["sha256"], MARKER_DIGEST);
 
+    assert_eq!(
+        ownership.owner(agent).await.unwrap().unwrap().token,
+        authority.token
+    );
+    let unchanged_agent = stores[other].get_agent(agent).await.unwrap().unwrap();
+    assert_eq!(unchanged_agent.revision, running.revision);
+    assert_eq!(unchanged_agent.status, AgentStatus::Working);
+    assert_eq!(
+        unchanged_agent.conversation.active_turn,
+        Some(turn_sequence)
+    );
+    let unchanged_sandbox = stores[other]
+        .get_sandbox(&sandbox.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(unchanged_sandbox.revision, sandbox.revision);
+    assert_eq!(unchanged_sandbox.status, SandboxStatus::Active);
+    assert!(unchanged_sandbox.runtime == sandbox.runtime);
+
     let stranger = Caller::new(
         layer2_core::SubjectId::new("other-owner"),
         owner.authorization.clone(),
@@ -232,11 +292,43 @@ async fn delivered_file_reads_from_both_replicas() {
         status,
         StatusCode::NOT_FOUND | StatusCode::FORBIDDEN
     ));
+    native.state.file_changed.store(true, Ordering::SeqCst);
+    let (status, _) =
+        deliverable_request(&peer_router, owner, "GET", &download, Body::empty()).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let (status, body) =
+        deliverable_request(&peer_router, owner, "GET", &verify, Body::empty()).await;
+    assert_eq!(status, StatusCode::OK);
+    let reading: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(reading["item"]["status"], "changed");
+    native.state.file_changed.store(false, Ordering::SeqCst);
+
     *native.state.boot_id.lock().unwrap() = "cccccccccccccccccccccccccccccccc";
     let (status, _) =
         deliverable_request(&peer_router, owner, "GET", &download, Body::empty()).await;
     assert!(!status.is_success(), "the bound boot changed");
-    assert_eq!(native.state.file_reads.load(Ordering::SeqCst), 5);
+    assert_eq!(native.state.file_reads.load(Ordering::SeqCst), 7);
+    *native.state.boot_id.lock().unwrap() = BOOT;
+    for lifecycle in [
+        SandboxStatus::Pausing,
+        SandboxStatus::Paused,
+        SandboxStatus::Retiring,
+    ] {
+        let revision = sandbox.revision;
+        sandbox.revision += 1;
+        sandbox.status = lifecycle;
+        stores[holder]
+            .save_sandbox(revision, sandbox.clone())
+            .await
+            .unwrap();
+        let (status, _) =
+            deliverable_request(&peer_router, owner, "GET", &download, Body::empty()).await;
+        assert!(
+            !status.is_success(),
+            "served a file while Sandbox was {lifecycle:?}"
+        );
+    }
+    assert_eq!(native.state.file_reads.load(Ordering::SeqCst), 7);
     assert_eq!(native.state.assignments.load(Ordering::SeqCst), 1);
     services.stores.db.drop().await.unwrap();
 }
