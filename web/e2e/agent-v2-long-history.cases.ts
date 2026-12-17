@@ -280,10 +280,9 @@ for (const heldRead of ['transcript', 'event replay'] as const) {
           contentType: 'image/png',
         });
         release();
-        await expect(page.getByText('Loading conversation activity.', { exact: true })).toHaveCount(
-          0,
-          { timeout: 15_000 },
-        );
+        await expect(page.getByText(/^Loading (more )?messages…$/)).toHaveCount(0, {
+          timeout: 15_000,
+        });
         await expect(page.getByText(latest, { exact: true })).toHaveCount(1);
         await expect(page.getByText(completed, { exact: true })).toHaveCount(1);
         expect(await page.locator('html').getAttribute('data-saved-reply-disappeared')).toBeNull();

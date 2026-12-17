@@ -25,7 +25,7 @@ import {
   AgentOpening,
   AgentUnavailable,
   AgentCommandNotices,
-  AgentHistoryRetry,
+  AgentHistoryFeedback,
   AgentSurfaceIssue,
   AgentConnectionSetup,
 } from './AgentSurfaceStates';
@@ -187,7 +187,7 @@ export function ActiveAgentSurface(
     !controlReady ||
     !controller.inputAvailability.allowed ||
     controller.controlsUnavailable === true;
-  const { issue, recoveryNotice, historyRetry, historyIssue } = ownerAgentIssue(
+  const { issue, recoveryNotice, historyIssue } = ownerAgentIssue(
     state,
     controller,
     historyIncomplete,
@@ -273,6 +273,7 @@ export function ActiveAgentSurface(
           title={agentDisplayTitle(detail)}
           status={agentHeaderStatus(status, headerStopping)}
           activityStatus={state.activityStatus}
+          announcesHistoryStatus={historyIssue !== undefined}
           activeRunStartedAt={showHistory && running ? activeRunStartedAt : undefined}
           turnId={showHistory && !running ? latestTurnId : undefined}
           taskAcceptance={
@@ -294,11 +295,10 @@ export function ActiveAgentSurface(
         />
         <div className={`agent-surface__alerts ${styles.alerts}`}>
           <AgentSurfaceIssue
-            issue={historyRetry ? undefined : issue}
+            issue={issue === historyIssue ? undefined : issue}
             restoreFocus={issue !== undefined && issue === controller.actionError}
             unconfirmed={inputPending}
             historyIncomplete={recoveryNotice}
-            historyLoading={state.historyLoading && issue === historyIssue}
             onRetry={connectionError && !readOnly ? connection.retry : undefined}
             retryScheduled={connection.retryScheduled}
             onDismiss={() => {
@@ -309,7 +309,12 @@ export function ActiveAgentSurface(
           />
           {lifecycleFeedback}
         </div>
-        <AgentHistoryRetry issue={historyRetry} />
+        <AgentHistoryFeedback
+          message={historyIssue}
+          loading={state.historyLoading === true}
+          empty={conversation.messages.length === 0 && messageQueue.messages.length === 0}
+          onRetry={state.historyUnavailable && !readOnly ? controller.reload : undefined}
+        />
         <div
           className={`${timeline.viewport} ${styles.conversationViewport}`}
           data-response-bound={conversation.responseBinding ? '' : undefined}

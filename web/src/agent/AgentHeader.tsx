@@ -39,6 +39,7 @@ export function AgentHeader({
   onOpenProgress,
   readOnly = false,
   activityStatus,
+  announcesHistoryStatus = false,
   activeRunStartedAt,
   repository,
   branch,
@@ -69,6 +70,7 @@ export function AgentHeader({
   readonly onOpenProgress?: () => void;
   readonly readOnly?: boolean;
   readonly activityStatus?: ActivityStatus;
+  readonly announcesHistoryStatus?: boolean;
   readonly turnId?: string;
   readonly taskAcceptance?: TaskAcceptance;
   readonly activeRunStartedAt?: string;
@@ -210,7 +212,9 @@ export function AgentHeader({
           data-tone={tone}
         >
           {toneDot(tone)}
-          {accessProgress || label === taskWords.loading || label === statusLabel('ready') ? (
+          {accessProgress ||
+          (label === taskWords.loading && !announcesHistoryStatus) ||
+          label === statusLabel('ready') ? (
             <AsyncStatus as="span" kind="refresh" message={label} />
           ) : (
             <span>{label}</span>

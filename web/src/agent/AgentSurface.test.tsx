@@ -44,11 +44,10 @@ it('shows authorized history while later pages load and preserves the editable d
     </CmaClientProvider>,
   );
   expect(await screen.findByText('The repository is ready.')).toBeInTheDocument();
-  const loadingMessage = screen.getByText('Loading conversation activity.');
+  const loadingMessage = screen.getByText('Loading more messages…');
   expect(loadingMessage).toBeVisible();
-  const loadingNotice = loadingMessage.closest('p');
-  expect(loadingNotice).toBeInTheDocument();
-  expect(loadingNotice).toHaveClass('sr-only');
+  const loadingNotice = loadingMessage.closest('[role="status"]');
+  expect(loadingNotice).toHaveAttribute('aria-live', 'polite');
   const draft = screen.getByRole('textbox', { name: 'Message' });
   expect(draft).toBeEnabled();
   fireEvent.change(draft, { target: { value: 'Keep this draft' } });
@@ -59,7 +58,7 @@ it('shows authorized history while later pages load and preserves the editable d
   await act(async () => finish({ items: [] }));
   await waitFor(() => expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled());
   expect(loadingNotice).not.toBeInTheDocument();
-  expect(screen.queryByText('Loading conversation activity.')).not.toBeInTheDocument();
+  expect(screen.queryByText('Loading more messages…')).not.toBeInTheDocument();
   expect(screen.getByRole('textbox', { name: 'Message' })).toBe(draft);
   expect(draft).toHaveValue('Keep this draft');
   expect(screen.getAllByText('The repository is ready.')).toHaveLength(1);
@@ -91,36 +90,19 @@ it('preserves a draft and visible history while incomplete event activity retrie
   try {
     await act(() => vi.advanceTimersByTimeAsync(0));
     expect(screen.getByText('The repository is ready.')).toBeInTheDocument();
-    const retryMessage = screen.getByText('Earlier activity could not be loaded. Retrying…');
+    const retryMessage = screen.getByText("Couldn't load more");
     expect(retryMessage).toBeVisible();
-    const retryNotice = retryMessage.closest('p');
-    expect(retryNotice).toBeInTheDocument();
-    expect(retryNotice).not.toHaveClass('sr-only');
-    await act(() => vi.advanceTimersByTimeAsync(1));
-    expect(announcement).toHaveBeenCalledWith(
-      'Earlier activity could not be loaded. Retrying…',
-      'polite',
-    );
+    const retryNotice = retryMessage.closest('[role="status"]');
+    expect(retryNotice).toHaveAttribute('aria-live', 'polite');
     const draft = screen.getByRole('textbox', { name: 'Message' });
     expect(draft).toBeEnabled();
     fireEvent.change(draft, { target: { value: 'Retain this unsubmitted draft' } });
     expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled();
     unavailable = false;
     await act(() => vi.advanceTimersByTimeAsync(5000));
-    expect(retryNotice).toHaveAttribute('data-presence', 'exiting');
-    expect(retryNotice).toHaveAttribute('inert');
-    expect(retryNotice).toHaveAttribute('aria-hidden', 'true');
-    expect(retryNotice).toBeEmptyDOMElement();
-    expect(retryMessage).not.toBeInTheDocument();
-    expect(
-      screen.queryByText('Earlier activity could not be loaded. Retrying…'),
-    ).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled();
-    await act(() => vi.advanceTimersByTimeAsync(200));
     expect(retryNotice).not.toBeInTheDocument();
-    expect(
-      screen.queryByText('Earlier activity could not be loaded. Retrying…'),
-    ).not.toBeInTheDocument();
+    expect(retryMessage).not.toBeInTheDocument();
+    expect(screen.queryByText("Couldn't load more")).not.toBeInTheDocument();
     expect(draft).toHaveValue('Retain this unsubmitted draft');
     expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled();
     expect(screen.getAllByText('The repository is ready.')).toHaveLength(1);
@@ -128,7 +110,7 @@ it('preserves a draft and visible history while incomplete event activity retrie
     fireEvent.click(screen.getByRole('button', { name: 'Reload conversation' }));
     await act(() => vi.advanceTimersByTimeAsync(0));
     expect(screen.getByText('The repository is ready.')).toBeInTheDocument();
-    expect(screen.getByText('Earlier activity could not be loaded. Retrying…')).toBeInTheDocument();
+    expect(screen.getByText("Couldn't load more")).toBeInTheDocument();
   } finally {
     view.unmount();
     vi.useRealTimers();
@@ -153,9 +135,12 @@ it('offers the new conversation prompt only after empty history settles', () => 
   );
   const prompt = /Tell the Agent what you need/;
   const { rerender } = render(draw(true, false));
+  expect(screen.getByText('Loading messages…')).toBeVisible();
   expect(screen.queryByText(prompt)).not.toBeInTheDocument();
   rerender(draw(false, true));
-  expect(screen.getByText('Earlier activity could not be loaded. Retrying…')).toBeVisible();
+  expect(screen.queryByText('Loading messages…')).not.toBeInTheDocument();
+  expect(screen.getByText("Couldn't load messages")).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Try again' })).toBeEnabled();
   expect(screen.queryByText(prompt)).not.toBeInTheDocument();
   rerender(draw(false, false));
   expect(screen.getByText(prompt)).toBeVisible();

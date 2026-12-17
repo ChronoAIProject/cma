@@ -4,8 +4,10 @@ import { AgentDetailFailure } from './AgentDetailFailure';
 import { Button } from '../ui/Button';
 import { Alert } from '../ui/Alert';
 import { focusWhenUnclaimed } from '../ui/focusWhenUnclaimed';
-import { Presence, presenceAttributes, usePresence } from '../ui/Presence';
+import { Presence } from '../ui/Presence';
 import { IconCloseOutline16 } from '../ui/icons';
+import { StateDot } from '../ui/StateDot';
+import { focusTarget } from '../ui/focus';
 import { ConnectionWizard } from '../connections/ConnectionWizard';
 import { isConnectionReport, type ConnectionReport } from '../connections/client';
 import type { useConnectionGate } from '../connections/useConnectionGate';
@@ -63,15 +65,55 @@ export function AgentConnectionSetup({
   );
 }
 
-export function AgentHistoryRetry({ issue }: { readonly issue?: string }) {
-  const { present, exiting } = usePresence(issue !== undefined);
+function retainRetryFocus(button: HTMLButtonElement | null) {
+  if (button === null) return;
+  return () => {
+    if (button.ownerDocument.activeElement !== button) return;
+    const surface = button.closest('[data-active-conversation]');
+    focusTarget(
+      surface?.querySelector<HTMLElement>('.agent-composer textarea:not(:disabled)') ??
+        surface?.querySelector<HTMLElement>('h1[tabindex]'),
+      { preventScroll: true },
+    );
+  };
+}
+
+export function AgentHistoryFeedback({
+  message,
+  loading,
+  empty,
+  onRetry,
+}: {
+  readonly message?: string;
+  readonly loading: boolean;
+  readonly empty: boolean;
+  readonly onRetry?: () => void;
+}) {
   return (
-    <div className={styles.historyFeedback}>
-      {present ? (
-        <p className="agent-surface__history-notice" {...presenceAttributes(exiting)}>
-          {issue !== undefined ? <AsyncStatus as="span" kind="refresh" message={issue} /> : null}
-        </p>
-      ) : null}
+    <div
+      className={styles.historyFeedback}
+      data-history-feedback=""
+      data-empty={empty && message ? '' : undefined}
+    >
+      {message === undefined ? null : (
+        <div className={styles.historyStatus}>
+          <StateDot state={loading ? 'ongoing' : 'warning'} size={empty ? 14 : 10} />
+          <AsyncStatus as="span" live="polite">
+            {message}
+          </AsyncStatus>
+          {onRetry ? (
+            <Button
+              ref={retainRetryFocus}
+              variant="outline"
+              size="responsive"
+              placement={styles.historyRetry}
+              onClick={onRetry}
+            >
+              Try again
+            </Button>
+          ) : null}
+        </div>
+      )}
     </div>
   );
 }
@@ -79,7 +121,6 @@ export function AgentHistoryRetry({ issue }: { readonly issue?: string }) {
 export function AgentSurfaceIssue({
   issue,
   historyIncomplete,
-  historyLoading = false,
   unconfirmed = false,
   onRetry,
   retryScheduled = false,
@@ -88,7 +129,6 @@ export function AgentSurfaceIssue({
 }: {
   readonly issue?: string;
   readonly historyIncomplete: boolean;
-  readonly historyLoading?: boolean;
   readonly unconfirmed?: boolean;
   readonly onRetry?: () => void;
   readonly retryScheduled?: boolean;
@@ -98,11 +138,7 @@ export function AgentSurfaceIssue({
   if (unconfirmed && issue === 'The Agent operation did not complete.') return null;
   if (historyIncomplete && issue !== undefined)
     return (
-      <p
-        className={
-          historyLoading ? `sr-only ${styles.historyLoading}` : 'agent-surface__history-notice'
-        }
-      >
+      <p className="agent-surface__history-notice">
         <AsyncStatus as="span" kind="refresh" message={issue} />
       </p>
     );

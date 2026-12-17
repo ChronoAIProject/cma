@@ -13,7 +13,7 @@ for (const byteBound of [false, true]) {
     const observed = new PerformanceObserver(page);
     const loadingActivity = page
       .getByRole('main')
-      .getByText('Loading conversation activity.', { exact: true });
+      .getByText('Loading more messages…', { exact: true });
     try {
       await observed.delay();
       observed.begin('open');
@@ -124,7 +124,7 @@ test('LOCAL an idle live head applies the selected model before the next history
     history.release();
     await expect(page.getByText('Previous recorded answer', { exact: true })).toBeVisible();
     await expect(
-      page.getByRole('main').getByText('Loading conversation activity.', { exact: true }),
+      page.getByRole('main').getByText('Loading more messages…', { exact: true }),
     ).toHaveCount(0);
     expect(history.pages.reduce((sum, page) => sum + page.count, 0)).toBe(history.through);
     expect(patches).toEqual([selected]);
@@ -136,7 +136,7 @@ test('LOCAL an idle live head applies the selected model before the next history
   }
 });
 
-const retryMessage = 'Earlier activity could not be loaded. Retrying…';
+const retryMessage = "Couldn't load more";
 const viewports = [
   { width: 1440, height: 900 },
   { width: 390, height: 844 },
@@ -203,12 +203,11 @@ for (const viewport of viewports) {
         const requested = new Promise<void>((resolve) => {
           continuationRequested = resolve;
         });
-        let refused = false;
+        let refusals = 0;
         await page.route('**/api/v2/agents/agt_contract/events/snapshot**', async (route) => {
           const url = new URL(route.request().url());
-          if (!refused && url.searchParams.has('page_cursor')) {
-            refused = true;
-            continuationRequested();
+          if (refusals < 3 && url.searchParams.has('page_cursor')) {
+            if (++refusals === 1) continuationRequested();
             await hold;
             return route.fulfill({
               status: 503,
@@ -216,13 +215,13 @@ for (const viewport of viewports) {
               json: { title: 'Temporarily unavailable', status: 503 },
             });
           }
-          if (refused && !url.searchParams.has('page_cursor')) history.pages.length = 0;
+          if (refusals > 0 && !url.searchParams.has('page_cursor')) history.pages.length = 0;
           return route.fallback();
         });
-        const loading = page.getByRole('main').getByText('Loading conversation activity.', {
-          exact: true,
-        });
-        const notice = page.locator('p.agent-surface__history-notice[data-presence]');
+        const loading = page.getByRole('main').getByText('Loading more messages…', { exact: true });
+        const notice = page
+          .locator('[data-history-feedback]')
+          .getByText(retryMessage, { exact: true });
         const previousAnswer = page.getByText('Previous recorded answer', { exact: true });
         const emptyStage = page.locator('.conversation-empty');
         try {
@@ -230,7 +229,7 @@ for (const viewport of viewports) {
           await requested;
           await expect(previousAnswer).toBeVisible();
           await expect(loading).toBeVisible();
-          await expect(loading.locator('..')).toHaveClass(/\bsr-only\b/);
+          await expect(loading).toHaveAttribute('aria-live', 'polite');
           await expect(emptyStage).toHaveCount(0);
           await page.evaluate(() => document.fonts.ready);
           const initial = await historyAnchors(page);
@@ -241,12 +240,13 @@ for (const viewport of viewports) {
           failContinuation();
           await expect(notice).toHaveText(retryMessage);
           await expect(notice).toBeInViewport({ ratio: 1 });
-          await expect(page.locator('[data-live-announcer] [aria-live="polite"]')).toContainText(
-            retryMessage,
-          );
+          await expect(notice).toHaveAttribute('aria-live', 'polite');
+          await expect(page.getByRole('button', { name: 'Try again' })).toBeInViewport({
+            ratio: 1,
+          });
           await expect(emptyStage).toHaveCount(0);
           const feedback = await notice.evaluate((paragraph) => {
-            const region = paragraph.parentElement;
+            const region = paragraph.closest('[data-history-feedback]');
             if (!region) throw new Error('History feedback reservation is missing');
             const rect = paragraph.getBoundingClientRect();
             const slot = region.getBoundingClientRect();
@@ -287,12 +287,6 @@ for (const viewport of viewports) {
           await expect(send).toBeEnabled();
           await history.waiting;
           history.release();
-          if (ordinaryMotion) {
-            await expect(notice).toHaveAttribute('data-presence', 'exiting');
-            await expect(notice).toHaveAttribute('inert', '');
-            await expect(notice).toHaveAttribute('aria-hidden', 'true');
-            await expect(notice).toBeEmpty();
-          }
           await expect(page.getByRole('main').getByText(retryMessage, { exact: true })).toHaveCount(
             0,
           );

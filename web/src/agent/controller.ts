@@ -159,7 +159,9 @@ export function useAgentController(
     if (agentId !== undefined) discardOpeningReads(client, agentId);
     setActionError(undefined);
     setStreamError(undefined);
-    setState(agentId === undefined ? { status: 'idle' } : { status: 'loading' });
+    const current = stateRef.current;
+    if (current.status !== 'ready' || !current.historyUnavailable)
+      setState(agentId === undefined ? { status: 'idle' } : { status: 'loading' });
     setRevision((value) => value + 1);
   }, [client, agentId, setState, stateRef, setActionError]);
   const { refreshDetail, metadataVersion } = useAgentDetailRefresh({

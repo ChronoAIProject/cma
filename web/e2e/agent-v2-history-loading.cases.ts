@@ -1,0 +1,148 @@
+import { expect, test } from '@playwright/test';
+import { cursor, LocalAgentV2 } from './agent-v2.fixture';
+
+const reply = 'The saved conversation answer.';
+const agent = 'agt_contract';
+const readFailure = {
+  error: {
+    type: 'server_error',
+    code: 'agent_read_unavailable',
+    message: 'History is temporarily unavailable.',
+    param: null,
+  },
+};
+
+function gate() {
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { pending, release };
+}
+
+for (const width of [1440, 390, 320]) {
+  for (const theme of ['light', 'dark'] as const) {
+    test(`LOCAL conversation loading states keep the composer steady at ${width}px in ${theme}`, async ({
+      page,
+      baseURL,
+    }, info) => {
+      test.setTimeout(45_000);
+      const fixture = new LocalAgentV2();
+      const transcript = gate();
+      const replay = gate();
+      const at = fixture.started;
+      const request = 'Read the saved notes.';
+      let replayAvailable = false;
+      const field = page.getByRole('textbox', { name: 'Message', exact: true });
+      const loading = page.getByText('Loading messages…', { exact: true });
+      const background = page.getByText('Loading more messages…', { exact: true });
+      const saved = page.getByText(reply, { exact: true });
+      const capture = async (name: string) =>
+        info.attach(name, {
+          body: await page.screenshot({ fullPage: true }),
+          contentType: 'image/png',
+        });
+      try {
+        await page.setViewportSize({
+          width,
+          height: width === 1440 ? 900 : width === 390 ? 844 : 568,
+        });
+        await page.emulateMedia({ reducedMotion: theme === 'dark' ? 'reduce' : 'no-preference' });
+        await page.addInitScript(
+          (appearance) => localStorage.setItem('cma:appearance', appearance),
+          theme,
+        );
+        await fixture.route(page, baseURL!);
+        fixture.append({ type: 'turn_started', turn_sequence: 1 });
+        fixture.append({ type: 'message', role: 'user', content: request });
+        fixture.append({ type: 'message', role: 'assistant', content: reply });
+        fixture.append({ type: 'turn_completed', turn_sequence: 1 });
+        await page.route(`**/api/v1/agents/${agent}/transcript*`, async (route) => {
+          await transcript.pending;
+          return route.fulfill({
+            json: {
+              agent_id: agent,
+              through_seq: 4,
+              turns: [
+                {
+                  turn_sequence: 1,
+                  started_at: at,
+                  owner_message: request,
+                  agent_messages: [reply],
+                  messages: [
+                    { sequence: 2, role: 'user', content: request, appended_at: at },
+                    { sequence: 3, role: 'assistant', content: reply, appended_at: at },
+                  ],
+                  outcome: { type: 'completed', at },
+                },
+              ],
+            },
+          });
+        });
+        await page.route(`**/api/v2/agents/${agent}/events/head*`, (route) =>
+          route.fulfill({
+            json: {
+              object: 'cma.agent.event_head',
+              schema_version: 1,
+              agent_id: agent,
+              incarnation: cursor(0).split('.')[1]!,
+              through_cursor: cursor(4),
+              active_turn: null,
+            },
+          }),
+        );
+        await page.route(`**/api/v2/agents/${agent}/events/snapshot?*`, async (route) => {
+          await replay.pending;
+          return replayAvailable
+            ? route.fallback()
+            : route.fulfill({ status: 503, json: readFailure });
+        });
+        await page.goto(`/agents/${agent}`);
+        await expect(loading).toBeVisible();
+        await expect(loading).toHaveAttribute('aria-live', 'polite');
+        await expect(field).toBeEnabled();
+        await field.fill('A draft while loading');
+        const before = await field.boundingBox();
+        await capture('empty-loading');
+        transcript.release();
+        await expect(saved).toBeVisible();
+        await expect(loading).toHaveCount(0);
+        await expect(background).toBeVisible();
+        const strip = page.locator('[data-history-feedback]');
+        await expect.poll(async () => (await strip.boundingBox())?.height).toBe(52);
+        const scrollport = page.locator('.agent-surface__conversation');
+        const savedBefore = await saved.boundingBox();
+        const scrollBefore = await scrollport.evaluate((element) => element.scrollTop);
+        await expect.poll(() => field.boundingBox()).toEqual(before);
+        await capture('saved-messages-loading-activity');
+        replay.release();
+        const retry = page.getByRole('button', { name: 'Try again', exact: true });
+        await expect(retry).toBeVisible({ timeout: 12_000 });
+        await expect(page.getByText("Couldn't load more", { exact: true })).toBeVisible();
+        await expect.poll(async () => (await retry.boundingBox())?.height).toBe(44);
+        await expect.poll(() => saved.boundingBox()).toEqual(savedBefore);
+        expect(await scrollport.evaluate((element) => element.scrollTop)).toBe(scrollBefore);
+        await expect(saved).toBeVisible();
+        await expect.poll(() => field.boundingBox()).toEqual(before);
+        await capture('activity-unavailable');
+        replayAvailable = true;
+        if (width === 1440) await retry.click();
+        else {
+          await retry.focus();
+          await page.keyboard.press(theme === 'light' ? 'Enter' : 'Space');
+        }
+        await expect(retry).toHaveCount(0);
+        await expect(saved).toHaveCount(1);
+        await expect.poll(() => saved.boundingBox()).toEqual(savedBefore);
+        expect(await scrollport.evaluate((element) => element.scrollTop)).toBe(scrollBefore);
+        await expect(field).toHaveValue('A draft while loading');
+        expect(fixture.writes).toEqual([]);
+        expect(fixture.boundary.writes).toEqual([]);
+      } finally {
+        transcript.release();
+        replay.release();
+        await fixture.close(page);
+      }
+    });
+  }
+}

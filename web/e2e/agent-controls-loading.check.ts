@@ -218,9 +218,7 @@ for (const pages of [1, 3, 10])
         await expect(page.getByRole('button', { name: 'Return to Agent' })).toBeEnabled();
         releaseHistory();
         await expect(
-          page
-            .locator('.agent-surface')
-            .getByText('Loading conversation activity.', { exact: true }),
+          page.locator('.agent-surface').getByText(/^Loading (more )?messages…$/),
         ).toHaveCount(0, { timeout: 70_000 });
         marks.historyComplete = elapsed();
         expect(requests.map(({ after }) => after)).toEqual(

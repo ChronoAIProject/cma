@@ -72,8 +72,9 @@ export function agentReadFailure(
 function agentHistoryIssue(
   state: Extract<AgentResourceState, { status: 'ready' }>,
 ): string | undefined {
-  if (state.historyLoading) return 'Loading conversation activity.';
-  if (state.historyUnavailable) return 'Earlier activity could not be loaded. Retrying…';
+  const empty = state.conversation.messages.length === 0;
+  if (state.historyLoading) return empty ? 'Loading messages…' : 'Loading more messages…';
+  if (state.historyUnavailable) return empty ? "Couldn't load messages" : "Couldn't load more";
 }
 
 function accessIssue(error: unknown): string | undefined {
@@ -200,6 +201,5 @@ export function ownerAgentIssue(
     connectionError,
     gateError,
   ]);
-  const historyRetry = !state.historyLoading && issue === historyIssue ? historyIssue : undefined;
-  return { issue, recoveryNotice, historyIssue, historyRetry };
+  return { issue, recoveryNotice, historyIssue };
 }

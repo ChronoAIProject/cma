@@ -125,7 +125,7 @@ export function useOpenAgent({
           lineage?.sandboxId ?? (reopening ? retained.detail.sandbox.id : null),
           reopening ? retained.v2 !== undefined : false,
         ],
-        notBefore: agentReadRetryAt(retained) || (repairing ? Date.now() + 5000 : undefined),
+        notBefore: agentReadRetryAt(retained) || undefined,
       },
       async (signal, publish, last) => {
         const repairHistory =
