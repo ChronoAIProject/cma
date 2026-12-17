@@ -16,7 +16,7 @@ const readFailure = {
   },
 };
 
-function savedHistory(fixture: LocalAgentV2) {
+function savedHistory(fixture: LocalAgentV2, through: number) {
   const at = fixture.started;
   const messages = (sequence: number, role: 'user' | 'assistant', content: string) => ({
     sequence,
@@ -106,7 +106,7 @@ for (const heldRead of ['transcript', 'event replay'] as const) {
           turn_sequence: 8,
         },
       };
-      const { kinds, turns } = savedHistory(fixture);
+      const { kinds, turns } = savedHistory(fixture, through);
       const incarnation = cursor(0).split('.')[1]!;
       let release!: () => void;
       const held = new Promise<void>((resolve) => {
@@ -295,4 +295,228 @@ for (const heldRead of ['transcript', 'event replay'] as const) {
       }
     });
   }
+}
+
+test('LOCAL reopens a used Agent while paginated history is still loading', async ({
+  page,
+  baseURL,
+}) => {
+  test.setTimeout(60_000);
+  const fixture = new LocalAgentV2();
+  fixture.streamKeepAliveMs = 15_000;
+  const { boundary } = fixture;
+  const through = 11_061;
+  const other = {
+    ...boundary.agent,
+    id: 'agt_next',
+    title: 'Another Agent',
+    first_message: undefined,
+    worktree: { ...boundary.agent.worktree, id: 'wkt_next' },
+  };
+  boundary.otherAgents = [other];
+  boundary.agent = {
+    ...boundary.agent,
+    title: 'Saved conversation',
+    status: 'ready',
+    sandbox: { ...boundary.agent.sandbox, status: 'active' },
+    first_message: {
+      purpose: 'task',
+      state: 'write_confirmed',
+      queued_at: fixture.started,
+      turn_sequence: 8,
+    },
+  };
+  const row = boundary.workspace.agents[0]!;
+  boundary.workspace = {
+    ...boundary.workspace,
+    agents: [
+      { ...row, status: 'ready', title: boundary.agent.title },
+      { ...row, id: other.id, title: other.title, worktree_id: other.worktree.id },
+    ],
+  };
+
+  const { kinds, turns } = savedHistory(fixture, through);
+  const incarnation = cursor(0).split('.')[1]!;
+  const draft = 'Keep this follow-up across navigation.';
+  const pages = new Set<number>();
+  const delayedPage = 250 * 32;
+  const delayedPageRequests: string[] = [];
+  let transcriptStarts = 0;
+  let refused = false;
+  let resumed = false;
+  let releaseReopen!: () => void;
+  const reopenGate = new Promise<void>((resolve) => {
+    releaseReopen = resolve;
+  });
+  let holdSnapshot!: () => void;
+  const snapshotGate = new Promise<void>((resolve) => {
+    holdSnapshot = resolve;
+  });
+  let finishTranscript!: () => void;
+  const transcriptGate = new Promise<void>((resolve) => {
+    finishTranscript = resolve;
+  });
+  try {
+    await fixture.route(page, baseURL!);
+    await page.route(`**/api/v2/agents/${other.id}/**`, (route) =>
+      route.fulfill({ status: 404, json: { code: 'not_found', detail: 'Optional read.' } }),
+    );
+    await page.route(`**/api/v2/agents/${agent}/events/head*`, (route) =>
+      route.fulfill({
+        json: {
+          object: 'cma.agent.event_head',
+          schema_version: 1,
+          agent_id: agent,
+          incarnation,
+          through_cursor: cursor(through),
+          active_turn: null,
+        },
+      }),
+    );
+    await page.route(`**/api/v2/agents/${agent}/events/snapshot?*`, async (route) => {
+      const search = new URL(route.request().url()).searchParams;
+      const after = Number(search.get('page_cursor')?.split('.').at(-1) ?? 0);
+      if (!refused) {
+        refused = true;
+        return route.fulfill({ status: 503, json: readFailure });
+      }
+      if (resumed && after === 0) await reopenGate;
+      const end = Math.min(after + 200, through);
+      if (end === through) await snapshotGate;
+      return route.fulfill({
+        json: {
+          object: 'cma.agent.event_page',
+          schema_version: 1,
+          agent_id: agent,
+          incarnation,
+          through_cursor: cursor(through),
+          items: Array.from({ length: end - after }, (_, index) => {
+            const sequence = after + index + 1;
+            return {
+              sequence,
+              cursor: cursor(sequence),
+              appended_at: fixture.started,
+              response_binding: null,
+              kind: kinds.get(sequence) ?? null,
+            };
+          }),
+          next_page_cursor: end === through ? null : `ags1.${incarnation}.${through}.${end}`,
+        },
+      });
+    });
+    await page.route(`**/api/v1/agents/${agent}/transcript*`, async (route) => {
+      const search = new URL(route.request().url()).searchParams;
+      if (!search.has('limit')) {
+        transcriptStarts++;
+        return route.fulfill({
+          status: 400,
+          json: { code: 'transcript_pagination_required', detail: 'Use pages.' },
+        });
+      }
+      expect(search.get('limit')).toBe('32');
+      const after = Number(search.get('after') ?? 0);
+      if (after === delayedPage) {
+        delayedPageRequests.push(search.toString());
+        if (delayedPageRequests.length === 1)
+          return route.fulfill({
+            status: 429,
+            headers: { 'Retry-After': '1' },
+            json: readFailure,
+          });
+      }
+      const end = Math.min(after + 32, through);
+      if (after > 0) expect(search.get('through')).toBe(String(through));
+      pages.add(after);
+      if ((!resumed && after === 194 * 32) || end === through) await transcriptGate;
+      return route.fulfill({
+        json: {
+          agent_id: agent,
+          through_seq: through,
+          turns: turns.filter((turn) => turn.turn_sequence > after && turn.turn_sequence <= end),
+          ...(end === through ? {} : { next: { turn: 8, after: end, through, limit: 32 } }),
+        },
+      });
+    });
+
+    await page.goto(`/agents/${agent}`);
+    await expect.poll(() => pages.size, { timeout: 30_000 }).toBe(195);
+    const field = page.getByRole('textbox', { name: 'Message', exact: true });
+    const send = page.getByRole('button', { name: 'Send message', exact: true });
+    await expect(page.getByText('Loading messages…', { exact: true })).toBeVisible();
+    await field.fill(draft);
+    await expect(send).toBeEnabled();
+
+    const agents = page.getByRole('tree', { name: 'Personal Agents' });
+    await agents.getByRole('link', { name: /Another Agent/ }).click();
+    await expect(page).toHaveURL(/\/agents\/agt_next$/);
+    resumed = true;
+    await agents.getByRole('link', { name: /Saved conversation/ }).click();
+    await expect(page).toHaveURL(new RegExp(`/agents/${agent}$`));
+    await expect(field).toHaveValue(draft);
+    await expect(send).toBeEnabled();
+    await expect(page.getByText('Loading messages…', { exact: true })).toBeVisible();
+
+    releaseReopen();
+    holdSnapshot();
+    await expect(page.getByText(latest, { exact: true })).toBeVisible({ timeout: 20_000 });
+    finishTranscript();
+    await expect(page.getByText(/^Loading (more )?messages…$/)).toHaveCount(0, {
+      timeout: 20_000,
+    });
+    await expect(page.getByText(latest, { exact: true })).toHaveCount(1);
+    await expect(field).toHaveValue(draft);
+    await expect(send).toBeEnabled();
+    expect(refused).toBe(true);
+    expect(pages.size).toBe(Math.ceil(through / 32));
+    expect(transcriptStarts).toBe(2);
+    expect(delayedPageRequests).toHaveLength(2);
+    expect(delayedPageRequests[1]).toBe(delayedPageRequests[0]);
+    expect(fixture.writes).toEqual([]);
+    expect(boundary.writes).toEqual([]);
+    await send.click();
+    await expect.poll(() => fixture.writes.map(({ body }) => body.input)).toEqual([draft]);
+  } finally {
+    releaseReopen();
+    holdSnapshot();
+    finishTranscript();
+    await fixture.close(page);
+  }
+});
+
+for (const state of ['queued', 'recovery_required'] as const) {
+  test(`LOCAL protects a ${state} first task without a matching recorded result`, async ({
+    page,
+    baseURL,
+  }) => {
+    const fixture = new LocalAgentV2();
+    fixture.boundary.agent = {
+      ...fixture.boundary.agent,
+      status: 'ready',
+      first_message: {
+        purpose: 'task',
+        state,
+        queued_at: fixture.started,
+        ...(state === 'recovery_required' ? { turn_sequence: 1, failed_at: fixture.started } : {}),
+      },
+    };
+    // A later result cannot settle an uncertain original attempt.
+    if (state === 'recovery_required') {
+      fixture.append({ type: 'first_message_changed', state });
+      fixture.append({ type: 'turn_started', turn_sequence: 2 });
+      fixture.append({ type: 'message', role: 'assistant', content: 'A separate saved result.' });
+      fixture.append({ type: 'turn_completed', turn_sequence: 2 });
+    }
+    try {
+      await fixture.route(page, baseURL!);
+      await page.goto(`/agents/${agent}`);
+      const preparation = page.getByRole('region', { name: 'Task preparation' });
+      const field = preparation.getByRole('textbox', { name: 'Follow-up message' });
+      await field.fill('Keep this unsent draft.');
+      await expect(preparation.getByRole('button', { name: 'Send', exact: true })).toBeDisabled();
+      expect(fixture.writes).toEqual([]);
+      expect(fixture.boundary.writes).toEqual([]);
+    } finally {
+      await fixture.close(page);
+    }
+  });
 }

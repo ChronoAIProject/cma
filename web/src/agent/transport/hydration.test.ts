@@ -124,6 +124,24 @@ it('keeps published messages when a failed history read supplies an empty fallba
   expect(hydration.merge(blank, 'agt_1', false).messages).toEqual([]);
 });
 
+it.each([true, false])('keeps saved text on reopen only for the same incarnation (%s)', (same) => {
+  const hydration = new ConversationHydration();
+  const recorded = completedSnapshot();
+  const otherIncarnation = 'b'.repeat(64);
+  hydration.reset(recorded, 'agt_1');
+  const head = {
+    ...empty(),
+    cursor: recorded.cursor,
+    agentCursor: same ? cursor(recorded.cursor) : `ag1.${otherIncarnation}.${recorded.cursor}`,
+    agentIncarnation: same ? incarnation : otherIncarnation,
+  };
+
+  expect(hydration.merge(head, 'agt_1', false).messages.map((message) => message.content)).toEqual(
+    same ? ['Question', 'Final answer'] : [],
+  );
+  expect(hydration.merge(head, 'agt_1', false).responseBinding).toBeUndefined();
+});
+
 it('refuses a changed conversation incarnation and clears buffered output on reset', () => {
   const hydration = new ConversationHydration();
   hydration.merge(empty(), 'agt_1', false);

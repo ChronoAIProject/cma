@@ -17,6 +17,7 @@ import { IdentityChangedError } from './identity';
 import { ApprovalBaselineRequired } from './approvalBaseline';
 import { OPENING_EVENT_PAGE_LIMIT } from './openingReplay';
 import { retryUnavailable, serverRetryDelay } from './readRetry';
+import { firstTaskTerminalObserved, type RecordedFirstTaskEvidence } from '../firstTaskEvidence';
 
 export async function loadV2Agent(
   client: CmaWebClient,
@@ -41,14 +42,16 @@ export async function loadV2Agent(
   signal.throwIfAborted();
   prepared?.assertCurrent();
   if (prepared !== undefined && prepared.owner !== v2.owner) throw new IdentityChangedError();
-  const reads = prepared?.reads ?? readAgentProjections(client, agentId, signal, lineage);
-  const tolerateIncomplete = async <Value>(read: () => Promise<Value>) => {
+  const reads =
+    prepared?.reads ??
+    readAgentProjections(client, agentId, signal, lineage, () => v2.authorize(signal));
+  const tolerateIncomplete = async <Value>(read: () => Promise<Value>, allow = allowIncomplete) => {
     try {
       return await read();
     } catch (error) {
       if (
         signal.aborted ||
-        !allowIncomplete ||
+        !allow ||
         !transientReadFailure(error) ||
         serverRetryDelay(error) !== undefined
       )
@@ -118,6 +121,7 @@ export async function loadV2Agent(
     preparedHistoryComplete,
   );
   const blank = conversationFromTranscript({ agentId, turns: [], throughSeq: 0 });
+  let recordedFirstTask: RecordedFirstTaskEvidence | undefined;
   const publishPreview = (preview: ConversationState, skipIfComplete = true) =>
     publish((metadata) => {
       if (!skipIfComplete || !preparedHistoryComplete())
@@ -127,6 +131,7 @@ export async function loadV2Agent(
           v2Items: [],
           conversation: preview,
           historyLoading: true,
+          recordedFirstTask,
         });
     });
   const hierarchyPublished = onInputReady ? publishPreview(blank) : hierarchy;
@@ -143,14 +148,7 @@ export async function loadV2Agent(
   const completedTranscript = reads.completedTranscript();
   const transcriptPublished =
     completedTranscript === undefined
-      ? tolerateIncomplete(() =>
-          retryUnavailable(signal, async (retry) => {
-            if (!retry) return reads.transcript;
-            await v2.authorize(signal);
-            prepared?.assertCurrent();
-            return reads.readTranscript(signal);
-          }),
-        ).then(publishTranscript)
+      ? tolerateIncomplete(() => reads.transcript).then(publishTranscript)
       : publishTranscript(completedTranscript);
   let transcriptSettled = false;
   const transcriptResult = transcriptPublished.then((preview) => {
@@ -198,7 +196,7 @@ export async function loadV2Agent(
     )
       await publishPreview(conversation, false);
     return conversation;
-  });
+  }, true);
   const replay = async () => {
     const [{ detail, workspace }, firstPage, head, previewUsage] = await Promise.all([
       hierarchy,
@@ -243,6 +241,12 @@ export async function loadV2Agent(
       }
     }
     let previewPublished = onInputReady !== undefined && earlyPreview !== undefined;
+    const first = detail.firstMessage;
+    const firstTaskNeedsHistory =
+      onInputReady !== undefined &&
+      (detail.status === 'ready' || detail.status === 'paused') &&
+      first?.purpose === 'task' &&
+      !['execution_observed', 'completed', 'failed'].includes(first.state);
     while (page !== undefined) {
       if (incarnation !== undefined && incarnation !== page.incarnation)
         throw new Error('Agent snapshot changed conversation identity.');
@@ -269,6 +273,18 @@ export async function loadV2Agent(
       for (const item of page.items) conversation = foldV2Item(conversation, item);
       items.push(...page.items);
       const pageCursor = page.next_page_cursor ?? undefined;
+      if (
+        firstTaskNeedsHistory &&
+        recordedFirstTask === undefined &&
+        !firstTaskTerminalObserved(first, earlyPreview?.turnOutcomes) &&
+        firstTaskTerminalObserved(first, conversation.turnOutcomes)
+      ) {
+        // A terminal event proves this Agent has an existing conversation. The
+        // fixed prefix still folds privately and supplies no new live controls.
+        recordedFirstTask = { incarnation, first };
+        pageHandoff = undefined;
+        await publishPreview(blank, false);
+      }
       if (pageCursor === undefined) {
         conversation = { ...conversation, agentCursor: page.through_cursor };
         break;
@@ -348,5 +364,6 @@ export async function loadV2Agent(
     durableEvents: [],
     historyLoading: false,
     historyUnavailable: !history.caughtUp,
+    recordedFirstTask,
   };
 }

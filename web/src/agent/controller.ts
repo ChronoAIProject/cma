@@ -68,6 +68,8 @@ export function useAgentController(
     options.viewerId,
     agentId,
     settleStop,
+    options.authEpoch,
+    lineage,
   );
   const {
     inputAvailability,

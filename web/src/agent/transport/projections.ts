@@ -1,6 +1,7 @@
 import type { CmaWebClient } from '../../api/client';
 import type { AgentLoadLineage } from '../loadAgent';
 import type { AgentTranscript } from '../../api/types';
+import { retryUnavailable } from './readRetry';
 
 /** Call only after fresh access/identity admission; publication needs its own proof. */
 export function readAgentProjections(
@@ -8,6 +9,7 @@ export function readAgentProjections(
   agentId: string,
   signal: AbortSignal,
   lineage?: AgentLoadLineage,
+  reauthorizeTranscript?: () => Promise<unknown>,
 ) {
   signal.throwIfAborted();
   let completedTranscript: AgentTranscript | undefined;
@@ -35,14 +37,22 @@ export function readAgentProjections(
       throw new Error('Agent projections changed identity.');
     return { detail, workspace };
   })();
-  const readTranscript = async (readSignal: AbortSignal) => {
-    const value = await client.readAgentTranscript(agentId, { signal: readSignal });
-    readSignal.throwIfAborted();
+  const transcript = (async () => {
+    const value = await client.readAgentTranscript(agentId, {
+      signal,
+      ...(reauthorizeTranscript && {
+        retryRead: (read) =>
+          retryUnavailable(signal, async (retry) => {
+            if (retry) await reauthorizeTranscript();
+            return read();
+          }),
+      }),
+    });
+    signal.throwIfAborted();
     if (value.agentId !== agentId) throw new Error('Agent projections changed identity.');
     completedTranscript = value;
     return value;
-  };
-  const transcript = readTranscript(signal);
+  })();
   const usage = (async () => {
     const value = await client.readAgentUsage(agentId, { signal });
     signal.throwIfAborted();
@@ -55,7 +65,6 @@ export function readAgentProjections(
   return {
     hierarchy,
     transcript,
-    readTranscript,
     usage,
     completedTranscript: () => completedTranscript,
   };

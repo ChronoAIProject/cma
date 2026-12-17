@@ -3,7 +3,10 @@ import type { CmaWebClient } from '../api/client';
 import type { AgentResourceState } from './controllerTypes';
 import { readCooldown, rememberReadCooldown } from './readCooldown';
 import { agentReadRetryAt } from './controllerError';
+import type { AgentLoadLineage } from './loadAgent';
 import { noteTerminalUiCommit, retainTerminalProjections } from './transport/terminalTiming';
+
+const loading: AgentResourceState = { status: 'loading' };
 
 /** Bounded, memory-only views belong to one mounted account and API client. */
 class AgentViews {
@@ -37,20 +40,30 @@ export function useRetainedAgentState(
   viewer: string | undefined,
   agent: string | undefined,
   onSettledStop: (retired: boolean) => void,
+  authEpoch: number | undefined,
+  lineage: AgentLoadLineage | undefined,
 ) {
   const [scope, setScope] = useState(() => ({
     client,
     viewer,
+    authEpoch,
     views: new AgentViews(client, viewer),
   }));
   let views = scope.views;
-  if (scope.client !== client || scope.viewer !== viewer) {
+  if (scope.client !== client || scope.viewer !== viewer || scope.authEpoch !== authEpoch) {
     views = new AgentViews(client, viewer);
-    setScope({ client, viewer, views });
+    setScope({ client, viewer, authEpoch, views });
   }
   const [rendered, render] = useState(() => ({ views, agent, value: views.get(agent) }));
-  const state =
+  const selected =
     rendered.views === views && rendered.agent === agent ? rendered.value : views.get(agent);
+  const state =
+    selected.status === 'ready' &&
+    lineage !== undefined &&
+    (selected.detail.sandbox.id !== lineage.sandboxId ||
+      selected.workspace.id !== lineage.workspaceId)
+      ? loading
+      : selected;
   const current = useRef(state);
   const active = useRef({ views, agent });
   useLayoutEffect(() => {

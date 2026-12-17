@@ -23,6 +23,11 @@ import { AgentCommandNotices } from './AgentSurfaceStates';
 import { ProvisioningProgress } from '../sandbox/ProvisioningProgress';
 import { agentProgress } from '../sandbox/progress';
 import { FirstTaskFailureAlert } from './FirstTaskFailureAlert';
+import {
+  firstTaskNeedsExactOutcome,
+  firstTaskTerminalObserved,
+  matchesFirstTask,
+} from './firstTaskEvidence';
 
 export function AgentPreparationBoundary(props: AgentSurfaceProps) {
   const { lifecycleClient, viewerId, agentId } = props;
@@ -91,19 +96,25 @@ function PreparationHost(
   const recordedOperation =
     intent?.agentId === agentId && timeline?.agent_id === agentId ? timeline : undefined;
   const first = detail?.firstMessage;
-  const firstTaskFailed =
-    (detail?.status === 'ready' || detail?.status === 'paused') &&
-    first?.purpose === 'task' &&
-    first.state === 'failed';
-  const started = Boolean(
+  const readyForInput = detail?.status === 'ready' || detail?.status === 'paused';
+  const firstTaskFailed = readyForInput && first?.purpose === 'task' && first.state === 'failed';
+  const recordedFirstTask =
+    authorized &&
+    first !== undefined &&
+    (matchesFirstTask(ready?.recordedFirstTask, first) ||
+      firstTaskTerminalObserved(first, ready?.conversation.turnOutcomes));
+  const started =
     firstTaskFailed ||
-    detail?.status === 'working' ||
-    ready?.conversation.latestTurnId ||
-    ready?.conversation.activeRunId ||
-    ready?.conversation.messages.length ||
-    (first?.purpose === 'task' &&
-      (first.state === 'execution_observed' || first.state === 'completed')),
-  );
+    recordedFirstTask ||
+    (!firstTaskNeedsExactOutcome(first) &&
+      Boolean(
+        detail?.status === 'working' ||
+        ready?.conversation.latestTurnId ||
+        ready?.conversation.activeRunId ||
+        ready?.conversation.messages.length ||
+        (first?.purpose === 'task' &&
+          (first.state === 'execution_observed' || first.state === 'completed')),
+      ));
   const hasRequest = intent?.body.initial_message !== undefined || first?.purpose === 'task';
   const preparing =
     authorized &&

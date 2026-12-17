@@ -139,10 +139,13 @@ it('uses the bounded 200-row page for a history that crosses one continuation', 
 it('recovers a temporarily unavailable transcript and shows its saved messages during replay', async () => {
   const h = await setup();
   const remaining = deferred<Response>();
-  const transcript = vi.mocked(h.client.readAgentTranscript);
-  transcript
+  const transcriptRequest = vi
+    .fn<() => Promise<typeof AGENT_TRANSCRIPT>>()
     .mockRejectedValueOnce(new ApiError(503, 'Transcript unavailable'))
     .mockResolvedValueOnce(AGENT_TRANSCRIPT);
+  vi.mocked(h.client.readAgentTranscript).mockImplementation((_id, options) =>
+    options?.retryRead ? options.retryRead(transcriptRequest) : transcriptRequest(),
+  );
   h.snapshot
     .mockResolvedValueOnce(json(page([item(1, { type: 'turn_started', turn_sequence: 1 })], 4, 1)))
     .mockReturnValueOnce(remaining.promise);
@@ -150,7 +153,7 @@ it('recovers a temporarily unavailable transcript and shows its saved messages d
   const result = h.start(true);
   try {
     await waitFor(() => expect(h.progress).toHaveBeenCalledOnce(), { timeout: 3000 });
-    expect(transcript).toHaveBeenCalledTimes(2);
+    expect(transcriptRequest).toHaveBeenCalledTimes(2);
     expect(h.progress.mock.calls[0]![0].conversation.messages.at(-1)?.content).toBe(
       'The repository is ready.',
     );
