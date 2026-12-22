@@ -315,3 +315,44 @@ it('finding 6: uses neither a saved selection nor a history write on an encoded 
   expect(save).not.toHaveBeenCalled();
   expect(window.location.pathname).toBe('/%61gents');
 });
+
+it.each([
+  ['viewer', () => sessionStorage.setItem('cma:task-viewer', 'viewer-b')],
+  [
+    'sign-out generation',
+    () => localStorage.setItem('cma.auth.sign-out', '11111111-1111-4111-8111-111111111111'),
+  ],
+] as const)(
+  'keeps a paging edit local until recovery storage confirms a different %s',
+  async (_change, confirmChange) => {
+    const harness = await editedPageThree();
+    const count = harness.requests.length;
+    const checkpoint: unknown = history.state;
+    const save = vi.spyOn(history, 'replaceState');
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const getItem = Storage.prototype.getItem;
+    const storage = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(function (
+      this: Storage,
+      key: string,
+    ) {
+      if (this === sessionStorage && key === 'cma:task-viewer')
+        throw new DOMException('Fixture could not access storage.', 'SecurityError');
+      return getItem.call(this, key);
+    });
+
+    await act(async () => click('Previous'));
+    expect(harness.requests.slice(count)).toEqual([{ ...detachedRead, cursor: 'agent-a' }]);
+    expect(screen.getByText('Page 2')).toBeVisible();
+    expect(warning).toHaveBeenCalledWith('Could not verify the tab recovery scope.');
+    expect(save).not.toHaveBeenCalled();
+    expect(history.state).toEqual(checkpoint);
+
+    storage.mockRestore();
+    confirmChange();
+    await act(async () => click('Next'));
+    expect(harness.requests.slice(count + 1)).toEqual([{ limit: '50' }]);
+    expect(screen.getByText('Page 1')).toBeVisible();
+    expect(save).not.toHaveBeenCalled();
+    expect(history.state).toEqual(checkpoint);
+  },
+);

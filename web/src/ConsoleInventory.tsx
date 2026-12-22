@@ -45,14 +45,16 @@ export function ConsoleInventory({
     route: InventoryRoute;
     subject: string | undefined;
     epoch: number;
-    signOutNotice: string | null | undefined;
+    recovery: ReturnType<typeof tabRecoveryScope>;
     view: InventoryView;
   }>();
   const current =
     retained?.route === route &&
     retained.subject === subject &&
     retained.epoch === epoch &&
-    retained.signOutNotice === recovery?.signOutNotice
+    (recovery === undefined ||
+      (retained.recovery?.signOutNotice === recovery.signOutNotice &&
+        (recovery.owner === null || recovery.owner === (retained.recovery?.owner ?? subject))))
       ? retained
       : undefined;
   if (!current && foreground && enabled && !pendingEntry)
@@ -60,7 +62,7 @@ export function ConsoleInventory({
       route,
       subject,
       epoch,
-      signOutNotice: recovery?.signOutNotice,
+      recovery,
       view: readInventoryView(owner && readCurrentInventoryVisit(path, arrival, owner)),
     });
 
