@@ -102,6 +102,11 @@ export function useAgentInventoryList(
       retryKey: pageIdentity,
       read: async (signal: AbortSignal) => {
         const page = await client.agents.provenanceInventory({ ...options, signal });
+        if (
+          page.next !== undefined &&
+          (page.next === '' || (cursor !== undefined && page.next <= cursor))
+        )
+          throw new Error('Agent inventory pagination did not advance. Refresh the inventory.');
         let previous = cursor;
         for (const row of page.items) {
           if (previous !== undefined && row.agent_id <= previous)

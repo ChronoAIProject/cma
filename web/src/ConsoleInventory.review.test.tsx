@@ -244,7 +244,7 @@ it('finding 4: isolates a late refresh with equal wire conditions and distinct s
   expect(announcement).toBeInTheDocument();
 });
 
-it.each(['agent-b\u0085', 'x'.repeat(257), '', 'agent-b', 'agent-a'])(
+it.each(['agent-b\u0085', 'x'.repeat(257)])(
   'finding 5: does not request an invalid live continuation (%j)',
   async (next) => {
     const path = '/agents';
@@ -262,6 +262,41 @@ it.each(['agent-b\u0085', 'x'.repeat(257), '', 'agent-b', 'agent-a'])(
       pageThree: screen.queryByText('Page 3') !== null,
     }).toEqual({ requests: [activeRead], visit: before, pageThree: true });
     expect(button).toBeDisabled();
+  },
+);
+
+it.each(['', 'agent-b', 'agent-a'])(
+  'rejects a page with an empty or nonadvancing continuation (%j)',
+  async (next) => {
+    const path = '/agents';
+    const entry = visit(path);
+    open(path, entry);
+    const harness = mount();
+    harness.respondWith(() => Response.json({ items: [row], next }));
+    const result = await waitFor(() => {
+      const outcome =
+        screen.queryByRole('alert') ?? screen.queryByRole('link', { name: row.title });
+      expect(outcome).not.toBeNull();
+      return outcome;
+    });
+    expect({
+      message: result?.textContent,
+      count: screen.queryByText('Showing 1 task on this page.') !== null,
+      export: screen.queryByRole('button', { name: 'Export this page' }) !== null,
+      next: screen.queryByRole('button', { name: 'Next' }) !== null,
+      requests: harness.requests,
+    }).toEqual({
+      message: 'Couldn’t load tasks',
+      count: false,
+      export: false,
+      next: false,
+      requests: [activeRead],
+    });
+    expect(screen.queryByRole('link', { name: row.title })).toBeNull();
+    await act(async () => click('Try again'));
+    expect(screen.getByRole('alert')).toHaveTextContent('Couldn’t load tasks');
+    expect(harness.requests).toEqual([activeRead, activeRead]);
+    expect(history.state.inventoryVisit).toEqual(entry.inventoryVisit);
   },
 );
 
