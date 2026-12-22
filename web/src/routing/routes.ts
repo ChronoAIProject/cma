@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { browserHistory } from './browserHistory';
+import { inventoryEntry, recordInventoryArrival, retireInventoryArrival } from './inventoryVisit';
 import { DOCS_PATHS, docsView, type DocsView } from './docsRoutes';
 
 export type ProfileKind = 'agent' | 'workspace' | 'sandbox';
@@ -19,7 +20,6 @@ export type AppRoute =
       readonly kind: 'inventory';
       readonly organization?: string;
       readonly shared?: boolean;
-      readonly initialVisit?: unknown;
     }
   | { readonly kind: 'bots' }
   | { readonly kind: 'bot_new' }
@@ -272,10 +272,8 @@ function savedBackground(): AppRoute | undefined {
 /** Retired URLs replace their entry; Back never repeats the redirect. */
 function currentRoute(): RouteState {
   const path = window.location.pathname;
-  const parsed = parseRoute(path);
-  const initialVisit: unknown = window.history.state?.inventoryVisit;
-  const route =
-    parsed.kind === 'inventory' && initialVisit != null ? { ...parsed, initialVisit } : parsed;
+  const route = parseRoute(path);
+  if (route.kind === 'inventory') recordInventoryArrival(route, routePath(route));
   const usageAppearanceNotice = path === '/settings' || path === '/settings/general';
   if (
     path === '/console' ||
@@ -302,16 +300,26 @@ function currentRoute(): RouteState {
 
 export function useAppRouter(): AppRouter {
   const [state, setState] = useState<RouteState>(currentRoute);
+  const committedRoute = useRef(state.route);
   const history = useRef<ReturnType<typeof browserHistory> | undefined>(undefined);
   const controller = useCallback(() => {
-    history.current ??= browserHistory(() =>
+    if (history.current) return history.current;
+    const path = window.location.pathname;
+    const initial = parseRoute(path);
+    const needsInventoryMarker =
+      initial.kind === 'inventory' && routePath(initial) === path && !inventoryEntry(path);
+    const publish = () => {
+      retireInventoryArrival(committedRoute.current);
+      const next = currentRoute();
+      committedRoute.current = next.route;
       setState((previous) => {
-        const next = currentRoute();
         if (next.backgroundRoute && routePath(next.backgroundRoute) === routePath(previous.route))
           return { ...next, backgroundRoute: previous.route };
         return next;
-      }),
-    );
+      });
+    };
+    history.current = browserHistory(publish);
+    if (needsInventoryMarker) publish();
     return history.current;
   }, []);
   useEffect(() => {
@@ -330,7 +338,6 @@ export function useAppRouter(): AppRouter {
         ? window.location.pathname + window.location.search + window.location.hash
         : undefined;
       const path = routePath(next);
-      const clearInventory = { inventoryStatus: null, inventoryVisit: null };
       const historyState =
         next.kind === 'usage'
           ? opening
@@ -339,14 +346,17 @@ export function useAppRouter(): AppRouter {
                 ...(current.kind === 'artifacts' && {
                   artifactLibrary: window.history.state?.artifactLibrary,
                 }),
-                ...(options?.replace && current.kind === 'inventory' && clearInventory),
               }
             : window.history.state
-          : next.kind === 'inventory' || (options?.replace && current.kind === 'inventory')
-            ? clearInventory
-            : null;
+          : null;
       if (current.kind === 'usage' && next.kind === 'usage' && !options?.replace) return;
-      controller().navigate(path, historyState, options?.replace, options?.onCommit);
+      controller().navigate(
+        path,
+        historyState,
+        options?.replace,
+        options?.onCommit,
+        next.kind === 'inventory' || current.kind === 'inventory',
+      );
     },
     [controller],
   );

@@ -17,7 +17,7 @@ import { Picker } from '../ui/Picker';
 import type { AppRoute } from '../routing/routes';
 import { routePath } from '../routing/routes';
 import { inventoryStatuses, type InventoryStatus } from '../routing/inventoryStatus';
-import type { InventorySelection } from '../routing/inventoryVisit';
+import { isInventoryContinuation, type InventorySelection } from '../routing/inventoryVisit';
 import { PageHeader } from '../ui/PageHeader';
 import { useDocumentTitle } from '../ui/useDocumentTitle';
 import styles from './AgentInventory.module.css';
@@ -45,7 +45,11 @@ interface Props {
   readonly organization?: string;
   readonly shared?: boolean;
   readonly initialView?: InventoryView;
-  readonly onViewChange?: (view: InventoryView) => void;
+  readonly visit?: {
+    readonly view: InventoryView;
+    readonly arrival: number | undefined;
+    readonly onChange: (view: InventoryView) => void;
+  };
   readonly onNavigate: (route: AppRoute) => void;
 }
 
@@ -80,17 +84,13 @@ function Inventory({
   organization,
   shared,
   initialView = defaultInventoryView,
-  onViewChange,
+  visit,
   onNavigate,
 }: Props) {
-  const [current, setCurrent] = useState({ initialView, view: initialView });
-  const view = current.initialView === initialView ? current.view : initialView;
-  if (current.initialView !== initialView) setCurrent({ initialView, view });
+  const [localView, setLocalView] = useState(initialView);
+  const view = visit?.view ?? localView;
   const { origin: category, status, channel, cursors } = view;
-  const updateView = (next: InventoryView) => {
-    setCurrent({ initialView, view: next });
-    onViewChange?.(next);
-  };
+  const updateView = visit?.onChange ?? setLocalView;
   const cursor = cursors.at(-1);
   const options = useMemo<AgentProvenanceInventoryOptions>(
     () => ({
@@ -109,10 +109,18 @@ function Inventory({
     const root = focusRoot.current;
     return root !== null && isFocusAvailable(root) && !root.closest('[aria-hidden="true"]');
   }, []);
-  const inventory = useAgentInventoryList(client, options, cursor, visible, focusRoot);
+  const inventory = useAgentInventoryList(
+    client,
+    options,
+    cursor,
+    visible,
+    focusRoot,
+    visit?.arrival,
+  );
   const scope = scopeValue(organization, shared);
   const refresh = useAgentInventoryRefresh(scope, inventory.reload, inventory.refreshExplicitly);
   const page = inventory.state.status === 'ready' ? inventory.state.value : undefined;
+  const nextCursor = isInventoryContinuation(page?.next, cursor) ? page?.next : undefined;
   const emptyPage = page?.items.length === 0;
   const showRefresh = scope === '' || (page !== undefined && !emptyPage);
   const scopeButton = useRef<HTMLButtonElement>(null);
@@ -148,7 +156,7 @@ function Inventory({
   if (organization !== undefined && selected === undefined)
     scopes.push({ value: scopeValue(organization), label: organizationName });
   const filtered = category !== 'all' || status !== 'all' || channel !== 'all';
-  const canPage = page !== undefined && (cursors.length > 0 || page.next !== undefined);
+  const canPage = page !== undefined && (cursors.length > 0 || nextCursor !== undefined);
   const canExport = inventory.state.status === 'ready' && !inventory.state.stale && !emptyPage;
   const reading = inventory.refreshing || inventory.retrying;
   const clearFilters = () => updateView(defaultInventoryView);
@@ -334,10 +342,10 @@ function Inventory({
                     <Button
                       variant="outline"
                       size="responsive"
-                      disabled={page.next === undefined}
+                      disabled={nextCursor === undefined}
                       onClick={() => {
-                        if (page.next !== undefined)
-                          updateView({ ...view, cursors: [...cursors, page.next] });
+                        if (nextCursor !== undefined)
+                          updateView({ ...view, cursors: [...cursors, nextCursor] });
                       }}
                     >
                       Next

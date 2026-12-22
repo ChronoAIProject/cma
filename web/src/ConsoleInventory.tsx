@@ -4,14 +4,16 @@ import { UnavailableView } from './ConsoleViews';
 import { useResourceAuthority } from './data/resourceQuery';
 import type { ResourceViewsClient } from './resources/client';
 import {
-  readInventoryVisit,
   rememberInventoryVisit,
   inventoryEntry,
   inventoryOwner,
+  inventoryArrival,
+  readCurrentInventoryVisit,
 } from './routing/inventoryVisit';
 import { RouteNavigationContext } from './routing/RouteNavigation';
 import { routePath, type AppRoute, type AppRouter } from './routing/routes';
 import { scopeValue } from './resources/scope';
+import { tabRecoveryScope } from './state/recoveryScope';
 
 type InventoryRoute = Extract<AppRoute, { kind: 'inventory' }>;
 
@@ -30,31 +32,36 @@ export function ConsoleInventory({
   const navigation = useContext(RouteNavigationContext);
   const foreground = !navigation || navigation.path === path;
   const { subject, epoch, enabled, session } = useResourceAuthority();
-  const owner = inventoryOwner(subject);
+  const recovery = tabRecoveryScope();
+  const owner = recovery && inventoryOwner(subject, recovery);
+  const arrival = inventoryArrival(route);
+  const pendingEntry =
+    foreground &&
+    arrival !== undefined &&
+    (!arrival.active ||
+      (window.location.pathname === path &&
+        (!arrival.entry || arrival.entry !== inventoryEntry(path))));
   const [retained, setRetained] = useState<{
     route: InventoryRoute;
     subject: string | undefined;
     epoch: number;
-    owner: typeof owner;
-    entry: ReturnType<typeof inventoryEntry>;
-    initial: InventoryView;
+    signOutNotice: string | null | undefined;
+    view: InventoryView;
   }>();
   const current =
     retained?.route === route &&
     retained.subject === subject &&
     retained.epoch === epoch &&
-    retained.owner?.owner === owner?.owner &&
-    retained.owner?.signOutNotice === owner?.signOutNotice
+    retained.signOutNotice === recovery?.signOutNotice
       ? retained
       : undefined;
-  if (!current && foreground && enabled)
+  if (!current && foreground && enabled && !pendingEntry)
     setRetained({
       route,
       subject,
       epoch,
-      owner,
-      entry: inventoryEntry(path),
-      initial: readInventoryView(owner && readInventoryVisit(route.initialVisit, path, owner)),
+      signOutNotice: recovery?.signOutNotice,
+      view: readInventoryView(owner && readCurrentInventoryVisit(path, arrival, owner)),
     });
 
   if (client === undefined)
@@ -64,20 +71,24 @@ export function ConsoleInventory({
         reason="This CMA deployment does not offer the Agents list. Your Agents are still listed in the sidebar."
       />
     );
-  if (!foreground && (!current || !enabled)) return null;
+  if (!current && (!foreground || pendingEntry)) return null;
   return (
     <AgentInventory
       client={client}
       organization={route.organization}
       shared={route.shared}
-      initialView={current?.initial}
-      onViewChange={(selection) => {
-        if (!current || !foreground || !enabled || session?.aborted || !owner) return;
-        const entry = current.entry ?? inventoryEntry(path);
-        if (entry === undefined) return;
-        if (current.entry === undefined) setRetained({ ...current, entry });
-        rememberInventoryVisit({ path, entry, scope: owner, selection });
-      }}
+      visit={
+        current && {
+          view: current.view,
+          arrival: arrival?.sequence,
+          onChange: (view) => {
+            if (!foreground) return;
+            setRetained({ ...current, view });
+            if (enabled && !session?.aborted && owner && arrival?.active && arrival.entry)
+              rememberInventoryVisit({ path, entry: arrival.entry, scope: owner, selection: view });
+          },
+        }
+      }
       onNavigate={(next) => {
         onNavigate(
           next,

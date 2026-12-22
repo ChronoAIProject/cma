@@ -1,158 +1,16 @@
-import { createClient } from '@cma/client';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { ConsoleInventory } from './ConsoleInventory';
-import { CmaClientProvider } from './api/context';
-import { AuthContextProvider } from './auth/context';
-import type { AuthProvider } from './auth/types';
-import { useResourceAuthority, useResourceRefusals } from './data/resourceQuery';
-import { useSharedAgentList } from './data/resourceLists';
 import { deferred } from './data/testing/deferred.test-support';
-import { RouteNavigation } from './routing/RouteNavigation';
 import { registerNavigationGuard, type NavigationConfirmation } from './routing/navigationGuard';
-import { useAppRouter } from './routing/routes';
-import { agentClient } from './test/agent';
-import { renderWithQueryClient } from './test/query';
-import * as downloads from './agent/saveDelivery';
-
-const date = '2026-01-01T00:00:00Z';
-const row = {
-  agent_id: 'agent-c',
-  title: 'Synthetic review',
-  status: 'ready',
-  creation_origin: 'manual',
-  created_at: date,
-  updated_at: date,
-};
-
-const selected = {
-  status: 'ready',
-  origin: 'manual',
-  channel: 'active',
-  cursors: ['agent-a', 'agent-b'],
-};
-
-function visit(path: string, extra: object = {}) {
-  return {
-    inventoryVisit: {
-      version: 1,
-      path,
-      scope: { owner: 'viewer-a', signOutNotice: null },
-      ...selected,
-      ...extra,
-    },
-  };
-}
-
-function open(path = '/agents', state: object | null = visit(path)) {
-  window.history.replaceState(state, '', path);
-}
-
-function mount({ viewer = 'viewer-a', sidebar = false } = {}) {
-  const requests: Record<string, string>[] = [];
-  const scopeChange = vi.fn();
-  const saved = vi.spyOn(downloads, 'saveAgentDownload');
-  let reply = (params: URLSearchParams): Response | Promise<Response> => {
-    if (params.get('cursor') === 'agent-a') return Response.json({ items: [], next: 'agent-b' });
-    if (params.get('cursor') === 'agent-b') return Response.json({ items: [row] });
-    return Response.json({ items: [{ ...row, agent_id: 'agent-a' }], next: 'agent-a' });
-  };
-  const client = createClient({
-    baseUrl: 'https://fixture.invalid',
-    fetch: async (input, init) => {
-      const url = new URL(String(input));
-      expect(init?.method ?? 'GET').toBe('GET');
-      if (url.pathname.endsWith('/agents/provenance')) {
-        requests.push(Object.fromEntries(url.searchParams));
-        if (sidebar && url.searchParams.get('shared') === 'true')
-          return Response.json({ items: [] });
-        return reply(url.searchParams);
-      }
-      if (url.pathname.endsWith('/organizations'))
-        return Response.json({ items: [{ id: 'shared', display_name: 'Example organization' }] });
-      if (url.pathname.includes('/resource-access/'))
-        return Response.json({
-          owner: { kind: 'person', is_current_person: true },
-          capabilities: ['view_details'],
-          revalidate_at: null,
-          policy_revision: 1,
-        });
-      throw new Error('Unexpected fixture request.');
-    },
-  });
-  const web = agentClient({ resourceViews: client });
-  const auth: AuthProvider = {
-    current: async () => ({
-      status: 'authenticated',
-      user: { id: viewer, handle: 'Example', visitor: false, capabilities: ['use_own_sandboxes'] },
-    }),
-    signIn: vi.fn(),
-    signOut: vi.fn(),
-  };
-
-  function Sidebar() {
-    useSharedAgentList(client, undefined, undefined, true, 'all');
-    return null;
-  }
-
-  function Router() {
-    const { route, backgroundRoute, navigate, closeUsage } = useAppRouter();
-    const active = route.kind === 'usage' ? backgroundRoute : route;
-    const refusals = useResourceRefusals(client);
-    const authority = useResourceAuthority();
-    return (
-      <RouteNavigation route={route} backgroundRoute={backgroundRoute}>
-        {authority.enabled && <span>Verified fixture viewer</span>}
-        <button onClick={() => navigate({ kind: 'inventory' })}>Fresh Personal</button>
-        <button onClick={() => navigate({ kind: 'usage' })}>Open Usage</button>
-        <button onClick={closeUsage}>Close Usage</button>
-        <button onClick={() => refusals.refuse(['agent', row.agent_id], refusals.beginRead(), 403)}>
-          Withdraw fixture access
-        </button>
-        {sidebar ? <Sidebar /> : null}
-        {active?.kind === 'inventory' ? (
-          <ConsoleInventory
-            client={client}
-            route={active}
-            onNavigate={navigate}
-            onScope={scopeChange}
-          />
-        ) : null}
-      </RouteNavigation>
-    );
-  }
-
-  const mounted = renderWithQueryClient(
-    <AuthContextProvider provider={auth}>
-      <CmaClientProvider client={web}>
-        <Router />
-      </CmaClientProvider>
-    </AuthContextProvider>,
-  );
-  return {
-    ...mounted,
-    requests,
-    scopeChange,
-    saved,
-    respondWith: (next: typeof reply) => {
-      reply = next;
-    },
-  };
-}
-
-const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
-async function pick(name: string, item: string) {
-  click(name);
-  fireEvent.click(await screen.findByRole('option', { name: item }));
-}
-
-const activeRead = {
-  status: 'ready',
-  creation_origin: 'manual',
-  channel_active: 'true',
-  cursor: 'agent-b',
-  limit: '50',
-};
+import {
+  activeRead,
+  click,
+  mount,
+  open,
+  pick,
+  row,
+  visit,
+} from './ConsoleInventory.restore.fixture';
 
 afterEach(() => {
   sessionStorage.clear();
@@ -319,7 +177,7 @@ it('starts a fresh Personal entry only when navigation commits', async () => {
   click('Fresh Personal');
   await screen.findByText('Page 1');
   expect(requests.at(-1)).toEqual({ limit: '50' });
-  expect(window.history.state.inventoryVisit).toBeNull();
+  expect(window.history.state).not.toHaveProperty('inventoryVisit');
   await pick('Scope', 'Shared');
   await screen.findByRole('heading', { name: 'Shared tasks' });
   expect(scopeChange).toHaveBeenCalledExactlyOnceWith('shared');
@@ -399,7 +257,12 @@ it('keeps the same request after a 400 until the reader explicitly retries', asy
   vi.useFakeTimers();
   open();
   const harness = mount();
-  harness.respondWith(() => Response.json({ code: 'invalid_instance_query' }, { status: 400 }));
+  harness.respondWith(() =>
+    Response.json(
+      { status: 400, code: 'invalid_instance_query', detail: 'Fixture invalid query.' },
+      { status: 400 },
+    ),
+  );
   await act(async () => vi.advanceTimersByTimeAsync(0));
   expect(screen.getByRole('alert')).toHaveTextContent('Couldn’t load tasks');
   expect(harness.requests).toEqual([activeRead]);

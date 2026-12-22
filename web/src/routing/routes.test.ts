@@ -6,8 +6,10 @@ import {
   saveHistoryHandoff,
 } from '../state/historyHandoff';
 import {
+  inventoryArrival,
   inventoryEntry,
   inventoryOwner,
+  readCurrentInventoryVisit,
   readInventoryVisit,
   rememberInventoryVisit,
 } from './inventoryVisit';
@@ -141,22 +143,14 @@ describe('application routes', () => {
   });
 
   it('reads a complete inventory visit from the committed Shared entry', () => {
-    const visit = {
-      version: 1,
-      path: '/shared/agents',
-      scope: { owner: 'viewer-a', signOutNotice: null },
-      status: 'ready',
-      origin: 'manual',
-      channel: 'active',
-      cursors: ['agent-a', 'agent-b'],
-    };
-    window.history.replaceState({ inventoryVisit: visit }, '', '/shared/agents');
+    const path = '/shared/agents';
+    sessionStorage.setItem('cma:task-viewer', scope.owner);
+    window.history.replaceState({ inventoryVisit: snapshot(path) }, '', path);
     const { result } = renderHook(() => useAppRouter());
-    expect(result.current.route).toEqual({
-      kind: 'inventory',
-      shared: true,
-      initialVisit: visit,
-    });
+    expect(result.current.route).toEqual({ kind: 'inventory', shared: true });
+    expect(readCurrentInventoryVisit(path, inventoryArrival(result.current.route), scope)).toEqual(
+      selection,
+    );
   });
 
   it('edits only the verified inventory entry and preserves its URL and history metadata', () => {
@@ -193,28 +187,25 @@ describe('application routes', () => {
     );
     act(() => result.current.navigate({ kind: 'inventory' }));
     expect(result.current.route).toEqual({ kind: 'inventory' });
-    expect(window.history.state.inventoryStatus).toBeNull();
-    expect(window.history.state.inventoryVisit).toBeNull();
+    expect(window.history.state).not.toHaveProperty('inventoryStatus');
+    expect(window.history.state).not.toHaveProperty('inventoryVisit');
     const fresh = window.history.state.cmaNavigation;
     act(() => rememberInventoryVisit({ path, scope, entry, selection }));
-    expect(window.history.state.inventoryVisit).toBeNull();
+    expect(window.history.state).not.toHaveProperty('inventoryVisit');
     expect(window.history.state.cmaNavigation).toEqual(fresh);
     window.history.replaceState(
       { ...window.history.state, other: 'still kept', inventoryVisit: snapshot(path) },
       '',
     );
-    act(() =>
-      result.current.navigate(
-        { kind: 'inventory', initialVisit: snapshot(path) },
-        { replace: true },
-      ),
-    );
+    const destination = { kind: 'inventory', inventoryVisit: snapshot(path) } as const;
+    act(() => result.current.navigate(destination, { replace: true }));
     expect(result.current.route).toEqual({ kind: 'inventory' });
     expect(window.history.state).toMatchObject({
       other: 'still kept',
-      inventoryVisit: null,
       cmaNavigation: fresh,
     });
+    expect(window.history.state).not.toHaveProperty('inventoryStatus');
+    expect(window.history.state).not.toHaveProperty('inventoryVisit');
     unmount();
   });
 

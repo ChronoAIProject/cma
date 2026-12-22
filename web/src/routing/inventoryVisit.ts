@@ -11,29 +11,40 @@ export interface InventorySelection {
 
 type InventoryOwner = { readonly owner: string; readonly signOutNotice: string | null };
 type InventoryEntry = string;
+type InventoryArrival = {
+  readonly sequence: number;
+  readonly entry: InventoryEntry | undefined;
+  active: boolean;
+};
+const arrivals = new WeakMap<object, InventoryArrival>();
+let arrivalSequence = 0;
 
-export function inventoryOwner(subject: string | undefined): InventoryOwner | undefined {
-  const scope = tabRecoveryScope();
+export function inventoryOwner(
+  subject: string | undefined,
+  scope = tabRecoveryScope(),
+): InventoryOwner | undefined {
   if (subject && scope?.owner === subject)
     return { owner: subject, signOutNotice: scope.signOutNotice };
 }
 
 const encoder = new TextEncoder();
 
+export function isInventoryContinuation(value: unknown, previous?: string): value is string {
+  return (
+    typeof value === 'string' &&
+    value.length > 0 &&
+    !/^\p{White_Space}|\p{White_Space}$/u.test(value) &&
+    !/[\uD800-\uDFFF]/u.test(value) &&
+    encoder.encode(value).length <= 256 &&
+    (previous === undefined || previous < value)
+  );
+}
+
 function readCursors(value: unknown): readonly string[] {
   if (!Array.isArray(value)) return [];
   const cursors: string[] = [];
   for (const cursor of value) {
-    const previous = cursors.at(-1);
-    if (
-      typeof cursor !== 'string' ||
-      cursor.length === 0 ||
-      /^\p{White_Space}|\p{White_Space}$/u.test(cursor) ||
-      /[\uD800-\uDFFF]/u.test(cursor) ||
-      encoder.encode(cursor).length > 256 ||
-      (previous !== undefined && previous >= cursor)
-    )
-      return [];
+    if (!isInventoryContinuation(cursor, cursors.at(-1))) return [];
     cursors.push(cursor);
   }
   return cursors;
@@ -82,6 +93,28 @@ export function inventoryEntry(path: string): InventoryEntry | undefined {
     Number.isSafeInteger(marker.index)
   )
     return JSON.stringify([marker.session, marker.index]);
+}
+
+export function recordInventoryArrival(route: object, path: string): void {
+  arrivals.set(route, { sequence: ++arrivalSequence, entry: inventoryEntry(path), active: true });
+}
+
+export function inventoryArrival(route: object): InventoryArrival | undefined {
+  return arrivals.get(route);
+}
+
+export function retireInventoryArrival(route: object): void {
+  const arrival = arrivals.get(route);
+  if (arrival) arrival.active = false;
+}
+
+export function readCurrentInventoryVisit(
+  path: string,
+  arrival: InventoryArrival | undefined,
+  scope: InventoryOwner,
+): InventorySelection | undefined {
+  if (!arrival?.active || !arrival.entry || arrival.entry !== inventoryEntry(path)) return;
+  return readInventoryVisit(window.history.state?.inventoryVisit, path, scope);
 }
 
 export function rememberInventoryVisit({
