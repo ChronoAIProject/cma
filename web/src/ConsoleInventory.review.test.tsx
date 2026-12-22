@@ -18,11 +18,14 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const detachedRead = {
-  ...activeRead,
+const detachedPageOneRead = {
+  status: activeRead.status,
+  creation_origin: activeRead.creation_origin,
   channel_active: 'false',
   channel_history: 'true',
+  limit: activeRead.limit,
 };
+const detachedRead = { ...detachedPageOneRead, cursor: activeRead.cursor };
 
 async function editedPageThree() {
   open('/agents', null);
@@ -316,6 +319,50 @@ it('finding 6: uses neither a saved selection nor a history write on an encoded 
   expect(window.location.pathname).toBe('/%61gents');
 });
 
+function interruptOwnerStorage() {
+  const getItem = Storage.prototype.getItem;
+  return vi.spyOn(Storage.prototype, 'getItem').mockImplementation(function (
+    this: Storage,
+    key: string,
+  ) {
+    if (this === sessionStorage && key === 'cma:task-viewer')
+      throw new DOMException('Fixture could not access storage.', 'SecurityError');
+    return getItem.call(this, key);
+  });
+}
+
+it('saves a same-viewer paging action after recovery storage becomes readable', async () => {
+  const harness = await editedPageThree();
+  const count = harness.requests.length;
+  const save = vi.spyOn(history, 'replaceState');
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const storage = interruptOwnerStorage();
+
+  await act(async () => click('Previous'));
+  expect(harness.requests.slice(count)).toEqual([{ ...detachedRead, cursor: 'agent-a' }]);
+  expect(screen.getByText('Page 2')).toBeVisible();
+  expect(save).not.toHaveBeenCalled();
+
+  storage.mockRestore();
+  await act(async () => click('Previous'));
+  expect(screen.getByText('Page 1')).toBeVisible();
+  expect(harness.requests.slice(count + 1)).toEqual([detachedPageOneRead]);
+  const afterAction = { writes: save.mock.calls.length, visit: history.state.inventoryVisit };
+
+  const beforeRemount = harness.requests.length;
+  await act(async () => click('Remount Console'));
+  await waitFor(() => expect(harness.requests.length).toBeGreaterThan(beforeRemount));
+  expect({ afterAction, remountRequests: harness.requests.slice(beforeRemount) }).toEqual({
+    afterAction: {
+      writes: 1,
+      visit: visit('/agents', { channel: 'detached', cursors: [] }).inventoryVisit,
+    },
+    remountRequests: [detachedPageOneRead],
+  });
+  expect(save).toHaveBeenCalledTimes(1);
+  expect(screen.getByText('Page 1')).toBeVisible();
+});
+
 it.each([
   ['viewer', () => sessionStorage.setItem('cma:task-viewer', 'viewer-b')],
   [
@@ -330,15 +377,7 @@ it.each([
     const checkpoint: unknown = history.state;
     const save = vi.spyOn(history, 'replaceState');
     const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const getItem = Storage.prototype.getItem;
-    const storage = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(function (
-      this: Storage,
-      key: string,
-    ) {
-      if (this === sessionStorage && key === 'cma:task-viewer')
-        throw new DOMException('Fixture could not access storage.', 'SecurityError');
-      return getItem.call(this, key);
-    });
+    const storage = interruptOwnerStorage();
 
     await act(async () => click('Previous'));
     expect(harness.requests.slice(count)).toEqual([{ ...detachedRead, cursor: 'agent-a' }]);

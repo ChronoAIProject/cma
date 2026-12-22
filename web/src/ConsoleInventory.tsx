@@ -86,8 +86,15 @@ export function ConsoleInventory({
           onChange: (view) => {
             if (!foreground) return;
             setRetained({ ...current, view });
-            if (enabled && !session?.aborted && owner && arrival?.active && arrival.entry)
-              rememberInventoryVisit({ path, entry: arrival.entry, scope: owner, selection: view });
+            if (!enabled || session?.aborted || !arrival?.active || !arrival.entry) return;
+            const scope = inventoryOwner(subject);
+            if (
+              !scope ||
+              scope.owner !== (current.recovery?.owner ?? subject) ||
+              scope.signOutNotice !== current.recovery?.signOutNotice
+            )
+              return;
+            rememberInventoryVisit({ path, entry: arrival.entry, scope, selection: view });
           },
         }
       }
