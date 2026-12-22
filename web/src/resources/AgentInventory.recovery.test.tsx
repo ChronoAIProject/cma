@@ -2,7 +2,7 @@ import { ApiError, createClient, TimeoutError, TransportError } from '@cma/clien
 import { act, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { renderWithQueryClient } from '../test/query';
-import { AgentInventory } from './AgentInventory';
+import { AgentInventory, defaultInventoryView } from './AgentInventory';
 import { AgentInventoryRefreshProvider } from './AgentInventoryRefresh';
 
 const row = {
@@ -54,8 +54,7 @@ async function show(failure?: Error) {
       <div role="region" aria-label="Personal inventory">
         <AgentInventory
           client={client}
-          personalStatus="ready"
-          onPersonalStatusChange={vi.fn()}
+          initialView={{ ...defaultInventoryView, status: 'ready' }}
           onNavigate={vi.fn()}
         />
       </div>

@@ -454,9 +454,8 @@ for (const width of [390, 1600]) {
         const inventory = page.getByRole('region', { name: 'Personal tasks', exact: true });
         const scope = inventory.getByRole('button', { name: 'Scope' });
         const filter = inventory.getByRole('button', { name: 'Task status' });
-        const links = inventory
-          .getByRole('list', { name: 'Tasks in this scope' })
-          .getByRole('link');
+        const list = inventory.getByRole('list', { name: 'Tasks in this scope' });
+        const links = list.getByRole('link');
         for (const [label, agent] of [
           ['Paused', paused],
           ['Ready', ready],
@@ -474,17 +473,20 @@ for (const width of [390, 1600]) {
           await links.press('Enter');
           await expect(page).toHaveURL(new URL(`/agents/${agent.id}`, baseURL).href);
           await expect(page).toHaveTitle(new RegExp(agent.title));
-          const beforeBack = statuses.length;
-          await page.goBack();
-          await expect(page).toHaveURL(new URL('/agents', baseURL).href);
-          await expect(scope).toHaveText('Personal');
-          await expect(filter).toHaveText(label);
-          await expect(links).toHaveText([agent.title]);
-          expect(statuses.slice(beforeBack)).toEqual([agent.status]);
-          await page.screenshot({
-            path: info.outputPath(`back-${agent.status}.png`),
-            animations: 'disabled',
-          });
+          for (const documentReload of [false, true]) {
+            const beforeReturn = statuses.length;
+            await (documentReload ? page.reload() : page.goBack());
+            await expect(page).toHaveURL(new URL('/agents', baseURL).href);
+            await expect(scope).toHaveText('Personal');
+            await expect(filter).toHaveText(label);
+            await expect(links).toHaveText([agent.title]);
+            expect(statuses.slice(beforeReturn)).toEqual([agent.status]);
+            if (!documentReload)
+              await page.screenshot({
+                path: info.outputPath(`back-${agent.status}.png`),
+                animations: 'disabled',
+              });
+          }
           await page.goForward();
           await expect(page).toHaveURL(new URL(`/agents/${agent.id}`, baseURL).href);
           await expect(page).toHaveTitle(new RegExp(agent.title));

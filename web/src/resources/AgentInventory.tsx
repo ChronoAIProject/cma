@@ -17,6 +17,7 @@ import { Picker } from '../ui/Picker';
 import type { AppRoute } from '../routing/routes';
 import { routePath } from '../routing/routes';
 import { inventoryStatuses, type InventoryStatus } from '../routing/inventoryStatus';
+import type { InventorySelection } from '../routing/inventoryVisit';
 import { PageHeader } from '../ui/PageHeader';
 import { useDocumentTitle } from '../ui/useDocumentTitle';
 import styles from './AgentInventory.module.css';
@@ -27,12 +28,24 @@ import { ResourceLink } from './ResourceLink';
 
 type Category = 'all' | AgentCreationCategory;
 
+export interface InventoryView extends InventorySelection {
+  readonly origin: Category;
+  readonly channel: ChannelFilter;
+}
+
+export const defaultInventoryView: InventoryView = {
+  origin: 'all',
+  status: 'all',
+  channel: 'all',
+  cursors: [],
+};
+
 interface Props {
   readonly client: ResourceViewsClient;
   readonly organization?: string;
   readonly shared?: boolean;
-  readonly personalStatus?: InventoryStatus;
-  readonly onPersonalStatusChange?: (value: InventoryStatus) => void;
+  readonly initialView?: InventoryView;
+  readonly onViewChange?: (view: InventoryView) => void;
   readonly onNavigate: (route: AppRoute) => void;
 }
 
@@ -50,6 +63,14 @@ const statuses: readonly { value: InventoryStatus; label: string }[] = [
   ...inventoryStatuses.map((value) => ({ value, label: statusLabel(value) })),
 ];
 
+export function readInventoryView(selection: InventorySelection | undefined): InventoryView {
+  const origin = categories.find(({ value }) => value === selection?.origin)?.value;
+  const channel = channelFilters.find(({ value }) => value === selection?.channel)?.value;
+  return selection && origin !== undefined && channel !== undefined
+    ? { ...selection, origin, channel }
+    : { ...defaultInventoryView };
+}
+
 export function AgentInventory(props: Props) {
   return <Inventory key={scopeValue(props.organization, props.shared)} {...props} />;
 }
@@ -58,22 +79,18 @@ function Inventory({
   client,
   organization,
   shared,
-  personalStatus,
-  onPersonalStatusChange,
+  initialView = defaultInventoryView,
+  onViewChange,
   onNavigate,
 }: Props) {
-  const [category, setCategory] = useState<Category>('all');
-  const [localStatus, setLocalStatus] = useState<InventoryStatus>('all');
-  const updatePersonalStatus =
-    organization === undefined && shared !== true ? onPersonalStatusChange : undefined;
-  const status = updatePersonalStatus ? (personalStatus ?? 'all') : localStatus;
-  const [channel, setChannel] = useState<ChannelFilter>('all');
-  const [cursors, setCursors] = useState<readonly (string | undefined)[]>([undefined]);
-  const [cursorStatus, setCursorStatus] = useState(status);
-  if (cursorStatus !== status) {
-    setCursorStatus(status);
-    setCursors([undefined]);
-  }
+  const [current, setCurrent] = useState({ initialView, view: initialView });
+  const view = current.initialView === initialView ? current.view : initialView;
+  if (current.initialView !== initialView) setCurrent({ initialView, view });
+  const { origin: category, status, channel, cursors } = view;
+  const updateView = (next: InventoryView) => {
+    setCurrent({ initialView, view: next });
+    onViewChange?.(next);
+  };
   const cursor = cursors.at(-1);
   const options = useMemo<AgentProvenanceInventoryOptions>(
     () => ({
@@ -131,19 +148,10 @@ function Inventory({
   if (organization !== undefined && selected === undefined)
     scopes.push({ value: scopeValue(organization), label: organizationName });
   const filtered = category !== 'all' || status !== 'all' || channel !== 'all';
-  const canPage = page !== undefined && (cursors.length > 1 || page.next !== undefined);
+  const canPage = page !== undefined && (cursors.length > 0 || page.next !== undefined);
   const canExport = inventory.state.status === 'ready' && !inventory.state.stale && !emptyPage;
   const reading = inventory.refreshing || inventory.retrying;
-  const updateStatus = (value: InventoryStatus) => {
-    if (updatePersonalStatus) updatePersonalStatus(value);
-    else setLocalStatus(value);
-    setCursors([undefined]);
-  };
-  const clearFilters = () => {
-    setCategory('all');
-    setChannel('all');
-    updateStatus('all');
-  };
+  const clearFilters = () => updateView(defaultInventoryView);
   let resultStatus = '';
   if (page !== undefined) {
     if (emptyPage) {
@@ -187,20 +195,19 @@ function Inventory({
             label="Creation origin"
             value={category}
             options={categories}
-            onChange={(value) => {
-              setCategory(value);
-              setCursors([undefined]);
-            }}
+            onChange={(origin) => updateView({ ...view, origin, cursors: [] })}
           />
-          <Picker label="Task status" value={status} options={statuses} onChange={updateStatus} />
+          <Picker
+            label="Task status"
+            value={status}
+            options={statuses}
+            onChange={(status) => updateView({ ...view, status, cursors: [] })}
+          />
           <Picker
             label="Channel activity"
             value={channel}
             options={channelFilters}
-            onChange={(value) => {
-              setChannel(value);
-              setCursors([undefined]);
-            }}
+            onChange={(channel) => updateView({ ...view, channel, cursors: [] })}
           />
         </div>
         {organizations.state.status === 'error' ? (
@@ -318,17 +325,20 @@ function Inventory({
                     <Button
                       variant="outline"
                       size="responsive"
-                      disabled={cursors.length === 1}
-                      onClick={() => setCursors((values) => values.slice(0, -1))}
+                      disabled={cursors.length === 0}
+                      onClick={() => updateView({ ...view, cursors: cursors.slice(0, -1) })}
                     >
                       Previous
                     </Button>
-                    <span aria-live="polite">Page {cursors.length}</span>
+                    <span aria-live="polite">Page {cursors.length + 1}</span>
                     <Button
                       variant="outline"
                       size="responsive"
                       disabled={page.next === undefined}
-                      onClick={() => setCursors((values) => [...values, page.next])}
+                      onClick={() => {
+                        if (page.next !== undefined)
+                          updateView({ ...view, cursors: [...cursors, page.next] });
+                      }}
                     >
                       Next
                     </Button>

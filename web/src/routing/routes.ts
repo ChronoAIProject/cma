@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { browserHistory } from './browserHistory';
-import { readInventoryStatus, type InventoryStatus } from './inventoryStatus';
 import { DOCS_PATHS, docsView, type DocsView } from './docsRoutes';
 
 export type ProfileKind = 'agent' | 'workspace' | 'sandbox';
@@ -20,7 +19,7 @@ export type AppRoute =
       readonly kind: 'inventory';
       readonly organization?: string;
       readonly shared?: boolean;
-      readonly status?: InventoryStatus;
+      readonly initialVisit?: unknown;
     }
   | { readonly kind: 'bots' }
   | { readonly kind: 'bot_new' }
@@ -274,10 +273,9 @@ function savedBackground(): AppRoute | undefined {
 function currentRoute(): RouteState {
   const path = window.location.pathname;
   const parsed = parseRoute(path);
-  const status =
-    path === '/agents' ? readInventoryStatus(window.history.state?.inventoryStatus) : undefined;
+  const initialVisit: unknown = window.history.state?.inventoryVisit;
   const route =
-    parsed.kind === 'inventory' && status !== undefined ? { ...parsed, status } : parsed;
+    parsed.kind === 'inventory' && initialVisit != null ? { ...parsed, initialVisit } : parsed;
   const usageAppearanceNotice = path === '/settings' || path === '/settings/general';
   if (
     path === '/console' ||
@@ -332,12 +330,7 @@ export function useAppRouter(): AppRouter {
         ? window.location.pathname + window.location.search + window.location.hash
         : undefined;
       const path = routePath(next);
-      const personalInventory = next.kind === 'inventory' && path === '/agents';
-      const editingStatus =
-        personalInventory &&
-        next.status !== undefined &&
-        options?.replace &&
-        path === window.location.pathname;
+      const clearInventory = { inventoryStatus: null, inventoryVisit: null };
       const historyState =
         next.kind === 'usage'
           ? opening
@@ -346,14 +339,14 @@ export function useAppRouter(): AppRouter {
                 ...(current.kind === 'artifacts' && {
                   artifactLibrary: window.history.state?.artifactLibrary,
                 }),
+                ...(options?.replace && current.kind === 'inventory' && clearInventory),
               }
             : window.history.state
-          : personalInventory
-            ? { inventoryStatus: next.status ?? null }
+          : next.kind === 'inventory' || (options?.replace && current.kind === 'inventory')
+            ? clearInventory
             : null;
       if (current.kind === 'usage' && next.kind === 'usage' && !options?.replace) return;
-      const url = editingStatus ? path + window.location.search + window.location.hash : path;
-      controller().navigate(url, historyState, options?.replace, options?.onCommit);
+      controller().navigate(path, historyState, options?.replace, options?.onCommit);
     },
     [controller],
   );
