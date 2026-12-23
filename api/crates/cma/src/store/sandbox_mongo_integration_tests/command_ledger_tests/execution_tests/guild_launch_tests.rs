@@ -923,6 +923,68 @@ async fn a_waiting_command_is_refused_for_good_after_its_grant_ended() {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn a_new_grant_does_not_start_what_waited_under_the_old_one() {
+    let world = World::new("guild_launch_regrant", limits(5, 20)).await;
+    let admitted = world.admit("run-1").await.unwrap();
+    let command = world.command(&admitted).await;
+    world
+        .grants
+        .revoke(&world.owner, &world.share.share_id, &world.grant.grant_id)
+        .await
+        .unwrap();
+    // The owner decides again: a new grant on the same share.
+    let request = GuildLaunchGrantRequest {
+        expected_version: world.share.mapping_version,
+        access: "owner".into(),
+        expires_at: at(3600),
+    };
+    let (again, created) = world
+        .grants
+        .grant(&world.owner, &world.share.share_id, &request, "grant-key-2")
+        .await
+        .unwrap();
+    assert!(created);
+    let again = again.grant.grant_id;
+    assert_ne!(again, world.grant.grant_id);
+
+    // While the old command waits, it still holds the share.
+    assert_eq!(world.admit("run-2").await, Err(GuildLaunchStartError::Busy));
+    // It is judged by the grant it was admitted under, which has ended.
+    let replica = world.restarted(world.policy).await;
+    replica.work("replica-two", &command).await;
+    let refused = world.command(&admitted).await;
+    assert_eq!(refused.status, AgentResponseStatus::Failed);
+    assert_eq!(
+        refused.work.failure.unwrap().code,
+        CommandFailureCode::AuthorityRevoked
+    );
+    assert_eq!(refused.work.dispatch, None);
+    assert_eq!((world.process.sent(), replica.sent()), (0, 0));
+
+    // Its key keeps that answer. A new key starts under the new grant, and
+    // is counted there alone.
+    let answer = world.admit("run-1").await.unwrap();
+    assert_eq!(answer.state, GuildLaunchUseState::Refused);
+    assert_eq!(answer.refusal.as_deref(), Some("authority_revoked"));
+    assert_eq!(answer.grant_id.as_ref(), Some(&world.grant.grant_id));
+    assert_eq!(world.commands().await, 1);
+    let next = world.admit("run-2").await.unwrap();
+    assert_eq!(next.state, GuildLaunchUseState::Admitted);
+    assert_eq!(next.grant_id.as_ref(), Some(&again));
+    world
+        .process
+        .work("replica-one", &world.command(&next).await)
+        .await;
+    assert_eq!(world.process.sent(), 1);
+    assert_eq!(world.counted().await, (0, 0));
+    let counted = world.row(GRANTS, again.as_str()).await;
+    assert_eq!(counted.get_i64("used_total").unwrap(), 1);
+    assert_eq!(counted.get_i64("used_today").unwrap(), 1);
+    world.discard().await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn starts_are_counted_by_utc_day_on_the_database_clock() {
     let world = World::new("guild_launch_day", limits(5, 20)).await;
     // Yesterday's starts were used up. Today is a new day.
