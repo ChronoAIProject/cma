@@ -25,7 +25,11 @@ describe('response-targeted controls', () => {
     for (const id of ['owner-observe', 'unsupported-observe', 'queued-observe']) {
       const expected = fixture(id);
       t.fetch.mockResolvedValueOnce(json(expected));
-      expect(await t.api.observeControls(agent, response)).toEqual(expected);
+      const support = expected.runtime_support as Record<string, boolean>;
+      expect(await t.api.observeControls(agent, response)).toEqual({
+        ...expected,
+        runtime_support: { send_now: false, ...support },
+      });
     }
     for (const [url, options] of t.fetch.mock.calls) {
       expect(String(url)).toBe(`https://cma.example/gateway${route}`);

@@ -9,6 +9,8 @@ mod cancel_wake;
 mod commit;
 #[path = "targeted_control_public_tests.rs"]
 mod public;
+#[path = "queued_followup_send_now_tests.rs"]
+mod queued_followup_send_now;
 #[path = "targeted_control_race_tests.rs"]
 mod race;
 #[path = "targeted_control_receipt_tests.rs"]

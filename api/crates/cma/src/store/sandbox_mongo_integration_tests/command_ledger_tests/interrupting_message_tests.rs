@@ -22,7 +22,11 @@ pub(super) fn pair(control: TargetedControlReservation) -> InterruptingMessageRe
     request
 }
 
-async fn finish(store: &MongoSandboxStore, agent: &Agent, source: &AdmittedAgentCommand) -> Agent {
+pub(super) async fn finish(
+    store: &MongoSandboxStore,
+    agent: &Agent,
+    source: &AdmittedAgentCommand,
+) -> Agent {
     DurableAgentUpdateRecorder::new(std::sync::Arc::new(store.clone()))
         .record_update(
             &agent.id,

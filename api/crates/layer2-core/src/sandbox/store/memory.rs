@@ -46,6 +46,9 @@ mod queued_cancellations_tests;
 mod queued_inputs;
 #[cfg(test)]
 mod queued_inputs_tests;
+mod queued_interrupts;
+#[cfg(test)]
+mod queued_interrupts_tests;
 #[cfg(test)]
 mod sandbox_quotas_tests;
 mod suggestions;

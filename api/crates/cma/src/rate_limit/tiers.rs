@@ -79,6 +79,7 @@ pub(super) fn request_tier(
                 | "/api/v1/launches/{id}/cancel"
                 | "/api/v1/responses/{response_id}/cancel"
                 | "/api/v2/agents/{agent_id}/responses/{response_id}/interrupt"
+                | "/api/v2/agents/{agent_id}/responses/{response_id}/send-now"
                 | "/api/v2/agents/{agent_id}/responses/{response_id}/controls"
                 | "/api/v2/agents/{agent_id}/responses/{response_id}/queued-cancellation"
                 | "/api/v1/sandboxes/{id}/pause"
@@ -108,7 +109,11 @@ pub(super) fn request_tier(
                     | "/api/v1/agents/{id}/steer"
                     | "/api/v2/agents/{agent_id}/responses/{response_id}/queued-input"
             ) || (!controls
-                && path == "/api/v2/agents/{agent_id}/responses/{response_id}/interrupt"))
+                && matches!(
+                    path,
+                    "/api/v2/agents/{agent_id}/responses/{response_id}/interrupt"
+                        | "/api/v2/agents/{agent_id}/responses/{response_id}/send-now"
+                )))
     } else {
         path.split('/').rfind(|segment| !segment.is_empty()) == Some("input")
     };

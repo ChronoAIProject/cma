@@ -68,7 +68,7 @@ export function SandboxRecoveryNotice({
         ? 'Sandbox ready'
         : activeCause
           ? 'Recovering your sandbox'
-          : 'Resuming — about 30 seconds';
+          : 'Resuming — this can take a few minutes';
   const visible = parked || recovering || failed || completion.completed;
   return (
     <>

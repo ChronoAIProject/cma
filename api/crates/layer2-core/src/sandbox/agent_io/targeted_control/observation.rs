@@ -1,14 +1,27 @@
 use crate::ids::AgentResponseId;
 use crate::resource_access::{
-    AccessPurpose, CallerContext, ResourceAccessError, ResourceCapability, ResourceTarget,
+    AccessPurpose, CallerContext, CredentialSource, ResourceAccessError, ResourceCapability,
+    ResourceTarget,
 };
 use crate::{AgentId, RuntimeCapabilities, RuntimeCapability};
 
 use super::super::admission_service::bounded;
+use super::super::queued_interrupt::active_for_queued_interrupt;
 use super::super::{
     AgentCommand, AgentCommandService, CommandAdmissionError, CommandLedgerError, CommandStatusView,
 };
 use super::TargetedResponse;
+
+// Binding and delegated transports permit observing controls but do not
+// expose the queued interruption route.
+fn supports_send_now(source: CredentialSource) -> bool {
+    matches!(
+        source,
+        CredentialSource::Retained
+            | CredentialSource::Independent { .. }
+            | CredentialSource::IdentityProxy { .. }
+    )
+}
 
 /// Runtime support only. This observation grants no operation authority and
 /// does not claim that an approval is pending or the target remains active.
@@ -46,6 +59,8 @@ pub struct ResponseControlObservation {
     pub agent_revision: u64,
     pub target_active: bool,
     pub runtime_support: ResponseControlRuntimeSupport,
+    /// A fresh mutation still checks the selected input and its author.
+    pub send_now: bool,
 }
 
 impl AgentCommandService {
@@ -132,15 +147,54 @@ impl AgentCommandService {
                 response_id: response_id.clone(),
                 turn_sequence,
             });
+        let target_active = !response.status.is_terminal()
+            && target
+                .as_ref()
+                .is_some_and(|target| agent.conversation.active_turn == Some(target.turn_sequence));
+        let runtime_support = ResponseControlRuntimeSupport::from_runtime(&agent.capabilities);
         Ok(ResponseControlObservation {
-            target_active: !response.status.is_terminal()
-                && target.as_ref().is_some_and(|target| {
-                    agent.conversation.active_turn == Some(target.turn_sequence)
-                }),
+            send_now: target_active
+                && runtime_support.cancel
+                && supports_send_now(context.credential_source)
+                && active_for_queued_interrupt(agent, authorized.snapshot.lineage.sandbox.status)
+                && self.store.supports_queued_interrupt()
+                && self.require_unfunded_admission().is_ok()
+                && authorized
+                    .decision
+                    .require(ResourceCapability::OperateAgent)
+                    .is_ok()
+                && authorized
+                    .decision
+                    .require(ResourceCapability::Interact)
+                    .is_ok(),
+            target_active,
             response,
             target,
             agent_revision: agent.revision,
-            runtime_support: ResponseControlRuntimeSupport::from_runtime(&agent.capabilities),
+            runtime_support,
         })
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn send_now_is_hidden_for_binding_delegated_and_read_only_credentials() {
+    for source in [
+        CredentialSource::Binding,
+        CredentialSource::delegated("test-grant"),
+        CredentialSource::RequestBoundRead {
+            expires_at: std::time::SystemTime::now() + std::time::Duration::from_secs(30),
+        },
+    ] {
+        assert!(!supports_send_now(source));
+    }
+    for source in [
+        CredentialSource::Retained,
+        CredentialSource::Independent { expires_at: None },
+        CredentialSource::IdentityProxy {
+            grant_digest: [1; 32],
+        },
+    ] {
+        assert!(supports_send_now(source));
     }
 }

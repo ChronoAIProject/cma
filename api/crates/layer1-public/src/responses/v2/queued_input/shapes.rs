@@ -15,14 +15,19 @@ pub struct V2QueuedInputItem {
     pub command_revision: u64,
     pub text: String,
     pub editable: bool,
+    /// Item eligibility only. Also require the active turn's runtime_support.send_now.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(required = false, nullable = false)]
+    pub send_now_eligible: Option<bool>,
 }
-impl From<QueuedInputView> for V2QueuedInputItem {
-    fn from(value: QueuedInputView) -> Self {
+impl V2QueuedInputItem {
+    pub(super) fn observed(value: QueuedInputView, send_now: bool) -> Self {
         Self {
             response: value.response.into(),
             command_revision: value.command_revision,
             text: value.text,
             editable: value.editable,
+            send_now_eligible: send_now.then_some(value.send_now_eligible),
         }
     }
 }

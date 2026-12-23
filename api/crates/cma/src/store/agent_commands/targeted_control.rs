@@ -1,7 +1,7 @@
 use crate::store::transaction_terminal::{GuardedSession, GuardedTerminal as _};
 use layer2_core::sandbox::agent_io::{
     AdmittedAgentCommand, AdmittedTargetedControl, AgentResponseStatus, CommandLedgerError,
-    CommandReservation, TargetedControlBinding, TargetedControlInspection,
+    CommandReservation, QueuedInterruptBinding, TargetedControlBinding, TargetedControlInspection,
     TargetedControlReservation,
 };
 use layer2_core::sandbox::Agent;
@@ -274,9 +274,10 @@ pub(super) async fn reserve_in_session(
     store: &MongoSandboxStore,
     request: &TargetedControlReservation,
     replacement: Option<&CommandReservation>,
+    queued: Option<&QueuedInterruptBinding>,
     session: &mut mongodb::ClientSession,
 ) -> Result<(AdmittedTargetedControl, Option<Box<AdmittedAgentCommand>>), ApplyError> {
-    match apply::apply(store, request, Mode::Reserve, replacement, session).await? {
+    match apply::apply(store, request, Mode::Reserve, replacement, queued, session).await? {
         (TargetedControlInspection::Existing(value), message) => Ok((*value, message)),
         _ => Err(CommandLedgerError::Corrupt.into()),
     }
@@ -347,7 +348,7 @@ async fn execute(
         }
         .map_err(|_| CommandLedgerError::Unavailable)?;
         let mut session = GuardedSession::new(session, true);
-        let result = match apply::apply(store, &request, mode, None, &mut session).await {
+        let result = match apply::apply(store, &request, mode, None, None, &mut session).await {
             Ok((result, _)) => result,
             Err(ApplyError::Domain(error)) => {
                 let _ = session.abort_guarded().await;

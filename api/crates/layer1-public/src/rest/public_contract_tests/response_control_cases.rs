@@ -21,13 +21,16 @@ use super::Scenario;
 use crate::{
     conversation::command_test_support::Authority,
     responses::v2::{
-        controls::fixtures::{call, context, fixture, fixture_with_receipt, Fixture, SOURCE},
+        controls::fixtures::{
+            call, context, fixture, fixture_with_receipt, send_now_fixture, Fixture, SOURCE,
+        },
         ResponsesV2State,
     },
 };
 
 pub(super) async fn scenario(name: &str) -> Option<Scenario> {
-    let mode = name.strip_prefix("response_controls_v2_")?;
+    let send_now = name.strip_prefix("send_now_v2_");
+    let mode = send_now.or_else(|| name.strip_prefix("response_controls_v2_"))?;
     let receipt = mode.strip_prefix("receipt_");
     let review = mode.strip_prefix("review_");
     let mode = receipt.or(review).unwrap_or(mode);
@@ -42,7 +45,9 @@ pub(super) async fn scenario(name: &str) -> Option<Scenario> {
         "stale"
     ]
     .contains(&mode));
-    let f = if receipt.is_some() {
+    let f = if send_now.is_some() {
+        send_now_fixture().await
+    } else if receipt.is_some() {
         fixture_with_receipt().await
     } else {
         fixture(mode != "queued").await

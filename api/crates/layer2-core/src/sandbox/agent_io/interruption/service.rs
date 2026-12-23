@@ -3,13 +3,19 @@ use crate::sandbox::Agent;
 
 use super::super::{
     AgentCommand, AgentCommandService, AgentInput, AgentInputOrder, CommandAdmissionError,
-    CommandLedgerError, CommandSubmission, CommandSubmissionSource, TargetedControlError,
-    TargetedControlReservation, TargetedControlSubmission,
+    CommandLedgerError, CommandSubmission, CommandSubmissionSource, QueuedCancellationTarget,
+    QueuedInterruptSubmission, TargetedControlError, TargetedControlReservation,
+    TargetedControlSubmission,
 };
 use super::{
     AdmittedInterruptingMessage, InterruptingMessageReservation, InterruptingMessageStatusView,
     InterruptingMessageSubmission,
 };
+
+enum Successor {
+    New(String),
+    Queued(QueuedCancellationTarget),
+}
 
 impl AgentCommandService {
     pub async fn interrupt_with_message(
@@ -19,17 +25,80 @@ impl AgentCommandService {
         source: CommandSubmissionSource,
         submission: InterruptingMessageSubmission,
     ) -> Result<InterruptingMessageStatusView, TargetedControlError> {
-        let (control_submission, target) = TargetedControlSubmission {
-            agent_id: submission.agent_id.clone(),
-            target: submission.target.clone(),
-            expected_agent_revision: submission.expected_agent_revision,
-            command: AgentCommand::Interrupt,
-            idempotency_key: submission.idempotency_key.clone(),
+        // Keep the paired authorization and retry state off the caller's stack.
+        Box::pin(self.submit_interruption(
+            context,
+            credential,
+            source,
+            TargetedControlSubmission {
+                agent_id: submission.agent_id,
+                target: submission.target,
+                expected_agent_revision: submission.expected_agent_revision,
+                command: AgentCommand::Interrupt,
+                idempotency_key: submission.idempotency_key,
+            },
+            Successor::New(submission.text),
+        ))
+        .await
+    }
+
+    pub async fn interrupt_with_queued_message(
+        &self,
+        context: &CallerContext,
+        credential: &str,
+        source: CommandSubmissionSource,
+        submission: QueuedInterruptSubmission,
+    ) -> Result<InterruptingMessageStatusView, TargetedControlError> {
+        submission.source.fingerprint(&submission.agent_id)?;
+        if submission.source.response_id == submission.target.response_id {
+            return Err(CommandLedgerError::Invalid.into());
         }
-        .into_command()?;
+        Box::pin(self.submit_interruption(
+            context,
+            credential,
+            source,
+            TargetedControlSubmission {
+                agent_id: submission.agent_id,
+                target: submission.target,
+                expected_agent_revision: submission.expected_agent_revision,
+                command: AgentCommand::Interrupt,
+                idempotency_key: submission.idempotency_key,
+            },
+            Successor::Queued(submission.source),
+        ))
+        .await
+    }
+
+    async fn submit_interruption(
+        &self,
+        context: &CallerContext,
+        credential: &str,
+        source: CommandSubmissionSource,
+        submission: TargetedControlSubmission,
+        successor: Successor,
+    ) -> Result<InterruptingMessageStatusView, TargetedControlError> {
+        let (control_submission, target) = submission.clone().into_command()?;
         let control = self
             .authorize_submission(context, credential, source, control_submission)
             .await?;
+        let (message, queued) = match successor {
+            Successor::New(text) => (
+                AgentCommand::Message {
+                    input: AgentInput::text(text),
+                    order: AgentInputOrder::InterruptAfterTurn {
+                        turn_sequence: target.turn_sequence,
+                    },
+                    metadata: Default::default(),
+                },
+                None,
+            ),
+            Successor::Queued(queued) => {
+                let (message, original_deadline) = self
+                    .queued_successor(&control.0, &context.actor, &queued, target.turn_sequence)
+                    .await?;
+                (message, Some((queued, original_deadline)))
+            }
+        };
         let retry_deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
         let [(control_authority, command), (message_authority, message)] =
             Box::pin(self.prepare_paired_message(
@@ -39,13 +108,7 @@ impl AgentCommandService {
                 control,
                 CommandSubmission {
                     agent_id: submission.agent_id.clone(),
-                    command: AgentCommand::Message {
-                        input: AgentInput::text(submission.text),
-                        order: AgentInputOrder::InterruptAfterTurn {
-                            turn_sequence: submission.target.turn_sequence,
-                        },
-                        metadata: Default::default(),
-                    },
+                    command: message,
                     idempotency_key: submission.idempotency_key,
                     expected_agent_revision: Some(submission.expected_agent_revision),
                     requested_model: None,
@@ -68,6 +131,13 @@ impl AgentCommandService {
             return Err(CommandLedgerError::Conflict.into());
         }
         let mut request = InterruptingMessageReservation { control, message };
+        let queued = queued.map(|(source, original_deadline)| {
+            if request.message.queue_deadline < original_deadline {
+                request.message.queue_deadline = original_deadline;
+            }
+            request.scope_queued_key();
+            source
+        });
         request.validate()?;
         let target = ResourceTarget::Agent {
             agent_id: submission.agent_id,
@@ -81,7 +151,7 @@ impl AgentCommandService {
                     ResourceCapability::Interact,
                     Box::pin(async {
                         match self
-                            .reserve_interruption(&request, message_agent, false)
+                            .reserve_interruption(&request, message_agent, false, queued.as_ref())
                             .await
                         {
                             Ok(result) => Ok::<_, TargetedControlError>(result),
@@ -95,7 +165,8 @@ impl AgentCommandService {
                                     )
                                     .await?;
                                 request.message.require_current_authority()?;
-                                self.reserve_interruption(&request, &agent, true).await
+                                self.reserve_interruption(&request, &agent, true, queued.as_ref())
+                                    .await
                             }
                         }
                     }),
@@ -133,10 +204,14 @@ impl AgentCommandService {
         request: &InterruptingMessageReservation,
         agent: &Agent,
         recovering: bool,
+        queued: Option<&QueuedCancellationTarget>,
     ) -> Result<AdmittedInterruptingMessage, TargetedControlError> {
         // Even a recovered control must prove both halves of the original pair.
         self.inspect_response_control(&request.control, agent, recovering)
             .await?;
+        if let Some(source) = queued {
+            return self.reserve_queued_successor(request, source).await;
+        }
         Ok(self
             .store
             .reserve_interrupting_message(request.clone())

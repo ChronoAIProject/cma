@@ -72,7 +72,7 @@ async fn every_documented_operation_and_named_problem_has_exact_contract_coverag
             "OpenAPI must describe shared problem {code}"
         );
     }
-    assert_eq!(inventory.openapi_operations, 359);
+    assert_eq!(inventory.openapi_operations, 360);
     assert_eq!(
         openapi.len(),
         inventory.openapi_operations,
