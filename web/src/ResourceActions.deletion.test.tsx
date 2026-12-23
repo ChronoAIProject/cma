@@ -188,7 +188,7 @@ it('retains an uncertain original request across close and reload, requiring exp
   render(<Actions client={api} />);
   await screen.findByRole('dialog', { name: 'Deleting Agent' });
   expect(deleteAgent).toHaveBeenCalledTimes(1);
-  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Check request' })));
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Retry delete' })));
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   expect(deleteAgent.mock.calls[1]).toEqual(deleteAgent.mock.calls[0]);
   expect(restoreDeletions('owner')[0]?.accepted).toBe(true);
@@ -236,7 +236,7 @@ it.each([false, true])(
       readAgent: async () => agentState(complete),
     });
     render(<Actions client={api} />);
-    if (restored) await click('Check request');
+    if (restored) await click('Retry delete');
     else await remove('Delete first');
     const original = restoreDeletions('owner').find(
       (request) => request.action.kind === 'delete_agent' && request.action.agentId === 'first',

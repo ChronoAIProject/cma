@@ -150,9 +150,7 @@ export function registerDeletionConfirmationCases() {
     await dialog.getByRole('button', { name: 'Request deletion', exact: true }).click();
     const progress = page.getByRole('dialog', { name: 'Deleting Sandbox', exact: true });
     await expect(progress.getByText('Request unconfirmed', { exact: true })).toBeVisible();
-    await expect(
-      progress.getByRole('button', { name: 'Check request', exact: true }),
-    ).toBeEnabled();
+    await expect(progress.getByRole('button', { name: 'Retry delete', exact: true })).toBeEnabled();
     await fixture.settled();
     await page.clock.runFor(15000);
     await fixture.settled();
@@ -163,7 +161,7 @@ export function registerDeletionConfirmationCases() {
     await expect(progress.getByText('Request unconfirmed', { exact: true })).toBeVisible();
     expect(fixture.commands).toHaveLength(1);
     fixture.loseResponse = false;
-    await progress.getByRole('button', { name: 'Check request', exact: true }).click();
+    await progress.getByRole('button', { name: 'Retry delete', exact: true }).click();
     await expect(progress).toHaveCount(0);
     expect(fixture.commands).toEqual([original, original]);
     fixture.assertNoUnexpected();

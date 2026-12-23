@@ -100,9 +100,13 @@ export function useDeletionToast({
   readonly onOpen: () => void;
   readonly onDismiss: () => void;
 }) {
-  const pending = requests.filter((request) => !isStopped(request));
+  const notified = requests.filter(
+    ({ accepted, retryAfterAt, uncertainWrite }) =>
+      accepted || retryAfterAt === undefined || uncertainWrite === true,
+  );
+  const pending = notified.filter((request) => !isStopped(request));
   const unknown = pending.filter((request) => !request.accepted).length;
-  const stopped = requests.length - pending.length;
+  const stopped = notified.length - pending.length;
   const deleting = pending.filter(
     ({ accepted, action }) =>
       accepted && (action.kind !== 'delete_sandbox' || retiringSandboxIds.has(action.sandboxId)),
@@ -134,7 +138,7 @@ export function useDeletionToast({
     .filter(Boolean)
     .join(' · ');
   const stateRevision = JSON.stringify(
-    requests.map((request) => [
+    notified.map((request) => [
       identity(request),
       request.accepted,
       isStopped(request),

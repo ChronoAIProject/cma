@@ -217,7 +217,7 @@ for (const kind of ['Agent', 'Sandbox'] as const)
       if (failure === 'unknown') {
         expect(within(status).getByText('Request unconfirmed')).toBeVisible();
         await act(async () =>
-          fireEvent.click(within(status).getByRole('button', { name: 'Check request' })),
+          fireEvent.click(within(status).getByRole('button', { name: 'Retry delete' })),
         );
         expect(command.mock.calls[1]).toEqual(command.mock.calls[0]);
       } else {
