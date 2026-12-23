@@ -1,0 +1,144 @@
+//! Owner management of Guild shares. The rules live in Layer 2.
+mod reads;
+mod shapes;
+#[cfg(test)]
+pub(in crate::rest) mod tests;
+mod writes;
+
+use super::idempotency::RequestBody;
+use crate::{AuthMethod, AuthenticatedCaller, AuthenticatedSubject};
+use axum::{
+    extract::{DefaultBodyLimit, Request, State},
+    http::{header, HeaderValue, StatusCode},
+    middleware::Next,
+    response::{IntoResponse, Response},
+    routing::{get, post},
+    Json, Router,
+};
+use layer2_core::{
+    account_deletion::OwnerSessionAuthority,
+    guild_shares::{GuildShareError, GuildShareService},
+};
+pub(crate) use shapes::*;
+use std::sync::Arc;
+
+const OWNER_SESSION_REQUIRED: &str = "guild_share_owner_session_required";
+const MAX_BODY_BYTES: usize = 16 * 1024;
+
+pub fn guild_shares_router(service: Arc<GuildShareService>) -> Router {
+    Router::new()
+        .route(
+            "/api/v1/guild-shares",
+            get(reads::list).post(writes::create),
+        )
+        .route("/api/v1/guild-shares/{id}", get(reads::read))
+        .route("/api/v1/guild-shares/{id}/cancel", post(writes::cancel))
+        .route("/api/v1/guild-shares/{id}/restore", post(writes::restore))
+        .route(
+            "/api/v1/guild-shares/{id}/replace-agent",
+            post(writes::replace_agent),
+        )
+        .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
+        .layer(axum::middleware::from_fn(personal_owner))
+        .layer(axum::middleware::map_response(private_no_store))
+        .with_state(service)
+}
+
+/// A share speaks for a person, so only that person's verified sign-in may
+/// manage it. Service accounts, delegated tokens, Agent keys and binding keys
+/// carry no owner session and are refused before any record is read.
+async fn personal_owner(request: Request, next: Next) -> Response {
+    let extensions = request.extensions();
+    let personal = match extensions.get::<AuthenticatedSubject>() {
+        // The caller extractor answers a request that is not authenticated.
+        None => true,
+        Some(caller) => {
+            extensions.get::<AuthMethod>().is_none()
+                && extensions
+                    .get::<OwnerSessionAuthority>()
+                    .is_some_and(|authority| authority.subject() == caller.subject())
+        }
+    };
+    if personal {
+        return next.run(request).await;
+    }
+    problem(
+        StatusCode::FORBIDDEN,
+        OWNER_SESSION_REQUIRED,
+        "Guild shares require a verified personal sign-in.",
+    )
+}
+
+async fn private_no_store(mut response: Response) -> Response {
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, no-store"),
+    );
+    response
+}
+
+fn problem(status: StatusCode, code: &str, detail: &str) -> Response {
+    let body = super::problem_document(status, &code.replace('_', "-"), detail, code);
+    super::problem_response(status, body)
+}
+
+fn json_body<T>(body: Result<RequestBody<T>, super::BodyProblem>) -> Result<T, super::BodyProblem> {
+    body.and_then(|body| body.into_parts().0)
+}
+
+pub(crate) struct GuildShareProblem(GuildShareError);
+
+impl From<GuildShareError> for GuildShareProblem {
+    fn from(value: GuildShareError) -> Self {
+        Self(value)
+    }
+}
+
+impl IntoResponse for GuildShareProblem {
+    fn into_response(self) -> Response {
+        let status = match self.0 {
+            GuildShareError::Forbidden | GuildShareError::AccountDeletionInProgress => {
+                StatusCode::FORBIDDEN
+            }
+            GuildShareError::NotFound => StatusCode::NOT_FOUND,
+            GuildShareError::Invalid(_) => StatusCode::BAD_REQUEST,
+            GuildShareError::VersionConflict
+            | GuildShareError::StateConflict
+            | GuildShareError::Closed
+            | GuildShareError::AgentSuperseded
+            | GuildShareError::AgentAlreadyShared
+            | GuildShareError::SuccessorInLineage
+            | GuildShareError::LineageFull
+            | GuildShareError::HandoverPending => StatusCode::CONFLICT,
+            GuildShareError::Disabled | GuildShareError::Unavailable => {
+                StatusCode::SERVICE_UNAVAILABLE
+            }
+        };
+        problem(status, self.0.code(), &self.0.to_string())
+    }
+}
+
+#[derive(utoipa::OpenApi)]
+#[openapi(
+    paths(
+        reads::list,
+        reads::read,
+        writes::create,
+        writes::cancel,
+        writes::restore,
+        writes::replace_agent
+    ),
+    components(schemas(
+        GuildShareView,
+        GuildSharePage,
+        GuildShareStateView,
+        CreateGuildShareRequest,
+        GuildShareVersionRequest,
+        ReplaceGuildShareAgentRequest
+    ))
+)]
+struct GuildShareApi;
+
+pub(crate) fn document() -> utoipa::openapi::OpenApi {
+    <GuildShareApi as utoipa::OpenApi>::openapi()
+}

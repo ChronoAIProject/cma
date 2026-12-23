@@ -91,8 +91,6 @@ pub(crate) struct MongoGuildShareStore {
 }
 
 impl MongoGuildShareStore {
-    // No interface reaches Guild shares before their authorization exists.
-    #[allow(dead_code)]
     pub(crate) fn handles(database: &Database) -> Self {
         Self {
             records: majority_collection(database, COLLECTION),
@@ -215,9 +213,17 @@ impl MongoSandboxStore {
     /// With the switch on, refuse to serve before Guild shares are usable.
     pub(crate) async fn require_guild_shares(&self, enabled: bool) -> Result<(), &'static str> {
         if enabled {
-            ready(&self.client.database(&self.agents.namespace().db)).await?;
+            ready(&self.guild_share_database()).await?;
         }
         Ok(())
+    }
+
+    pub(crate) fn guild_shares(&self) -> MongoGuildShareStore {
+        MongoGuildShareStore::handles(&self.guild_share_database())
+    }
+
+    fn guild_share_database(&self) -> Database {
+        self.client.database(&self.agents.namespace().db)
     }
 }
 

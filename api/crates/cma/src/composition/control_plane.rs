@@ -331,6 +331,7 @@ impl ControlPlaneComposition {
         )?;
         let event_workers = bots::event_worker_profiles(config, &stores, &settings);
         let metadata = routes::agent_metadata(&stores, resource_access.clone(), config);
+        let guild_shares = guild_shares::router(config, &stores, standing.clone());
         let accounts = routes::accounts(
             config,
             &stores,
@@ -342,6 +343,7 @@ impl ControlPlaneComposition {
         let resource_routes = rest::profiles_router(profiles)
             .merge(runtime_canary_routes)
             .merge(accounts)
+            .merge(guild_shares)
             .merge(rest::answer_deliverables_router(deliverables))
             .merge(media::router(media))
             .merge(rest::documents_router(documents.clone()))

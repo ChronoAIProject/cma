@@ -266,6 +266,15 @@ pub(crate) mod schema;
 pub(crate) async fn prepare_startup_floor_for_test(database: &mongodb::Database) {
     schema::floor_indexes::prepare_test_database(database).await;
 }
+/// Creates what the explicit Guild share schema step creates.
+#[cfg(test)]
+pub(crate) async fn prepare_guild_shares_for_test(database: &mongodb::Database) {
+    for (_, index) in migrations::guild_shares::inspect(database).await.unwrap() {
+        assert!(migrations::guild_shares::create(database, index)
+            .await
+            .unwrap());
+    }
+}
 #[cfg(test)]
 mod schema_mongo_integration_tests;
 pub(crate) mod segment_operations;

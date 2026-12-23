@@ -57,6 +57,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
     document.merge(super::super::privacy_export::document());
     document.merge(super::super::browser_telemetry::document());
     document.merge(super::super::documents::document());
+    document.merge(super::super::guild_shares::document());
     document.merge(super::super::desktop_creation::document());
     document.merge(super::super::agent_filesystem::browser::document());
     document.merge(super::super::agent_filesystem::browser_control::document());
