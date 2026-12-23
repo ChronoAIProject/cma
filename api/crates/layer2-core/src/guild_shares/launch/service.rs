@@ -79,7 +79,7 @@ impl GuildLaunchGrantService {
         let key = crate::document_artifacts::digest(request_key.as_bytes());
         let now = self.now().await?;
         if let Some(existing) = self.store.for_key(share_id, &key).await? {
-            return Ok((self.read(&share, existing, &now).await?, false));
+            return Ok((self.read(caller, &share, existing, &now).await?, false));
         }
         if !self.policy.enabled {
             return Err(GuildLaunchError::Disabled);
@@ -108,7 +108,7 @@ impl GuildLaunchGrantService {
             return Err(GuildShareError::VersionConflict.into());
         }
         if let Some(active) = self.store.active(share_id).await? {
-            let active = self.settled(&share, active, &now).await?;
+            let active = self.settled(caller, &share, active, &now).await?;
             if active.key_sha256 == grant.key_sha256 {
                 // An earlier attempt of this same request landed first.
                 return Ok((self.view(active, &now), false));
@@ -126,7 +126,7 @@ impl GuildLaunchGrantService {
                     .for_key(share_id, &grant.key_sha256)
                     .await?
                     .ok_or(GuildShareError::Unavailable)?;
-                Ok((self.read(&share, existing, &now).await?, false))
+                Ok((self.read(caller, &share, existing, &now).await?, false))
             }
         }
     }
@@ -142,7 +142,7 @@ impl GuildLaunchGrantService {
         let share = self.shares.get(caller, share_id).await?;
         let grant = self.owned(&share, grant_id).await?;
         let now = self.now().await?;
-        let mut grant = self.settled(&share, grant, &now).await?;
+        let mut grant = self.settled(caller, &share, grant, &now).await?;
         if grant.state == GuildLaunchGrantState::Active {
             grant = self
                 .store
@@ -179,7 +179,7 @@ impl GuildLaunchGrantService {
         let now = self.now().await?;
         let mut grants = Vec::new();
         for grant in self.store.list(share_id, after.as_ref(), limit).await? {
-            grants.push(self.read(&share, grant, &now).await?);
+            grants.push(self.read(caller, &share, grant, &now).await?);
         }
         Ok(grants)
     }
@@ -202,18 +202,21 @@ impl GuildLaunchGrantService {
 
     async fn read(
         &self,
+        caller: &Caller,
         share: &GuildShare,
         grant: GuildLaunchGrant,
         now: &Instant,
     ) -> Result<GuildLaunchGrantView, GuildLaunchError> {
-        let grant = self.settled(share, grant, now).await?;
+        let grant = self.settled(caller, share, grant, now).await?;
         Ok(self.view(grant, now))
     }
 
     /// Ends an active grant that has expired or no longer matches its share,
     /// so that no reader takes it for usable and a new one can be given.
+    /// `share` is the caller's share as this call first read it.
     async fn settled(
         &self,
+        caller: &Caller,
         share: &GuildShare,
         grant: GuildLaunchGrant,
         now: &Instant,
@@ -222,16 +225,32 @@ impl GuildLaunchGrantService {
             return Ok(grant);
         } else if grant.expired(now) {
             GuildLaunchEndReason::Expired
-        } else if !grant.covers(share) {
-            GuildLaunchEndReason::ShareChanged
-        } else {
+        } else if self.covered(caller, share, &grant).await? {
             return Ok(grant);
+        } else {
+            GuildLaunchEndReason::ShareChanged
         };
         Ok(self
             .store
             .end(&grant.grant_id, reason)
             .await?
             .ok_or(GuildShareError::Unavailable)?)
+    }
+
+    /// Whether the share still stands as `grant` was bound to it. A share
+    /// read before the grant was given says nothing about that grant, so a
+    /// grant bound to a later version is judged by the share read again.
+    async fn covered(
+        &self,
+        caller: &Caller,
+        share: &GuildShare,
+        grant: &GuildLaunchGrant,
+    ) -> Result<bool, GuildLaunchError> {
+        if grant.mapping_version <= share.mapping_version {
+            return Ok(grant.covers(share));
+        }
+        let current = self.shares.get(caller, &share.share_id).await?;
+        Ok(grant.covers(&current))
     }
 
     fn view(&self, grant: GuildLaunchGrant, now: &Instant) -> GuildLaunchGrantView {

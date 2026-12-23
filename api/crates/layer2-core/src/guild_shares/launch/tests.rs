@@ -38,15 +38,28 @@ fn request(expected_version: u64, expires_at: &str) -> GuildLaunchGrantRequest {
 
 /// Yields before each write so that concurrent callers interleave between
 /// their read and their write. `arriving` is stored just before the active
-/// grant is first read, as if another request had written it by then.
+/// grant is first read, as if another request had written it by then. `pause`
+/// holds the first clock read: its caller has read the share and no grant yet.
 struct Interleaved {
     inner: Arc<InMemoryGuildLaunchGrantStore>,
     arriving: Mutex<Option<GuildLaunchGrant>>,
+    pause: Mutex<Option<Arc<Pause>>>,
+}
+
+#[derive(Default)]
+struct Pause {
+    reached: tokio::sync::Notify,
+    release: tokio::sync::Notify,
 }
 
 #[async_trait::async_trait]
 impl GuildLaunchGrantStore for Interleaved {
     async fn now(&self) -> Result<String, GuildShareError> {
+        let pause = self.pause.lock().unwrap().take();
+        if let Some(pause) = pause {
+            pause.reached.notify_one();
+            pause.release.notified().await;
+        }
         self.inner.now().await
     }
     async fn insert(
@@ -153,6 +166,26 @@ impl Launch {
     async fn stored(&self, share: &GuildShareId) -> Vec<GuildLaunchGrant> {
         self.grants.list(share, None, 100).await.unwrap()
     }
+
+    /// A service whose next request stops once it has read its share.
+    fn paused(&self) -> (GuildLaunchGrantService, Arc<Pause>) {
+        let pause = Arc::new(Pause::default());
+        let store = Interleaved {
+            inner: self.grants.clone(),
+            arriving: Mutex::default(),
+            pause: Mutex::new(Some(pause.clone())),
+        };
+        let service = over(&self.world, store, policy(), Arc::new(AvailableAccounts));
+        (service, pause)
+    }
+
+    /// Cancels and restores a share at version 1, then grants it anew.
+    async fn regranted(&self, share: &GuildShare) -> GuildLaunchGrant {
+        let (owner, shares) = (caller(OWNER), &self.world.service);
+        shares.cancel(&owner, &share.share_id, 1).await.unwrap();
+        let restored = shares.restore(&owner, &share.share_id, 2).await.unwrap();
+        self.granted(&restored, "key-new").await
+    }
 }
 
 fn serving(
@@ -161,12 +194,23 @@ fn serving(
     policy: GuildLaunchPolicy,
     standing: Arc<dyn AccountStanding>,
 ) -> GuildLaunchGrantService {
+    let store = Interleaved {
+        inner: grants.clone(),
+        arriving: Mutex::default(),
+        pause: Mutex::default(),
+    };
+    over(world, store, policy, standing)
+}
+
+fn over(
+    world: &World,
+    store: Interleaved,
+    policy: GuildLaunchPolicy,
+    standing: Arc<dyn AccountStanding>,
+) -> GuildLaunchGrantService {
     GuildLaunchGrantService::new(
         Arc::new(world.service(Arc::new(AvailableAccounts), true)),
-        Arc::new(Interleaved {
-            inner: grants.clone(),
-            arriving: Mutex::default(),
-        }),
+        Arc::new(store),
         standing,
         policy,
     )
@@ -445,6 +489,61 @@ async fn any_change_to_the_share_ends_its_grant_for_good() {
 }
 
 #[tokio::test]
+async fn a_share_read_before_a_grant_was_given_cannot_end_it() {
+    let launch = Launch::new();
+    let owner = caller(OWNER);
+
+    // A listing reads its share, and only then is the share cancelled,
+    // restored and granted anew. The newer grant is read back as it stands.
+    let share = launch.world.shared("agt_a").await;
+    let id = &share.share_id;
+    let (service, pause) = launch.paused();
+    let (page, newer) = tokio::join!(service.list(&owner, id, None, 10), async {
+        pause.reached.notified().await;
+        let newer = launch.regranted(&share).await;
+        pause.release.notify_one();
+        newer
+    });
+    assert_eq!((newer.mapping_version, newer.state), (3, Active));
+    let page: Vec<_> = page.unwrap().into_iter().map(|view| view.grant).collect();
+    assert_eq!(page, vec![newer.clone()]);
+    assert_eq!(launch.stored(id).await, vec![newer]);
+
+    // A decision made on that old read is refused; it does not end the newer
+    // grant and take its place.
+    let share = launch.world.shared("agt_b").await;
+    let id = &share.share_id;
+    let (service, pause) = launch.paused();
+    let decision = request(1, IN_A_WEEK);
+    let late = service.grant(&owner, id, &decision, "key-late");
+    let (late, newer) = tokio::join!(late, async {
+        pause.reached.notified().await;
+        let newer = launch.regranted(&share).await;
+        pause.release.notify_one();
+        newer
+    });
+    assert_eq!(late, Err(GuildLaunchError::GrantActive));
+    assert_eq!(launch.stored(id).await, vec![newer]);
+
+    // Read again, the share may have moved past the newer grant too. That
+    // grant is ended as before.
+    let share = launch.world.shared("agt_c").await;
+    let id = &share.share_id;
+    let (service, pause) = launch.paused();
+    let (page, newer) = tokio::join!(service.list(&owner, id, None, 10), async {
+        pause.reached.notified().await;
+        let newer = launch.regranted(&share).await;
+        launch.world.service.cancel(&owner, id, 3).await.unwrap();
+        pause.release.notify_one();
+        newer
+    });
+    let newer = ended(&newer, ShareChanged, NOW);
+    let page: Vec<_> = page.unwrap().into_iter().map(|view| view.grant).collect();
+    assert_eq!(page, vec![newer.clone()]);
+    assert_eq!(launch.stored(id).await, vec![newer]);
+}
+
+#[tokio::test]
 async fn a_grant_expires_on_the_store_clock_alone() {
     let launch = Launch::new();
     let owner = caller(OWNER);
@@ -704,15 +803,12 @@ async fn concurrent_requests_settle_on_one_grant() {
             IN_A_WEEK,
         )
         .unwrap();
-        let service = GuildLaunchGrantService::new(
-            Arc::new(launch.world.service(Arc::new(AvailableAccounts), true)),
-            Arc::new(Interleaved {
-                inner: launch.grants.clone(),
-                arriving: Mutex::new(Some(first.clone())),
-            }),
-            Arc::new(AvailableAccounts),
-            policy(),
-        );
+        let store = Interleaved {
+            inner: launch.grants.clone(),
+            arriving: Mutex::new(Some(first.clone())),
+            pause: Mutex::default(),
+        };
+        let service = over(&launch.world, store, policy(), Arc::new(AvailableAccounts));
         let outcome = service.grant(&owner, &late.share_id, &body, key).await;
         assert_eq!(
             outcome.map(|(view, created)| {
