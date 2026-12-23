@@ -1,5 +1,5 @@
 import { deferred } from '../data/testing/deferred.test-support';
-import { isV2InputRefusal } from './controllerError';
+import { errorMessage, isV2InputRefusal } from './controllerError';
 import { SandboxFundingContext } from '../data/sandboxStanding';
 import { fundingRefusal, fundingState } from '../test/sandboxFunding';
 import type { PropsWithChildren } from 'react';
@@ -105,6 +105,122 @@ it.each(['send', 'steer', 'interrupt', 'approval'] as const)(
     expect(refused).toHaveBeenCalledTimes(mode === 'send' ? 1 : 0);
     expect(input.client.runAgent).not.toHaveBeenCalled();
     expect(input.setPending).not.toHaveBeenCalled();
+  },
+);
+
+it.each(['same Agent', 'revoked access', 'another account', 'another Sandbox', '403'] as const)(
+  'handles a Send waiting on Sandbox proof after %s',
+  async (change) => {
+    const input = { ...options(), errorMessage };
+    const before = deferred<{ allowed: boolean }>();
+    const verifyInput = vi.fn().mockReturnValue(before.promise);
+    const verifyAgain = vi.fn().mockResolvedValue({ allowed: true });
+    const starting = { ...input, verifyInput };
+    const view = renderHook(useAgentActions, { initialProps: starting });
+    const refused = vi.fn();
+    let send: Promise<void> | undefined;
+    act(() => {
+      send = view.result.current.run('Keep my draft', undefined, undefined, refused);
+    });
+    expect(verifyInput).toHaveBeenCalledOnce();
+
+    if (change === 'another account') {
+      view.rerender({ ...starting, options: { viewerId: 'bob' }, verifyInput: verifyAgain });
+    } else {
+      view.rerender({ ...starting, inputAvailability: { allowed: false } });
+      const ready = input.stateRef.current;
+      if (ready.status !== 'ready') throw new Error('Expected a ready Agent');
+      input.stateRef.current = {
+        ...ready,
+        detail: {
+          ...ready.detail,
+          updatedAt: '2026-09-07T00:00:00Z',
+          sandbox: {
+            ...ready.detail.sandbox,
+            id: change === 'another Sandbox' ? 'sbx_other' : ready.detail.sandbox.id,
+          },
+        },
+      };
+      view.rerender({
+        ...starting,
+        verifyInput: verifyAgain,
+        inputAvailability: { allowed: change !== 'revoked access' },
+      });
+    }
+
+    await act(async () => {
+      if (change === '403') before.reject(new ApiError(403, 'Forbidden'));
+      else before.resolve({ allowed: true });
+      await send;
+    });
+    expect(verifyAgain).toHaveBeenCalledTimes(change === 'same Agent' ? 1 : 0);
+    expect(input.client.runAgent).toHaveBeenCalledTimes(change === 'same Agent' ? 1 : 0);
+    expect(refused).toHaveBeenCalledTimes(change === 'same Agent' ? 0 : 1);
+    if (change === 'revoked access' || change === 'another Sandbox')
+      expect(input.setActionError).toHaveBeenLastCalledWith(
+        'Your message wasn’t sent. Please try again.',
+      );
+    if (change === '403')
+      expect(input.setActionError).toHaveBeenLastCalledWith(
+        'You do not have access to this Agent.',
+      );
+  },
+);
+
+it.each(['ready', 'revoked during retry'] as const)(
+  'submits one v2 input after refreshing the same Agent when access is %s',
+  async (access) => {
+    sessionStorage.clear();
+    const transport = harness();
+    const agentTransport = transport.client.agentTransport!;
+    const original = await agentTransport.open('agt_1');
+    const refreshed = await agentTransport.open('agt_1');
+    const input = options();
+    const ready = input.stateRef.current;
+    if (ready.status !== 'ready' || !original || !refreshed)
+      throw new Error('Expected a ready v2 Agent');
+    input.stateRef.current = { ...ready, v2: original };
+    const first = deferred<{ allowed: boolean }>();
+    const second = deferred<{ allowed: boolean }>();
+    const verifyInput = vi.fn(() => first.promise);
+    const verifyAgain = vi.fn(() => second.promise);
+    const starting = { ...input, client: transport.client, verifyInput };
+    const view = renderHook(useAgentActions, { initialProps: starting });
+    const accepted = vi.fn();
+    const refused = vi.fn();
+    try {
+      let sending: Promise<void> | undefined;
+      act(() => {
+        sending = view.result.current.run('Keep my draft', accepted, undefined, refused);
+      });
+      const renewed = { ...starting, verifyInput: verifyAgain };
+      input.stateRef.current = { ...ready, v2: refreshed };
+      view.rerender(renewed);
+      await act(async () => first.resolve({ allowed: true }));
+      expect(verifyAgain).toHaveBeenCalledOnce();
+      expect(transport.post).not.toHaveBeenCalled();
+
+      if (access === 'revoked during retry')
+        view.rerender({ ...renewed, inputAvailability: { allowed: false } });
+      await act(async () => {
+        second.resolve({ allowed: true });
+        await sending;
+      });
+      const sent = access === 'ready' ? 1 : 0;
+      expect(verifyAgain).toHaveBeenCalledOnce();
+      expect(transport.post).toHaveBeenCalledTimes(sent);
+      expect(accepted).toHaveBeenCalledTimes(sent);
+      expect(refused).toHaveBeenCalledTimes(1 - sent);
+      if (!sent)
+        expect(input.setActionError).toHaveBeenLastCalledWith(
+          'Your message wasn’t sent. Please try again.',
+        );
+    } finally {
+      view.unmount();
+      first.resolve({ allowed: false });
+      second.resolve({ allowed: false });
+      sessionStorage.clear();
+    }
   },
 );
 

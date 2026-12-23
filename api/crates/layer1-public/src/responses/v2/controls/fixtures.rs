@@ -60,7 +60,13 @@ pub(crate) async fn fixture_with_receipt() -> Fixture {
     .await
 }
 
-async fn seed_source(f: Fixture, bound: bool) -> Fixture {
+pub(crate) async fn seed_message(
+    f: &Fixture,
+    command_id: &str,
+    response_id: &str,
+    key: &str,
+    text: &str,
+) {
     let agent = f
         .store
         .get_agent(&AgentId("agt_fixture".into()))
@@ -73,14 +79,14 @@ async fn seed_source(f: Fixture, bound: bool) -> Fixture {
         .await
         .unwrap()
         .unwrap();
-    let command = AgentCommand::message("Private source input");
+    let command = AgentCommand::message(text);
     f.store
         .reserve_command(CommandReservation {
             binding: None,
             envelope: AgentCommandEnvelope {
                 continuation: None,
                 schema_version: AGENT_IO_SCHEMA_VERSION,
-                command_id: AgentCommandId(SOURCE.into()),
+                command_id: AgentCommandId(command_id.into()),
                 agent_id: agent.id.clone(),
                 owner: AgentOwner::Person {
                     subject: agent.owner.clone(),
@@ -100,8 +106,8 @@ async fn seed_source(f: Fixture, bound: bool) -> Fixture {
                     grant_revision: None,
                 },
             },
-            key_sha256: command_key_digest("source-key").unwrap(),
-            response_id: Some(AgentResponseId("resp_control_source".into())),
+            key_sha256: command_key_digest(key).unwrap(),
+            response_id: Some(AgentResponseId(response_id.into())),
             admitted_at: "2026-09-05T00:00:00Z".into(),
             queue_deadline: "2030-09-05T00:00:00Z".into(),
             queue_capacity: 64,
@@ -117,12 +123,36 @@ async fn seed_source(f: Fixture, bound: bool) -> Fixture {
         })
         .await
         .unwrap();
+}
+
+pub(crate) async fn send_now_fixture() -> Fixture {
+    let f = fixture(true).await;
+    seed_message(
+        &f,
+        "cmd_queued_send_now",
+        "resp_queued_send_now",
+        "queued-key",
+        "Saved queued input",
+    )
+    .await;
+    f
+}
+
+async fn seed_source(f: Fixture, bound: bool) -> Fixture {
+    seed_message(
+        &f,
+        SOURCE,
+        "resp_control_source",
+        "source-key",
+        "Private source input",
+    )
+    .await;
     if bound {
         let now = SystemTime::now();
         let claimed = f
             .store
             .claim_next_command(CommandClaimRequest {
-                agent_id: agent.id,
+                agent_id: AgentId("agt_fixture".into()),
                 holder: "controls-fixture-worker".into(),
                 now: layer2_core::rfc3339_at(now),
                 expires_at: layer2_core::rfc3339_at(now + Duration::from_secs(30)),

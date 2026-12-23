@@ -58,7 +58,7 @@ it('replaces parked revival recovery animation with static attention and observe
       }}
     />,
   );
-  expect(screen.getByText('Resuming — about 30 seconds')).toBeVisible();
+  expect(screen.getByText('Resuming — this can take a few minutes')).toBeVisible();
 });
 
 it('keeps the recorded stage and request time without ticking or promising continued execution', async () => {

@@ -39,7 +39,12 @@ mod ledger_store;
 mod outer_completion;
 mod queued_cancellation;
 mod queued_input;
+mod queued_interrupt;
 pub use queued_input::*;
+pub use queued_interrupt::{
+    AdmittedQueuedInterrupt, QueuedInterruptBinding, QueuedInterruptReservation,
+    QueuedInterruptSubmission,
+};
 mod command_review;
 mod message_replay_binding;
 mod reconcile_pacing;

@@ -25,6 +25,7 @@ const item = strict({
   command_revision: positiveInteger,
   text: inputText,
   editable: boolean,
+  send_now_eligible: (value) => (value === undefined ? false : boolean(value)),
 });
 export function v2QueuedInputItem(value: unknown) {
   const result = item(value);

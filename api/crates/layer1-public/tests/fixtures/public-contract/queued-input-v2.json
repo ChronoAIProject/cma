@@ -13,7 +13,8 @@
       "response": {
         "status": 200,
         "headers": {
-          "content-type": "application/json"
+          "content-type": "application/json",
+          "vary": "Prefer"
         },
         "body": {
           "object": "cma.agent.queued_inputs",
@@ -204,7 +205,8 @@
       "response": {
         "status": 200,
         "headers": {
-          "content-type": "application/json"
+          "content-type": "application/json",
+          "vary": "Prefer"
         },
         "body": {
           "object": "cma.agent.queued_inputs",
@@ -422,7 +424,8 @@
       "response": {
         "status": 200,
         "headers": {
-          "content-type": "application/json"
+          "content-type": "application/json",
+          "vary": "Prefer"
         },
         "body": {
           "object": "cma.agent.queued_inputs",
@@ -936,7 +939,8 @@
       "response": {
         "status": 200,
         "headers": {
-          "content-type": "application/json"
+          "content-type": "application/json",
+          "vary": "Prefer"
         },
         "body": {
           "object": "cma.agent.queued_inputs",

@@ -1,11 +1,12 @@
 use axum::{
-    extract::{Path, Query, State},
+    extract::{Path, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     Json,
 };
 use layer2_core::sandbox::agent_io::{
     CommandSubmissionSource, InterruptingMessageStatusView, InterruptingMessageSubmission,
+    TargetedControlError, TargetedControlSubmission,
 };
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -51,7 +52,25 @@ impl From<InterruptingMessageStatusView> for V2Interruption {
 }
 
 type Auth = Result<AuthenticatedResourceCaller, crate::auth::NotAuthenticated>;
-type QueryResult = Result<Query<controls::NoQuery>, axum::extract::rejection::QueryRejection>;
+
+pub(super) fn parse_target(
+    agent_id: String,
+    response_id: String,
+    headers: &HeaderMap,
+    turn_sequence: u64,
+    expected_agent_revision: u64,
+) -> Result<TargetedControlSubmission, Box<Response>> {
+    controls::parse::parse(
+        agent_id,
+        response_id,
+        headers,
+        V2ResponseControlRequest {
+            turn_sequence,
+            expected_agent_revision,
+            command: V2ResponseControlCommand::Cancel {},
+        },
+    )
+}
 
 /// Retain the exact key and body after an uncertain reply. The cancellation and
 /// new input are one atomic admission, and retrying never creates another turn.
@@ -68,7 +87,7 @@ pub(super) async fn submit(
     auth: Auth,
     Path((agent_id, response_id)): Path<(String, String)>,
     headers: HeaderMap,
-    query: QueryResult,
+    query: controls::QueryResult,
     body: Result<Json<V2InterruptRequest>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
     let Ok(auth) = auth else {
@@ -78,11 +97,7 @@ pub(super) async fn submit(
         return error::unauthenticated();
     };
     if query.is_err() {
-        return error::field(
-            "query",
-            "controls_field_unsupported",
-            "This control endpoint accepts no query parameters.",
-        );
+        return controls::query_error();
     }
     let body = match body {
         Ok(Json(body)) => body,
@@ -112,20 +127,17 @@ pub(super) async fn submit(
             "Supply bounded nonempty text.",
         );
     }
-    let control = match controls::parse::parse(
+    let control = match parse_target(
         agent_id,
         response_id,
         &headers,
-        V2ResponseControlRequest {
-            turn_sequence: body.turn_sequence,
-            expected_agent_revision: body.expected_agent_revision,
-            command: V2ResponseControlCommand::Cancel {},
-        },
+        body.turn_sequence,
+        body.expected_agent_revision,
     ) {
         Ok(control) => control,
         Err(response) => return *response,
     };
-    match state
+    let result = state
         .commands
         .interrupt_with_message(
             &auth.context,
@@ -139,17 +151,23 @@ pub(super) async fn submit(
                 idempotency_key: control.idempotency_key,
             },
         )
-        .await
-    {
+        .await;
+    respond(result)
+}
+
+pub(super) fn respond(
+    result: Result<InterruptingMessageStatusView, TargetedControlError>,
+) -> Response {
+    match result {
         Ok(value) => (StatusCode::ACCEPTED, Json(V2Interruption::from(value))).into_response(),
-        Err(layer2_core::sandbox::agent_io::TargetedControlError::NotAdmitted) => error::error(
+        Err(TargetedControlError::NotAdmitted) => error::error(
             StatusCode::CONFLICT, "response_interrupt_not_admitted",
             "The original interruption was not admitted and its Agent revision is permanently stale. Observe again before creating a new intent.", None,
         ),
-        Err(layer2_core::sandbox::agent_io::TargetedControlError::CapabilityUnsupported) => error::error(
+        Err(TargetedControlError::CapabilityUnsupported) => error::error(
             StatusCode::UNPROCESSABLE_ENTITY, "capability_unsupported",
             "The observed Agent runtime does not support interruption.", None,
         ),
-        Err(layer2_core::sandbox::agent_io::TargetedControlError::Admission(value)) => controls::error::admission(value),
+        Err(TargetedControlError::Admission(value)) => controls::error::admission(value),
     }
 }

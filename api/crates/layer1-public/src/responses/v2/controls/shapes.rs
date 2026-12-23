@@ -209,12 +209,17 @@ impl From<TargetedControlStatusView> for V2ResponseControl {
     }
 }
 
-/// Observed runtime support is neither caller authorization nor a promise that
-/// the response/approval will still be active when a control is admitted.
+/// Observed support can change. Admission always checks current authority
+/// and whether the response or approval is still active.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct V2ResponseControlRuntimeSupport {
     pub cancel: bool,
     pub steer: bool,
+    /// Available for the observed active turn, caller and command store.
+    /// Treat absence as unsupported, including during a rolling upgrade.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[schema(required = false)]
+    pub send_now: bool,
     pub resolve_approval: bool,
 }
 
@@ -239,6 +244,7 @@ impl From<ResponseControlObservation> for V2ResponseControls {
             runtime_support: V2ResponseControlRuntimeSupport {
                 cancel: value.runtime_support.cancel,
                 steer: value.runtime_support.steer,
+                send_now: value.send_now,
                 resolve_approval: value.runtime_support.resolve_approval,
             },
         }

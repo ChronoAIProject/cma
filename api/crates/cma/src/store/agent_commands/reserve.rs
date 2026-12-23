@@ -35,6 +35,7 @@ pub(super) enum ReservationGuard<'a> {
         binding: &'a layer2_core::sandbox::agent_io::TargetedControlBinding,
         cancel: Option<&'a mongodb::bson::Document>,
         replacement: Option<&'a CommandReservation>,
+        queued: Option<&'a layer2_core::sandbox::agent_io::QueuedInterruptBinding>,
     },
 }
 
@@ -148,6 +149,9 @@ async fn apply_reservation(
     .await?
     {
         snapshot::InitialRead::Existing(existing) => {
+            if existing.contains_key("queued_interrupt") {
+                return Err(CommandLedgerError::IdempotencyConflict.into());
+            }
             return Ok((request.replay(records::read(&existing)?)?, None));
         }
         snapshot::InitialRead::Loaded {
@@ -492,6 +496,7 @@ async fn apply_reservation(
         binding,
         cancel,
         response_fence,
+        queued,
         ..
     } = guard
     {
@@ -503,6 +508,16 @@ async fn apply_reservation(
         );
         if let Some(cancel) = cancel {
             first.command.insert("turn_cancel", cancel.clone());
+        }
+        if let Some(queued) = queued {
+            if cancel.is_none() || replacement.is_none() {
+                return Err(CommandLedgerError::Corrupt.into());
+            }
+            first.command.insert(
+                "queued_interrupt",
+                crate::store::sandbox_mongo::record_bson(queued)
+                    .map_err(|_| CommandLedgerError::Corrupt)?,
+            );
         }
         Some(response_fence)
     } else {

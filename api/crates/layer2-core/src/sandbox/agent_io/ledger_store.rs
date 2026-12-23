@@ -48,6 +48,19 @@ pub trait AgentCommandStore: Send + Sync {
         Err(CommandLedgerError::Unavailable)
     }
 
+    fn supports_queued_interrupt(&self) -> bool {
+        false
+    }
+
+    /// Atomically consume the exact queued input and reserve its interruption
+    /// and priority successor. Replays must verify all three records.
+    async fn reserve_queued_interrupt(
+        &self,
+        _request: super::QueuedInterruptReservation,
+    ) -> Result<super::AdmittedQueuedInterrupt, CommandLedgerError> {
+        Err(CommandLedgerError::Unavailable)
+    }
+
     /// Atomic explicit-target admission; older store compositions fail closed.
     async fn reserve_targeted_control(
         &self,

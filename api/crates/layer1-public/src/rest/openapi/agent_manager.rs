@@ -161,6 +161,10 @@ const OPERATIONS: &[(&str, &[&str])] = &[
         &["post"],
     ),
     (
+        "/api/v2/agents/{agent_id}/responses/{response_id}/send-now",
+        &["post"],
+    ),
+    (
         "/api/v2/agents/{agent_id}/responses/{response_id}/queued-cancellation",
         &["get", "post"],
     ),
@@ -253,7 +257,7 @@ fn prune_tags(document: &mut Value) {
         existing.iter().find(|tag| tag["name"] == name).cloned().unwrap_or_else(|| {
             let description = match name.as_str() {
                 "responses v2" => "Durable Agent messages, streaming responses and conversation history",
-                "response controls v2" => "Observed-turn cancellation, steering, approvals and independent queued-input edits",
+                "response controls v2" => "Observed-turn cancellation, steering, approvals, queued-input edits and immediate interruption with saved input",
                 "agent events v2" => "Cursor-based Agent chronology snapshot and live events",
                 _ => "Agent Manager operations",
             };
