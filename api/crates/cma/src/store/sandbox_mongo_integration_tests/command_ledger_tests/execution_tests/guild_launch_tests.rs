@@ -25,6 +25,8 @@ use std::num::NonZeroU32;
 
 const WORKSPACE: &str = "gws_alpha";
 const TASK: &str = "Run the nightly task.";
+/// Where a stored command keeps the authority it was admitted under.
+const AUTHORITY: &str = "record.receipt.envelope.authorization.authority_id";
 
 fn limits(daily: u32, total: u32) -> GuildLaunchPolicy {
     GuildLaunchPolicy {
@@ -166,6 +168,53 @@ fn shares(store: &Arc<MongoSandboxStore>) -> Arc<GuildShareService> {
         Arc::new(AvailableAccounts),
         true,
     ))
+}
+
+/// A store handle over a world's records, with launches left as a
+/// deployment has them today, that keeps every question it puts to the
+/// database about the authority a stored command was admitted under.
+struct Watched {
+    store: MongoSandboxStore,
+    asked: Arc<Mutex<Vec<Document>>>,
+}
+
+impl Watched {
+    async fn open(world: &World) -> Self {
+        let uri = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let seen = asked.clone();
+        let mut options = ClientOptions::parse(&uri).await.unwrap();
+        options.command_event_handler = Some(EventHandler::callback(move |event| {
+            let CommandEvent::Started(event) = event else {
+                return;
+            };
+            if event
+                .command
+                .get_document("filter")
+                .is_ok_and(|filter| filter.contains_key(AUTHORITY))
+            {
+                seen.lock().unwrap().push(event.command);
+            }
+        }));
+        let client = Client::with_options(options).unwrap();
+        let store = MongoSandboxStore::open(&client, &world.name).await.unwrap();
+        Self { store, asked }
+    }
+
+    /// The questions asked since they were last taken.
+    fn asked(&self) -> Vec<Document> {
+        std::mem::take(&mut *self.asked.lock().unwrap())
+    }
+}
+
+/// How the single-transaction path answered.
+fn direct(outcome: Result<DirectPersonalCommandOutcome, CommandLedgerError>) -> String {
+    match outcome {
+        Ok(DirectPersonalCommandOutcome::Committed(_)) => "committed".into(),
+        Ok(DirectPersonalCommandOutcome::Fallback) => "fallback".into(),
+        Ok(DirectPersonalCommandOutcome::AccountDeletionInProgress) => "account deletion".into(),
+        Err(error) => format!("{error:?}"),
+    }
 }
 
 /// The owner's ready Agent, shared with a Guild workspace through the
@@ -389,6 +438,108 @@ impl World {
             use_key: key.into(),
         };
         (request, admission)
+    }
+
+    /// The owner's own command as the single-transaction path takes it,
+    /// with room in the queue for it.
+    async fn direct_request(
+        &self,
+        key: &str,
+        command: AgentCommand,
+    ) -> DirectPersonalCommandRequest {
+        let request = self.owner_request(key, command).await;
+        let confirmed: DirectAuthorityConfirmation =
+            Box::pin(async { Ok::<bool, CommandAuthorizationError>(true) });
+        DirectPersonalCommandRequest {
+            caller: self.owner.clone(),
+            actor: request.envelope.actor,
+            source_kind: request.envelope.source.kind,
+            agent_id: self.agent.id.clone(),
+            command: request.envelope.command,
+            command_id: request.envelope.command_id,
+            response_id: request.response_id,
+            request_fingerprint: request.envelope.request_fingerprint,
+            authorization: request.envelope.authorization,
+            key_sha256: request.key_sha256,
+            admitted_at: request.admitted_at,
+            queue_deadline: request.queue_deadline,
+            queue_capacity: MAX_COMMAND_QUEUE_CAPACITY,
+            authority_deadline: None,
+            claim: layer2_core::OperationClaim::new(
+                self.agent.owner.clone(),
+                "agent-command",
+                key,
+                [7; 32],
+                SystemTime::now() + Duration::from_secs(60),
+                Duration::from_secs(60),
+            ),
+            outcome: Vec::new(),
+            confirm_authority: Mutex::new(Some(confirmed)),
+            authority_is_current: Box::new(|| true),
+        }
+    }
+
+    /// Leaves three unfinished commands of this Agent that cannot be read
+    /// back and that Guild had no part in beginning `turn` with: one still
+    /// waiting, one that began `turn` under an authority that only looks
+    /// like a grant's, and one a grant's command left at another turn.
+    async fn unreadable_commands(&self, turn: u64) {
+        use crate::store::agent_commands::records;
+        use futures_util::TryStreamExt;
+        let turn = i64::try_from(turn).unwrap();
+        let row = |name: &str, status: &str, order: i64, record: Document| {
+            doc! {
+                "_id": format!("cmd_unreadable_{name}"),
+                "agent_id": self.agent.id.as_str(),
+                "status": status,
+                "scope": format!("unreadable:{name}"),
+                "key_sha256": name,
+                "agent_order": order,
+                "record": record,
+            }
+        };
+        let began = |authority: &str, turn: i64| {
+            doc! {
+                "receipt": {"envelope": {"authorization": {"authority_id": authority}}},
+                "work": {"dispatch": {"turn_sequence": turn}},
+            }
+        };
+        let granted = self.grant.command_authority().authority_id;
+        let commands = &self.process.store.agent_commands;
+        commands
+            .insert_many([
+                row("waiting", "queued", 9_000_001, doc! {}),
+                row(
+                    "lookalike",
+                    "running",
+                    9_000_002,
+                    began(&format!("personal:{granted}"), turn),
+                ),
+                row(
+                    "elsewhere",
+                    "running",
+                    9_000_003,
+                    began(&granted, turn + 1_000),
+                ),
+            ])
+            .await
+            .unwrap();
+        // Each is among the Agent's unfinished commands, and none reads.
+        let unfinished: Vec<Document> = commands
+            .find(doc! {
+                "agent_id": self.agent.id.as_str(),
+                "status": {"$in": records::UNFINISHED},
+            })
+            .await
+            .unwrap()
+            .try_collect()
+            .await
+            .unwrap();
+        let unreadable = unfinished
+            .iter()
+            .filter(|row| records::read(row).is_err())
+            .count();
+        assert_eq!(unreadable, 3);
     }
 
     /// Nothing began: no input reached the runtime, the Agent is as it
@@ -1188,6 +1339,164 @@ async fn a_turn_begun_for_guild_takes_no_more_input_but_can_be_interrupted() {
     );
     assert_eq!(world.agent_now().await.conversation.active_turn, Some(turn));
     assert_eq!(world.counted().await, (1, 1));
+
+    // Commands nothing can read change neither answer: the refusal is the
+    // same one, and the single-transaction path leaves it to the
+    // reservation without writing anything.
+    world.unreadable_commands(turn).await;
+    let before = world.commands().await;
+    let mut again = world.owner_request("steer-guild-again", steer()).await;
+    again.queue_capacity = MAX_COMMAND_QUEUE_CAPACITY;
+    assert_eq!(
+        store.reserve_command(again).await,
+        Err(CommandLedgerError::NotAdmissible)
+    );
+    assert_eq!(
+        direct(
+            store
+                .reserve_direct_personal_command(
+                    world.direct_request("steer-guild-direct", steer()).await
+                )
+                .await
+        ),
+        "fallback"
+    );
+    assert_eq!(world.commands().await, before);
+    world.discard().await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn an_owners_steer_is_decided_without_reading_any_command_back() {
+    let controls = [RuntimeCapability::Steer, RuntimeCapability::Interrupt];
+    let steer = || AgentCommand::Steer {
+        input: AgentInput::text("Do something else."),
+    };
+    let roomy = |mut request: CommandReservation| {
+        request.queue_capacity = MAX_COMMAND_QUEUE_CAPACITY;
+        request
+    };
+    let world =
+        World::with_capabilities("guild_launch_plain_steer", limits(5, 20), &controls).await;
+    let message = record(
+        world
+            .process
+            .store
+            .reserve_command(
+                world
+                    .owner_request("own-message", AgentCommand::message("Mine."))
+                    .await,
+            )
+            .await
+            .unwrap(),
+    );
+    world.process.work("replica-one", &message).await;
+    let turn = world.agent_now().await.conversation.active_turn.unwrap();
+    // A launch waits for a turn of its own behind the owner's.
+    world.admit("run-1").await.unwrap();
+
+    // Only a Steer at a running turn asks whether Guild began that turn,
+    // and it asks the database, once, for no more than whether such a
+    // command is there.
+    let watched = Watched::open(&world).await;
+    let created = |result: Result<CommandReservationResult, CommandLedgerError>| {
+        assert!(
+            matches!(result, Ok(CommandReservationResult::Created(_))),
+            "{result:?}"
+        );
+    };
+    created(
+        watched
+            .store
+            .reserve_command(roomy(
+                world
+                    .owner_request("another-message", AgentCommand::message("Then this."))
+                    .await,
+            ))
+            .await,
+    );
+    assert_eq!(watched.asked(), Vec::<Document>::new());
+    created(
+        watched
+            .store
+            .reserve_command(roomy(world.owner_request("steer-plain", steer()).await))
+            .await,
+    );
+    let asked = watched.asked();
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert_eq!(
+        asked[0].get_str("find").unwrap(),
+        watched.store.agent_commands.name()
+    );
+    assert_eq!(
+        asked[0].get_document("filter").unwrap(),
+        &doc! {
+            "agent_id": world.agent.id.as_str(),
+            "status": {"$in": crate::store::agent_commands::records::UNFINISHED},
+            "record.work.dispatch.turn_sequence": i64::try_from(turn).unwrap(),
+            AUTHORITY: {"$regex": "^\\Qguild-launch:\\E"},
+        }
+    );
+    assert_eq!(
+        asked[0].get_document("projection").unwrap(),
+        &doc! {"_id": 1}
+    );
+    assert_eq!(
+        asked[0]
+            .get("limit")
+            .and_then(|limit| limit.as_i64().or(limit.as_i32().map(i64::from)))
+            .map(i64::abs),
+        Some(1)
+    );
+    assert_eq!(
+        direct(
+            watched
+                .store
+                .reserve_direct_personal_command(
+                    world.direct_request("steer-direct", steer()).await
+                )
+                .await
+        ),
+        "committed"
+    );
+    assert_eq!(watched.asked().len(), 1);
+    created(
+        watched
+            .store
+            .reserve_command(roomy(
+                world
+                    .owner_request("interrupt-plain", AgentCommand::Interrupt)
+                    .await,
+            ))
+            .await,
+    );
+    assert_eq!(watched.asked(), Vec::<Document>::new());
+
+    // Commands of this Agent that nothing can read leave the owner's
+    // Steer as it was, on either path.
+    world.unreadable_commands(turn).await;
+    let before = world.commands().await;
+    created(
+        world
+            .process
+            .store
+            .reserve_command(roomy(world.owner_request("steer-plain-2", steer()).await))
+            .await,
+    );
+    assert_eq!(
+        direct(
+            world
+                .process
+                .store
+                .reserve_direct_personal_command(
+                    world.direct_request("steer-direct-2", steer()).await
+                )
+                .await
+        ),
+        "committed"
+    );
+    assert_eq!(world.commands().await, before + 2);
+    assert_eq!(world.agent_now().await.conversation.active_turn, Some(turn));
     world.discard().await;
 }
 

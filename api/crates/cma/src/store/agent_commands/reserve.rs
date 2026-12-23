@@ -585,33 +585,41 @@ async fn apply_reservation(
 
 /// Whether `command` would add input to a running turn that was begun for
 /// Guild. Such a turn stays the task Guild sent; it can still be interrupted.
+///
+/// Only a Steer against a running turn asks, and it asks the server one
+/// thing: whether an unfinished command admitted under a launch grant began
+/// that turn. No command row is read back, so a row that has nothing to do
+/// with Guild, readable or not, cannot change what the Steer does.
 pub(super) async fn steers_guild_turn(
     store: &MongoSandboxStore,
     agent: &Agent,
     command: &AgentCommand,
     session: &mut ClientSession,
-) -> Result<bool, ApplyError> {
+) -> mongodb::error::Result<bool> {
     let (AgentCommand::Steer { .. }, Some(turn)) = (command, agent.conversation.active_turn) else {
         return Ok(false);
     };
-    let mut rows = store
+    // A turn a stored command began is within range. Any other is not Guild's.
+    let Ok(turn) = i64::try_from(turn) else {
+        return Ok(false);
+    };
+    // Quoted, so the prefix is matched as it is written.
+    let granted = format!(
+        "^\\Q{}\\E",
+        layer2_core::sandbox::agent_io::GUILD_LAUNCH_AUTHORITY_PREFIX
+    );
+    Ok(store
         .agent_commands
-        .find(doc! {"agent_id": agent.id.as_str(), "status": {"$in": records::UNFINISHED}})
-        .session(&mut *session)
-        .await?;
-    while let Some(row) = rows.next(session).await.transpose()? {
-        let started = records::read(&row)?;
-        if started
-            .work
-            .dispatch
-            .as_ref()
-            .is_some_and(|dispatch| dispatch.turn_sequence == turn)
-            && !layer2_core::sandbox::agent_io::steerable(command, &started)
-        {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+        .find_one(doc! {
+            "agent_id": agent.id.as_str(),
+            "status": {"$in": records::UNFINISHED},
+            "record.work.dispatch.turn_sequence": turn,
+            "record.receipt.envelope.authorization.authority_id": {"$regex": granted},
+        })
+        .projection(doc! {"_id": 1})
+        .session(session)
+        .await?
+        .is_some())
 }
 
 fn next_order(

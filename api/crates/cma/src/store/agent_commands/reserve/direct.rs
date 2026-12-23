@@ -316,10 +316,12 @@ async fn apply_once(
     if loaded.waiting >= u64::from(reservation.queue_capacity) || loaded.command_id_exists {
         return Err(DirectError::Fallback);
     }
-    match super::steers_guild_turn(store, &agent, &reservation.envelope.command, session).await {
-        Ok(false) => {}
-        Ok(true) | Err(ApplyError::Domain(_)) => return Err(DirectError::Fallback),
-        Err(ApplyError::Driver(error)) => return Err(DirectError::Driver(error)),
+    // The one refusal this path leaves to the full reservation.
+    if super::steers_guild_turn(store, &agent, &reservation.envelope.command, session)
+        .await
+        .map_err(DirectError::Driver)?
+    {
+        return Err(DirectError::Fallback);
     }
     if matches!(reservation.envelope.command, AgentCommand::Message { .. }) {
         let Some(now) = layer2_core::seconds_from_rfc3339(&reservation.admitted_at) else {
