@@ -4,6 +4,8 @@
 //! stood when the owner decided. It only ever moves from active to ended.
 //! Work starts under it only as a message in the Agent's own command queue,
 //! and is counted where that message takes its turn.
+mod admission;
+mod authorizer;
 mod model;
 mod service;
 mod start;
@@ -12,6 +14,8 @@ mod uses;
 
 pub use super::GuildShareError;
 pub use crate::ids::{GuildLaunchGrantId, GuildLaunchUseId};
+pub use admission::{refusal, GuildLaunchService, GuildLaunchStartError};
+pub use authorizer::GuildLaunchCommandAuthorizer;
 pub use model::{
     GuildLaunchAccess, GuildLaunchEnd, GuildLaunchEndPhase, GuildLaunchEndReason, GuildLaunchGrant,
     GuildLaunchGrantState, GuildLaunchUsage, MAX_GRANT_SECONDS,

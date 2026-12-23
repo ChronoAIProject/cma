@@ -128,6 +128,21 @@ pub trait AgentCommandStore: Send + Sync {
         request: CommandReservation,
     ) -> Result<CommandReservationResult, CommandLedgerError>;
 
+    /// Reserve the one command a Guild launch grant admits. In the same
+    /// transaction the store must read the grant and its share again, refuse
+    /// unless the grant still covers the share and has not expired on the
+    /// store's own clock, advance the grant's admission fence, and record
+    /// the use: one for a run key, one unsettled for a share. A store that
+    /// cannot do all of that admits nothing. No other reservation may accept
+    /// a command that names a launch grant as its authority.
+    async fn reserve_guild_launch(
+        &self,
+        _request: CommandReservation,
+        _admission: &crate::guild_shares::launch::GuildLaunchAdmission,
+    ) -> Result<CommandReservationResult, CommandLedgerError> {
+        Err(CommandLedgerError::Unavailable)
+    }
+
     /// Unpinned append only. A store may validate same-turn progress against
     /// this authorized observation inside the transaction or stay strict.
     async fn reserve_retained_append(

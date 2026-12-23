@@ -207,8 +207,13 @@ fn a_refusal_before_any_command_is_a_settled_record_without_one() {
     let share = share();
     let grant = grant(&share, 0, 0);
     let at = "2026-12-23T12:00:00Z";
-    let refused =
-        GuildLaunchUse::refused(&share, Some(&grant), "run-1", "guild_launch_grant_expired", at);
+    let refused = GuildLaunchUse::refused(
+        &share,
+        Some(&grant),
+        "run-1",
+        "guild_launch_grant_expired",
+        at,
+    );
     refused.validate().unwrap();
     assert_eq!(refused.state, GuildLaunchUseState::Refused);
     assert!(!refused.state.open());

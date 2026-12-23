@@ -313,7 +313,7 @@ impl GuildShareService {
             .agents
             .facts(previous)
             .await?
-            .is_some_and(|facts| facts.presence != AgentPresence::Deleted && facts.turn_open))
+            .is_some_and(|facts| facts.holds_handover()))
     }
 }
 

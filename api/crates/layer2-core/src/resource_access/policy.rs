@@ -66,6 +66,8 @@ pub struct AccessDecision {
     pub revalidate_at: Option<SystemTime>,
     pub share_revisions: Vec<(String, u64)>,
     observations: Vec<super::ResourceAuthorityObservation>,
+    /// Issued for a Guild launch grant rather than to the owner in person.
+    guild_launch: bool,
 }
 
 impl AccessDecision {
@@ -331,6 +333,27 @@ impl AccessDecision {
         result
     }
 
+    /// What an owner's Guild launch grant carries: one message to the
+    /// owner's own Agent, or waking that Agent's Sandbox for it. It is the
+    /// owner's authority, handed on for this alone; no approval, control,
+    /// view or other management comes with it.
+    pub(crate) fn guild_launch(revive_parent: bool) -> Self {
+        let mut result = Self::empty();
+        result.capabilities.insert(if revive_parent {
+            ResourceCapability::ManageSandbox
+        } else {
+            ResourceCapability::Interact
+        });
+        result.independent = result.capabilities.clone();
+        result.observe_independent(super::ResourceAuthorizationBasis::PersonalOwner);
+        result.guild_launch = true;
+        result
+    }
+
+    pub(crate) fn is_guild_launch(&self) -> bool {
+        self.guild_launch
+    }
+
     fn empty() -> Self {
         Self {
             capabilities: BTreeSet::new(),
@@ -339,6 +362,7 @@ impl AccessDecision {
             revalidate_at: None,
             share_revisions: Vec::new(),
             observations: Vec::new(),
+            guild_launch: false,
         }
     }
 
