@@ -17,6 +17,7 @@ use GuildLaunchGrantState::{Active, Ended};
 
 const NOW: &str = "2026-12-23T10:00:00Z";
 const LATER: &str = "2026-12-23T11:00:00Z";
+const LATEST: &str = "2026-12-23T12:00:00Z";
 const IN_A_WEEK: &str = "2026-12-30T10:00:00Z";
 
 fn policy() -> GuildLaunchPolicy {
@@ -421,6 +422,8 @@ async fn any_change_to_the_share_ends_its_grant_for_good() {
         .unwrap();
     let second = ended(&second, ShareChanged, LATER);
     assert_eq!(launch.all(id).await, vec![second.clone(), first.clone()]);
+    // Grants given within one second order by id, so this one is given later.
+    launch.grants.set_now(LATEST);
     let third = launch.granted(&replaced, "key-3").await;
     assert_eq!(
         (third.agent_id.as_str(), third.mapping_version),
@@ -429,7 +432,7 @@ async fn any_change_to_the_share_ends_its_grant_for_good() {
 
     // Deleting the Agent closes the share, and with it the grant.
     launch.world.agents.erase("agt_b");
-    let third = ended(&third, ShareChanged, LATER);
+    let third = ended(&third, ShareChanged, LATEST);
     assert_eq!(launch.all(id).await, vec![third.clone(), second, first]);
     assert_eq!(launch.world.stored(id).await.state, GuildShareState::Closed);
     assert_eq!(
