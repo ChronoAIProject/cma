@@ -9,13 +9,17 @@ use axum::{
 use layer2_core::{
     account_deletion::{AccountDeletionError, AccountStanding},
     guild_shares::{
+        launch::{GuildLaunchGrantStore, GuildLaunchPolicy, InMemoryGuildLaunchGrantStore},
         AgentFacts, AgentPresence, GuildShare, GuildShareAgents, GuildShareId, GuildShareState,
         GuildShareStore, InMemoryGuildShareStore, MAX_AGENT_LINEAGE,
     },
     AgentId, Authorization, Capability, SubjectId,
 };
 use serde_json::{json, Value};
+use std::num::NonZeroU32;
 use tower::ServiceExt as _;
+
+mod launch;
 
 const OWNER: &str = "guild-owner";
 const STRANGER: &str = "guild-stranger";
@@ -127,12 +131,39 @@ async fn seeded(shares: Vec<GuildShare>) -> Arc<dyn GuildShareStore> {
 }
 
 fn router(store: Arc<dyn GuildShareStore>, admission: bool, erasing: bool) -> Router {
-    guild_shares_router(Arc::new(GuildShareService::new(
+    let grants = Arc::new(InMemoryGuildLaunchGrantStore::default());
+    launch_router(store, grants, launch_policy(), admission, erasing)
+}
+
+/// Launches on, with both limits configured.
+fn launch_policy() -> GuildLaunchPolicy {
+    GuildLaunchPolicy {
+        enabled: true,
+        daily_limit: NonZeroU32::new(5),
+        total_limit: NonZeroU32::new(20),
+    }
+}
+
+fn launch_router(
+    store: Arc<dyn GuildShareStore>,
+    grants: Arc<dyn GuildLaunchGrantStore>,
+    policy: GuildLaunchPolicy,
+    admission: bool,
+    erasing: bool,
+) -> Router {
+    let shares = Arc::new(GuildShareService::new(
         store,
         Arc::new(Agents),
         Arc::new(Standing { erasing }),
         admission,
-    )))
+    ));
+    let grants = Arc::new(GuildLaunchGrantService::new(
+        shares.clone(),
+        grants,
+        Arc::new(Standing { erasing }),
+        policy,
+    ));
+    guild_shares_router(shares, grants)
 }
 
 /// Gives whoever is authenticated a verified personal sign-in of their own.
@@ -156,7 +187,23 @@ async fn call(
     path: &str,
     body: Option<Value>,
 ) -> (StatusCode, Value, Option<String>) {
+    // Giving a launch grant needs a request key; the rest take none.
+    let key = (method == "POST" && path.ends_with("/launch-grants")).then_some("key-default");
+    send(router, subject, method, path, key, body).await
+}
+
+async fn send(
+    router: &Router,
+    subject: Option<&str>,
+    method: &str,
+    path: &str,
+    key: Option<&str>,
+    body: Option<Value>,
+) -> (StatusCode, Value, Option<String>) {
     let mut request = HttpRequest::builder().method(method).uri(path);
+    if let Some(key) = key {
+        request = request.header("idempotency-key", key);
+    }
     if body.is_some() {
         request = request.header(header::CONTENT_TYPE, "application/json");
     }
@@ -209,6 +256,24 @@ fn operations() -> Vec<(&'static str, String, Option<Value>)> {
             "POST",
             format!("/api/v1/guild-shares/{SHARE}/replace-agent"),
             Some(json!({"expected_version": 1, "agent_id": "agt_two"})),
+        ),
+        (
+            "GET",
+            format!("/api/v1/guild-shares/{SHARE}/launch-grants"),
+            None,
+        ),
+        (
+            "POST",
+            format!("/api/v1/guild-shares/{SHARE}/launch-grants"),
+            Some(launch::request(1, launch::EXPIRES)),
+        ),
+        (
+            "POST",
+            format!(
+                "/api/v1/guild-shares/{SHARE}/launch-grants/{}/revoke",
+                launch::GRANT
+            ),
+            None,
         ),
     ]
 }
@@ -467,7 +532,8 @@ pub(crate) async fn contract_scenario(name: &str) -> Option<Scenario> {
     } else {
         seeded(seeds).await
     };
-    let mut router = router(store, mode != "disabled", mode == "erasing");
+    let (grants, policy) = launch::contract_records(mode).await;
+    let mut router = launch_router(store, grants, policy, mode != "disabled", mode == "erasing");
     if mode == "binding" {
         router = router.layer(Extension(AuthMethod::BindingKey {
             binding_id: "binding-fixture".into(),

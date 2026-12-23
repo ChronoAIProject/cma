@@ -10,4 +10,10 @@ export const guildShareDispatch: Record<string, Dispatch> = {
     c.client.guildShares.restore(c.param('id'), c.body),
   'POST /api/v1/guild-shares/{id}/replace-agent': (c) =>
     c.client.guildShares.replaceAgent(c.param('id'), c.body),
+  'GET /api/v1/guild-shares/{id}/launch-grants': (c) =>
+    c.client.guildShares.launchGrants(c.param('id'), c.options),
+  'POST /api/v1/guild-shares/{id}/launch-grants': (c) =>
+    c.client.guildShares.grantLaunch(c.param('id'), c.body, c.command),
+  'POST /api/v1/guild-shares/{id}/launch-grants/{grant_id}/revoke': (c) =>
+    c.client.guildShares.revokeLaunchGrant(c.param('id'), c.param('grant_id')),
 };

@@ -292,8 +292,6 @@ impl MongoSandboxStore {
         MongoGuildShareStore::handles(&self.guild_share_database())
     }
 
-    // No interface gives a launch grant yet.
-    #[allow(dead_code)]
     pub(crate) fn guild_launch_grants(&self) -> MongoGuildLaunchGrantStore {
         MongoGuildLaunchGrantStore::handles(&self.guild_share_database())
     }

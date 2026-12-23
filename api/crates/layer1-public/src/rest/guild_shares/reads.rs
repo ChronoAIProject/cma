@@ -8,8 +8,8 @@ const DEFAULT_PAGE: usize = 50;
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct PageParams {
-    limit: Option<usize>,
-    cursor: Option<String>,
+    pub(super) limit: Option<usize>,
+    pub(super) cursor: Option<String>,
 }
 
 /// List the caller's Guild shares in every state, in share id order.

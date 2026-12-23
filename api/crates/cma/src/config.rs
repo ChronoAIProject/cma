@@ -182,8 +182,6 @@ pub struct Config {
     pub(crate) account_erasure_transaction_drain_seconds: u64,
     pub(crate) global_sandbox_limit: u16,
     pub(crate) public_owner_sandbox_limit: Option<std::num::NonZeroU16>,
-    // No interface gives a launch grant yet.
-    #[allow(dead_code)]
     pub(crate) guild_launch: layer2_core::guild_shares::launch::GuildLaunchPolicy,
     pub(crate) agent_log_fleet_percent: u8,
     pub(crate) bounded_admission_agents: Vec<layer2_core::AgentId>,
