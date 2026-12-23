@@ -1,5 +1,4 @@
-import { ApiError } from '@cma/client';
-import { readRetryDelay } from '../../agent/transport/readRetry';
+import { ApiError, retryDelay } from '@cma/client';
 
 interface ReadCooldown {
   readonly owner?: string;
@@ -48,7 +47,7 @@ export async function readWithConnectionCooldown<Value>(
   } catch (error) {
     if (!signal.aborted && error instanceof ApiError && error.isRetryable) {
       state.failures += 1;
-      const until = performance.now() + readRetryDelay(error, state.failures);
+      const until = performance.now() + retryDelay(error, state.failures, 'read');
       if (until >= state.until) {
         state.until = until;
         state.error = error;

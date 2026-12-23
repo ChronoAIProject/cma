@@ -1,4 +1,11 @@
-import { createRequestCancellation, ApiError, RequestAborted, TransportError } from '@cma/client';
+import {
+  createRequestCancellation,
+  ApiError,
+  RequestAborted,
+  serverDelay,
+  TransportError,
+  waitForDelay,
+} from '@cma/client';
 import { AgentFileError } from './agentFiles';
 
 export interface ReadRetryMetadata {
@@ -17,7 +24,6 @@ interface Floors {
 const clients = new WeakMap<object, Floors>();
 const received = new WeakMap<object, number>();
 const observing = new WeakMap<AbortSignal, (at: number) => void>();
-const MAX_DELAY = 2_147_483_647;
 
 function scope(client: object): Floors {
   let value = clients.get(client);
@@ -36,8 +42,7 @@ export function observeRetryAfter(
   delay: number | undefined,
   signal?: AbortSignal,
 ): number | undefined {
-  if (delay === undefined || !Number.isSafeInteger(delay) || delay <= 0 || delay > MAX_DELAY)
-    return undefined;
+  if (delay === undefined) return undefined;
   const at = performance.now() + delay;
   if (signal) observing.get(signal)?.(at);
   return at;
@@ -60,36 +65,10 @@ function deadline(error: unknown): number {
   if (received.has(error)) return received.get(error)!;
   if (!(error instanceof ApiError || error instanceof AgentFileError)) return 0;
   const problem = metadata(error);
-  const delay = error.retryAfterMs;
-  const at = problem
-    ? (problem.retryAt ?? 0)
-    : typeof delay === 'number' && Number.isSafeInteger(delay) && delay > 0 && delay <= MAX_DELAY
-      ? performance.now() + delay
-      : 0;
+  const delay = serverDelay(error);
+  const at = problem ? (problem.retryAt ?? 0) : delay === undefined ? 0 : performance.now() + delay;
   received.set(error, at);
   return at;
-}
-
-function wait(milliseconds: number, signal: AbortSignal): Promise<void> {
-  signal.throwIfAborted();
-  return new Promise((resolve, reject) => {
-    const finish = () => {
-      clearTimeout(timer);
-      signal.removeEventListener('abort', abort);
-    };
-    const abort = () => {
-      finish();
-      reject(signal.reason);
-    };
-    const timer = setTimeout(
-      () => {
-        finish();
-        resolve();
-      },
-      Math.min(MAX_DELAY, Math.ceil(milliseconds)),
-    );
-    signal.addEventListener('abort', abort, { once: true });
-  });
 }
 
 /** Timing only, shared across live callers. Each run dispatches at most one read. */
@@ -102,7 +81,7 @@ export function readGate(client: object, resourceKey: string) {
         const remaining =
           Math.max(floors.entries.get(resourceKey) ?? 0, floors.overflow) - performance.now();
         if (remaining <= 0) break;
-        await wait(remaining, signal);
+        await waitForDelay(remaining, signal);
       }
       signal.throwIfAborted();
       const request = createRequestCancellation();

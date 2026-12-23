@@ -1,3 +1,4 @@
+import { waitUntil } from '@cma/client';
 import { focusManager, type QueryClient } from '@tanstack/react-query';
 import { clearResourceRefusals } from './resourceRefusal';
 
@@ -52,28 +53,12 @@ export async function waitForRetryFloor(client: QueryClient, scope: string, sign
     signal.throwIfAborted();
     // Return the current floor so settlement can clear only the one this read observed.
     const observed = retryFloor(client, scope);
-    const delay = (observed?.retryAt ?? 0) - Date.now();
-    if (delay <= 0) return observed;
-    await waitForRetryDeadline(delay, signal);
+    if (!observed || observed.retryAt <= Date.now()) return observed;
+    await waitUntil(observed.retryAt, signal);
     // A queued poll can reach its deadline after the page hides. Recheck the
     // floor after returning to the foreground because it may have changed.
     if (!focusManager.isFocused()) await waitForRetryFocus(signal);
   }
-}
-
-export function waitForRetryDeadline(delay: number, signal: AbortSignal) {
-  signal.throwIfAborted();
-  return new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(() => {
-      signal.removeEventListener('abort', abort);
-      resolve();
-    }, delay);
-    function abort() {
-      clearTimeout(timer);
-      reject(signal.reason);
-    }
-    signal.addEventListener('abort', abort, { once: true });
-  });
 }
 
 export function waitForRetryFocus(signal: AbortSignal) {

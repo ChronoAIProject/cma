@@ -1,11 +1,10 @@
 import { useMemo, useReducer } from 'react';
-import { ApiError } from '@cma/client';
+import { ApiError, MAX_RETRY_DELAY_MS, retryDelay, serverDelay } from '@cma/client';
 import { connectionClient } from './client';
 import type { useConnectionWizardRead } from '../data/connections/transientRead';
 import type { WizardProps } from './ConnectionWizard.types';
 
 export const POLL_MS = 2000;
-const MAX_RETRY_DELAY_MS = 2_147_483_647;
 
 export function useConnectionRetry(
   { target, client = connectionClient, expectedOwner, forceSubscription = false }: WizardProps,
@@ -41,23 +40,16 @@ function createConnectionRetry(notify: () => void) {
     },
     record(cause: unknown) {
       if (!(cause instanceof ApiError) || ![429, 502, 503, 504].includes(cause.status)) return;
-      const delay = cause.retryAfterMs;
-      if (
-        typeof delay === 'number' &&
-        Number.isSafeInteger(delay) &&
-        delay > 0 &&
-        delay <= MAX_RETRY_DELAY_MS
-      ) {
-        const deadline = performance.now() + delay;
-        if (deadline > notBefore) {
-          notBefore = deadline;
-          notify();
-        }
+      const delay = serverDelay(cause);
+      if (delay === undefined) return;
+      const deadline = performance.now() + delay;
+      if (deadline > notBefore) {
+        notBefore = deadline;
+        notify();
       }
     },
     delay(failures: number) {
-      const localBackoffMs = Math.min(POLL_MS * 2 ** failures, 15000);
-      return Math.min(MAX_RETRY_DELAY_MS, Math.max(localBackoffMs, remaining()));
+      return Math.max(retryDelay(undefined, failures + 1, 'connect'), remaining());
     },
   };
 }
