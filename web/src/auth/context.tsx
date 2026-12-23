@@ -2,7 +2,6 @@ import { createRequestCancellation } from '@cma/client';
 import { useReadAuthorityLifetime } from './useReadAuthorityLifetime';
 import { subscribeToPageFocus } from '../data/pageFocus';
 import {
-  createContext,
   useCallback,
   useContext,
   useEffect,
@@ -12,6 +11,7 @@ import {
   type ReactNode,
 } from 'react';
 import { flushSync } from 'react-dom';
+import { AuthContext, type AuthContextValue } from './identity';
 import type { AuthProvider, AuthState, SignInOptions } from './types';
 import {
   accountManualRetryCooldownMs,
@@ -40,19 +40,6 @@ import {
   readSignOutNotice,
   SIGN_OUT_NOTICE_KEY,
 } from './signOutNotice';
-
-interface AuthContextValue {
-  readonly state: AuthState;
-  readonly outage: Extract<AuthState, { status: 'error' }> | undefined;
-  readonly retryAt: number | undefined;
-  readonly sessionReadSignal: AbortSignal;
-  readonly explicitlySignedOut: boolean;
-  readonly retry: () => void;
-  readonly signIn: (returnTo?: string, options?: SignInOptions) => Promise<void>;
-  readonly signOut: (confirm?: boolean) => Promise<void>;
-}
-
-const AuthContext = createContext<AuthContextValue | null>(null);
 
 const SILENT_SIGN_IN_TIMEOUT_MS = 10000;
 const MAX_RETRY_DELAY_MS = 2_147_483_647;
@@ -500,26 +487,10 @@ export function useSignIn() {
   return useContext(AuthContext)?.signIn;
 }
 
-export function useIdentityUncertain(): boolean {
-  const value = useContext(AuthContext);
-  return value !== null && (value.outage !== undefined || value.state.status !== 'authenticated');
-}
-
-/** Account identity for optional owner controls; absent outside an authenticated shell. */
-export function useAuthenticatedSubject(): string | undefined {
-  const value = useContext(AuthContext);
-  return value?.state.status === 'authenticated' ? value.state.user.id : undefined;
-}
-
 /** The server supplies the provider link only to a verified personal account. */
 export function useModelCreditsManagementUrl(): string | undefined {
   const value = useContext(AuthContext);
   return value?.state.status === 'authenticated' && value.outage === undefined
     ? value.state.user.modelCreditsManagementUrl
     : undefined;
-}
-
-/** Access to background reads backed by the current same-origin session. */
-export function useSessionReadSignal(): AbortSignal | undefined {
-  return useContext(AuthContext)?.sessionReadSignal;
 }

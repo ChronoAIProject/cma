@@ -1,7 +1,8 @@
 import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AuthContextProvider, useAuthenticatedSubject } from '../auth/context';
+import { AuthContextProvider } from '../auth/context';
+import { useAuthenticatedSubject } from '../auth/identity';
 import { createNyxidAuthProvider } from '../auth/nyxid';
 import type { AgentTranscript } from '../api/types';
 import { conversationFromTranscript, foldAgentEvent, foldLiveEvent } from './conversation';

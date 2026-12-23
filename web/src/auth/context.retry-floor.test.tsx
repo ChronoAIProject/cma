@@ -1,7 +1,8 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
-import { AuthContextProvider, useAuth, useIdentityUncertain } from './context';
+import { AuthContextProvider, useAuth } from './context';
+import { useIdentityUncertain } from './identity';
 import { IdentityError, IdentityNotice } from './IdentityNotice';
 import { createNyxidAuthProvider } from './nyxid';
 import type { AuthProvider, AuthState } from './types';

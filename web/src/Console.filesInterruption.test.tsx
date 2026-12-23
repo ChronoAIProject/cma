@@ -3,7 +3,8 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { beforeAll, expect, it, vi } from 'vitest';
 import { AgentFileError, fileBase64, type AgentFilesClient } from './api/agentFiles';
-import { AuthContextProvider, useAuthenticatedSubject } from './auth/context';
+import { AuthContextProvider } from './auth/context';
+import { useAuthenticatedSubject } from './auth/identity';
 import type { AuthProvider, AuthState } from './auth/types';
 import { QueryIdentityProvider, ReadRuntimeProvider } from './data/QueryIdentityProvider';
 import { FileSaveProvider } from './data/agentFiles/save';
