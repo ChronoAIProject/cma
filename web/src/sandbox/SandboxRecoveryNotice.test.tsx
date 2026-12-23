@@ -144,7 +144,7 @@ it('does not reuse a historical OOM as the cause of a later manual resume', () =
       }}
     />,
   );
-  expect(screen.getByRole('status')).toHaveTextContent('Resuming — about 30 seconds');
+  expect(screen.getByRole('status')).toHaveTextContent('Resuming — this can take a few minutes');
   expect(screen.queryByText(/ran out of memory/)).not.toBeInTheDocument();
 });
 
@@ -233,7 +233,7 @@ it('cannot carry a success notice across Sandbox identities and cancels timers o
 it('supports older responses without interruption metadata and exposes details without writing', () => {
   const onDetails = vi.fn();
   render(<SandboxRecoveryNotice sandbox={sandboxFixture('reviving')} onDetails={onDetails} />);
-  expect(screen.getByRole('status')).toHaveTextContent('Resuming — about 30 seconds');
+  expect(screen.getByRole('status')).toHaveTextContent('Resuming — this can take a few minutes');
   expect(screen.getByText('Waiting for the next recorded recovery stage')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Sandbox details' }));
   expect(onDetails).toHaveBeenCalledOnce();
@@ -314,7 +314,7 @@ it('shows recorded retained recovery after an ordinary pause and waits for a fre
     },
   };
   view.rerender(<SandboxRecoveryNotice sandbox={resuming} />);
-  expect(screen.getByRole('status')).toHaveTextContent('Resuming — about 30 seconds');
+  expect(screen.getByRole('status')).toHaveTextContent('Resuming — this can take a few minutes');
   expect(screen.getByText('Operation in progress')).toBeInTheDocument();
   expect(screen.queryByText(/ran out of memory|internal error/)).not.toBeInTheDocument();
   act(() => vi.advanceTimersByTime(300_000));
