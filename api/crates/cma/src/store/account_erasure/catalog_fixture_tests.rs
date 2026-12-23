@@ -66,6 +66,7 @@ fn fixtures(subject: &str, suffix: &str) -> Vec<(&'static str, Document)> {
         "agent_reuse_bindings",
         "event_worker_profiles",
         "event_worker_profile_revisions",
+        "guild_shares",
         "provider_binding_preparations",
         "sandbox_usage",
         "sandbox_usage_events",

@@ -107,6 +107,11 @@ generated_id!(
 generated_id!(PlacementId, "plc_", "Identifier of a Trigger placement.");
 generated_id!(LaunchId, "lch_", "Identifier of a Trigger Launch.");
 generated_id!(
+    GuildShareId,
+    "gsh_",
+    "Lasting identifier of one Agent shared with one Guild workspace."
+);
+generated_id!(
     ServiceHandoffId,
     "hnd_",
     "Identifier of a service-connection handoff."

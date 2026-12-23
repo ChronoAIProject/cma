@@ -30,6 +30,7 @@ pub mod event;
 mod event_kinds;
 pub mod gateway_interactions;
 pub mod gateway_records;
+pub mod guild_shares;
 pub mod ids;
 pub mod inventory;
 pub mod legal_consent;
