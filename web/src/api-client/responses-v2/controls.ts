@@ -34,7 +34,10 @@ export async function observeControls(
   response: string,
   options: OperationOptions,
 ) {
-  const result = await read(config, path(agent, response), v2ResponseControls, options);
+  const result = await read(config, path(agent, response), v2ResponseControls, {
+    ...options,
+    headers: { Prefer: 'cma-send-now' },
+  });
   if (
     result.response.receipt.agent_id !== agent ||
     result.response.receipt.response_id !== response
@@ -107,7 +110,7 @@ export async function lookupControlReceipt(
   return result;
 }
 
-function controlKeyHeaders(value: string | undefined) {
+export function controlKeyHeaders(value: string | undefined) {
   try {
     const key = controlIdentifier(value);
     const headers = new Headers({ 'Idempotency-Key': key });

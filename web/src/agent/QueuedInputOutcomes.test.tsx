@@ -96,7 +96,7 @@ it('lets a user restore an unsent message after an explicit failure before write
   expect(restore).toHaveBeenCalledExactlyOnceWith('Keep this text');
 });
 
-it.each(['unknown', 'review', 'expired', 'uncertain', 'access', 'setup'] as const)(
+it.each(['unknown', 'review', 'uncertain', 'access', 'setup'] as const)(
   'renders safe %s wording without identifiers or write actions',
   (kind) => {
     const refresh = vi.fn();

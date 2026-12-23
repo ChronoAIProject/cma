@@ -7,6 +7,23 @@ use crate::sandbox::Agent;
 
 const SAVED: &str = "saved follow-up\nwith a second line";
 
+impl InMemorySandboxStore {
+    pub(in crate::sandbox) fn set_queued_command_times_for_test(
+        &self,
+        id: &AgentCommandId,
+        admitted_at: String,
+        queue_deadline: String,
+    ) {
+        let mut state = self.lock();
+        let record = state.agent_commands.get_mut(id).unwrap();
+        assert_eq!(record.status, AgentResponseStatus::Queued);
+        assert_eq!(record.work, CommandWorkState::default());
+        record.receipt.admitted_at = admitted_at;
+        record.queue_deadline = queue_deadline;
+        record.validate().unwrap();
+    }
+}
+
 fn message_for(control: &CommandReservation, body: AgentCommand) -> CommandReservation {
     let mut message = control.clone();
     message.envelope.command_id = AgentCommandId::generate();

@@ -31,7 +31,7 @@ impl AgentCommandService {
         actor: &AgentActor,
         source: &QueuedCancellationTarget,
         turn_sequence: u64,
-    ) -> Result<AgentCommand, TargetedControlError> {
+    ) -> Result<(AgentCommand, String), TargetedControlError> {
         if !self.store.supports_queued_interrupt() {
             return Err(TargetedControlError::CapabilityUnsupported);
         }
@@ -68,7 +68,10 @@ impl AgentCommandService {
         }
         // A prior success has already cancelled this input. Defer mutable
         // source checks until both permanent keys have been compared.
-        Ok(priority_message(&record, turn_sequence)?)
+        Ok((
+            priority_message(&record, turn_sequence)?,
+            record.queue_deadline,
+        ))
     }
 
     pub(in crate::sandbox::agent_io) async fn reserve_queued_successor(
