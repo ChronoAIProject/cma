@@ -259,7 +259,7 @@ fn authorized(status: &Document, database: &str) -> Result<(), &'static str> {
 
 /// Both schema steps have completed and this credential can use every
 /// collection they created.
-async fn ready(database: &Database) -> Result<(), &'static str> {
+pub(super) async fn ready(database: &Database) -> Result<(), &'static str> {
     if !super::migrations::guild_shares::inspect(database)
         .await?
         .is_empty()

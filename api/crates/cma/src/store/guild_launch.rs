@@ -270,6 +270,9 @@ impl GuildLaunchGrantStore for MongoGuildLaunchGrantStore {
 }
 
 #[cfg(test)]
+#[path = "guild_launch_authority_tests.rs"]
+pub(super) mod authority_tests;
+#[cfg(test)]
 #[path = "guild_launch_mongo_tests.rs"]
 mod mongo_tests;
 #[cfg(test)]

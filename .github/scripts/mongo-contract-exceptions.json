@@ -119,6 +119,10 @@
     "kind": "fixture",
     "reason": "Requires enforced Mongo authorization so a denied transactionLifetimeLimitSeconds read is a real refusal; selected by authenticated-mongo-contract.sh."
   },
+  "store::isolation::tests::real_guild_stores_work_under_the_exact_runtime_grant": {
+    "kind": "fixture",
+    "reason": "Requires enforced Mongo authorization so the runtime role's grants on the Guild collections are real; selected by authenticated-mongo-contract.sh."
+  },
   "store::isolation::tests::real_measured_custody_role_can_be_added_and_revoked_with_capture_off": {
     "kind": "fixture",
     "reason": "Requires the authenticated disposable service Mongo fixture. The authenticated Mongo contract runner selects this test."
