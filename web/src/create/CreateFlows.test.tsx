@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AuthContextProvider } from '../auth/context';
+import { tabCleanup } from '../tabCleanup';
 import { useAuthenticatedSubject } from '../auth/identity';
 import { clearSignedOutTab } from '../auth/tabRecovery';
 import { PUBLIC_USER } from '../test/public';
@@ -25,7 +26,7 @@ afterEach(() => vi.restoreAllMocks());
 
 describe('Sandbox creation', () => {
   it('offers the same unresolved Sandbox request after the owner returns', async () => {
-    clearSignedOutTab();
+    clearSignedOutTab(tabCleanup);
     const user = userEvent.setup();
     let owner = 'owner';
     const createSandbox = vi
@@ -48,6 +49,7 @@ describe('Sandbox creation', () => {
     const open = () =>
       render(
         <AuthContextProvider
+          tabCleanup={tabCleanup}
           provider={{
             current: async () => ({ status: 'authenticated', user: { ...PUBLIC_USER, id: owner } }),
             signIn: vi.fn(),
@@ -82,7 +84,7 @@ describe('Sandbox creation', () => {
     expect(createSandbox.mock.calls[1]?.[0]).toEqual(original[0]);
     expect(createSandbox.mock.calls[1]?.[1].idempotencyKey).toBe(original[1].idempotencyKey);
     returned.unmount();
-    clearSignedOutTab();
+    clearSignedOutTab(tabCleanup);
   });
 
   it('requires verbatim foreign command/environment review and sends the exact revision digest', async () => {

@@ -2,6 +2,7 @@ import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AuthContextProvider } from '../auth/context';
+import { tabCleanup } from '../tabCleanup';
 import { useAuthenticatedSubject } from '../auth/identity';
 import { createNyxidAuthProvider } from '../auth/nyxid';
 import type { AgentTranscript } from '../api/types';
@@ -130,7 +131,7 @@ async function renderCreditsRecovery(
     ),
   );
   render(
-    <AuthContextProvider provider={createNyxidAuthProvider()}>
+    <AuthContextProvider tabCleanup={tabCleanup} provider={createNyxidAuthProvider()}>
       <SignedInSubject />
       <MessageStream conversation={conversation} onApproval={vi.fn()} />
     </AuthContextProvider>,

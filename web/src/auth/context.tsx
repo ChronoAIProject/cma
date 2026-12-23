@@ -32,7 +32,7 @@ import { retainPreparationDraftOwner } from '../state/preparationDraftIdentity';
 import { releaseNavigationGuard } from '../routing/navigationGuard';
 import { retainFatherDraftForSignIn } from '../bots/fatherDraft';
 import { handoffGeneration, suspendVerifiedHandoffOwner } from '../state/verifiedHandoff';
-import { clearSignedOutTab, retainVerifiedTabOwner } from './tabRecovery';
+import { clearSignedOutTab, retainVerifiedTabOwner, type TabCleanup } from './tabRecovery';
 import {
   consumeConfirmedSignOut,
   isSignOutNotice,
@@ -51,9 +51,11 @@ function hasNewSignOut(previous: string | null): boolean {
 
 export function AuthContextProvider({
   provider,
+  tabCleanup,
   children,
 }: {
   readonly provider: AuthProvider;
+  readonly tabCleanup: TabCleanup;
   readonly children: ReactNode;
 }) {
   const [state, setState] = useState<AuthState>({ status: 'checking' });
@@ -80,7 +82,7 @@ export function AuthContextProvider({
   const retry = useCallback(() => refreshRef.current(), []);
 
   useEffect(() => {
-    if (consumeConfirmedSignOut()) clearSignedOutTab();
+    if (consumeConfirmedSignOut()) clearSignedOutTab(tabCleanup);
     // Guards against a resolved promise landing after unmount, which React 19
     // StrictMode makes routine by running effects twice in development.
     let live = true;
@@ -142,7 +144,7 @@ export function AuthContextProvider({
         setOutage(undefined);
         setState({ status: 'anonymous' });
         allowSessionReads(false);
-        clearSignedOutTab();
+        clearSignedOutTab(tabCleanup);
       };
       if (synchronous) flushSync(invalidate);
       else invalidate();
@@ -164,7 +166,7 @@ export function AuthContextProvider({
       applyRetryFloor(next);
       if (next.status === 'authenticated') {
         if (last.status === 'authenticated' && last.user.id !== next.user.id) retire();
-        retainVerifiedTabOwner(next.user.id);
+        retainVerifiedTabOwner(next.user.id, tabCleanup);
       } else if (next.status === 'anonymous') {
         suspendVerifiedHandoffOwner();
         releaseNavigationGuard();
@@ -361,7 +363,7 @@ export function AuthContextProvider({
       accountWatch?.dispose();
       unsubscribeVisibility?.();
     };
-  }, [provider, allowSessionReads, suspend, confirm, retire]);
+  }, [provider, tabCleanup, allowSessionReads, suspend, confirm, retire]);
 
   const signInGeneration = handoffGeneration();
   const signIn = useCallback(
@@ -391,7 +393,7 @@ export function AuthContextProvider({
         if (next.status === 'authenticated') {
           signedOut.current = false;
           setExplicitlySignedOut(false);
-          retainVerifiedTabOwner(next.user.id);
+          retainVerifiedTabOwner(next.user.id, tabCleanup);
         } else if (next.status === 'anonymous') {
           suspendVerifiedHandoffOwner();
           retainPreparationDraftOwner();
@@ -409,7 +411,7 @@ export function AuthContextProvider({
         if (version === currentRead.current) resume(next);
       }
     },
-    [provider, allowSessionReads, signInGeneration, state.status],
+    [provider, tabCleanup, allowSessionReads, signInGeneration, state.status],
   );
 
   const signOut = useCallback(
@@ -432,7 +434,7 @@ export function AuthContextProvider({
         if (version !== currentRead.current) return;
         // A failed or ambiguous logout must retain the owner's recovery records.
         // Confirmed logout clears them before the provider can leave this page.
-        clearSignedOutTab();
+        clearSignedOutTab(tabCleanup);
         complete?.();
         signOutNotice.current = readSignOutNotice();
         signedOut.current = true;
@@ -457,7 +459,7 @@ export function AuthContextProvider({
         });
       }
     },
-    [provider, allowSessionReads],
+    [provider, tabCleanup, allowSessionReads],
   );
 
   const value = useMemo<AuthContextValue>(

@@ -95,15 +95,23 @@ const outage: AuthState = {
 /** Load the application modules as a new document would, with nothing held in memory. */
 async function openTab(initial: AuthState) {
   vi.resetModules();
-  const [{ AuthContextProvider, useAuth }, documents, recovery, notices, reports, connections] =
-    await Promise.all([
-      import('./context'),
-      import('../state/documents'),
-      import('../state/agentRecovery'),
-      import('../state/deletionNotice'),
-      import('../data/reportCache'),
-      import('../connections/preparation'),
-    ]);
+  const [
+    { AuthContextProvider, useAuth },
+    { tabCleanup },
+    documents,
+    recovery,
+    notices,
+    reports,
+    connections,
+  ] = await Promise.all([
+    import('./context'),
+    import('../tabCleanup'),
+    import('../state/documents'),
+    import('../state/agentRecovery'),
+    import('../state/deletionNotice'),
+    import('../data/reportCache'),
+    import('../connections/preparation'),
+  ]);
   const current = vi.fn<() => Promise<AuthState>>().mockResolvedValue(initial);
   const signOut = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
   function View() {
@@ -117,7 +125,10 @@ async function openTab(initial: AuthState) {
     );
   }
   const view = render(
-    <AuthContextProvider provider={{ current, signIn: async () => {}, signOut }}>
+    <AuthContextProvider
+      tabCleanup={tabCleanup}
+      provider={{ current, signIn: async () => {}, signOut }}
+    >
       <View />
     </AuthContextProvider>,
   );
