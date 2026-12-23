@@ -1,4 +1,6 @@
-//! Owner management of Guild shares. The rules live in Layer 2.
+//! Owner management of Guild shares and their launch grants. The rules live
+//! in Layer 2.
+mod launch_grants;
 mod reads;
 mod shapes;
 #[cfg(test)]
@@ -15,9 +17,14 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
+pub(crate) use launch_grants::{
+    GrantGuildLaunchRequest, GuildLaunchAccessView, GuildLaunchEndPhaseView,
+    GuildLaunchEndReasonView, GuildLaunchEndView, GuildLaunchGrantPage, GuildLaunchGrantStateView,
+    GuildLaunchGrantView,
+};
 use layer2_core::{
     account_deletion::OwnerSessionAuthority,
-    guild_shares::{GuildShareError, GuildShareService},
+    guild_shares::{launch::GuildLaunchGrantService, GuildShareError, GuildShareService},
 };
 pub(crate) use shapes::*;
 use std::sync::Arc;
@@ -25,7 +32,10 @@ use std::sync::Arc;
 const OWNER_SESSION_REQUIRED: &str = "guild_share_owner_session_required";
 const MAX_BODY_BYTES: usize = 16 * 1024;
 
-pub fn guild_shares_router(service: Arc<GuildShareService>) -> Router {
+pub fn guild_shares_router(
+    service: Arc<GuildShareService>,
+    grants: Arc<GuildLaunchGrantService>,
+) -> Router {
     Router::new()
         .route(
             "/api/v1/guild-shares",
@@ -38,10 +48,11 @@ pub fn guild_shares_router(service: Arc<GuildShareService>) -> Router {
             "/api/v1/guild-shares/{id}/replace-agent",
             post(writes::replace_agent),
         )
+        .with_state(service)
+        .merge(launch_grants::routes(grants))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .layer(axum::middleware::from_fn(personal_owner))
         .layer(axum::middleware::map_response(private_no_store))
-        .with_state(service)
 }
 
 /// A share speaks for a person, so only that person's verified sign-in may
@@ -126,7 +137,10 @@ impl IntoResponse for GuildShareProblem {
         writes::create,
         writes::cancel,
         writes::restore,
-        writes::replace_agent
+        writes::replace_agent,
+        launch_grants::list,
+        launch_grants::grant,
+        launch_grants::revoke
     ),
     components(schemas(
         GuildShareView,
@@ -134,7 +148,15 @@ impl IntoResponse for GuildShareProblem {
         GuildShareStateView,
         CreateGuildShareRequest,
         GuildShareVersionRequest,
-        ReplaceGuildShareAgentRequest
+        ReplaceGuildShareAgentRequest,
+        GuildLaunchGrantView,
+        GuildLaunchGrantPage,
+        GuildLaunchGrantStateView,
+        GuildLaunchAccessView,
+        GuildLaunchEndView,
+        GuildLaunchEndReasonView,
+        GuildLaunchEndPhaseView,
+        GrantGuildLaunchRequest
     ))
 )]
 struct GuildShareApi;

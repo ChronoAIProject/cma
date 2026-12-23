@@ -1,0 +1,1902 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "guild-launch-grant-list",
+      "operation": "GET /api/v1/guild-shares/{id}/launch-grants",
+      "scenario": "guild_share_owner_granted__list",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/launch-grants?limit=2",
+        "headers": {}
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/json"
+        },
+        "body": {
+          "items": [
+            {
+              "grant_id": "ggr_11111111111111111111111111111111",
+              "share_id": "gsh_11111111111111111111111111111111",
+              "guild_workspace_id": "ws_alpha",
+              "agent_id": "agt_one",
+              "mapping_version": 1,
+              "access": "owner",
+              "state": "active",
+              "end": null,
+              "granted_at": "2026-12-05T08:00:00Z",
+              "expires_at": "2026-12-31T08:00:00Z",
+              "daily_limit": 5,
+              "total_limit": 20,
+              "used_today": 1,
+              "used_total": 3,
+              "usage_day": "2026-12-10",
+              "resets_at": "2026-12-11T00:00:00Z"
+            },
+            {
+              "grant_id": "ggr_22222222222222222222222222222222",
+              "share_id": "gsh_11111111111111111111111111111111",
+              "guild_workspace_id": "ws_alpha",
+              "agent_id": "agt_one",
+              "mapping_version": 1,
+              "access": "owner",
+              "state": "ended",
+              "end": {
+                "reason": "revoked",
+                "at": "2026-12-06T08:00:00Z",
+                "phase": "stopping"
+              },
+              "granted_at": "2026-12-03T08:00:00Z",
+              "expires_at": "2026-12-31T08:00:00Z",
+              "daily_limit": 5,
+              "total_limit": 20,
+              "used_today": 1,
+              "used_total": 3,
+              "usage_day": "2026-12-10",
+              "resets_at": "2026-12-11T00:00:00Z"
+            }
+          ],
+          "next": "ggr_22222222222222222222222222222222"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-launch-grant-list-next",
+      "operation": "GET /api/v1/guild-shares/{id}/launch-grants",
+      "scenario": "guild_share_owner_granted__list",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/launch-grants?limit=2&cursor=ggr_22222222222222222222222222222222",
+        "headers": {}
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/json"
+        },
+        "body": {
+          "items": [
+            {
+              "grant_id": "ggr_33333333333333333333333333333333",
+              "share_id": "gsh_11111111111111111111111111111111",
+              "guild_workspace_id": "ws_alpha",
+              "agent_id": "agt_one",
+              "mapping_version": 1,
+              "access": "owner",
+              "state": "ended",
+              "end": {
+                "reason": "revoked",
+                "at": "2026-12-06T08:00:00Z",
+                "phase": "stopping"
+              },
+              "granted_at": "2026-12-02T08:00:00Z",
+              "expires_at": "2026-12-31T08:00:00Z",
+              "daily_limit": 5,
+              "total_limit": 20,
+              "used_today": 1,
+              "used_total": 3,
+              "usage_day": "2026-12-10",
+              "resets_at": "2026-12-11T00:00:00Z"
+            }
+          ],
+          "next": null
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-launch-grant-list-all",
+      "operation": "GET /api/v1/guild-shares/{id}/launch-grants",
+      "scenario": "guild_share_owner_granted__list",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/launch-grants",
+        "headers": {}
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/json"
+        },
+        "body": {
+          "items": [
+            {
+              "grant_id": "ggr_11111111111111111111111111111111",
+              "share_id": "gsh_11111111111111111111111111111111",
+              "guild_workspace_id": "ws_alpha",
+              "agent_id": "agt_one",
+              "mapping_version": 1,
+              "access": "owner",
+              "state": "active",
+              "end": null,
+              "granted_at": "2026-12-05T08:00:00Z",
+              "expires_at": "2026-12-31T08:00:00Z",
+              "daily_limit": 5,
+              "total_limit": 20,
+              "used_today": 1,
+              "used_total": 3,
+              "usage_day": "2026-12-10",
+              "resets_at": "2026-12-11T00:00:00Z"
+            },
+            {
+              "grant_id": "ggr_22222222222222222222222222222222",
+              "share_id": "gsh_11111111111111111111111111111111",
+              "guild_workspace_id": "ws_alpha",
+              "agent_id": "agt_one",
+              "mapping_version": 1,
+              "access": "owner",
+              "state": "ended",
+              "end": {
+                "reason": "revoked",
+                "at": "2026-12-06T08:00:00Z",
+                "phase": "stopping"
+              },
+              "granted_at": "2026-12-03T08:00:00Z",
+              "expires_at": "2026-12-31T08:00:00Z",
+              "daily_limit": 5,
+              "total_limit": 20,
+              "used_today": 1,
+              "used_total": 3,
+              "usage_day": "2026-12-10",
+              "resets_at": "2026-12-11T00:00:00Z"
+            },
+            {
+              "grant_id": "ggr_33333333333333333333333333333333",
+              "share_id": "gsh_11111111111111111111111111111111",
+              "guild_workspace_id": "ws_alpha",
+              "agent_id": "agt_one",
+              "mapping_version": 1,
+              "access": "owner",
+              "state": "ended",
+              "end": {
+                "reason": "revoked",
+                "at": "2026-12-06T08:00:00Z",
+                "phase": "stopping"
+              },
+              "granted_at": "2026-12-02T08:00:00Z",
+              "expires_at": "2026-12-31T08:00:00Z",
+              "daily_limit": 5,
+              "total_limit": 20,
+              "used_today": 1,
+              "used_total": 3,
+              "usage_day": "2026-12-10",
+              "resets_at": "2026-12-11T00:00:00Z"
+            }
+          ],
+          "next": null
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-launch-grant-list-empty",
+      "operation": "GET /api/v1/guild-shares/{id}/launch-grants",
+      "scenario": "guild_share_owner__grants_empty",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/launch-grants",
+        "headers": {}
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/json"
+        },
+        "body": {
+          "items": [],
+          "next": null
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-launch-grant-list-switch-off",
+      "operation": "GET /api/v1/guild-shares/{id}/launch-grants",
+      "scenario": "guild_share_launchoff__list",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/launch-grants",
+        "headers": {}
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/json"
+        },
+        "body": {
+          "items": [
+            {
+              "grant_id": "ggr_11111111111111111111111111111111",
+              "share_id": "gsh_11111111111111111111111111111111",
+              "guild_workspace_id": "ws_alpha",
+              "agent_id": "agt_one",
+              "mapping_version": 1,
+              "access": "owner",
+              "state": "active",
+              "end": null,
+              "granted_at": "2026-12-05T08:00:00Z",
+              "expires_at": "2026-12-31T08:00:00Z",
+              "daily_limit": null,
+              "total_limit": null,
+              "used_today": 1,
+              "used_total": 3,
+              "usage_day": "2026-12-10",
+              "resets_at": "2026-12-11T00:00:00Z"
+            },
+            {
+              "grant_id": "ggr_22222222222222222222222222222222",
+              "share_id": "gsh_11111111111111111111111111111111",
+              "guild_workspace_id": "ws_alpha",
+              "agent_id": "agt_one",
+              "mapping_version": 1,
+              "access": "owner",
+              "state": "ended",
+              "end": {
+                "reason": "revoked",
+                "at": "2026-12-06T08:00:00Z",
+                "phase": "stopping"
+              },
+              "granted_at": "2026-12-03T08:00:00Z",
+              "expires_at": "2026-12-31T08:00:00Z",
+              "daily_limit": null,
+              "total_limit": null,
+              "used_today": 1,
+              "used_total": 3,
+              "usage_day": "2026-12-10",
+              "resets_at": "2026-12-11T00:00:00Z"
+            },
+            {
+              "grant_id": "ggr_33333333333333333333333333333333",
+              "share_id": "gsh_11111111111111111111111111111111",
+              "guild_workspace_id": "ws_alpha",
+              "agent_id": "agt_one",
+              "mapping_version": 1,
+              "access": "owner",
+              "state": "ended",
+              "end": {
+                "reason": "revoked",
+                "at": "2026-12-06T08:00:00Z",
+                "phase": "stopping"
+              },
+              "granted_at": "2026-12-02T08:00:00Z",
+              "expires_at": "2026-12-31T08:00:00Z",
+              "daily_limit": null,
+              "total_limit": null,
+              "used_today": 1,
+              "used_total": 3,
+              "usage_day": "2026-12-10",
+              "resets_at": "2026-12-11T00:00:00Z"
+            }
+          ],
+          "next": null
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-launch-grant-list-foreign",
+      "operation": "GET /api/v1/guild-shares/{id}/launch-grants",
+      "scenario": "guild_share_foreign__grants",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/launch-grants",
+        "headers": {}
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-not-found",
+          "title": "guild share not found",
+          "status": 404,
+          "detail": "guild share not found",
+          "code": "guild_share_not_found"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-launch-grant-list-absent-share",
+      "operation": "GET /api/v1/guild-shares/{id}/launch-grants",
+      "scenario": "guild_share_owner__grants_absent",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/guild-shares/gsh_00000000000000000000000000000000/launch-grants",
+        "headers": {}
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-not-found",
+          "title": "guild share not found",
+          "status": 404,
+          "detail": "guild share not found",
+          "code": "guild_share_not_found"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-launch-grant-list-invalid-limit",
+      "operation": "GET /api/v1/guild-shares/{id}/launch-grants",
+      "scenario": "guild_share_owner__grants_limit",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/launch-grants?limit=101",
+        "headers": {}
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-invalid",
+          "title": "guild share invalid",
+          "status": 400,
+          "detail": "limit must be between 1 and 100",
+          "code": "guild_share_invalid"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-launch-grant-list-unknown-cursor",
+      "operation": "GET /api/v1/guild-shares/{id}/launch-grants",
+      "scenario": "guild_share_owner_granted__cursor",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/launch-grants?cursor=ggr_00000000000000000000000000000000",
+        "headers": {}
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-invalid",
+          "title": "guild share invalid",
+          "status": 400,
+          "detail": "unknown cursor",
+          "code": "guild_share_invalid"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-launch-grant-list-anonymous",
+      "operation": "GET /api/v1/guild-shares/{id}/launch-grants",
+      "scenario": "guild_share_anonymous__list",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/launch-grants",
+        "headers": {}
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/not-authenticated",
+          "title": "not authenticated",
+          "status": 401,
+          "detail": "This operation requires an authenticated subject.",
+          "code": "not_authenticated"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-launch-grant-list-binding-key",
+      "operation": "GET /api/v1/guild-shares/{id}/launch-grants",
+      "scenario": "guild_share_binding__list",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/launch-grants",
+        "headers": {}
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-owner-session-required",
+          "title": "guild share owner session required",
+          "status": 403,
+          "detail": "Guild shares require a verified personal sign-in.",
+          "code": "guild_share_owner_session_required"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-launch-grant-list-nonpersonal",
+      "operation": "GET /api/v1/guild-shares/{id}/launch-grants",
+      "scenario": "guild_share_nonpersonal__list",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/launch-grants",
+        "headers": {}
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-owner-session-required",
+          "title": "guild share owner session required",
+          "status": 403,
+          "detail": "Guild shares require a verified personal sign-in.",
+          "code": "guild_share_owner_session_required"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-launch-grant-list-forbidden",
+      "operation": "GET /api/v1/guild-shares/{id}/launch-grants",
+      "scenario": "guild_share_forbidden__list",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/launch-grants",
+        "headers": {}
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-forbidden",
+          "title": "guild share forbidden",
+          "status": 403,
+          "detail": "guild share management is forbidden",
+          "code": "guild_share_forbidden"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-launch-grant-list-unavailable",
+      "operation": "GET /api/v1/guild-shares/{id}/launch-grants",
+      "scenario": "guild_share_unavailable__list",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/launch-grants",
+        "headers": {}
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-unavailable",
+          "title": "guild share unavailable",
+          "status": 503,
+          "detail": "guild share dependency is unavailable",
+          "code": "guild_share_unavailable"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-launch-grant-give",
+      "operation": "POST /api/v1/guild-shares/{id}/launch-grants",
+      "scenario": "guild_share_owner__give",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/launch-grants",
+        "headers": {
+          "content-type": "application/json",
+          "idempotency-key": "grant-key-1"
+        },
+        "body": {
+          "expected_version": 1,
+          "access": "owner",
+          "expires_at": "2026-12-31T08:00:00Z"
+        }
+      },
+      "response": {
+        "status": 201,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/json"
+        },
+        "body": {
+          "grant_id": "ggr_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "share_id": "gsh_11111111111111111111111111111111",
+          "guild_workspace_id": "ws_alpha",
+          "agent_id": "agt_one",
+          "mapping_version": 1,
+          "access": "owner",
+          "state": "active",
+          "end": null,
+          "granted_at": "2026-12-10T08:00:00Z",
+          "expires_at": "2026-12-31T08:00:00Z",
+          "daily_limit": 5,
+          "total_limit": 20,
+          "used_today": 0,
+          "used_total": 0,
+          "usage_day": "2026-12-10",
+          "resets_at": "2026-12-11T00:00:00Z"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {
+        "grant_id": "/grant_id"
+      }
+    },
+    {
+      "id": "guild-launch-grant-give-repeated",
+      "operation": "POST /api/v1/guild-shares/{id}/launch-grants",
+      "scenario": "guild_share_owner__give",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/launch-grants",
+        "headers": {
+          "content-type": "application/json",
+          "idempotency-key": "grant-key-1"
+        },
+        "body": {
+          "expected_version": 1,
+          "access": "owner",
+          "expires_at": "2026-12-31T08:00:00Z"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/json"
+        },
+        "body": {
+          "grant_id": "ggr_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "share_id": "gsh_11111111111111111111111111111111",
+          "guild_workspace_id": "ws_alpha",
+          "agent_id": "agt_one",
+          "mapping_version": 1,
+          "access": "owner",
+          "state": "active",
+          "end": null,
+          "granted_at": "2026-12-10T08:00:00Z",
+          "expires_at": "2026-12-31T08:00:00Z",
+          "daily_limit": 5,
+          "total_limit": 20,
+          "used_today": 0,
+          "used_total": 0,
+          "usage_day": "2026-12-10",
+          "resets_at": "2026-12-11T00:00:00Z"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-launch-grant-list-given",
+      "operation": "GET /api/v1/guild-shares/{id}/launch-grants",
+      "scenario": "guild_share_owner__give",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/launch-grants",
+        "headers": {}
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/json"
+        },
+        "body": {
+          "items": [
+            {
+              "grant_id": "ggr_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "share_id": "gsh_11111111111111111111111111111111",
+              "guild_workspace_id": "ws_alpha",
+              "agent_id": "agt_one",
+              "mapping_version": 1,
+              "access": "owner",
+              "state": "active",
+              "end": null,
+              "granted_at": "2026-12-10T08:00:00Z",
+              "expires_at": "2026-12-31T08:00:00Z",
+              "daily_limit": 5,
+              "total_limit": 20,
+              "used_today": 0,
+              "used_total": 0,
+              "usage_day": "2026-12-10",
+              "resets_at": "2026-12-11T00:00:00Z"
+            }
+          ],
+          "next": null
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-launch-grant-give-second",
+      "operation": "POST /api/v1/guild-shares/{id}/launch-grants",
+      "scenario": "guild_share_owner__give",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/launch-grants",
+        "headers": {
+          "content-type": "application/json",
+          "idempotency-key": "grant-key-2"
+        },
+        "body": {
+          "expected_version": 1,
+          "access": "owner",
+          "expires_at": "2026-12-31T08:00:00Z"
+        }
+      },
+      "response": {
+        "status": 409,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-launch-grant-active",
+          "title": "guild launch grant active",
+          "status": 409,
+          "detail": "guild share already has an active launch grant",
+          "code": "guild_launch_grant_active"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-launch-grant-give-foreign",
+      "operation": "POST /api/v1/guild-shares/{id}/launch-grants",
+      "scenario": "guild_share_foreign__give",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/launch-grants",
+        "headers": {
+          "content-type": "application/json",
+          "idempotency-key": "grant-key-1"
+        },
+        "body": {
+          "expected_version": 1,
+          "access": "owner",
+          "expires_at": "2026-12-31T08:00:00Z"
+        }
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-not-found",
+          "title": "guild share not found",
+          "status": 404,
+          "detail": "guild share not found",
+          "code": "guild_share_not_found"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-launch-grant-give-stale-version",
+      "operation": "POST /api/v1/guild-shares/{id}/launch-grants",
+      "scenario": "guild_share_owner__give_stale",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/launch-grants",
+        "headers": {
+          "content-type": "application/json",
+          "idempotency-key": "grant-key-1"
+        },
+        "body": {
+          "expected_version": 9,
+          "access": "owner",
+          "expires_at": "2026-12-31T08:00:00Z"
+        }
+      },
+      "response": {
+        "status": 409,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-version-conflict",
+          "title": "guild share version conflict",
+          "status": 409,
+          "detail": "guild share changed since it was read",
+          "code": "guild_share_version_conflict"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-launch-grant-give-cancelled-share",
+      "operation": "POST /api/v1/guild-shares/{id}/launch-grants",
+      "scenario": "guild_share_owner_cancelled__give",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/launch-grants",
+        "headers": {
+          "content-type": "application/json",
+          "idempotency-key": "grant-key-1"
+        },
+        "body": {
+          "expected_version": 2,
+          "access": "owner",
+          "expires_at": "2026-12-31T08:00:00Z"
+        }
+      },
+      "response": {
+        "status": 409,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-state-conflict",
+          "title": "guild share state conflict",
+          "status": 409,
+          "detail": "guild share is not in the state this change requires",
+          "code": "guild_share_state_conflict"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-launch-grant-give-closed-share",
+      "operation": "POST /api/v1/guild-shares/{id}/launch-grants",
+      "scenario": "guild_share_closed__give",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/launch-grants",
+        "headers": {
+          "content-type": "application/json",
+          "idempotency-key": "grant-key-1"
+        },
+        "body": {
+          "expected_version": 2,
+          "access": "owner",
+          "expires_at": "2026-12-31T08:00:00Z"
+        }
+      },
+      "response": {
+        "status": 409,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-closed",
+          "title": "guild share closed",
+          "status": 409,
+          "detail": "guild share is closed",
+          "code": "guild_share_closed"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-launch-grant-give-wider-access",
+      "operation": "POST /api/v1/guild-shares/{id}/launch-grants",
+      "scenario": "guild_share_owner__give_access",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/launch-grants",
+        "headers": {
+          "content-type": "application/json",
+          "idempotency-key": "grant-key-1"
+        },
+        "body": {
+          "expected_version": 1,
+          "access": "admin",
+          "expires_at": "2026-12-31T08:00:00Z"
+        }
+      },
+      "response": {
+        "status": 422,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-launch-grant-invalid",
+          "title": "guild launch grant invalid",
+          "status": 422,
+          "detail": "access must be owner",
+          "code": "guild_launch_grant_invalid"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-launch-grant-give-beyond-thirty-days",
+      "operation": "POST /api/v1/guild-shares/{id}/launch-grants",
+      "scenario": "guild_share_owner__give_long",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/launch-grants",
+        "headers": {
+          "content-type": "application/json",
+          "idempotency-key": "grant-key-1"
+        },
+        "body": {
+          "expected_version": 1,
+          "access": "owner",
+          "expires_at": "2027-01-09T08:00:01Z"
+        }
+      },
+      "response": {
+        "status": 422,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-launch-grant-invalid",
+          "title": "guild launch grant invalid",
+          "status": 422,
+          "detail": "expires_at must be within 30 days",
+          "code": "guild_launch_grant_invalid"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-launch-grant-give-disabled",
+      "operation": "POST /api/v1/guild-shares/{id}/launch-grants",
+      "scenario": "guild_share_launchoff__give",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/launch-grants",
+        "headers": {
+          "content-type": "application/json",
+          "idempotency-key": "grant-key-1"
+        },
+        "body": {
+          "expected_version": 1,
+          "access": "owner",
+          "expires_at": "2026-12-31T08:00:00Z"
+        }
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-launch-disabled",
+          "title": "guild launch disabled",
+          "status": 503,
+          "detail": "guild launches are disabled",
+          "code": "guild_launch_disabled"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-launch-grant-give-limits-unconfigured",
+      "operation": "POST /api/v1/guild-shares/{id}/launch-grants",
+      "scenario": "guild_share_nolimits__give",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/launch-grants",
+        "headers": {
+          "content-type": "application/json",
+          "idempotency-key": "grant-key-1"
+        },
+        "body": {
+          "expected_version": 1,
+          "access": "owner",
+          "expires_at": "2026-12-31T08:00:00Z"
+        }
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-launch-limits-unconfigured",
+          "title": "guild launch limits unconfigured",
+          "status": 503,
+          "detail": "guild launch limits are not configured",
+          "code": "guild_launch_limits_unconfigured"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-launch-grant-give-account-deletion",
+      "operation": "POST /api/v1/guild-shares/{id}/launch-grants",
+      "scenario": "guild_share_erasing__give",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/launch-grants",
+        "headers": {
+          "content-type": "application/json",
+          "idempotency-key": "grant-key-1"
+        },
+        "body": {
+          "expected_version": 1,
+          "access": "owner",
+          "expires_at": "2026-12-31T08:00:00Z"
+        }
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/account-deletion-in-progress",
+          "title": "account deletion in progress",
+          "status": 403,
+          "detail": "account deletion is in progress",
+          "code": "account_deletion_in_progress"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-launch-grant-give-missing-key",
+      "operation": "POST /api/v1/guild-shares/{id}/launch-grants",
+      "scenario": "guild_share_owner__give_nokey",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/launch-grants",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "expected_version": 1,
+          "access": "owner",
+          "expires_at": "2026-12-31T08:00:00Z"
+        }
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/missing-idempotency-key",
+          "title": "missing idempotency key",
+          "status": 400,
+          "detail": "This operation requires an Idempotency-Key header.",
+          "code": "missing_idempotency_key"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-launch-grant-give-invalid-key",
+      "operation": "POST /api/v1/guild-shares/{id}/launch-grants",
+      "scenario": "guild_share_owner__give_badkey",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/launch-grants",
+        "headers": {
+          "content-type": "application/json",
+          "idempotency-key": "two words"
+        },
+        "body": {
+          "expected_version": 1,
+          "access": "owner",
+          "expires_at": "2026-12-31T08:00:00Z"
+        }
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/invalid-idempotency-key",
+          "title": "invalid idempotency key",
+          "status": 400,
+          "detail": "Idempotency-Key must contain between 1 and 255 visible ASCII bytes.",
+          "code": "invalid_idempotency_key"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-launch-grant-give-anonymous",
+      "operation": "POST /api/v1/guild-shares/{id}/launch-grants",
+      "scenario": "guild_share_anonymous__give",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/launch-grants",
+        "headers": {
+          "content-type": "application/json",
+          "idempotency-key": "grant-key-1"
+        },
+        "body": {
+          "expected_version": 1,
+          "access": "owner",
+          "expires_at": "2026-12-31T08:00:00Z"
+        }
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/not-authenticated",
+          "title": "not authenticated",
+          "status": 401,
+          "detail": "This operation requires an authenticated subject.",
+          "code": "not_authenticated"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-launch-grant-give-binding-key",
+      "operation": "POST /api/v1/guild-shares/{id}/launch-grants",
+      "scenario": "guild_share_binding__give",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/launch-grants",
+        "headers": {
+          "content-type": "application/json",
+          "idempotency-key": "grant-key-1"
+        },
+        "body": {
+          "expected_version": 1,
+          "access": "owner",
+          "expires_at": "2026-12-31T08:00:00Z"
+        }
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-owner-session-required",
+          "title": "guild share owner session required",
+          "status": 403,
+          "detail": "Guild shares require a verified personal sign-in.",
+          "code": "guild_share_owner_session_required"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-launch-grant-give-nonpersonal",
+      "operation": "POST /api/v1/guild-shares/{id}/launch-grants",
+      "scenario": "guild_share_nonpersonal__give",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/launch-grants",
+        "headers": {
+          "content-type": "application/json",
+          "idempotency-key": "grant-key-1"
+        },
+        "body": {
+          "expected_version": 1,
+          "access": "owner",
+          "expires_at": "2026-12-31T08:00:00Z"
+        }
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-owner-session-required",
+          "title": "guild share owner session required",
+          "status": 403,
+          "detail": "Guild shares require a verified personal sign-in.",
+          "code": "guild_share_owner_session_required"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-launch-grant-give-forbidden",
+      "operation": "POST /api/v1/guild-shares/{id}/launch-grants",
+      "scenario": "guild_share_forbidden__give",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/launch-grants",
+        "headers": {
+          "content-type": "application/json",
+          "idempotency-key": "grant-key-1"
+        },
+        "body": {
+          "expected_version": 1,
+          "access": "owner",
+          "expires_at": "2026-12-31T08:00:00Z"
+        }
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-forbidden",
+          "title": "guild share forbidden",
+          "status": 403,
+          "detail": "guild share management is forbidden",
+          "code": "guild_share_forbidden"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-launch-grant-give-unavailable",
+      "operation": "POST /api/v1/guild-shares/{id}/launch-grants",
+      "scenario": "guild_share_unavailable__give",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/launch-grants",
+        "headers": {
+          "content-type": "application/json",
+          "idempotency-key": "grant-key-1"
+        },
+        "body": {
+          "expected_version": 1,
+          "access": "owner",
+          "expires_at": "2026-12-31T08:00:00Z"
+        }
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-unavailable",
+          "title": "guild share unavailable",
+          "status": 503,
+          "detail": "guild share dependency is unavailable",
+          "code": "guild_share_unavailable"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-launch-grant-give-invalid-json",
+      "operation": "POST /api/v1/guild-shares/{id}/launch-grants",
+      "scenario": "guild_share_owner__give_json",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/launch-grants",
+        "headers": {
+          "content-type": "application/json",
+          "idempotency-key": "grant-key-1"
+        },
+        "rawBody": "{"
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/invalid_json",
+          "title": "invalid_json",
+          "status": 400,
+          "detail": "Failed to parse the request body as JSON: EOF while parsing an object at line 1 column 1",
+          "code": "invalid_json"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-launch-grant-give-unknown-field",
+      "operation": "POST /api/v1/guild-shares/{id}/launch-grants",
+      "scenario": "guild_share_owner__give_field",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/launch-grants",
+        "headers": {
+          "content-type": "application/json",
+          "idempotency-key": "grant-key-1"
+        },
+        "body": {
+          "expected_version": 1,
+          "access": "owner",
+          "expires_at": "2026-12-31T08:00:00Z",
+          "force": true
+        }
+      },
+      "response": {
+        "status": 422,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/invalid_json",
+          "title": "invalid_json",
+          "status": 422,
+          "detail": "Failed to deserialize the JSON body into the target type: force: unknown field `force`, expected one of `expected_version`, `access`, `expires_at` at line 1 column 82",
+          "code": "invalid_json"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-launch-grant-give-missing-media-type",
+      "operation": "POST /api/v1/guild-shares/{id}/launch-grants",
+      "scenario": "guild_share_owner__give_media",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/launch-grants",
+        "headers": {
+          "idempotency-key": "grant-key-1"
+        },
+        "body": {
+          "expected_version": 1,
+          "access": "owner",
+          "expires_at": "2026-12-31T08:00:00Z"
+        }
+      },
+      "response": {
+        "status": 415,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/json_content_type_required",
+          "title": "json_content_type_required",
+          "status": 415,
+          "detail": "The request body must use an application/json content type.",
+          "code": "json_content_type_required"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-launch-grant-revoke",
+      "operation": "POST /api/v1/guild-shares/{id}/launch-grants/{grant_id}/revoke",
+      "scenario": "guild_share_owner_granted__revoke",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/launch-grants/ggr_11111111111111111111111111111111/revoke",
+        "headers": {}
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/json"
+        },
+        "body": {
+          "grant_id": "ggr_11111111111111111111111111111111",
+          "share_id": "gsh_11111111111111111111111111111111",
+          "guild_workspace_id": "ws_alpha",
+          "agent_id": "agt_one",
+          "mapping_version": 1,
+          "access": "owner",
+          "state": "ended",
+          "end": {
+            "reason": "revoked",
+            "at": "2026-12-10T08:00:00Z",
+            "phase": "stopping"
+          },
+          "granted_at": "2026-12-05T08:00:00Z",
+          "expires_at": "2026-12-31T08:00:00Z",
+          "daily_limit": 5,
+          "total_limit": 20,
+          "used_today": 1,
+          "used_total": 3,
+          "usage_day": "2026-12-10",
+          "resets_at": "2026-12-11T00:00:00Z"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-launch-grant-revoke-repeated",
+      "operation": "POST /api/v1/guild-shares/{id}/launch-grants/{grant_id}/revoke",
+      "scenario": "guild_share_owner_granted__revoke",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/launch-grants/ggr_11111111111111111111111111111111/revoke",
+        "headers": {}
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/json"
+        },
+        "body": {
+          "grant_id": "ggr_11111111111111111111111111111111",
+          "share_id": "gsh_11111111111111111111111111111111",
+          "guild_workspace_id": "ws_alpha",
+          "agent_id": "agt_one",
+          "mapping_version": 1,
+          "access": "owner",
+          "state": "ended",
+          "end": {
+            "reason": "revoked",
+            "at": "2026-12-10T08:00:00Z",
+            "phase": "stopping"
+          },
+          "granted_at": "2026-12-05T08:00:00Z",
+          "expires_at": "2026-12-31T08:00:00Z",
+          "daily_limit": 5,
+          "total_limit": 20,
+          "used_today": 1,
+          "used_total": 3,
+          "usage_day": "2026-12-10",
+          "resets_at": "2026-12-11T00:00:00Z"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-launch-grant-list-revoked",
+      "operation": "GET /api/v1/guild-shares/{id}/launch-grants",
+      "scenario": "guild_share_owner_granted__revoke",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/launch-grants",
+        "headers": {}
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/json"
+        },
+        "body": {
+          "items": [
+            {
+              "grant_id": "ggr_11111111111111111111111111111111",
+              "share_id": "gsh_11111111111111111111111111111111",
+              "guild_workspace_id": "ws_alpha",
+              "agent_id": "agt_one",
+              "mapping_version": 1,
+              "access": "owner",
+              "state": "ended",
+              "end": {
+                "reason": "revoked",
+                "at": "2026-12-10T08:00:00Z",
+                "phase": "stopping"
+              },
+              "granted_at": "2026-12-05T08:00:00Z",
+              "expires_at": "2026-12-31T08:00:00Z",
+              "daily_limit": 5,
+              "total_limit": 20,
+              "used_today": 1,
+              "used_total": 3,
+              "usage_day": "2026-12-10",
+              "resets_at": "2026-12-11T00:00:00Z"
+            },
+            {
+              "grant_id": "ggr_22222222222222222222222222222222",
+              "share_id": "gsh_11111111111111111111111111111111",
+              "guild_workspace_id": "ws_alpha",
+              "agent_id": "agt_one",
+              "mapping_version": 1,
+              "access": "owner",
+              "state": "ended",
+              "end": {
+                "reason": "revoked",
+                "at": "2026-12-06T08:00:00Z",
+                "phase": "stopping"
+              },
+              "granted_at": "2026-12-03T08:00:00Z",
+              "expires_at": "2026-12-31T08:00:00Z",
+              "daily_limit": 5,
+              "total_limit": 20,
+              "used_today": 1,
+              "used_total": 3,
+              "usage_day": "2026-12-10",
+              "resets_at": "2026-12-11T00:00:00Z"
+            },
+            {
+              "grant_id": "ggr_33333333333333333333333333333333",
+              "share_id": "gsh_11111111111111111111111111111111",
+              "guild_workspace_id": "ws_alpha",
+              "agent_id": "agt_one",
+              "mapping_version": 1,
+              "access": "owner",
+              "state": "ended",
+              "end": {
+                "reason": "revoked",
+                "at": "2026-12-06T08:00:00Z",
+                "phase": "stopping"
+              },
+              "granted_at": "2026-12-02T08:00:00Z",
+              "expires_at": "2026-12-31T08:00:00Z",
+              "daily_limit": 5,
+              "total_limit": 20,
+              "used_today": 1,
+              "used_total": 3,
+              "usage_day": "2026-12-10",
+              "resets_at": "2026-12-11T00:00:00Z"
+            }
+          ],
+          "next": null
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-launch-grant-revoke-switch-off",
+      "operation": "POST /api/v1/guild-shares/{id}/launch-grants/{grant_id}/revoke",
+      "scenario": "guild_share_launchoff__revoke",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/launch-grants/ggr_11111111111111111111111111111111/revoke",
+        "headers": {}
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/json"
+        },
+        "body": {
+          "grant_id": "ggr_11111111111111111111111111111111",
+          "share_id": "gsh_11111111111111111111111111111111",
+          "guild_workspace_id": "ws_alpha",
+          "agent_id": "agt_one",
+          "mapping_version": 1,
+          "access": "owner",
+          "state": "ended",
+          "end": {
+            "reason": "revoked",
+            "at": "2026-12-10T08:00:00Z",
+            "phase": "stopping"
+          },
+          "granted_at": "2026-12-05T08:00:00Z",
+          "expires_at": "2026-12-31T08:00:00Z",
+          "daily_limit": null,
+          "total_limit": null,
+          "used_today": 1,
+          "used_total": 3,
+          "usage_day": "2026-12-10",
+          "resets_at": "2026-12-11T00:00:00Z"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-launch-grant-revoke-foreign",
+      "operation": "POST /api/v1/guild-shares/{id}/launch-grants/{grant_id}/revoke",
+      "scenario": "guild_share_foreign__revoke",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/launch-grants/ggr_11111111111111111111111111111111/revoke",
+        "headers": {}
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-not-found",
+          "title": "guild share not found",
+          "status": 404,
+          "detail": "guild share not found",
+          "code": "guild_share_not_found"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-launch-grant-revoke-absent-grant",
+      "operation": "POST /api/v1/guild-shares/{id}/launch-grants/{grant_id}/revoke",
+      "scenario": "guild_share_owner_granted__revoke_absent",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/launch-grants/ggr_00000000000000000000000000000000/revoke",
+        "headers": {}
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-launch-grant-not-found",
+          "title": "guild launch grant not found",
+          "status": 404,
+          "detail": "guild launch grant not found",
+          "code": "guild_launch_grant_not_found"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-launch-grant-revoke-absent-share",
+      "operation": "POST /api/v1/guild-shares/{id}/launch-grants/{grant_id}/revoke",
+      "scenario": "guild_share_owner__revoke_share",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_00000000000000000000000000000000/launch-grants/ggr_11111111111111111111111111111111/revoke",
+        "headers": {}
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-not-found",
+          "title": "guild share not found",
+          "status": 404,
+          "detail": "guild share not found",
+          "code": "guild_share_not_found"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-launch-grant-revoke-anonymous",
+      "operation": "POST /api/v1/guild-shares/{id}/launch-grants/{grant_id}/revoke",
+      "scenario": "guild_share_anonymous__revoke",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/launch-grants/ggr_11111111111111111111111111111111/revoke",
+        "headers": {}
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/not-authenticated",
+          "title": "not authenticated",
+          "status": 401,
+          "detail": "This operation requires an authenticated subject.",
+          "code": "not_authenticated"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-launch-grant-revoke-binding-key",
+      "operation": "POST /api/v1/guild-shares/{id}/launch-grants/{grant_id}/revoke",
+      "scenario": "guild_share_binding__revoke",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/launch-grants/ggr_11111111111111111111111111111111/revoke",
+        "headers": {}
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-owner-session-required",
+          "title": "guild share owner session required",
+          "status": 403,
+          "detail": "Guild shares require a verified personal sign-in.",
+          "code": "guild_share_owner_session_required"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-launch-grant-revoke-nonpersonal",
+      "operation": "POST /api/v1/guild-shares/{id}/launch-grants/{grant_id}/revoke",
+      "scenario": "guild_share_nonpersonal__revoke",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/launch-grants/ggr_11111111111111111111111111111111/revoke",
+        "headers": {}
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-owner-session-required",
+          "title": "guild share owner session required",
+          "status": 403,
+          "detail": "Guild shares require a verified personal sign-in.",
+          "code": "guild_share_owner_session_required"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-launch-grant-revoke-forbidden",
+      "operation": "POST /api/v1/guild-shares/{id}/launch-grants/{grant_id}/revoke",
+      "scenario": "guild_share_forbidden__revoke",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/launch-grants/ggr_11111111111111111111111111111111/revoke",
+        "headers": {}
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-forbidden",
+          "title": "guild share forbidden",
+          "status": 403,
+          "detail": "guild share management is forbidden",
+          "code": "guild_share_forbidden"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-launch-grant-revoke-unavailable",
+      "operation": "POST /api/v1/guild-shares/{id}/launch-grants/{grant_id}/revoke",
+      "scenario": "guild_share_unavailable__revoke",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/launch-grants/ggr_11111111111111111111111111111111/revoke",
+        "headers": {}
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-unavailable",
+          "title": "guild share unavailable",
+          "status": 503,
+          "detail": "guild share dependency is unavailable",
+          "code": "guild_share_unavailable"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-launch-grant-cancel-share",
+      "operation": "POST /api/v1/guild-shares/{id}/cancel",
+      "scenario": "guild_share_owner_granted__changed",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/cancel",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "expected_version": 1
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/json"
+        },
+        "body": {
+          "share_id": "gsh_11111111111111111111111111111111",
+          "guild_workspace_id": "ws_alpha",
+          "current_agent_id": "agt_one",
+          "agent_lineage": [
+            "agt_one"
+          ],
+          "state": "cancelled",
+          "mapping_version": 2,
+          "created_at": "2026-12-01T00:00:00Z",
+          "updated_at": "2026-12-03T00:00:00Z"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {
+        "changed_at": "/updated_at"
+      }
+    },
+    {
+      "id": "guild-launch-grant-list-after-share-change",
+      "operation": "GET /api/v1/guild-shares/{id}/launch-grants",
+      "scenario": "guild_share_owner_granted__changed",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/launch-grants",
+        "headers": {}
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/json"
+        },
+        "body": {
+          "items": [
+            {
+              "grant_id": "ggr_11111111111111111111111111111111",
+              "share_id": "gsh_11111111111111111111111111111111",
+              "guild_workspace_id": "ws_alpha",
+              "agent_id": "agt_one",
+              "mapping_version": 1,
+              "access": "owner",
+              "state": "ended",
+              "end": {
+                "reason": "share_changed",
+                "at": "2026-12-10T08:00:00Z",
+                "phase": "stopping"
+              },
+              "granted_at": "2026-12-05T08:00:00Z",
+              "expires_at": "2026-12-31T08:00:00Z",
+              "daily_limit": 5,
+              "total_limit": 20,
+              "used_today": 1,
+              "used_total": 3,
+              "usage_day": "2026-12-10",
+              "resets_at": "2026-12-11T00:00:00Z"
+            },
+            {
+              "grant_id": "ggr_22222222222222222222222222222222",
+              "share_id": "gsh_11111111111111111111111111111111",
+              "guild_workspace_id": "ws_alpha",
+              "agent_id": "agt_one",
+              "mapping_version": 1,
+              "access": "owner",
+              "state": "ended",
+              "end": {
+                "reason": "revoked",
+                "at": "2026-12-06T08:00:00Z",
+                "phase": "stopping"
+              },
+              "granted_at": "2026-12-03T08:00:00Z",
+              "expires_at": "2026-12-31T08:00:00Z",
+              "daily_limit": 5,
+              "total_limit": 20,
+              "used_today": 1,
+              "used_total": 3,
+              "usage_day": "2026-12-10",
+              "resets_at": "2026-12-11T00:00:00Z"
+            },
+            {
+              "grant_id": "ggr_33333333333333333333333333333333",
+              "share_id": "gsh_11111111111111111111111111111111",
+              "guild_workspace_id": "ws_alpha",
+              "agent_id": "agt_one",
+              "mapping_version": 1,
+              "access": "owner",
+              "state": "ended",
+              "end": {
+                "reason": "revoked",
+                "at": "2026-12-06T08:00:00Z",
+                "phase": "stopping"
+              },
+              "granted_at": "2026-12-02T08:00:00Z",
+              "expires_at": "2026-12-31T08:00:00Z",
+              "daily_limit": 5,
+              "total_limit": 20,
+              "used_today": 1,
+              "used_total": 3,
+              "usage_day": "2026-12-10",
+              "resets_at": "2026-12-11T00:00:00Z"
+            }
+          ],
+          "next": null
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    }
+  ]
+}

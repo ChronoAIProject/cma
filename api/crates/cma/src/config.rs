@@ -29,6 +29,7 @@ mod anonymous_public;
 mod auth_mode;
 mod debug;
 mod global_admission;
+mod guild_launch;
 mod http_connections;
 mod provider_tool_relay;
 mod public_owner_sandbox_limit;
@@ -181,6 +182,7 @@ pub struct Config {
     pub(crate) account_erasure_transaction_drain_seconds: u64,
     pub(crate) global_sandbox_limit: u16,
     pub(crate) public_owner_sandbox_limit: Option<std::num::NonZeroU16>,
+    pub(crate) guild_launch: layer2_core::guild_shares::launch::GuildLaunchPolicy,
     pub(crate) agent_log_fleet_percent: u8,
     pub(crate) bounded_admission_agents: Vec<layer2_core::AgentId>,
     pub bind: SocketAddr,
@@ -311,6 +313,7 @@ impl Config {
             account_deletion::transaction_drain(&mut lookup)?;
         let global_sandbox_limit = global_admission::from_lookup(&mut lookup)?;
         let public_owner_sandbox_limit = public_owner_sandbox_limit::from_lookup(&mut lookup)?;
+        let guild_launch = guild_launch::from_lookup(&mut lookup)?;
         let bounded_admission_agents = admission_log::from_lookup(&mut lookup)?;
         let rate_limits = RateLimitConfig::from_lookup(&mut lookup)?;
         let trusted_proxies = TrustedProxyConfig::from_lookup(&mut lookup)?;
@@ -367,6 +370,7 @@ impl Config {
             runtime_switch_writes,
             global_sandbox_limit,
             public_owner_sandbox_limit,
+            guild_launch,
             account_deletion_enabled,
             legal_terms,
             creation_outcomes,

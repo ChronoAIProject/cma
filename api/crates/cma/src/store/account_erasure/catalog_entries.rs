@@ -195,8 +195,12 @@ pub(crate) const ERASURE: &[Entry] = &[
     entry!("checkpoint_archive_gates", Linked(Sandboxes, &["_id"]) => true),
     entry!("checkpoint_archive_tombstones", ObjectAccounting => false),
     entry!("checkpoint_objects", ObjectAccounting => true),
-    // Retain capture authority and storage/key references for object erasure.
     entry!(crate::store::guild_shares::COLLECTION, Owner(&["owner"]) => true),
+    entry!(crate::store::guild_launch::GRANTS, Owner(&["owner"]) => true),
+    entry!(crate::store::guild_launch::USES, Owner(&["owner"]) => true),
+    // Names no owner or Agent. Each notice expires on its own deadline.
+    entry!(crate::store::guild_launch::ARCHIVE_TODOS, Retained("guild-archive-delivery") => true),
+    // Retain capture authority and storage/key references for object erasure.
     entry!("home_backup_schedules", ObjectAccounting => false),
     entry!("home_backups", ObjectAccounting => false),
     entry!("checkpoints", Linked(Sandboxes, &["sandbox_id"]) => true),

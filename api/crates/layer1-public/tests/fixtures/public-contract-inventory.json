@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "openapi_operations": 366,
+  "openapi_operations": 369,
   "operations": {
     "GET /api/v2/agents/{agent_id}/command-reviews": {
       "classification": "openapi",
@@ -3740,6 +3740,53 @@
         "guild_shares_disabled",
         "invalid_json",
         "json_content_type_required",
+        "not_authenticated"
+      ]
+    },
+    "GET /api/v1/guild-shares/{id}/launch-grants": {
+      "classification": "openapi",
+      "source": "api/crates/layer1-public/src/rest/guild_shares/launch_grants.rs# The verified owner gives, lists and revokes the launch grants of their own Guild shares; another person's share is concealed as absent.",
+      "required_problems": [
+        "guild_share_forbidden",
+        "guild_share_invalid",
+        "guild_share_not_found",
+        "guild_share_owner_session_required",
+        "guild_share_unavailable",
+        "not_authenticated"
+      ]
+    },
+    "POST /api/v1/guild-shares/{id}/launch-grants": {
+      "classification": "openapi",
+      "source": "api/crates/layer1-public/src/rest/guild_shares/launch_grants.rs# The verified owner gives, lists and revokes the launch grants of their own Guild shares; another person's share is concealed as absent.",
+      "required_problems": [
+        "account_deletion_in_progress",
+        "guild_launch_disabled",
+        "guild_launch_grant_active",
+        "guild_launch_grant_invalid",
+        "guild_launch_limits_unconfigured",
+        "guild_share_closed",
+        "guild_share_forbidden",
+        "guild_share_not_found",
+        "guild_share_owner_session_required",
+        "guild_share_state_conflict",
+        "guild_share_unavailable",
+        "guild_share_version_conflict",
+        "invalid_idempotency_key",
+        "invalid_json",
+        "json_content_type_required",
+        "missing_idempotency_key",
+        "not_authenticated"
+      ]
+    },
+    "POST /api/v1/guild-shares/{id}/launch-grants/{grant_id}/revoke": {
+      "classification": "openapi",
+      "source": "api/crates/layer1-public/src/rest/guild_shares/launch_grants.rs# The verified owner gives, lists and revokes the launch grants of their own Guild shares; another person's share is concealed as absent.",
+      "required_problems": [
+        "guild_launch_grant_not_found",
+        "guild_share_forbidden",
+        "guild_share_not_found",
+        "guild_share_owner_session_required",
+        "guild_share_unavailable",
         "not_authenticated"
       ]
     },

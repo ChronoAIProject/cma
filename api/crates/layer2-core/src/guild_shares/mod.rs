@@ -3,6 +3,7 @@
 //! The share id is the lasting identity. The Agent behind it can be replaced,
 //! and only the share record states that a new Agent continues an earlier one.
 mod agents;
+pub mod launch;
 mod model;
 mod service;
 mod store;

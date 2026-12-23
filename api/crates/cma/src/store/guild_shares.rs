@@ -1,5 +1,6 @@
-//! Majority-durable Guild share records. Every change is one conditional
-//! write to one document; the unique lineage index arbitrates concurrent ones.
+//! Majority-durable Guild share records. A change replaces the document on
+//! its version and ends the share's launch grant in one transaction; the
+//! unique lineage index arbitrates concurrent writers.
 use futures_util::TryStreamExt;
 use layer2_core::{
     guild_shares::{GuildShare, GuildShareError, GuildShareId, GuildShareState, GuildShareStore},
@@ -7,11 +8,19 @@ use layer2_core::{
 };
 use mongodb::{
     bson::{doc, Document},
-    Collection, Database,
+    ClientSession, Collection, Database,
 };
 use serde::{Deserialize, Serialize};
 
-use super::{durability::majority_collection, sandbox_mongo::MongoSandboxStore};
+use super::{
+    durability::majority_collection,
+    guild_launch::{self, MongoGuildLaunchGrantStore},
+    sandbox_mongo::{
+        commit_transaction, is_transient, start_transaction, transient_retry_delay, CommitOutcome,
+        MongoSandboxStore, TRANSACTION_ATTEMPTS,
+    },
+    transaction_terminal::GuardedTerminal as _,
+};
 
 pub(crate) const COLLECTION: &str = "guild_shares";
 const SCHEMA_VERSION: i64 = 1;
@@ -87,14 +96,37 @@ fn write_error(error: mongodb::error::Error) -> GuildShareError {
 }
 
 pub(crate) struct MongoGuildShareStore {
+    database: Database,
     records: Collection<Record>,
 }
 
 impl MongoGuildShareStore {
     pub(crate) fn handles(database: &Database) -> Self {
         Self {
+            database: database.clone(),
             records: majority_collection(database, COLLECTION),
         }
+    }
+
+    /// Whether the share was still at the version the filter names.
+    async fn replace_in(
+        &self,
+        session: &mut ClientSession,
+        filter: &Document,
+        next: &Record,
+    ) -> mongodb::error::Result<bool> {
+        let replaced = self
+            .records
+            .replace_one(filter.clone(), next)
+            .session(&mut *session)
+            .await?;
+        if replaced.matched_count != 1 {
+            return Ok(false);
+        }
+        // A grant is bound to one share version, and this write ends that version.
+        guild_launch::end_for_share(&self.database, &GuildShareId(next.id.clone()), session)
+            .await?;
+        Ok(true)
     }
 }
 
@@ -164,43 +196,81 @@ impl GuildShareStore for MongoGuildShareStore {
         expected_version: u64,
         share: &GuildShare,
     ) -> Result<(), GuildShareError> {
-        let result = self
-            .records
-            .replace_one(
-                doc! {
-                    "_id": share.share_id.as_str(),
-                    "owner": share.owner.as_str(),
-                    "mapping_version": version(expected_version)?,
-                    "document_schema_version": SCHEMA_VERSION,
+        let filter = doc! {
+            "_id": share.share_id.as_str(),
+            "owner": share.owner.as_str(),
+            "mapping_version": version(expected_version)?,
+            "document_schema_version": SCHEMA_VERSION,
+        };
+        let next = Record::new(share)?;
+        // A writer that loses to a concurrent one is aborted by MongoDB and
+        // reads again; it then finds the version gone.
+        for attempt in 0..TRANSACTION_ATTEMPTS {
+            tokio::time::sleep(transient_retry_delay(attempt)).await;
+            let client = self.database.client();
+            let mut session = client.start_session().await.map_err(read_error)?;
+            match start_transaction(&mut session).await {
+                Ok(()) => {}
+                Err(error) if is_transient(&error) => continue,
+                Err(error) => return Err(read_error(error)),
+            }
+            match self.replace_in(&mut session, &filter, &next).await {
+                Ok(true) => match commit_transaction(&mut session).await {
+                    CommitOutcome::Committed => return Ok(()),
+                    CommitOutcome::Retry(_) => {}
+                    // The outcome is unknown: report that, never a guess.
+                    CommitOutcome::Unknown(_) | CommitOutcome::Failed(_) => {
+                        return Err(GuildShareError::Unavailable)
+                    }
                 },
-                Record::new(share)?,
-            )
-            .await
-            .map_err(write_error)?;
-        if result.matched_count == 1 {
-            Ok(())
-        } else {
-            Err(GuildShareError::VersionConflict)
+                Ok(false) => {
+                    let _ = session.abort_guarded().await;
+                    return Err(GuildShareError::VersionConflict);
+                }
+                Err(error) => {
+                    let _ = session.abort_guarded().await;
+                    if !is_transient(&error) {
+                        return Err(write_error(error));
+                    }
+                }
+            }
         }
+        Err(GuildShareError::Unavailable)
     }
 }
 
 const ACTIONS: [&str; 5] = ["find", "insert", "update", "remove", "listIndexes"];
 
+/// Shares and everything a change to one of them writes.
+fn collections() -> impl Iterator<Item = &'static str> {
+    std::iter::once(COLLECTION).chain(guild_launch::COLLECTIONS)
+}
+
 fn authorized(status: &Document, database: &str) -> Result<(), &'static str> {
-    let required = doc! {"privileges":[{"resource":{"db":database,"collection":COLLECTION},
-    "actions":ACTIONS.to_vec()}]};
+    let privileges: Vec<_> = collections()
+        .map(|collection| {
+            doc! {"resource":{"db":database,"collection":collection},"actions":ACTIONS.to_vec()}
+        })
+        .collect();
+    let required = doc! {"privileges":privileges};
     cma_service_auth::mongodb_authority::verify_shared_schema(status, database, &required)
         .map_err(|_| "guild share authority is incomplete")
 }
 
-/// The schema step has completed and this credential can use the collection.
-async fn ready(database: &Database) -> Result<(), &'static str> {
+/// Both schema steps have completed and this credential can use every
+/// collection they created.
+pub(super) async fn ready(database: &Database) -> Result<(), &'static str> {
     if !super::migrations::guild_shares::inspect(database)
         .await?
         .is_empty()
     {
         return Err("guild share schema must be migrated");
+    }
+    if !super::migrations::guild_launch::inspect(database)
+        .await?
+        .is_empty()
+    {
+        return Err("guild launch schema must be migrated");
     }
     let status = database
         .run_command(doc! {"connectionStatus":1,"showPrivileges":true})
@@ -220,6 +290,10 @@ impl MongoSandboxStore {
 
     pub(crate) fn guild_shares(&self) -> MongoGuildShareStore {
         MongoGuildShareStore::handles(&self.guild_share_database())
+    }
+
+    pub(crate) fn guild_launch_grants(&self) -> MongoGuildLaunchGrantStore {
+        MongoGuildLaunchGrantStore::handles(&self.guild_share_database())
     }
 
     fn guild_share_database(&self) -> Database {

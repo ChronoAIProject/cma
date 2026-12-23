@@ -150,6 +150,16 @@ async fn exercise_guild_share_switch() {
     )
     .await;
     fixture.prepare_guild_share_schema().await;
+    // A change to a share also ends its launch grant, so that schema step is
+    // required before serving as well.
+    refused(
+        &fixture,
+        &upstream,
+        None,
+        "guild launch schema must be migrated",
+    )
+    .await;
+    fixture.prepare_guild_launch_schema().await;
     // On, with a credential that was never granted the collection. This
     // MongoDB authenticates the user without enforcing its grants, so the
     // schema read succeeds and the privilege check is what refuses.
@@ -203,6 +213,23 @@ async fn exercise_guild_share_switch() {
     let (status, page) = call(client.get(format!("{origin}{SHARES}"))).await;
     assert_eq!(status, StatusCode::OK, "{page}");
     assert_eq!(page["items"], json!([share]));
+
+    // Its launch grants are read from MongoDB too. None can be given: the
+    // launch switch cannot be turned on in this version.
+    let grants = format!("{origin}{SHARES}/{SEEDED}/launch-grants");
+    let (status, page) = call(client.get(&grants)).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(page, empty);
+    let (status, problem) = call(
+        client
+            .post(&grants)
+            .header("idempotency-key", "fixture-grant-1")
+            .json(&json!({"expected_version": 2, "access": "owner",
+                "expires_at": "2099-01-01T00:00:00Z"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{problem}");
+    assert_eq!(problem["code"], "guild_launch_disabled");
 
     child.kill().await.unwrap();
     provider.abort();

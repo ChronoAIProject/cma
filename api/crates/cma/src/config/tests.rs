@@ -463,6 +463,45 @@ fn home_backup_expiry_cannot_enable_without_a_qualified_production_provider() {
 }
 
 #[test]
+fn guild_launches_cannot_be_enabled_in_this_version() {
+    let key = "CHRONO_GUILD_LAUNCH_ENABLED";
+    for off in [vec![], vec![(key, "false")]] {
+        let policy = configured(&off).unwrap().guild_launch;
+        assert!(!policy.enabled);
+        assert_eq!((policy.daily_limit, policy.total_limit), (None, None));
+    }
+    let bundled = format!("{key}=true");
+    for on in [
+        vec![(key, "true")],
+        vec![("CHRONO_FEATURE_SWITCHES", bundled.as_str())],
+        vec![
+            (key, "true"),
+            ("CHRONO_GUILD_SHARES_ENABLED", "true"),
+            ("CHRONO_GUILD_LAUNCH_DAILY_LIMIT", "5"),
+            ("CHRONO_GUILD_LAUNCH_TOTAL_LIMIT", "20"),
+        ],
+    ] {
+        let error = configured(&on).unwrap_err();
+        assert!(error.contains(key), "{error}");
+        assert!(error.contains("cannot be true in this version"), "{error}");
+    }
+    // The limits are read as configured and never defaulted.
+    let policy = configured(&[
+        ("CHRONO_GUILD_LAUNCH_DAILY_LIMIT", "5"),
+        ("CHRONO_GUILD_LAUNCH_TOTAL_LIMIT", "20"),
+    ])
+    .unwrap()
+    .guild_launch;
+    assert_eq!(
+        (
+            policy.daily_limit.unwrap().get(),
+            policy.total_limit.unwrap().get()
+        ),
+        (5, 20)
+    );
+}
+
+#[test]
 fn create_refusal_evidence_requires_explicit_activation() {
     const KEY: &str = "CHRONO_CREATE_REFUSAL_EVIDENCE_ENABLED";
     for (value, expected) in [(None, false), (Some("false"), false), (Some("true"), true)] {
