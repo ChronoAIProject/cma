@@ -177,110 +177,124 @@ export async function loadV2Agent(
       await publishPreview(conversation, false);
     return conversation;
   });
-  const [{ detail, workspace, preview: latest }, usage, firstPage, head] = await Promise.all([
-    projections,
-    usageRead,
-    firstPageRead,
-    liveHead,
-    hierarchyPublished,
-  ]).finally(() => publish.dispose());
-  // Preserve the final fresh check after every early publication callback.
-  await v2.authorize(signal);
-  pageHandoff = createIdentityHandoff(IDENTITY_HANDOFF_ENABLED);
-  const preview = latest === undefined ? undefined : { ...latest, usage };
-  let conversation: ConversationState = { ...blank, usage };
-  const items: V2AgentEventItem[] = [];
-  let incarnation: string | undefined;
-  let page = firstPage;
-  // The two projections are read concurrently. If the transcript observed a
-  // later commit, take a new fixed event prefix before displaying it so live
-  // replay can never move backwards from that preview. The SDK validates this
-  // cursor's format and sequence; it remains opaque to the request machinery.
-  if (
-    page !== undefined &&
-    Math.max(preview?.cursor ?? 0, head?.cursor ?? 0) >
-      Number(page.through_cursor.split('.').at(-1))
-  ) {
-    page = await readPage();
+  const loadHistory = async () => {
+    const [{ detail, workspace, preview }, firstPage, head, previewUsage] = await Promise.all([
+      projections,
+      firstPageRead,
+      liveHead,
+      onInputReady === undefined ? usageRead : undefined,
+      hierarchyPublished,
+    ]);
+    const usageReadyBeforeCheck = usageComplete;
+    // Check authority after every early publication callback.
     await v2.authorize(signal);
     pageHandoff = createIdentityHandoff(IDENTITY_HANDOFF_ENABLED);
+    let conversation = blank;
+    const items: V2AgentEventItem[] = [];
+    let incarnation: string | undefined;
+    let page = firstPage;
+    // The two projections are read concurrently. If the transcript observed a
+    // later commit, take a new fixed event prefix before displaying it so live
+    // replay can never move backwards from that preview. The SDK validates this
+    // cursor's format and sequence; it remains opaque to the request machinery.
     if (
       page !== undefined &&
       Math.max(preview?.cursor ?? 0, head?.cursor ?? 0) >
         Number(page.through_cursor.split('.').at(-1))
     ) {
-      if (!allowIncomplete)
-        throw new TransportError('Agent transcript is ahead of its available event history.');
-      page = undefined;
-    }
-  }
-  let previewPublished = onInputReady !== undefined && preview !== undefined;
-  while (page !== undefined) {
-    if (incarnation !== undefined && incarnation !== page.incarnation)
-      throw new Error('Agent snapshot changed conversation identity.');
-    incarnation = page.incarnation;
-    if (head !== undefined && incarnation !== head.agentIncarnation)
-      throw new Error('Agent snapshot changed conversation identity.');
-    if (page.externalApprovalProjection) {
+      page = await readPage();
+      await v2.authorize(signal);
+      pageHandoff = createIdentityHandoff(IDENTITY_HANDOFF_ENABLED);
       if (
-        [conversation, head].some(
-          (prior) =>
-            prior?.externalApprovalProjection &&
-            !sameApprovalProjection(
-              prior.externalApprovalProjection,
-              page!.externalApprovalProjection!,
-            ),
-        )
+        page !== undefined &&
+        Math.max(preview?.cursor ?? 0, head?.cursor ?? 0) >
+          Number(page.through_cursor.split('.').at(-1))
       ) {
-        v2.invalidateApprovalProjection();
-        throw new ApprovalBaselineRequired('policy');
+        if (!allowIncomplete)
+          throw new TransportError('Agent transcript is ahead of its available event history.');
+        page = undefined;
       }
-      conversation = withApprovalProjection(conversation, page.externalApprovalProjection);
     }
-    conversation = { ...conversation, agentIncarnation: incarnation };
-    for (const item of page.items) conversation = foldV2Item(conversation, item);
-    items.push(...page.items);
-    const pageCursor = page.next_page_cursor ?? undefined;
-    if (pageCursor === undefined) {
-      conversation = { ...conversation, agentCursor: page.through_cursor };
-      break;
+    let previewPublished = onInputReady !== undefined && preview !== undefined;
+    while (page !== undefined) {
+      if (incarnation !== undefined && incarnation !== page.incarnation)
+        throw new Error('Agent snapshot changed conversation identity.');
+      incarnation = page.incarnation;
+      if (head !== undefined && incarnation !== head.agentIncarnation)
+        throw new Error('Agent snapshot changed conversation identity.');
+      if (page.externalApprovalProjection) {
+        if (
+          [conversation, head].some(
+            (prior) =>
+              prior?.externalApprovalProjection &&
+              !sameApprovalProjection(
+                prior.externalApprovalProjection,
+                page!.externalApprovalProjection!,
+              ),
+          )
+        ) {
+          v2.invalidateApprovalProjection();
+          throw new ApprovalBaselineRequired('policy');
+        }
+        conversation = withApprovalProjection(conversation, page.externalApprovalProjection);
+      }
+      conversation = { ...conversation, agentIncarnation: incarnation };
+      for (const item of page.items) conversation = foldV2Item(conversation, item);
+      items.push(...page.items);
+      const pageCursor = page.next_page_cursor ?? undefined;
+      if (pageCursor === undefined) {
+        conversation = { ...conversation, agentCursor: page.through_cursor };
+        break;
+      }
+      // One complete transcript is the visible baseline. Historical event pages
+      // rebuild tools and approvals offscreen; replaying each page in the view
+      // briefly resurrects old turns and makes the conversation jump backwards.
+      if (!previewPublished && preview !== undefined) {
+        if (onProgress !== undefined) {
+          pageHandoff = undefined;
+          onProgress({
+            detail,
+            workspace,
+            conversation: { ...preview, usage: previewUsage },
+            v2,
+            v2Items: [],
+            historyLoading: true,
+          });
+        }
+        previewPublished = true;
+      }
+      page = await readPage(pageCursor);
+      await v2.authorize(signal);
+      pageHandoff = createIdentityHandoff(IDENTITY_HANDOFF_ENABLED);
     }
-    // One complete transcript is the visible baseline. Historical event pages
-    // rebuild tools and approvals offscreen; replaying each page in the view
-    // briefly resurrects old turns and makes the conversation jump backwards.
-    if (!previewPublished && preview !== undefined) {
-      if (onProgress !== undefined) pageHandoff = undefined;
-      onProgress?.({
-        detail,
-        workspace,
-        conversation: preview,
-        v2,
-        v2Items: [],
-        historyLoading: true,
-      });
-      previewPublished = true;
-    }
-    page = await readPage(pageCursor);
-    await v2.authorize(signal);
-    pageHandoff = createIdentityHandoff(IDENTITY_HANDOFF_ENABLED);
-  }
-  const complete = page !== undefined;
-  const visible =
-    preview === undefined
-      ? complete
-        ? conversation
-        : { ...blank, usage }
-      : complete
-        ? mergeTranscriptSnapshot(conversation, preview, conversation.cursor, true)
-        : preview;
+    const complete = page !== undefined;
+    const visible =
+      preview === undefined
+        ? complete
+          ? conversation
+          : blank
+        : complete
+          ? mergeTranscriptSnapshot(conversation, preview, conversation.cursor, true)
+          : preview;
+    if (complete && onInputReady !== undefined && !usageComplete)
+      await publishPreview(visible, false);
+    return { detail, workspace, visible, items, complete, usageReadyBeforeCheck };
+  };
+  const [history, usage] = await Promise.all([loadHistory(), usageRead]).finally(() =>
+    publish.dispose(),
+  );
+  if (!history.usageReadyBeforeCheck) await v2.authorize(signal);
   return {
-    detail,
-    workspace,
-    conversation: visible,
+    detail: history.detail,
+    workspace: history.workspace,
+    conversation:
+      usage.throughSeq >= (history.visible.usage?.throughSeq ?? 0)
+        ? { ...history.visible, usage }
+        : history.visible,
     v2,
-    v2Items: items,
+    v2Items: history.items,
     durableEvents: [],
     historyLoading: false,
-    historyUnavailable: page === undefined,
+    historyUnavailable: !history.complete,
   };
 }

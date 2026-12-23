@@ -119,7 +119,7 @@ it.each([
   persistDeletion('owner', blocked);
   const view = render(<f.Actions />);
   await tick();
-  expect(screen.getByRole('button', { name: 'Check request' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Retry stop and delete' })).toBeDisabled();
   await close();
   view.unmount();
   render(<f.Actions />);
@@ -149,7 +149,7 @@ it.each(['Stop refusal', 'parent changes'] as const)(
     }
     const original = restoreDeletions('owner')[0]!;
     expect(original.stop?.phase).toBe('blocked');
-    expect(screen.getByRole('button', { name: 'Check request' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Retry stop and delete' })).toBeDisabled();
     await close();
     await click('Delete original Agent');
     expect(restoreDeletions('owner')).toEqual([original]);

@@ -154,7 +154,7 @@ it.each([
     await click('Delete original Agent');
     expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
     expect(f.remove).toHaveBeenCalledOnce();
-    await click('Check request');
+    await click('Retry stop and delete');
     expect(f.remove).toHaveBeenCalledTimes(2);
     expect(f.remove.mock.calls[1]).toEqual(f.remove.mock.calls[0]);
     expect(f.stop).toHaveBeenCalledOnce();
@@ -218,7 +218,7 @@ it.each([
     if (reply === 'accepted')
       expect(screen.queryByRole('button', { name: 'End this request' })).not.toBeInTheDocument();
     else {
-      await click('Check request');
+      await click('Retry stop and delete');
       expect(f.remove.mock.calls[1]).toEqual(f.remove.mock.calls[0]);
       expect(f.stop).toHaveBeenCalledOnce();
     }
@@ -281,7 +281,7 @@ it('retains older combined receipts whose Delete dispatch was not recorded', asy
   f.state.status = 'stopped';
   await click('Delete original Agent');
   expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
-  await click('Check request');
+  await click('Retry stop and delete');
   expect(f.remove).toHaveBeenCalledExactlyOnceWith(AGENT_DETAIL.id, { idempotencyKey: older.key });
   expect(f.stop).not.toHaveBeenCalled();
 });
@@ -306,7 +306,7 @@ it('a late unknown reply cannot downgrade acceptance from an explicit retry of t
   await tick(1000);
   f.state.sandbox = { ...f.state.sandbox, status: 'active' };
   await click('Delete original Agent');
-  await click('Check request');
+  await click('Retry stop and delete');
   expect(restoreDeletions('owner')[0]).toMatchObject({ key: sent.key, accepted: true });
   expect(f.remove.mock.calls[1]).toEqual(f.remove.mock.calls[0]);
   await act(async () => reject(new ApiError(503, 'Old reply unknown')));
@@ -330,7 +330,7 @@ it('does not retry Delete from a stale preflight after a newer parent refusal', 
         finish = resolve;
       }),
   );
-  await click('Check request');
+  await click('Retry stop and delete');
   f.state.sandbox = { ...f.state.sandbox, status: 'rotating' };
   await tick(1500);
   expect(restoreDeletions('owner')[0]?.stop?.phase).toBe('blocked');
@@ -384,7 +384,7 @@ it.each(['before reopen', 'after reopen', 'during Agent read', 'during parent re
           await pendingRead;
           return f.state.sandbox;
         });
-      await click('Check request');
+      await click('Retry stop and delete');
     }
     await act(async () => accept());
     await tick();
@@ -394,7 +394,7 @@ it.each(['before reopen', 'after reopen', 'during Agent read', 'during parent re
       await tick();
     } else {
       if (arrival === 'before reopen') await click('Delete original Agent');
-      const check = screen.queryByRole('button', { name: 'Check request' });
+      const check = screen.queryByRole('button', { name: 'Retry stop and delete' });
       if (check) {
         fireEvent.click(check);
         await tick();
@@ -403,7 +403,7 @@ it.each(['before reopen', 'after reopen', 'during Agent read', 'during parent re
     expect(f.remove).toHaveBeenCalledOnce();
     expect(f.stop).toHaveBeenCalledOnce();
     expect(restoreDeletions('owner')[0]).toMatchObject({ key: sent.key, accepted: true });
-    expect(screen.queryByRole('button', { name: 'Check request' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Retry stop and delete' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'End this request' })).not.toBeInTheDocument();
     expect(screen.getByText(/Delete request accepted/)).toBeInTheDocument();
     await close();
@@ -447,7 +447,7 @@ it('does not recreate a completed receipt when retry preflight finishes after cl
       worktree: { ...AGENT_DETAIL.worktree, agentId: id },
     };
   });
-  await click('Check request');
+  await click('Retry stop and delete');
   f.read.mockResolvedValue({
     ...AGENT_DETAIL,
     status: 'deleted',

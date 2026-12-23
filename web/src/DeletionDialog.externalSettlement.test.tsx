@@ -175,7 +175,9 @@ it.each([
     expect(screen.getByRole('dialog')).toHaveAccessibleName(`${target} deleted`);
     expect(screen.getByRole('button', { name: 'Done' })).toBeEnabled();
     expect(screen.getByText(`${target} deletion is confirmed.`)).toBeVisible();
-    expect(screen.queryByRole('button', { name: 'Check request' })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: /^(Retry delete|Retry stop and delete)$/ }),
+    ).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Done' }));
     await act(() => vi.advanceTimersByTimeAsync(1000));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
@@ -303,7 +305,8 @@ it.each(['Agent', 'Sandbox'] as const)(
         }),
     );
     await open(f, { ...f.request, accepted: false });
-    fireEvent.click(screen.getByRole('button', { name: 'Check request' }));
+    const retryName = target === 'Agent' ? 'Retry stop and delete' : 'Retry delete';
+    fireEvent.click(screen.getByRole('button', { name: retryName }));
     await act(() => vi.advanceTimersByTimeAsync(0));
     expect(command).toHaveBeenCalledTimes(1);
     expect(command.mock.calls[0]?.[1]).toMatchObject({ idempotencyKey: f.request.key });
@@ -317,7 +320,7 @@ it.each(['Agent', 'Sandbox'] as const)(
     expect(restoreDeletions('owner')).toEqual([]);
     expect(screen.getByRole('dialog')).toHaveAccessibleName(`${target} deleted`);
     expect(screen.getByRole('button', { name: 'Done' })).toBeEnabled();
-    expect(screen.queryByRole('button', { name: 'Check request' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: retryName })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Done' }));
     await act(() => vi.advanceTimersByTimeAsync(1000));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();

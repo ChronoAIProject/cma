@@ -123,7 +123,7 @@ it.each(['retiring', 'retired'] as const)(
       }),
     ).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Request deletion' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Check request' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Retry delete' })).not.toBeInTheDocument();
     expect(deleteSandbox).not.toHaveBeenCalled();
     if (status === 'retiring') {
       expect(restoreDeletion('owner')).toEqual({ ...initial, accepted: true });
@@ -150,7 +150,7 @@ it.each([
   expect(restoreDeletion('owner')).toEqual(initial);
   expect(deleteSandbox).toHaveBeenCalledOnce();
   expect(screen.queryByRole('dialog', { name: 'Sandbox deleted' })).not.toBeInTheDocument();
-  await actor.click(screen.getByRole('button', { name: 'Check request' }));
+  await actor.click(screen.getByRole('button', { name: 'Retry delete' }));
   expect(deleteSandbox.mock.calls).toEqual([
     ['sbx_1', { idempotencyKey: initial.key }],
     ['sbx_1', { idempotencyKey: initial.key }],
@@ -175,7 +175,7 @@ it('explains an overdue retirement until the exact Sandbox reports retired', asy
     ),
   ).toBeVisible();
   expect(restoreDeletion('owner')).toEqual({ ...initial, accepted: true });
-  expect(screen.queryByRole('button', { name: 'Check request' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Retry delete' })).not.toBeInTheDocument();
   readSandbox.mockResolvedValue(sandboxFixture('retired'));
   await act(() => vi.advanceTimersByTimeAsync(1500));
   expect(screen.getByRole('dialog', { name: 'Sandbox deleted' })).toBeInTheDocument();

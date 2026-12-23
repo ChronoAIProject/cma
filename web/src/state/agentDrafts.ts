@@ -31,7 +31,16 @@ export const draftReadError =
   'Your saved Agent draft could not be recovered. Restore browser session storage and retry recovery, or discard the saved draft. Copy any current text first.';
 export const draftWriteError =
   'Your draft was not saved to this browser. Copy your text, then restore session storage or free space in your other Agent drafts and retry saving.';
-type DraftListener = (owner: string, agentId?: string, revision?: string, error?: string) => void;
+type DraftRemoval =
+  | { readonly kind: 'owner' }
+  | { readonly kind: 'deleted-agent'; readonly agentId: string }
+  | {
+      readonly kind: 'accepted-command';
+      readonly agentId: string;
+      readonly revision: string;
+      readonly error?: string;
+    };
+type DraftListener = (owner: string, removal: DraftRemoval) => void;
 const listeners = new Set<DraftListener>();
 
 export function subscribeDrafts(listener: DraftListener) {
@@ -123,6 +132,15 @@ export function removeAgentDraft(
   storage.removeItem(agentDraftKey(owner, agentId));
 }
 
+export function clearDeletedAgentDraft(owner: string, agentId: string) {
+  for (const notify of listeners) notify(owner, { kind: 'deleted-agent', agentId });
+  try {
+    removeAgentDraft(owner, agentId);
+  } catch {
+    console.warn('Could not remove the saved draft for a deleted Agent.');
+  }
+}
+
 /** Import only into a readable empty destination; existing drafts are never replaced. */
 export function importEmptyAgentDraft(
   owner: string,
@@ -150,7 +168,7 @@ export function importEmptyAgentDraft(
 }
 export function clearOwnerDrafts(owner: string, storage: DraftStorage = tabStorage()) {
   // Invalidate mounted callbacks even when the browser refuses deletion.
-  for (const notify of listeners) notify(owner);
+  for (const notify of listeners) notify(owner, { kind: 'owner' });
   for (const key of keys(storage)) {
     let identity: unknown;
     try {
@@ -173,16 +191,18 @@ export function acceptDraftCommand(
     value = readAgentDraft(owner, agentId, storage);
     if (value.commandKey !== commandKey) return;
     removeAgentDraft(owner, agentId, storage);
-    for (const notify of listeners) notify(owner, agentId, value.revision);
+    for (const notify of listeners)
+      notify(owner, { kind: 'accepted-command', agentId, revision: value.revision });
   } catch {
     if (value?.commandKey === commandKey)
       for (const notify of listeners)
-        notify(
-          owner,
+        notify(owner, {
+          kind: 'accepted-command',
           agentId,
-          value.revision,
-          'Your message was accepted, but its saved draft could not be removed. Restore browser storage and retry draft storage before reloading.',
-        );
+          revision: value.revision,
+          error:
+            'Your message was accepted, but its saved draft could not be removed. Restore browser storage and retry draft storage before reloading.',
+        });
   }
 }
 

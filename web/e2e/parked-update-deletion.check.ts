@@ -74,7 +74,7 @@ for (const uncertain of [false, true]) {
         page.getByRole('alert').filter({ hasText: 'The request could not be confirmed' }),
       ).toBeVisible();
       expect(deletes).toHaveLength(1);
-      await page.getByRole('button', { name: 'Check request', exact: true }).click();
+      await page.getByRole('button', { name: 'Retry delete', exact: true }).click();
     }
     await expect(
       page.getByRole('list', { name: 'Current notifications' }).getByText('Deleting 1 environment'),

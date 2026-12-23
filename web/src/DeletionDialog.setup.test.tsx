@@ -123,7 +123,7 @@ it.each(['pausing', 'rotating', 'retiring'] as const)(
       expect(screen.getByRole('dialog', { name: 'Deleting Sandbox' })).toHaveTextContent(
         'Delete request accepted',
       );
-      expect(screen.queryByRole('button', { name: 'Check request' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Retry delete' })).not.toBeInTheDocument();
     } else {
       expect(screen.getByRole('button', { name: 'Request deletion' })).toBeDisabled();
       expect(screen.getByRole('dialog')).toHaveTextContent(

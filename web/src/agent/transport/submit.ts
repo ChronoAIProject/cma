@@ -17,6 +17,8 @@ export function inputRateLimited(journal: AgentTransportJournal): string {
   return rateLimitMessage(inputRetryAt(journal));
 }
 
+type RecoveredInputReceipt = V2ResponseReceipt & { readonly executionObserved?: true };
+
 interface SubmissionOptions {
   readonly answerContext?: AnswerContext;
   readonly afterTurnSequence?: number;
@@ -76,7 +78,7 @@ export async function recoverAgentInput(
         await options.authorize?.();
         options.signal?.throwIfAborted();
         acceptInput(journal, retained, receipt);
-        options.onAccepted(receipt);
+        options.onAccepted({ commandId: receipt.commandId, responseId: receipt.responseId });
       },
       explicit,
     );
@@ -96,10 +98,17 @@ function requireRetained(journal: AgentTransportJournal, input: InputRecord) {
 function acceptInput(
   journal: AgentTransportJournal,
   input: InputRecord,
-  receipt: V2ResponseReceipt,
+  { commandId, responseId, executionObserved }: RecoveredInputReceipt,
 ) {
   requireRetained(journal, input);
-  journal.accepted(input.key, receipt);
+  journal.accepted(input.key, { commandId, responseId });
+  if (executionObserved) {
+    try {
+      journal.queuedInputs.remember([{ commandId, responseId, delivered: true }]);
+    } catch {
+      // The accepted receipt still prevents resubmission if queue storage is unavailable.
+    }
+  }
   journal.inputRefusal.clear(input);
 }
 
@@ -108,7 +117,7 @@ async function reconcileInput(
   journal: AgentTransportJournal,
   input: InputRecord,
   options: SubmissionOptions,
-  confirm: (receipt: V2ResponseReceipt) => Promise<void>,
+  confirm: (receipt: RecoveredInputReceipt) => Promise<void>,
   explicit = false,
 ): Promise<boolean | 'refused'> {
   const canRelease = inputRefusalRecoveryEnabled && journal.inputRefusal.matches(input);
@@ -148,7 +157,7 @@ async function findReceipt(
   signal?: AbortSignal,
   timeoutMs?: number,
   requireJson?: boolean,
-) {
+): Promise<RecoveredInputReceipt | null | undefined> {
   requireRetained(journal, input);
   const status = await sdk.responsesV2
     .findAgentInputReceipt(journal.agentId, responseBody(input), {
@@ -166,7 +175,13 @@ async function findReceipt(
   if (status === null) return null;
   const receipt = status?.receipt;
   return receipt?.response_id
-    ? { responseId: receipt.response_id, commandId: receipt.command_id }
+    ? {
+        responseId: receipt.response_id,
+        commandId: receipt.command_id,
+        ...(status.delivery === 'execution_observed' && status.turn_sequence !== null
+          ? { executionObserved: true }
+          : {}),
+      }
     : undefined;
 }
 
@@ -184,12 +199,12 @@ async function submit(
 ): Promise<'refused' | void> {
   let knownReceipt: V2ResponseReceipt | undefined;
   let uncertainAdmission = false;
-  const confirm = async (receipt: V2ResponseReceipt) => {
+  const confirm = async (receipt: RecoveredInputReceipt) => {
     await options.authorize?.();
     options.signal?.throwIfAborted();
     try {
       acceptInput(journal, input, receipt);
-      options.onAccepted(receipt);
+      options.onAccepted({ commandId: receipt.commandId, responseId: receipt.responseId });
     } catch (cause) {
       throw new ProtocolError('Responses consumer did not acknowledge its receipt', { cause });
     }

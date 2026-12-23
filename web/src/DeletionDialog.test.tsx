@@ -164,11 +164,11 @@ it('retains the same command key after an uncertain response and never automatic
       onClose={vi.fn()}
     />,
   );
-  await actor.click(screen.getByRole('button', { name: 'Check request' }));
+  await actor.click(screen.getByRole('button', { name: 'Retry delete' }));
   expect(
     await screen.findByText('The request could not be confirmed. Check its current status.'),
   ).toBeInTheDocument();
-  await actor.click(screen.getByRole('button', { name: 'Check request' }));
+  await actor.click(screen.getByRole('button', { name: 'Retry delete' }));
   expect(deleteSandbox.mock.calls.map((call) => call[1].idempotencyKey)).toEqual([
     initial.key,
     initial.key,
@@ -201,7 +201,7 @@ it.each([401, 403, 404])('does not declare success on a %s read failure', async 
   expect(screen.getByText('Needs verification')).toBeVisible();
   expect(screen.getByRole('button', { name: 'Copy support reference' })).toBeEnabled();
   expect(screen.queryByText(/Cleanup continues|Reconnecting|Deleting Sandbox/)).toBeNull();
-  expect(screen.queryByRole('button', { name: 'Check request' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Retry delete' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Done' })).not.toBeInTheDocument();
   await act(() => vi.advanceTimersByTimeAsync(60_000));
   fireEvent(document, new Event('visibilitychange'));

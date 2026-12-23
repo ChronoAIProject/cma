@@ -26,6 +26,15 @@ export const experienceDispatch: Record<string, Dispatch> = {
           ([name]) => name.toLowerCase() === 'idempotency-key',
         )?.[1] ?? '',
     }),
+  'POST /api/v2/agents/{agent_id}/responses/{response_id}/send-now': ({
+    client,
+    param,
+    body,
+    fixture,
+  }) =>
+    client.responsesV2.sendNow(param('agent_id'), param('response_id'), body, {
+      idempotencyKey: new Headers(fixture.request.headers).get('idempotency-key') ?? '',
+    }),
   'GET /api/v2/agents/{agent_id}/responses/{response_id}/controls': ({ client, param }) =>
     client.responsesV2.observeControls(param('agent_id'), param('response_id')),
   'POST /api/v2/agents/{agent_id}/responses/{response_id}/controls': ({

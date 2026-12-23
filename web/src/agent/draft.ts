@@ -101,17 +101,28 @@ export function useAgentDraft(
   }
   useEffect(
     () =>
-      subscribeDrafts((owner, acceptedAgent, revision, error) => {
+      subscribeDrafts((owner, removal) => {
         if (owner !== scope.viewerId) return;
         setStored((previous) => {
           if (previous.scope !== scope) return previous;
-          if (acceptedAgent === undefined)
+          if (removal.kind === 'owner')
             return {
               ...previous,
               scope: { ...scope },
               entry: { value: emptyDraft },
               cache: new Map(),
             };
+          if (removal.kind === 'deleted-agent') {
+            if (scope.agentId === removal.agentId) {
+              if (previous.entry.value === emptyDraft && !previous.entry.error) return previous;
+              return { ...previous, scope: { ...scope }, entry: { value: emptyDraft } };
+            }
+            if (!previous.cache.has(removal.agentId)) return previous;
+            const cache = new Map(previous.cache);
+            cache.delete(removal.agentId);
+            return { ...previous, cache };
+          }
+          const { agentId: acceptedAgent, revision, error } = removal;
           const cache = new Map(previous.cache);
           if (cache.get(acceptedAgent)?.value.revision === revision) cache.delete(acceptedAgent);
           return {

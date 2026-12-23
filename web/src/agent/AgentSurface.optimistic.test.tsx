@@ -1,8 +1,9 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { connectionClient, type ConnectionReport } from '../connections/client';
-import { accepted, binding, json, queuedPage } from './transport/controller.fixture';
-import { status } from './transport/queuedReconciliation.fixture';
+import { accepted, binding, item, json, page, queuedPage } from './transport/controller.fixture';
+import { agentTransportJournal } from './transport/journal';
+import { status, unavailable } from './transport/queuedReconciliation.fixture';
 import {
   bubbles,
   click,
@@ -60,6 +61,41 @@ it('keeps idle input in one ordinary bubble through queued discovery and its own
   expect(document.querySelector('.queued-messages')).toBeNull();
   expect(bubbles('Immediate local message')).toHaveLength(1);
   expect(h.post).toHaveBeenCalledOnce();
+});
+
+it('retains a previously completed input from another tab while Send awaits its receipt', async () => {
+  const older = 'Message from another tab';
+  const journal = agentTransportJournal(sessionStorage, 'alice', 'agt_1');
+  const prior = { commandId: 'cmd_1', responseId: 'resp_1' };
+  journal.select(true);
+  journal.queuedInputs.remember(
+    [{ ...prior, delivered: true, outcome: { kind: 'completed', terminal: true } }],
+    [],
+    new Map([[prior.commandId, { ...prior, text: older, revision: 7 }]]),
+  );
+  const { h } = await setup();
+  await screen.findByText('Sent', { selector: '.message__delivery' });
+  expect(bubbles(older)).toHaveLength(1);
+
+  const receipt = deferred<Response>();
+  h.post.mockReturnValueOnce(receipt.promise);
+  click();
+  await waitFor(() => expect(h.post).toHaveBeenCalledOnce());
+  expect(screen.getByText(older, { exact: true })).toBeVisible();
+  expect(bubbles('Immediate local message')).toHaveLength(1);
+  await act(async () =>
+    receipt.resolve(
+      new Response(new ReadableStream(), {
+        headers: {
+          'content-type': 'text/event-stream',
+          'x-cma-response-id': 'resp_2',
+          'x-cma-command-id': 'cmd_2',
+        },
+      }),
+    ),
+  );
+  expect(bubbles(older)).toHaveLength(1);
+  expect(bubbles('Immediate local message')).toHaveLength(1);
 });
 
 it('skips the per-message catalog wait, retains identity and acknowledgement gates, and merges exactly once', async () => {
@@ -152,9 +188,11 @@ it('preserves the draft and original request through a lost acknowledgement, rel
   const recover = await screen.findByRole('button', { name: 'Recover pending request' });
   h.inputReceipt.mockImplementationOnce(async () => json(status(1, 'completed')));
   fireEvent.click(recover);
-  await waitFor(() =>
-    expect(screen.getByText('Sent', { selector: '.message__delivery' })).toBeInTheDocument(),
-  );
+  await waitFor(() => expect(recover).not.toBeInTheDocument());
+  await act(async () => {
+    h.durable(1, { type: 'turn_started', turn_sequence: 1 }, binding);
+    h.durable(2, { type: 'message', role: 'user', content: 'Immediate local message' });
+  });
   expect(h.post).toHaveBeenCalledOnce();
   expect(h.inputReceipt.mock.calls.length).toBeGreaterThan(reads);
   for (const [lookup] of h.inputReceipt.mock.calls) {
@@ -277,18 +315,39 @@ it('retains two separately accepted identical messages until their own command a
   });
   expect(bubbles('Immediate local message')).toHaveLength(2);
   expect(screen.getAllByText('Sent', { selector: '.message__delivery' })).toHaveLength(1);
+  h.snapshot.mockImplementation(async () =>
+    json(
+      page(
+        [
+          item(1, { type: 'turn_started', turn_sequence: 1 }, binding),
+          item(2, { type: 'message', role: 'user', content: 'Immediate local message' }),
+          item(3, { type: 'turn_completed', turn_sequence: 1 }),
+        ],
+        3,
+      ),
+    ),
+  );
   view.unmount();
   const readsBeforeReopen = h.fetch.mock.calls.filter(([url]) =>
     String(url).endsWith('/commands/cmd_2'),
   ).length;
+  const fetch = h.fetch.getMockImplementation()!;
+  h.fetch.mockImplementation((input, init) =>
+    String(input).endsWith('/commands/cmd_2')
+      ? Promise.resolve(unavailable(503))
+      : fetch(input, init),
+  );
   render(<Agent />);
   await waitFor(() =>
     expect(
       h.fetch.mock.calls.filter(([url]) => String(url).endsWith('/commands/cmd_2')),
     ).toHaveLength(readsBeforeReopen + 1),
   );
-  expect(bubbles('Immediate local message')).toHaveLength(1);
-  expect(screen.queryByText('Message status could not be confirmed. Refresh status.')).toBeNull();
+  const notice = within(await screen.findByRole('region', { name: 'Message status' }));
+  expect(notice.getByText('Message status could not be confirmed. Refresh status.')).toBeVisible();
+  expect(notice.getAllByText('Immediate local message', { exact: true })).toHaveLength(1);
+  expect(notice.getByRole('button', { name: 'Refresh status' })).toBeEnabled();
+  expect(bubbles('Immediate local message')).toHaveLength(2);
   expect(h.post).toHaveBeenCalledTimes(2);
   const next = deferred<Response>();
   h.post.mockReturnValueOnce(next.promise);
@@ -297,7 +356,7 @@ it('retains two separately accepted identical messages until their own command a
   });
   await waitFor(() => expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled());
   click();
-  expect(bubbles('Immediate local message')).toHaveLength(1);
+  expect(bubbles('Immediate local message')).toHaveLength(2);
   expect(bubbles('After reload')).toHaveLength(1);
 });
 

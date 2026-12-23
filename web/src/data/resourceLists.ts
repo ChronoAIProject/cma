@@ -91,12 +91,15 @@ export function useAgentInventoryList(
   cursor: string | undefined,
   visible: () => boolean,
   viewRoot?: Readonly<{ current: HTMLElement | null }>,
+  arrival?: number,
 ) {
   const pageKey = JSON.stringify(options);
+  const pageIdentity = ['agent-inventory', pageKey];
   const { reload, withdrawAndReload, refreshFresh, recheckContext, ...inventory } =
     useResourceQuery(client, {
       resourceClass: 'hierarchy',
-      key: ['agent-inventory', pageKey],
+      key: arrival === undefined ? pageIdentity : [...pageIdentity, arrival],
+      retryKey: pageIdentity,
       read: async (signal: AbortSignal) => {
         const page = await client.agents.provenanceInventory({ ...options, signal });
         if (
@@ -118,8 +121,8 @@ export function useAgentInventoryList(
     [reload, withdrawAndReload],
   );
   const view = useMemo(
-    () => ({ context: recheckContext, client, pageKey }),
-    [recheckContext, client, pageKey],
+    () => ({ context: recheckContext, client, pageKey, arrival }),
+    [recheckContext, client, pageKey, arrival],
   );
   const operation = useRef<ReturnType<typeof beginReadLifetime>>(undefined);
   const [feedback, setFeedback] = useState<{

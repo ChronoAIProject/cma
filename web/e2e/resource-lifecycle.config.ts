@@ -31,6 +31,7 @@ export default defineConfig({
     'resource-lifecycle-deletion.check.ts',
     'environment-tree-controls.check.ts',
     'agent-stop-deletion.check.ts',
+    'delete-agent-navigation.check.ts',
     'paused-agent-delete-guidance.check.ts',
     'parked-runtime-status.check.ts',
     'parked-task-deletion.check.ts',

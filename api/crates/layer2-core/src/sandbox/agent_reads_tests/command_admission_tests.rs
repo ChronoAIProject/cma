@@ -55,6 +55,7 @@ fn context(subject: &str) -> CallerContext {
 }
 
 struct Authority {
+    submitter: SubjectId,
     answer: Mutex<Result<AgentAuthorizationRevision, CommandAuthorizationError>>,
     calls: AtomicUsize,
     membership: Mutex<Result<OrganizationRole, MembershipError>>,
@@ -64,6 +65,7 @@ struct Authority {
 impl Authority {
     fn new() -> Self {
         Self {
+            submitter: SubjectId::new("owner"),
             answer: Mutex::new(Ok(AgentAuthorizationRevision {
                 replay_principal: None,
                 authority_id: "exact-personal-custody".into(),
@@ -96,7 +98,7 @@ impl AgentCommandAdmissionAuthority for Authority {
         owner: &AgentOwner,
     ) -> Result<AgentAuthorizationRevision, CommandAuthorizationError> {
         assert_eq!(credential, "selected-credential");
-        assert_eq!(context.caller.subject, SubjectId::new("owner"));
+        assert_eq!(context.caller.subject, self.submitter);
         assert_eq!(
             owner,
             &AgentOwner::Person {

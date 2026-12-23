@@ -1,8 +1,9 @@
 import { waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { AGENT_TRANSCRIPT } from '../../test/agent';
+import { AGENT_TRANSCRIPT, AGENT_USAGE } from '../../test/agent';
 import { item, json, page } from './controller.fixture';
 import { deferred, setup } from './load.test.fixture';
+import { loadV2Agent } from './load';
 
 beforeEach(() => sessionStorage.clear());
 afterEach(() => {
@@ -57,6 +58,63 @@ it('shows the last reply immediately without replaying historical Thinking as ev
   ).toBe('200');
   expect(h.snapshot.mock.calls[1]![0]).toContain('page_cursor=ags1.');
 });
+
+it.each([
+  ['older', 1, 2, 600],
+  ['newer', 3, 3, 400],
+] as const)(
+  'keeps the latest usage when the delayed read is %s than the event',
+  async (_order, readSequence, throughSeq, contextUsed) => {
+    const h = await setup();
+    const usage = deferred<typeof AGENT_USAGE>();
+    vi.spyOn(h.client, 'readAgentUsage').mockReturnValue(usage.promise);
+    h.snapshot.mockResolvedValueOnce(
+      json(
+        page(
+          [
+            item(1, { type: 'turn_started', turn_sequence: 1 }),
+            item(2, {
+              type: 'usage',
+              input_tokens: 200,
+              output_tokens: 100,
+              context_used: 600,
+              context_window: 1000,
+            }),
+          ],
+          2,
+        ),
+      ),
+    );
+    const publish = vi.fn();
+    const loading = loadV2Agent(
+      h.client,
+      'agt_1',
+      h.abort.signal,
+      h.v2,
+      true,
+      undefined,
+      undefined,
+      publish,
+    );
+    try {
+      await waitFor(() =>
+        expect(publish).toHaveBeenCalledWith(
+          expect.objectContaining({
+            conversation: expect.objectContaining({
+              usage: expect.objectContaining({
+                throughSeq: 2,
+                contextUsed: 600,
+              }),
+            }),
+          }),
+        ),
+      );
+    } finally {
+      usage.resolve({ ...AGENT_USAGE, throughSeq: readSequence });
+    }
+    expect((await loading).conversation.usage).toMatchObject({ throughSeq, contextUsed });
+  },
+);
 
 it('uses the bounded 200-row page for a history that crosses one continuation', async () => {
   const h = await setup();

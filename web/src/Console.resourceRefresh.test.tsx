@@ -233,7 +233,8 @@ it('keeps the desktop mounted while its own Sandbox pauses and resumes, includin
   view.unmount();
 });
 
-it('leaves the existing unavailable state after deleting the current Workspace', async () => {
+it('returns to New Agent after deleting the current Workspace', async () => {
+  const onNavigate = vi.fn();
   vi.spyOn(console, 'warn').mockImplementation(() => undefined);
   let removed = false;
   const removeWorkspace = vi.fn(async () => {
@@ -278,7 +279,7 @@ it('leaves the existing unavailable state after deleting the current Workspace',
       <Console
         user={{ id: 'owner', handle: 'Owner', visitor: false, capabilities: ['use_own_sandboxes'] }}
         route={{ kind: 'agent', agentId: 'agt_1' }}
-        onNavigate={vi.fn()}
+        onNavigate={onNavigate}
         onSignOut={vi.fn()}
       />
     </CmaClientProvider>,
@@ -291,9 +292,7 @@ it('leaves the existing unavailable state after deleting the current Workspace',
   fireEvent.click(screen.getByRole('checkbox'));
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Delete Workspace' })));
   expect(removeWorkspace).toHaveBeenCalledOnce();
-  expect(await screen.findByRole('heading', { name: 'Agent unavailable' })).toBeVisible();
-  expect(screen.getByRole('alert')).toHaveTextContent('This Agent is no longer available.');
-  expect(screen.getByRole('button', { name: 'Back to Agents' })).toBeVisible();
+  expect(onNavigate).toHaveBeenCalledExactlyOnceWith({ kind: 'home' }, { replace: true });
   view.unmount();
 });
 

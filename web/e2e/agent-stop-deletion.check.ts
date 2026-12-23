@@ -337,7 +337,9 @@ for (const { combined, uncertain, sharedDesktop } of [
       const message = combined ? 'The request could not be confirmed' : 'Stop response unavailable';
       await expect(progress.getByRole('alert')).toContainText(message);
       expect(stops).toHaveLength(1);
-      await progress.getByRole('button', { name: 'Retry stop request' }).click();
+      await progress
+        .getByRole('button', { name: combined ? 'Retry stop and delete' : 'Retry stop request' })
+        .click();
     }
     await expect(
       progress.getByText(combined ? 'Stopping' : 'Accepted', { exact: true }),
@@ -373,7 +375,7 @@ for (const { combined, uncertain, sharedDesktop } of [
       await page.reload();
       await expect(progress).toBeVisible();
       expect(deletes).toHaveLength(1);
-      await progress.getByRole('button', { name: 'Check request' }).click();
+      await progress.getByRole('button', { name: 'Retry stop and delete' }).click();
       await expect.poll(() => deletes.length).toBe(2);
       expect(deletes[1]).toBe(deletes[0]);
     }

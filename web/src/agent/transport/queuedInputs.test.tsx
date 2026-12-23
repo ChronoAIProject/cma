@@ -316,6 +316,16 @@ it('retains the draft when same-key recovery confirms a stale edit and allows an
   third.rerender({ enabled: true });
   await waitFor(() => expect(third.result.current.items[0]?.revision).toBe(8));
   expect(fetchEdits()).toHaveLength(2);
+  await act(async () => {
+    await expect(
+      third.result.current.edit(third.result.current.items[0]!, 'new edit'),
+    ).rejects.toThrow();
+  });
+  expect(fetchEdits()).toHaveLength(2);
+  expect(third.result.current.unappliedEdits).toEqual([{ key, text: 'my draft' }]);
+  act(() => third.result.current.dismissUnappliedEdit!(key!));
+  expect(third.result.current.unappliedEdits).toEqual([]);
+  expect(journal().queuedInputs.unappliedEdits()).toEqual([]);
   await act(() => third.result.current.edit(third.result.current.items[0]!, 'my draft'));
   const fresh = fetchEdits()[2];
   expect(JSON.parse(String(fresh?.[1]?.body))).toMatchObject({
@@ -324,9 +334,6 @@ it('retains the draft when same-key recovery confirms a stale edit and allows an
   });
   expect(new Headers(fresh?.[1]?.headers).get('idempotency-key')).not.toBe(key);
   expect(h.rows()[0]).toMatchObject({ command_revision: 9, text: 'my draft' });
-  act(() => third.result.current.dismissUnappliedEdit!(key!));
-  expect(third.result.current.unappliedEdits).toEqual([]);
-  expect(journal().queuedInputs.unappliedEdits()).toEqual([]);
   third.unmount();
 });
 

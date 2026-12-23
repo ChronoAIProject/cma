@@ -12,6 +12,8 @@ export interface OptimisticMessage {
   readonly receipt?: MessageAcceptance;
   readonly key?: string;
   readonly queued?: boolean;
+  readonly restored?: true;
+  readonly executionObserved?: true;
   readonly queueBeforeSend?: readonly string[];
   readonly source?: 'steer' | 'interrupt';
 }
@@ -37,14 +39,22 @@ export function useOptimisticMessages(
     };
   }, [scope]);
   const rows = stored.scope === scope && enabled ? stored.rows : [];
-  const restoredInput = (receipt: MessageAcceptance | null | undefined, original: string) => {
-    if (!session || !receipt || !('commandId' in receipt)) return original;
+  const restoredPresentation = (
+    receipt: MessageAcceptance | null | undefined,
+    original: string,
+  ) => {
+    let content = original;
+    if (!session || !receipt || !('commandId' in receipt)) return { content };
     try {
       const edit = session.journal.queuedInputs.confirmedEdits().get(receipt.commandId);
-      return edit?.responseId === receipt.responseId ? edit.text : original;
+      if (edit?.responseId === receipt.responseId) content = edit.text;
+      const proof = session.journal.queuedInputs.observations().get(receipt.commandId);
+      if (proof?.responseId === receipt.responseId && proof.delivered)
+        return { content, executionObserved: true as const };
     } catch {
-      return original;
+      return { content };
     }
+    return { content };
   };
   const update = (change: (rows: readonly OptimisticMessage[]) => readonly OptimisticMessage[]) => {
     if (!enabled || active.current !== scope) return;
@@ -108,9 +118,10 @@ export function useOptimisticMessages(
             {
               id: previous.key,
               key: previous.key,
-              content: restoredInput(previous.receipt, previous.input),
+              ...restoredPresentation(previous.receipt, previous.input),
               state: 'accepted' as const,
               receipt: previous.receipt ?? undefined,
+              ...(session && !source && { restored: true as const }),
               source,
             },
           ]
@@ -211,9 +222,10 @@ export function useOptimisticMessages(
           {
             id: record.key,
             key: record.key,
-            content: restoredInput(record.receipt, record.input),
+            ...restoredPresentation(record.receipt, record.input),
             state: record.state === 'pending' ? ('unconfirmed' as const) : ('accepted' as const),
             receipt: record.receipt ?? undefined,
+            ...(session && !source && record.state === 'accepted' && { restored: true as const }),
             source,
           },
         ]
@@ -256,7 +268,10 @@ export function useOptimisticMessages(
             message.role === 'user' &&
             row.receipt !== undefined &&
             ('commandId' in row.receipt
-              ? message.commandId === row.receipt.commandId
+              ? message.commandId === row.receipt.commandId &&
+                (!row.restored ||
+                  message.responseId === undefined ||
+                  message.responseId === row.receipt.responseId)
               : message.runId === row.receipt.runId),
         ),
     );
