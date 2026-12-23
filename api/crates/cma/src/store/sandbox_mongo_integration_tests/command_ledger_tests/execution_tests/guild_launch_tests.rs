@@ -20,6 +20,7 @@ use layer2_core::{
     },
     sandbox::lifecycle::MajorOpKind,
 };
+use layer3_adapter::{ConversationUpdate, PromptResponse, TurnStopReason};
 use mongodb::Database;
 use std::num::NonZeroU32;
 
@@ -50,6 +51,12 @@ fn at(seconds: i64) -> String {
 
 fn day(seconds: i64) -> String {
     at(seconds)[..10].to_owned()
+}
+
+/// How long an admitted command may wait for its turn, in seconds.
+fn may_wait(command: &AdmittedAgentCommand) -> u64 {
+    let seconds = |stamp: &str| layer2_core::seconds_from_rfc3339(stamp).unwrap();
+    seconds(&command.queue_deadline) - seconds(&command.receipt.admitted_at)
 }
 
 /// A launch asks nobody for the owner's credential.
@@ -581,6 +588,8 @@ async fn one_run_key_takes_one_start_counted_where_its_turn_begins() {
         format!("guild-launch:{}", world.grant.grant_id)
     );
     assert!(world.grant.admits(&command.receipt.envelope));
+    // Nothing is running, so it waits no longer than any command would.
+    assert_eq!(may_wait(&command), 300);
 
     // The key has its answer: the same record again, and no second command.
     assert_eq!(world.admit("run-1").await, Ok(admitted.clone()));
@@ -917,6 +926,101 @@ async fn a_waiting_command_is_refused_for_good_after_its_grant_ended() {
         assert_eq!(other.refusal.as_deref(), Some(next_key), "{ended:?}");
         assert_eq!(world.commands().await, 1);
         assert_eq!(world.use_rows().await.len(), 2);
+        world.discard().await;
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn a_launch_admitted_under_a_running_turn_may_wait_half_an_hour_but_never_past_its_grant() {
+    for expires in [false, true] {
+        let world = World::new("guild_launch_long_wait", limits(5, 20)).await;
+        let store = &world.process.store;
+        // The owner's own turn is running when the launch arrives.
+        let own = record(
+            store
+                .reserve_command(
+                    world
+                        .owner_request("own-message", AgentCommand::message("Mine."))
+                        .await,
+                )
+                .await
+                .unwrap(),
+        );
+        world.process.work("replica-one", &own).await;
+        assert_eq!(world.process.sent(), 1);
+        let busy = world.agent_now().await;
+        assert_eq!(busy.status, AgentStatus::Working);
+        let running = busy.conversation.active_turn.unwrap();
+
+        // It may wait for that turn as long as the owner's own follow-up
+        // may: half an hour, where a quiet Agent allows five minutes.
+        let admitted = world.admit("run-1").await.unwrap();
+        let command = world.command(&admitted).await;
+        assert_eq!(may_wait(&command), 1_800);
+        assert_eq!(
+            world.process.execution.check_queued(&command).await,
+            CommandReadiness::WaitingForActiveTurn
+        );
+        assert_eq!(world.counted().await, (0, 0));
+
+        if expires {
+            // The grant runs out while the command waits. Its place in the
+            // queue is good for most of the half hour still.
+            world
+                .write_grant(doc! {"granted_at": at(-7200), "expires_at": at(-1)})
+                .await;
+            assert!(!command.queue_expired(&at(1_700)));
+        }
+        // The owner's turn ends as the runtime reports it.
+        DurableAgentUpdateRecorder::new(store.clone())
+            .record_update(
+                &world.agent.id,
+                busy.conversation.runtime_generation.unwrap(),
+                &mut AgentMessageAssembly::default(),
+                &ConversationUpdate::TurnEnded(PromptResponse::new(TurnStopReason::EndTurn)),
+                layer2_core::now_rfc3339(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            store
+                .reconcile_command(&own.receipt.envelope.command_id)
+                .await
+                .unwrap()
+                .status,
+            AgentResponseStatus::Completed
+        );
+        assert_eq!(world.agent_now().await.conversation.active_turn, None);
+
+        // Another process finds the command next in the queue and judges
+        // it from the records alone.
+        let replica = world.restarted(world.policy).await;
+        replica.work("replica-two", &command).await;
+        let after = world.command(&admitted).await;
+        let answer = world.admit("run-1").await.unwrap();
+        if expires {
+            assert_eq!(after.status, AgentResponseStatus::Failed);
+            assert_eq!(
+                after.work.failure.unwrap().code,
+                CommandFailureCode::AuthorityRevoked
+            );
+            assert_eq!(after.work.dispatch, None);
+            assert_eq!((world.process.sent(), replica.sent()), (1, 0));
+            assert_eq!(world.counted().await, (0, 0));
+            assert_eq!(world.agent_now().await.conversation.active_turn, None);
+            assert_eq!(answer.state, GuildLaunchUseState::Refused);
+            assert_eq!(answer.refusal.as_deref(), Some("authority_revoked"));
+        } else {
+            // A turn of its own, counted where it begins.
+            assert_eq!((world.process.sent(), replica.sent()), (1, 1));
+            let turn = world.agent_now().await.conversation.active_turn.unwrap();
+            assert_ne!(turn, running);
+            assert_eq!(after.work.dispatch.unwrap().turn_sequence, turn);
+            assert_eq!(answer.state, GuildLaunchUseState::Started);
+            assert_eq!(answer.turn_sequence, Some(turn));
+            assert_eq!(world.counted().await, (1, 1));
+        }
         world.discard().await;
     }
 }

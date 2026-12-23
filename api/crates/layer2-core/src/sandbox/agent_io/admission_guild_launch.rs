@@ -75,7 +75,7 @@ impl AgentCommandService {
             authority_deadline: authorized.decision.revalidation_deadline(capability),
             admission_audit: Some(authorized.authorization_audit(&actor, &target, capability)?),
         }
-        .with_revival_deadline();
+        .with_admission_queue_deadline(agent);
         let expected = request.clone();
         let requires_funding = self
             .require_model_credit(&request.envelope.command)
