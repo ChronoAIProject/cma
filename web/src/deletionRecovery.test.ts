@@ -3,6 +3,7 @@ import { afterEach, expect, it } from 'vitest';
 import {
   acknowledgeRetainedDeletion,
   acknowledgeRetainedStop,
+  acceptedDeletion,
   deletionStorageKey,
   forgetDeletion,
   persistDeletion,
@@ -221,4 +222,33 @@ it('keeps uncertainty and cooldown with the step that received them', () => {
   persistDeletion('owner', deleteRefused);
   persistDeletion('owner', { ...stopPending, retryAfterAt: null });
   expect(restoreDeletion('owner')).toEqual(deleteRefused);
+});
+
+it('drops retry state from the accepted receipt on a command reply, including a late reply', () => {
+  const pending = {
+    ...second,
+    retryAfterAt: Date.now() + 1000,
+    uncertainWrite: true,
+  } satisfies DeletionRequest;
+  const accepted = { ...second, accepted: true, acceptedAt: expect.any(String) };
+  expect(acceptedDeletion(pending)).toStrictEqual(accepted);
+
+  persistDeletion('owner', pending);
+  expect(acknowledgeRetainedDeletion('owner', pending)).toStrictEqual(accepted);
+  expect(predecessorRestore('owner')).toStrictEqual([accepted]);
+});
+
+it('saves and restores accepted receipts without retry state', () => {
+  const accepted = { ...second, accepted: true };
+  const oldReceipt = {
+    ...accepted,
+    retryAfterAt: null,
+    uncertainWrite: true,
+  } satisfies DeletionRequest;
+  expect(persistDeletion('owner', oldReceipt)).toStrictEqual(accepted);
+  expect(predecessorRestore('owner')).toStrictEqual([accepted]);
+
+  forgetDeletion('owner', accepted.key);
+  localStorage.setItem(deletionStorageKey('owner'), JSON.stringify(oldReceipt));
+  expect(restoreDeletions('owner')).toStrictEqual([accepted]);
 });

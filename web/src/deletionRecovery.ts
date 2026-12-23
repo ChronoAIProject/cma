@@ -1,5 +1,6 @@
 import { deleteMayHaveBeenSent, blockedBeforeDelete } from './agent/stopDeletion';
 import type { DeletionRequest } from './deletion';
+import { browserStorage } from './state/persisted';
 
 export function deletionStorageKey(viewerId: string): string {
   return `cma:deletion:${viewerId}`;
@@ -24,7 +25,7 @@ function uncertaintyStep(request: DeletionRequest): 'stop' | 'delete' {
 function restoreUncertainty(viewerId: string, request: DeletionRequest): DeletionRequest {
   const step = uncertaintyStep(request);
   if (request.accepted || (step === 'stop' && request.stop?.phase === 'accepted')) return request;
-  const uncertain = localStorage.getItem(uncertaintyKey(viewerId, request.key, step));
+  const uncertain = browserStorage().getItem(uncertaintyKey(viewerId, request.key, step));
   return uncertain === JSON.stringify([request.action, request.stop?.key])
     ? { ...request, uncertainWrite: true }
     : request;
@@ -77,6 +78,7 @@ function decode(raw: string | null, combined = false): DeletionRequest | undefin
             ? action.agentId
             : undefined;
     if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(id)) return undefined;
+    if (request.accepted) return request;
     return {
       ...request,
       ...(validDelay ? { retryAfterAt } : {}),
@@ -142,6 +144,13 @@ export function sameDeletionStep(left: DeletionRequest, right: DeletionRequest):
   );
 }
 
+function withoutRetryState(request: DeletionRequest): DeletionRequest {
+  const receipt = { ...request };
+  delete receipt.retryAfterAt;
+  delete receipt.uncertainWrite;
+  return receipt;
+}
+
 export function persistDeletion(viewerId: string, request: DeletionRequest): DeletionRequest {
   const retained = matchingDeletion(viewerId, request);
   if (retained?.accepted) return retained;
@@ -163,9 +172,10 @@ export function persistDeletion(viewerId: string, request: DeletionRequest): Del
       request = { ...request, uncertainWrite: true };
   }
   try {
+    if (request.accepted) request = withoutRetryState(request);
     // A concurrent refusal can replace the receipt but cannot erase this step's uncertainty.
     if (request.uncertainWrite && !request.accepted) {
-      localStorage.setItem(
+      browserStorage().setItem(
         uncertaintyKey(viewerId, request.key, uncertaintyStep(request)),
         JSON.stringify([request.action, request.stop?.key]),
       );
@@ -192,8 +202,8 @@ export function persistDeletion(viewerId: string, request: DeletionRequest): Del
 
 export function forgetDeletion(viewerId: string, key: string): void {
   try {
-    localStorage.removeItem(uncertaintyKey(viewerId, key, 'stop'));
-    localStorage.removeItem(uncertaintyKey(viewerId, key, 'delete'));
+    browserStorage().removeItem(uncertaintyKey(viewerId, key, 'stop'));
+    browserStorage().removeItem(uncertaintyKey(viewerId, key, 'delete'));
     localStorage.removeItem(`${requestPrefix(viewerId)}${encodeURIComponent(key)}`);
     localStorage.removeItem(`${combinedPrefix(viewerId)}${encodeURIComponent(key)}`);
     if (decode(localStorage.getItem(deletionStorageKey(viewerId)))?.key === key)
@@ -204,9 +214,10 @@ export function forgetDeletion(viewerId: string, key: string): void {
 }
 
 export function acceptedDeletion(request: DeletionRequest): DeletionRequest {
+  const receipt = { ...withoutRetryState(request), accepted: true };
   return request.action.kind === 'delete_agent'
-    ? { ...request, accepted: true, acceptedAt: new Date().toISOString() }
-    : { ...request, accepted: true };
+    ? { ...receipt, acceptedAt: new Date().toISOString() }
+    : receipt;
 }
 
 export function acknowledgeRetainedDeletion(viewerId: string, sent: DeletionRequest) {
