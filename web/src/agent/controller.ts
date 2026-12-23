@@ -73,6 +73,7 @@ export function useAgentController(
     inputAvailability,
     resourceAvailability,
     progressObservation,
+    requireInputProof,
     verifyInput,
     observeTerminal,
     refreshParent,
@@ -94,6 +95,9 @@ export function useAgentController(
       (state.status === 'ready' && state.detail.id === agentId
         ? state.v2 !== undefined
         : lineage !== undefined),
+    state.status === 'ready' && state.detail.id === agentId
+      ? state.detail.sandbox.status
+      : undefined,
   );
   const conversation =
     state.status === 'ready' && state.detail.id === agentId ? state.conversation : undefined;
@@ -340,6 +344,7 @@ export function useAgentController(
     commandsBlocked: !controlReady,
     activeTurn,
     inputAvailability,
+    requireInputProof,
     verifyInput,
     actionAbortRef,
     actionKindRef,

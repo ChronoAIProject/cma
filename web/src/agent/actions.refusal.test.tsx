@@ -252,6 +252,27 @@ it('blocks dispatch when fresh paused-Sandbox proof fails', async () => {
   expect(dispatch).not.toHaveBeenCalled();
 });
 
+it('requires fresh proof during display grace even when an input is retained', async () => {
+  const { client, inputReceipt, post } = harness(localStorage);
+  const session = (await client.agentTransport?.open('agt_1'))!;
+  const retained = session.journal.retain('Keep my draft');
+  const input = options();
+  const state = input.stateRef.current;
+  if (state.status !== 'ready') throw new Error('Expected a ready Agent');
+  input.stateRef.current = { ...state, v2: session };
+  const verifyInput = vi.fn().mockResolvedValue({ allowed: false });
+  const { result } = renderHook(() =>
+    useAgentActions({ ...input, client, requireInputProof: true, verifyInput }),
+  );
+
+  await act(() => result.current.run('Keep my draft'));
+
+  expect(verifyInput).toHaveBeenCalledOnce();
+  expect(inputReceipt).not.toHaveBeenCalled();
+  expect(post).not.toHaveBeenCalled();
+  expect(session.journal.read()).toEqual(retained);
+});
+
 it.each([
   { status: 403, settled: 1 },
   { status: 503, settled: 0 },
