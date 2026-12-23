@@ -16,6 +16,7 @@ export interface AgentActionOptions {
   readonly commandsBlocked: boolean;
   readonly activeTurn: boolean;
   readonly inputAvailability: { readonly allowed: boolean };
+  readonly requireInputProof?: boolean;
   readonly verifyInput?: (signal: AbortSignal) => Promise<SandboxInputAvailability>;
   readonly actionAbortRef: RefObject<AbortController | undefined>;
   readonly actionKindRef: RefObject<AgentCommand | undefined>;

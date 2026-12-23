@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { agentClient } from '../test/agent';
 import { Composer } from './Composer';
 import { useAgentDraft } from './draft';
-import { agentDraftKey, readAgentDraft } from './draftStorage';
+import { agentDraftKey, clearDeletedAgentDraft, readAgentDraft } from './draftStorage';
 import { agentTransportJournal } from './transport/journal';
 import { retainAgentDraftOwner } from './draftIdentity';
 
@@ -18,6 +18,22 @@ it('restores exact unsent text after losing all React state and recreating the c
   const secondClient = agentClient();
   const second = renderHook(() => useAgentDraft(secondClient, 'draft-owner', 'draft-agent'));
   expect(second.result.current.content).toBe(text);
+});
+
+it('evicts the deleted Agent from the draft cache without replacing the open draft', () => {
+  const client = agentClient();
+  const view = renderHook((id) => useAgentDraft(client, 'owner', id), { initialProps: 'agt_1' });
+  act(() => view.result.current.setContent('Deleted Agent draft'));
+  view.rerender('agt_2');
+  act(() => view.result.current.setContent('Open Agent draft'));
+
+  act(() => clearDeletedAgentDraft('owner', 'agt_1'));
+
+  expect(view.result.current.content).toBe('Open Agent draft');
+  expect(readAgentDraft('owner', 'agt_2').content).toBe('Open Agent draft');
+  view.rerender('agt_1');
+  expect(view.result.current.content).toBe('');
+  expect(readAgentDraft('owner', 'agt_1').content).toBe('');
 });
 
 it.each([

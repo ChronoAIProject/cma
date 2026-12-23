@@ -139,7 +139,7 @@ for (const parkedStatus of ['active', 'paused'] as const) {
       const pending = page.getByRole('dialog', { name: 'Deleting Sandbox', exact: true });
       await expect(pending).toContainText('not been confirmed');
       expect(deletes).toHaveLength(1);
-      await pending.getByRole('button', { name: 'Check request', exact: true }).click();
+      await pending.getByRole('button', { name: 'Retry delete', exact: true }).click();
     }
     await expect(
       page.getByRole('list', { name: 'Current notifications' }).getByText('Deleting 1 environment'),

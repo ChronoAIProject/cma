@@ -55,7 +55,7 @@ it.each([false, true])(
       'aria-disabled',
       'true',
     );
-    expect(row.getByRole('button', { name: 'Remove queued message 1' })).toBeDisabled();
+    expect(row.queryByRole('button', { name: 'Remove queued message 1' })).toBeNull();
     await user.click(
       within(screen.getByRole('article', { name: 'Queued message 2' })).getByRole('button', {
         name: 'Edit queued message content',

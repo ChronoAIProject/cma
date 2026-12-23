@@ -232,11 +232,16 @@ for (const [width, theme] of [
   });
 }
 
-for (const restored of [false, true]) {
-  test(`LOCAL deletion completes after a 100ms reopen without reload, restored=${restored}`, async ({
-    page,
-    baseURL,
-  }) => {
+for (const { restored, recover } of [
+  { restored: false, recover: false },
+  { restored: true, recover: false },
+  { restored: false, recover: true },
+  { restored: true, recover: true },
+]) {
+  const scenario = recover
+    ? 'LOCAL accepted deletion reopens at 100ms after timeout and reload without another DELETE'
+    : 'LOCAL deletion completes after a 100ms reopen without reload';
+  test(`${scenario}, restored=${restored}`, async ({ page, baseURL }) => {
     const boundary = new LocalStartup();
     boundary.agent = { ...boundary.agent, status: 'stopped' };
     boundary.workspace = {
@@ -257,13 +262,16 @@ for (const restored of [false, true]) {
     };
     await page.addInitScript(
       (requests) => {
+        const seeded = 'deletion-reopen-fixtures-seeded';
+        if (sessionStorage.getItem(seeded)) return;
+        sessionStorage.setItem(seeded, 'true');
         for (const request of requests)
           localStorage.setItem(
             `cma:deletion-requests:local-owner:${request.key}`,
             JSON.stringify(request),
           );
       },
-      restored ? [other, uncertain] : [other],
+      [...(recover ? [] : [other]), ...(restored ? [uncertain] : [])],
     );
     const agentPath = `/api/v1/agents/${boundary.agent.id}`;
     const deletes: { path: string; key?: string; body: string | null }[] = [];
@@ -275,6 +283,7 @@ for (const restored of [false, true]) {
         key: request.headers()['idempotency-key'],
         body: request.postData(),
       });
+      if (recover && deletes.length === 1) return route.abort('timedout');
       return route.fulfill({ status: 202, body: '' });
     });
     const receipts = () =>
@@ -289,7 +298,7 @@ for (const restored of [false, true]) {
     const moreActions = page.getByRole('button', { name: 'More Agent actions', exact: true });
     let submit;
     if (restored) {
-      submit = page.getByRole('button', { name: 'Check request', exact: true });
+      submit = page.getByRole('button', { name: 'Retry delete', exact: true });
     } else {
       await moreActions.click();
       await page.getByRole('menuitem', { name: /^Delete task/ }).click();
@@ -301,6 +310,18 @@ for (const restored of [false, true]) {
     await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 100);
     const anchor = await page.evaluate(() => Date.now());
     expect(deletes).toEqual([]);
+    if (recover) {
+      await submit.press('Enter');
+      await expect(
+        page.getByText('The request could not be confirmed. Check its current status.'),
+      ).toBeVisible();
+      expect(deletes).toHaveLength(1);
+      expect((await receipts()).find((request) => request.key === deletes[0]?.key)).toMatchObject({
+        accepted: false,
+        uncertainWrite: true,
+      });
+      submit = page.getByRole('button', { name: 'Retry delete', exact: true });
+    }
     const [acceptance] = await Promise.all([
       page.waitForResponse(
         (response) =>
@@ -325,28 +346,56 @@ for (const restored of [false, true]) {
     });
     expect(original.key).toBeTruthy();
     if (restored) expect(original.key).toBe(uncertain.key);
+    const expectedDelete = { path: agentPath, key: original.key, body: null };
+    const writesAtAcceptance = recover ? [expectedDelete, expectedDelete] : [expectedDelete];
+    expect(deletes).toEqual(writesAtAcceptance);
+    if (recover) {
+      await page.evaluate((receipt) => {
+        localStorage.setItem(
+          `cma:deletion-requests:local-owner:${receipt.key}`,
+          JSON.stringify({ ...receipt, uncertainWrite: true }),
+        );
+      }, original);
+      await page.reload();
+      await expect(reopen).toBeEnabled();
+    }
     await page.clock.runFor(100);
     await reopen.press('Enter');
-    await page
-      .getByRole('dialog', { name: 'Deletion progress' })
-      .getByRole('button', { name: 'View deletion status for Agent 2' })
+    const queue = page.getByRole('dialog', { name: 'Deletion progress' });
+    if (recover) {
+      await expect(queue.getByRole('listitem')).toHaveCount(1);
+      await expect(
+        queue.getByText('Your deletion request was accepted.', { exact: false }),
+      ).toBeVisible();
+    }
+    await queue
+      .getByRole('button', { name: `View deletion status for Agent ${recover ? 1 : 2}` })
       .press('Enter');
     expect(await page.evaluate(() => Date.now())).toBe(anchor + 100);
-    await expect(page.getByRole('dialog', { name: 'Deleting Agent', exact: true })).toBeVisible();
-    boundary.agent = {
-      ...boundary.agent,
-      status: 'deleted',
-      worktree: { ...boundary.agent.worktree, status: 'removed' },
-    };
-    boundary.workspace = { ...boundary.workspace, agents: [] };
-    await expect
-      .poll(async () => {
-        await page.clock.runFor(250);
-        return page.getByRole('dialog', { name: 'Agent deleted', exact: true }).isVisible();
-      })
-      .toBe(true);
-    expect(await receipts()).toEqual([other]);
-    expect(deletes).toEqual([{ path: agentPath, key: original.key, body: null }]);
+    const progress = page.getByRole('dialog', { name: 'Deleting Agent', exact: true });
+    await expect(progress).toBeVisible();
+    if (recover) {
+      await expect(progress.getByText('Delete request accepted.', { exact: false })).toBeVisible();
+      await expect(progress.getByRole('button', { name: 'Retry delete', exact: true })).toHaveCount(
+        0,
+      );
+      await page.clock.runFor(1500);
+    } else {
+      boundary.agent = {
+        ...boundary.agent,
+        status: 'deleted',
+        worktree: { ...boundary.agent.worktree, status: 'removed' },
+      };
+      boundary.workspace = { ...boundary.workspace, agents: [] };
+      await expect
+        .poll(async () => {
+          await page.clock.runFor(250);
+          return page.getByRole('dialog', { name: 'Agent deleted', exact: true }).isVisible();
+        })
+        .toBe(true);
+      expect(await receipts()).toEqual([other]);
+    }
+    expect(deletes).toEqual(writesAtAcceptance);
     expect(boundary.writes).toEqual([]);
     expect(boundary.unexpected).toEqual([]);
     expect(boundary.errors).toEqual([]);

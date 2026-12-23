@@ -34,6 +34,7 @@ export function useAgentActions({
   commandsBlocked,
   activeTurn,
   inputAvailability,
+  requireInputProof,
   verifyInput,
   actionAbortRef,
   actionKindRef,
@@ -196,11 +197,13 @@ export function useAgentActions({
         onRefused?.();
       };
       try {
+        const policy = requireInputProof ? 'required' : 'new-input';
         let onPausedDispatch = await requireInputAvailability(
           verifyInput,
           controller.signal,
           session,
           legacy,
+          policy,
         );
         if (!ownsDispatch()) {
           if (!ordinarySend) return;
@@ -447,6 +450,7 @@ export function useAgentActions({
       historyIncomplete,
       commandsBlocked,
       inputAvailability.allowed,
+      requireInputProof,
       verifyInput,
       keys,
       stateRef,

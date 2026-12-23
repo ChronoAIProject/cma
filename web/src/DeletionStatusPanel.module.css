@@ -2,3 +2,11 @@
   box-sizing: border-box;
   min-inline-size: min(100%, 11.5625rem);
 }
+
+@media (max-width: 350px) {
+  button.retryActionPlacement {
+    min-block-size: 44px;
+    padding-inline: var(--space-2);
+    white-space: nowrap;
+  }
+}

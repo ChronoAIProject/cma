@@ -1,5 +1,6 @@
 import type { QueuedInputOutcome } from './queuedCommandOutcomes';
 import { queueAttention, type ConfirmedQueuedEdit } from './queuedInputJournal';
+import type { AgentTransportJournal } from './journal';
 import type { QueuedInputRow } from './queuedInputsStatus';
 
 export interface KnownCommand {
@@ -70,4 +71,33 @@ export function confirmedQueueEdits(entries: Iterable<KnownCommand>) {
       edits.set(commandId, { commandId, responseId, revision: inputRevision, text: input });
   }
   return edits;
+}
+
+export function savedWaitingRows(journal: AgentTransportJournal): QueuedInputRow[] {
+  try {
+    const observations = journal.queuedInputs.observations();
+    const saved = journal.queuedInputs.confirmedEdits();
+    return [...observations.values()].flatMap(({ commandId, responseId, delivered, outcome }) => {
+      const edit = saved.get(commandId);
+      // Older journals saved the queue row and omitted the nonterminal status.
+      if (
+        !edit ||
+        (responseId !== undefined && edit.responseId !== responseId) ||
+        delivered ||
+        (outcome && outcome.kind !== 'waiting')
+      )
+        return [];
+      return [
+        {
+          commandId,
+          responseId: edit.responseId,
+          input: edit.text,
+          revision: edit.revision,
+          busy: true,
+        },
+      ];
+    });
+  } catch {
+    return [];
+  }
 }

@@ -153,7 +153,7 @@ it.each(['Agent preflight', 'parent preflight', 'Delete reply', 'Delete refusal'
         if (stage === 'Delete refusal') throw new ApiError(409, 'Late refusal');
       });
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Check request' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Retry stop and delete' }));
     });
     persistDeletion('owner', request);
     const writes = vi.spyOn(localStorage, 'setItem');

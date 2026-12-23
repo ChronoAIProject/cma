@@ -71,7 +71,11 @@ function parseManaged(value: unknown): ManagedQueuedCommand {
         outcome:
           outcome &&
           outcome.kind !== 'unknown' &&
-          (delivered || outcome.terminal || queueAttention(outcome.kind))
+          (delivered ||
+            outcome.terminal ||
+            outcome.kind === 'waiting' ||
+            outcome.kind === 'starting' ||
+            queueAttention(outcome.kind))
             ? { kind: outcome.kind, terminal: outcome.terminal }
             : undefined,
       };
@@ -336,6 +340,11 @@ export class QueuedInputJournal {
         throw new Error('Confirm the pending request for this message before changing it.');
       return previous;
     }
+    if (
+      intent.action === 'edit' &&
+      this.unappliedEdits().some((entry) => entry.responseId === intent.responseId)
+    )
+      throw new Error('Dismiss the unapplied edit before editing this message again.');
     this.storage.setItem(this.key, JSON.stringify([...entries, parse(intent)]));
     this.remember([intent.commandId]);
     return this.read().find((entry) => entry.key === intent.key)!;
@@ -347,11 +356,13 @@ export class QueuedInputJournal {
     if (previous?.key !== intent.key || previous.commandId !== intent.commandId)
       throw new Error('The queued receipt changed request identity.');
     if (result === true) {
-      const drafts = this.unappliedEdits().filter(
-        (entry) => entry.responseId !== intent.responseId,
-      );
+      const drafts = this.unappliedEdits();
+      const saved = drafts.find((entry) => entry.responseId === intent.responseId);
+      if (saved && saved.key !== intent.key)
+        throw new Error('Dismiss the unapplied edit before keeping another edit.');
       // Preserve the text before clearing recovery so storage failure leaves the exact request.
-      this.storage.setItem(`${this.key}:unapplied`, JSON.stringify([...drafts, previous]));
+      if (!saved)
+        this.storage.setItem(`${this.key}:unapplied`, JSON.stringify([...drafts, previous]));
     } else if (result) {
       const edit = parseConfirmed(result);
       if (

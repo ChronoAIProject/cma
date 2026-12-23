@@ -3,6 +3,7 @@ import { afterEach, expect, it } from 'vitest';
 import {
   acknowledgeRetainedDeletion,
   acknowledgeRetainedStop,
+  acceptedDeletion,
   deletionStorageKey,
   forgetDeletion,
   persistDeletion,
@@ -191,4 +192,63 @@ it('records a late Stop without accepting or sending Delete', () => {
   forgetDeletion('owner', sent.key);
   expect(acknowledgeRetainedStop('owner', sent)).toBeUndefined();
   expect(restoreDeletion('owner')).toBeUndefined();
+});
+
+it('restores uncertainty even if a stale tab writes over the same receipt', () => {
+  const refused = { ...second, retryAfterAt: Date.now() + 1000 };
+  persistDeletion('owner', { ...second, uncertainWrite: true });
+  localStorage.setItem('cma:deletion-requests:owner:second-key', JSON.stringify(refused));
+  expect(restoreDeletion('owner')).toEqual({ ...refused, uncertainWrite: true });
+  forgetDeletion('owner', second.key);
+  persistDeletion('owner', refused);
+  expect(restoreDeletion('owner')).toEqual(refused);
+});
+
+it('keeps uncertainty and cooldown with the step that received them', () => {
+  const stopPending: DeletionRequest = {
+    ...combined,
+    deleteSent: false,
+    stop: { ...combined.stop!, phase: 'requested' },
+    uncertainWrite: true,
+  };
+  persistDeletion('owner', stopPending);
+  const deleteRefused: DeletionRequest = {
+    ...stopPending,
+    stop: { ...stopPending.stop!, phase: 'accepted' },
+    deleteSent: true,
+    retryAfterAt: Date.now() + 1000,
+    uncertainWrite: undefined,
+  };
+  persistDeletion('owner', deleteRefused);
+  persistDeletion('owner', { ...stopPending, retryAfterAt: null });
+  expect(restoreDeletion('owner')).toEqual(deleteRefused);
+});
+
+it('drops retry state from the accepted receipt on a command reply, including a late reply', () => {
+  const pending = {
+    ...second,
+    retryAfterAt: Date.now() + 1000,
+    uncertainWrite: true,
+  } satisfies DeletionRequest;
+  const accepted = { ...second, accepted: true, acceptedAt: expect.any(String) };
+  expect(acceptedDeletion(pending)).toStrictEqual(accepted);
+
+  persistDeletion('owner', pending);
+  expect(acknowledgeRetainedDeletion('owner', pending)).toStrictEqual(accepted);
+  expect(predecessorRestore('owner')).toStrictEqual([accepted]);
+});
+
+it('saves and restores accepted receipts without retry state', () => {
+  const accepted = { ...second, accepted: true };
+  const oldReceipt = {
+    ...accepted,
+    retryAfterAt: null,
+    uncertainWrite: true,
+  } satisfies DeletionRequest;
+  expect(persistDeletion('owner', oldReceipt)).toStrictEqual(accepted);
+  expect(predecessorRestore('owner')).toStrictEqual([accepted]);
+
+  forgetDeletion('owner', accepted.key);
+  localStorage.setItem(deletionStorageKey('owner'), JSON.stringify(oldReceipt));
+  expect(restoreDeletions('owner')).toStrictEqual([accepted]);
 });

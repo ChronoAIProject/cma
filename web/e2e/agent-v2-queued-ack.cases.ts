@@ -348,3 +348,100 @@ for (const outcome of ['delivered', 'cancelled'] as const) {
     }
   });
 }
+
+for (const width of [1440, 390]) {
+  test(`LOCAL: a queued message stays in the queue during reload at ${width}px`, async ({
+    page,
+    baseURL,
+  }, info) => {
+    const fixture = new LocalAgentV2();
+    fixture.queued.enabled = true;
+    const queuedText = 'Check the two sample totals';
+    const active = { response_id: 'resp_active', command_id: 'cmd_active', turn_sequence: 1 };
+    fixture.append({ type: 'turn_started', turn_sequence: 1 }, active);
+    let releaseList!: () => void;
+    const heldList = new Promise<void>((resolve) => {
+      releaseList = resolve;
+    });
+    let reloading = false;
+    let listRequested = false;
+    const queued = page.getByRole('article', { name: 'Queued message 1', exact: true });
+    const sent = page.getByText('Sent', { exact: true });
+    try {
+      await page.setViewportSize({ width, height: width === 1440 ? 900 : 844 });
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await fixture.route(page, baseURL!);
+      await page.route('**/api/v2/agents/agt_contract/queued-inputs*', async (route) => {
+        if (reloading) {
+          listRequested = true;
+          await heldList;
+        }
+        await route.fallback();
+      });
+      await page.goto('/agents/agt_contract');
+      await page.getByRole('textbox', { name: 'Message', exact: true }).fill(queuedText);
+      await page.getByRole('button', { name: 'Queue message', exact: true }).click();
+      await expect(queued.getByText(queuedText, { exact: true })).toBeVisible();
+      await expect(queued.getByRole('button', { name: 'Remove queued message 1' })).toBeEnabled();
+      expect(fixture.writes).toHaveLength(1);
+      await page.addInitScript((text) => {
+        const sentBeforeTurn: string[] = [];
+        new MutationObserver(() => {
+          for (const bubble of document.querySelectorAll('.message--user')) {
+            if (
+              bubble.textContent?.includes(text) &&
+              bubble.querySelector('.message__delivery')?.textContent === 'Sent'
+            )
+              sentBeforeTurn.push('Sent');
+          }
+        }).observe(document, { childList: true, subtree: true });
+        Object.assign(window, { sentBeforeTurn });
+      }, queuedText);
+      reloading = true;
+      await page.reload();
+      await expect.poll(() => listRequested).toBe(true);
+      await expect(sent).toHaveCount(0, { timeout: 1500 });
+      await expect(queued.getByText(queuedText, { exact: true })).toBeVisible({ timeout: 1500 });
+      await expect(queued.getByRole('button', { name: 'Remove queued message 1' })).toBeDisabled();
+      await expect(page.getByText('Checking status', { exact: true })).toHaveCount(0);
+
+      const heldRow = await queued.elementHandle();
+      const heldPosition = await queued.boundingBox();
+      for (const theme of ['light', 'dark']) {
+        await page.evaluate(
+          (dark) => document.body.toggleAttribute('data-ds-dark-theme', dark),
+          theme === 'dark',
+        );
+        await page.screenshot({ path: info.outputPath(`queue-reload-${width}-${theme}.png`) });
+      }
+
+      releaseList();
+      await expect(queued.getByRole('button', { name: 'Remove queued message 1' })).toBeEnabled();
+      expect(await heldRow!.evaluate((row) => row.isConnected)).toBe(true);
+      expect(await queued.boundingBox()).toEqual(heldPosition);
+      await expect(queued.getByText(queuedText, { exact: true })).toBeVisible();
+      await expect(sent).toHaveCount(0);
+      await expect(page.getByText(queuedText, { exact: true })).toHaveCount(1);
+      const flashes = await page.evaluate(() => Reflect.get(window, 'sentBeforeTurn'));
+      expect(flashes).toEqual([]);
+
+      fixture.queued.enabled = false;
+      fixture.append({ type: 'turn_completed', turn_sequence: 1 });
+      const turnSequence = fixture.items.length + 1;
+      fixture.append(
+        { type: 'turn_started', turn_sequence: turnSequence },
+        { ...binding, turn_sequence: turnSequence },
+      );
+      fixture.append({ type: 'message', role: 'user', content: queuedText });
+      await expect(queued).toHaveCount(0);
+      await expect(page.getByText(queuedText, { exact: true })).toBeVisible();
+      await expect(page.getByText(queuedText, { exact: true })).toHaveCount(1);
+      expect(fixture.writes).toHaveLength(1);
+      expect(fixture.receiptReads).toEqual([]);
+      expect(fixture.errors).toEqual([]);
+    } finally {
+      releaseList();
+      await fixture.close(page);
+    }
+  });
+}

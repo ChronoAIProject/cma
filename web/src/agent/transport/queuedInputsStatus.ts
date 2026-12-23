@@ -22,8 +22,10 @@ export interface QueuedInputRow {
   readonly error?: string;
   readonly needsRecovery?: boolean;
   readonly pendingEdit?: string;
+  readonly editBlocked?: boolean;
 }
 export interface QueuedInputsControl {
+  readonly observing?: boolean;
   readonly items: readonly QueuedInputRow[];
   readonly outcomes: readonly QueuedInputOutcome[];
   readonly confirmedEdits?: ReadonlyMap<string, ConfirmedQueuedEdit>;
@@ -60,13 +62,24 @@ export function useQueuedInputs(
     onIdentityChange,
   );
   const { epoch, session: authority } = useResourceAuthority();
+  const [firstQueueEpoch, setFirstQueueEpoch] = useState<number>();
+  if (firstQueueEpoch === undefined && enabled && session) setFirstQueueEpoch(epoch);
   const tracker = useMemo(
     () => session && new QueuedCommandTracker(session, epoch),
     [session, epoch],
   );
   const lifetime = useMemo(
-    () => (enabled && tracker ? { tracker } : undefined),
-    [tracker, enabled],
+    () =>
+      enabled && tracker
+        ? {
+            tracker,
+            initial:
+              firstQueueEpoch === undefined || firstQueueEpoch === epoch
+                ? tracker.restore()
+                : undefined,
+          }
+        : undefined,
+    [tracker, enabled, epoch, firstQueueEpoch],
   );
   const [stored, setStored] = useState<{
     lifetime: NonNullable<typeof lifetime>;
@@ -107,7 +120,7 @@ export function useQueuedInputs(
     requestRevision,
     reconnectRevision,
   });
-  const current = lifetime && stored?.lifetime === lifetime ? stored.view : undefined;
+  const current = stored?.lifetime === lifetime ? stored?.view : lifetime?.initial;
   const bump = useCallback(
     () =>
       setOperations({
@@ -404,6 +417,7 @@ export function useQueuedInputs(
   const reviews = review ? [review] : (discovery?.reviews ?? []);
   const reviewedIds = new Set(reviews.map((item) => item.commandId));
   return {
+    observing: lifetime !== undefined,
     managedCommandIds: enabled ? (current?.managedCommandIds ?? new Set()) : new Set(),
     confirmedEdits: enabled ? current?.confirmedEdits : undefined,
     outcomes: reviews.length
@@ -420,13 +434,10 @@ export function useQueuedInputs(
       : outcomes,
     items: enabled
       ? items.map((item) => {
-          const stale = unappliedByResponse.get(item.responseId);
           return {
             ...item,
-            busy:
-              item.busy ||
-              local?.busy.has(item.responseId) ||
-              (stale?.commandId === item.commandId && item.revision <= stale.revision),
+            busy: item.busy || local?.busy.has(item.responseId),
+            editBlocked: unappliedByResponse.get(item.responseId)?.commandId === item.commandId,
             needsRecovery: intents.some((intent) => intent.responseId === item.responseId),
             pendingEdit: storageError
               ? undefined

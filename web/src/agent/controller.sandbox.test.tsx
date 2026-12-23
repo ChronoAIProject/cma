@@ -2,6 +2,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError } from '@cma/client';
 import type { AgentLiveEvent, SandboxDetail } from '../api/types';
+import { deferred } from '../data/testing/deferred.test-support';
 import { AGENT_DETAIL, AGENT_TRANSCRIPT, agentClient } from '../test/agent';
 import { sandboxFixture } from '../test/hierarchy';
 import { useAgentController } from './controller';
@@ -90,6 +91,51 @@ it('permits a normal paused message and never consults Pause eligibility for it'
   await act(() => result.current.send('Continue from pause'));
   expect(runAgent).toHaveBeenCalledOnce();
 });
+
+it.each(['paused', 'retired', 'replaced', 'revoked', 'active'] as const)(
+  'checks %s after Send instead of admitting from a retry already in flight',
+  async (status) => {
+    vi.useFakeTimers();
+    const active = sandboxFixture();
+    const beforeSend = deferred<SandboxDetail>();
+    const afterSend = deferred<SandboxDetail>();
+    const readSandbox = vi
+      .fn(async () => active)
+      .mockResolvedValueOnce(active)
+      .mockRejectedValueOnce(new ApiError(503, 'Unavailable'))
+      .mockReturnValueOnce(beforeSend.promise)
+      .mockReturnValueOnce(afterSend.promise);
+    const runAgent = vi.fn().mockResolvedValue(undefined);
+    const client = agentClient({ readSandbox, runAgent });
+    const { result } = renderHook(() => useAgentController(client, 'agt_1'));
+    const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+    await advance(0);
+    await advance(60_000);
+    expect(result.current.inputAvailability.allowed).toBe(true);
+    await advance(5000);
+    expect(readSandbox).toHaveBeenCalledTimes(3);
+
+    const accepted = vi.fn();
+    let sending: Promise<void> | undefined;
+    act(() => {
+      sending = result.current.send('Keep this draft', accepted);
+    });
+    expect(runAgent).not.toHaveBeenCalled();
+    await act(async () => beforeSend.resolve(active));
+    expect(runAgent).not.toHaveBeenCalled();
+    expect(readSandbox).toHaveBeenCalledTimes(4);
+    await act(async () => {
+      if (status === 'revoked') afterSend.reject(new ApiError(403, 'Refused'));
+      else if (status === 'replaced')
+        afterSend.resolve({ ...active, runtimeVersion: '2.0.0', revision: active.revision + 1 });
+      else afterSend.resolve({ ...sandboxFixture(status), revision: active.revision + 1 });
+      await sending;
+    });
+
+    expect(runAgent).toHaveBeenCalledTimes(status === 'active' ? 1 : 0);
+    if (status !== 'active') expect(accepted).not.toHaveBeenCalled();
+  },
+);
 
 it('does not interrupt or abort pending admission, then allows Stop after a real run starts', async () => {
   let onEvent: ((event: AgentLiveEvent) => void) | undefined;

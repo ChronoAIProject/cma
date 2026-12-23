@@ -77,6 +77,7 @@ export function AgentInputQueue({
         onEdit={inputs.edit}
         onRemove={inputs.remove}
         onRecover={inputs.recover}
+        onRefresh={inputs.refresh}
         uploadAttachment={uploadAttachment}
         user={user}
       />

@@ -57,11 +57,8 @@ export async function sendQueuedInputIntent(
           )))
     ) {
       await session.authorize(signal);
-      if (intent.action === 'edit' && error.code === 'queued_input_not_admitted') {
-        session.journal.queuedInputs.settle(intent, true);
-        return;
-      }
-      session.journal.queuedInputs.settle(intent);
+      session.journal.queuedInputs.settle(intent, intent.action === 'edit' ? true : undefined);
+      if (intent.action === 'edit' && error.code === 'queued_input_not_admitted') return;
     }
     throw error;
   }

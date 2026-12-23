@@ -2,6 +2,7 @@ import type { V2CommandStatus } from '@cma/client';
 
 export const queuedOutcomeText = {
   unknown: 'Message status could not be confirmed. Refresh status.',
+  checking: 'Checking status',
   waiting: undefined,
   starting: undefined,
   review: 'Needs review',
@@ -25,6 +26,8 @@ export interface QueuedInputOutcome {
   readonly responseId: string;
   readonly input?: string;
   readonly revisionPending?: boolean;
+  readonly readFailed?: true;
+  readonly executionObserved?: true;
   readonly kind: keyof typeof queuedOutcomeText;
   readonly terminal: boolean;
 }

@@ -2,7 +2,7 @@ import type { ConversationMessage, ConversationState } from '../model';
 import { recordedQueueInputs } from '../queuePresentation';
 import { queuedOutcomeText, type QueuedInputOutcome } from './queuedCommandOutcomes';
 import { confirmedQueueEdits, type KnownCommand } from './queuedCommandText';
-import { quietOutcome } from './queuedInputJournal';
+import { queueAttention, quietOutcome } from './queuedInputJournal';
 import type { QueuedInputRow } from './queuedInputsStatus';
 
 export function matchRecordedQueueInput(
@@ -25,12 +25,21 @@ export function matchRecordedQueueInput(
   };
 }
 
-export function queueSnapshot(known: ReadonlyMap<string, KnownCommand>, error?: string) {
+export function queueSnapshot(
+  known: ReadonlyMap<string, KnownCommand>,
+  error?: string,
+  savedRows: readonly QueuedInputRow[] = [],
+) {
   const items: QueuedInputRow[] = [];
   const outcomes: QueuedInputOutcome[] = [];
   let unresolvedIdentity = false;
   for (const entry of known.values()) {
     if (entry.delivered && entry.outcome.kind === 'unknown') continue;
+    const readFailed =
+      entry.failures > 0 &&
+      !entry.delivered &&
+      !entry.outcome.terminal &&
+      !queueAttention(entry.outcome.kind);
     if (entry.present && entry.row && !entry.outcome.terminal) items.push(entry.row);
     else if (entry.responseId)
       outcomes.push({
@@ -38,12 +47,26 @@ export function queueSnapshot(known: ReadonlyMap<string, KnownCommand>, error?: 
         responseId: entry.responseId,
         input: entry.input,
         ...(entry.revisionPending && !entry.delivered && { revisionPending: true }),
+        ...(entry.delivered && { executionObserved: true }),
         ...entry.outcome,
+        ...(readFailed && { kind: 'unknown', readFailed: true }),
       });
     else if (!entry.delivered && !quietOutcome(entry.outcome)) unresolvedIdentity = true;
   }
   return {
-    items,
+    items: [
+      ...items,
+      ...savedRows.filter(({ commandId }) => {
+        const entry = known.get(commandId);
+        return (
+          !entry ||
+          (!entry.present &&
+            !entry.delivered &&
+            entry.failures === 0 &&
+            (entry.outcome.kind === 'waiting' || entry.outcome.kind === 'unknown'))
+        );
+      }),
+    ],
     outcomes,
     confirmedEdits: confirmedQueueEdits(known.values()),
     managedCommandIds: new Set(known.keys()),
