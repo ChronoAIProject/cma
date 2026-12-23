@@ -1,20 +1,21 @@
 import { ApiError, retryDelay } from '@cma/client';
+import { createRetryDeadlines } from '../retryDeadlines';
 
-interface ReadCooldown {
+interface ReadScope {
   readonly owner?: string;
-  failures: number;
-  until: number;
   error?: ApiError;
 }
 
-const cooldowns = new WeakMap<object, ReadCooldown>();
+const scopes = new WeakMap<object, ReadScope>();
+const cooldowns = createRetryDeadlines({ now: () => performance.now() });
+const readiness = 'readiness';
 const counts = { attempted: 0, deferred: 0 };
 export const connectionReadDiagnostics = () => ({ ...counts });
 
 export function connectionReadWait(context: object, owner: string | undefined): number {
-  const state = cooldowns.get(context);
-  if (!state || state.owner !== owner) return 0;
-  return Math.max(0, Math.ceil(state.until - performance.now()));
+  const scope = scopes.get(context);
+  const cooldown = scope?.owner === owner && scope && cooldowns.get(scope, readiness);
+  return cooldown ? Math.max(0, Math.ceil(cooldown.retryAt - performance.now())) : 0;
 }
 
 /** A failed read's deadline survives remount/retry, without caching readiness or authority. */
@@ -25,33 +26,29 @@ export async function readWithConnectionCooldown<Value>(
   read: () => Promise<Value>,
 ): Promise<Value> {
   signal.throwIfAborted();
-  let state = context === undefined ? undefined : cooldowns.get(context);
-  if (!state || state.owner !== owner) {
-    state = { owner, failures: 0, until: 0 };
-    if (context !== undefined) cooldowns.set(context, state);
+  let scope = context === undefined ? undefined : scopes.get(context);
+  if (!scope || scope.owner !== owner) {
+    scope = { owner };
+    if (context !== undefined) scopes.set(context, scope);
   }
-  if (state.error && performance.now() < state.until) {
+  const passed = () => performance.now() >= (cooldowns.get(scope, readiness)?.retryAt ?? 0);
+  if (scope.error && !passed()) {
     counts.deferred += 1;
-    throw state.error;
+    throw scope.error;
   }
   counts.attempted += 1;
   try {
     const result = await read();
     signal.throwIfAborted();
     // Success cannot erase a newer overlapping failure's server deadline.
-    if (performance.now() >= state.until) {
-      state.failures = 0;
-      state.error = undefined;
-    }
+    if (passed()) cooldowns.reset(scope);
     return result;
   } catch (error) {
     if (!signal.aborted && error instanceof ApiError && error.isRetryable) {
-      state.failures += 1;
-      const until = performance.now() + retryDelay(error, state.failures, 'read');
-      if (until >= state.until) {
-        state.until = until;
-        state.error = error;
-      }
+      const failures = (cooldowns.get(scope, readiness)?.failures ?? 0) + 1;
+      const retryAt = performance.now() + retryDelay(error, failures, 'read');
+      const cooldown = cooldowns.extend(scope, readiness, { retryAt, failures });
+      if (cooldown.retryAt === retryAt) scope.error = error;
     }
     throw error;
   }

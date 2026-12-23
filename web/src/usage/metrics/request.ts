@@ -1,6 +1,8 @@
 import { ApiError, retryDelay } from '@cma/client';
+import { createRetryDeadlines } from '../../data/retryDeadlines';
 
-const retryDeadlines = new WeakMap<object, number>();
+const deadlines = createRetryDeadlines();
+const reporting = 'reporting';
 
 /** A local refusal preserves the original deadline instead of extending Retry-After. */
 export class UsageBackoff extends Error {
@@ -19,18 +21,16 @@ export async function usageRequest<T>(
   load: (signal: AbortSignal) => Promise<T>,
 ): Promise<T> {
   signal.throwIfAborted();
-  const retryAt = retryDeadlines.get(scope) ?? 0;
-  if (retryAt > Date.now()) throw new UsageBackoff(retryAt);
+  const deadline = deadlines.get(scope, reporting);
+  if (deadline && deadline.retryAt > Date.now()) throw new UsageBackoff(deadline.retryAt);
   try {
     return await load(signal);
   } catch (error) {
     if (!signal.aborted && error instanceof ApiError && error.status === 429) {
-      const deadline = Math.max(
-        retryDeadlines.get(scope) ?? 0,
-        Date.now() + retryDelay(error, 1, 'usage'),
-      );
-      retryDeadlines.set(scope, deadline);
-      throw new UsageBackoff(deadline, error.code === 'reporting_budget_exceeded');
+      const { retryAt } = deadlines.extend(scope, reporting, {
+        retryAt: Date.now() + retryDelay(error, 1, 'usage'),
+      });
+      throw new UsageBackoff(retryAt, error.code === 'reporting_budget_exceeded');
     }
     throw error;
   }

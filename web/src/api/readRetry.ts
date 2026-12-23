@@ -6,6 +6,7 @@ import {
   TransportError,
   waitForDelay,
 } from '@cma/client';
+import { createRetryDeadlines } from '../data/retryDeadlines';
 import { AgentFileError } from './agentFiles';
 
 export interface ReadRetryMetadata {
@@ -17,25 +18,10 @@ export interface ReadRetryMetadata {
   readonly retryAt?: number;
 }
 
-interface Floors {
-  readonly entries: Map<string, number>;
-  overflow: number;
-}
-const clients = new WeakMap<object, Floors>();
+// Beyond 64 waiting keys, a client's refusals delay all of its keys together.
+const floors = createRetryDeadlines({ now: () => performance.now(), limit: 64 });
 const received = new WeakMap<object, number>();
 const observing = new WeakMap<AbortSignal, (at: number) => void>();
-
-function scope(client: object): Floors {
-  let value = clients.get(client);
-  if (!value) {
-    value = { entries: new Map(), overflow: 0 };
-    clients.set(client, value);
-  }
-  const now = performance.now();
-  for (const [key, at] of value.entries) if (at <= now) value.entries.delete(key);
-  if (value.overflow <= now) value.overflow = 0;
-  return value;
-}
 
 /** Publish header timing before decoding can yield to a replacement read. */
 export function observeRetryAfter(
@@ -50,10 +36,7 @@ export function observeRetryAfter(
 
 function remember(client: object, resourceKey: string, at: number) {
   if (!Number.isFinite(at) || at <= performance.now()) return;
-  const floors = scope(client);
-  if (floors.entries.has(resourceKey) || floors.entries.size < 64)
-    floors.entries.set(resourceKey, Math.max(floors.entries.get(resourceKey) ?? 0, at));
-  else floors.overflow = Math.max(floors.overflow, at);
+  floors.extend(client, resourceKey, { retryAt: at });
 }
 
 function metadata(error: ApiError | AgentFileError): ReadRetryMetadata | undefined {
@@ -77,9 +60,11 @@ export function readGate(client: object, resourceKey: string) {
     async run<T>(signal: AbortSignal, read: (signal: AbortSignal) => Promise<T>): Promise<T> {
       for (;;) {
         signal.throwIfAborted();
-        const floors = scope(client);
-        const remaining =
-          Math.max(floors.entries.get(resourceKey) ?? 0, floors.overflow) - performance.now();
+        const floor = Math.max(
+          floors.get(client, resourceKey)?.retryAt ?? 0,
+          floors.overflow(client)?.retryAt ?? 0,
+        );
+        const remaining = floor - performance.now();
         if (remaining <= 0) break;
         await waitForDelay(remaining, signal);
       }

@@ -1,10 +1,13 @@
 import { useMemo, useReducer } from 'react';
 import { ApiError, MAX_RETRY_DELAY_MS, retryDelay, serverDelay } from '@cma/client';
+import { createRetryDeadlines } from '../data/retryDeadlines';
 import { connectionClient } from './client';
 import type { useConnectionWizardRead } from '../data/connections/transientRead';
 import type { WizardProps } from './ConnectionWizard.types';
 
 export const POLL_MS = 2000;
+const deadlines = createRetryDeadlines({ now: () => performance.now() });
+const checks = 'checks';
 
 export function useConnectionRetry(
   { target, client = connectionClient, expectedOwner, forceSubscription = false }: WizardProps,
@@ -30,23 +33,22 @@ export function useConnectionRetry(
 }
 
 function createConnectionRetry(notify: () => void) {
-  let notBefore = 0;
+  const wizard = {};
+  const notBefore = () => deadlines.get(wizard, checks)?.retryAt ?? 0;
   const remaining = () =>
-    Math.min(MAX_RETRY_DELAY_MS, Math.max(0, Math.ceil(notBefore - performance.now())));
+    Math.min(MAX_RETRY_DELAY_MS, Math.max(0, Math.ceil(notBefore() - performance.now())));
   return {
     remaining,
     get notBefore() {
-      return notBefore;
+      return notBefore();
     },
     record(cause: unknown) {
       if (!(cause instanceof ApiError) || ![429, 502, 503, 504].includes(cause.status)) return;
       const delay = serverDelay(cause);
       if (delay === undefined) return;
-      const deadline = performance.now() + delay;
-      if (deadline > notBefore) {
-        notBefore = deadline;
-        notify();
-      }
+      const previous = notBefore();
+      const { retryAt } = deadlines.extend(wizard, checks, { retryAt: performance.now() + delay });
+      if (retryAt > previous) notify();
     },
     delay(failures: number) {
       return Math.max(retryDelay(undefined, failures + 1, 'connect'), remaining());
