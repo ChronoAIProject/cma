@@ -316,7 +316,7 @@ async fn apply_once(
     if loaded.waiting >= u64::from(reservation.queue_capacity) || loaded.command_id_exists {
         return Err(DirectError::Fallback);
     }
-    // The one refusal this path leaves to the full reservation.
+    // A turn begun for Guild takes no Steer; the full reservation refuses it.
     if super::steers_guild_turn(store, &agent, &reservation.envelope.command, session)
         .await
         .map_err(DirectError::Driver)?
