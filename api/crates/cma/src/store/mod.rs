@@ -141,6 +141,7 @@ mod gateway_interactions;
 mod gateway_records;
 #[cfg(test)]
 mod gateway_records_mongo_integration_tests;
+pub(crate) mod guild_shares;
 mod hierarchy;
 #[allow(dead_code)] // Foundation primitives have no production capture worker.
 pub(crate) mod home_backups;

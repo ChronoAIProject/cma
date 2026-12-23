@@ -196,6 +196,7 @@ pub(crate) const ERASURE: &[Entry] = &[
     entry!("checkpoint_archive_tombstones", ObjectAccounting => false),
     entry!("checkpoint_objects", ObjectAccounting => true),
     // Retain capture authority and storage/key references for object erasure.
+    entry!(crate::store::guild_shares::COLLECTION, Owner(&["owner"]) => true),
     entry!("home_backup_schedules", ObjectAccounting => false),
     entry!("home_backups", ObjectAccounting => false),
     entry!("checkpoints", Linked(Sandboxes, &["sandbox_id"]) => true),
