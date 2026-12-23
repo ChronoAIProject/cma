@@ -61,7 +61,13 @@ export function browserHistory(onChange: () => void) {
     onChange();
     queueMicrotask(() => window.dispatchEvent(new Event('cma:navigate')));
   };
-  const navigate = (url: string, state: unknown, replace = false, onCommit?: () => void) => {
+  const navigate = (
+    url: string,
+    state: unknown,
+    replace = false,
+    onCommit?: () => void,
+    omitInventoryVisit = false,
+  ) => {
     if (restoring || replay) return;
     current = entry();
     const target = { url, state };
@@ -69,8 +75,13 @@ export function browserHistory(onChange: () => void) {
       if (!live) return;
       const previous = current.position ?? { session: crypto.randomUUID(), index: 0 };
       const next = { ...previous, index: previous.index + (replace ? 0 : 1) };
+      const inherited = replace ? fields(current.state) : {};
+      if (replace && omitInventoryVisit) {
+        delete inherited.inventoryStatus;
+        delete inherited.inventoryVisit;
+      }
       const nextState: Record<string, unknown> = {
-        ...(replace ? fields(current.state) : {}),
+        ...inherited,
         ...fields(state),
         [marker]: next,
       };
