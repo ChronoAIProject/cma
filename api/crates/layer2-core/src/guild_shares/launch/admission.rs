@@ -188,8 +188,8 @@ impl GuildLaunchService {
         }
         let now = self.grants.now().await?;
         let (grant, wait) = match self.judge(run, &share, grant, &now) {
-            Ok(judged) => judged,
-            Err((grant, code)) => {
+            Judged::Admissible(grant, wait) => (grant, wait),
+            Judged::Refused(grant, code) => {
                 return self.refuse(&share, grant.as_ref(), run, code, &now).await;
             }
         };
@@ -230,38 +230,36 @@ impl GuildLaunchService {
         }
     }
 
-    /// The grant a start could be taken under, with the reason to come back
-    /// later if today's starts are used up; or the final reason none can be.
-    #[allow(clippy::type_complexity)]
     fn judge(
         &self,
         run: &Run<'_>,
         share: &GuildShare,
         grant: Option<GuildLaunchGrant>,
         now: &str,
-    ) -> Result<
-        (GuildLaunchGrant, Option<GuildLaunchStartError>),
-        (Option<GuildLaunchGrant>, &'static str),
-    > {
+    ) -> Judged {
         if share.guild_workspace_id != run.guild_workspace_id {
-            return Err((grant, refusal::WORKSPACE_MISMATCH));
+            return Judged::Refused(grant, refusal::WORKSPACE_MISMATCH);
         }
         if share.state != GuildShareState::Active {
-            return Err((grant, refusal::SHARE_NOT_ACTIVE));
+            return Judged::Refused(grant, refusal::SHARE_NOT_ACTIVE);
         }
         let Some(grant) = grant else {
-            return Err((None, refusal::NOT_GRANTED));
+            return Judged::Refused(None, refusal::NOT_GRANTED);
         };
         match grant.started(share, now, run.limits) {
-            Ok(_) => Ok((grant, None)),
-            Err(GuildLaunchStartRefusal::DailyLimitReached { retry_at }) => Ok((
+            Ok(_) => Judged::Admissible(grant, None),
+            Err(GuildLaunchStartRefusal::DailyLimitReached { retry_at }) => Judged::Admissible(
                 grant,
                 Some(GuildLaunchStartError::DailyLimitReached { retry_at }),
-            )),
-            Err(GuildLaunchStartRefusal::NotCovered) => Err((Some(grant), refusal::GRANT_MISMATCH)),
-            Err(GuildLaunchStartRefusal::Expired) => Err((Some(grant), refusal::GRANT_EXPIRED)),
+            ),
+            Err(GuildLaunchStartRefusal::NotCovered) => {
+                Judged::Refused(Some(grant), refusal::GRANT_MISMATCH)
+            }
+            Err(GuildLaunchStartRefusal::Expired) => {
+                Judged::Refused(Some(grant), refusal::GRANT_EXPIRED)
+            }
             Err(GuildLaunchStartRefusal::TotalLimitReached) => {
-                Err((Some(grant), refusal::TOTAL_LIMIT_REACHED))
+                Judged::Refused(Some(grant), refusal::TOTAL_LIMIT_REACHED)
             }
         }
     }
@@ -407,6 +405,15 @@ impl GuildLaunchService {
             .authorize_guild_launch_revival(&grant.owner, command)
             .await?)
     }
+}
+
+/// What a share and its grant allow a run.
+enum Judged {
+    /// A start can be taken under the grant. The reason, if any, is why to
+    /// come back later: today's starts are used up.
+    Admissible(GuildLaunchGrant, Option<GuildLaunchStartError>),
+    /// None can be taken, for good: the reason, and the grant if there is one.
+    Refused(Option<GuildLaunchGrant>, &'static str),
 }
 
 struct Run<'a> {
