@@ -125,7 +125,12 @@ const observation = strict({
   target: nullable(target),
   agent_revision: positiveInteger,
   target_active: boolean,
-  runtime_support: strict({ cancel: boolean, steer: boolean, resolve_approval: boolean }),
+  runtime_support: strict({
+    cancel: boolean,
+    steer: boolean,
+    resolve_approval: boolean,
+    send_now: (value) => (value === undefined ? false : boolean(value)),
+  }),
 });
 export function v2ResponseControls(value: unknown): V2ResponseControls {
   const result = observation(value);

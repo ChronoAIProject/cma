@@ -37,11 +37,37 @@ describe('editable authoritative queued input', () => {
   it('lists the ordered server queue without creating work', async () => {
     const t = harness();
     t.fetch.mockResolvedValueOnce(json(page()));
-    expect(await t.api.listQueuedInputs(agent)).toEqual(page());
+    const result = await t.api.listQueuedInputs(agent);
+    expect(result).toEqual({
+      ...page(),
+      data: [{ ...page().data[0], send_now_eligible: false }],
+    });
     expect(String(t.fetch.mock.calls[0]![0])).toBe(
       `https://cma.example/gateway/api/v2/agents/${agent}/queued-inputs`,
     );
     expect(t.fetch.mock.calls[0]![1]!.method).toBe('GET');
+  });
+  it.each([true, false])('preserves the queue capability when it is %s', async (eligible) => {
+    const t = harness();
+    const wire = page();
+    t.fetch.mockResolvedValueOnce(
+      json({
+        ...wire,
+        data: [{ ...wire.data[0], send_now_eligible: eligible }],
+      }),
+    );
+    expect((await t.api.listQueuedInputs(agent)).data[0]?.send_now_eligible).toBe(eligible);
+  });
+  it.each(['true', null])('rejects a non-boolean queue capability: %s', async (eligible) => {
+    const t = harness();
+    const wire = page();
+    t.fetch.mockResolvedValueOnce(
+      json({
+        ...wire,
+        data: [{ ...wire.data[0], send_now_eligible: eligible }],
+      }),
+    );
+    await expect(t.api.listQueuedInputs(agent)).rejects.toBeInstanceOf(ProtocolError);
   });
   it('captures exact text and revision and recovers uncertain edit without automatic retry', async () => {
     const t = harness();

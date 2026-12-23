@@ -32,7 +32,7 @@ export async function listQueuedInputs(
         config,
         query(`/api/v2/agents/${segment(agent)}/queued-inputs`, { after }),
         v2QueuedInputPage,
-        { ...options, signal },
+        { ...options, signal, headers: { Prefer: 'cma-send-now' } },
       );
       if (
         result.agent_id !== agent ||
