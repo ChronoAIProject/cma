@@ -483,17 +483,10 @@ for (const completion of ['before End', 'after End'] as const) {
         await expect(files).toBeFocused();
         await expect(files).toHaveAttribute('aria-selected', 'true');
       }
-      const activityLoading = 'Loading conversation activity.';
-      const visibleLoading = page
-        .locator('.agent-surface')
-        .getByText(activityLoading, { exact: true });
+      const activityLoading = /^Loading (more )?messages…$/;
+      const visibleLoading = page.locator('.agent-surface').getByText(activityLoading);
       await expect(visibleLoading).toBeVisible();
-      await expect(
-        page
-          .locator('[data-live-announcer] [aria-live="polite"]')
-          .getByText(activityLoading, { exact: true })
-          .last(),
-      ).toBeAttached();
+      await expect(visibleLoading).toHaveAttribute('aria-live', 'polite');
       const snapshot = page.waitForResponse((response) =>
         new URL(response.url()).pathname.endsWith('/events/snapshot'),
       );

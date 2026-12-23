@@ -1,6 +1,8 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createClient } from '@cma/client';
+import { v2AgentEventHead } from '../api-client/agent-events-v2/types';
 import { CmaClientProvider } from '../api/context';
 import type { AgentLifecycleOperationView } from '../api/client';
 import { createRestWebClient } from '../api/rest';
@@ -13,6 +15,10 @@ import { readPreparationDraft, savePreparationDraft } from '../preparation/prepa
 import { AgentSurface } from './AgentSurface';
 import { controller } from './AgentSurface.fixture';
 import { conversationFromTranscript } from './conversation';
+import type { ConversationState } from './model';
+import { conversationFromHead } from './transport/liveHead';
+import { cursor, harness, incarnation, item } from './transport/controller.fixture';
+import type { AgentV2Session } from './transport/client';
 import { useAgentDraft } from './draft';
 import { readAgentDraft, saveAgentDraft } from './draftStorage';
 import { retainAgentDraftOwner } from './draftIdentity';
@@ -39,6 +45,7 @@ const queued: AgentLifecycleOperationView = {
 };
 beforeEach(() => {
   sessionStorage.clear();
+  localStorage.clear();
   retainPreparationDraftOwner('owner');
   sessionStorage.setItem(
     journal,
@@ -62,6 +69,7 @@ function fixture(readStatus?: NonNullable<ReturnType<typeof agentClient>['readAg
   let operation = queued;
   const create = vi.fn();
   const send = vi.fn();
+  const reload = vi.fn();
   const onNavigate = vi.fn();
   const read = vi.fn(readStatus ?? (async () => operation));
   const client = agentClient({ readAgentLifecycle: read, createAgentLifecycle: create });
@@ -91,8 +99,10 @@ function fixture(readStatus?: NonNullable<ReturnType<typeof agentClient>['readAg
     authEpoch = 7,
     firstMessage,
     history,
+    conversation,
     paused = false,
     inputAllowed = true,
+    v2,
   }: {
     readonly started?: boolean;
     readonly working?: boolean;
@@ -107,12 +117,15 @@ function fixture(readStatus?: NonNullable<ReturnType<typeof agentClient>['readAg
     readonly authEpoch?: number;
     readonly firstMessage?: FirstMessageState;
     readonly history?: 'loading' | 'unavailable';
+    readonly conversation?: ConversationState;
     readonly paused?: boolean;
     readonly inputAllowed?: boolean;
+    readonly v2?: AgentV2Session;
   }) {
     const draft = useAgentDraft(client, owner, 'agt_1');
     const state = {
       status: 'ready' as const,
+      v2,
       detail: failure
         ? { ...detail, status: 'failed' as const, failure }
         : working
@@ -129,9 +142,9 @@ function fixture(readStatus?: NonNullable<ReturnType<typeof agentClient>['readAg
       workspace: workspaceFixture(),
       historyLoading: history === 'loading',
       historyUnavailable: history === 'unavailable',
-      conversation: conversationFromTranscript(
-        started ? AGENT_TRANSCRIPT : { ...AGENT_TRANSCRIPT, turns: [] },
-      ),
+      conversation:
+        conversation ??
+        conversationFromTranscript(started ? AGENT_TRANSCRIPT : { ...AGENT_TRANSCRIPT, turns: [] }),
     };
     return (
       <CmaClientProvider client={client}>
@@ -156,6 +169,7 @@ function fixture(readStatus?: NonNullable<ReturnType<typeof agentClient>['readAg
           firstSendContext={{ authEpoch, visible: true }}
           controller={controller(state, undefined, {
             send,
+            reload,
             inputAvailability: { allowed: inputAllowed },
             setupAuthority: authority && {
               startedAt: authority.startedAt,
@@ -186,6 +200,7 @@ function fixture(readStatus?: NonNullable<ReturnType<typeof agentClient>['readAg
     Host,
     create,
     send,
+    reload,
     read,
     connection,
     onNavigate,
@@ -411,11 +426,11 @@ it.each([
     const view = reopen();
     const composer = screen.getByRole('textbox', { name: 'Message' });
     expect(composer).toHaveValue(text);
-    expect(screen.getByRole('alert')).toHaveTextContent(
-      turnSequence === undefined
-        ? /^First message failed$/
-        : /^First task failedCheck for partial results before retrying\.$/,
-    );
+    if (turnSequence === undefined) {
+      expect(screen.getByRole('alert')).toHaveTextContent(/^First message failed$/);
+    } else {
+      expect(screen.queryByText('First task failed')).not.toBeInTheDocument();
+    }
     expect(screen.queryByRole('heading', { name: 'Cloud computer ready' })).toBeNull();
     expect(h.create).not.toHaveBeenCalled();
     expect(h.send).not.toHaveBeenCalled();
@@ -451,13 +466,104 @@ it('retains the follow-up when a failed first task moves from setup through Sand
   );
   const composer = await screen.findByRole('textbox', { name: 'Message' });
   await waitFor(() => expect(composer).toHaveValue(text));
-  expect(screen.getByText('First task failed')).toBeVisible();
+  expect(screen.queryByText('First task failed')).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
 
   view.rerender(<h.Host environmentReady firstMessage={firstMessage} history="unavailable" />);
   expect(composer).toHaveValue(text);
   expect(h.create).not.toHaveBeenCalled();
   expect(h.send).not.toHaveBeenCalled();
+});
+
+it.each(['head', 'completed', 'interrupted', 'first interrupted'] as const)(
+  'retires the first-task banner when %s identifies a later turn during replay',
+  (observed) => {
+    sessionStorage.removeItem(journal);
+    const h = fixture();
+    const firstMessage = {
+      purpose: 'task',
+      state: 'failed',
+      queuedAt: queued.accepted_at!,
+      turnSequence: 10,
+    } as const;
+    const view = render(<h.Host environmentReady firstMessage={firstMessage} />);
+    expect(screen.getByText('First task failed')).toBeVisible();
+    const later =
+      observed === 'head'
+        ? conversationFromHead(
+            v2AgentEventHead(
+              {
+                object: 'cma.agent.event_head',
+                schema_version: 1,
+                agent_id: 'agt_1',
+                incarnation,
+                through_cursor: cursor(24),
+                active_turn: {
+                  ...item(20, null),
+                  kind: { type: 'turn_started', turn_sequence: 20 },
+                  response_binding: null,
+                },
+              },
+              'agt_1',
+            ),
+          )
+        : conversationFromTranscript({
+            agentId: 'agt_1',
+            throughSeq: 24,
+            turns: [
+              {
+                turnSequence: observed === 'first interrupted' ? 10 : 20,
+                startedAt: queued.accepted_at!,
+                ownerMessage: '',
+                agentMessages: [],
+                messages: [],
+                outcome: { type: observed === 'first interrupted' ? 'interrupted' : observed },
+              },
+            ],
+          });
+    view.rerender(
+      <h.Host
+        environmentReady
+        firstMessage={firstMessage}
+        history="loading"
+        conversation={later}
+      />,
+    );
+    expect(screen.queryByText('First task failed')).not.toBeInTheDocument();
+    expect(h.send).not.toHaveBeenCalled();
+  },
+);
+
+it('remembers a dismissed first failure for one owner and one attempt', async () => {
+  sessionStorage.removeItem(journal);
+  const h = fixture();
+  const firstMessage = {
+    purpose: 'task',
+    state: 'failed',
+    queuedAt: queued.accepted_at!,
+    turnSequence: 10,
+  } as const;
+  const draw = (owner = 'owner', attempt: FirstMessageState = firstMessage) => (
+    <h.Host environmentReady owner={owner} firstMessage={attempt} />
+  );
+  const first = render(draw());
+  const dismiss = screen.getByRole('button', { name: 'Dismiss first task failure' });
+  dismiss.focus();
+  await userEvent.keyboard('{Enter}');
+  expect(screen.queryByText('First task failed')).not.toBeInTheDocument();
+  expect(screen.getByRole('textbox', { name: 'Message' })).toHaveFocus();
+  first.unmount();
+
+  const reopened = render(draw());
+  expect(screen.queryByText('First task failed')).not.toBeInTheDocument();
+  reopened.rerender(draw('another-owner'));
+  expect(screen.getByText('First task failed')).toBeVisible();
+  reopened.rerender(draw());
+  expect(screen.queryByText('First task failed')).not.toBeInTheDocument();
+  reopened.rerender(draw('owner', { ...firstMessage, turnSequence: 12 }));
+  expect(screen.getByText('First task failed')).toBeVisible();
+  expect(h.send).not.toHaveBeenCalled();
+  expect(h.create).not.toHaveBeenCalled();
 });
 
 it('offers navigation to cancellation review inside setup details for a fresh owned Sandbox', () => {
@@ -578,3 +684,120 @@ it('keeps the Agent draft untouched while the accepted original request is still
   expect(h.create).not.toHaveBeenCalled();
   expect(h.send).not.toHaveBeenCalled();
 });
+
+it.each(['recovery_required', 'dispatch_fenced'] as const)(
+  'shows verified history and keeps Send locked when the first task is %s',
+  (state) => {
+    sessionStorage.removeItem(journal);
+    retainAgentDraftOwner('owner');
+    saveAgentDraft('owner', 'agt_1', { content: text, attachments: [], revision: 'follow-up' });
+    const h = fixture();
+    const firstMessage = {
+      purpose: 'task',
+      state,
+      queuedAt: queued.accepted_at!,
+      turnSequence: 1,
+    } as const;
+    const conversation = conversationFromTranscript({
+      ...AGENT_TRANSCRIPT,
+      turns: [{ ...AGENT_TRANSCRIPT.turns[0]!, turnSequence: 10 }],
+    });
+    render(<h.Host environmentReady firstMessage={firstMessage} conversation={conversation} />);
+
+    expect(screen.getByText('The repository is ready.')).toBeVisible();
+    const composer = screen.getByRole('textbox', { name: 'Message' });
+    expect(composer).toHaveValue(text);
+    expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
+    fireEvent.keyDown(composer, { key: 'Enter', ctrlKey: true });
+    expect(h.create).not.toHaveBeenCalled();
+    expect(h.send).not.toHaveBeenCalled();
+  },
+);
+
+it('dismisses a first message failure without removing the history recovery action', async () => {
+  sessionStorage.removeItem(journal);
+  const h = fixture();
+  const firstMessage = { purpose: 'task', state: 'failed', queuedAt: queued.accepted_at! } as const;
+  const reopen = () =>
+    render(<h.Host environmentReady firstMessage={firstMessage} history="unavailable" />);
+  const view = reopen();
+  expect(screen.getByText('First message failed')).toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: 'Dismiss first message failure' }));
+  expect(screen.queryByText('First message failed')).not.toBeInTheDocument();
+  expect(screen.getByRole('textbox', { name: 'Message' })).toHaveFocus();
+  await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  expect(h.reload).toHaveBeenCalledOnce();
+  view.unmount();
+  reopen();
+  expect(screen.queryByText('First message failed')).not.toBeInTheDocument();
+  expect(h.create).not.toHaveBeenCalled();
+  expect(h.send).not.toHaveBeenCalled();
+});
+
+it('can retry unavailable history from preparation without repeating the first task', async () => {
+  sessionStorage.removeItem(journal);
+  retainAgentDraftOwner('owner');
+  saveAgentDraft('owner', 'agt_1', { content: text, attachments: [], revision: 'follow-up' });
+  const h = fixture();
+  render(<h.Host environmentReady history="unavailable" />);
+  const field = screen.getByRole('textbox', { name: 'Follow-up message' });
+  expect(field).toHaveValue(text);
+  expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
+  await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  expect(h.reload).toHaveBeenCalledOnce();
+  expect(field).toHaveValue(text);
+  expect(h.create).not.toHaveBeenCalled();
+  expect(h.send).not.toHaveBeenCalled();
+});
+
+it.each(['loading', undefined] as const)(
+  'locks follow-ups when a queued first turn has only a recorded owner message (%s)',
+  async (history) => {
+    sessionStorage.removeItem(journal);
+    const h = fixture();
+    h.connection.mockResolvedValue({
+      report: { owner: 'owner', ready: true, checked_at: queued.accepted_at!, services: [] },
+      observedAt: 0,
+      prepared: false,
+    });
+    const v2 = await harness().client.agentTransport!.open('agt_1');
+    expect(v2).toBeDefined();
+    const firstMessage = {
+      purpose: 'task',
+      state: 'queued',
+      queuedAt: queued.accepted_at!,
+      turnSequence: 1,
+    } as const;
+    const turn = AGENT_TRANSCRIPT.turns[0]!;
+    const conversation = conversationFromTranscript({
+      ...AGENT_TRANSCRIPT,
+      turns: [
+        {
+          ...turn,
+          turnSequence: 1,
+          messages: turn.messages.filter(({ role }) => role === 'user'),
+          agentMessages: [],
+          outcome: { type: 'active' },
+        },
+      ],
+    });
+    render(
+      <h.Host
+        environmentReady
+        firstMessage={firstMessage}
+        conversation={conversation}
+        history={history}
+        v2={v2}
+      />,
+    );
+    expect(screen.getByText('Inspect this repository.')).toBeVisible();
+    await waitFor(() => expect(h.connection).toHaveBeenCalled());
+    await act(async () => {});
+    const composer = screen.getByRole('textbox', { name: 'Message' });
+    fireEvent.change(composer, { target: { value: 'Keep this draft while the task is queued.' } });
+    expect(screen.queryByRole('button', { name: 'Queue message' })).not.toBeInTheDocument();
+    fireEvent.keyDown(composer, { key: 'Enter', ctrlKey: true });
+    expect(h.send).not.toHaveBeenCalled();
+    expect(h.create).not.toHaveBeenCalled();
+  },
+);

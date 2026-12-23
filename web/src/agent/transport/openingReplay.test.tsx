@@ -246,7 +246,7 @@ it('transfers replay cancellation to the load and rejects later use', async () =
 });
 
 it.each([403, 503])(
-  'retains a prepared HTTP %s failure without a replacement page',
+  'retains a prepared HTTP %s refusal after applicable retries',
   async (status) => {
     const { h, view } = await opening((h) =>
       h.snapshot.mockImplementation(async () =>
@@ -273,7 +273,7 @@ it.each([403, 503])(
     );
     if (status === 403) await expect(loading).rejects.toMatchObject({ status: 403 });
     else expect(await loading).toMatchObject({ historyLoading: false, historyUnavailable: true });
-    expect(h.snapshot).toHaveBeenCalledOnce();
+    expect(h.snapshot).toHaveBeenCalledTimes(status === 503 ? 3 : 1);
     view.unmount();
   },
 );

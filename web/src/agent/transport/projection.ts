@@ -67,11 +67,21 @@ export function foldV2Item(state: ConversationState, item: V2AgentEventItem): Co
   if (item.kind?.type === 'message' && item.kind.role === 'user') {
     // The original response owns only its first input. Steering within that same
     // turn requires its own server-proven command identity, never a text match.
+    const messageId = `event:${item.sequence}`;
+    const recorded = state.messages.find(
+      (message) => message.id === messageId && message.role === 'user',
+    );
     const firstInput = !state.messages.some(
-      (message) => message.role === 'user' && message.runId === state.activeRunId,
+      (message) =>
+        message.role === 'user' &&
+        message.runId === state.activeRunId &&
+        message.id !== messageId &&
+        (message.sequence === undefined || message.sequence < item.sequence),
     );
     const commandId =
-      item.message_command_id ?? (firstInput ? state.responseBinding?.commandId : undefined);
+      item.message_command_id ??
+      recorded?.commandId ??
+      (firstInput ? state.responseBinding?.commandId : undefined);
     const binding =
       commandId === undefined ? undefined : state.pendingResponseBindings?.get(commandId);
     const pendingResponseBindings = binding ? new Map(state.pendingResponseBindings) : undefined;
@@ -80,12 +90,14 @@ export function foldV2Item(state: ConversationState, item: V2AgentEventItem): Co
       ...next,
       pendingResponseBindings: pendingResponseBindings ?? state.pendingResponseBindings,
       messages: next.messages.map((message) =>
-        message.id !== `event:${item.sequence}`
+        message.id !== messageId
           ? message
           : {
               ...message,
               commandId,
-              responseId: binding?.responseId,
+              responseId:
+                binding?.responseId ??
+                (recorded?.commandId === commandId ? recorded?.responseId : undefined),
               runId: binding ? String(binding.turnSequence) : message.runId,
             },
       ),

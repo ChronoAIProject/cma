@@ -1,7 +1,10 @@
 import { ComputerContext } from './environment/context';
 import { SuggestedReplies } from './SuggestedReplies';
 import { useAgentSuggestions } from './useAgentSuggestions';
-import { useState, type ReactNode } from 'react';
+import { useCallback, useMemo, useRef, useState, type ReactNode, type RefCallback } from 'react';
+import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
+import { recoverFocus } from '../ui/plate';
+import { useRetryCooldown } from '../ui/useRetryCooldown';
 import { useConnectionGate } from '../connections/useConnectionGate';
 import type { AgentSurfaceProps } from './AgentSurfaceProps';
 import { SandboxFundingNotice } from '../usage/SandboxFundingNotice';
@@ -25,7 +28,7 @@ import {
   AgentOpening,
   AgentUnavailable,
   AgentCommandNotices,
-  AgentHistoryRetry,
+  AgentHistoryFeedback,
   AgentSurfaceIssue,
   AgentConnectionSetup,
 } from './AgentSurfaceStates';
@@ -50,11 +53,21 @@ import { useComposerViewport } from './useComposerViewport';
 import styles from './AgentSurfaceStates.module.css';
 import { useForegroundPresentation } from './foregroundPresentation';
 
+const feedbackActions = ['dismiss'] as const;
+const historyActions = ['retry'] as const;
+
 export function ActiveAgentSurface(
-  props: AgentSurfaceProps & { readonly lifecycleFeedback?: ReactNode },
+  props: AgentSurfaceProps & {
+    readonly firstTaskUnconfirmed?: boolean;
+    readonly lifecycleFeedback?: (
+      dismissRef: RefCallback<HTMLButtonElement>,
+      restoreDismissFocus: () => void,
+    ) => ReactNode;
+  },
 ) {
   const {
     lifecycleFeedback,
+    firstTaskUnconfirmed,
     computerObservation,
     onViewDeletionStatus,
     suggestedReplies,
@@ -79,10 +92,72 @@ export function ActiveAgentSurface(
   } = props;
   const [selectedMode, setSteeringMode] = useState<SteeringMode>('queue');
   const { beforeSend, registerBeforeSend } = useSettingsBeforeSend();
-  const surfaceRef = useComposerViewport();
+  const configureViewport = useComposerViewport();
+  const surfaceRef = useRef<HTMLElement>(null);
+  const attachSurface = useCallback(
+    (surface: HTMLElement | null) => {
+      surfaceRef.current = surface;
+      const disconnect = configureViewport(surface);
+      return () => {
+        surfaceRef.current = null;
+        disconnect?.();
+      };
+    },
+    [configureViewport],
+  );
+  const headingFallback = useMemo(
+    () => ({
+      get current() {
+        return surfaceRef.current?.querySelector<HTMLElement>('h1[tabindex]') ?? null;
+      },
+    }),
+    [],
+  );
+  const composerFallback = useMemo(
+    () => ({
+      get current() {
+        return (
+          surfaceRef.current?.querySelector<HTMLElement>(
+            '.agent-composer textarea:not(:disabled)',
+          ) ?? headingFallback.current
+        );
+      },
+    }),
+    [headingFallback],
+  );
+  const { itemRef: feedbackActionRef } = useFocusRecovery({
+    rootRef: surfaceRef,
+    keys: feedbackActions,
+    fallbackRef: headingFallback,
+  });
+  const dismissRef = useMemo(() => feedbackActionRef('dismiss'), [feedbackActionRef]);
+  const manualHistoryRetry = useRef(false);
+  const historyFallback = useMemo(
+    () => ({
+      get current() {
+        return manualHistoryRetry.current ? composerFallback.current : headingFallback.current;
+      },
+    }),
+    [composerFallback, headingFallback],
+  );
+  const { itemRef: historyActionRef } = useFocusRecovery({
+    rootRef: surfaceRef,
+    keys: historyActions,
+    fallbackRef: historyFallback,
+  });
+  const retryRef = useMemo(() => {
+    const track = historyActionRef('retry');
+    return (button: HTMLButtonElement | null) => {
+      if (button) manualHistoryRetry.current = false;
+      track(button);
+    };
+  }, [historyActionRef]);
   const ownerAccess = useOwnerAgentAccess(props);
   const { state, source, provenance, originLabel, owner, readOnly, connection, feedback } =
     ownerAccess;
+  const historyCoolingDown = useRetryCooldown(
+    state.status === 'ready' ? state.historyRetryAt : undefined,
+  );
   const funding = useSandboxFunding();
   const ownerFunding =
     viewerId !== undefined && viewerId === owner && !readOnly ? funding : undefined;
@@ -110,7 +185,7 @@ export function ActiveAgentSurface(
     conversation: state.status === 'ready' ? state.conversation : undefined,
     viewerId: viewerId ?? verified?.owner ?? '',
     agentId,
-    enabled: canUseConnection,
+    enabled: canUseConnection && !firstTaskUnconfirmed,
     acceptedInput: optimistic.messages.some((message) => message.state === 'accepted'),
     provided: suggestedReplies,
     controller,
@@ -123,6 +198,7 @@ export function ActiveAgentSurface(
     owner: viewerId,
     authEpoch: firstSendContext?.authEpoch ?? 0,
     eligibleView:
+      !firstTaskUnconfirmed &&
       firstSendContext?.visible === true &&
       accessAuthorized &&
       !readOnly &&
@@ -178,7 +254,7 @@ export function ActiveAgentSurface(
     connections,
     agentId,
     viewerId,
-    readOnly,
+    readOnly: readOnly || firstTaskUnconfirmed === true,
     steeringMode,
     v2: state.v2,
   });
@@ -187,7 +263,7 @@ export function ActiveAgentSurface(
     !controlReady ||
     !controller.inputAvailability.allowed ||
     controller.controlsUnavailable === true;
-  const { issue, recoveryNotice, historyRetry, historyIssue } = ownerAgentIssue(
+  const { issue, recoveryNotice, historyIssue } = ownerAgentIssue(
     state,
     controller,
     historyIncomplete,
@@ -248,7 +324,7 @@ export function ActiveAgentSurface(
       <section
         className={`agent-surface ${timeline.conversation}`}
         data-active-conversation=""
-        ref={surfaceRef}
+        ref={attachSurface}
       >
         {connections.dialog}
         <OwnerAgentHeader
@@ -273,6 +349,7 @@ export function ActiveAgentSurface(
           title={agentDisplayTitle(detail)}
           status={agentHeaderStatus(status, headerStopping)}
           activityStatus={state.activityStatus}
+          announcesHistoryStatus={historyIssue !== undefined}
           activeRunStartedAt={showHistory && running ? activeRunStartedAt : undefined}
           turnId={showHistory && !running ? latestTurnId : undefined}
           taskAcceptance={
@@ -294,11 +371,10 @@ export function ActiveAgentSurface(
         />
         <div className={`agent-surface__alerts ${styles.alerts}`}>
           <AgentSurfaceIssue
-            issue={historyRetry ? undefined : issue}
+            issue={issue === historyIssue ? undefined : issue}
             restoreFocus={issue !== undefined && issue === controller.actionError}
             unconfirmed={inputPending}
             historyIncomplete={recoveryNotice}
-            historyLoading={state.historyLoading && issue === historyIssue}
             onRetry={connectionError && !readOnly ? connection.retry : undefined}
             retryScheduled={connection.retryScheduled}
             onDismiss={() => {
@@ -307,9 +383,24 @@ export function ActiveAgentSurface(
               controller.clearActionError();
             }}
           />
-          {lifecycleFeedback}
+          {lifecycleFeedback?.(dismissRef, () =>
+            recoverFocus(composerFallback.current, { preventScroll: true }),
+          )}
         </div>
-        <AgentHistoryRetry issue={historyRetry} />
+        <AgentHistoryFeedback
+          message={historyIssue}
+          loading={state.historyLoading === true}
+          empty={conversation.messages.length === 0 && messageQueue.messages.length === 0}
+          onRetry={
+            state.historyUnavailable && !readOnly
+              ? () => {
+                  if (controller.reload()) manualHistoryRetry.current = true;
+                }
+              : undefined
+          }
+          retryRef={retryRef}
+          retryCoolingDown={historyCoolingDown}
+        />
         <div
           className={`${timeline.viewport} ${styles.conversationViewport}`}
           data-response-bound={conversation.responseBinding ? '' : undefined}
@@ -436,7 +527,7 @@ export function ActiveAgentSurface(
             status={status}
             pausedNotice={foreground.pausedNotice}
             running={running}
-            queueWhileRunning={state.v2 !== undefined}
+            queueWhileRunning={state.v2 !== undefined && !firstTaskUnconfirmed}
             queueWhileStarting={state.v2 !== undefined}
             starting={starting}
             controlsUnavailable={controller.controlsUnavailable || !controlReady}
@@ -455,7 +546,11 @@ export function ActiveAgentSurface(
             uploadAttachment={uploadAttachment}
             attachmentMedia={conversationMedia(agentId, lifecycleClient?.files, canReadFiles)}
             firstTextSend={firstTextSend}
-            inputAvailability={foreground.inputAvailability}
+            inputAvailability={
+              firstTaskUnconfirmed
+                ? { allowed: false, notice: foreground.inputAvailability.notice }
+                : foreground.inputAvailability
+            }
             busy={
               connections.pending ||
               (controller.pending !== undefined && controller.pending !== 'send')

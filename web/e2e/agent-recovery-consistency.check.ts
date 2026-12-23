@@ -134,12 +134,12 @@ test('LOCAL running reload shows loading until activity is known, then agrees wi
     await fixture.route(page, baseURL!);
     await page.goto('/agents/agt_contract');
     await expect.poll(() => fixture.snapshots).toBe(2);
-    await expect(conversationStatus(page, 'Loading conversation activity.')).toBeVisible();
+    await expect(page.getByRole('main').getByText(/^Loading (more )?messages…$/)).toBeVisible();
     await expect(task(page)).toHaveAccessibleName(/Loading activity/);
     await expect(headerStatus(page, 'Loading activity')).toBeVisible();
     await expect.poll(() => fixture.snapshotPending).toBe(true);
     fixture.releaseSnapshot();
-    await expect(conversationStatus(page, 'Loading conversation activity.')).toHaveCount(0);
+    await expect(page.getByRole('main').getByText(/^Loading (more )?messages…$/)).toHaveCount(0);
     await expect(task(page)).toHaveAccessibleName(/Working/);
     await expect(headerStatus(page, 'Working')).toBeVisible();
     const activity = page.getByRole('button', { name: 'View activity', exact: true });
@@ -151,7 +151,7 @@ test('LOCAL running reload shows loading until activity is known, then agrees wi
     fixture.holdSnapshot = true;
     await page.reload();
     await expect.poll(() => fixture.snapshots).toBe(4);
-    await expect(conversationStatus(page, 'Loading conversation activity.')).toBeVisible();
+    await expect(page.getByRole('main').getByText(/^Loading (more )?messages…$/)).toBeVisible();
     await expect(task(page)).toHaveAccessibleName(/Loading activity/);
     await expect.poll(() => fixture.snapshotPending).toBe(true);
     fixture.releaseSnapshot();

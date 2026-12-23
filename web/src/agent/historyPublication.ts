@@ -12,6 +12,7 @@ import { useResourceAuthority, resourceScopeId } from '../data/resourceQuery';
 import { rateLimitDelay, retrySchedule } from './transport/readRetry';
 import { agentReadFailure, agentReadRetryAt, retainHistoryOnFailure } from './controllerError';
 import { reopenAgent } from './reopenAgent';
+import { firstTaskTerminalObserved, matchesFirstTask } from './firstTaskEvidence';
 import type { ConversationHydration } from './transport/hydration';
 
 /** Late history pages carry the opening snapshot, not subsequent resource updates. */
@@ -19,6 +20,8 @@ function retainCurrentMetadata(ready: ReadyAgent, current: AgentResourceState): 
   return current.status === 'ready' &&
     current.v2 === ready.v2 &&
     current.detail.id === ready.detail.id &&
+    current.detail.createdAt === ready.detail.createdAt &&
+    current.detail.worktree.id === ready.detail.worktree.id &&
     current.workspace.id === ready.workspace.id &&
     current.detail.sandbox.id === ready.detail.sandbox.id
     ? {
@@ -85,6 +88,8 @@ export function useOpenAgent({
   const owner = subject ?? viewerId ?? null;
   const visit = JSON.stringify([owner, epoch, agentId, revision, lineage]);
   const loaded = useRef<{ client: CmaWebClient; visit: string }>(undefined);
+  const historyScope = JSON.stringify([owner, epoch, agentId]);
+  const hydrationScope = useRef<{ client: CmaWebClient; historyScope: string }>(undefined);
   useEffect(() => {
     if (suspended || !enabled) return;
     setPending(undefined);
@@ -104,7 +109,17 @@ export function useOpenAgent({
     const repairing = retained.status === 'ready' && retained.historyUnavailable === true;
     const reopening =
       retained.status === 'ready' && !retained.historyLoading && !retained.historyUnavailable;
-    if (!repairing) hydration.current.reset(reopening ? retained.conversation : undefined);
+    const sameScope =
+      hydrationScope.current?.client === client &&
+      hydrationScope.current.historyScope === historyScope;
+    if (!sameScope || (!repairing && !(retained.status === 'ready' && retained.historyLoading))) {
+      const previousPreview = retained.status === 'ready' && retained.v2 !== undefined;
+      hydration.current.reset(
+        reopening || previousPreview ? retained.conversation : undefined,
+        previousPreview && !reopening ? agentId : undefined,
+      );
+      hydrationScope.current = { client, historyScope };
+    }
     if (reopening) liveCursorRef.current = retained.conversation.cursor;
     setActionError(undefined);
     setStreamError(undefined);
@@ -125,7 +140,7 @@ export function useOpenAgent({
           lineage?.sandboxId ?? (reopening ? retained.detail.sandbox.id : null),
           reopening ? retained.v2 !== undefined : false,
         ],
-        notBefore: agentReadRetryAt(retained) || (repairing ? Date.now() + 5000 : undefined),
+        notBefore: agentReadRetryAt(retained) || undefined,
       },
       async (signal, publish, last) => {
         const repairHistory =
@@ -153,7 +168,7 @@ export function useOpenAgent({
             !repairHistory,
             repairHistory ? undefined : (ready) => publishPartial(ready, false),
             lineage,
-            repairHistory ? undefined : (ready) => publishPartial(ready, true),
+            (ready) => publishPartial(ready, true),
           );
           publish({ kind: 'history', ready });
           if (ready.historyUnavailable) return { next: 5000, cooldown: 5000, failed: true };
@@ -184,23 +199,47 @@ export function useOpenAgent({
               loaded.current = { client, visit };
             setState((current) => {
               const snapshot = ready.conversation;
+              const sameAgent =
+                current.status === 'ready' &&
+                current.detail.id === ready.detail.id &&
+                current.detail.createdAt === ready.detail.createdAt &&
+                current.detail.worktree.id === ready.detail.worktree.id &&
+                current.workspace.id === ready.workspace.id &&
+                current.detail.sandbox.id === ready.detail.sandbox.id &&
+                current.v2?.owner === ready.v2?.owner;
+              // A transcript can arrive without a V2 head. Its saved rows belong to
+              // the creation identity confirmed by both authorized detail reads.
+              if (current.status === 'ready' && !sameAgent) hydration.current.reset();
+              const incomplete = ready.historyLoading || ready.historyUnavailable;
               const conversation =
                 preserveEmpty &&
-                current.status === 'ready' &&
+                sameAgent &&
                 snapshot.agentCursor === undefined &&
                 snapshot.cursor === 0 &&
                 snapshot.messages.length === 0
                   ? current.conversation
-                  : hydration.current.merge(
-                      snapshot,
-                      agentId,
-                      !ready.historyLoading && !ready.historyUnavailable,
-                    );
+                  : hydration.current.merge(snapshot, agentId, !incomplete);
+              const previousTurn = sameAgent ? current.recordedFirstTask : undefined;
+              const first = ready.detail.firstMessage;
+              const incarnation = conversation.agentIncarnation;
+              const recordedFirstTask =
+                ready.recordedFirstTask ??
+                (incarnation !== undefined &&
+                first?.purpose === 'task' &&
+                firstTaskTerminalObserved(first, conversation.turnOutcomes)
+                  ? { incarnation, first }
+                  : undefined) ??
+                (incomplete &&
+                matchesFirstTask(previousTurn, first) &&
+                (incarnation === undefined || incarnation === previousTurn?.incarnation)
+                  ? previousTurn
+                  : undefined);
               liveCursorRef.current = conversation.cursor;
               return {
                 status: 'ready',
                 ...(preserveMetadata ? retainCurrentMetadata(ready, current) : ready),
                 conversation,
+                recordedFirstTask,
               };
             });
             break;
@@ -215,9 +254,13 @@ export function useOpenAgent({
               );
             break;
           case 'failed': {
-            const retained = retainHistoryOnFailure(value.error, stateRef.current, agentId);
-            if (retained?.status === 'ready') {
-              setState({ ...retained, historyRetryAt: value.retryAt });
+            if (transientReadFailure(value.error)) {
+              setState((current) => {
+                const retained = retainHistoryOnFailure(value.error, current, agentId);
+                return retained?.status === 'ready'
+                  ? { ...retained, historyRetryAt: value.retryAt }
+                  : agentReadFailure(value.error, value.retryAt);
+              });
               break;
             }
             actionAbortRef.current?.abort();
@@ -236,6 +279,7 @@ export function useOpenAgent({
     epoch,
     owner,
     visit,
+    historyScope,
     client,
     lineage,
     metadataVersion,

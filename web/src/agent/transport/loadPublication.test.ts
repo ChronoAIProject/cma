@@ -1,6 +1,6 @@
 import { waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { harness } from './controller.fixture';
+import { harness, item, json, page } from './controller.fixture';
 import { loadV2Agent } from './load';
 import { clearAgentTransport, agentTransportJournal } from './journal';
 import { loadAgent } from '../loadAgent';
@@ -109,3 +109,57 @@ it('refuses a prepared opening after same-account sign-out/sign-in without touch
   expect(h.post).not.toHaveBeenCalled();
   opening.release();
 });
+
+it.each(['bob', undefined])(
+  'refuses final history when identity becomes %s while an older transcript is pending',
+  async (nextOwner) => {
+    const h = harness();
+    const session = (await h.client.agentTransport!.open('agt_1'))!;
+    const transcript = deferred<typeof AGENT_TRANSCRIPT>();
+    vi.spyOn(h.client, 'readAgentTranscript').mockReturnValue(transcript.promise);
+    h.snapshot.mockResolvedValueOnce(
+      json(
+        page(
+          [
+            item(1, { type: 'turn_started', turn_sequence: 1 }),
+            item(2, { type: 'message', role: 'assistant', content: 'Recorded reply' }),
+            item(3, { type: 'turn_completed', turn_sequence: 1 }),
+            item(4, null),
+            item(5, null),
+          ],
+          5,
+        ),
+      ),
+    );
+    const publish = vi.fn();
+    const opening = loadV2Agent(
+      h.client,
+      'agt_1',
+      new AbortController().signal,
+      session,
+      true,
+      undefined,
+      undefined,
+      publish,
+    ).then(
+      () => 'published',
+      (error: unknown) => error,
+    );
+    await waitFor(() => {
+      expect(publish).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          conversation: expect.objectContaining({
+            cursor: 5,
+            messages: [expect.objectContaining({ content: 'Recorded reply' })],
+          }),
+        }),
+      );
+    });
+    h.currentUser.mockResolvedValue(nextOwner);
+    const earlyCount = publish.mock.calls.length;
+    transcript.resolve(AGENT_TRANSCRIPT);
+    expect(await opening).toMatchObject({ name: 'IdentityChangedError' });
+    expect(publish).toHaveBeenCalledTimes(earlyCount);
+    expect(h.post).not.toHaveBeenCalled();
+  },
+);

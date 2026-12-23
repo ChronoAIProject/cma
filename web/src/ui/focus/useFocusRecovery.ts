@@ -11,7 +11,7 @@ export interface FocusRecoveryOptions<K> {
 
 export interface FocusRecovery<K> {
   readonly itemRef: (key: K) => RefCallback<HTMLElement>;
-  readonly focusFallback: () => boolean;
+  readonly focusFallback: (options?: FocusOptions) => boolean;
 }
 
 interface FocusOwner<K> {
@@ -48,10 +48,10 @@ export function useFocusRecovery<K>({
     owner.current = undefined;
   }, []);
 
-  function focusFallback() {
+  function focusFallback(options?: FocusOptions) {
     const fallback = fallbackRef?.current;
     if (!active || !fallback || !rootRef.current?.contains(fallback)) return false;
-    return recoverFocus(fallback);
+    return recoverFocus(fallback, options);
   }
 
   useLayoutEffect(() => {

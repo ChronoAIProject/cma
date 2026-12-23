@@ -120,7 +120,7 @@ for (const [name, response] of Object.entries(faults)) {
         await expect(page.getByRole('button', { name: 'Get Started', exact: true })).toBeVisible();
         await expect(composer(page)).toHaveCount(0);
       } else {
-        const retainsView = name === 'unavailable' || name === 'timeout';
+        const retainsView = name === 'unavailable' || name === 'timeout' || name === 'rate limited';
         const title = retainsView
           ? 'Your sign-in could not be checked'
           : 'CMA could not verify your sign-in';

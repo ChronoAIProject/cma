@@ -199,14 +199,16 @@ export function AuthContextProvider({
       allowSessionReads(next.status === 'authenticated');
       if (
         next.status === 'error' &&
-        (next.reason === 'identity_unavailable' || next.reason === 'service_unavailable')
+        (next.reason === 'identity_unavailable' ||
+          next.reason === 'service_unavailable' ||
+          (next.readRefusalStatus === 429 && last.status === 'authenticated'))
       ) {
         setOutage(next);
         // Retain mounted views and drafts. This is presentation only;
         // every protected operation still requires server authorization.
         setState(last.status === 'authenticated' ? last : next);
         const delay = Math.min(3000 * 2 ** Math.min(failures++, 4), 30000);
-        if (!runtime)
+        if (!runtime && next.reason !== undefined)
           timer = setTimeout(
             () => refresh(mayNavigate),
             Math.min(

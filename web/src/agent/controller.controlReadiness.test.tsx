@@ -184,12 +184,14 @@ it('keeps controls usable after a history-page failure while surfacing server re
   h.snapshot
     .mockReset()
     .mockResolvedValueOnce(json(page([start], 2, 1)))
-    .mockResolvedValueOnce(failure('History unavailable'));
+    .mockResolvedValue(failure('History unavailable'));
   h.control.mockImplementation(async () => failure('Target changed', 409));
   const view = renderHook(() => useAgentController(h.client, 'agt_1'));
-  await waitFor(() =>
-    expect(view.result.current.state).toMatchObject({ historyUnavailable: true }),
+  await waitFor(
+    () => expect(view.result.current.state).toMatchObject({ historyUnavailable: true }),
+    { timeout: 5000 },
   );
+  expect(h.snapshot).toHaveBeenCalledTimes(4);
   await act(() => view.result.current.interrupt());
   expect(h.control).toHaveBeenCalledTimes(2);
   expect(h.controlLookup).toHaveBeenCalledOnce();
