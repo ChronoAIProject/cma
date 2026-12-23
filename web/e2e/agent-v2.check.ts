@@ -275,6 +275,7 @@ test('LOCAL: newest transcript and sending stay available during history loading
   baseURL,
 }, info) => {
   const fixture = new LocalAgentV2();
+  fixture.streamKeepAliveMs = 250;
   const previousReply = 'The newest recorded answer is visible before history finishes.';
   const nextInput = 'Continue while older activity is loading.';
   const nextReply = 'The new response remains in the cached conversation.';
@@ -328,25 +329,50 @@ test('LOCAL: newest transcript and sending stay available during history loading
         },
       });
     });
+    const latest = page.getByText(previousReply, { exact: true });
+    const snapshotReads = async () =>
+      (await openingReads(page)).filter((read) => read.kind === 'snapshot');
+    const send = page.getByRole('button', { name: 'Send message', exact: true });
     await page.goto('/agents/agt_contract');
-    await expect(page.getByText(previousReply, { exact: true })).toBeVisible();
-    await expect.poll(() => usageReads).toBe(1);
-    await expect.poll(() => fixture.snapshots).toBe(1);
-    await expect(page.locator('.active-thinking')).toHaveCount(0);
-    await message(page).fill(nextInput);
-    await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeEnabled();
-    await page.getByRole('button', { name: 'Send message', exact: true }).click();
-    await expect.poll(() => fixture.writes.length).toBe(1);
-    expect(fixture.writes[0]!.body).toEqual({ input: nextInput, stream: true });
-    await expect(message(page)).toHaveValue('');
-    await expect(page.locator('.message--user').filter({ hasText: nextInput })).toContainText(
-      'Sent',
-    );
+    await test.step('Newest recorded reply is visible while usage and older history are held', async () => {
+      await expect(latest).toBeVisible();
+      await expect.poll(() => usageReads).toBe(1);
+      await expect(page.locator('.active-thinking')).toHaveCount(0);
+    });
+    await test.step('Snapshot pages start in cursor order while usage is held', async () => {
+      await expect.poll(() => fixture.snapshotPending).toBe(true);
+      expect(fixture.snapshots).toBe(2);
+      expect(await snapshotReads()).toEqual([
+        { kind: 'snapshot', page: 'first', phases: expect.arrayContaining(['consumed']) },
+        { kind: 'snapshot', page: 'next', phases: ['started'] },
+      ]);
+    });
+    await test.step('Send works while both usage and the next page are held', async () => {
+      await message(page).fill(nextInput);
+      await expect(send).toBeEnabled();
+      await send.click();
+      await expect.poll(() => fixture.writes.length).toBe(1);
+      expect(fixture.writes[0]!.body).toEqual({ input: nextInput, stream: true });
+      await expect(message(page)).toHaveValue('');
+      await expect(page.locator('.message--user').filter({ hasText: nextInput })).toContainText(
+        'Sent',
+      );
+      expect(fixture.snapshotPending).toBe(true);
+    });
     await message(page).fill('Keep this unsent follow-up.');
-    releaseUsage();
-    await expect.poll(() => fixture.snapshots).toBe(2);
-    fixture.releaseSnapshot();
-    await expect.poll(() => fixture.streams.size).toBe(1);
+    await expect(latest).toBeVisible();
+    const replyTop = (await latest.boundingBox())!.y;
+    await test.step('Usage completion neither reloads a page nor moves the newest reply', async () => {
+      releaseUsage();
+      expect(fixture.snapshotPending).toBe(true);
+      fixture.releaseSnapshot();
+      await expect.poll(() => fixture.streams.size).toBe(1);
+      await expect(latest).toBeVisible();
+      await expect.poll(async () => (await latest.boundingBox())?.y).toBeCloseTo(replyTop, 0);
+      expect(usageReads).toBe(1);
+      expect(fixture.snapshots).toBe(2);
+      expect((await snapshotReads()).map((read) => read.page)).toEqual(['first', 'next']);
+    });
     await expect(message(page)).toHaveValue('Keep this unsent follow-up.');
     await expect(page.locator('.message--user').filter({ hasText: nextInput })).toHaveCount(1);
     fixture.append({ type: 'turn_started', turn_sequence: 5 }, { ...binding, turn_sequence: 5 });
@@ -361,44 +387,50 @@ test('LOCAL: newest transcript and sending stay available during history loading
       path: info.outputPath('nonblocking-history.png'),
       animations: 'disabled',
     });
-    const completedReads = (await openingReads(page)).length;
-    await page.clock.pauseAt(new Date(Date.now() + 1000));
-    returning = true;
-    await page.getByRole('link', { name: 'CMA home', exact: true }).click();
-    await expect(page).toHaveURL(new URL('/agent-manager', baseURL!).href);
-    await page.goBack();
-    await expect(page).toHaveURL(/\/agents\/agt_contract$/);
-    // One authorized opening batch may prepare a transcript and first page.
-    // Cached rendering must not wait for it or restart paginated replay.
-    await expect(page.getByText(nextReply, { exact: true })).toBeVisible();
-    await expect.poll(async () => (await openingReads(page)).slice(completedReads).length).toBe(2);
-    const returnReads = () => openingReads(page).then((reads) => reads.slice(completedReads));
-    expect(await returnReads()).toEqual(
-      expect.arrayContaining([
-        { kind: 'transcript', page: 'first', phases: ['started'] },
-        { kind: 'snapshot', page: 'first', phases: expect.arrayContaining(['started']) },
-      ]),
-    );
-    await page.clock.fastForward(5001);
-    await expect
-      .poll(async () =>
-        (await returnReads())
-          .find((read) => read.kind === 'transcript')
-          ?.phases.includes('aborted'),
-      )
-      .toBe(true);
-    const trace = await returnReads();
-    expect(trace).toHaveLength(2);
-    expect(trace.filter((read) => read.page === 'next')).toHaveLength(0);
-    expect(trace.find((read) => read.kind === 'transcript')?.phases).not.toContain('consumed');
-    await info.attach('cached-return-read-lifecycle', {
-      body: JSON.stringify(trace),
-      contentType: 'application/json',
+    await test.step('Cached return keeps the newest reply visible and starts no pagination', async () => {
+      const completedReads = (await openingReads(page)).length;
+      await page.clock.pauseAt(new Date(Date.now() + 1000));
+      returning = true;
+      await page.getByRole('link', { name: 'CMA home', exact: true }).click();
+      await expect(page).toHaveURL(new URL('/agent-manager', baseURL!).href);
+      await page.goBack();
+      await expect(page).toHaveURL(/\/agents\/agt_contract$/);
+      // One authorized opening batch may prepare a transcript and first page.
+      // Cached rendering must not wait for it or restart paginated replay.
+      await expect(page.getByText(nextReply, { exact: true })).toBeVisible();
+      await expect
+        .poll(async () => (await openingReads(page)).slice(completedReads).length)
+        .toBe(2);
+      const returnReads = () => openingReads(page).then((reads) => reads.slice(completedReads));
+      expect(await returnReads()).toEqual(
+        expect.arrayContaining([
+          { kind: 'transcript', page: 'first', phases: ['started'] },
+          { kind: 'snapshot', page: 'first', phases: expect.arrayContaining(['started']) },
+        ]),
+      );
+      await page.clock.fastForward(5001);
+      await expect
+        .poll(async () =>
+          (await returnReads())
+            .find((read) => read.kind === 'transcript')
+            ?.phases.includes('aborted'),
+        )
+        .toBe(true);
+      const trace = await returnReads();
+      expect(trace).toHaveLength(2);
+      expect(trace.filter((read) => read.page === 'next')).toHaveLength(0);
+      expect(trace.find((read) => read.kind === 'transcript')?.phases).not.toContain('consumed');
+      await info.attach('cached-return-read-lifecycle', {
+        body: JSON.stringify(trace),
+        contentType: 'application/json',
+      });
     });
-    await expect(page.locator('.message--user').filter({ hasText: nextInput })).toHaveCount(1);
-    await expect(message(page)).toHaveValue('Keep this unsent follow-up.');
-    await expect(page.locator('.active-thinking')).toHaveCount(0);
-    expect(fixture.writes).toHaveLength(1);
+    await test.step('The sent message appears once and is submitted once after return', async () => {
+      await expect(page.locator('.message--user').filter({ hasText: nextInput })).toHaveCount(1);
+      await expect(message(page)).toHaveValue('Keep this unsent follow-up.');
+      await expect(page.locator('.active-thinking')).toHaveCount(0);
+      expect(fixture.writes).toHaveLength(1);
+    });
     clean(fixture);
   } finally {
     releaseUsage();
