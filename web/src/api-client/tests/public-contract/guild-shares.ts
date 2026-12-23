@@ -1,0 +1,13 @@
+import type { Dispatch } from './context.js';
+
+export const guildShareDispatch: Record<string, Dispatch> = {
+  'GET /api/v1/guild-shares': (c) => c.client.guildShares.list(c.options),
+  'POST /api/v1/guild-shares': (c) => c.client.guildShares.create(c.body),
+  'GET /api/v1/guild-shares/{id}': (c) => c.client.guildShares.read(c.param('id')),
+  'POST /api/v1/guild-shares/{id}/cancel': (c) =>
+    c.client.guildShares.cancel(c.param('id'), c.body),
+  'POST /api/v1/guild-shares/{id}/restore': (c) =>
+    c.client.guildShares.restore(c.param('id'), c.body),
+  'POST /api/v1/guild-shares/{id}/replace-agent': (c) =>
+    c.client.guildShares.replaceAgent(c.param('id'), c.body),
+};

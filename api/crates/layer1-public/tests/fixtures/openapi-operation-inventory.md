@@ -929,6 +929,23 @@ Errors:400 invalid_document_request/missing_idempotency_key/invalid_idempotency_
 
 SDK surfaces: TypeScript `client.documents`; Rust `client.documents()`. Both expose list/create/read/update/source/revisions/shares/grant/revoke/links/createLink(create_link)/revokeLink(revoke_link)/comments/comment/removeComment(remove_comment). TypeScript also exposes `quota`. Read/comment options accept an explicit share token only in the header. Create and update refusals may include `limit_reasons` alongside their existing status and code.
 
+### Guild shares
+
+A Guild share keeps one of the caller's Agents under a lasting `share_id` for one Guild workspace. These operations manage that record only: they give Guild no access and start no Agent.
+
+Every operation requires a verified personal sign-in. Agent keys, delegated tokens, service accounts and binding keys get 403 `guild_share_owner_session_required`. Another person's share answers 404 `guild_share_not_found`, exactly like a missing one. A change names the `mapping_version` it was based on as `expected_version`; a stale value gets 409 `guild_share_version_conflict`. While the deployment has Guild shares switched off, creating, restoring and replacing the Agent answer 503 `guild_shares_disabled`; reading and cancelling stay available.
+
+| Operation | Behavior |
+|---|---|
+| `GET /api/v1/guild-shares` | Page the caller's shares in every state, in share id order. `limit` is 1 to 100 (50 when omitted). Pass `next` back as `cursor`; it is null once a page is not full. |
+| `POST /api/v1/guild-shares` | Share one of the caller's Agents with a Guild workspace. 201 when the share is created; 200 with the existing share when the Agent is already shared there. A cancelled share is returned as it stands and is not restored. |
+| `GET /api/v1/guild-shares/{id}` | Read one share. A share whose Agent has been deleted reads as `closed`, which is final. |
+| `POST /api/v1/guild-shares/{id}/cancel` | Stop sharing. The share keeps its id and can be restored. |
+| `POST /api/v1/guild-shares/{id}/restore` | Share the same Agent with the same workspace again under the same id. |
+| `POST /api/v1/guild-shares/{id}/replace-agent` | Declare that another of the caller's Agents continues the shared one. Refused with 409 `guild_share_handover_pending` while the Agent replaced last still has a turn running or input waiting. |
+
+SDK surface: TypeScript `client.guildShares` exposes list/create/read/cancel/restore/replaceAgent.
+
 
 
 | `GET /api/v1/agents/{id}/preferences` | - | - | 200 AgentPreferencesView |

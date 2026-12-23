@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "openapi_operations": 360,
+  "openapi_operations": 366,
   "operations": {
     "GET /api/v2/agents/{agent_id}/command-reviews": {
       "classification": "openapi",
@@ -3644,6 +3644,102 @@
         "invalid_json",
         "json_content_type_required",
         "missing_idempotency_key",
+        "not_authenticated"
+      ]
+    },
+    "GET /api/v1/guild-shares": {
+      "classification": "openapi",
+      "source": "api/crates/layer1-public/src/rest/guild_shares/reads.rs# The verified owner reads their own Guild shares; another person's share is concealed as absent.",
+      "required_problems": [
+        "guild_share_forbidden",
+        "guild_share_invalid",
+        "guild_share_owner_session_required",
+        "guild_share_unavailable",
+        "not_authenticated"
+      ]
+    },
+    "POST /api/v1/guild-shares": {
+      "classification": "openapi",
+      "source": "api/crates/layer1-public/src/rest/guild_shares/writes.rs# The verified owner manages their own Guild shares with version-checked commands and typed refusals.",
+      "required_problems": [
+        "account_deletion_in_progress",
+        "guild_share_agent_superseded",
+        "guild_share_closed",
+        "guild_share_forbidden",
+        "guild_share_invalid",
+        "guild_share_not_found",
+        "guild_share_owner_session_required",
+        "guild_share_unavailable",
+        "guild_shares_disabled",
+        "invalid_json",
+        "json_content_type_required",
+        "not_authenticated"
+      ]
+    },
+    "GET /api/v1/guild-shares/{id}": {
+      "classification": "openapi",
+      "source": "api/crates/layer1-public/src/rest/guild_shares/reads.rs# The verified owner reads their own Guild shares; another person's share is concealed as absent.",
+      "required_problems": [
+        "guild_share_forbidden",
+        "guild_share_not_found",
+        "guild_share_owner_session_required",
+        "guild_share_unavailable",
+        "not_authenticated"
+      ]
+    },
+    "POST /api/v1/guild-shares/{id}/cancel": {
+      "classification": "openapi",
+      "source": "api/crates/layer1-public/src/rest/guild_shares/writes.rs# The verified owner manages their own Guild shares with version-checked commands and typed refusals.",
+      "required_problems": [
+        "guild_share_closed",
+        "guild_share_forbidden",
+        "guild_share_not_found",
+        "guild_share_owner_session_required",
+        "guild_share_state_conflict",
+        "guild_share_unavailable",
+        "guild_share_version_conflict",
+        "invalid_json",
+        "json_content_type_required",
+        "not_authenticated"
+      ]
+    },
+    "POST /api/v1/guild-shares/{id}/restore": {
+      "classification": "openapi",
+      "source": "api/crates/layer1-public/src/rest/guild_shares/writes.rs# The verified owner manages their own Guild shares with version-checked commands and typed refusals.",
+      "required_problems": [
+        "account_deletion_in_progress",
+        "guild_share_closed",
+        "guild_share_forbidden",
+        "guild_share_not_found",
+        "guild_share_owner_session_required",
+        "guild_share_state_conflict",
+        "guild_share_unavailable",
+        "guild_share_version_conflict",
+        "guild_shares_disabled",
+        "invalid_json",
+        "json_content_type_required",
+        "not_authenticated"
+      ]
+    },
+    "POST /api/v1/guild-shares/{id}/replace-agent": {
+      "classification": "openapi",
+      "source": "api/crates/layer1-public/src/rest/guild_shares/writes.rs# The verified owner manages their own Guild shares with version-checked commands and typed refusals.",
+      "required_problems": [
+        "account_deletion_in_progress",
+        "guild_share_agent_already_shared",
+        "guild_share_closed",
+        "guild_share_forbidden",
+        "guild_share_handover_pending",
+        "guild_share_lineage_full",
+        "guild_share_not_found",
+        "guild_share_owner_session_required",
+        "guild_share_state_conflict",
+        "guild_share_successor_in_lineage",
+        "guild_share_unavailable",
+        "guild_share_version_conflict",
+        "guild_shares_disabled",
+        "invalid_json",
+        "json_content_type_required",
         "not_authenticated"
       ]
     },

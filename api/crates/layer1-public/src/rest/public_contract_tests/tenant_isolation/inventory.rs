@@ -77,6 +77,7 @@ fn in_scope(path: &str) -> bool {
             | "workspaces"
             | "worktrees"
             | "documents"
+            | "guild-shares"
             | "usage"
             | "resource-access"
             | "resource-shares"
