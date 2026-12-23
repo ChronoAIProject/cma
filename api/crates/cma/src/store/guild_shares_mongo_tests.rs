@@ -8,7 +8,6 @@ use layer2_core::{
     guild_shares::{AgentFacts, AgentPresence, GuildShareAgents, GuildShareService},
     Authorization, Caller, Capability,
 };
-use mongodb::bson::Document;
 use std::{
     collections::BTreeSet,
     sync::{Arc, Mutex},
@@ -84,6 +83,46 @@ impl AccountStanding for Standing {
     async fn erasing(&self, _: &SubjectId) -> Result<bool, AccountDeletionError> {
         Ok(false)
     }
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable MongoDB replica set"]
+async fn serving_waits_for_the_whole_schema_step_and_refuses_drift() {
+    let database = database().await;
+    const UNMIGRATED: Result<(), &str> = Err("guild share schema must be migrated");
+    assert_eq!(ready(&database).await, UNMIGRATED);
+    let mut pending = schema::inspect(&database).await.unwrap();
+    assert_eq!(pending.len(), 2);
+    assert!(database.list_collection_names().await.unwrap().is_empty());
+
+    let (collection, last) = pending.pop().unwrap();
+    assert_eq!(collection, COLLECTION);
+    for (_, index) in pending {
+        assert!(schema::create(&database, index).await.unwrap());
+    }
+    assert_eq!(ready(&database).await, UNMIGRATED);
+    assert!(schema::create(&database, last.clone()).await.unwrap());
+    assert!(!schema::create(&database, last).await.unwrap());
+    assert!(schema::inspect(&database).await.unwrap().is_empty());
+    assert!(
+        schema::create(&database, doc! {"name":"other","key":{"owner":1}})
+            .await
+            .is_err()
+    );
+    // The disposable replica set authenticates no user, so the schema check
+    // passes and the privilege check is the one that still refuses.
+    assert_eq!(
+        ready(&database).await,
+        Err("guild share authority is incomplete")
+    );
+
+    database
+        .run_command(doc! {"createIndexes":COLLECTION,
+        "indexes":[{"name":"unexpected","key":{"state":1}}]})
+        .await
+        .unwrap();
+    assert_eq!(ready(&database).await, Err("guild share index drift"));
+    database.drop().await.unwrap();
 }
 
 #[tokio::test]

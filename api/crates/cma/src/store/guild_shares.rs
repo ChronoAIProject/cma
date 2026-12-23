@@ -5,10 +5,13 @@ use layer2_core::{
     guild_shares::{GuildShare, GuildShareError, GuildShareId, GuildShareState, GuildShareStore},
     AgentId, SubjectId,
 };
-use mongodb::{bson::doc, Collection, Database};
+use mongodb::{
+    bson::{doc, Document},
+    Collection, Database,
+};
 use serde::{Deserialize, Serialize};
 
-use super::durability::majority_collection;
+use super::{durability::majority_collection, sandbox_mongo::MongoSandboxStore};
 
 pub(crate) const COLLECTION: &str = "guild_shares";
 const SCHEMA_VERSION: i64 = 1;
@@ -181,6 +184,40 @@ impl GuildShareStore for MongoGuildShareStore {
         } else {
             Err(GuildShareError::VersionConflict)
         }
+    }
+}
+
+const ACTIONS: [&str; 5] = ["find", "insert", "update", "remove", "listIndexes"];
+
+fn authorized(status: &Document, database: &str) -> Result<(), &'static str> {
+    let required = doc! {"privileges":[{"resource":{"db":database,"collection":COLLECTION},
+    "actions":ACTIONS.to_vec()}]};
+    cma_service_auth::mongodb_authority::verify_shared_schema(status, database, &required)
+        .map_err(|_| "guild share authority is incomplete")
+}
+
+/// The schema step has completed and this credential can use the collection.
+async fn ready(database: &Database) -> Result<(), &'static str> {
+    if !super::migrations::guild_shares::inspect(database)
+        .await?
+        .is_empty()
+    {
+        return Err("guild share schema must be migrated");
+    }
+    let status = database
+        .run_command(doc! {"connectionStatus":1,"showPrivileges":true})
+        .await
+        .map_err(|_| "guild share authority unavailable")?;
+    authorized(&status, database.name())
+}
+
+impl MongoSandboxStore {
+    /// With the switch on, refuse to serve before Guild shares are usable.
+    pub(crate) async fn require_guild_shares(&self, enabled: bool) -> Result<(), &'static str> {
+        if enabled {
+            ready(&self.client.database(&self.agents.namespace().db)).await?;
+        }
+        Ok(())
     }
 }
 

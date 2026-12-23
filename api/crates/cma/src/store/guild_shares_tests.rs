@@ -1,5 +1,5 @@
 use super::*;
-use mongodb::bson::{deserialize_from_document, serialize_to_document, Document};
+use mongodb::bson::{deserialize_from_document, serialize_to_document};
 
 pub(super) fn share(owner: &str, guild_workspace_id: &str, lineage: &[&str]) -> GuildShare {
     let now = layer2_core::now_rfc3339();
@@ -45,4 +45,39 @@ fn a_stored_record_is_read_back_only_when_it_is_whole() {
     let mut invalid = share;
     invalid.mapping_version = 0;
     assert!(Record::new(&invalid).is_err());
+}
+
+#[test]
+fn serving_needs_every_action_on_the_collection() {
+    let status = |collection: &str, actions: &[&str]| {
+        doc! {"authInfo":{"authenticatedUsers":[{"user":"fixture","db":"fixture"}],
+        "authenticatedUserPrivileges":[{"resource":{"db":"fixture","collection":collection},
+            "actions":actions.to_vec()}]}}
+    };
+    assert!(authorized(&status(COLLECTION, &ACTIONS), "fixture").is_ok());
+    assert!(authorized(&status("", &ACTIONS), "fixture").is_ok());
+    for missing in ACTIONS {
+        let held: Vec<_> = ACTIONS
+            .into_iter()
+            .filter(|action| *action != missing)
+            .collect();
+        assert!(
+            authorized(&status(COLLECTION, &held), "fixture").is_err(),
+            "{missing}"
+        );
+    }
+    assert!(authorized(&status("agents", &ACTIONS), "fixture").is_err());
+    assert!(authorized(&doc! {"authInfo":{"authenticatedUsers":[]}}, "fixture").is_err());
+}
+
+#[test]
+fn guild_shares_require_explicit_activation() {
+    let key = "CHRONO_GUILD_SHARES_ENABLED";
+    for (setting, expected) in [(None, false), (Some("false"), false), (Some("true"), true)] {
+        let mut lookup = |name: &str| Ok(setting.filter(|_| name == key).map(str::to_owned));
+        let flags = crate::config::FeatureFlags::from_lookup(&mut lookup).unwrap();
+        assert_eq!(flags.guild_shares, expected);
+    }
+    let mut lookup = |name: &str| Ok((name == key).then(|| "yes".to_owned()));
+    assert!(crate::config::FeatureFlags::from_lookup(&mut lookup).is_err());
 }

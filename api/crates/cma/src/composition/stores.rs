@@ -80,6 +80,9 @@ pub(super) async fn connect(
         .await?
         .configure_legacy_answer_proofs(config.features.legacy_answer_proofs)
         .await?;
+    sandbox_model
+        .require_guild_shares(config.features.guild_shares)
+        .await?;
     stores.sandbox_model = Arc::new(
         sandbox_model
             .with_runtime_loss_bounded_proof(config.features.runtime_loss_bounded_proof_enabled)
