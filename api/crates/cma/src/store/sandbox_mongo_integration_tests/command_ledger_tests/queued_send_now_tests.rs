@@ -7,6 +7,8 @@ use axum::http::StatusCode;
 const ORIGINAL: &str = "Inspect this.";
 const EDITED: &str = "Inspect the latest revision.";
 
+#[path = "queued_send_now_deadline_tests.rs"]
+mod deadlines;
 #[path = "queued_send_now_race_tests.rs"]
 mod races;
 
