@@ -68,6 +68,7 @@ pub use worker_discovery::{CommandDiscovery, InterruptPickup, ScheduledAgentComm
 pub use admission::{
     AdmissionReceipt, AgentActor, AgentAuthorizationRevision, AgentCommandEnvelope,
     AgentCommandSource, AgentOwner, AgentResponseStatus, AgentSourceKind,
+    GUILD_LAUNCH_AUTHORITY_PREFIX,
 };
 pub use admission_service::{
     AgentCommandService, CommandAdmissionError, CommandSubmission, CommandSubmissionSource,
@@ -124,7 +125,7 @@ pub use response_read::{AgentResponseReading, CommandOutputBinding, ObservedResp
 pub use revival_authority::CommandRevivalAuthorization;
 pub use status::{CommandProjectionView, CommandReceiptView, CommandStatusView};
 pub use targeted_control::{
-    AdmittedTargetedControl, ControlRevisionPolicy, ResponseControlObservation,
+    steerable, AdmittedTargetedControl, ControlRevisionPolicy, ResponseControlObservation,
     ResponseControlRuntimeSupport, TargetedControlBinding, TargetedControlError,
     TargetedControlInspection, TargetedControlReservation, TargetedControlStatusView,
     TargetedControlSubmission, TargetedResponse,

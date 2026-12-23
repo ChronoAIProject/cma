@@ -173,6 +173,7 @@ impl TargetedControlReservation {
         self.validate_source(agent, response)?;
         if response.status.is_terminal()
             || agent.conversation.active_turn != Some(self.target.turn_sequence)
+            || !steerable(&self.command.envelope.command, response)
         {
             return Err(CommandLedgerError::NotAdmissible);
         }
@@ -225,4 +226,11 @@ impl TargetedControlReservation {
             agent_created_at: self.agent_created_at.clone(),
         })
     }
+}
+
+/// A turn started for Guild takes no further input: it must stay the task
+/// Guild sent. It can still be interrupted.
+pub fn steerable(control: &AgentCommand, started_by: &AdmittedAgentCommand) -> bool {
+    !(matches!(control, AgentCommand::Steer { .. })
+        && started_by.receipt.envelope.has_guild_launch_authority())
 }
