@@ -3,6 +3,7 @@ import type { AgentController, MessageAcceptance } from './controllerTypes';
 import type { SteeringMode } from './SteeringMode';
 import type { AgentV2Session } from './transport/client';
 import type { useOptimisticMessages } from './optimisticMessages';
+import { hasConfirmedCompletion } from './queuePresentation';
 import type { useAgentConnectionReadiness } from './connectionReadiness';
 import type { useConnectionGate } from '../connections/useConnectionGate';
 import type { ConnectionReport } from '../connections/client';
@@ -39,10 +40,15 @@ export function messageSubmission({
   ) => {
     const verified = freshConnections ?? connection.verified;
     if (readOnly || verified === undefined) return;
+    const queue = controller.queuedInputs;
+    const queueBeforeSend = queue && [
+      ...queue.items.map((item) => item.commandId),
+      ...queue.outcomes.filter(hasConfirmedCompletion).map((item) => item.commandId),
+    ];
     const message = optimistic.begin(
       content,
       steeringMode === 'send' ? undefined : steeringMode,
-      controller.queuedInputs?.items.map((item) => item.commandId),
+      queueBeforeSend,
     );
     // Show the local draft immediately. Only a confirmed selection may reach
     // the input journal or the network.

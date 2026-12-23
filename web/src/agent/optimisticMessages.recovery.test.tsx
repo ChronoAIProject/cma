@@ -1,6 +1,7 @@
 import { act, renderHook } from '@testing-library/react';
-import { beforeEach, expect, it } from 'vitest';
+import { beforeEach, expect, it, vi } from 'vitest';
 import { useOptimisticMessages } from './optimisticMessages';
+import { queuePresentation } from './queuePresentation';
 import { conversationFromTranscript } from './conversation';
 import { agentTransportJournal, clearAgentTransport } from './transport/journal';
 import type { AgentV2Session } from './transport/client';
@@ -119,4 +120,50 @@ it('replaces only a cancelled local attempt when an older accepted message has t
     state: 'accepted',
     receipt: oldReceipt,
   });
+});
+
+it('checks an admitted message without claiming it was sent until the exact turn starts', () => {
+  const agentId = 'agt_1';
+  const journal = agentTransportJournal(sessionStorage, 'alice', agentId);
+  journal.select(true);
+  const content = 'Compare the sample totals';
+  const receipt = { commandId: 'cmd_1', responseId: 'resp_1' };
+  journal.accepted(journal.retain(content).key, receipt);
+  const identity = {};
+  const conversation = conversationFromTranscript({ agentId, throughSeq: 0, turns: [] });
+  const { result } = renderHook(() =>
+    useOptimisticMessages(identity, true, conversation, { journal } as AgentV2Session),
+  );
+  const queue = {
+    observing: true,
+    items: [],
+    outcomes: [],
+    managedCommandIds: new Set<string>(),
+    edit: vi.fn(),
+    remove: vi.fn(),
+    recover: vi.fn(),
+    refresh: vi.fn(),
+  };
+  for (const state of [
+    conversation,
+    {
+      ...conversation,
+      activeRunId: '1',
+      responseBinding: { ...receipt, responseId: 'resp_other', turnSequence: 1 },
+    },
+  ]) {
+    const visible = queuePresentation(state, result.current.messages, queue);
+    expect(visible.messages).toEqual([]);
+    expect(visible.outcomes).toEqual([
+      { ...receipt, input: content, kind: 'checking', terminal: false },
+    ]);
+  }
+  const started = {
+    ...conversation,
+    activeRunId: '1',
+    responseBinding: { ...receipt, turnSequence: 1 },
+  };
+  const visible = queuePresentation(started, result.current.messages, undefined);
+  expect(visible.outcomes).toEqual([]);
+  expect(visible.messages).toMatchObject([{ receipt, queued: false, content }]);
 });
