@@ -211,6 +211,14 @@ async fn apply_reservation(
     if let Some(message) = replacement {
         validate_command_reservation(message, &agent, &parent)?;
     }
+    // The platform's own notice of changed service access, admitted at a
+    // Sandbox fence, reaches whatever turn is running. Nothing else may add
+    // input to a turn begun for Guild.
+    if !matches!(guard, ReservationGuard::Sandbox(_))
+        && steers_guild_turn(store, &agent, &request.envelope.command, session).await?
+    {
+        return Err(CommandLedgerError::NotAdmissible.into());
+    }
     if has_message
         && admit(
             AdmissionState::new(parent.status),
@@ -558,6 +566,37 @@ async fn apply_reservation(
     )
     .await?;
     Ok((CommandReservationResult::Created(Box::new(record)), message))
+}
+
+/// Whether `command` would add input to a running turn that was begun for
+/// Guild. Such a turn stays the task Guild sent; it can still be interrupted.
+pub(super) async fn steers_guild_turn(
+    store: &MongoSandboxStore,
+    agent: &Agent,
+    command: &AgentCommand,
+    session: &mut ClientSession,
+) -> Result<bool, ApplyError> {
+    let (AgentCommand::Steer { .. }, Some(turn)) = (command, agent.conversation.active_turn) else {
+        return Ok(false);
+    };
+    let mut rows = store
+        .agent_commands
+        .find(doc! {"agent_id": agent.id.as_str(), "status": {"$in": records::UNFINISHED}})
+        .session(&mut *session)
+        .await?;
+    while let Some(row) = rows.next(session).await.transpose()? {
+        let started = records::read(&row)?;
+        if started
+            .work
+            .dispatch
+            .as_ref()
+            .is_some_and(|dispatch| dispatch.turn_sequence == turn)
+            && !layer2_core::sandbox::agent_io::steerable(command, &started)
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn next_order(
