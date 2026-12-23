@@ -20,9 +20,16 @@ use serde::{Deserialize, Serialize};
 
 use super::durability::majority_collection;
 
+#[path = "guild_launch_start.rs"]
+pub(super) mod start;
+#[path = "guild_launch_uses.rs"]
+mod uses;
+
+pub(crate) use uses::MongoGuildLaunchUseStore;
+
 pub(crate) const GRANTS: &str = "guild_launch_grants";
-/// Reserved by the schema step. Nothing reads or writes them yet.
 pub(crate) const USES: &str = "guild_launch_uses";
+/// Reserved by the schema step. Nothing reads or writes it yet.
 pub(crate) const ARCHIVE_TODOS: &str = "guild_archive_todos";
 pub(crate) const COLLECTIONS: [&str; 3] = [GRANTS, USES, ARCHIVE_TODOS];
 const SCHEMA_VERSION: i64 = 1;

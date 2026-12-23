@@ -402,6 +402,15 @@ impl AgentCommandStore for MongoSandboxStore {
             .await
     }
 
+    async fn reserve_guild_launch(
+        &self,
+        request: CommandReservation,
+        admission: &layer2_core::guild_shares::launch::GuildLaunchAdmission,
+    ) -> Result<CommandReservationResult, CommandLedgerError> {
+        self.reserve_guarded_command(request, reserve::ReservationGuard::GuildLaunch(admission))
+            .await
+    }
+
     async fn reserve_retained_append(
         &self,
         request: CommandReservation,

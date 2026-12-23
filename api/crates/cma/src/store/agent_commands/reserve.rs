@@ -29,6 +29,8 @@ mod snapshot_stages;
 pub(super) enum ReservationGuard<'a> {
     Exact,
     Sandbox(u64),
+    /// The one command a Guild launch grant admits, with the use to record.
+    GuildLaunch(&'a layer2_core::guild_shares::launch::GuildLaunchAdmission),
     RetainedAppend(&'a Agent),
     Control {
         response_fence: &'a mongodb::bson::Document,
@@ -120,6 +122,16 @@ async fn apply_reservation(
         ReservationGuard::Control { replacement, .. } => replacement,
         _ => None,
     };
+    // A launch grant admits through its own guard and nowhere else.
+    let launch = match guard {
+        ReservationGuard::GuildLaunch(admission) => Some(admission),
+        _ => None,
+    };
+    if launch.is_some() != request.envelope.has_guild_launch_authority()
+        || replacement.is_some_and(|message| message.envelope.has_guild_launch_authority())
+    {
+        return Err(CommandLedgerError::NotAdmissible.into());
+    }
     // A pair has one binding and one authorization snapshot, but the message
     // carries its own continuation, capability, queue slot and budget charge.
     let message = replacement.unwrap_or(request);
@@ -547,6 +559,9 @@ async fn apply_reservation(
     } else {
         (None, None)
     };
+    if let Some(admission) = launch {
+        crate::store::guild_launch::start::admit(store, admission, request, session).await?;
+    }
     bulk_write::commit_writes(
         store,
         ReservationWrites {

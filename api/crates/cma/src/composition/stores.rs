@@ -94,6 +94,7 @@ pub(super) async fn connect(
             .with_title_effect_custody(config.agent_manager_replicas.is_some())
             .with_global_sandbox_limit(config.global_sandbox_limit)
             .with_public_owner_sandbox_limit(config.public_owner_sandbox_limit)
+            .with_guild_launch(config.guild_launch)
             .with_platform_counter_shards(config.features.platform_counter_shards)
             .with_agent_control_write_coordination(config.features.agent_control_write_coordination)
             .with_bounded_inactivity_legacy_log(config.features.bounded_inactivity_legacy_log)

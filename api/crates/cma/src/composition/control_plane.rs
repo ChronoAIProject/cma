@@ -266,7 +266,19 @@ impl ControlPlaneComposition {
         let command_scheduler = media::commands(
             crate::commands::ProductionCommandDependencies {
                 source_guard: media::guard(&media),
-                authority: auth.clone(),
+                authority: guild_shares::command_authorizer(
+                    config,
+                    &stores,
+                    standing.clone(),
+                    layer2_core::sandbox::agent_io::AgentCommandService::new(
+                        stores.sandbox_model.clone(),
+                        resource_access.clone(),
+                        auth.clone(),
+                    )
+                    .with_model_credit_required(config.features.model_credit_required)
+                    .with_model_funding(adapters.model_funding.clone()),
+                    auth.clone(),
+                ),
                 access: resource_access.clone(),
                 store: stores.sandbox_model.clone(),
                 operations: projections.operations(),
