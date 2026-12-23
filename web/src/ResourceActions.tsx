@@ -44,11 +44,6 @@ export type CreateAction =
   | Extract<TreeAction, { kind: 'new_agent' | 'new_workspace' }>
   | { kind: 'new_agent' }
   | { kind: 'new_sandbox' };
-type LifecycleAction = Exclude<
-  TreeAction,
-  { kind: 'new_agent' | 'new_workspace' | 'export_history' | 'export_retained_conversation' }
->;
-
 export function useResourceActions(
   client: CmaWebClient,
   onChanged: (target: ResourceChange) => void,
@@ -62,19 +57,25 @@ export function useResourceActions(
   noticeContext: DeletionNoticeContext = { view: '', environment: true },
   recheckEpoch?: number,
   navigation?: NavigationState,
+  onSidebarDeletionAccepted?: (
+    action: DeleteAction,
+    dismiss: () => void,
+  ) => HTMLElement | null | undefined,
 ) {
   const funding = useSandboxFunding();
   const canSpend = useFundingDispatchGuard();
-  const changed = useRef(onChanged);
+  const focusAfterDeletion = useRef<{ key: string; element: HTMLElement }>(undefined);
+  const callbacks = useRef({ onChanged, onSidebarDeletionAccepted });
   useLayoutEffect(() => {
-    changed.current = onChanged;
-  }, [onChanged]);
+    callbacks.current = { onChanged, onSidebarDeletionAccepted };
+  }, [onChanged, onSidebarDeletionAccepted]);
   const [deletion, setDeletion] = useState<
     | {
         request: DeletionRequest;
         restored: boolean;
         owner: string;
         getReturnFocus?: () => HTMLElement | null;
+        dismissSidebar?: () => void;
       }
     | undefined
   >(() => {
@@ -155,7 +156,9 @@ export function useResourceActions(
   const connectionScope = useMemo(() => ({ client, viewerId }), [client, viewerId]);
   const connections = useConnectionGate(enabled, connectionScope);
   const history = useHistoryExport(client, viewerId, authorized, authority);
-  const execute = async (action: LifecycleAction) => {
+  const execute = async (
+    action: Extract<TreeAction, { kind: 'pause_sandbox' | 'revive_sandbox' }>,
+  ) => {
     if (currentAuthority.current !== authority || !authorized || inFlight.current) return;
     if (action.kind === 'revive_sandbox' && !canSpend()) return;
     inFlight.current = true;
@@ -164,64 +167,39 @@ export function useResourceActions(
     connections.clearError();
     const scope = JSON.stringify(action);
     const options = { idempotencyKey: keys.current.for(scope) };
-    const sandboxAction =
-      action.kind === 'pause_sandbox' || action.kind === 'revive_sandbox' ? action : undefined;
-    const toastScope = sandboxAction
-      ? {
-          viewerId,
-          authEpoch,
-          resource: sandboxActionResource(sandboxAction.sandboxId),
-          stateRevision: `${sandboxAction.kind === 'pause_sandbox' ? 'paused' : 'active'}:${options.idempotencyKey}`,
-        }
-      : undefined;
-    if (sandboxAction && toastScope) {
-      setToastScope(toastScope);
-      setSandboxRequest({
-        action: sandboxAction,
-        key: options.idempotencyKey,
-        phase: 'submitting',
-        scope: toastScope,
-      });
-    }
+    const toastScope = {
+      viewerId,
+      authEpoch,
+      resource: sandboxActionResource(action.sandboxId),
+      stateRevision: `${action.kind === 'pause_sandbox' ? 'paused' : 'active'}:${options.idempotencyKey}`,
+    };
+    setToastScope(toastScope);
+    setSandboxRequest({
+      action,
+      key: options.idempotencyKey,
+      phase: 'submitting',
+      scope: toastScope,
+    });
     try {
-      let acceptedRevision: number | undefined;
-      switch (action.kind) {
-        case 'pause_sandbox':
-          acceptedRevision = await client.pauseSandbox(action.sandboxId, options);
-          break;
-        case 'revive_sandbox':
-          acceptedRevision = await client.reviveSandbox(action.sandboxId, options);
-          break;
-        case 'delete_sandbox':
-          await client.deleteSandbox(action.sandboxId, options);
-          break;
-        case 'remove_workspace':
-          await client.removeWorkspace(action.workspaceId, options);
-          break;
-        case 'stop_agent':
-          await client.stopAgent(action.agentId, options);
-          break;
-        case 'delete_agent':
-          await client.deleteAgent(action.agentId, options);
-          break;
-      }
+      const acceptedRevision =
+        action.kind === 'pause_sandbox'
+          ? await client.pauseSandbox(action.sandboxId, options)
+          : await client.reviveSandbox(action.sandboxId, options);
       keys.current.settle(scope);
       if (currentAuthority.current !== authority) return;
-      if (sandboxAction && toastScope) {
-        invalidateSandboxRead(client, sandboxAction.sandboxId);
-        setSandboxRequest({
-          action: sandboxAction,
-          key: options.idempotencyKey,
-          phase: 'accepted',
-          acceptedRevision,
-          scope: toastScope,
-        });
-        publishSandboxActionToast(sandboxAction, toastScope, { kind: 'accepted' });
-      }
-      changed.current(action);
+      invalidateSandboxRead(client, action.sandboxId);
+      setSandboxRequest({
+        action,
+        key: options.idempotencyKey,
+        phase: 'accepted',
+        acceptedRevision,
+        scope: toastScope,
+      });
+      publishSandboxActionToast(action, toastScope, { kind: 'accepted' });
+      callbacks.current.onChanged(action);
     } catch (failure: unknown) {
       if (currentAuthority.current !== authority) return;
-      if (failure instanceof SandboxFundingError && sandboxAction?.kind === 'revive_sandbox') {
+      if (failure instanceof SandboxFundingError && action.kind === 'revive_sandbox') {
         funding?.reportRefusal(failure);
         const recovering = sandboxRequests.some(
           ({ key, phase }) => key === options.idempotencyKey && phase === 'uncertain',
@@ -240,17 +218,13 @@ export function useResourceActions(
           return;
         }
       }
-      if (sandboxAction && toastScope) {
-        setSandboxRequest({
-          action: sandboxAction,
-          key: options.idempotencyKey,
-          phase: 'uncertain',
-          scope: toastScope,
-        });
-        publishSandboxActionToast(sandboxAction, toastScope, { kind: 'uncertain', onNavigate });
-      } else {
-        setError('The operation did not complete. Try again.');
-      }
+      setSandboxRequest({
+        action,
+        key: options.idempotencyKey,
+        phase: 'uncertain',
+        scope: toastScope,
+      });
+      publishSandboxActionToast(action, toastScope, { kind: 'uncertain', onNavigate });
       console.debug(
         'Resource command could not be confirmed',
         failure instanceof Error ? failure.name : 'Unknown failure',
@@ -283,6 +257,7 @@ export function useResourceActions(
     action: TreeAction,
     eligibility?: AbortSignal,
     getReturnFocus?: () => HTMLElement | null,
+    dismissSidebar?: () => void,
   ) => {
     if (!authorized) return;
     if (action.kind === 'new_agent' || action.kind === 'new_workspace') {
@@ -321,6 +296,7 @@ export function useResourceActions(
               restored: false,
               owner: viewerId,
               getReturnFocus,
+              dismissSidebar,
             }
           : { request: retained, restored: true, owner: viewerId, getReturnFocus },
       );
@@ -384,6 +360,8 @@ export function useResourceActions(
   }, [authorized, viewerId, authEpoch, history.completionId]);
   return {
     select,
+    selectFromSidebar: (action: TreeAction, dismiss: () => void) =>
+      select(action, undefined, undefined, dismiss),
     viewDeletion,
     environmentNotice: undefined as ReactNode,
     deletingSandboxIds,
@@ -417,7 +395,6 @@ export function useResourceActions(
         : retained === undefined
           ? undefined
           : openDeletionList,
-    deletionStatusButton: undefined as ReactNode,
     notice: (
       <>
         {notice.open && !noticeDisabled && deletionRequests.length > 0 ? (
@@ -440,7 +417,7 @@ export function useResourceActions(
           onSettled={(request, complete) => {
             setSandboxRequests((current) => current.filter((item) => item.key !== request.key));
             if (currentAuthority.current === authority && (complete || authorized))
-              changed.current(request.action);
+              callbacks.current.onChanged(request.action);
           }}
           onNavigate={onNavigate}
         />
@@ -454,7 +431,9 @@ export function useResourceActions(
             client={client}
             agentId={stopping.agentId}
             requestKey={stopping.key}
-            onChanged={() => changed.current({ kind: 'stop_agent', agentId: stopping.agentId })}
+            onChanged={() =>
+              callbacks.current.onChanged({ kind: 'stop_agent', agentId: stopping.agentId })
+            }
             onStopped={() =>
               keys.current.settle(JSON.stringify({ kind: 'stop_agent', agentId: stopping.agentId }))
             }
@@ -476,14 +455,38 @@ export function useResourceActions(
               backgroundOnAcceptance
               onChanged={() => {
                 refreshDeletions();
-                changed.current(deletion.request.action);
+                callbacks.current.onChanged(deletion.request.action);
               }}
               onRequestChanged={(request, stopped) =>
                 changeReceipt(deletion.request.key, request, stopped)
               }
-              onAccepted={() => setDeletion(undefined)}
+              onAccepted={({ action }) => {
+                setDeletion(undefined);
+                const current = currentAuthority.current;
+                if (
+                  deletion.dismissSidebar &&
+                  current?.authorized &&
+                  current.viewerId === viewerId &&
+                  current.authEpoch === authEpoch &&
+                  current.client === client
+                ) {
+                  const element = callbacks.current.onSidebarDeletionAccepted?.(
+                    action,
+                    deletion.dismissSidebar,
+                  );
+                  if (element) focusAfterDeletion.current = { key: deletion.request.key, element };
+                }
+              }}
               onAbandoned={(request) => keys.current.settle(JSON.stringify(request.action))}
-              getReturnFocus={deletion.getReturnFocus}
+              getReturnFocus={
+                deletion.dismissSidebar
+                  ? () => {
+                      const target = focusAfterDeletion.current;
+                      if (target?.key === deletion.request.key) return target.element;
+                      return deletion.getReturnFocus?.() ?? null;
+                    }
+                  : deletion.getReturnFocus
+              }
               onClose={() => {
                 setDeletion(undefined);
                 refreshDeletions();

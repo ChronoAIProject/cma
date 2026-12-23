@@ -36,6 +36,7 @@ const suites = [
       "resource-lifecycle-deletion",
       "environment-tree-controls",
       "agent-stop-deletion",
+      "delete-agent-navigation",
       "paused-agent-delete-guidance",
       "parked-runtime-status",
       "parked-task-deletion",

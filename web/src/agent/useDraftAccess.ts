@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import type { AgentAccessValue } from '../resources/agentAccess';
 import type { AuthorizedRead } from '../data/authorizedTypes';
-import { clearOwnerDrafts } from './draftStorage';
+import { clearDeletedAgentDraft, clearOwnerDrafts } from './draftStorage';
 import { hasLegacyAgentDraft } from '../state/legacyDrafts';
 import { retainAgentDraftOwner } from './draftIdentity';
 
@@ -12,17 +12,23 @@ export function useDraftAccess(
   deleted: boolean,
 ) {
   const prior = useRef({ owner, personal: new Set<string>() });
+  const detail = access.status === 'ready' ? access.value.detail : undefined;
+  const confirmedDeleted =
+    (!detail || detail.id === agentId) && (deleted || detail?.status === 'deleted');
+  useEffect(() => {
+    if (agentId && confirmedDeleted) clearDeletedAgentDraft(owner, agentId);
+  }, [owner, agentId, confirmedDeleted]);
   useEffect(() => {
     if (prior.current.owner !== owner) prior.current = { owner, personal: new Set() };
     if (!agentId) return;
     const detail = access.status === 'ready' ? access.value.detail : undefined;
     if (detail && detail.id !== agentId) return;
-    const unavailable = deleted || detail?.status === 'deleted';
-    if (detail && detail.access !== 'shared' && !unavailable) prior.current.personal.add(agentId);
-    const lost =
-      unavailable ||
-      (access.status === 'error' && !access.transient) ||
-      detail?.access === 'shared';
+    if (confirmedDeleted) {
+      prior.current.personal.delete(agentId);
+      return;
+    }
+    if (detail && detail.access !== 'shared') prior.current.personal.add(agentId);
+    const lost = (access.status === 'error' && !access.transient) || detail?.access === 'shared';
     if (!lost) return;
     if (!prior.current.personal.has(agentId)) {
       try {
@@ -38,5 +44,5 @@ export function useDraftAccess(
     } catch {
       retainAgentDraftOwner();
     }
-  }, [owner, agentId, access, deleted]);
+  }, [owner, agentId, detail, access, confirmedDeleted]);
 }
