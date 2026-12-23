@@ -93,10 +93,10 @@ impl AgentCommandService {
                 None,
             ),
             Successor::Queued(queued) => {
-                let message = self
+                let (message, original_deadline) = self
                     .queued_successor(&control.0, &context.actor, &queued, target.turn_sequence)
                     .await?;
-                (message, Some(queued))
+                (message, Some((queued, original_deadline)))
             }
         };
         let retry_deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
@@ -131,9 +131,13 @@ impl AgentCommandService {
             return Err(CommandLedgerError::Conflict.into());
         }
         let mut request = InterruptingMessageReservation { control, message };
-        if queued.is_some() {
+        let queued = queued.map(|(source, original_deadline)| {
+            if request.message.queue_deadline < original_deadline {
+                request.message.queue_deadline = original_deadline;
+            }
             request.scope_queued_key();
-        }
+            source
+        });
         request.validate()?;
         let target = ResourceTarget::Agent {
             agent_id: submission.agent_id,

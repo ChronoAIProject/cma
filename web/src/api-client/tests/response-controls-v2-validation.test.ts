@@ -20,6 +20,8 @@ it.each([
   ['agent_revision', Number.MAX_SAFE_INTEGER + 1],
   ['target', null],
   ['runtime_support.cancel', 'yes'],
+  ['runtime_support.send_now', 'true'],
+  ['runtime_support.send_now', null],
   ['response.status', 'unknown'],
   ['response.delivery', 'unknown'],
   ['response.failure', 'secret'],
