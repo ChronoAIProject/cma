@@ -4,22 +4,25 @@ import type { AgentCommand, AgentResourceState } from './controllerTypes';
 import { useEffect, useMemo, useState } from 'react';
 import type { AgentDetail, AgentStatus, AgentSummary } from '../api/types';
 import { observedActivity } from './activityStatus';
+import type { ConversationState } from './conversation';
 import { currentAgentStatus } from './status';
 import { mergeRuntimeMetadata } from './runtimeMetadata';
 import type { AgentV2Session } from './transport/client';
 
-export function usePresentedAgent(state: AgentResourceState, summary?: AgentSummary) {
-  return useMemo(
-    () =>
-      presentAgent(
-        state,
-        state.status === 'ready'
-          ? currentAgentStatus(state.detail, state.conversation, summary)
-          : undefined,
-        summary,
-      ),
-    [state, summary],
+export function usePresentedAgent(
+  state: AgentResourceState,
+  summary?: AgentSummary,
+): AgentResourceState {
+  const ready = state.status === 'ready' ? state : undefined;
+  const saved = ready?.detail;
+  const { ownerTitle, title, runtimeMetadata } = ready?.conversation ?? {};
+  const status = ready && currentAgentStatus(ready.detail, ready.conversation, summary);
+  // Streamed text changes the conversation, so derive the detail from its own inputs.
+  const detail = useMemo(
+    () => saved && presentDetail(saved, { ownerTitle, title, runtimeMetadata }, status),
+    [saved, ownerTitle, title, runtimeMetadata, status],
   );
+  return useMemo(() => withPresentation(state, detail, summary), [state, detail, summary]);
 }
 
 export function usePresentedRetainedInputs(
@@ -136,29 +139,35 @@ export function presentAgent(
   status?: AgentStatus,
   summary?: AgentSummary,
 ): AgentResourceState {
-  if (state.status !== 'ready') return state;
+  return state.status === 'ready'
+    ? withPresentation(state, presentDetail(state.detail, state.conversation, status), summary)
+    : state;
+}
+
+function presentDetail(
+  saved: AgentDetail,
+  live: Pick<ConversationState, 'ownerTitle' | 'title' | 'runtimeMetadata'>,
+  status: AgentStatus = saved.status,
+): AgentDetail {
+  const ownerTitle = live.ownerTitle ?? saved.ownerTitle;
+  const title = live.title ?? saved.title;
+  const runtimeMetadata = mergeRuntimeMetadata(saved.runtimeMetadata, live.runtimeMetadata);
+  return status === saved.status &&
+    runtimeMetadata === saved.runtimeMetadata &&
+    ownerTitle === saved.ownerTitle &&
+    title === saved.title
+    ? saved
+    : { ...saved, status, runtimeMetadata, ownerTitle, title };
+}
+
+function withPresentation(
+  state: AgentResourceState,
+  detail: AgentDetail | undefined,
+  summary?: AgentSummary,
+): AgentResourceState {
+  if (state.status !== 'ready' || !detail) return state;
   const activityStatus = observedActivity(state, summary);
-  const ownerTitle = state.conversation.ownerTitle ?? state.detail.ownerTitle;
-  const title = state.conversation.title ?? state.detail.title;
-  const saved = state.detail.runtimeMetadata;
-  const runtimeMetadata = mergeRuntimeMetadata(saved, state.conversation.runtimeMetadata);
-  if (
-    activityStatus === state.activityStatus &&
-    (status === undefined || status === state.detail.status) &&
-    runtimeMetadata === saved &&
-    ownerTitle === state.detail.ownerTitle &&
-    title === state.detail.title
-  )
-    return state;
-  return {
-    ...state,
-    activityStatus,
-    detail: {
-      ...state.detail,
-      status: status ?? state.detail.status,
-      runtimeMetadata,
-      ownerTitle,
-      title,
-    },
-  };
+  return detail === state.detail && activityStatus === state.activityStatus
+    ? state
+    : { ...state, activityStatus, detail };
 }
