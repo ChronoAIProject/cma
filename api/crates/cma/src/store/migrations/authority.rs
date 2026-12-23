@@ -41,6 +41,7 @@ pub(super) fn role_for(database: &str, apply: bool, step: Step) -> Document {
                 | Step::AgentLogActiveProofs
                 | Step::LegacyAnswerProofs
                 | Step::GuildShares
+                | Step::GuildLaunch
         ) {
             vec!["listIndexes", "createIndex", "createCollection"]
         } else {
@@ -62,6 +63,7 @@ pub(super) fn role_for(database: &str, apply: bool, step: Step) -> Document {
             | Step::AgentLogActiveProofs
             | Step::LegacyAnswerProofs
             | Step::GuildShares
+            | Step::GuildLaunch
     ) {
         grants
             .push(doc! {"resource":{"db":database,"collection":""},"actions":["listCollections"]});

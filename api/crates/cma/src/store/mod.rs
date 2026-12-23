@@ -141,6 +141,7 @@ mod gateway_interactions;
 mod gateway_records;
 #[cfg(test)]
 mod gateway_records_mongo_integration_tests;
+pub(crate) mod guild_launch;
 pub(crate) mod guild_shares;
 mod hierarchy;
 #[allow(dead_code)] // Foundation primitives have no production capture worker.
@@ -273,6 +274,17 @@ pub(crate) async fn prepare_guild_shares_for_test(database: &mongodb::Database) 
         assert!(migrations::guild_shares::create(database, index)
             .await
             .unwrap());
+    }
+}
+/// Creates what the explicit Guild launch schema step creates.
+#[cfg(test)]
+pub(crate) async fn prepare_guild_launch_for_test(database: &mongodb::Database) {
+    for (collection, index) in migrations::guild_launch::inspect(database).await.unwrap() {
+        assert!(
+            migrations::guild_launch::create(database, collection, index)
+                .await
+                .unwrap()
+        );
     }
 }
 #[cfg(test)]

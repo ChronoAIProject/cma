@@ -17,6 +17,12 @@ async fn real_erasure_lifetime_denial_blocks_instead_of_reading_as_absent() {
 
 #[tokio::test]
 #[ignore = "requires authenticated disposable service Mongo fixture"]
+async fn real_guild_stores_work_under_the_exact_runtime_grant() {
+    crate::store::guild_launch::authority_tests::verify_runtime().await;
+}
+
+#[tokio::test]
+#[ignore = "requires authenticated disposable service Mongo fixture"]
 async fn real_allocation_buckets_activate_only_with_confined_namespace_grants() {
     super::allocation_tests::verify_runtime().await;
 }

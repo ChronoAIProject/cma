@@ -112,6 +112,11 @@ generated_id!(
     "Lasting identifier of one Agent shared with one Guild workspace."
 );
 generated_id!(
+    GuildLaunchGrantId,
+    "ggr_",
+    "Identifier of one owner decision to let Guild start a shared Agent."
+);
+generated_id!(
     ServiceHandoffId,
     "hnd_",
     "Identifier of a service-connection handoff."

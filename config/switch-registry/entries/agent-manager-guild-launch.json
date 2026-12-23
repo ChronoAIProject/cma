@@ -1,0 +1,26 @@
+{
+  "entries": [
+    {
+      "id": "agent_manager:CHRONO_GUILD_LAUNCH_ENABLED",
+      "key": "CHRONO_GUILD_LAUNCH_ENABLED",
+      "service": "agent_manager",
+      "kind": "bool",
+      "default": {"literal": false},
+      "definition": {"path": "api/crates/cma/src/config/guild_launch.rs", "symbol": "from_lookup"},
+      "read_sites": [{"path": "api/crates/cma/src/config/feature_switches.rs", "symbol": "SUPPORTED"}, {"path": "api/crates/cma/src/config/guild_launch.rs", "symbol": "ENABLED"}, {"path": "api/crates/cma/src/config/guild_launch.rs", "symbol": "from_lookup"}],
+      "owner_role": "application",
+      "lifecycle": "startup",
+      "supported_environments": ["development", "staging", "production"],
+      "restart": "service_rollout",
+      "allowed_values": [false],
+      "dependencies": [],
+      "rollback_class": "restore_input",
+      "issues": [6720],
+      "expiry_policy": "not_supported",
+      "exposure": "safe",
+      "read_contract": {"origin": "rust", "default_sources": ["am-flag"], "boundary": "read"},
+      "status": "active",
+      "default_test": {"path": "api/crates/cma/src/config/tests.rs", "symbol": "guild_launches_cannot_be_enabled_in_this_version"}
+    }
+  ]
+}
