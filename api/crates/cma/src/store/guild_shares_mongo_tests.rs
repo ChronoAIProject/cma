@@ -109,8 +109,15 @@ async fn serving_waits_for_the_whole_schema_step_and_refuses_drift() {
             .await
             .is_err()
     );
-    // The disposable replica set authenticates no user, so the schema check
-    // passes and the privilege check is the one that still refuses.
+    // A change to a share also writes its launch grant, so that schema is
+    // required as well.
+    assert_eq!(
+        ready(&database).await,
+        Err("guild launch schema must be migrated")
+    );
+    crate::store::prepare_guild_launch_for_test(&database).await;
+    // The disposable replica set authenticates no user, so the schema checks
+    // pass and the privilege check is the one that still refuses.
     assert_eq!(
         ready(&database).await,
         Err("guild share authority is incomplete")

@@ -18,6 +18,7 @@ mod binding_indexes;
 mod collection_indexes;
 pub(in crate::store) mod command_cohort_index;
 mod command_review_index;
+pub(in crate::store) mod guild_launch;
 pub(in crate::store) mod guild_shares;
 pub(in crate::store) mod home_backup_catalog;
 pub(in crate::store) mod index_inventory;
@@ -435,6 +436,7 @@ async fn apply_indexes(
             | Step::AgentLogActiveProofs
             | Step::LegacyAnswerProofs
             | Step::GuildShares
+            | Step::GuildLaunch
             | Step::UsageProjections
     ) {
         step.inspect(database).await?;

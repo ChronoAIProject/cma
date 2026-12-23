@@ -48,25 +48,47 @@ fn a_stored_record_is_read_back_only_when_it_is_whole() {
 }
 
 #[test]
-fn serving_needs_every_action_on_the_collection() {
-    let status = |collection: &str, actions: &[&str]| {
-        doc! {"authInfo":{"authenticatedUsers":[{"user":"fixture","db":"fixture"}],
-        "authenticatedUserPrivileges":[{"resource":{"db":"fixture","collection":collection},
-            "actions":actions.to_vec()}]}}
-    };
-    assert!(authorized(&status(COLLECTION, &ACTIONS), "fixture").is_ok());
-    assert!(authorized(&status("", &ACTIONS), "fixture").is_ok());
-    for missing in ACTIONS {
-        let held: Vec<_> = ACTIONS
-            .into_iter()
-            .filter(|action| *action != missing)
+fn serving_needs_every_action_on_every_collection() {
+    let status = |held: &[(&str, &[&str])]| {
+        let privileges: Vec<_> = held
+            .iter()
+            .map(|(collection, actions)| {
+                doc! {"resource":{"db":"fixture","collection":*collection},
+                "actions":actions.to_vec()}
+            })
             .collect();
+        doc! {"authInfo":{"authenticatedUsers":[{"user":"fixture","db":"fixture"}],
+        "authenticatedUserPrivileges":privileges}}
+    };
+    let all: Vec<&str> = collections().collect();
+    assert_eq!(all.len(), 4);
+    let without = |skipped: &str| -> Vec<(&str, &[&str])> {
+        all.iter()
+            .filter(|collection| **collection != skipped)
+            .map(|collection| (*collection, &ACTIONS[..]))
+            .collect()
+    };
+    assert!(authorized(&status(&without("")), "fixture").is_ok());
+    assert!(authorized(&status(&[("", &ACTIONS)]), "fixture").is_ok());
+    for collection in &all {
         assert!(
-            authorized(&status(COLLECTION, &held), "fixture").is_err(),
-            "{missing}"
+            authorized(&status(&without(collection)), "fixture").is_err(),
+            "{collection}"
         );
+        for missing in ACTIONS {
+            let held: Vec<_> = ACTIONS
+                .into_iter()
+                .filter(|action| *action != missing)
+                .collect();
+            let mut privileges = without(collection);
+            privileges.push((*collection, &held[..]));
+            assert!(
+                authorized(&status(&privileges), "fixture").is_err(),
+                "{collection} {missing}"
+            );
+        }
     }
-    assert!(authorized(&status("agents", &ACTIONS), "fixture").is_err());
+    assert!(authorized(&status(&[("agents", &ACTIONS)]), "fixture").is_err());
     assert!(authorized(&doc! {"authInfo":{"authenticatedUsers":[]}}, "fixture").is_err());
 }
 

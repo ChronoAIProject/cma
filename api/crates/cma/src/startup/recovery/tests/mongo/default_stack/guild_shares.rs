@@ -150,6 +150,16 @@ async fn exercise_guild_share_switch() {
     )
     .await;
     fixture.prepare_guild_share_schema().await;
+    // A change to a share also ends its launch grant, so that schema step is
+    // required before serving as well.
+    refused(
+        &fixture,
+        &upstream,
+        None,
+        "guild launch schema must be migrated",
+    )
+    .await;
+    fixture.prepare_guild_launch_schema().await;
     // On, with a credential that was never granted the collection. This
     // MongoDB authenticates the user without enforcing its grants, so the
     // schema read succeeds and the privilege check is what refuses.
