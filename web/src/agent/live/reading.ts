@@ -18,7 +18,7 @@ import { historyOf, isReady, placeOf, unopened, type Ready } from './readyState'
 const REPAIR_MS = 5000;
 const LONGEST_REPAIR_MS = 30_000;
 
-/** The page has confirmed the account and its access to the Agent, and a person looks at it. */
+/** The page has confirmed the account and its access to the Agent. */
 export interface Access {
   /** The page's own number for the account and its rights. It is not a sign-in at the server. */
   readonly epoch: number;
@@ -26,6 +26,8 @@ export interface Access {
   readonly place?: Place;
   /** The page asks for the account again. Reads wait for that, but an open stream goes on. */
   readonly checking?: boolean;
+  /** Nobody looks at the page, so nothing is read. */
+  readonly hidden?: boolean;
 }
 
 export type Connect = (signal: AbortSignal, place?: Place) => Promise<Connected>;

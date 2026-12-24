@@ -7,6 +7,7 @@ import type { AgentResourceState } from '../controllerTypes';
 import { readCooldown, rememberReadCooldown } from '../readCooldown';
 import type { ConversationState } from '../model';
 import { connect } from '../transport/connect';
+import { stopHindrance } from '../controlReadiness';
 import { retainTerminalProjections } from '../transport/terminalTiming';
 import { ActionWatch, type ActionProblem } from './actionWatch';
 import type { StreamState } from './following';
@@ -24,6 +25,7 @@ import {
   type SavedStop,
   type Stop,
   type StopEvent,
+  type StopRefusal,
   type StopState,
   type StopTarget,
 } from './stop';
@@ -61,6 +63,8 @@ export interface StopEnd {
   readonly saved?: readonly SavedStop[];
   /** The time the server named, if it did. */
   readonly retryAt?: number;
+  /** Nothing was sent, because the server would not stop this response. */
+  readonly refused?: StopRefusal;
 }
 
 interface RequestUnderWay {
@@ -80,6 +84,8 @@ export class LiveAgent {
   private request?: RequestUnderWay;
   private delivery?: StopEvent;
   private open = false;
+  /** The page has taken its access away. */
+  private suspended = false;
   /** The page has taken its access away and has not confirmed it again. */
   private away = false;
   private overdueAt?: number;
@@ -154,9 +160,12 @@ export class LiveAgent {
   /** Reading needs the access that the page has confirmed. Without it everything pauses. */
   permit(access: Access | undefined) {
     if (!this.open) return;
-    this.reading?.permit(access);
-    if (!access) this.away = true;
-    if (!access || access.checking) {
+    this.suspended = access === undefined;
+    if (this.suspended) this.away = true;
+    this.checkHindrance(this.held.state);
+    this.publish({});
+    this.reading?.permit(access?.hidden ? undefined : access);
+    if (!access || access.hidden || access.checking) {
       this.actions?.permit(false);
       return;
     }
@@ -206,6 +215,8 @@ export class LiveAgent {
       if (previous.status === 'ready')
         retainTerminalProjections(previous.conversation, next.conversation);
     }
+    if (renewed) this.change({ type: 'renewed' });
+    this.checkHindrance(next);
     this.retain(this, next);
     const { renewals } = this.held;
     this.publish({ state: next, renewals: renewed ? renewals + 1 : renewals });
@@ -227,15 +238,16 @@ export class LiveAgent {
   };
 
   /**
-   * Asks for one request about Stop. Without an answer it must not be sent, because a Stop is on
-   * its way. The returned function reports the end of the request. It does nothing after a newer
-   * request started, or after the response ended.
+   * A person asks for one request about Stop. Without an answer it must not be sent: Stop is on
+   * its way or not possible, or the server wants to be left alone. The returned function reports
+   * the end of the request. It does nothing after a newer request started, or after the response
+   * ended.
    */
   requestStop(
     event: Extract<StopEvent, { type: 'pressed' | 'continued' }>,
     responseEnded?: () => void,
   ): ((end: StopEnd) => void) | undefined {
-    return mayRequestStop(this.facts, event)
+    return this.open && mayRequestStop(this.facts, event, Date.now())
       ? this.beginRequest({ event, responseEnded })
       : undefined;
   }
@@ -249,6 +261,8 @@ export class LiveAgent {
       if (this.request !== request) return;
       this.request = undefined;
       this.report({ type: 'settled', target: request.event.target, ...end });
+      // The conversation does not know yet that its response has ended.
+      if (end.refused === 'inactive') this.reading?.hurryStream();
     };
   }
 
@@ -280,6 +294,10 @@ export class LiveAgent {
     // These can arrive before the conversation says which response is running.
     if (this.request) this.change(this.request.event);
     if (this.delivery) this.change(this.delivery);
+  }
+
+  private checkHindrance(state: AgentResourceState) {
+    this.change({ type: 'availability', reason: stopHindrance(state, this.id, this.suspended) });
   }
 
   private change(event: StopEvent) {

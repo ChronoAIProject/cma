@@ -2067,12 +2067,10 @@ describe('details and preparation', () => {
     };
     expect(await stage.during(6000)).toMatchInlineSnapshot(`
       [
-        "0 ms: account + controls",
+        "0 ms: account",
         "0 ms:   no longer | notice: Getting its cloud computer ready",
-        "0 ms:   shows | title: Agent 1 | status: Preparing | person: The first request | notice: Checking response controls… | stop: not possible",
+        "0 ms:   shows | title: Agent 1 | status: Preparing | person: The first request | stop: possible",
         "10 ms: queue + account",
-        "10 ms:   no longer | notice: Checking response controls… | stop: not possible",
-        "10 ms:   shows | stop: possible",
         "20 ms: account",
         "490 ms: account",
         "500 ms: agent",
@@ -2285,7 +2283,7 @@ describe('Stop and queue', () => {
     stage.close();
   });
 
-  it('T4: reads the controls of a first reply once', async () => {
+  it('T4: offers Stop for a first reply without reading its controls', async () => {
     const stage = await openStage({
       before: (service) => {
         service.startTurn('agt_1', 'The first request');
@@ -2300,7 +2298,6 @@ describe('Stop and queue', () => {
         };
       },
     });
-    const controls = stage.service.hold('controls');
     expect(await stage.during(500)).toMatchInlineSnapshot(`
       [
         "0 ms: account",
@@ -2315,21 +2312,29 @@ describe('Stop and queue', () => {
         "50 ms: events + head + account",
         "60 ms: account",
         "60 ms:   shows | title: Agent 1 | status: Loading activity | person: The first request | notice: Loading conversation activity. (quiet) | notice: Checking response controls… | stop: not possible",
-        "70 ms: account + controls",
-        "70 ms:   no longer | status: Loading activity | notice: Loading conversation activity. (quiet)",
-        "70 ms:   shows | status: Working | notice: Working",
+        "70 ms: account",
+        "70 ms:   no longer | status: Loading activity | notice: Loading conversation activity. (quiet) | notice: Checking response controls… | stop: not possible",
+        "70 ms:   shows | status: Working | notice: Working | stop: possible",
         "80 ms: account + agent + stream after 2",
         "90 ms: queue + account",
         "100 ms: account",
       ]
     `);
-    controls(refuse(503, 'unavailable'));
-    expect(await stage.during(3000)).toMatchInlineSnapshot(`
+    await stage.press('Stop response');
+    expect(await stage.during(500)).toMatchInlineSnapshot(`
       [
+        "0 ms: account + controls",
+        "0 ms:   no longer | status: Working | notice: Working | stop: possible",
+        "0 ms:   shows | status: Stopping | notice: Stopping… | stop: not possible",
+        "10 ms: account",
+        "20 ms: stop",
+        "30 ms: account",
+        "40 ms: account + command",
+        "50 ms: account",
+        "310 ms: account + command",
+        "320 ms: account",
         "490 ms: account",
         "500 ms: agent",
-        "2310 ms: account",
-        "2320 ms: agent",
       ]
     `);
     stage.close();

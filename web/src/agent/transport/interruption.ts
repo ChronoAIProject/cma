@@ -111,8 +111,6 @@ async function submitV2InterruptionAttempt(
       error.code === 'response_interrupt_not_admitted'
     ) {
       session.journal.interruption.refused(intent.key);
-      // A retained request can bypass the first-reply observation entirely.
-      session.takeFirstReplyControls();
       return submitV2InterruptionAttempt(
         session,
         target,

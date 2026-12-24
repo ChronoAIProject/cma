@@ -68,25 +68,23 @@ it.each([
   'stops the exact inline %s reply after a live binding on desktop=%s',
   async (purpose, desktop) => {
     const { transport, mount, captureStop } = openFirstReply(purpose, desktop);
-    const availability = deferred<Response>();
+    const controls = deferred<Response>();
     const admission = deferred<Response>();
-    transport.observe.mockReturnValueOnce(availability.promise);
+    transport.observe.mockReturnValueOnce(controls.promise);
     transport.control.mockReturnValueOnce(admission.promise);
     mount();
     await waitFor(() => expect(transport.streaming).toBe(true));
     expect(screen.queryByRole('button', { name: 'Stop response' })).not.toBeInTheDocument();
     await act(async () => transport.durable(1, firstTurn, binding));
-    expect(stop()).toBeDisabled();
-    expect(stop()).toHaveAccessibleDescription('Checking response controls…');
-    escape();
-    fireEvent.click(stop());
-    expect(transport.control).not.toHaveBeenCalled();
-    await act(async () => availability.resolve(json(observation())));
     expect(stop()).toBeEnabled();
+    expect(transport.observe).not.toHaveBeenCalled();
     const staleStop = captureStop();
     fireEvent.click(stop());
     escape();
     fireEvent.click(screen.getByRole('button', { name: 'Stopping response' }));
+    await waitFor(() => expect(transport.observe).toHaveBeenCalledOnce());
+    expect(transport.control).not.toHaveBeenCalled();
+    await act(async () => controls.resolve(json(observation())));
     await waitFor(() => expect(transport.control).toHaveBeenCalledOnce());
     expect(transport.observe).toHaveBeenCalledOnce();
     const [responseId, request] = transport.control.mock.lastCall!;
@@ -223,27 +221,22 @@ it.each([
     'This Agent’s runtime does not support stopping this response.',
   ],
   [
-    'denied',
-    binding,
-    json(
-      { error: { type: 'permission_error', code: 'forbidden', message: 'Denied', param: null } },
-      403,
-    ),
-    'Only the owner can stop this response.',
-  ],
-  [
     'inactive',
     binding,
     json({ ...observation(), target_active: false }),
     'This response is no longer active.',
   ],
 ] as const)(
-  'explains why Stop is unavailable for a %s first reply',
-  async (_, target, availability, reason) => {
+  'explains why a %s first reply cannot be stopped',
+  async (_, target, controls, reason) => {
     const { transport, mount } = openFirstReply();
     transport.snapshot.mockResolvedValueOnce(json(page([item(1, firstTurn, target)], 1)));
-    if (availability) transport.observe.mockResolvedValueOnce(availability);
+    if (controls) transport.observe.mockResolvedValueOnce(controls);
     mount();
+    if (controls) {
+      await waitFor(() => expect(stop()).toBeEnabled());
+      fireEvent.click(stop());
+    }
     await waitFor(() => expect(stop()).toHaveAccessibleDescription(reason));
     expect(stop()).toBeDisabled();
     escape();

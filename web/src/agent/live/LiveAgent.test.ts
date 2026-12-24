@@ -40,7 +40,11 @@ function ready(conversation: Partial<ConversationState> = running, v2 = session(
     status: 'ready',
     detail: { ...AGENT_DETAIL, id: 'agt_1' },
     workspace: workspaceFixture(),
-    conversation: { ...conversationFromTranscript(AGENT_TRANSCRIPT), ...conversation },
+    conversation: {
+      ...conversationFromTranscript(AGENT_TRANSCRIPT),
+      agentCursor: 'position 1',
+      ...conversation,
+    },
     v2,
   };
 }
@@ -204,6 +208,16 @@ describe('Stop', () => {
     // Nothing was registered, so the end of the response concerns nobody.
     agent.update(ready({ activeRunId: undefined, lastClosedResponse: running.responseBinding }));
     expect(ended).not.toHaveBeenCalled();
+  });
+
+  it('keeps a refusal until the conversation was read again', () => {
+    const { agent } = open(ready());
+    agent.requestStop({ type: 'pressed', target })!({ refused: 'unsupported' });
+    agent.update(ready());
+    expect(agent.snapshot().stop).toEqual({ phase: 'unavailable', reason: 'unsupported' });
+    expect(agent.requestStop({ type: 'pressed', target })).toBeUndefined();
+    agent.update(ready(), true);
+    expect(phase(agent)).toBe('ready');
   });
 
   it('cancels a request whose response ended and clears its record', () => {

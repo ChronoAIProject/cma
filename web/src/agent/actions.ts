@@ -513,7 +513,6 @@ export function useAgentActions({
     options,
     live,
     displayed,
-    controlsReady: () => ownsAction() && !commandsBlocked && !currentCommandsBlocked.current,
     reportFailure,
   });
   const recoverPending = async () => {

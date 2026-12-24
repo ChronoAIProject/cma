@@ -21,7 +21,6 @@ import { discardOpeningReads } from './transport/openingReads';
 import { useAgentActions } from './actions';
 import { sameStopResponse } from './useStopCommands';
 import { useAgentActionError } from './actionError';
-import { useStopAvailability } from './transport/firstReplyStop';
 import { completedInterruptTarget, confirmOrdinaryInput } from './transport/interruption';
 import { useQueuedInputs } from './transport/queuedInputsStatus';
 import { usePresentedAgent, usePresentedRetainedInputs } from './presentation';
@@ -45,7 +44,8 @@ export function useAgentController(
   const { epoch, enabled } = useResourceAuthority();
   const observed = usePageObserved();
   const access = useMemo(
-    () => (suspended || !observed ? undefined : { epoch, place: lineage, checking: !enabled }),
+    () =>
+      suspended ? undefined : { epoch, place: lineage, checking: !enabled, hidden: !observed },
     [suspended, enabled, observed, epoch, lineage],
   );
   const {
@@ -163,7 +163,7 @@ export function useAgentController(
     preparation,
     hidden: hidden.preparation,
     epoch,
-    permitted: access !== undefined && !access.checking,
+    permitted: access !== undefined && !access.checking && !access.hidden,
     options,
   });
   useLayoutEffect(() => {
@@ -219,11 +219,6 @@ export function useAgentController(
     onIdentityChange,
     recoverInputError,
     renewals,
-  );
-  useStopAvailability(
-    state,
-    controlReadiness.responseControlAvailability(state, agentId, suspended),
-    live.report,
   );
   const queuedInputs = useQueuedInputs(
     selectedV2,

@@ -3,11 +3,7 @@ import { AGENT_DETAIL } from '../test/agent';
 import { workspaceFixture } from '../test/hierarchy';
 import { conversationFromTranscript } from './conversation';
 import type { AgentResourceState } from './controllerTypes';
-import {
-  controlBaselineReady,
-  responseControlAvailability,
-  restartPending,
-} from './controlReadiness';
+import { controlBaselineReady, stopHindrance, restartPending } from './controlReadiness';
 import { harness } from './transport/controller.fixture';
 
 const ready = {
@@ -65,13 +61,11 @@ it('distinguishes checking from a verified turn without a response target', asyn
     v2,
     conversation: { ...ready.conversation, activeRunId: '1', agentCursor: 'ag1.authorized.1' },
   };
-  expect(responseControlAvailability(state, 'agt_1', true)).toBe('checking-access');
-  expect(responseControlAvailability(state, 'another-agent')).toBe('checking');
-  expect(responseControlAvailability({ ...state, historyLoading: true }, 'agt_1')).toBe('checking');
-  expect(responseControlAvailability({ ...state, historyUnavailable: true }, 'agt_1')).toBe(
-    'checking',
-  );
-  expect(responseControlAvailability(state, 'agt_1')).toBe('unbound');
+  expect(stopHindrance(state, 'agt_1', true)).toBe('checking-access');
+  expect(stopHindrance(state, 'another-agent')).toBe('checking');
+  expect(stopHindrance({ ...state, historyLoading: true }, 'agt_1')).toBe('checking');
+  expect(stopHindrance({ ...state, historyUnavailable: true }, 'agt_1')).toBe('checking');
+  expect(stopHindrance(state, 'agt_1')).toBe('unbound');
   const bound = {
     ...state,
     historyLoading: true,
@@ -80,6 +74,6 @@ it('distinguishes checking from a verified turn without a response target', asyn
       responseBinding: { responseId: 'resp_current', commandId: 'cmd_current', turnSequence: 1 },
     },
   };
-  expect(responseControlAvailability(bound, 'agt_1')).toBe('available');
-  expect(responseControlAvailability(ready, 'agt_1')).toBe('available');
+  expect(stopHindrance(bound, 'agt_1')).toBeUndefined();
+  expect(stopHindrance(ready, 'agt_1')).toBeUndefined();
 });

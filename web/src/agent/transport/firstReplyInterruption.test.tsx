@@ -27,17 +27,19 @@ async function firstReply() {
   h.snapshot.mockImplementation(async () =>
     json(page([item(1, { type: 'turn_started', turn_sequence: 1 }, binding)], 1)),
   );
-  h.observe.mockResolvedValueOnce(json(observation('resp_1', 1, 27)));
+  const server = { revision: 27 };
+  h.observe.mockImplementation(async () => json(observation('resp_1', 1, server.revision)));
   const { result } = renderHook(() => useAgentController(h.client, 'agt_1'));
   await waitFor(() => {
     expect(h.streaming).toBe(true);
     expect(result.current.inputAvailability.allowed).toBe(true);
     expect(result.current.stop).toEqual({ phase: 'ready' });
   });
-  return { h, result };
+  expect(h.observe).not.toHaveBeenCalled();
+  return { h, server, result };
 }
 
-it('uses the bound first-reply observation once and waits for durable turn completion', async () => {
+it('reads the controls of the first reply once and waits for durable turn completion', async () => {
   const { h, result } = await firstReply();
   const accepted = vi.fn();
   await act(() => result.current.interruptWithMessage!('Next', accepted));
@@ -58,21 +60,10 @@ it('uses the bound first-reply observation once and waits for durable turn compl
   expect(h.control).not.toHaveBeenCalled();
 });
 
-it('declines to offer a consumed observation again from the read cache', async () => {
-  const { result } = await firstReply();
-  const state = result.current.state;
-  if (state.status !== 'ready' || state.v2 === undefined) throw new Error('Agent is not ready');
-  const observed = state.v2.takeFirstReplyControls();
-  expect(observed?.agent_revision).toBe(27);
-  if (observed === undefined) throw new Error('First-reply observation is unavailable');
-  state.v2.offerFirstReplyControls(observed);
-  expect(state.v2.takeFirstReplyControls()).toBeUndefined();
-});
-
 it.each([false, true])(
   'reads fresh controls after a definitive stale revision (retained=%s)',
   async (retained) => {
-    const { h, result } = await firstReply();
+    const { h, server, result } = await firstReply();
     if (retained)
       agentTransportJournal(sessionStorage, 'alice', 'agt_1').interruption.retain({
         key: 'pending',
@@ -80,8 +71,9 @@ it.each([false, true])(
         body: { turn_sequence: 1, expected_agent_revision: 23, text: 'Next' },
         receipt: null,
       });
-    h.interrupt.mockResolvedValueOnce(
-      json(
+    h.interrupt.mockImplementationOnce(async () => {
+      server.revision = 28;
+      return json(
         {
           error: {
             type: 'invalid_request_error',
@@ -91,11 +83,10 @@ it.each([false, true])(
           },
         },
         409,
-      ),
-    );
-    h.observe.mockResolvedValueOnce(json(observation('resp_1', 1, 28)));
+      );
+    });
     await act(() => result.current.interruptWithMessage!('Next'));
-    expect(h.observe).toHaveBeenCalledTimes(2);
+    expect(h.observe).toHaveBeenCalledTimes(retained ? 1 : 2);
     expect(h.interrupt.mock.calls.map(([, init]) => JSON.parse(String(init?.body)))).toEqual([
       { turn_sequence: 1, text: 'Next', expected_agent_revision: retained ? 23 : 27 },
       { turn_sequence: 1, text: 'Next', expected_agent_revision: 28 },
@@ -108,17 +99,17 @@ it.each([false, true])(
   },
 );
 
-it('rechecks a changed cursor and refuses a different source command before posting', async () => {
+it('refuses a different source command before posting', async () => {
   const { h, result } = await firstReply();
   await act(async () => h.durable(2, { type: 'message', role: 'user', content: 'Initial' }));
   h.observe.mockResolvedValueOnce(json(observation('resp_1', 1, 28, 'cmd_different')));
   await act(() => result.current.interruptWithMessage!('Next'));
-  expect(h.observe).toHaveBeenCalledTimes(2);
+  expect(h.observe).toHaveBeenCalledOnce();
   expect(h.interrupt).not.toHaveBeenCalled();
   expect(h.post).not.toHaveBeenCalled();
 });
 
-it('rechecks the signed-in account before using the first-reply revision', async () => {
+it('checks the signed-in account before it interrupts the first reply', async () => {
   const { h, result } = await firstReply();
   h.currentUser.mockResolvedValue('different-account');
   await act(() => result.current.interruptWithMessage!('Next'));
@@ -137,7 +128,7 @@ it('sends one ordinary message when the displayed reply completes before the cli
   expect(h.post).toHaveBeenCalledOnce();
   expect(h.interrupt).not.toHaveBeenCalled();
   expect(h.control).not.toHaveBeenCalled();
-  expect(h.observe).toHaveBeenCalledOnce();
+  expect(h.observe).not.toHaveBeenCalled();
   expect(ordinary).toHaveBeenCalledOnce();
   expect(accepted).toHaveBeenCalledOnce();
   expect(refused).not.toHaveBeenCalled();
@@ -239,18 +230,18 @@ it('does not retarget an old interrupt action to a successor', async () => {
   const refused = vi.fn();
   await act(() => oldSend('Next', undefined, undefined, refused));
   expect(refused).toHaveBeenCalledOnce();
-  expect(h.observe).toHaveBeenCalledOnce();
+  expect(h.observe).not.toHaveBeenCalled();
   expect(h.interrupt).not.toHaveBeenCalled();
   expect(h.post).not.toHaveBeenCalled();
 });
 
-it('keeps the original pending key and revision even when a newer control read exists', async () => {
+it('keeps the original pending key and revision even when the server has a newer one', async () => {
   const { h, result } = await firstReply();
   const journal = agentTransportJournal(sessionStorage, 'alice', 'agt_1');
   const body = { turn_sequence: 1, expected_agent_revision: 21, text: 'Next' };
   journal.interruption.retain({ key: 'original', responseId: 'resp_1', body, receipt: null });
   await act(() => result.current.interruptWithMessage!('Next'));
-  expect(h.observe).toHaveBeenCalledOnce();
+  expect(h.observe).not.toHaveBeenCalled();
   expect(h.interrupt).toHaveBeenCalledOnce();
   const [, sent] = h.interrupt.mock.calls[0]!;
   expect(new Headers(sent?.headers).get('idempotency-key')).toBe('original');

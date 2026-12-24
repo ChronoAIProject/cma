@@ -11,15 +11,11 @@ export interface StopTarget {
   readonly responseId?: string;
 }
 
+/** Why the server would not stop a response. Only the first request about it can tell. */
+export type StopRefusal = 'inactive' | 'unsupported';
+
 export type StopUnavailable =
-  | 'idle'
-  | 'checking'
-  | 'checking-access'
-  | 'check-failed'
-  | 'inactive'
-  | 'unsupported'
-  | 'unbound'
-  | 'denied';
+  'idle' | 'checking' | 'checking-access' | 'unbound' | 'denied' | StopRefusal;
 
 /** How a person continues a saved request. `check` never submits it. */
 export type StopContinuation = 'check' | 'retry';
@@ -71,8 +67,10 @@ export type SavedStop = {
 export type StopEvent =
   /** The running response, or none. A response that ended takes its Stop with it. */
   | { readonly type: 'response'; readonly target?: StopTarget }
-  /** Access, ownership and the runtime decide this, independent of any request. */
+  /** Access and the conversation decide this, independent of any request. */
   | { readonly type: 'availability'; readonly reason?: Exclude<StopUnavailable, 'idle'> }
+  /** The conversation was read again, so a refusal may be out of date. */
+  | { readonly type: 'renewed' }
   | { readonly type: 'time' }
   | { readonly type: 'pressed'; readonly target: StopTarget; readonly withMessage?: boolean }
   | {
@@ -96,6 +94,7 @@ export type StopEvent =
       readonly target: StopTarget;
       readonly saved?: readonly SavedStop[];
       readonly retryAt?: number;
+      readonly refused?: StopRefusal;
     }
   | {
       readonly type: 'delivery';
@@ -108,6 +107,8 @@ export type StopEvent =
 export interface Stop {
   readonly target?: StopTarget;
   readonly blocked?: Exclude<StopUnavailable, 'idle'>;
+  /** This response cannot be stopped. The next one may be. */
+  readonly refused?: StopRefusal;
   readonly request: StopRequest;
   /** Accepted commands that are known not to have reached this response, the latest last. */
   readonly undelivered: readonly string[];
@@ -162,20 +163,26 @@ function hasFailed(stop: SavedStop, undelivered: readonly string[]): boolean {
 }
 
 /**
- * Whether this step may start. One Stop is enough, so nothing repeats a Stop that is on its way.
- * A check sends nothing, and a message still has to be sent.
+ * Whether a person may start this step at the time `now`. One Stop is enough, so nothing repeats
+ * a Stop that is on its way. A check sends nothing, and a message still has to be sent.
  */
 export function mayRequestStop(
-  { target, request }: Stop,
+  stop: Stop,
   event: Extract<StopEvent, { type: 'pressed' | 'continued' }>,
+  now: number,
 ): boolean {
-  return (
-    request.phase !== 'stopping' ||
-    repeatable(request) ||
-    !sameResponse(target, event.target) ||
-    event.withMessage === true ||
-    (event.type === 'continued' && event.action === 'check')
-  );
+  if (event.withMessage || !sameResponse(stop.target, event.target)) return true;
+  const state = stopState(stop);
+  switch (state.phase) {
+    case 'unavailable':
+      return false;
+    case 'needs_recovery':
+      return (state.retryAt ?? 0) <= now;
+    case 'stopping':
+      return repeatable(state) || (event.type === 'continued' && event.action === 'check');
+    default:
+      return true;
+  }
 }
 
 /** `now` comes from one steady clock. It measures how long an accepted Stop has waited. */
@@ -190,6 +197,8 @@ export function changeStop(stop: Stop, event: StopEvent, now: number): Stop {
         : { ...stop, target: event.target };
     case 'availability':
       return stop.blocked === event.reason ? stop : { ...stop, blocked: event.reason };
+    case 'renewed':
+      return stop.refused ? { ...stop, refused: undefined } : stop;
     case 'time':
       return stop.request.phase === 'stopping' &&
         !stop.request.withMessage &&
@@ -224,8 +233,10 @@ function changeRequest(
       return ['sending', 'checking', 'retrying'].includes(request.phase)
         ? stop
         : known(stop, event.saved, now);
-    case 'settled':
-      return known(stop, event.saved, now, event.retryAt);
+    case 'settled': {
+      const { refused } = event;
+      return known(refused ? { ...stop, refused } : stop, event.saved, now, event.retryAt);
+    }
     case 'delivery': {
       const current = request.phase === 'stopping' && request.commandId === event.commandId;
       if (event.result !== 'failed')
@@ -309,7 +320,6 @@ const unavailable = Object.fromEntries(
       'idle',
       'checking',
       'checking-access',
-      'check-failed',
       'inactive',
       'unsupported',
       'unbound',
@@ -324,8 +334,9 @@ export function stopUnavailable(reason: StopUnavailable): StopState {
 }
 
 /** The one Stop value every screen reads. */
-export function stopState({ target, blocked, request }: Stop): StopState {
+export function stopState({ target, request, ...stop }: Stop): StopState {
   if (!target) return unavailable.idle;
+  const blocked = stop.blocked ?? stop.refused;
   if (!blocked) return request;
   // Without access nothing about the request may be shown or done. Other reasons only
   // prevent a new press, so a request already made stays visible.
@@ -363,7 +374,6 @@ const reasons: Record<StopUnavailable, string | undefined> = {
   idle: undefined,
   checking: 'Checking response controls…',
   'checking-access': 'Checking Agent access…',
-  'check-failed': 'Could not verify Stop for this response.',
   inactive: 'This response is no longer active.',
   unsupported: 'This Agent’s runtime does not support stopping this response.',
   unbound: 'Stop is unavailable because this turn has no bound response.',

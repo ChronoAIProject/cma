@@ -102,7 +102,7 @@ export async function recoverPendingAgentAction({
     endStop = (known) => end?.({ saved: savedStops(v2.journal.saved, target), ...known });
     const { control, input } = await recoverPendingV2Action(v2, controller.signal, canSpend);
     const retryAt = control.kind === 'waiting' ? control.retryAt : undefined;
-    endStop({ retryAt });
+    endStop({ retryAt, refused: control.kind === 'refused' ? control.reason : undefined });
     const unanswered = pendingStop(v2);
     if (input === false)
       setActionError(

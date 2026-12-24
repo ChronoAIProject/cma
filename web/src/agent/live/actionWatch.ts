@@ -29,8 +29,7 @@ export interface ActionOwner {
   /** Whether a person's request about Stop is on its way. It learns the answer itself. */
   readonly requesting: () => boolean;
   readonly report: (event: StopEvent) => void;
-  /** Absent if nothing is shown about this lookup. */
-  readonly beginCheck: (target: StopTarget) => ((end: StopEnd) => void) | undefined;
+  readonly beginCheck: (target: StopTarget) => (end: StopEnd) => void;
   readonly hurryStream: (ended?: boolean) => void;
   /** `problem` may have changed. */
   readonly changed: () => void;
@@ -270,6 +269,6 @@ export class ActionWatch {
     const retryAt = named === undefined ? undefined : Date.now() + named;
     // One that was cut off here is still owed.
     if (!signal.aborted) this.unchecked = undefined;
-    end?.({ saved: savedStops(session.journal.saved, target), retryAt });
+    end({ saved: savedStops(session.journal.saved, target), retryAt });
   }
 }

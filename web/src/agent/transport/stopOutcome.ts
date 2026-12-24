@@ -1,4 +1,5 @@
 import { retrySentence } from '../../vocabulary/limits';
+import type { StopRefusal } from '../live/stop';
 
 /** The part of a server receipt that identifies the accepted request. */
 export interface AcceptedControl {
@@ -12,8 +13,10 @@ export interface AcceptedControl {
 export type StopOutcome =
   /** The server has the request. The reply ends later, through its own events. */
   | { readonly kind: 'accepted'; readonly control: AcceptedControl }
-  /** The reply already ended, or the saved request was replaced. Nothing is left to stop. */
+  /** The saved request was replaced, or there is none any more. Nothing is left to do. */
   | { readonly kind: 'over' }
+  /** The server would not stop this reply. Nothing was sent, and nothing stays saved. */
+  | { readonly kind: 'refused'; readonly reason: StopRefusal }
   /** The server is busy. Nothing may be sent before `retryAt`. */
   | { readonly kind: 'waiting'; readonly retryAt: number }
   /** No acceptance is known. The request stays saved for the next press. */

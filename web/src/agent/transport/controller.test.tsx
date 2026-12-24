@@ -3,6 +3,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { observation } from './controls.fixture';
 import { queuedReceipt } from './queued.fixture';
 import { useAgentController } from '../controller';
+import { stopView } from '../live';
 import {
   accepted,
   at,
@@ -309,8 +310,13 @@ it('waits for every snapshot page before tailing, preserving legacy turn control
       toolCalls: [expect.objectContaining({ id: 'legacy', status: 'completed' })],
     },
   });
+  // The button is disabled and gives the reason, so a press starts nothing that has to fail.
+  expect(stopView(result.current.stop)).toMatchObject({
+    enabled: false,
+    text: 'Stop is unavailable because this turn has no bound response.',
+  });
   await act(() => result.current.interrupt());
-  expect(result.current.actionError).toContain('does not support response controls');
+  expect(result.current.actionError).toBeUndefined();
   expect(h.client.interruptAgent).not.toHaveBeenCalled();
   unmount();
 });
