@@ -295,6 +295,37 @@ it.each([403, 404])('starts from nothing when the details are refused with %i', 
   h.close();
 });
 
+it.each([
+  ['at the time that the server named for the details', busy(20), 19_000],
+  ['at once if the server named none', new TransportError('connection lost'), 0],
+])('opens the Agent again %s', async (_, failure, left) => {
+  const h = await opened();
+  h.readDetails.mockRejectedValueOnce(failure);
+  h.live.refreshDetails();
+  await advance(1000);
+  h.close();
+  const close = h.live.start();
+  h.live.permit(confirmed);
+  await advance(Math.max(0, left - 1));
+  expect(h.readDetails).toHaveBeenCalledTimes(left ? 1 : 2);
+  await advance(1);
+  expect(h.readDetails).toHaveBeenCalledTimes(2);
+  close();
+});
+
+it('leaves the conversation as it is while the server named a time for the details', async () => {
+  const h = await opened();
+  h.readDetails.mockRejectedValueOnce(busy(20));
+  h.live.refreshDetails();
+  await advance();
+  expect(h.live.reload()).toBe(false);
+  expect(h.state()).toMatchObject({ historyLoading: false });
+  expect(h.following()).toHaveLength(1);
+  await advance(20_000);
+  expect(h.live.reload()).toBe(true);
+  h.close();
+});
+
 it('waits as long as the server named before it repairs the history, also for a person', async () => {
   const h = open();
   await advance();

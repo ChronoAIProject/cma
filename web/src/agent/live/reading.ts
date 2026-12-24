@@ -196,7 +196,7 @@ export class Reading {
   restarted() {
     this.owner.update((current) => (isReady(current) ? { ...current, restarting: true } : current));
     if (this.reload()) return;
-    // The history has to wait, but the details do not. An answer that began before is too old.
+    // The history has to wait, the details perhaps not. An answer that began before is too old.
     this.details.clear();
     this.details.request();
   }
@@ -314,16 +314,16 @@ export class Reading {
         });
       }
       this.failures = 0;
-      return gap && this.repairLater(gap.failure);
+      return gap && this.waitAfter(gap.failure);
     } catch (error) {
       over = true;
       if (!signal.aborted) return this.openingFailed(error, repairing);
     }
   }
 
-  private repairLater(failure: unknown) {
+  /** A time that the server named also counts for the next visit and for a person who asks. */
+  private waitAfter(failure: unknown) {
     const named = serverDelay(failure);
-    // Only a time that the server named also counts for a person who asks.
     if (named !== undefined)
       this.owner.update((current) =>
         isReady(current) ? { ...current, historyRetryAt: Date.now() + named } : current,
@@ -414,7 +414,7 @@ export class Reading {
         this.owner.update((current) =>
           isReady(current) ? { ...current, workspaceUnavailable: true } : current,
         );
-      const wait = rateLimitDelay(error, REPAIR_MS);
+      const wait = this.waitAfter(error);
       this.details.holdUntil(Date.now() + wait);
       this.detailsFailed = !this.detailsFailed;
       console.warn('[agent.detail] Metadata refresh unavailable.', {
