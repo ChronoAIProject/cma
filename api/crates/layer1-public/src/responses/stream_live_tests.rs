@@ -5,6 +5,9 @@ use layer2_core::sandbox::AgentLiveFragment;
 use layer2_core::sandbox::{AgentStatus, AgentUpdateRecorder, DurableAgentUpdateRecorder};
 use layer2_core::{Authorization, Caller, Capability};
 
+#[path = "output_public_pin_tests.rs"]
+mod output_public_pin_tests;
+
 async fn opening() -> (Open, Agent) {
     let (state, store) = conversation_fixture().await;
     let agent = seeded_agent("agt_live", AgentStatus::Working, 5, Some(3));
