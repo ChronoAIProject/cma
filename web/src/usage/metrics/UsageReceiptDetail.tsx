@@ -1,10 +1,10 @@
 import { AsyncStatus } from '../../ui/AsyncStatus';
 import { useState } from 'react';
 import type { UsageReceipt } from '@cma/client';
-import { useReceiptDownload } from '../../data/usage';
+import { useReceiptDownload } from '../../data/usage/reads';
 import { Button } from '../../ui/Button';
-import { downloadSavedDocument } from '../../documents/savedExport';
-import type { MetricsClient } from './model';
+import { downloadFile } from '../../ui/downloadFile';
+import type { MetricsClient } from '../../api/usage';
 
 type Interval = UsageReceipt['metrics'][number]['intervals'][number];
 const statusLabel: Record<Interval['measurement_status'], string> = {
@@ -70,7 +70,7 @@ export function UsageReceiptDetail({
         setUnavailable(true);
         return;
       }
-      downloadSavedDocument({
+      downloadFile({
         blob: new Blob([JSON.stringify(confirmed, null, 2)], { type: 'application/json' }),
         filename: `cma-usage-receipt-${receipt.from_ms}-r${receipt.revision}.json`,
       });

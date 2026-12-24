@@ -1,12 +1,12 @@
-import { useOperatorReadActions } from '../data/operator';
+import { useOperatorReadActions } from '../data/operator/reads';
 import { useId, useRef, useState } from 'react';
 import type { PlatformSpend, SpendClosure } from '@cma/client';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { ActionButton } from '../ui/actions/ActionButton';
 import { useAsyncAction } from '../ui/actions/useAsyncAction';
 import type { ActionOutcome } from '../ui/actions/types';
-import type { OperatorClient } from './client';
-import { operatorFailure, type OperatorFailure } from './failure';
+import type { OperatorClient } from '../api/operator';
+import { operatorFailure, type OperatorFailure } from '../data/operator/failure';
 import { FailureNotice, Timestamp } from './records';
 import { SpendField } from './SpendField';
 

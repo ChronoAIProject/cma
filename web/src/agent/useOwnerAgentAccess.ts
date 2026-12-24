@@ -1,6 +1,6 @@
 import type { AgentSurfaceProps } from './AgentSurfaceProps';
 import { useDocumentTitle } from '../ui/useDocumentTitle';
-import { agentDisplayTitle } from './presentation';
+import { agentDisplayTitle } from '../api/agentTitle';
 import { feedbackRevision, useMessageFeedback } from './useMessageFeedback';
 import type { AgentResourceState } from './controllerTypes';
 import { useAgentConnectionReadiness } from './connectionReadiness';

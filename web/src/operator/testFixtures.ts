@@ -11,7 +11,7 @@ import type {
   StoredPlatformSettings,
   WarmPoolView,
 } from '@cma/client';
-import type { OperatorClient } from './client';
+import type { OperatorClient } from '../api/operator';
 
 export const now = '2026-09-06T01:00:00Z';
 export const activityRow = (id: string): ActivitySummary => ({

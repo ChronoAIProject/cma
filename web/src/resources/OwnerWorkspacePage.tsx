@@ -3,7 +3,7 @@ import { focusElement } from '../ui/focus/focusElement';
 import { useEffect, useId, useRef } from 'react';
 import type { CmaWebClient } from '../api/client';
 import type { SandboxDetail, WorkspaceDetail } from '../api/types';
-import { agentDisplayTitle } from '../agent/presentation';
+import { agentDisplayTitle } from '../api/agentTitle';
 import { routePath, type AppRoute } from '../routing/routes';
 import { sandboxChildrenAvailable, sandboxUnavailableNotice } from '../sandbox/lifecycle';
 import { workspaceDeletionReason } from '../sandbox/deletionEligibility';

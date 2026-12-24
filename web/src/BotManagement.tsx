@@ -6,7 +6,7 @@ import { accountCan } from './auth/accessPolicy';
 import { lazyRoute } from './routing/lazyRoute';
 import type { AppRoute, BotRoute } from './routing/routes';
 import type { CmaWebClient } from './api/client';
-import { UnavailableView } from './ConsoleViews';
+import { UnavailableView } from './ui/UnavailableView';
 import { QueryIdentity } from './data/queryIdentity';
 
 export function canManageBots(user: User, client: CmaWebClient): boolean {

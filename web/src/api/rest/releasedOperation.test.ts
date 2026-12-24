@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import type * as Wire from '@cma/client';
-import { sandboxCurrentOperationResult } from '../../sandbox/parkedRuntimeUpdate';
+import { sandboxCurrentOperationResult } from '../../vocabulary/parkedRuntimeUpdate';
 import { sandboxLifecycle } from './hierarchy';
 
 const eligibility = { allowed: false, reason: 'not_active' } as const;

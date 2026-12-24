@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { DocumentError, type DocumentsClient } from '../api/documents';
+import { downloadFile } from '../ui/downloadFile';
 import {
-  downloadSavedDocument,
   prepareSavedDocumentExport,
   SavedDocumentAccessError,
   SavedDocumentExportError,
@@ -52,7 +52,7 @@ export function useSavedDocumentExport({
     try {
       const result = await prepareSavedDocumentExport(client, id, viewer, current.signal);
       if (current.signal.aborted) return;
-      downloadSavedDocument(result);
+      downloadFile(result);
       setPhase('started');
       console.info('Saved document export download started.');
     } catch (cause) {

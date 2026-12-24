@@ -1,6 +1,6 @@
 import { useCallback } from 'react';
 import { useCmaClient } from '../api/context';
-import { UnavailableView } from '../ConsoleViews';
+import { UnavailableView } from '../ui/UnavailableView';
 import type { AppRoute } from '../routing/routes';
 import { AgentShareAccept } from './AgentShareAccept';
 

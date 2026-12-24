@@ -7,8 +7,8 @@ import {
 } from '@cma/client';
 import { Button } from '../ui/Button';
 import { Picker } from '../ui/Picker';
-import type { OperatorClient } from './client';
-import { operatorFailure, type OperatorFailure } from './failure';
+import type { OperatorClient } from '../api/operator';
+import { operatorFailure, type OperatorFailure } from '../data/operator/failure';
 import { FailureNotice } from './records';
 import { warmPoolSizeLabel } from './warmPoolLabels';
 import { validPoolNumber, WarmPoolNumber } from './WarmPoolFields';

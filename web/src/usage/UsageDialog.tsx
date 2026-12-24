@@ -1,19 +1,18 @@
 import { useCallback, useContext, useId, useRef, useState } from 'react';
 import type { SandboxStanding } from '@cma/client';
 import { matchesEligibleStanding, SandboxFundingContext } from '../data/sandboxStanding';
-import { SandboxFundingNotice } from './SandboxFundingNotice';
-import { FundingReturn } from './FundingReturn';
+import { FundingReturn, SandboxFundingNotice } from '../funding';
 import { AsyncStatus } from '../ui/AsyncStatus';
-import type { UsageClient } from './client';
+import type { UsageClient } from '../api/usage';
 import { Modal } from '../ui/Modal';
 import { focusTarget } from '../ui/focus';
 import { Button } from '../ui/Button';
 import { MetricsDashboard } from './metrics/MetricsDashboard';
-import { useMeasuredUsage } from '../data/usage';
-import { useUsageSelection } from '../state/usageSelection';
+import { useMeasuredUsage } from '../data/usage/reads';
+import { useUsageSelection } from './useUsageSelection';
 import { UsageAgentPicker } from './UsageAgentPicker';
 import { AccountLimits } from './AccountLimits';
-import { anonymousReportOwner, type UsageReportOwner } from './metrics/reportOwner';
+import { anonymousReportOwner, type UsageReportOwner } from '../data/usage/reportOwner';
 
 export function UsageDialog({
   client,

@@ -1,6 +1,6 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { AgentLifecycleCreateInput } from '../api/client';
-import { useIdentityUncertain } from '../auth/context';
+import { useIdentityUncertain } from '../auth/identity';
 import { discardTaskPrefill, taskPrefillText, TaskPrefillReady } from '../routing/taskPrefill';
 import { hasPendingLifecycleIntent } from './lifecycleIntentStorage';
 import {

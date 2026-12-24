@@ -18,7 +18,7 @@ import '../shell/Tree.css';
 import { Tree } from '../ui/Tree';
 import { useTreeFocus } from '../shell/useTreeFocus';
 import { taskStateMeta, taskStatus, taskWords } from '../shell/taskStatus';
-import { taskTitle } from '../shell/taskTitle';
+import { agentDisplayTitle } from '../api/agentTitle';
 import {
   IconAgentPresetOutline16,
   IconChevronLeftOutline14,
@@ -157,7 +157,7 @@ export function SharedAgentNavigation({
                       level={1}
                       label={
                         page?.titles.get(row.agent_id) ??
-                        taskTitle({
+                        agentDisplayTitle({
                           id: row.agent_id,
                           title: row.title === 'New Agent' ? undefined : row.title,
                         })

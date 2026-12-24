@@ -1,6 +1,6 @@
 import { useContext, useState } from 'react';
 import { AgentInventory, readInventoryView, type InventoryView } from './resources/AgentInventory';
-import { UnavailableView } from './ConsoleViews';
+import { UnavailableView } from './ui/UnavailableView';
 import { useResourceAuthority } from './data/resourceQuery';
 import type { ResourceViewsClient } from './resources/client';
 import {

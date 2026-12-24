@@ -5,7 +5,7 @@ import type { UsageMetricQuantity, UsageMetricSeries } from '@cma/client';
 import { Button } from '../../ui/Button';
 import { Picker } from '../../ui/Picker';
 import { Table, TableCell } from '../../ui/Table';
-import { displayQuantity, metricLabels, metricTime, metricValue } from './model';
+import { displayQuantity, metricLabels, metricTime, metricValue } from '../../data/usage/model';
 
 const strokes = [
   'var(--dsw-alias-brand-primary)',

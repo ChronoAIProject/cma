@@ -4,7 +4,8 @@ import { AGENT_DETAIL, AGENT_TRANSCRIPT } from '../test/agent';
 import { workspaceFixture } from '../test/hierarchy';
 import { conversationFromTranscript, foldAgentEvent, foldLiveEvent } from './conversation';
 import type { AgentResourceState } from './controllerTypes';
-import { agentDisplayTitle, presentAgent } from './presentation';
+import { presentAgent } from './presentation';
+import { agentDisplayTitle } from '../api/agentTitle';
 
 const setup = 'Prepare this empty workspace and wait for the owner.';
 const configuredName = 'Research agent';

@@ -10,8 +10,8 @@ import {
   renderHookWithQueryClient as renderHook,
   renderWithQueryClient as render,
 } from '../test/query';
-import { useUsageSandboxPagination } from '../data/usageSandboxPagination';
-import { useUsageSandboxPage } from '../data/usageMembers';
+import { useUsageSandboxPagination } from '../data/usage/sandboxPagination';
+import { useUsageSandboxPage } from '../data/usage/members';
 import { MetricTable } from '../usage/metrics/MetricTable';
 import { metricRow, reportFixture } from '../usage/metrics/testFixtures';
 import { formatUsageDateTime } from '../usage/metrics/UsageOverviewHeader';

@@ -31,7 +31,7 @@ import { settingsApplyBlock } from '../agent/settingsApplyBlock';
 import { agentInitialized } from '../agent/modelReadiness';
 import type { UploadAttachment } from '../agent/attachments';
 import type { ApprovalDecision } from '../agent/controller';
-import { agentDisplayTitle } from '../agent/presentation';
+import { agentDisplayTitle } from '../api/agentTitle';
 import '../agent/Agent.css';
 import { ArtifactButton } from './ArtifactButton';
 import type { ArtifactPublicationScope } from './artifactRecovery';

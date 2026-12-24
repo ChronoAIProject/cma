@@ -2,7 +2,7 @@ import type { Ref } from 'react';
 import type { UsageMetricReport } from '@cma/client';
 import { Button } from '../../ui/Button';
 import { IconRefreshOutline16 } from '../../ui/icons/IconRefreshOutline16';
-import { displayQuantity, metricValue } from './model';
+import { displayQuantity, metricValue } from '../../data/usage/model';
 import styles from './PersonalOverview.module.css';
 import { sandboxCount } from './sandboxCount';
 

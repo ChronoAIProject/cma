@@ -4,7 +4,13 @@ import { AllocatedResources } from './AllocatedResources';
 import { AllocationHistory } from './AllocationHistory';
 import { Button } from '../../ui/Button';
 import { formatCoverageNotices, formatSourceHealth } from './coverageNotices';
-import { displayQuantity, metricLabels, metricTime, metricValue, type Metric } from './model';
+import {
+  displayQuantity,
+  metricLabels,
+  metricTime,
+  metricValue,
+  type Metric,
+} from '../../data/usage/model';
 
 type Measurement = UsageMetricRow['measured'][Metric];
 export function MetricReading({

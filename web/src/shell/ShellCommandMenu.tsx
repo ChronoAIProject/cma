@@ -1,6 +1,6 @@
 import { startTransition, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { isBotRoute, type AppRoute } from '../routing/routes';
-import { Operations } from '../ConsolePages';
+import { Operations } from '../operator';
 import { gatewayPortalModule } from '../services/GatewayPortalRoute';
 import { lazyRoute } from '../routing/lazyRoute';
 import { RouteContentBoundary, RouteLoading } from '../routing/RouteBoundary';

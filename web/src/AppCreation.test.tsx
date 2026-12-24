@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { App } from './App';
 import './agent/AgentRoutes';
 import { AuthContextProvider } from './auth/context';
+import { tabCleanup } from './tabCleanup';
 import { createMockAuthProvider } from './test/mock';
 import { CmaClientProvider } from './api/context';
 import { AGENT_DETAIL, agentClient } from './test/agent';
@@ -31,7 +32,7 @@ function renderCreationApp(client: ReturnType<typeof agentClient>) {
   const provider = createMockAuthProvider({ initiallyAuthenticated: true });
   const creation = creationClient();
   const draw = (client: ReturnType<typeof agentClient>) => (
-    <AuthContextProvider provider={provider}>
+    <AuthContextProvider tabCleanup={tabCleanup} provider={provider}>
       <CmaClientProvider client={client} creation={creation}>
         <App />
       </CmaClientProvider>
@@ -221,7 +222,10 @@ it('discards a GitHub-waiting task across history, reload, and New agent from an
         : { id, status: 'queued', phase: 'admission', events: [] },
   });
   const app = () => (
-    <AuthContextProvider provider={createMockAuthProvider({ initiallyAuthenticated: true })}>
+    <AuthContextProvider
+      tabCleanup={tabCleanup}
+      provider={createMockAuthProvider({ initiallyAuthenticated: true })}
+    >
       <CmaClientProvider client={client} creation={creationClient()}>
         <App />
       </CmaClientProvider>
@@ -301,7 +305,10 @@ it('discards a GitHub-waiting task across history, reload, and New agent from an
 it('retires the profile-driven Sandbox creation entry from the Agent Manager home', async () => {
   window.history.replaceState({}, '', '/agent-manager');
   render(
-    <AuthContextProvider provider={createMockAuthProvider({ initiallyAuthenticated: true })}>
+    <AuthContextProvider
+      tabCleanup={tabCleanup}
+      provider={createMockAuthProvider({ initiallyAuthenticated: true })}
+    >
       <CmaClientProvider client={agentClient()} creation={creationClient()}>
         <App />
       </CmaClientProvider>
@@ -326,7 +333,10 @@ it('keeps Marketplace profile revisions read-only while creation moves to Agent 
     marketplace: marketplaceClient({ readMarketplace }),
   };
   render(
-    <AuthContextProvider provider={createMockAuthProvider({ initiallyAuthenticated: true })}>
+    <AuthContextProvider
+      tabCleanup={tabCleanup}
+      provider={createMockAuthProvider({ initiallyAuthenticated: true })}
+    >
       <CmaClientProvider client={agentClient()} profiles={profiles} creation={creationClient()}>
         <App />
       </CmaClientProvider>
@@ -342,6 +352,7 @@ it('does not offer Sandbox creation without its distinct capability', async () =
   window.history.replaceState({}, '', '/agent-manager');
   render(
     <AuthContextProvider
+      tabCleanup={tabCleanup}
       provider={createMockAuthProvider({
         initiallyAuthenticated: true,
         capabilities: ['use_own_sandboxes'],
@@ -377,7 +388,10 @@ it('creates the Agent in the Workspace whose row opened New agent', async () => 
     workspaces: [workspace, otherWorkspace],
   };
   render(
-    <AuthContextProvider provider={createMockAuthProvider({ initiallyAuthenticated: true })}>
+    <AuthContextProvider
+      tabCleanup={tabCleanup}
+      provider={createMockAuthProvider({ initiallyAuthenticated: true })}
+    >
       <CmaClientProvider
         client={agentClient({
           createAgentLifecycle,

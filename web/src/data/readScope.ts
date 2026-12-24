@@ -6,8 +6,8 @@ import {
   type UseQueryOptions,
 } from '@tanstack/react-query';
 import { useContext, useEffect, useSyncExternalStore } from 'react';
-import { useAuthenticatedSubject } from '../auth/context';
-import { UsageReportOwnerContext } from '../usage/metrics/reportOwner';
+import { useAuthenticatedSubject } from '../auth/identity';
+import { UsageReportOwnerContext } from './usage/reportOwner';
 import { QueryIdentity, runQueryRead } from './queryIdentity';
 import { resourceScopeId } from './sourceIdentity';
 

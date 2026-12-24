@@ -1,7 +1,7 @@
 import type { NavigationState } from '../shell/navigation';
 import type { AppRoute } from '../routing/routes';
 import type { AssistantReplyPreview } from '../api/replyPreview';
-import { taskTitle } from '../shell/taskTitle';
+import { agentDisplayTitle } from '../api/agentTitle';
 import { activityLabel, agentListAction, agentSignal } from '../shell/treePresentation';
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
@@ -44,7 +44,7 @@ export function TaskCrew({
             type="button"
             key={agent.id}
             className={`task-crew__card ${styles.crewCard}`}
-            aria-label={`${taskTitle(agent)}, ${presentation.label}${presentation.parentNotice ? `, ${presentation.parentNotice}` : ''}`}
+            aria-label={`${agentDisplayTitle(agent)}, ${presentation.label}${presentation.parentNotice ? `, ${presentation.parentNotice}` : ''}`}
             onClick={() => onNavigate({ kind: 'agent', agentId: agent.id })}
           >
             <span className={`task-crew__top ${styles.crewTop}`}>
@@ -68,7 +68,7 @@ export function TaskCrew({
                 </Badge>
               ) : null}
             </span>
-            <strong>{taskTitle(agent)}</strong>
+            <strong>{agentDisplayTitle(agent)}</strong>
             {presentation.parentNotice ? (
               <span className={`task-crew__notice ${styles.crewNotice}`}>
                 {presentation.parentNotice}

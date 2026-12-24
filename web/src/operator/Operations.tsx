@@ -6,20 +6,21 @@ import { focusElement } from '../ui/focus/focusElement';
 import { Tab, TabList, TabPanel, Tabs, resolveTabSelection } from '../ui/Tabs';
 import { useDocumentTitle } from '../ui/useDocumentTitle';
 import type { Capability } from '../auth/types';
-import type { OperatorClient } from './client';
+import type { OperatorClient } from '../api/operator';
 import { Sandboxes } from './Sandboxes';
 import { RuntimeDiagnostics } from './RuntimeDiagnostics';
 import { PlatformSettingsPage } from './PlatformSettingsPage';
 import { Activity } from './Activity';
 import { activityView, operatorViews } from './capabilities';
-import { defaultSelection, type MetricsClient } from '../usage/metrics/model';
+import { defaultSelection } from '../data/usage/model';
+import type { MetricsClient } from '../api/usage';
 import { QueryIdentity, type QueryAuthority } from '../data/queryIdentity';
-import { prefetchUsageReport } from '../data/usageReport';
+import { prefetchUsageReport } from '../data/usage/report';
 import {
   anonymousReportOwner,
   UsageReportOwnerContext,
   type UsageReportOwner,
-} from '../usage/metrics/reportOwner';
+} from '../data/usage/reportOwner';
 import './Operations.css';
 import styles from './Operations.module.css';
 

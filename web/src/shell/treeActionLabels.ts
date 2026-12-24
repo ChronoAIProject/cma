@@ -1,7 +1,7 @@
-import { agentDisplayTitle } from '../agent/presentation';
+import { agentDisplayTitle } from '../api/agentTitle';
 import { sandboxChildStatus } from '../sandbox/lifecycle';
-import { sandboxHasParkedRuntimeUpdate } from '../sandbox/parkedRuntimeUpdate';
-import { sandboxStatusPresentation } from '../sandbox/presentation';
+import { sandboxHasParkedRuntimeUpdate } from '../vocabulary/parkedRuntimeUpdate';
+import { sandboxStatusPresentation } from '../vocabulary/sandboxStatus';
 import { statusLabel } from '../vocabulary/status';
 import { taskPresentation } from './taskPresentation';
 import type { TreeProps } from './treeTypes';

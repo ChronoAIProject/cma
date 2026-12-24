@@ -6,10 +6,11 @@ import { Button } from '../../ui/Button';
 import { OwnerAllocationTable } from './OwnerAllocationTable';
 import { OwnerAllocationName, ownerAllocationText } from './OwnerAllocationName';
 import { MetricsNotice } from './MetricsNotice';
-import { displayQuantity, type Metric, type MetricsClient } from './model';
+import { displayQuantity, type Metric } from '../../data/usage/model';
+import type { MetricsClient } from '../../api/usage';
 import { sandboxCount } from './sandboxCount';
-import { invalidatesUsageReport, type MetricsFailure } from './failure';
-import { useOwnerAllocations } from '../../data/usage';
+import { invalidatesUsageReport, type MetricsFailure } from '../../data/usage/failure';
+import { useOwnerAllocations } from '../../data/usage/reads';
 import { allocationCoverage } from './allocationCoverage';
 import { AllocationCoverageNote } from './AllocationCoverageStatus';
 

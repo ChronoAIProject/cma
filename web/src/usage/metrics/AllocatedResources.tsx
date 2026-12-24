@@ -1,6 +1,6 @@
 import type { UsageMetricRow } from '@cma/client';
 import { AllocationHistory } from './AllocationHistory';
-import { displayQuantity, metricValue } from './model';
+import { displayQuantity, metricValue } from '../../data/usage/model';
 
 /** Period totals lead; current capacity is a separate, explicitly labelled snapshot. */
 export function AllocatedResources({

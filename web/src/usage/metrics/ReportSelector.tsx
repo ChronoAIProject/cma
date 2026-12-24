@@ -6,10 +6,11 @@ import { Button } from '../../ui/Button';
 import { IconChevronDownOutline14 } from '../../ui/icons/IconChevronDownOutline14';
 import { Input } from '../../ui/Input';
 import { Picker } from '../../ui/Picker';
-import { useUsageReport } from '../../data/usageReport';
-import { useUsageResourceOptions } from '../../data/usageMembers';
+import { useUsageReport } from '../../data/usage/report';
+import { useUsageResourceOptions } from '../../data/usage/members';
 import { MetricsNotice } from './MetricsNotice';
-import type { MetricsClient, Selection } from './model';
+import type { Selection } from '../../data/usage/model';
+import type { MetricsClient } from '../../api/usage';
 import { resourceLabelKey, useSelectedResourceLabel } from './selectedResourceLabel';
 import styles from './MetricFilters.module.css';
 

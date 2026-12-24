@@ -6,7 +6,7 @@ import { TableCell } from '../../ui/Table';
 import { UsageIdentity } from './UsageIdentity';
 import { AllocationCoverageStatus } from './AllocationCoverageStatus';
 import { usageRowStatusPresentation } from './lifecyclePresentation';
-import { displayQuantity, metricTime, metricValue, type Metric } from './model';
+import { displayQuantity, metricTime, metricValue, type Metric } from '../../data/usage/model';
 import { sandboxRowBaseName, sandboxRowIdentity } from './sandboxRowIdentity';
 
 export function UsageInventoryRow({

@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { App } from './App';
 import { CmaClientProvider } from './api/context';
 import { AuthContextProvider } from './auth/context';
+import { tabCleanup } from './tabCleanup';
 import type { AuthProvider, AuthState } from './auth/types';
 import { gatewayPortalModule } from './services/GatewayPortalRoute';
 import { agentClient } from './test/agent';
@@ -48,7 +49,7 @@ it('loads Gateway code during a held account check, gates its reads, and defers 
   vi.stubGlobal('fetch', fetcher);
   const show = () =>
     render(
-      <AuthContextProvider provider={provider}>
+      <AuthContextProvider tabCleanup={tabCleanup} provider={provider}>
         <CmaClientProvider client={agentClient()}>
           <App />
         </CmaClientProvider>

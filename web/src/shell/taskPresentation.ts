@@ -1,6 +1,6 @@
 import type { AgentSummary, SandboxSummary } from '../api/types';
-import { sandboxStatusPresentation } from '../sandbox/presentation';
-import { sandboxHasParkedRuntimeUpdate } from '../sandbox/parkedRuntimeUpdate';
+import { sandboxStatusPresentation } from '../vocabulary/sandboxStatus';
+import { sandboxHasParkedRuntimeUpdate } from '../vocabulary/parkedRuntimeUpdate';
 import { observedTaskStatus, taskWords, type TaskStatus, type CurrentTask } from './taskStatus';
 
 export type EnvironmentTaskGroup =

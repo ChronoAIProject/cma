@@ -1,7 +1,7 @@
 import pageStyles from './SandboxPage.module.css';
 import { useState } from 'react';
 import type { SandboxDetail } from '../api/types';
-import { agentDisplayTitle } from '../agent/presentation';
+import { agentDisplayTitle } from '../api/agentTitle';
 import type { SkillSummary } from '../agent/SkillsSettings';
 import type { AppRoute } from '../routing/routes';
 import { ResourceLink } from '../resources/ResourceLink';

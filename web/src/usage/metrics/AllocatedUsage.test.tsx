@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError } from '@cma/client';
 import { MetricsDashboard } from './MetricsDashboard';
-import { defaultSelection, metricLabels, type Selection } from './model';
+import { defaultSelection, metricLabels, type Selection } from '../../data/usage/model';
 import { metricRow, metricsClient, reportFixture } from './testFixtures';
 
 afterEach(() => vi.useRealTimers());

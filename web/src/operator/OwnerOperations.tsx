@@ -1,7 +1,7 @@
 import { useContext, useId, useState } from 'react';
 import { ApiError, type ActivityRequest } from '@cma/client';
 import type { Capability } from '../auth/types';
-import { useOwnerRequests } from '../data/ownerOperations';
+import { useOwnerRequests } from '../data/operator/ownerOperations';
 import { QueryIdentity } from '../data/queryIdentity';
 import { useReadScope } from '../data/readScope';
 import { AsyncStatus } from '../ui/AsyncStatus';
@@ -13,7 +13,7 @@ import {
   IconRefreshOutline16,
 } from '../ui/icons';
 import { Skeleton } from '../ui/Skeleton';
-import type { OperatorClient } from './client';
+import type { OperatorClient } from '../api/operator';
 import { OwnerQuota } from './OwnerQuota';
 import styles from './OwnerOperations.module.css';
 

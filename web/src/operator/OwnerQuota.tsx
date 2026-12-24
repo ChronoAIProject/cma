@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { ApiError, type OwnerSandboxQuota } from '@cma/client';
-import { useOwnerQuota } from '../data/ownerOperations';
+import { useOwnerQuota } from '../data/operator/ownerOperations';
 import { invalidateToasts, publishToast, setToastScope } from '../state/toasts';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { Button } from '../ui/Button';
@@ -10,7 +10,7 @@ import { fieldState } from '../ui/forms/fieldBinding';
 import { Input } from '../ui/Input';
 import { Modal } from '../ui/Modal';
 import { Skeleton } from '../ui/Skeleton';
-import type { OperatorClient } from './client';
+import type { OperatorClient } from '../api/operator';
 import { MAX_SANDBOX_LIMIT } from './scalarSettings';
 import styles from './OwnerOperations.module.css';
 

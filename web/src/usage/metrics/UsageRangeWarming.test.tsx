@@ -2,12 +2,12 @@ import { act } from '@testing-library/react';
 import { renderHookWithQueryClient as renderHook } from '../../test/query';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError } from '@cma/client';
-import { defaultSelection, type Selection } from './model';
+import { defaultSelection, type Selection } from '../../data/usage/model';
 import { metricsClient, reportFixture } from './testFixtures';
-import { useUsageReport } from '../../data/usageReport';
-import { useWarmUsageRanges } from '../../data/warmUsageRanges';
-import { reportRequest } from './reportRequests';
-import type { LatestUsageMetricView } from './latest';
+import { useUsageReport } from '../../data/usage/report';
+import { useWarmUsageRanges } from '../../data/usage/warmRanges';
+import { reportRequest } from '../../data/usage/reportRequests';
+import type { LatestUsageMetricView } from '../../data/usage/latest';
 
 const owner = { principal: 'owner-1', cacheKey: 'warming-epoch' };
 const flush = () => act(async () => {});

@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError, type Launch, type TriggerPreview } from '@cma/client';
 import { AuthContextProvider, useAuth } from '../auth/context';
+import { tabCleanup } from '../tabCleanup';
 import { PUBLIC_PREVIEW, PUBLIC_RECORD, PUBLIC_USER, publicClient } from '../test/public';
 import { PublicJourney } from './PublicJourney';
 import { createIntent, readIntent, writeIntent } from './intent';
@@ -66,7 +67,7 @@ function setup(client = publicClient(), remountOwner = true) {
   }
   const tree = (shown = true) => (
     <StrictMode>
-      <AuthContextProvider provider={provider}>
+      <AuthContextProvider tabCleanup={tabCleanup} provider={provider}>
         <Journey shown={shown} />
       </AuthContextProvider>
     </StrictMode>

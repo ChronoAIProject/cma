@@ -5,9 +5,9 @@ import {
 } from '../../test/query';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError, ProtocolError, TransportError } from '@cma/client';
-import { defaultSelection, type Selection } from './model';
+import { defaultSelection, type Selection } from '../../data/usage/model';
 import { asOf, metricRow, metricsClient, reportFixture } from './testFixtures';
-import { useUsageReport } from '../../data/usageReport';
+import { useUsageReport } from '../../data/usage/report';
 import { MetricsDashboard } from './MetricsDashboard';
 
 const flush = () => act(async () => {});

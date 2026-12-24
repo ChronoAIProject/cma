@@ -2,10 +2,10 @@ import { act, waitFor } from '@testing-library/react';
 import { renderHookWithQueryClient as renderHook } from '../../test/query';
 import { afterEach, expect, it, vi } from 'vitest';
 import { Cma, type UsageMetricQuery } from '@cma/client';
-import { defaultSelection, metricQuery, type Range, type Selection } from './model';
+import { defaultSelection, metricQuery, type Range, type Selection } from '../../data/usage/model';
 import { reportFixture } from './testFixtures';
-import { useUsageReport } from '../../data/usageReport';
-import type { LatestMetricsClient } from './latest';
+import { useUsageReport } from '../../data/usage/report';
+import type { LatestMetricsClient } from '../../data/usage/latest';
 
 afterEach(() => {
   vi.useRealTimers();

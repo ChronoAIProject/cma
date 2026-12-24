@@ -6,13 +6,14 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { createClient } from '@cma/client';
 import { App } from './App';
 import { AuthContextProvider } from './auth/context';
+import { tabCleanup } from './tabCleanup';
 import { createMockAuthProvider } from './test/mock';
 import { createNyxidAuthProvider } from './auth/nyxid';
 import { CmaClientProvider } from './api/context';
 import { createRestWebClient } from './api/rest';
 import { createProfileViewsClient } from './api/profiles';
 import { createCreationClient } from './api/creation';
-import { createOperatorClient } from './operator/client';
+import { createOperatorClient } from './api/operator';
 import { createTriggerPublisherClient } from './trigger-publisher/client';
 import { createPublicClient } from './public/client';
 import { agentClient } from './test/agent';
@@ -44,7 +45,7 @@ it('keeps the public landing outside the auth gate and admits only the explicit 
   const provider = createMockAuthProvider();
   const view = render(
     <StrictMode>
-      <AuthContextProvider provider={provider}>
+      <AuthContextProvider tabCleanup={tabCleanup} provider={provider}>
         <CmaClientProvider client={agentClient()} publicClient={visitor}>
           <App />
         </CmaClientProvider>
@@ -173,7 +174,7 @@ it.each(
       const before = requests.length;
       const view = render(
         <StrictMode>
-          <AuthContextProvider provider={createNyxidAuthProvider()}>
+          <AuthContextProvider tabCleanup={tabCleanup} provider={createNyxidAuthProvider()}>
             <CmaClientProvider
               client={createRestWebClient(sdk)}
               profiles={createProfileViewsClient(sdk)}

@@ -1,5 +1,5 @@
 import { useCallback, useId, useMemo, useRef, useState } from 'react';
-import { metricQuery, type Selection } from './model';
+import { metricQuery, type Selection } from '../../data/usage/model';
 import { invalidLocalBoundary, syncedRangeValue } from './CustomRangeFields';
 
 export type DraftUpdater = Selection | ((current: Selection) => Selection);

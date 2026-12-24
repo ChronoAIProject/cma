@@ -1,10 +1,10 @@
 import { useContext } from 'react';
 import type { Capability } from '../auth/types';
 import { QueryIdentity } from '../data/queryIdentity';
-import { useUsageFilterOptions } from '../data/usageMembers';
-import { userOption } from '../usage/metrics/FilterOptionPickerUser';
+import { useUsageFilterOptions } from '../data/usage/members';
+import { userOption } from '../usage';
 import { OwnerOperations } from './OwnerOperations';
-import type { OperatorClient } from './client';
+import type { OperatorClient } from '../api/operator';
 import styles from './OwnerPanel.module.css';
 
 export function OwnerPanel({

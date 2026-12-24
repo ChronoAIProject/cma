@@ -1,7 +1,8 @@
 import { createHash, webcrypto } from 'node:crypto';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { DocumentSource, DocumentView } from '../api/documents';
-import { downloadSavedDocument, prepareSavedDocumentExport } from './savedExport';
+import { downloadFile } from '../ui/downloadFile';
+import { prepareSavedDocumentExport } from './savedExport';
 import { savedDocumentExportEnabled } from './savedExportFeature';
 
 const id = `doc_${'b'.repeat(32)}`;
@@ -202,7 +203,7 @@ it.each([false, true])('releases object URLs and anchors when click fails = %s',
     expect(this.href).toBe('blob:synthetic-export');
     if (fail) throw new Error('Download failed');
   });
-  const run = () => downloadSavedDocument({ blob, filename: 'document-example-r3.json' });
+  const run = () => downloadFile({ blob, filename: 'document-example-r3.json' });
   if (fail) expect(run).toThrow('Download failed');
   else run();
   expect(createObjectURL).toHaveBeenCalledExactlyOnceWith(blob);
