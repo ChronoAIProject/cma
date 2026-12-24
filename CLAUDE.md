@@ -521,7 +521,7 @@ selects the Web track. See [the frontend design system](web/design/SYSTEM.md).
 | M0 live once B1 wires the checks into required Web CI | ESLint and application TypeScript | `npm run lint` and `npm run typecheck` run in the required Web workflow. |
 | M0 live once B2 wires the guard into required Web CI | CSS boundary guard | `web/scripts/css-boundaries.mjs` checks the non-module stylesheet count, module selectors and composition, and label tokens in borders and outlines. |
 | M4 phased | Full data-layer lint | Import direction, client construction, network APIs, and polling ownership. |
-| M5 phased | Route-table validation | Route round-trip tests and browser history ownership. |
+| Live with the router switch | Route validation | Round-trip tests for every address, and lint that keeps history access within `routing/`. |
 | M6 phased | Visual lint, design coverage, and Playwright PR smoke | Layout rules R1–R7, the `web/design/coverage.json` inventory and reference checks, and a required smoke project. |
 
 1. **Layers.** Keep domain-free primitives in `web/src/ui/`. Keep feature kits in
@@ -550,9 +550,17 @@ selects the Web track. See [the frontend design system](web/design/SYSTEM.md).
    Keep transport authorization independent of tab focus. M4 adds the full
    data-layer lint rules and polling-site checks.
 
-4. **Routes.** M5 moves pages, aliases, and shareable search and hash state
-   into `routing/table.ts`. Keep browser history writes within `routing/` as
-   routes migrate. M5 adds history lint and route-table round-trip tests.
+4. **Routes.** TanStack Router owns addresses and search values.
+   `web/src/routing/routes.ts` declares every route with its title and without its
+   component. `web/src/pages.ts` connects routes to pages once pages read their own
+   parameters. New code navigates with the router's links and hooks and reads the
+   address through the router. Only `web/src/routing/history.ts` touches the browser
+   history. It replaces old addresses in place and takes share tokens out of the
+   address before the router reads it. Ask before leaving unsaved work through
+   `web/src/routing/navigationGuard.ts`, not with `useBlocker`, which asks once for
+   each editor. Never run a second router beside this one. A new page needs a route
+   and a round-trip test of its address. One pull request replaces the current
+   router; until then, add no new route helper to it.
 
 5. **Prototype first.** Review new route and state prototypes outside the
    repository. Publish the approved reference with or before implementation
