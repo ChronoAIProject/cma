@@ -607,7 +607,7 @@ describe('a message that was not answered before a rollback', () => {
     earlierVersion().refused(message.id);
     const { messages } = open().read();
     expect(messages).toEqual([{ ...message, from: undefined }, refused]);
-    expect(messages[1]!.from).toEqual(from);
+    expect(messages[1]).toHaveProperty('from', from);
   });
 });
 

@@ -1,7 +1,7 @@
 import { attachmentMessage } from '../attachments';
 import { acceptDraftCommand, readAgentDraft } from '../draftStorage';
 import { earlierMessages, type RecordPlace } from './earlierMessages';
-import { commandOf, type InputMessage, type SavedInput } from './input';
+import { commandOf, type Delivery, type InputMessage, type SavedInput } from './input';
 import { copyIsGone, mayHaveArrived, writeOlderRecords } from './olderRecords';
 
 export interface SavedMessages {
@@ -76,8 +76,8 @@ function emptyMessageBox({ user, agent, storage }: RecordPlace, messages: readon
 function neverRepeated(message: InputMessage): InputMessage {
   if (!message.request || !message.from || !mayHaveArrived(message)) return message;
   // Nobody can ask the server about this one. The conversation can still show it, by its place.
-  if (message.request.kind === 'interrupt')
-    return { ...message, delivery: { phase: 'unknown', because: 'not-recorded' } };
+  const unknown: Delivery = { phase: 'unknown', because: 'not-recorded' };
+  if (message.request.kind === 'interrupt') return { ...message, delivery: unknown };
   return { ...message, from: undefined };
 }
 
