@@ -212,7 +212,7 @@ class ReleaseTagTests(unittest.TestCase):
         self.git("push", "--quiet", str(remote), self.commit + ":refs/heads/develop")
         calls = []
         def runner(args, **kwargs):
-            calls.append(args)
+            calls.append((args, kwargs["input"]))
             return subprocess.run([str(remote) if arg == REMOTE else arg for arg in args], **kwargs)
         def publish(row, oid=None):
             # Write the object into the remote only, then forget it locally.
@@ -248,11 +248,11 @@ class ReleaseTagTests(unittest.TestCase):
             self.assertEqual(store.list("web"), [value])
         self.assertEqual(github.call_count, 2)
         self.assertTrue(all(c.args[0][-1].endswith("/matching-refs/tags/cma-web/pending/v") for c in github.call_args_list))
-        fetches = [args for args in calls if "fetch" in args]
-        self.assertEqual(len(fetches), 1)
-        self.assertEqual(fetches[0][-2:], [REMOTE, row["ref"]])
+        (fetch, data), = [(args, data) for args, data in calls if "fetch" in args]
+        self.assertEqual(fetch[-2:], ["--stdin", REMOTE])
+        self.assertEqual(data, (row["ref"] + "\n").encode())
         for option in ("--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "credential.helper="):
-            self.assertIn(option, fetches[0])
+            self.assertIn(option, fetch)
         self.assertEqual(self.git("for-each-ref"), "")
         self.assertFalse((self.root / ".git" / "FETCH_HEAD").exists())
         for item in (unrelated, forged):
@@ -279,7 +279,7 @@ class ReleaseTagTests(unittest.TestCase):
                 calls.clear()
                 api = GitHub("fixture", local_tags=LocalTags(self.root, remote=REMOTE, runner=runner))
                 api.preload_tags([item])
-                self.assertEqual(len([args for args in calls if "fetch" in args]), expected)
+                self.assertEqual(len([args for args, _ in calls if "fetch" in args]), expected)
                 with patch.object(api, "runner", return_value=Mock(returncode=0, stdout=json.dumps({"sha": absent}))) as github:
                     self.assertEqual(api.request("git/tags/" + absent), {"sha": absent})
                 github.assert_called_once()
@@ -287,7 +287,7 @@ class ReleaseTagTests(unittest.TestCase):
         calls.clear()
         api = GitHub("fixture", local_tags=LocalTags(self.root, remote=REMOTE, runner=runner))
         api.preload_tags([row])
-        self.assertEqual([args for args in calls if "fetch" in args], [])
+        self.assertEqual([args for args, _ in calls if "fetch" in args], [])
         self.assertNotIn(row["object"]["sha"], api._tags)
 
 
