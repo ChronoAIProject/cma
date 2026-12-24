@@ -37,7 +37,7 @@ export interface AsyncActionHandle {
 
 export type ActionButtonProps = Omit<
   ComponentProps<typeof Button>,
-  'onClick' | 'disabled' | 'aria-disabled' | 'aria-busy' | 'type'
+  'onClick' | 'disabled' | 'held' | 'aria-disabled' | 'aria-busy' | 'type'
 > & {
   readonly action: AsyncActionHandle;
   readonly operation?: 'execute' | 'reconcile';

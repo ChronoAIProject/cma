@@ -1,4 +1,4 @@
-import type { ComponentPropsWithRef, ReactNode } from 'react';
+import type { ComponentPropsWithRef, MouseEvent, ReactNode } from 'react';
 import {
   Button as AriaButton,
   type ButtonProps as AriaButtonProps,
@@ -41,7 +41,16 @@ interface ButtonProps extends Omit<ComponentPropsWithRef<'button'>, 'className'>
    * controls, documented in Web_Style 2026-11-05.
    */
   readonly placement?: string;
+  /**
+   * Refuse the press for now, such as until an answer is here or a value is confirmed again. The
+   * button keeps the keyboard focus, which `disabled` would take away, and a screen reader still
+   * finds it. This is the only way to do that; `aria-disabled` alone does not refuse anything.
+   */
+  readonly held?: boolean;
 }
+
+/** A submit button would send its form, also when the user presses Enter in a field. */
+const refusePress = (event: MouseEvent) => event.preventDefault();
 
 export function Button({
   children,
@@ -50,6 +59,7 @@ export function Button({
   icon,
   placement,
   type = 'button',
+  held = false,
   ...rest
 }: ButtonProps) {
   /*
@@ -60,7 +70,12 @@ export function Button({
   const iconOnly = icon != null && children == null;
 
   return (
-    <button type={type} className={buttonClassName(variant, size, iconOnly, placement)} {...rest}>
+    <button
+      type={type}
+      className={buttonClassName(variant, size, iconOnly, placement)}
+      {...rest}
+      {...(held && { 'aria-disabled': true, onClick: refusePress })}
+    >
       {icon == null ? null : (
         <span className={`button__icon ${styles['button__icon']}`} aria-hidden="true">
           {icon}
@@ -77,12 +92,24 @@ interface PressButtonProps extends Omit<AriaButtonProps, 'render' | 'className'>
   readonly size?: ButtonSize;
   readonly title?: string;
   readonly busy?: boolean;
+  /** As for `Button`. */
+  readonly held?: boolean;
 }
 
-export function PressButton({ placement, variant, size, title, busy, ...props }: PressButtonProps) {
+export function PressButton({
+  placement,
+  variant,
+  size,
+  title,
+  busy,
+  held = false,
+  isDisabled,
+  ...props
+}: PressButtonProps) {
   return (
     <AriaButton
       {...props}
+      isDisabled={held || isDisabled}
       className={placement}
       render={({ className, ...buttonProps }) => (
         <Button
@@ -91,6 +118,9 @@ export function PressButton({ placement, variant, size, title, busy, ...props }:
           size={size}
           placement={className}
           title={title}
+          held={held}
+          // React Aria gives no press event now, but the button has to stay in reach.
+          {...(held && { disabled: isDisabled })}
           aria-busy={busy}
         />
       )}
