@@ -4,6 +4,7 @@ import { createRequestCancellation, createClient } from '@cma/client';
 import { Button } from '../ui/Button';
 import { useAuth } from './context';
 import { useLocalActionMutation } from '../data/localActionMutation';
+import { endSignIn } from '../state/signIn';
 import './SandboxCredentialSetup.css';
 
 export function SandboxCredentialSetup({
@@ -44,6 +45,7 @@ export function SandboxCredentialSetup({
     setBlocked(popup.current === null);
     if (popup.current !== null) {
       popup.current.opener = null;
+      endSignIn();
       popup.current.location.href = login;
       setOpened(true);
     }
@@ -62,6 +64,8 @@ export function SandboxCredentialSetup({
           setError('Sign in with the same CMA account that made this request.');
           return;
         }
+        // The sign-in in the other window has replaced the one this page started with.
+        endSignIn();
         // Identity matches; only the subsequent command can prove credential readiness.
         onChecked(owner);
       } catch {

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { capabilitiesFrom, createNyxidAuthProvider, handleFor, legalTermsFrom } from './nyxid';
 import { SignOutConfirmationRequired } from './types';
 import { SIGN_OUT_NOTICE_KEY } from './signOutNotice';
+import { currentSignIn } from '../state/signIn';
 
 /**
  * The identity adapter decides what the whole app believes about who is
@@ -226,6 +227,39 @@ describe('the identity adapter', () => {
   });
 });
 
+describe('the marker of the sign-in', () => {
+  it.each([
+    ['the person is signed in', () => jsonResponse(200, { authenticated: true, subject: '76fe' })],
+    ['CMA is not available', () => jsonResponse(503, { code: 'identity_unavailable' })],
+    ['CMA cannot be reached', () => Promise.reject(new TypeError('Failed to fetch'))],
+  ])('stays when %s', async (_, answer) => {
+    const signIn = currentSignIn();
+    stubFetch(answer);
+    await createNyxidAuthProvider().current();
+    expect(currentSignIn()).toBe(signIn);
+  });
+
+  it.each([
+    ['401', () => jsonResponse(401, { authenticated: false })],
+    ['403', () => jsonResponse(403, {})],
+    ['no subject', () => jsonResponse(200, { authenticated: true })],
+  ])('changes when CMA answers signed out with %s', async (_, answer) => {
+    const signIn = currentSignIn();
+    stubFetch(answer);
+    await createNyxidAuthProvider().current();
+    expect(currentSignIn()).not.toBe(signIn);
+  });
+
+  it('changes when a sign-in starts', async () => {
+    const assign = vi.fn();
+    vi.stubGlobal('location', { ...window.location, assign });
+    const signIn = currentSignIn();
+    await createNyxidAuthProvider().signIn('/agents/a1');
+    expect(assign).toHaveBeenCalledOnce();
+    expect(currentSignIn()).not.toBe(signIn);
+  });
+});
+
 describe('silent sign-in', () => {
   function stubLocation(pathname: string, search = '', hash = '') {
     const replace = vi.fn();
@@ -259,7 +293,10 @@ describe('silent sign-in', () => {
 
   it('asks the provider without interaction and returns to the opened Agent', async () => {
     const { replace } = stubLocation('/agents/agt_88faf0ed');
-    expect((await anonymous()).signInSilently?.()).toBe(true);
+    const provider = await anonymous();
+    const signIn = currentSignIn();
+    expect(provider.signInSilently?.()).toBe(true);
+    expect(currentSignIn()).not.toBe(signIn);
     expect(replace).toHaveBeenCalledWith(
       '/auth/login?return_to=%2Fagents%2Fagt_88faf0ed&prompt=none',
     );
@@ -330,7 +367,9 @@ describe('silent sign-in', () => {
     expect(localStorage.getItem(SIGN_OUT_NOTICE_KEY)).toBeNull();
     expect(assign).not.toHaveBeenCalled();
     expect(complete).toBeTypeOf('function');
+    const signIn = currentSignIn();
     complete?.();
+    expect(currentSignIn()).not.toBe(signIn);
     expect(localStorage.getItem(SIGN_OUT_NOTICE_KEY)).toMatch(/^[0-9a-f-]{36}$/);
     expect(assign).toHaveBeenCalledWith('/');
     expect(provider.signInSilently?.()).toBe(false);

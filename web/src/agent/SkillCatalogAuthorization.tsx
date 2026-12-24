@@ -9,6 +9,7 @@ import {
 } from '../auth/serviceAuthorization';
 import { useCommand } from '../data/command';
 import { routePath } from '../routing/routes';
+import { endSignIn } from '../state/signIn';
 import { ActionButton } from '../ui/actions/ActionButton';
 import { useAsyncAction } from '../ui/actions/useAsyncAction';
 
@@ -62,7 +63,11 @@ function AuthorizationAction({ agentId, owner }: AuthorizationProps) {
     <>
       {outcome?.kind === 'rejected' ? (
         <p>
-          {failure} Try again or <a href={signInPath(returnTo)}>sign in again</a>.
+          {failure} Try again or{' '}
+          <a href={signInPath(returnTo)} onClick={endSignIn}>
+            sign in again
+          </a>
+          .
         </p>
       ) : null}
       <ActionButton variant="primary" action={{ ...action, canRun: action.canRun && !navigating }}>
