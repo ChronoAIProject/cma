@@ -34,7 +34,6 @@ import './styles/scrollbar.css';
 import './styles/shiki.css';
 import './styles/base.css';
 import './styles/components.css';
-import './AppError.css';
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Presence } from './ui/Presence';
 import { IdentityNotice, IdentityError } from './auth/IdentityNotice';
