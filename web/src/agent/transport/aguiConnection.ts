@@ -4,7 +4,7 @@ import type { Connection, History, LoadedPart, StreamFact } from '../live/connec
 import type { ReadyAgent } from '../loadAgent';
 import { HydrationEvents, type StreamPosition } from '../mergeHydration';
 import type { ConversationState } from '../model';
-import { refreshConversation } from '../reopenAgent';
+import { refreshConversation } from '../refreshConversation';
 import type { AgentV2Session } from './client';
 import { loadAguiAgent } from './loadAgui';
 import { readAgentDetails } from './projections';
@@ -58,8 +58,8 @@ export function aguiConnection(
   };
   return {
     answer: events,
-    async load({ signal, place, parts, onChecked }, show) {
-      if (parts) hydration.reset();
+    async load({ signal, place, parts, anew, onChecked }, show) {
+      if (anew) hydration.reset();
       await account?.authorizeLoad(signal);
       onChecked?.();
       const part = (
@@ -69,6 +69,7 @@ export function aguiConnection(
         details: { detail: ready.detail, workspace: ready.workspace },
         history,
         streamable: ready.replayReady === true,
+        failure: ready.historyFailure,
         change(current, held) {
           if (held === 'complete')
             return refreshConversation(current, { durableEvents: [], ...ready });
@@ -107,8 +108,7 @@ export function aguiConnection(
           report({ type: 'accepted' });
         },
         onEvent(event) {
-          signal.throwIfAborted();
-          onEvent(event);
+          if (!signal.aborted) onEvent(event);
         },
       });
     },

@@ -2,6 +2,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { accepted, harness } from './controller.fixture';
 import { IdentityChangedError, isIdentityChanged } from './identity';
 import { agentTransportJournal, clearAgentTransport } from './journal';
+import { anotherSession } from './anotherSession.fixture';
 
 beforeEach(() => sessionStorage.clear());
 
@@ -50,7 +51,7 @@ it('bounds 200 Send sessions to one input lane while background and Cancel remai
   reads[3]!.resolve('alice');
   await sends;
   expect(acceptedInput).toHaveBeenCalledTimes(200);
-  const recovery = sessions[0]!.forSnapshotRefresh().recover(acceptedInput);
+  const recovery = anotherSession(sessions[0]!).recover(acceptedInput);
   await vi.waitFor(() => expect(reads).toHaveLength(5));
   reads[4]!.resolve('alice');
   await recovery;

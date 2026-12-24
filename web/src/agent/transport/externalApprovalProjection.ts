@@ -7,6 +7,9 @@ import type { ConversationState } from '../model';
 import type { ExternalApprovalRequest } from '../externalApproval';
 import { orderEntries } from '../chronology';
 
+/** Nothing may be reviewed as long as the rules are not known. */
+export const noReviews: ExternalApprovalProjection = { supported: false, canReview: false };
+
 export function sameApprovalProjection(
   left: ExternalApprovalProjection | undefined,
   right: ExternalApprovalProjection,

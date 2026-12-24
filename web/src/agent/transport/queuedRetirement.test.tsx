@@ -11,6 +11,7 @@ import {
   status,
   unavailable,
 } from './queuedReconciliation.fixture';
+import { anotherSession } from './anotherSession.fixture';
 
 const identityChanged = () => false;
 const advance = () => act(() => vi.advanceTimersByTimeAsync(0));
@@ -275,7 +276,7 @@ it('settles only the current exact removal and preserves recovery for replaced r
 it('retires quiet commands from all stores while cumulative admission still wakes discovery', async () => {
   const h = reconciliationHarness();
   const tracker = new QueuedCommandTracker(h.session, 0);
-  const snapshotSession = h.session.forSnapshotRefresh();
+  const snapshotSession = anotherSession(h.session);
   const signal = new AbortController().signal;
   const observe = () => tracker.observe(signal, () => false, identityChanged);
   h.command.mockImplementation(async (id) => json(status(id, id === 1 ? 'expired' : 'completed')));

@@ -19,7 +19,6 @@ interface StopCommandOptions extends Pick<
   | 'keys'
   | 'setPending'
   | 'setActionError'
-  | 'setReplayRevision'
   | 'setRequestRevision'
   | 'reload'
   | 'options'
@@ -64,7 +63,6 @@ export function useStopCommands({
   keys,
   setPending,
   setActionError,
-  setReplayRevision,
   setRequestRevision,
   reload,
   options,
@@ -151,10 +149,7 @@ export function useStopCommands({
       if (takeover && !explained) throw error;
       return 'requested';
     } finally {
-      if (release()) {
-        setRequestRevision((value) => value + 1);
-        if (session === undefined) setReplayRevision((value) => value + 1);
-      }
+      if (release()) setRequestRevision((value) => value + 1);
     }
   };
 

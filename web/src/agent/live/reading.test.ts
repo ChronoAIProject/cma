@@ -1,0 +1,324 @@
+import { ApiError, TransportError } from '@cma/client';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { deferred } from '../../data/testing/deferred.test-support';
+import { AGENT_DETAIL } from '../../test/agent';
+import { workspaceFixture } from '../../test/hierarchy';
+import { agentReadRetryAt } from '../controllerError';
+import { conversationFromTranscript } from '../conversation';
+import type { ConversationState } from '../model';
+import { IdentityChangedError } from '../transport/identity';
+import type { Connection, FollowRequest, LoadedPart, LoadRequest, StreamFact } from './connection';
+import { LiveAgent } from './LiveAgent';
+import { confirmed } from './openLive.fixture';
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.spyOn(Math, 'random').mockReturnValue(0);
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+const advance = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
+const details = {
+  detail: { ...AGENT_DETAIL, firstMessage: undefined },
+  workspace: workspaceFixture(),
+};
+const conversation = (text: string, cursor: number): ConversationState => ({
+  ...conversationFromTranscript({ agentId: 'agt_1', turns: [], throughSeq: 0 }),
+  cursor,
+  messages: [{ id: text, role: 'user', content: text, sequence: cursor, status: 'complete' }],
+});
+const loaded = (text: string, cursor = 1, change: Partial<LoadedPart> = {}): LoadedPart => ({
+  details,
+  history: 'complete',
+  streamable: true,
+  change: () => conversation(text, cursor),
+  ...change,
+});
+const busy = (seconds: number) =>
+  new ApiError(429, 'Busy', 'rate_limited', undefined, seconds * 1000);
+
+/** A connection that answers with what a test tells it, and an open Agent on it. */
+function open() {
+  const loads: { request: LoadRequest; answer: ReturnType<typeof deferred<LoadedPart>> }[] = [];
+  const streams: {
+    readonly request: FollowRequest;
+    readonly report: (fact: StreamFact) => void;
+    readonly end: () => void;
+    readonly fail: (error: unknown) => void;
+  }[] = [];
+  const load = vi.fn<Connection['load']>(async (request, show) => {
+    const answer = deferred<LoadedPart>();
+    loads.push({ request, answer });
+    show(await answer.promise);
+  });
+  const readDetails = vi.fn<Connection['readDetails']>(async () => details);
+  const follow = vi.fn<Connection['follow']>(
+    (request, report) =>
+      new Promise((end, fail) => {
+        request.signal.addEventListener('abort', () => fail(request.signal.reason));
+        streams.push({ request, report, end, fail });
+      }),
+  );
+  const connect = vi.fn(async () => ({
+    connection: { load, readDetails, readDetail: vi.fn(), follow },
+  }));
+  const live = new LiveAgent('agt_1', { status: 'loading' }, vi.fn(), connect);
+  const close = live.start();
+  live.permit(confirmed);
+  const state = () => live.snapshot().state;
+  const texts = () => {
+    const now = state();
+    return now.status === 'ready' ? now.conversation.messages.map(({ content }) => content) : now;
+  };
+  return { live, close, loads, streams, connect, load, readDetails, follow, state, texts };
+}
+
+async function opened() {
+  const h = open();
+  await advance();
+  h.loads[0]!.answer.resolve(loaded('First'));
+  await advance();
+  expect(h.texts()).toEqual(['First']);
+  expect(h.streams).toHaveLength(1);
+  return h;
+}
+
+it('keeps the conversation on the screen while it is read again', async () => {
+  const h = await opened();
+  h.live.reload();
+  await advance();
+  expect(h.texts()).toEqual(['First']);
+  expect(h.state()).toMatchObject({ historyLoading: true });
+  expect(h.streams[0]!.request.signal.aborted).toBe(true);
+  expect(h.loads[1]!.request).toMatchObject({ parts: false, anew: true });
+  h.loads[1]!.answer.resolve(loaded('Second', 7));
+  await advance();
+  expect(h.texts()).toEqual(['Second']);
+  expect(h.state()).toMatchObject({ historyLoading: false, historyUnavailable: false });
+  expect(h.streams[1]!.request.from.cursor).toBe(7);
+  // The queue reads itself again.
+  expect(h.live.snapshot().reconnects).toBe(1);
+  h.close();
+});
+
+it('keeps it, with its stream, when reading it again fails for a while', async () => {
+  const h = await opened();
+  h.live.reload();
+  await advance();
+  h.loads[1]!.answer.reject(new TransportError('connection lost'));
+  await advance();
+  expect(h.texts()).toEqual(['First']);
+  expect(h.state()).toMatchObject({ historyLoading: false, historyUnavailable: true });
+  expect(h.streams).toHaveLength(2);
+  h.streams[1]!.report({ type: 'event', change: () => conversation('First, then more', 2) });
+  expect(h.texts()).toEqual(['First, then more']);
+  h.close();
+});
+
+it('says that it was read again once, when an attempt has succeeded', async () => {
+  const h = await opened();
+  h.live.reload();
+  await advance();
+  h.loads[1]!.answer.reject(new TransportError('connection lost'));
+  await advance();
+  expect(h.live.snapshot().renewals).toBe(0);
+  await advance(10_000);
+  h.loads[2]!.answer.resolve(loaded('Second', 7));
+  await advance();
+  expect(h.live.snapshot()).toMatchObject({ renewals: 1, reconnects: 1 });
+  h.live.refreshDetails();
+  await advance();
+  expect(h.live.snapshot().renewals).toBe(1);
+  h.close();
+});
+
+it('keeps the reason and the waiting time when a part of a failed load arrives late', async () => {
+  const h = open();
+  h.load.mockImplementationOnce(async (_, show) => {
+    const late = async () => {
+      for (let part = 0; part < 8; part += 1) {
+        await Promise.resolve();
+        show(loaded('Late', 1, { history: 'loading' }));
+      }
+    };
+    late().catch(() => {});
+    throw busy(20);
+  });
+  await advance();
+  expect(agentReadRetryAt(h.state())).toBe(Date.now() + 20_000);
+  h.live.reload();
+  await advance(19_999);
+  expect(h.load).toHaveBeenCalledOnce();
+  await advance(1);
+  expect(h.load).toHaveBeenCalledTimes(2);
+  h.close();
+});
+
+it.each([
+  ['access is refused', new ApiError(403, 'Forbidden', 'forbidden')],
+  ['the account has changed', new IdentityChangedError()],
+])('takes it away when %s', async (_, refusal) => {
+  const h = await opened();
+  h.live.reload();
+  await advance();
+  h.loads[1]!.answer.reject(refusal);
+  await advance();
+  expect(h.state()).toMatchObject({ status: 'error' });
+  await advance(60_000);
+  expect(h.load).toHaveBeenCalledTimes(2);
+  expect(h.streams).toHaveLength(1);
+  h.close();
+});
+
+it('waits as long as the server named before it repairs the history, also for a person', async () => {
+  const h = open();
+  await advance();
+  h.loads[0]!.answer.resolve(loaded('First', 1, { history: 'unavailable', failure: busy(20) }));
+  await advance();
+  h.live.reload();
+  h.live.permit(undefined);
+  await advance(10_000);
+  h.live.permit(confirmed);
+  h.live.reload();
+  await advance(9999);
+  expect(h.load).toHaveBeenCalledOnce();
+  await advance(1);
+  expect(h.load).toHaveBeenCalledTimes(2);
+  expect(h.loads[1]!.request).toMatchObject({ parts: false, anew: false });
+  h.loads[1]!.answer.resolve(loaded('First'));
+  await advance();
+  expect(h.state()).toMatchObject({ historyUnavailable: false });
+  h.close();
+});
+
+it('lets the waiting time of a repair go on while another Agent is open', async () => {
+  const h = open();
+  await advance();
+  h.loads[0]!.answer.resolve(loaded('First', 1, { history: 'unavailable' }));
+  await advance(1000);
+  h.close();
+  await advance(3000);
+  const close = h.live.start();
+  h.live.permit(confirmed);
+  await advance(999);
+  expect(h.load).toHaveBeenCalledOnce();
+  await advance(1);
+  expect(h.load).toHaveBeenCalledTimes(2);
+  close();
+});
+
+it('reads a history with a gap at once for a person if the server named no time', async () => {
+  const h = open();
+  await advance();
+  h.loads[0]!.answer.resolve(
+    loaded('First', 1, { history: 'unavailable', failure: new TransportError('lost') }),
+  );
+  await advance(1000);
+  h.live.reload();
+  await advance();
+  expect(h.load).toHaveBeenCalledTimes(2);
+  h.close();
+});
+
+it('looks at the details only, and follows from its place, when it is opened again', async () => {
+  const h = await opened();
+  h.streams[0]!.report({ type: 'event', change: () => conversation('First', 5) });
+  h.close();
+  expect(h.streams[0]!.request.signal.aborted).toBe(true);
+  const close = h.live.start();
+  h.live.permit(confirmed);
+  await advance();
+  expect(h.connect).toHaveBeenCalledOnce();
+  expect(h.load).toHaveBeenCalledOnce();
+  expect(h.readDetails).toHaveBeenCalledOnce();
+  expect(h.streams[1]!.request.from.cursor).toBe(5);
+  close();
+});
+
+it('reads nothing again when the same access is confirmed once more', async () => {
+  const h = await opened();
+  h.live.permit(undefined);
+  await advance(60_000);
+  expect(h.live.snapshot().stream.state).toBe('off');
+  h.live.permit({ epoch: confirmed.epoch });
+  await advance();
+  expect(h.readDetails).not.toHaveBeenCalled();
+  expect(h.load).toHaveBeenCalledOnce();
+  expect(h.streams).toHaveLength(2);
+  // Other rights: nothing goes on that was started before.
+  h.live.permit({ epoch: confirmed.epoch + 1 });
+  await advance();
+  expect(h.readDetails).toHaveBeenCalledOnce();
+  expect(h.streams[1]!.request.signal.aborted).toBe(true);
+  expect(h.streams).toHaveLength(3);
+  h.close();
+});
+
+it('keeps the stream while the page checks the account again, and reads nothing else', async () => {
+  const h = await opened();
+  h.live.permit({ ...confirmed, checking: true });
+  h.live.refreshDetails();
+  await advance(1000);
+  expect(h.streams).toHaveLength(1);
+  expect(h.streams[0]!.request.signal.aborted).toBe(false);
+  expect(h.readDetails).not.toHaveBeenCalled();
+  await expect(h.live.catchUp(new AbortController().signal)).rejects.toThrow('cannot be read now');
+  h.live.permit(confirmed);
+  await advance();
+  expect(h.readDetails).toHaveBeenCalledOnce();
+  expect(h.streams).toHaveLength(1);
+  h.close();
+});
+
+it('reads the details again when the page names another place, and fails closed', async () => {
+  const h = await opened();
+  const place = { workspaceId: 'wsp_2', sandboxId: 'sbx_2' };
+  h.readDetails.mockRejectedValueOnce(new Error('Agent projections changed identity.'));
+  h.live.permit({ ...confirmed, place });
+  await advance();
+  expect(h.readDetails.mock.calls[0]![0]).toEqual(place);
+  expect(h.state()).toMatchObject({ status: 'error' });
+  h.live.permit({ ...confirmed, place: { ...place } });
+  await advance();
+  expect(h.readDetails).toHaveBeenCalledOnce();
+  h.close();
+});
+
+it('starts a refused stream again after the conversation was read again', async () => {
+  const h = await opened();
+  const refusal = new ApiError(409, 'Changed', 'stream_changed');
+  h.streams[0]!.fail(refusal);
+  await advance(60_000);
+  expect(h.live.snapshot().stream).toEqual({ state: 'ended', refusal });
+  expect(h.streams).toHaveLength(1);
+  h.live.reload();
+  await advance();
+  h.loads[1]!.answer.resolve(loaded('Second', 2));
+  await advance();
+  expect(h.streams).toHaveLength(2);
+  expect(h.live.snapshot().stream.state).toBe('off');
+  h.close();
+});
+
+it('catches up beside the open stream, from the place it has, and fails without one', async () => {
+  const h = open();
+  const signal = new AbortController().signal;
+  await expect(h.live.catchUp(signal)).rejects.toThrow('not complete');
+  await advance();
+  h.loads[0]!.answer.resolve(loaded('First', 3));
+  await advance();
+  const caughtUp = h.live.catchUp(signal);
+  expect(h.streams[1]!.request).toMatchObject({ once: true, from: { cursor: 3 } });
+  expect(h.streams[0]!.request.signal.aborted).toBe(false);
+  h.streams[1]!.report({ type: 'event', change: () => conversation('First and second', 4) });
+  h.streams[1]!.end();
+  await caughtUp;
+  expect(h.texts()).toEqual(['First and second']);
+  h.live.reload();
+  await expect(h.live.catchUp(signal)).rejects.toThrow('not complete');
+  h.close();
+});

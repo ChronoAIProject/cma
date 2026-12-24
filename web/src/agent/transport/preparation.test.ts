@@ -1,7 +1,7 @@
 import { waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { ReadOptions } from '../../api/client';
-import { loadAgent } from '../loadAgent';
+import { loadAgent } from '../loadAgent.fixture';
 import { harness } from './controller.fixture';
 import { agentTransportJournal, clearAgentTransport } from './journal';
 import { IdentityChangedError } from './identity';

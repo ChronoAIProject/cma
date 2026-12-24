@@ -4,7 +4,8 @@ import { createClient } from '@cma/client';
 import type { AgentLiveEvent, AgentTranscript } from '../api/types';
 import { readableClient } from '../test/agentController';
 import { AGENT_DETAIL, AGENT_TRANSCRIPT, AGENT_USAGE } from '../test/agent';
-import { loadAgent, useAgentController } from './controller';
+import { useAgentController } from './controller';
+import { loadAgent } from './loadAgent.fixture';
 
 afterEach(() => vi.useRealTimers());
 

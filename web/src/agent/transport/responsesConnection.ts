@@ -2,18 +2,21 @@ import type { CmaWebClient } from '../../api/client';
 import { currentTransportUser } from '../../auth/retryMetadata';
 import { foregroundAccount, type ReadRuntime } from '../../data/readRuntime';
 import type { Change, Connection, History, LoadedPart, StreamFact } from '../live/connection';
+import { RETURN_CHECK_MS } from '../live/limits';
 import type { ReadyAgent } from '../loadAgent';
-import { refreshConversation } from '../reopenAgent';
+import { refreshConversation } from '../refreshConversation';
 import { ApprovalBaselineRequired } from './approvalBaseline';
 import type { AgentV2Session } from './client';
-import { sameApprovalProjection, withApprovalProjection } from './externalApprovalProjection';
+import {
+  noReviews,
+  sameApprovalProjection,
+  withApprovalProjection,
+} from './externalApprovalProjection';
 import { ConversationHydration } from './hydration';
 import { loadV2Agent } from './load';
 import type { takeOpeningReads } from './openingReads';
 import { readAgentDetails } from './projections';
 import { noteTerminalProjection, terminalFrameTiming } from './terminalTiming';
-
-const noReviews = { supported: false, canReview: false };
 
 /** The rich events of the new protocol. The account is checked before and after every read. */
 export function responsesConnection(
@@ -35,22 +38,28 @@ export function responsesConnection(
     const returned = streamedAt !== undefined && streamedAt < after;
     streamedAt = Date.now();
     if (!provider || !returned) return session.authorize(signal);
-    const user = await currentTransportUser(provider, after)(signal);
+    const freshAfter = Math.max(after, Date.now() - RETURN_CHECK_MS);
+    const user = await currentTransportUser(provider, freshAfter)(signal);
     signal.throwIfAborted();
     session.assertOwner(user);
   };
 
   return {
     session,
-    async load({ signal, place, parts, onChecked }, show) {
+    async load({ signal, place, parts, anew, onChecked }, show) {
       const reads = opening;
       opening = undefined;
-      if (parts) hydration.reset();
+      if (anew) hydration.reset();
       const refusedBefore = refusedReviews;
-      const part = (ready: ReadyAgent, history: History): LoadedPart => ({
+      const part = (
+        ready: ReadyAgent & { readonly historyFailure?: unknown },
+        history: History,
+      ): LoadedPart => ({
         details: { detail: ready.detail, workspace: ready.workspace },
         history,
         streamable: ready.conversation.agentCursor !== undefined,
+        failure: ready.historyFailure,
+        items: ready.v2Items,
         change(current, held) {
           const next =
             held === 'complete'

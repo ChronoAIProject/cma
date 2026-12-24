@@ -742,7 +742,7 @@ it.each(['Escape', 'button'] as const)(
   },
 );
 
-it('shows no Stop while "Check status" waits for a busy server, and the same Stop after it', async () => {
+it('keeps the Stop on the page while "Check status" waits for a busy server, and after it', async () => {
   const stage = await openStage();
   server.stillDelivering(stage.h);
   await stage.press();
@@ -753,14 +753,24 @@ it('shows no Stop while "Check status" waits for a busy server, and the same Sto
     new ApiError(429, 'Busy', 'rate_limited', undefined, 10_000),
   );
   const before = stage.requests.length;
+  // A conversation stays on the page while it is read again, and its Stop with it.
+  const waiting = {
+    header: 'Stopping',
+    button: 'Stopping response (disabled)',
+    actions: ['Check status'],
+  };
   await stage.press('Check status');
-  expect(stopScreen()).toMatchObject({ button: 'absent', actions: [] });
-  expect(screen.queryByText(/Stop|Interruption/)).toBeNull();
-  await stage.settle(9999);
+  expect(stopScreen()).toMatchObject(waiting);
+  await stage.press('Check status');
   expect(stage.sent(before)).toEqual(['reload the conversation']);
-  expect(stopScreen()).toMatchObject({ button: 'absent', actions: [] });
+  await stage.settle(9999);
+  // Nothing repeats the refused read before the time that the server named, also not the second
+  // press. The delivery of the Stop is another read and is asked about as often as before.
+  const once = ['reload the conversation', 'read the delivery'];
+  expect(stage.sent(before)).toEqual(once);
+  expect(stopScreen()).toMatchObject(waiting);
   await stage.settle(1);
-  expect(stage.sent(before).slice(0, 2)).toEqual(Array(2).fill('reload the conversation'));
+  expect(stage.sent(before)).toEqual([...once, ...once]);
   expect(stopScreen()).toEqual(overdue);
   expect(stage.h.control).toHaveBeenCalledOnce();
   stage.close();

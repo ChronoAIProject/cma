@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { harness } from './controller.fixture';
 import { loadV2Agent } from './load';
 import { clearAgentTransport, agentTransportJournal } from './journal';
-import { loadAgent } from '../loadAgent';
+import { loadAgent } from '../loadAgent.fixture';
 import { AGENT_DETAIL, AGENT_TRANSCRIPT, agentClient } from '../../test/agent';
 import { TransportError } from '@cma/client';
 
@@ -29,7 +29,6 @@ it('publishes validated legacy input metadata before its transcript arrives', as
     AGENT_DETAIL.id,
     new AbortController().signal,
     false,
-    undefined,
     undefined,
     publish,
   );

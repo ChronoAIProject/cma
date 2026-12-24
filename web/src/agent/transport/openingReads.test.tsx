@@ -2,7 +2,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ApiError } from '@cma/client';
 import { useOpeningPreparation } from '../useOpeningPreparation';
-import { loadAgent } from '../loadAgent';
+import { loadAgent } from '../loadAgent.fixture';
 import { AGENT_DETAIL, AGENT_TRANSCRIPT } from '../../test/agent';
 import { cursor, harness, incarnation, json } from './controller.fixture';
 import { AgentV2Session } from './client';
@@ -63,7 +63,7 @@ it.each([true, false])(
       } else {
         expect(taken).toBeUndefined();
         await expect(
-          loadAgent(h.client, 'agt_1', new AbortController().signal, false, undefined, lineage),
+          loadAgent(h.client, 'agt_1', new AbortController().signal, false, lineage),
         ).resolves.toMatchObject({ detail: { id: 'agt_1' } });
       }
       expect(h.post).not.toHaveBeenCalled();
@@ -84,7 +84,7 @@ it.each(['workspaceId', 'sandboxId'] as const)(
       (current) => useOpeningPreparation(h.client, 'agt_1', 'alice', true, false, current),
       { initialProps: lineage },
     );
-    await loadAgent(h.client, 'agt_1', new AbortController().signal, false, undefined, lineage);
+    await loadAgent(h.client, 'agt_1', new AbortController().signal, false, lineage);
     expect(detail).toHaveBeenCalledOnce();
     expect(transcript).toHaveBeenCalledOnce();
     expect(h.snapshot).toHaveBeenCalledOnce();
@@ -107,7 +107,7 @@ it.each([false, true])(
     const preparation = h.client.agentTransport!.prepareOpening('agt_1', 'alice');
     preparation.handoff();
     prepareOpeningReads(h.client, 'agt_1', preparation, lineage);
-    await loadAgent(h.client, 'agt_1', new AbortController().signal, false, undefined, lineage);
+    await loadAgent(h.client, 'agt_1', new AbortController().signal, false, lineage);
     expect(h.currentUser).toHaveBeenCalledTimes(retained ? 2 : 3);
     expect(h.snapshot).toHaveBeenCalledOnce();
     expect(h.post).not.toHaveBeenCalled();
@@ -145,7 +145,6 @@ it.each([false, true])(
       'agt_1',
       new AbortController().signal,
       false,
-      undefined,
       lineage,
       input,
     );
@@ -162,14 +161,7 @@ it('shares the final selection check only when it starts after the load was regi
   o.view.rerender({ authorized: true, refused: false });
   await waitFor(() => expect(o.transcript).toHaveBeenCalledOnce());
   const before = o.h.currentUser.mock.calls.length;
-  const result = loadAgent(
-    o.h.client,
-    'agt_1',
-    new AbortController().signal,
-    false,
-    undefined,
-    lineage,
-  );
+  const result = loadAgent(o.h.client, 'agt_1', new AbortController().signal, false, lineage);
   o.selection.resolve(o.eligible);
   await result;
   // The selection check admits the load, followed by a separate publication check.
@@ -194,14 +186,8 @@ it('publishes completed metadata and transcript with a later check, then verifie
   await waitFor(() => expect(o.transcript).toHaveBeenCalledOnce());
   o.h.currentUser.mockClear().mockResolvedValueOnce('alice').mockResolvedValue('bob');
   const previews: number[] = [];
-  const result = loadAgent(
-    o.h.client,
-    'agt_1',
-    new AbortController().signal,
-    false,
-    undefined,
-    lineage,
-    () => previews.push(o.h.currentUser.mock.calls.length),
+  const result = loadAgent(o.h.client, 'agt_1', new AbortController().signal, false, lineage, () =>
+    previews.push(o.h.currentUser.mock.calls.length),
   );
   o.selection.resolve(o.eligible);
   await expect(result).rejects.toMatchObject({ name: 'IdentityChangedError' });
@@ -225,7 +211,6 @@ it('requires a new publication check when transcript arrives during the final se
     'agt_1',
     new AbortController().signal,
     false,
-    undefined,
     lineage,
     input,
   );
@@ -255,7 +240,6 @@ it('rechecks the account when the load arrives during the final selection check'
     'agt_1',
     new AbortController().signal,
     false,
-    undefined,
     lineage,
     input,
   );
@@ -277,7 +261,7 @@ it.each(['bob', undefined])(
     h.currentUser.mockResolvedValue(owner);
     const input = vi.fn();
     await expect(
-      loadAgent(h.client, 'agt_1', new AbortController().signal, true, undefined, lineage, input),
+      loadAgent(h.client, 'agt_1', new AbortController().signal, true, lineage, input),
     ).rejects.toMatchObject({ name: 'IdentityChangedError' });
     expect(input).not.toHaveBeenCalled();
     expect(h.post).not.toHaveBeenCalled();
@@ -300,7 +284,6 @@ it('admits route projections after access and a fresh check while eligibility is
     'agt_1',
     new AbortController().signal,
     false,
-    undefined,
     lineage,
     input,
   );
@@ -337,7 +320,7 @@ it('does not admit protected reads if the fresh account check refuses', async ()
   expect(o.transcript).not.toHaveBeenCalled();
   o.selection.resolve(o.eligible);
   await expect(
-    loadAgent(o.h.client, 'agt_1', new AbortController().signal, false, undefined, lineage),
+    loadAgent(o.h.client, 'agt_1', new AbortController().signal, false, lineage),
   ).rejects.toMatchObject({ name: 'IdentityChangedError' });
 });
 
@@ -400,15 +383,7 @@ it('refuses a completed preparation across the same account sign-in epoch', asyn
   o.selection.resolve(o.eligible);
   const publish = vi.fn();
   await expect(
-    loadAgent(
-      o.h.client,
-      'agt_1',
-      new AbortController().signal,
-      false,
-      undefined,
-      lineage,
-      publish,
-    ),
+    loadAgent(o.h.client, 'agt_1', new AbortController().signal, false, lineage, publish),
   ).rejects.toMatchObject({ name: 'IdentityChangedError' });
   expect(publish).not.toHaveBeenCalled();
 });
@@ -421,7 +396,7 @@ it('propagates a prepared usage failure without issuing a replacement read', asy
   await waitFor(() => expect(o.usage).toHaveBeenCalledOnce());
   o.selection.resolve(o.eligible);
   await expect(
-    loadAgent(o.h.client, 'agt_1', new AbortController().signal, false, undefined, lineage),
+    loadAgent(o.h.client, 'agt_1', new AbortController().signal, false, lineage),
   ).rejects.toBe(failure);
   expect(o.usage).toHaveBeenCalledOnce();
 });

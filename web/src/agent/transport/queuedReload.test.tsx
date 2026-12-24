@@ -12,6 +12,7 @@ import {
   unavailable,
 } from './queuedReconciliation.fixture';
 import { useQueuedInputs } from './queuedInputsStatus';
+import { anotherSession } from './anotherSession.fixture';
 
 const empty: ConversationState = {
   messages: [],
@@ -42,7 +43,7 @@ it('restores both confirmed queue rows before the first queue read returns', asy
 
   const pendingList = deferred<Response>();
   h.list.mockReturnValue(pendingList.promise);
-  const session = h.session.forSnapshotRefresh();
+  const session = anotherSession(h.session);
   const resumed = renderHook(() => useQueuedInputs(session, true, true, '0', identity));
   await act(() => vi.advanceTimersByTimeAsync(0));
   expect(resumed.result.current.items).toMatchObject([
@@ -106,7 +107,7 @@ it.each(['review', 'unknown', 'completed'] as const)(
           : fetch(input, init),
       );
     }
-    const session = h.session.forSnapshotRefresh();
+    const session = anotherSession(h.session);
     const restored = renderHook(
       ({ conversation }) =>
         queuePresentation(conversation, [], useQueuedInputs(session, true, true, '0', identity)),

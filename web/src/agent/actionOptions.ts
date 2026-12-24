@@ -3,7 +3,6 @@ import type { AnswerContext } from '@cma/client';
 import type { ConversationState } from './model';
 import type { Dispatch, RefObject, SetStateAction } from 'react';
 import type { CmaWebClient, CommandKeys } from '../api/client';
-import type { AgentLiveEvent } from '../api/types';
 import type { AgentCommand, AgentResourceState } from './controllerTypes';
 import type { LiveAgent } from './live';
 import type { AgentV2Session } from './transport/client';
@@ -21,7 +20,6 @@ export interface AgentActionOptions {
   readonly verifyInput?: (signal: AbortSignal) => Promise<SandboxInputAvailability>;
   readonly actionAbortRef: RefObject<AbortController | undefined>;
   readonly actionKindRef: RefObject<AgentCommand | undefined>;
-  readonly replayAbortRef: RefObject<AbortController | undefined>;
   readonly live: LiveAgent;
   /** What the person saw when they pressed. `stateRef` has what is current. */
   readonly displayed: AgentResourceState;
@@ -30,9 +28,7 @@ export interface AgentActionOptions {
   readonly v2?: AgentV2Session;
   readonly setPending: Dispatch<SetStateAction<AgentCommand | undefined>>;
   readonly setActionError: SetActionError;
-  readonly setReplayRevision: Dispatch<SetStateAction<number>>;
   readonly setRequestRevision: Dispatch<SetStateAction<number>>;
-  readonly applyLive: (event: AgentLiveEvent) => void;
   readonly reload: () => void;
   readonly errorMessage: (error: unknown) => string;
   readonly onIdentityChange: (error: unknown) => boolean;

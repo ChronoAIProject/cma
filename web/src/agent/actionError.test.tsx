@@ -6,6 +6,7 @@ import type { AgentCommand } from './controllerTypes';
 import type { AgentV2Session } from './transport/client';
 import { harness, json } from './transport/controller.fixture';
 import { deferred, status } from './transport/queuedReconciliation.fixture';
+import { anotherSession } from './transport/anotherSession.fixture';
 
 beforeEach(() => sessionStorage.clear());
 
@@ -132,7 +133,7 @@ it.each(['other key', 'other session', 'no ownership', 'unreadable journal'] as 
       read.mockRestore();
     }
     const accepted = f.view.result.current.recovery(
-      mismatch === 'other session' ? f.session.forSnapshotRefresh() : f.session,
+      mismatch === 'other session' ? anotherSession(f.session) : f.session,
       mismatch === 'other key' ? 'unrelated-key' : f.input.key,
     );
     f.session.journal.accepted(f.input.key, { commandId: 'cmd_1', responseId: 'resp_1' });

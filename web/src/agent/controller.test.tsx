@@ -3,7 +3,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AgentEvent } from '../api/types';
 import { readableClient } from '../test/agentController';
 import { AGENT_DETAIL, AGENT_TRANSCRIPT, AGENT_USAGE } from '../test/agent';
-import { loadAgent, useAgentController } from './controller';
+import { useAgentController } from './controller';
+import { loadAgent } from './loadAgent.fixture';
 import { ApiError } from '@cma/client';
 import { failureMessage } from './failureMessage';
 

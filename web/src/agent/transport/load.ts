@@ -1,4 +1,9 @@
-import { TransportError, type V2AgentEventItem, type V2AgentEventPage } from '@cma/client';
+import {
+  serverDelay,
+  TransportError,
+  type V2AgentEventItem,
+  type V2AgentEventPage,
+} from '@cma/client';
 import type { CmaWebClient } from '../../api/client';
 import type { AgentTranscript } from '../../api/types';
 import { conversationFromTranscript } from '../conversation';
@@ -28,7 +33,9 @@ export async function loadV2Agent(
   onInputReady?: (ready: ReadyAgent) => void,
   onReadAuthorized?: () => void,
   opening?: () => Promise<AuthorizedOpeningReads>,
-): Promise<ReadyAgent & { readonly durableEvents: readonly [] }> {
+): Promise<
+  ReadyAgent & { readonly durableEvents: readonly []; readonly historyFailure?: unknown }
+> {
   await v2.authorizeLoad(signal);
   // The same fresh check can publish observed preparation and admit this batch.
   // This synchronous callback cannot supply or retain authorization itself.
@@ -40,13 +47,13 @@ export async function loadV2Agent(
   prepared?.assertCurrent();
   if (prepared !== undefined && prepared.owner !== v2.owner) throw new IdentityChangedError();
   const reads = prepared?.reads ?? readAgentProjections(client, agentId, signal, lineage);
-  const tolerateIncomplete = async <Value>(read: () => Promise<Value>) => {
-    try {
-      return await read();
-    } catch (error) {
-      if (signal.aborted || !allowIncomplete || !transientReadFailure(error)) throw error;
-    }
+  let historyFailure: unknown;
+  const tolerate = (error: unknown): undefined => {
+    if (signal.aborted || !allowIncomplete || !transientReadFailure(error)) throw error;
+    // Whoever repeats the read has to wait as long as the server asked for.
+    if ((serverDelay(error) ?? 0) >= (serverDelay(historyFailure) ?? 0)) historyFailure = error;
   };
+  const tolerateIncomplete = <Value>(read: () => Promise<Value>) => read().catch(tolerate);
   let pageHandoff: (() => boolean) | undefined;
   const readPage = (pageCursor?: string) =>
     tolerateIncomplete(async () => {
@@ -136,16 +143,10 @@ export async function loadV2Agent(
     ...metadata,
     preview,
   }));
-  const firstPageRead = (prepared?.replay?.firstPage ?? readPage()).then(
-    (page) => {
-      completedFirstPage = page;
-      return page;
-    },
-    (error: unknown) => {
-      if (signal.aborted || !allowIncomplete || !transientReadFailure(error)) throw error;
-      return undefined;
-    },
-  );
+  const firstPageRead = (prepared?.replay?.firstPage ?? readPage()).then((page) => {
+    completedFirstPage = page;
+    return page;
+  }, tolerate);
   const liveHead = tolerateIncomplete(async () => {
     if (onInputReady === undefined) return undefined;
     const head =
@@ -232,10 +233,8 @@ export async function loadV2Agent(
                 page!.externalApprovalProjection!,
               ),
           )
-        ) {
-          v2.invalidateApprovalProjection();
+        )
           throw new ApprovalBaselineRequired('policy');
-        }
         conversation = withApprovalProjection(conversation, page.externalApprovalProjection);
       }
       conversation = { ...conversation, agentIncarnation: incarnation };
@@ -296,5 +295,6 @@ export async function loadV2Agent(
     durableEvents: [],
     historyLoading: false,
     historyUnavailable: !history.complete,
+    historyFailure: history.complete ? undefined : historyFailure,
   };
 }

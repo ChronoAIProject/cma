@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { ApiError, createClient, TransportError } from '@cma/client';
 import { createAgentTransport } from '../agent/transport/client';
 import { agentTransportJournal } from '../agent/transport/journal';
-import { followV2Agent } from '../agent/transport/replay';
+import { followed } from '../agent/live/followed.fixture';
 import { bindAuthRuntime, createReadRuntime } from '../data/readRuntime';
 import type { AuthProvider, AuthState } from './types';
 import {
@@ -201,7 +201,7 @@ it('suppresses replay identity reads at 250 ms inside the 3000 ms account floor'
   const { current, session } = await retainedSession();
   current.mockResolvedValue(networkFailure);
   const stop = new AbortController();
-  const following = followV2Agent(session, '', stop.signal, vi.fn(), vi.fn());
+  const following = followed(session, stop.signal, vi.fn());
   try {
     await vi.advanceTimersByTimeAsync(0);
     expect(current).toHaveBeenCalledOnce();

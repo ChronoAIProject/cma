@@ -16,6 +16,7 @@ import {
   unavailable,
 } from './queuedReconciliation.fixture';
 import { useQueuedInputs } from './queuedInputsStatus';
+import { anotherSession } from './anotherSession.fixture';
 
 beforeEach(() => {
   sessionStorage.clear();
@@ -73,7 +74,7 @@ it.each(['rejected', 'unconfirmed', 'mismatched'] as const)(
     });
 
     h.setEntries([{ ...entry(1), command_revision: 8, text: 'First edit' }]);
-    hook.rerender({ session: h.session.forSnapshotRefresh() });
+    hook.rerender({ session: anotherSession(h.session) });
     await advance();
     if (failure === 'rejected') {
       expect(hook.result.current.items).toEqual([]);
@@ -93,7 +94,7 @@ it.each(['rejected', 'unconfirmed', 'mismatched'] as const)(
 
     h.setRows([]);
     h.command.mockImplementation(async (id) => json(status(id, 'expired')));
-    hook.rerender({ session: h.session.forSnapshotRefresh() });
+    hook.rerender({ session: anotherSession(h.session) });
     await advance();
     expect(hook.result.current.outcomes[0]).toMatchObject({
       kind: 'expired',

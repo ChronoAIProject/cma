@@ -73,7 +73,7 @@ async function open(protocol: 'v2' | 'v1', prepare?: (service: ReadService) => v
   const { connection, account } = await connecting;
   const holder = new Holder();
   const begin = (parts = true) =>
-    outcome(connection.load({ signal: visit.signal, place, parts }, holder.show));
+    outcome(connection.load({ signal: visit.signal, place, parts, anew: parts }, holder.show));
   const load = async (parts = true) => {
     const loading = begin(parts);
     await settle(500);

@@ -3,7 +3,8 @@ import { ApiError } from '@cma/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { AgentEvent, ResourcePage } from '../api/types';
 import { AGENT_DETAIL, AGENT_TRANSCRIPT, AGENT_USAGE, agentClient } from '../test/agent';
-import { loadAgent, useAgentController } from './controller';
+import { useAgentController } from './controller';
+import { loadAguiAgent } from './transport/loadAgui';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -144,23 +145,19 @@ it('publishes the latest authorized transcript while hydrating rich activity sil
 });
 
 it('never uses the projected transcript cursor to skip remaining event pages', async () => {
-  const progress = vi.fn();
   const readAgentEvents = vi.fn(async (_id: string, options?: { cursor?: number }) => {
     const cursor = options?.cursor ?? 0;
     return { items: [events[cursor]!], next: cursor < 7 ? cursor + 1 : undefined };
   });
-  const ready = await loadAgent(
+  const ready = await loadAguiAgent(
     agentClient({ readAgentTranscript: async () => transcript, readAgentEvents }),
     'agt_1',
     new AbortController().signal,
     true,
-    progress,
   );
   expect(readAgentEvents.mock.calls.map((call) => call[1]?.cursor)).toEqual([
     0, 1, 2, 3, 4, 5, 6, 7,
   ]);
-  expect(progress).toHaveBeenCalledOnce();
-  expect(progress.mock.calls[0]?.[0].conversation.cursor).toBe(8);
   expect(ready.durableEvents).toEqual(events);
   expect(ready.conversation.messages).toHaveLength(2);
   expect(ready.conversation.toolCalls[0]?.status).toBe('completed');
@@ -248,20 +245,6 @@ it('changes a transient later-page failure to the existing incomplete-history re
   });
   expect(client.replayAgent).toHaveBeenCalledOnce();
   expect(vi.mocked(client.replayAgent).mock.calls[0]![1].signal?.aborted).toBe(false);
-});
-
-it('does not publish progress for a malformed first page', async () => {
-  const progress = vi.fn();
-  await expect(
-    loadAgent(
-      agentClient({ readAgentEvents: async () => ({ items: events.slice(0, 3), next: 0 }) }),
-      'agt_1',
-      new AbortController().signal,
-      true,
-      progress,
-    ),
-  ).rejects.toThrow('Agent event pagination did not advance.');
-  expect(progress).not.toHaveBeenCalled();
 });
 
 it('holds interruption of a known active turn while its event history is still loading', async () => {

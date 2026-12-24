@@ -2,9 +2,9 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ProtocolError, TransportError } from '@cma/client';
 import { agentTransportJournal } from './journal';
 import { IdentityChangedError, isIdentityChanged } from './identity';
-import { accepted, cursor, harness, item, json, page } from './controller.fixture';
+import { accepted, harness, item, json, page } from './controller.fixture';
 import { loadV2Agent } from './load';
-import { followV2Agent } from './replay';
+import { followed } from '../live/followed.fixture';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { useAgentController } from '../controller';
 import { AGENT_DETAIL } from '../../test/agent';
@@ -137,13 +137,7 @@ it('revalidates account identity before reconnecting an otherwise retryable Agen
     throw new TransportError('connection lost');
   });
   const onEvent = vi.fn();
-  const following = followV2Agent(
-    h.session,
-    cursor(0),
-    new AbortController().signal,
-    onEvent,
-    vi.fn(),
-  );
+  const following = followed(h.session, new AbortController().signal, onEvent);
   const rejected = expect(following).rejects.toBeInstanceOf(IdentityChangedError);
   await vi.advanceTimersByTimeAsync(500);
   await rejected;
@@ -169,9 +163,9 @@ it('rejects frames from a locally invalidated epoch before the view or cursor ad
     } as Parameters<typeof options.onEvent>[0]);
     acknowledge();
   });
-  await expect(
-    followV2Agent(h.session, cursor(0), new AbortController().signal, onEvent, vi.fn()),
-  ).rejects.toBeInstanceOf(IdentityChangedError);
+  await expect(followed(h.session, new AbortController().signal, onEvent)).rejects.toBeInstanceOf(
+    IdentityChangedError,
+  );
   expect(onEvent).not.toHaveBeenCalled();
   expect(acknowledge).not.toHaveBeenCalled();
 });

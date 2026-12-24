@@ -1,3 +1,4 @@
+import type { V2AgentEventItem } from '@cma/client';
 import type { AgentDetail, AgentLiveEvent, WorkspaceDetail } from '../../api/types';
 import type { ConversationState } from '../model';
 import type { AgentV2Session } from '../transport/client';
@@ -28,6 +29,8 @@ export interface LoadRequest {
    * history has a gap. Without it a load ends complete or fails.
    */
   readonly parts: boolean;
+  /** Whether to forget what streams have brought. Otherwise the load completes what is held. */
+  readonly anew: boolean;
   /** The account was just checked. What was read right before may be shown. */
   readonly onChecked?: () => void;
 }
@@ -38,6 +41,10 @@ export interface LoadedPart {
   /** The stream can start at the position of this part. */
   readonly streamable: boolean;
   readonly change: Change;
+  /** Why the history has a gap, if a request was refused. */
+  readonly failure?: unknown;
+  /** The recorded events of the new protocol, for a Stop that this tab has saved. Until C2. */
+  readonly items?: readonly V2AgentEventItem[];
 }
 
 export interface FollowRequest {

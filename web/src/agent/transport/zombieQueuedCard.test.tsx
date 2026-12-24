@@ -14,6 +14,7 @@ import {
   status,
   unavailable,
 } from './queuedReconciliation.fixture';
+import { anotherSession } from './anotherSession.fixture';
 
 beforeEach(() => {
   sessionStorage.clear();
@@ -184,7 +185,7 @@ it.each(['pending', 'settled'])(
     h.command.mockImplementation(async (id) =>
       id === 1 ? unavailable(503) : json(status(2, 'completed')),
     );
-    hook.rerender({ session: h.session.forSnapshotRefresh() });
+    hook.rerender({ session: anotherSession(h.session) });
     if (timing === 'pending') {
       expect(observe.mock.calls[0]?.[0].aborted).toBe(true);
       await act(async () => sibling.resolve(unavailable(503)));
@@ -256,7 +257,7 @@ it('keeps a completed receipt resolved when queue observation is recreated durin
   expect(screen.queryByRole('region', { name: 'Message status' })).toBeNull();
 
   h.command.mockImplementation(async () => unavailable(503));
-  const restored = new QueuedCommandTracker(h.session.forSnapshotRefresh(), 0);
+  const restored = new QueuedCommandTracker(anotherSession(h.session), 0);
   await restored.observe(signal, () => true, identityChanged);
   rerender(<View tracker={restored} state={state} />);
   expect(screen.queryByText(queuedOutcomeText.unknown)).toBeNull();

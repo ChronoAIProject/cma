@@ -34,20 +34,10 @@ export interface AgentTransportOptions {
 
 export class AgentV2Session {
   private static readonly usedFirstReplyControls = new WeakSet<V2ResponseControls>();
-  private approvalProjectionInvalidated = false;
-
-  invalidateApprovalProjection() {
-    this.approvalProjectionInvalidated = true;
-  }
-  get approvalProjectionAvailable() {
-    return !this.approvalProjectionInvalidated;
-  }
-
   readonly events: Cma['agentEventsV2'];
   readonly responses: Cma['responsesV2'];
   private firstReplyControls?: V2ResponseControls;
   private entryHandoff?: () => boolean;
-  private lastReplay?: { epoch: number; at: number };
   private admissions = {
     entries: new Map<string, { receipt: V2ResponseReceipt; input: string }>(),
     count: 0,
@@ -126,30 +116,8 @@ export class AgentV2Session {
     return observed;
   }
 
-  /** A fresh replay handle keeps the tab's selection and pending-input journal. */
-  forSnapshotRefresh(): AgentV2Session {
-    const refreshed = new AgentV2Session(
-      this.sdk,
-      this.journal,
-      this.user,
-      this.options,
-      this.cancelUser,
-      this.inputUser,
-    );
-    refreshed.admissions = this.admissions;
-    return refreshed;
-  }
-
   async authorize(signal?: AbortSignal): Promise<void> {
     return this.checkIdentity(this.options.currentUser, signal);
-  }
-
-  async authorizeReplay(runtime: ReadRuntime, epoch: number, signal: AbortSignal) {
-    const previous = this.lastReplay;
-    this.lastReplay = { epoch, at: Date.now() };
-    return previous?.epoch === epoch && previous.at < foregroundAccount(runtime).after
-      ? this.authorizeForeground(runtime, epoch, signal)
-      : this.authorize(signal);
   }
 
   async authorizeForeground(runtime: ReadRuntime, epoch: number, signal: AbortSignal) {

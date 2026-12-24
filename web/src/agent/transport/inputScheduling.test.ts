@@ -1,6 +1,7 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { harness, json, completedInputReceipt } from './controller.fixture';
 import { isIdentityChanged } from './identity';
+import { anotherSession } from './anotherSession.fixture';
 
 beforeEach(() => sessionStorage.clear());
 
@@ -73,7 +74,7 @@ it('recovers lost admission with exact input, answer context and key on the inpu
   const onAccepted = vi.fn();
   try {
     h.inputReceipt.mockImplementationOnce(async () => completedInputReceipt());
-    await h.session.forSnapshotRefresh().recover(onAccepted);
+    await anotherSession(h.session).recover(onAccepted);
     expect(onAccepted).toHaveBeenCalledOnce();
     const first = h.post.mock.lastCall![0]!;
     const second = h.inputReceipt.mock.lastCall![0]!;

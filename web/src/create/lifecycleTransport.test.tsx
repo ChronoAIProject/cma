@@ -5,7 +5,7 @@ import type { AgentDetail } from '../api/types';
 import { AGENT_DETAIL, agentClient } from '../test/agent';
 import { sandboxFixture } from '../test/hierarchy';
 import { harness } from '../agent/transport/controller.fixture';
-import { loadAgent } from '../agent/loadAgent';
+import { loadAgent } from '../agent/loadAgent.fixture';
 import { AgentLifecycleCard } from './AgentLifecycleCard';
 import { lifecycleStorageKey } from './lifecycleIntent';
 import { useLifecycleTransport } from './lifecycleTransport';

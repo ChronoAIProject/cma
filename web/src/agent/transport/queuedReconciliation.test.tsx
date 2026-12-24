@@ -17,6 +17,7 @@ import { queuePresentation } from '../queuePresentation';
 import { QueuedInputOutcomes } from '../QueuedInputOutcomes';
 import { queuedOutcomeText } from './queuedCommandOutcomes';
 import type { ConversationState } from '../model';
+import { anotherSession } from './anotherSession.fixture';
 
 beforeEach(() => {
   sessionStorage.clear();
@@ -60,7 +61,7 @@ it.each(['send', 'interrupt'] as const)(
     fireEvent.click(screen.getByRole('button', { name: 'Restore to draft' }));
     expect(restore).toHaveBeenLastCalledWith('Saved edit');
     h.admit(2, 'Saved edit');
-    for (const session of [h.session.forSnapshotRefresh(), h.reload()]) {
+    for (const session of [anotherSession(h.session), h.reload()]) {
       hook.rerender({ session });
       await advance();
       view.rerender(card());
