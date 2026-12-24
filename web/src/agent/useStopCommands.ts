@@ -1,4 +1,4 @@
-import type { AgentActionOptions } from './actionOptions';
+import { startAction, type AgentActionOptions } from './actionOptions';
 import type { AgentResourceState } from './controllerTypes';
 import { sameResponse, savedStop, type StopAction, type StopContinuation } from './live';
 import { runId } from './transport/runId';
@@ -96,19 +96,11 @@ export function useStopCommands({
     if (stop.phase === 'needs_recovery' && (stop.retryAt ?? 0) > Date.now()) return 'requested';
     const session = current.v2;
     actionAbortRef.current?.abort();
-    const controller = new AbortController();
+    const { controller, release } = startAction(
+      { actionAbortRef, actionKindRef, setPending, setActionError },
+      'interrupt',
+    );
     const { signal } = controller;
-    const release = () => {
-      if (actionAbortRef.current !== controller) return false;
-      actionAbortRef.current = undefined;
-      actionKindRef.current = undefined;
-      setPending(undefined);
-      return true;
-    };
-    actionAbortRef.current = controller;
-    actionKindRef.current = 'interrupt';
-    setPending('interrupt');
-    setActionError(undefined);
     const end = live.requestStop(
       action === 'press' ? { type: 'pressed', target } : { type: 'continued', target, action },
       () => {

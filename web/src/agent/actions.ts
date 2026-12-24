@@ -5,6 +5,7 @@ import { useCallback, useContext, useLayoutEffect, useRef, useState } from 'reac
 import {
   matchesCurrentAnswer,
   requireInputAvailability,
+  startAction,
   useAgentActionContext,
   type AgentActionOptions,
 } from './actionOptions';
@@ -134,7 +135,7 @@ export function useAgentActions({
         return (
           currentContext.current === actionContext &&
           (!ordinarySend ||
-            (actionAbortRef.current === controller &&
+            (isCurrent() &&
               !controller.signal.aborted &&
               sameTarget(target) &&
               target.v2 === session))
@@ -155,13 +156,12 @@ export function useAgentActions({
         return;
       }
       if (session === undefined) replayAbortRef.current?.abort();
-      const controller = new AbortController();
-      actionAbortRef.current = controller;
       const approving = typeof approval !== 'string';
-      actionKindRef.current = approving ? 'approval' : 'send';
+      const { controller, isCurrent, release } = startAction(
+        { actionAbortRef, actionKindRef, setPending, setActionError },
+        approving ? 'approval' : 'send',
+      );
       setInitialSend(ordinarySend);
-      setPending(approving ? 'approval' : 'send');
-      setActionError(undefined);
       const stopping = mode === 'interrupt' && session ? live.running : undefined;
       const endStop =
         stopping && live.requestStop({ type: 'pressed', target: stopping, withMessage: true });
@@ -190,7 +190,7 @@ export function useAgentActions({
           (paused?.dispatched() && currentContext.current?.scope === context.scope));
       const refuseSend = (error?: unknown) => {
         if (
-          actionAbortRef.current === controller &&
+          isCurrent() &&
           currentContext.current?.scope === context.scope
         )
           setActionError(
@@ -214,7 +214,7 @@ export function useAgentActions({
           const nextContext = currentContext.current;
           const target = stateRef.current;
           if (
-            actionAbortRef.current !== controller ||
+            !isCurrent() ||
             controller.signal.aborted ||
             nextContext?.scope !== context.scope ||
             !nextContext.allowed ||
@@ -438,11 +438,8 @@ export function useAgentActions({
           );
       } finally {
         settleStop();
-        if (actionAbortRef.current === controller) {
-          actionAbortRef.current = undefined;
-          actionKindRef.current = undefined;
+        if (release()) {
           setInitialSend(false);
-          setPending(undefined);
           setRequestRevision((value) => value + 1);
           if (session === undefined) setReplayRevision((value) => value + 1);
         }
@@ -488,12 +485,11 @@ export function useAgentActions({
     )
       return;
     const scope = `agent:${agentId}:restart`;
-    const controller = new AbortController();
+    const { controller, release } = startAction(
+      { actionAbortRef, actionKindRef, setPending, setActionError },
+      'restart',
+    );
     const { signal } = controller;
-    actionAbortRef.current = controller;
-    actionKindRef.current = 'restart';
-    setPending('restart');
-    setActionError(undefined);
     try {
       const current = stateRef.current;
       const session = current.status === 'ready' ? current.v2 : undefined;
@@ -507,12 +503,7 @@ export function useAgentActions({
     } catch (error: unknown) {
       reportFailure(error, signal);
     } finally {
-      if (actionAbortRef.current === controller) {
-        actionAbortRef.current = undefined;
-        actionKindRef.current = undefined;
-        setPending(undefined);
-        setRequestRevision((value) => value + 1);
-      }
+      if (release()) setRequestRevision((value) => value + 1);
     }
   };
   const stop = useStopCommands({

@@ -1,4 +1,4 @@
-import { requireInputAvailability, type AgentActionOptions } from './actionOptions';
+import { requireInputAvailability, startAction, type AgentActionOptions } from './actionOptions';
 import { savedStop, type StopEnd } from './live';
 import { serverRetryAt } from './transport/controls';
 import {
@@ -64,19 +64,11 @@ export async function recoverPendingAgentAction({
     !inputAvailability.allowed
   )
     return;
-  const controller = new AbortController();
-  const release = () => {
-    if (actionAbortRef.current !== controller) return false;
-    actionAbortRef.current = undefined;
-    actionKindRef.current = undefined;
-    setPending(undefined);
-    return true;
-  };
-  actionAbortRef.current = controller;
-  actionKindRef.current = 'send';
+  const { controller, release } = startAction(
+    { actionAbortRef, actionKindRef, setPending, setActionError },
+    'send',
+  );
   resetInitialSend();
-  setPending('send');
-  setActionError(undefined);
   let endStop: ((end: StopEnd) => void) | undefined;
   try {
     if (current.status === 'ready' && current.detail.status === 'starting')

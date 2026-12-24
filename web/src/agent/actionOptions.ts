@@ -43,6 +43,34 @@ export interface AgentActionOptions {
   };
 }
 
+/**
+ * Takes the Agent's one place for an action. `isCurrent` tells whether this action still has it.
+ * `release` gives it back, or answers false if another action has taken it since.
+ */
+export function startAction(
+  slot: Pick<
+    AgentActionOptions,
+    'actionAbortRef' | 'actionKindRef' | 'setPending' | 'setActionError'
+  >,
+  kind: AgentCommand,
+) {
+  const { actionAbortRef, actionKindRef, setPending, setActionError } = slot;
+  const controller = new AbortController();
+  actionAbortRef.current = controller;
+  actionKindRef.current = kind;
+  setPending(kind);
+  setActionError(undefined);
+  const isCurrent = () => actionAbortRef.current === controller;
+  const release = () => {
+    if (!isCurrent()) return false;
+    actionAbortRef.current = undefined;
+    actionKindRef.current = undefined;
+    setPending(undefined);
+    return true;
+  };
+  return { controller, isCurrent, release };
+}
+
 export async function requireInputAvailability(
   verify: AgentActionOptions['verifyInput'],
   signal: AbortSignal,
