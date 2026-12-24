@@ -184,9 +184,12 @@ function CommandFeedbackExample() {
   return (
     <>
       <Sample state="Refused, so nothing changed">
-        <CommandFeedback
-          command={{ subject, state: 'refused', message: 'This name is already in use.' }}
-        />
+        {/* A result takes a lost focus. This one must not take it when the catalogue opens. */}
+        <div inert>
+          <CommandFeedback
+            command={{ subject, state: 'refused', message: 'This name is already in use.' }}
+          />
+        </div>
       </Sample>
       <Sample state="No answer, so it may have happened">
         <CommandFeedback
@@ -210,7 +213,11 @@ function CommandFeedbackExample() {
         />
       </Sample>
       <Sample state="Confirmed by a check">
-        <CommandFeedback command={{ subject, state: 'done', message: 'The sample was created.' }} />
+        <div inert>
+          <CommandFeedback
+            command={{ subject, state: 'done', message: 'The sample was created.' }}
+          />
+        </div>
       </Sample>
     </>
   );
