@@ -18,7 +18,9 @@ mod uses;
 
 pub use super::GuildShareError;
 pub use crate::ids::{GuildLaunchGrantId, GuildLaunchUseId};
-pub use admission::{refusal, GuildLaunchService, GuildLaunchStartError};
+pub use admission::{
+    refusal, GuildLaunchAnswer, GuildLaunchReadiness, GuildLaunchService, GuildLaunchStartError,
+};
 pub use authorizer::GuildLaunchCommandAuthorizer;
 #[cfg(any(test, feature = "test-support"))]
 pub use ending::InMemoryGuildLaunchEndingStore;

@@ -1,0 +1,88 @@
+//! What the rounds do about the records against a use that has not
+//! settled: the stop that is asked for while its grant stands, and the wait
+//! of its turn for an approval.
+use super::{unknown, GuildLaunchEnding};
+use crate::guild_shares::{
+    launch::{GuildLaunchUse, GuildLaunchUseState},
+    GuildShareError,
+};
+
+impl GuildLaunchEnding {
+    /// Does what the records against an unsettled use ask for, whether or
+    /// not its grant stands. A stop refuses the command that still waits;
+    /// once the turn has begun it interrupts that turn, unless it is one
+    /// that leaves a begun turn alone, which is then removed. A turn that
+    /// is not being stopped has its wait for an approval timed.
+    pub(super) async fn heed(
+        &self,
+        open: GuildLaunchUse,
+        now: &str,
+    ) -> Result<(), GuildShareError> {
+        let marks = &self.launches.marks;
+        let mark = marks.get(&open.use_id).await?;
+        let stop = mark.as_ref().and_then(|mark| mark.stop.as_ref());
+        if open.state == GuildLaunchUseState::Admitted {
+            if stop.is_some() {
+                self.refuse_waiting(&open).await?;
+                self.launches.settle(open, now).await.map_err(unknown)?;
+            }
+            return Ok(());
+        }
+        match stop {
+            Some(stop) if stop.reason.interrupts() => return self.interrupt(&open, now).await,
+            Some(stop) => marks.lift(&open.use_id, stop).await?,
+            None => {}
+        }
+        let since = mark.as_ref().and_then(|mark| mark.waiting_since.as_deref());
+        self.time(&open, since, now).await
+    }
+
+    /// Follows the wait of the turn `open` began for one approval. `since`
+    /// is when the wait recorded for it began. A wait is recorded when the
+    /// turn is first seen waiting and removed when it is seen not to, and
+    /// taking an answer removes it too, so each approval is timed from its
+    /// own beginning. One that lasts longer than a launch may wait is
+    /// recorded as a stop and the turn interrupted.
+    async fn time(
+        &self,
+        open: &GuildLaunchUse,
+        since: Option<&str>,
+        now: &str,
+    ) -> Result<(), GuildShareError> {
+        let Some(limit) = self.approval_wait else {
+            return Ok(());
+        };
+        let launches = &self.launches;
+        let facts = launches.shares.agent_facts(&open.agent_id).await?;
+        let waiting = open.turn_sequence.is_some()
+            && facts.and_then(|facts| facts.awaiting_approval) == open.turn_sequence;
+        match (waiting, since) {
+            (true, None) => launches.marks.wait(open).await,
+            (false, Some(since)) => launches.marks.resume(&open.use_id, since).await,
+            (true, Some(since)) => {
+                let seconds = crate::seconds_from_rfc3339;
+                let waited = seconds(now)
+                    .zip(seconds(since))
+                    .map(|(now, since)| now.saturating_sub(since))
+                    .ok_or(GuildShareError::Unavailable)?;
+                if waited >= limit.as_secs() && launches.marks.overdue(&open.use_id, since).await? {
+                    self.interrupt(open, now).await?;
+                }
+                Ok(())
+            }
+            (false, None) => Ok(()),
+        }
+    }
+
+    /// Asks for the turn `open` began to be interrupted, for the stop
+    /// recorded against it.
+    async fn interrupt(&self, open: &GuildLaunchUse, now: &str) -> Result<(), GuildShareError> {
+        let launches = &self.launches;
+        let Some(id) = &open.grant_id else {
+            return Ok(());
+        };
+        let grant = launches.grants.get(id).await?;
+        let grant = grant.ok_or(GuildShareError::Unavailable)?;
+        launches.stop(&grant, open, now).await.map(drop)
+    }
+}

@@ -23,13 +23,24 @@ struct Rounds {
 }
 
 fn rounds_for(launches: &Launches, policy: GuildLaunchPolicy) -> Rounds {
+    rounds_within(launches, policy, None)
+}
+
+/// The rounds when a turn begun under a grant may wait `approval_wait` for
+/// one approval.
+fn rounds_within(
+    launches: &Launches,
+    policy: GuildLaunchPolicy,
+    approval_wait: Option<Duration>,
+) -> Rounds {
     let store = Arc::new(InMemoryGuildLaunchEndingStore::over(
         launches.grants.clone(),
         launches.uses.clone(),
     ));
     let service = launches.service(policy, Arc::new(AvailableAccounts));
+    let queue = launches.store.clone();
     Rounds {
-        ending: GuildLaunchEnding::new(service, store.clone(), launches.store.clone()),
+        ending: GuildLaunchEnding::new(service, store.clone(), queue, approval_wait),
         store,
     }
 }
@@ -448,3 +459,6 @@ async fn a_share_keeps_a_bounded_number_of_bare_refusals_and_none_younger_than_a
     assert_eq!(kept("commanded").await, Some(commanded));
     assert_eq!(launches.uses.rows().len(), REFUSALS_KEPT + 1);
 }
+
+#[path = "guild_launch_marks_tests.rs"]
+mod marks;

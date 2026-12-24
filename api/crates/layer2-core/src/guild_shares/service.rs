@@ -1,6 +1,6 @@
 use super::{
-    valid_guild_workspace_id, AgentPresence, GuildShare, GuildShareAgents, GuildShareError,
-    GuildShareState, GuildShareStore,
+    valid_guild_workspace_id, AgentFacts, AgentPresence, GuildShare, GuildShareAgents,
+    GuildShareError, GuildShareState, GuildShareStore,
 };
 use crate::{
     account_deletion::AccountStanding, authz::Capability, ids::GuildShareId, AgentId, Caller,
@@ -188,6 +188,15 @@ impl GuildShareService {
             share,
             handover_pending,
         }))
+    }
+
+    /// What the Agent's own record says now, for what works on a share's
+    /// behalf. An error means the answer is unknown.
+    pub(super) async fn agent_facts(
+        &self,
+        id: &AgentId,
+    ) -> Result<Option<AgentFacts>, GuildShareError> {
+        self.agents.facts(id).await
     }
 
     async fn admit(&self, owner: &SubjectId) -> Result<(), GuildShareError> {

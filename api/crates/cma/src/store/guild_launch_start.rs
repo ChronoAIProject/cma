@@ -2,7 +2,8 @@
 //! with the command that is reserved for it, and the start with the turn
 //! that command begins. Both read the grant and its share in that
 //! transaction and let the model decide; the grant document is written each
-//! time, so MongoDB orders them against whatever ends the grant.
+//! time, so MongoDB orders them against whatever ends the grant. A stop
+//! recorded against the use is read there too.
 use layer2_core::{
     guild_shares::{
         launch::{GuildLaunchAdmission, GuildLaunchGrant, GuildLaunchUseState},
@@ -17,7 +18,7 @@ use mongodb::{
     ClientSession, Database,
 };
 
-use super::{server_now, stored, uses::UseRecord, Record, GRANTS, USES};
+use super::{marks, server_now, stored, uses::UseRecord, Record, GRANTS, USES};
 use crate::store::{
     agent_commands::ApplyError, durability::majority_collection, sandbox_mongo::MongoSandboxStore,
 };
@@ -116,10 +117,12 @@ pub(in crate::store) async fn admit(
 
 /// Whether an answer to a pending approval may be taken. An answer lets the
 /// turn that asked go on with the call it asked about, and a turn begun
-/// under a launch grant goes on only while that grant stands: once it has
-/// ended or run out, no answer is taken, whoever gives it, and the call
-/// waits for the turn to be stopped. Read in the transaction that would
-/// record the answer, before anything is sent to the runtime.
+/// under a launch grant goes on only while that grant stands and no stop
+/// interrupts the turn: once the grant has ended or run out, or such a stop
+/// is recorded, no answer is taken, whoever gives it, and the call waits
+/// for the turn to be stopped. Read in the transaction that would record
+/// the answer, before anything is sent to the runtime. An answer that is
+/// taken ends the wait recorded for its approval in that transaction.
 pub(in crate::store) async fn answerable(
     store: &MongoSandboxStore,
     agent: &layer2_core::sandbox::Agent,
@@ -134,13 +137,20 @@ pub(in crate::store) async fn answerable(
         return Ok(false);
     };
     let share = share(&database, &grant.share_id, session).await?;
-    Ok(share.is_some_and(|share| grant.open_at(&share, &now)))
+    if !share.is_some_and(|share| grant.open_at(&share, &now)) {
+        return Ok(false);
+    }
+    match agent.conversation.active_turn {
+        Some(turn) => marks::answer_in(&database, &grant, turn, session).await,
+        None => Ok(true),
+    }
 }
 
 /// Dispatch: taking the start is part of beginning the turn. The share's
 /// current document and the grant are read here, the model decides whether
 /// the grant still covers the share and has a start left on the server's
 /// clock, and the count is written only against the values that were read.
+/// A command whose use has a stop recorded against it begins no turn.
 /// Any refusal aborts the transaction: no turn begins and nothing is counted.
 pub(in crate::store) async fn start(
     store: &MongoSandboxStore,
@@ -209,16 +219,21 @@ pub(in crate::store) async fn start(
     }
     let turn = count(dispatch.turn_sequence)?;
     let started = majority_collection::<Document>(&database, USES)
-        .update_one(
+        .find_one_and_update(
             doc! {"share_id":grant.share_id.as_str(),"open":true,"grant_id":id,
             "command_id":envelope.command_id.as_str(),
             "state":GuildLaunchUseState::Admitted.as_str()},
             doc! {"$set":{"state":GuildLaunchUseState::Started.as_str(),
             "turn_sequence":turn,"started_at":&now}},
         )
-        .session(session)
-        .await?;
-    if started.matched_count != 1 {
+        .projection(doc! {"_id":1})
+        .session(&mut *session)
+        .await?
+        .ok_or(refused.clone())?;
+    let use_id = started
+        .get_str("_id")
+        .map_err(|_| CommandLedgerError::Corrupt)?;
+    if marks::stopped_in(&database, use_id, session).await? {
         return Err(refused.into());
     }
     Ok(())

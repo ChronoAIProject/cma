@@ -1,8 +1,9 @@
-//! What follows the end of a launch grant, and what ends a grant nobody
-//! asked to end. Every replica runs these rounds. Each step is a conditional
-//! write decided from the records as they stand, so a round may stop after
-//! any step and any replica may take it up, and two replicas working on the
-//! same grant leave what one would have left.
+//! What follows the end of a launch grant, what ends a grant nobody asked
+//! to end, and what a stop recorded against a use leads to. Every replica
+//! runs these rounds. Each step is a conditional write decided from the
+//! records as they stand, so a round may stop after any step and any replica
+//! may take it up, and two replicas working on the same record leave what
+//! one would have left.
 use super::{
     model::Instant, GuildArchiveTodo, GuildLaunchEndReason, GuildLaunchGrant, GuildLaunchGrantId,
     GuildLaunchService, GuildLaunchUse, GuildLaunchUseState, GuildShareError,
@@ -14,6 +15,9 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
+
+#[path = "ending_marks.rs"]
+mod heed;
 
 /// Records of each kind one round takes up. The rest wait for later rounds.
 pub const ROUND_ROWS: usize = 32;
@@ -77,6 +81,9 @@ pub struct GuildLaunchEnding {
     launches: Arc<GuildLaunchService>,
     store: Arc<dyn GuildLaunchEndingStore>,
     queue: Arc<dyn AgentCommandWorkerStore>,
+    /// How long a turn begun under a grant may wait for one approval.
+    /// Unset, no wait is timed.
+    approval_wait: Option<Duration>,
     /// Where each scan goes on. Kept by this replica alone: a lost position
     /// only means starting over from the first record.
     uses_from: Mutex<Option<String>>,
@@ -111,11 +118,13 @@ impl GuildLaunchEnding {
         launches: Arc<GuildLaunchService>,
         store: Arc<dyn GuildLaunchEndingStore>,
         queue: Arc<dyn AgentCommandWorkerStore>,
+        approval_wait: Option<Duration>,
     ) -> Self {
         Self {
             launches,
             store,
             queue,
+            approval_wait,
             uses_from: Mutex::default(),
             active_from: Mutex::default(),
             stopping_from: Mutex::default(),
@@ -153,7 +162,8 @@ impl GuildLaunchEnding {
 
     /// One pass over each kind of record, at most `ROUND_ROWS` of each.
     /// Uses are settled first, so that a grant whose last turn has just
-    /// finished is seen without it.
+    /// finished is seen without it. One that stays unsettled is then held
+    /// to what is recorded against it.
     pub async fn round(&self) -> GuildLaunchEndingRound {
         let mut round = GuildLaunchEndingRound::default();
         let mut clock = None;
@@ -165,7 +175,11 @@ impl GuildLaunchEnding {
             round.uses += 1;
             let settled = async {
                 let now = self.now(&mut clock).await?;
-                self.launches.settle(record, &now).await.map_err(unknown)
+                let record = self.launches.settle(record, &now).await.map_err(unknown)?;
+                if record.state.open() {
+                    self.heed(record, &now).await?;
+                }
+                Ok::<_, GuildShareError>(())
             };
             round.deferred += usize::from(settled.await.is_err());
         }
@@ -266,13 +280,9 @@ impl GuildLaunchEnding {
             }
             if open.state.open() {
                 // A waiting command a worker has taken is refused where it
-                // is judged. A grant that used up its total stops nothing.
-                let exhausted = grant
-                    .end
-                    .as_ref()
-                    .is_some_and(|end| end.reason == GuildLaunchEndReason::Exhausted);
+                // is judged. A grant that used up its total stops nothing
+                // by having ended.
                 let asked = open.state != GuildLaunchUseState::Started
-                    || exhausted
                     || launches.stop(grant, &open, now).await?;
                 if asked {
                     self.owe(grant, now).await?;

@@ -117,6 +117,7 @@ impl Process {
             shares(&store),
             Arc::new(store.guild_launch_grants()),
             Arc::new(store.guild_launch_uses()),
+            Arc::new(store.guild_launch_marks()),
             standing,
             AgentCommandService::new(store.clone(), base.access.clone(), Arc::new(NoCredential)),
             store.clone(),
@@ -295,6 +296,7 @@ impl World {
         let database = client.database(&name);
         crate::store::prepare_guild_shares_for_test(&database).await;
         crate::store::prepare_guild_launch_for_test(&database).await;
+        crate::store::prepare_guild_launch_marks_for_test(&database).await;
         let process = Process::heard(&client, &name, &agent, policy, input.clone()).await;
         let owner = Caller::new(
             agent.owner.clone(),

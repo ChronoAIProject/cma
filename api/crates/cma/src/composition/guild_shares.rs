@@ -39,6 +39,7 @@ pub(super) fn launches(
         shares(config, stores, standing.clone()),
         Arc::new(stores.sandbox_model.guild_launch_grants()),
         Arc::new(stores.sandbox_model.guild_launch_uses()),
+        Arc::new(stores.sandbox_model.guild_launch_marks()),
         standing,
         commands,
         stores.sandbox_model.clone(),
@@ -59,9 +60,9 @@ pub(super) fn command_authorizer(
 /// Time between two ending rounds of one replica.
 const ENDING_PAUSE: Duration = Duration::from_secs(5);
 
-/// The rounds that end launch grants and stop what they started. Every
-/// replica runs them; their writes are conditional, so replicas do not
-/// need to take turns.
+/// The rounds that end launch grants, stop what they started and act on a
+/// stop recorded against a use. Every replica runs them; their writes are
+/// conditional, so replicas do not need to take turns.
 pub(crate) struct GuildLaunchEndingWorker(GuildLaunchEnding);
 
 impl GuildLaunchEndingWorker {
@@ -88,6 +89,7 @@ pub(super) fn ending(
             launches,
             Arc::new(stores.sandbox_model.guild_launch_ending()),
             stores.sandbox_model.clone(),
+            None,
         ))
     })
 }

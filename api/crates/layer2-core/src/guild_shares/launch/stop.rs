@@ -1,7 +1,7 @@
-//! Stopping the turn a use started, once its grant has ended. The grant's
-//! own authority reaches exactly one turn this way: the one its own command
-//! began. An owner's turn is never the target, and a grant still in force
-//! stops nothing.
+//! Stopping the turn a use started, once its grant has ended or a stop is
+//! recorded against the use. The grant's own authority reaches exactly one
+//! turn this way: the one its own command began. An owner's turn is never
+//! the target, and a grant still in force stops nothing by itself.
 use super::{
     GuildLaunchEndReason, GuildLaunchGrant, GuildLaunchGrantId, GuildLaunchGrantState,
     GuildLaunchService, GuildLaunchUse, GuildLaunchUseState,
@@ -18,43 +18,78 @@ use crate::{
 
 /// A request to stop that failed is made again for as long as the turn has
 /// not ended, but ever less often: at most one in each window since the
-/// grant ended, the first window this long and each next one twice as long
-/// as the one before. Thirty days after its end a grant has made at most
-/// eighteen.
+/// turn was first to be stopped, the first window this long and each next
+/// one twice as long as the one before. Thirty days on, at most eighteen
+/// have been made.
 const FIRST_STOP_WINDOW_SECONDS: u64 = 10;
 
-/// Which window `now` falls in, counted from `ended_at`. Both are stamps of
+/// Which window `now` falls in, counted from `since`. Both are stamps of
 /// the store's clock.
-fn stop_window(ended_at: &str, now: &str) -> Option<u32> {
-    let ended = crate::seconds_from_rfc3339(ended_at)?;
-    let elapsed = crate::seconds_from_rfc3339(now)?.saturating_sub(ended);
+fn stop_window(since: u64, now: &str) -> Option<u32> {
+    let elapsed = crate::seconds_from_rfc3339(now)?.saturating_sub(since);
     Some((elapsed / FIRST_STOP_WINDOW_SECONDS + 1).ilog2())
 }
 
+/// Where the windows of one turn's stop requests are counted from: the end
+/// of its grant or the stop recorded against its use, whichever the store's
+/// clock stamped first. Neither stamp changes once written and the later
+/// one cannot move the earlier, so a turn that is to be stopped for both
+/// reasons keeps the windows, and with them the request keys, it had.
+fn stop_origin(ended_at: Option<&str>, marked_at: Option<&str>) -> Option<Option<u64>> {
+    let seconds = |stamp: Option<&str>| match stamp {
+        Some(stamp) => crate::seconds_from_rfc3339(stamp).map(Some),
+        None => Some(None),
+    };
+    let (ended, marked) = (seconds(ended_at)?, seconds(marked_at)?);
+    Some(match (ended, marked) {
+        (Some(ended), Some(marked)) => Some(ended.min(marked)),
+        (one, other) => one.or(other),
+    })
+}
+
 impl GuildLaunchGrant {
-    /// Whether `envelope` is this grant's own request to interrupt a turn.
-    /// Only an ended grant makes one, and one that merely used up its total
-    /// lets its last turn finish.
-    pub fn stops(&self, envelope: &AgentCommandEnvelope) -> bool {
-        self.state == GuildLaunchGrantState::Ended
-            && self
-                .end
-                .as_ref()
-                .is_some_and(|end| end.reason != GuildLaunchEndReason::Exhausted)
-            && self.speaks_in(envelope)
-            && envelope.command == AgentCommand::Interrupt
+    /// Since when this grant's end stops the turn it started. A grant that
+    /// merely used up its total lets its last turn finish.
+    fn stopping_since(&self) -> Option<&str> {
+        self.end
+            .as_ref()
+            .filter(|end| {
+                self.state == GuildLaunchGrantState::Ended
+                    && end.reason != GuildLaunchEndReason::Exhausted
+            })
+            .map(|end| end.at.as_str())
+    }
+
+    /// Whether `envelope` is a request in this grant's name to interrupt a
+    /// turn. Whether that turn is to be stopped is a separate question.
+    fn interrupts(&self, envelope: &AgentCommandEnvelope) -> bool {
+        self.speaks_in(envelope) && envelope.command == AgentCommand::Interrupt
     }
 }
 
 impl GuildLaunchService {
-    /// Asks for the turn `started` began under `grant` to be interrupted.
+    /// Since when the turn `started` began under `grant` is to be stopped,
+    /// in seconds of the store's clock. `None` while nothing stops it.
+    async fn stopped_since(
+        &self,
+        grant: &GuildLaunchGrant,
+        started: &GuildLaunchUse,
+    ) -> Result<Option<u64>, GuildShareError> {
+        let mark = self.marks.get(&started.use_id).await?;
+        let marked = mark.as_ref().and_then(|mark| mark.interrupting());
+        stop_origin(grant.stopping_since(), marked.map(|stop| stop.at.as_str()))
+            .ok_or(GuildShareError::Unavailable)
+    }
+
+    /// Asks for the turn `started` began under `grant` to be interrupted,
+    /// if the grant's end or a stop recorded against the use says so.
     /// Each window's request is one command, found again by its key, so two
     /// replicas asking, or one asking again after a crash, record it once.
     ///
-    /// `true` when nothing is to be asked now: a request is on its way or
-    /// was delivered, this window's request was made, or the turn is no
-    /// longer there to stop. `false` when the Agent's records moved while
-    /// asking and a later round asks again.
+    /// `true` when nothing is to be asked now: nothing stops the turn, a
+    /// request is on its way or was delivered, this window's request was
+    /// made, or the turn is no longer there to stop. `false` when the
+    /// Agent's records moved while asking and a later round asks again.
     pub(super) async fn stop(
         &self,
         grant: &GuildLaunchGrant,
@@ -66,11 +101,10 @@ impl GuildLaunchService {
         else {
             return Ok(true);
         };
-        let window = grant
-            .end
-            .as_ref()
-            .and_then(|end| stop_window(&end.at, now))
-            .ok_or(GuildShareError::Unavailable)?;
+        let Some(since) = self.stopped_since(grant, started).await? else {
+            return Ok(true);
+        };
+        let window = stop_window(since, now).ok_or(GuildShareError::Unavailable)?;
         let scope = grant
             .command_authority()
             .idempotency_scope(&grant.agent_id, AgentCommand::Interrupt.kind());
@@ -110,8 +144,9 @@ impl GuildLaunchService {
     }
 
     /// Whether `command` is a grant's own request to interrupt the turn one
-    /// of its uses started. Neither the launch switch nor a limit is
-    /// consulted: work that began must stay stoppable.
+    /// of its uses started, made because the grant ended or because a stop
+    /// is recorded against that use. Neither the launch switch nor a limit
+    /// is consulted: work that began must stay stoppable.
     pub(super) async fn stopping(
         &self,
         command: &AdmittedAgentCommand,
@@ -125,7 +160,7 @@ impl GuildLaunchService {
             .await
             .map_err(|_| Unavailable)?
             .ok_or(Revoked)?;
-        if !grant.stops(envelope) {
+        if !grant.interrupts(envelope) {
             return Err(Revoked);
         }
         let open = self
@@ -133,16 +168,19 @@ impl GuildLaunchService {
             .open(&grant.share_id)
             .await
             .map_err(|_| Unavailable)?;
-        let own = open.is_some_and(|open| {
+        let own = open.filter(|open| {
             open.grant_id.as_ref() == Some(&grant.grant_id)
                 && open.state == GuildLaunchUseState::Started
                 && open.turn_sequence.is_some()
                 && open.turn_sequence == command.target_turn
         });
-        if own {
-            Ok(grant)
-        } else {
-            Err(Revoked)
+        let Some(own) = own else {
+            return Err(Revoked);
+        };
+        match self.stopped_since(&grant, &own).await {
+            Ok(Some(_)) => Ok(grant),
+            Ok(None) => Err(Revoked),
+            Err(_) => Err(Unavailable),
         }
     }
 }
@@ -172,11 +210,26 @@ fn stop_refused(error: CommandAdmissionError) -> Result<bool, GuildShareError> {
 
 #[cfg(test)]
 mod tests {
-    use super::stop_window;
+    use super::{stop_origin, stop_window};
+
+    #[test]
+    fn the_windows_of_a_turn_stopped_for_two_reasons_have_one_origin() {
+        let at = |stamp| crate::seconds_from_rfc3339(stamp);
+        let (early, late) = ("2026-12-24T10:00:00Z", "2026-12-24T10:20:00Z");
+        assert_eq!(stop_origin(None, None), Some(None));
+        assert_eq!(stop_origin(Some(early), None), Some(at(early)));
+        assert_eq!(stop_origin(None, Some(late)), Some(at(late)));
+        // Whichever came second leaves the origin where the first put it.
+        assert_eq!(stop_origin(Some(late), Some(early)), Some(at(early)));
+        assert_eq!(stop_origin(Some(early), Some(late)), Some(at(early)));
+        // A stamp that cannot be read is no answer, not an absent reason.
+        assert_eq!(stop_origin(Some("not a time"), Some(early)), None);
+        assert_eq!(stop_origin(Some(early), Some("not a time")), None);
+    }
 
     #[test]
     fn a_stop_is_asked_again_in_windows_that_double() {
-        let ended = "2026-12-24T10:00:00Z";
+        let ended = crate::seconds_from_rfc3339("2026-12-24T10:00:00Z").unwrap();
         let window = |now| stop_window(ended, now);
         assert_eq!(window("2026-12-24T10:00:00Z"), Some(0));
         assert_eq!(window("2026-12-24T10:00:09Z"), Some(0));
