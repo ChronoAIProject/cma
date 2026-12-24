@@ -192,10 +192,11 @@ it.each(['unmatched Stop', 'settled Stop', 'approval'] as const)(
   },
 );
 
-it.each(['ended', 'running'] as const)(
+it.each(['ended', 'running', 'failed'] as const)(
   'checks the exact %s Stop target across a multi-turn snapshot',
   async (state) => {
-    const h = state === 'ended' ? activeHarness() : activeHarness(3, 'resp_other');
+    const h = state === 'running' ? activeHarness(3, 'resp_other') : activeHarness();
+    const failure = { class: 'runtime', detail: 'Synthetic failure' };
     h.control.mockRejectedValueOnce(new TypeError('lost receipt'));
     const first = renderHook(() => useAgentController(h.client, 'agt_1'));
     await waitFor(() => expect(first.result.current.inputAvailability.allowed).toBe(true));
@@ -207,7 +208,12 @@ it.each(['ended', 'running'] as const)(
         page(
           [
             item(1, { type: 'turn_started', turn_sequence: 1 }, binding),
-            item(2, { type: 'turn_cancelled', turn_sequence: 1 }),
+            item(
+              2,
+              state === 'failed'
+                ? { type: 'turn_failed', turn_sequence: 1, failure }
+                : { type: 'turn_cancelled', turn_sequence: 1 },
+            ),
             item(
               3,
               { type: 'turn_started', turn_sequence: 3 },
@@ -224,7 +230,7 @@ it.each(['ended', 'running'] as const)(
       expect(opened.result.current.state).toMatchObject({
         historyLoading: false,
         historyUnavailable: false,
-        conversation: { turnOutcomes: { '1': 'interrupted' } },
+        conversation: { turnOutcomes: { '1': state === 'failed' ? 'failed' : 'interrupted' } },
       }),
     );
     expect(opened.result.current.pendingControl).toBe(state === 'running');

@@ -494,10 +494,11 @@ export class AgentTransportJournal implements SavedCommands {
             kind.turn_sequence === target &&
             response_binding?.turn_sequence === target &&
             response_binding.response_id === control.responseId;
-        if (kind?.type === 'turn_failed') bound = false;
         return (
           bound &&
-          (kind?.type === 'turn_completed' || kind?.type === 'turn_cancelled') &&
+          (kind?.type === 'turn_completed' ||
+            kind?.type === 'turn_cancelled' ||
+            kind?.type === 'turn_failed') &&
           kind.turn_sequence === target
         );
       });

@@ -684,6 +684,26 @@ describe('what a person sees of Stop and what a press sends', () => {
   });
 });
 
+it('can stop the next response after one failed with an unanswered Stop', async () => {
+  const stage = await openStage();
+  await saveUnanswered(stage);
+  await stage.end('turn_failed');
+  await stage.startNext();
+  expect(stopScreen()).toMatchObject({ button: 'Stop response', actions: [] });
+  await stage.press();
+  expect(stopScreen()).toMatchObject({ button: 'Stopping response (disabled)', actions: [] });
+  const keys = stage.h.control.mock.calls.map(([response, init]) => [
+    response,
+    new Headers(init?.headers).get('Idempotency-Key'),
+  ]);
+  expect(keys).toEqual([
+    ['resp_1', expect.any(String)],
+    ['resp_2', expect.any(String)],
+  ]);
+  expect(keys[0]![1]).not.toBe(keys[1]![1]);
+  stage.close();
+});
+
 it('lets a person press again as soon as the server allows another account check', async () => {
   const user = { id: 'alice', handle: 'Alice', visitor: false, capabilities: [] } as const;
   let unavailable = false;

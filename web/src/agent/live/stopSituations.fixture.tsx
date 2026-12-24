@@ -89,9 +89,16 @@ export function refusal(status: number, code: string, retryAfter?: number) {
   return response;
 }
 
+async function named(response: Response, command: number) {
+  if (command === 1) return response;
+  const text = await response.text();
+  return new Response(text.replaceAll('"cmd_control"', `"cmd_control_${command}"`), response);
+}
+
 /** Reads that every open conversation makes, with or without a Stop, are left out. */
 function inWords({ request, key, body }: StopRequest): string[] {
   const { expected_agent_revision: revision } = (body ?? {}) as Record<string, unknown>;
+  if (request.startsWith('GET /api/v2/commands/cmd_control')) return ['read the delivery'];
   switch (request) {
     case `GET ${RESPONSE}/controls`:
       return ['read the response'];
@@ -103,8 +110,6 @@ function inWords({ request, key, body }: StopRequest): string[] {
       return [`stop and send, ${key}`];
     case 'GET /api/v1/resource-access/agent/agt_1':
       return ['check permission'];
-    case 'GET /api/v2/commands/cmd_control':
-      return ['read the delivery'];
     case 'interruptAgent':
       return [`stop (older protocol), ${key}`];
     case 'readAgent':
@@ -151,13 +156,21 @@ export async function openStage(options: StageOptions = {}) {
     });
   };
   const answer = h.fetch.getMockImplementation()!;
+  const commands: string[] = [];
   h.fetch.mockImplementation(async (input, init) => {
+    const key = new Headers(init?.headers).get('Idempotency-Key');
     record(
       `${init?.method ?? 'GET'} ${String(input)}`,
-      new Headers(init?.headers).get('Idempotency-Key'),
+      key,
       typeof init?.body === 'string' ? JSON.parse(init.body) : undefined,
     );
-    return answer(input, init);
+    // The shared harness knows one accepted command. Here each request has its own.
+    const read = /^\/api\/v2\/commands\/cmd_control_(\d+)$/.exec(String(input))?.[1];
+    if (read) return named(await answer('/api/v2/commands/cmd_control', init), Number(read));
+    const response = await answer(input, init);
+    if (!key || !response.ok || !String(input).startsWith(RESPONSE)) return response;
+    if (!commands.includes(key)) commands.push(key);
+    return named(response, commands.indexOf(key) + 1);
   });
 
   const currentUser = h.currentUser.getMockImplementation()!;
@@ -254,8 +267,11 @@ export async function openStage(options: StageOptions = {}) {
       await settle();
     },
     close: () => view.unmount(),
-    async end(type: 'turn_completed' | 'turn_cancelled' = 'turn_cancelled') {
-      await act(async () => h.durable(2, { type, turn_sequence: 1 }));
+    async end(type: 'turn_completed' | 'turn_cancelled' | 'turn_failed' = 'turn_cancelled') {
+      const failure = { class: 'runtime', detail: 'Synthetic failure' };
+      await act(async () =>
+        h.durable(2, { type, turn_sequence: 1, ...(type === 'turn_failed' ? { failure } : {}) }),
+      );
       // The activity row leaves with a short animation.
       await settle(1000);
     },
@@ -268,6 +284,7 @@ export async function openStage(options: StageOptions = {}) {
       await settle();
     },
     async startNext() {
+      h.observe.mockImplementation(async (id) => json(observation(id, 3, 12, next.command_id)));
       await act(async () => h.durable(3, { type: 'turn_started', turn_sequence: 3 }, next));
       await settle();
     },
