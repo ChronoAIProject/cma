@@ -209,7 +209,7 @@ where
         commands,
         reads,
     ));
-    (router, store, attempts)
+    (router, store, attempts, access)
 }
 
 #[tokio::test]
