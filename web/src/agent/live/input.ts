@@ -780,6 +780,14 @@ const unknownReasons: Record<UnknownReason, string> = {
   'not-recorded': 'It was sent from an earlier version of this page.',
 };
 
+/** The other words are those of the list of waiting messages. */
+const outcomeText: Readonly<Record<EndedInput | Notice, string>> = {
+  ...queuedOutcomeText,
+  cancelled: 'Removed before it started',
+  uncertain:
+    'We can’t tell what the Agent did with this message. Check the conversation before you send it again.',
+};
+
 /** The message can still run, so this must not look like taking it back. */
 const dismissal = '“Dismiss” hides it here and does not take it back.';
 
@@ -824,11 +832,15 @@ function outcome(
     case 'sending':
       return { status: 'Sending…', actions: [] };
     case 'checking':
-      return { status: 'Checking your message receipt', text: delivery.reason, actions: [] };
+      return {
+        status: 'Checking whether your message arrived…',
+        text: delivery.reason,
+        actions: [],
+      };
     case 'accepted':
       return delivery.notice
         ? {
-            status: queuedOutcomeText[delivery.notice],
+            status: outcomeText[delivery.notice],
             text: dismissal,
             actions: [{ type: 'status', label: 'Refresh status', enabled: true }, discard],
           }
@@ -861,13 +873,7 @@ function outcome(
         actions: decide,
       };
     case 'ended':
-      return {
-        status:
-          delivery.outcome === 'cancelled'
-            ? 'Removed before it started'
-            : queuedOutcomeText[delivery.outcome],
-        actions: decide,
-      };
+      return { status: outcomeText[delivery.outcome], actions: decide };
     default:
       return delivery satisfies never;
   }

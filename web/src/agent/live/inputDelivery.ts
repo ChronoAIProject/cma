@@ -5,7 +5,7 @@
 import { ApiError, type V2CommandStatus } from '@cma/client';
 import { commandAnswer } from '../../vocabulary/commandAnswer';
 import { limitMessage } from '../../vocabulary/limits';
-import { errorMessage } from '../controllerError';
+import { messageError } from '../controllerError';
 import { isIdentityChanged } from '../transport/identity';
 import { InterruptionNotSubmittedError } from '../transport/interruption';
 import { commandOutcome, type QueuedInputOutcome } from '../transport/queuedCommandOutcomes';
@@ -187,13 +187,14 @@ function refused(error: unknown, earlier: Earlier, sent: boolean): MessageResult
   if (!certain) return;
   return error instanceof ApiError
     ? { state: 'refused', ...stated(error) }
-    : { state: 'refused', reason: errorMessage(error) };
+    : { state: 'refused', reason: messageError(error) };
 }
 
-/** The text and the button follow the same time. */
+/** The text and the button follow the same time. The server's own words are not for a person. */
 function stated(error: ApiError) {
   const retryAt = error.retryAfterMs === undefined ? undefined : Date.now() + error.retryAfterMs;
-  return { reason: limitMessage(error, retryAt) ?? errorMessage(error), retryAt };
+  const text = limitMessage(error, retryAt) ?? messageError(error);
+  return { reason: text === error.message ? undefined : text, retryAt };
 }
 
 type End = Extract<InputEvent, { type: 'ended' }>['outcome'];

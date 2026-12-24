@@ -346,8 +346,9 @@ describe('an accepted message from before the update', () => {
     send(journal);
     seen(journal, 1, text, { delivered: true, outcome: { kind: 'running', terminal: false } });
     expect(after()).toEqual([]);
+    const decide = ['Restore to draft', 'Dismiss'];
     expect(after(starts, ended(1, 'uncertain'))).toEqual([
-      [text, expect.stringContaining('could not be confirmed'), 'Restore to draft', 'Dismiss'],
+      [text, expect.stringContaining('We can’t tell what the Agent did'), ...decide],
     ]);
   });
 

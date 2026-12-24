@@ -564,7 +564,7 @@ describe('the messages that wait', () => {
 
   it('that lost their run say so until a person dismisses it', () => {
     const notice =
-      'Message execution could not be confirmed. Review the conversation before trying again.';
+      'We can’t tell what the Agent did with this message. Check the conversation before you send it again.';
     const start = shown(11, 'Hello', 'cmd-1');
     const shownThenLost = change(own, start, ends('uncertain'));
     expect(screen(shownThenLost)).toEqual([`${notice}: Hello`]);
@@ -620,7 +620,7 @@ describe('facts about one message give one result, whichever comes first', () =>
   const lostRun = ends('uncertain');
   const start = shown(11, 'Hello', 'cmd-1');
   const notice =
-    'Message execution could not be confirmed. Review the conversation before trying again.: Hello';
+    'We can’t tell what the Agent did with this message. Check the conversation before you send it again.: Hello';
   const taken = answered({ state: 'accepted', commandId: 'cmd-1' });
   const older = listed(row('cmd-1', 'Hello'));
   const elsewhere = change(having(phases.sending), older);
@@ -926,8 +926,8 @@ describe('what a screen shows', () => {
   const hides = '“Dismiss” hides it here and does not take it back.';
   it.each([
     ['sending', ['Sending…', undefined]],
-    ['checking', ['Checking your message receipt', undefined]],
-    ['checking by itself', ['Checking your message receipt', undefined]],
+    ['checking', ['Checking whether your message arrived…', undefined]],
+    ['checking by itself', ['Checking whether your message arrived…', undefined]],
     [
       'unconfirmed',
       [
