@@ -670,20 +670,12 @@ defineRead({
 });
 // @ts-expect-error a read has to say what it belongs to
 defineRead({ name: 'test.nowhere', freshFor: 0, read: async () => 1 });
-defineRead({
-  ...readsOwner,
-  name: 'test.both',
-  about: (id) => ({ bot: id }),
-  // @ts-expect-error a read cannot show a resource and be only a part of it
-  partOf: (id) => ({ bot: id }),
-});
-defineRead({
-  name: 'test.orphan',
-  freshFor: 0,
-  read: async (_client, id: string) => id,
-  // @ts-expect-error a resource that is not known has to be written down as such
-  about: (id) => ({ agent: id, sandbox: undefined }),
-});
+const ofBot = (id: string) => ({ bot: id });
+// @ts-expect-error a read cannot show a resource and be only a part of it
+defineRead({ ...readsOwner, name: 'test.both', about: ofBot, partOf: ofBot });
+const ofLostAgent = (id: string) => ({ agent: id, sandbox: undefined });
+// @ts-expect-error a resource that is not known has to be written down as such
+defineRead({ ...readsOwner, name: 'test.orphan', about: ofLostAgent });
 defineRead({
   name: 'test.numbers',
   freshFor: 0,
