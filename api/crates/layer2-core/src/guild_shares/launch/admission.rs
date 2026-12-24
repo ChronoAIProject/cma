@@ -3,12 +3,16 @@
 //! records alone, a command that waits there.
 use super::{
     valid_use_key, GuildLaunchAdmission, GuildLaunchGrant, GuildLaunchGrantId,
-    GuildLaunchGrantStore, GuildLaunchLimits, GuildLaunchPolicy, GuildLaunchStartRefusal,
-    GuildLaunchUse, GuildLaunchUseId, GuildLaunchUseStore,
+    GuildLaunchGrantStore, GuildLaunchLimits, GuildLaunchMarkStore, GuildLaunchPolicy,
+    GuildLaunchStartRefusal, GuildLaunchUse, GuildLaunchUseId, GuildLaunchUseState,
+    GuildLaunchUseStore,
 };
 use crate::{
     account_deletion::AccountStanding,
-    guild_shares::{GuildShare, GuildShareError, GuildShareId, GuildShareService, GuildShareState},
+    guild_shares::{
+        GuildShare, GuildShareError, GuildShareId, GuildShareResolution, GuildShareService,
+        GuildShareState,
+    },
     resource_access::{AccessError, ResourceAccessError, ResourceAccessService},
     sandbox::agent_io::{
         AdmittedAgentCommand, AgentCommand, AgentCommandEnvelope, AgentCommandService,
@@ -17,6 +21,10 @@ use crate::{
     },
 };
 use std::sync::Arc;
+
+#[path = "admission_answers.rs"]
+mod answers;
+pub use answers::{GuildLaunchAnswer, GuildLaunchReadiness};
 
 /// A refused reservation is judged once more from what stands afterwards.
 const ATTEMPTS: usize = 2;
@@ -44,6 +52,9 @@ pub enum GuildLaunchStartError {
     DailyLimitReached { retry_at: String },
     #[error("agent cannot take a launch now")]
     AgentUnavailable,
+    /// Only `ready` says this: a run admitted now would wait its turn.
+    #[error("agent has other work to finish first")]
+    AgentBusy,
     #[error("guild launch dependency is unavailable")]
     Unavailable,
 }
@@ -60,6 +71,7 @@ impl GuildLaunchStartError {
             Self::Busy => "guild_launch_busy",
             Self::DailyLimitReached { .. } => "guild_launch_daily_limit_reached",
             Self::AgentUnavailable => "guild_launch_agent_unavailable",
+            Self::AgentBusy => "guild_launch_agent_busy",
             Self::Unavailable => "guild_share_unavailable",
         }
     }
@@ -87,6 +99,7 @@ pub struct GuildLaunchService {
     pub(super) shares: Arc<GuildShareService>,
     pub(super) grants: Arc<dyn GuildLaunchGrantStore>,
     pub(super) uses: Arc<dyn GuildLaunchUseStore>,
+    pub(super) marks: Arc<dyn GuildLaunchMarkStore>,
     standing: Arc<dyn AccountStanding>,
     pub(super) commands: Arc<AgentCommandService>,
     pub(super) ledger: Arc<dyn AgentCommandStore>,
@@ -94,10 +107,12 @@ pub struct GuildLaunchService {
 }
 
 impl GuildLaunchService {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         shares: Arc<GuildShareService>,
         grants: Arc<dyn GuildLaunchGrantStore>,
         uses: Arc<dyn GuildLaunchUseStore>,
+        marks: Arc<dyn GuildLaunchMarkStore>,
         standing: Arc<dyn AccountStanding>,
         commands: Arc<AgentCommandService>,
         ledger: Arc<dyn AgentCommandStore>,
@@ -107,11 +122,44 @@ impl GuildLaunchService {
             shares,
             grants,
             uses,
+            marks,
             standing,
             commands,
             ledger,
             policy,
         }
+    }
+
+    fn limits(&self) -> Result<GuildLaunchLimits, GuildLaunchStartError> {
+        match self.policy.limits() {
+            Some(limits) => Ok(limits),
+            None if self.policy.enabled => Err(GuildLaunchStartError::LimitsUnconfigured),
+            None => Err(GuildLaunchStartError::Disabled),
+        }
+    }
+
+    /// The share with its active grant, the share never read before the
+    /// grant was given.
+    async fn bound(
+        &self,
+        resolution: GuildShareResolution,
+    ) -> Result<(GuildShareResolution, Option<GuildLaunchGrant>), GuildLaunchStartError> {
+        let share_id = &resolution.share.share_id;
+        let grant = self.grants.active(share_id).await?;
+        if grant
+            .as_ref()
+            .is_none_or(|grant| grant.mapping_version <= resolution.share.mapping_version)
+        {
+            return Ok((resolution, grant));
+        }
+        // The share was read before this grant was given, so it says
+        // nothing about the grant. Judge the grant by the share read again.
+        let current = self
+            .shares
+            .resolve(share_id)
+            .await?
+            .ok_or(GuildLaunchStartError::ShareNotFound)?;
+        Ok((current, grant))
     }
 
     /// Takes one run of Guild's into the shared Agent's queue as a plain
@@ -134,11 +182,7 @@ impl GuildLaunchService {
             .canonical()
             .and_then(|message| message.fingerprint())
             .map_err(|_| GuildLaunchStartError::Invalid("invalid message"))?;
-        let limits = match self.policy.limits() {
-            Some(limits) => limits,
-            None if self.policy.enabled => return Err(GuildLaunchStartError::LimitsUnconfigured),
-            None => return Err(GuildLaunchStartError::Disabled),
-        };
+        let limits = self.limits()?;
         let run = Run {
             share_id,
             guild_workspace_id,
@@ -169,25 +213,12 @@ impl GuildLaunchService {
         if let Some(existing) = self.uses.for_key(run.share_id, run.use_key).await? {
             return self.answer(existing, run.fingerprint).await.map(Some);
         }
-        let mut share = resolution.share;
-        let mut handover_pending = resolution.handover_pending;
-        let grant = self.grants.active(run.share_id).await?;
-        if grant
-            .as_ref()
-            .is_some_and(|grant| grant.mapping_version > share.mapping_version)
-        {
-            // The share was read before this grant was given, so it says
-            // nothing about the grant. Judge the grant by the share read again.
-            let current = self
-                .shares
-                .resolve(run.share_id)
-                .await?
-                .ok_or(GuildLaunchStartError::ShareNotFound)?;
-            share = current.share;
-            handover_pending = current.handover_pending;
-        }
+        let (resolution, grant) = self.bound(resolution).await?;
+        let share = resolution.share;
+        let handover_pending = resolution.handover_pending;
         let now = self.grants.now().await?;
-        let (grant, wait) = match self.judge(run, &share, grant, &now) {
+        let judged = self.judge(run.guild_workspace_id, run.limits, &share, grant, &now);
+        let (grant, wait) = match judged {
             Judged::Admissible(grant, wait) => (grant, wait),
             Judged::Refused(grant, code) => {
                 return self.refuse(&share, grant.as_ref(), run, code, &now).await;
@@ -232,12 +263,13 @@ impl GuildLaunchService {
 
     fn judge(
         &self,
-        run: &Run<'_>,
+        guild_workspace_id: &str,
+        limits: &GuildLaunchLimits,
         share: &GuildShare,
         grant: Option<GuildLaunchGrant>,
         now: &str,
     ) -> Judged {
-        if share.guild_workspace_id != run.guild_workspace_id {
+        if share.guild_workspace_id != guild_workspace_id {
             return Judged::Refused(grant, refusal::WORKSPACE_MISMATCH);
         }
         if share.state != GuildShareState::Active {
@@ -246,7 +278,7 @@ impl GuildLaunchService {
         let Some(grant) = grant else {
             return Judged::Refused(None, refusal::NOT_GRANTED);
         };
-        match grant.started(share, now, run.limits) {
+        match grant.started(share, now, limits) {
             Ok(_) => Judged::Admissible(grant, None),
             Err(GuildLaunchStartRefusal::DailyLimitReached { retry_at }) => Judged::Admissible(
                 grant,
@@ -276,61 +308,23 @@ impl GuildLaunchService {
         Ok(Some(self.uses.refuse(&refused).await?))
     }
 
-    /// The record a key already has, brought up to date with its command.
-    async fn answer(
+    /// Whether a stop recorded against the use of `envelope`'s command
+    /// keeps that command from starting or going on. A stop that leaves a
+    /// begun turn alone holds back only a command still waiting.
+    async fn withheld(
         &self,
-        record: GuildLaunchUse,
-        fingerprint: &str,
-    ) -> Result<GuildLaunchUse, GuildLaunchStartError> {
-        let Some(command) = self.command(&record).await? else {
-            return Ok(record);
+        grant: &GuildLaunchGrant,
+        envelope: &AgentCommandEnvelope,
+    ) -> Result<bool, GuildShareError> {
+        let open = self.uses.open(&grant.share_id).await?;
+        let Some(open) = open.filter(|open| open.command_id.as_ref() == Some(&envelope.command_id))
+        else {
+            return Ok(false);
         };
-        if command.receipt.envelope.request_fingerprint != fingerprint {
-            return Err(GuildLaunchStartError::KeyConflict);
-        }
-        let now = self.grants.now().await?;
-        self.settled(record, &command, &now).await
-    }
-
-    /// The record brought up to date with its command: settled once the
-    /// command has finished, unchanged while it has not.
-    pub(super) async fn settle(
-        &self,
-        record: GuildLaunchUse,
-        now: &str,
-    ) -> Result<GuildLaunchUse, GuildLaunchStartError> {
-        match self.command(&record).await? {
-            Some(command) => self.settled(record, &command, now).await,
-            None => Ok(record),
-        }
-    }
-
-    async fn settled(
-        &self,
-        record: GuildLaunchUse,
-        command: &AdmittedAgentCommand,
-        now: &str,
-    ) -> Result<GuildLaunchUse, GuildLaunchStartError> {
-        let Some(next) = record.settled(command, now) else {
-            return Ok(record);
-        };
-        self.uses.settle(&next).await?;
-        Ok(next)
-    }
-
-    async fn command(
-        &self,
-        record: &GuildLaunchUse,
-    ) -> Result<Option<AdmittedAgentCommand>, GuildLaunchStartError> {
-        let Some(id) = &record.command_id else {
-            return Ok(None);
-        };
-        self.ledger
-            .get_command(id)
-            .await
-            .map_err(|_| GuildLaunchStartError::Unavailable)?
-            .ok_or(GuildLaunchStartError::Unavailable)
-            .map(Some)
+        let mark = self.marks.get(&open.use_id).await?;
+        Ok(mark.and_then(|mark| mark.stop).is_some_and(|stop| {
+            stop.reason.interrupts() || open.state == GuildLaunchUseState::Admitted
+        }))
     }
 
     /// Whether a command admitted under a grant may still be started,
@@ -363,6 +357,13 @@ impl GuildLaunchService {
         grant
             .started(&resolution.share, &now, &limits)
             .map_err(|_| Revoked)?;
+        if self
+            .withheld(&grant, envelope)
+            .await
+            .map_err(|_| Unavailable)?
+        {
+            return Err(Revoked);
+        }
         if resolution.handover_pending {
             return Err(Unavailable);
         }

@@ -5,8 +5,9 @@ use super::*;
 use crate::store::guild_shares::{ready, MongoGuildShareStore};
 use layer2_core::guild_shares::{
     launch::{
-        GuildArchiveTodo, GuildLaunchEndPhase, GuildLaunchEndingStore as _, GuildLaunchUse,
-        GuildLaunchUseStore as _, REFUSALS_KEPT, REFUSAL_KEPT_SECONDS,
+        GuildArchiveTodo, GuildLaunchEndPhase, GuildLaunchEndingStore as _,
+        GuildLaunchMarkStore as _, GuildLaunchStopReason, GuildLaunchUse, GuildLaunchUseStore as _,
+        REFUSALS_KEPT, REFUSAL_KEPT_SECONDS,
     },
     GuildShare, GuildShareState, GuildShareStore as _,
 };
@@ -44,9 +45,10 @@ pub(in crate::store) async fn verify_runtime() {
     let admin = Client::with_uri_str(&uri).await.unwrap();
     let name = format!("cma_guild_grant_{}", uuid::Uuid::new_v4().simple());
     let database = admin.database(&name);
-    // The migration operator runs both schema steps. The runtime only serves.
+    // The migration operator runs the schema steps. The runtime only serves.
     crate::store::prepare_guild_shares_for_test(&database).await;
     crate::store::prepare_guild_launch_for_test(&database).await;
+    crate::store::prepare_guild_launch_marks_for_test(&database).await;
     let role = crate::store::isolation::role(&name);
     database.run_command(role.clone()).await.unwrap();
     let served = runtime(&uri, &database, "guild-runtime").await;
@@ -182,20 +184,62 @@ pub(in crate::store) async fn verify_runtime() {
         REFUSALS_KEPT as u64
     );
 
+    // What is recorded against a use under the same role: its stop and its
+    // wait for an approval, each a conditional write stamped by the server,
+    // and the mark read inside the command store's transaction.
+    let marks = MongoGuildLaunchMarkStore::handles(&served);
+    let marked = GuildLaunchUse::refused(&cancelled, Some(&revoked), "marked", "refused", &now);
+    assert_eq!(marks.get(&marked.use_id).await, Ok(None));
+    marks.wait(&marked).await.unwrap();
+    let stopped = marks.stop(&marked, GuildLaunchStopReason::Unstarted).await;
+    let stopped = stopped.unwrap();
+    let since = stopped.waiting_since.clone().unwrap();
+    assert_eq!(stopped.owner, marked.owner);
+    assert_eq!(marks.get(&marked.use_id).await, Ok(Some(stopped.clone())));
+    let lifted = stopped.stop.as_ref().unwrap();
+    marks.lift(&marked.use_id, lifted).await.unwrap();
+    assert_eq!(marks.overdue(&marked.use_id, &since).await, Ok(true));
+    marks.resume(&marked.use_id, &since).await.unwrap();
+    let mut session = served.client().start_session().await.unwrap();
+    session.start_transaction().await.unwrap();
+    let held = marks::stopped_in(&served, marked.use_id.as_str(), &mut session).await;
+    let held = held.ok();
+    session.commit_transaction().await.unwrap();
+    assert_eq!(held, Some(true), "the role reads a mark in a transaction");
+    let overdue = marks.get(&marked.use_id).await.unwrap().unwrap();
+    assert_eq!(
+        (overdue.stop.map(|stop| stop.reason), overdue.waiting_since),
+        (Some(GuildLaunchStopReason::ApprovalOverdue), None)
+    );
+
+    let privilege = |collection: &str| {
+        let privileges = role.get_array("privileges").unwrap().iter();
+        let found = privileges.into_iter().find(|grant| {
+            let resource = grant.as_document().unwrap().get_document("resource");
+            resource.unwrap().get_str("collection").ok() == Some(collection)
+        });
+        found.unwrap().clone()
+    };
+    // Without the role's grant on the marks the store is refused, and so
+    // would serving be, while the grants still read.
+    database
+        .run_command(doc! {"revokePrivilegesFromRole": ROLE, "privileges": [privilege(MARKS)]})
+        .await
+        .unwrap();
+    let unmarked = runtime(&uri, &database, "guild-runtime-unmarked").await;
+    let marks = MongoGuildLaunchMarkStore::handles(&unmarked);
+    assert_eq!(
+        marks.get(&marked.use_id).await,
+        Err(GuildShareError::Unavailable)
+    );
+    assert!(ready(&unmarked).await.is_err());
+    let grants = MongoGuildLaunchGrantStore::handles(&unmarked);
+    assert!(grants.get(&revoked.grant_id).await.unwrap().is_some());
+
     // Take the role's grant on the collection away: the store is refused and
     // serving would be too, while the clock still reads.
-    let withheld = role
-        .get_array("privileges")
-        .unwrap()
-        .iter()
-        .find(|grant| {
-            let resource = grant.as_document().unwrap().get_document("resource");
-            resource.unwrap().get_str("collection").ok() == Some(GRANTS)
-        })
-        .unwrap()
-        .clone();
     database
-        .run_command(doc! {"revokePrivilegesFromRole": ROLE, "privileges": [withheld]})
+        .run_command(doc! {"revokePrivilegesFromRole": ROLE, "privileges": [privilege(GRANTS)]})
         .await
         .unwrap();
     let confined = runtime(&uri, &database, "guild-runtime-confined").await;

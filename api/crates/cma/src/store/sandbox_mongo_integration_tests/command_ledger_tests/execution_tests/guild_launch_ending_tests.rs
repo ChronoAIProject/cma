@@ -59,12 +59,20 @@ fn met(uses: usize, active: usize, stopping: usize) -> GuildLaunchEndingRound {
 }
 
 impl Process {
-    /// The rounds as this process runs them.
+    /// The rounds as this process runs them, with no approval wait
+    /// configured.
     fn ending(&self) -> GuildLaunchEnding {
+        self.ending_within(None)
+    }
+
+    /// The rounds as this process runs them when a turn begun under a grant
+    /// may wait `approval_wait` for one approval.
+    fn ending_within(&self, approval_wait: Option<Duration>) -> GuildLaunchEnding {
         GuildLaunchEnding::new(
             self.launches.clone(),
             Arc::new(self.store.guild_launch_ending()),
             self.store.clone(),
+            approval_wait,
         )
     }
 }
@@ -419,6 +427,7 @@ async fn the_rounds_end_a_grant_that_still_reads_active_after_its_share_moved_on
         world.process.launches.clone(),
         Arc::new(OnlyStopping(store)),
         world.process.store.clone(),
+        None,
     );
     for _ in 0..2 {
         assert_eq!(narrow.round().await, met(1, 0, 0));
@@ -1198,3 +1207,6 @@ async fn the_owners_interrupt_leaves_the_run_stopped_and_the_grant_standing() {
     assert_eq!(world.counted().await, (2, 2));
     world.discard().await;
 }
+
+#[path = "guild_launch_marks_tests.rs"]
+mod marks;

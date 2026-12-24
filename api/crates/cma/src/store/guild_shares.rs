@@ -254,9 +254,12 @@ impl GuildShareStore for MongoGuildShareStore {
 
 const ACTIONS: [&str; 5] = ["find", "insert", "update", "remove", "listIndexes"];
 
-/// Shares and everything a change to one of them writes.
+/// Shares, everything a change to one of them writes, and what the rounds
+/// that end launch grants read and write.
 fn collections() -> impl Iterator<Item = &'static str> {
-    std::iter::once(COLLECTION).chain(guild_launch::COLLECTIONS)
+    std::iter::once(COLLECTION)
+        .chain(guild_launch::COLLECTIONS)
+        .chain(std::iter::once(guild_launch::MARKS))
 }
 
 fn authorized(status: &Document, database: &str) -> Result<(), &'static str> {
@@ -270,8 +273,11 @@ fn authorized(status: &Document, database: &str) -> Result<(), &'static str> {
         .map_err(|_| "guild share authority is incomplete")
 }
 
-/// Both schema steps have completed and this credential can use every
-/// collection they created.
+/// Every schema step has completed and this credential can use every
+/// collection they created. That includes what is recorded against the uses
+/// of launch grants, whether or not launches are switched on: work that
+/// began under a grant is stopped, and its approvals are answered, by
+/// reading those records.
 pub(super) async fn ready(database: &Database) -> Result<(), &'static str> {
     if !super::migrations::guild_shares::inspect(database)
         .await?
@@ -284,6 +290,12 @@ pub(super) async fn ready(database: &Database) -> Result<(), &'static str> {
         .is_empty()
     {
         return Err("guild launch schema must be migrated");
+    }
+    if !super::migrations::guild_launch_marks::inspect(database)
+        .await?
+        .is_empty()
+    {
+        return Err("guild launch mark schema must be migrated");
     }
     let status = database
         .run_command(doc! {"connectionStatus":1,"showPrivileges":true})
@@ -311,6 +323,10 @@ impl MongoSandboxStore {
 
     pub(crate) fn guild_launch_uses(&self) -> MongoGuildLaunchUseStore {
         MongoGuildLaunchUseStore::handles(&self.guild_share_database())
+    }
+
+    pub(crate) fn guild_launch_marks(&self) -> guild_launch::MongoGuildLaunchMarkStore {
+        guild_launch::MongoGuildLaunchMarkStore::handles(&self.guild_share_database())
     }
 
     pub(crate) fn guild_launch_ending(&self) -> guild_launch::MongoGuildLaunchEndingStore {

@@ -1,7 +1,8 @@
 //! Guild launch settings: whether an owner can let Guild start a shared
-//! Agent, and how many starts one grant allows.
+//! Agent, how many starts one grant allows, and how long a turn begun
+//! under a grant may wait for an approval.
 use layer2_core::guild_shares::launch::GuildLaunchPolicy;
-use std::num::NonZeroU32;
+use std::{num::NonZeroU32, ops::RangeInclusive, time::Duration};
 
 const ENABLED: &str = "CHRONO_GUILD_LAUNCH_ENABLED";
 const SHARES: &str = "CHRONO_GUILD_SHARES_ENABLED";
@@ -10,6 +11,10 @@ const SHARES: &str = "CHRONO_GUILD_SHARES_ENABLED";
 const DAILY_LIMIT: &str = "CHRONO_GUILD_LAUNCH_DAILY_LIMIT";
 /// Starts one grant allows over its whole life.
 const TOTAL_LIMIT: &str = "CHRONO_GUILD_LAUNCH_TOTAL_LIMIT";
+/// Seconds a turn begun under a grant may wait for one approval before it
+/// is stopped. Each approval the turn asks for is timed by itself.
+const APPROVAL_WAIT: &str = "CHRONO_GUILD_LAUNCH_APPROVAL_WAIT_SECONDS";
+const APPROVAL_WAIT_SECONDS: RangeInclusive<u64> = 60..=3600;
 
 /// Off unless configured. A launch grant is given on a share, so launches
 /// cannot be on while shares are off. Turning launches off gives no new
@@ -28,6 +33,40 @@ pub(super) fn from_lookup(
         daily_limit: limit(DAILY_LIMIT, lookup(DAILY_LIMIT)?)?,
         total_limit: limit(TOTAL_LIMIT, lookup(TOTAL_LIMIT)?)?,
     })
+}
+
+/// The wait has no default, and launches cannot be on without it: a turn
+/// whose approval nobody answers would hold its share for as long as the
+/// grant lasts. It is read with launches off as well, so a turn begun
+/// before they were switched off is still held to it. Switching launches
+/// off therefore leaves this set until every turn begun under a grant has
+/// ended; removed together with the switch, those turns are no longer timed.
+pub(super) fn approval_wait(
+    lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
+    enabled: bool,
+) -> Result<Option<Duration>, String> {
+    let Some(value) = lookup(APPROVAL_WAIT)? else {
+        return if enabled {
+            Err(format!("{ENABLED} requires {APPROVAL_WAIT}"))
+        } else {
+            Ok(None)
+        };
+    };
+    value
+        .parse::<u64>()
+        .ok()
+        .filter(|seconds| {
+            value.bytes().all(|byte| byte.is_ascii_digit())
+                && APPROVAL_WAIT_SECONDS.contains(seconds)
+        })
+        .map(|seconds| Some(Duration::from_secs(seconds)))
+        .ok_or_else(|| {
+            format!(
+                "{APPROVAL_WAIT} must be an integer from {} to {}",
+                APPROVAL_WAIT_SECONDS.start(),
+                APPROVAL_WAIT_SECONDS.end()
+            )
+        })
 }
 
 /// Unset stays unset. Neither limit has a default, and no grant is given
@@ -91,6 +130,33 @@ mod tests {
         assert!(parse(Some("yes"), None, None)
             .unwrap_err()
             .contains(ENABLED));
+    }
+
+    #[test]
+    fn the_approval_wait_has_no_default_and_launches_need_it() {
+        let wait = |enabled, value: Option<&str>| {
+            approval_wait(
+                &mut |key| {
+                    assert_eq!(key, APPROVAL_WAIT);
+                    Ok(value.map(str::to_owned))
+                },
+                enabled,
+            )
+        };
+        let seconds = |value| Ok(Some(Duration::from_secs(value)));
+        assert_eq!(wait(false, None), Ok(None));
+        let refusal = wait(true, None).unwrap_err();
+        assert!(refusal.contains(ENABLED) && refusal.contains(APPROVAL_WAIT));
+        // Read with launches off too: a turn already begun is still timed.
+        for enabled in [false, true] {
+            assert_eq!(wait(enabled, Some("60")), seconds(60));
+            assert_eq!(wait(enabled, Some("1800")), seconds(1800));
+            assert_eq!(wait(enabled, Some("3600")), seconds(3600));
+            for invalid in ["", "0", "59", "3601", "-60", "+60", " 60", "60.0", "1h"] {
+                let refusal = wait(enabled, Some(invalid)).unwrap_err();
+                assert!(refusal.contains(APPROVAL_WAIT), "{invalid}: {refusal}");
+            }
+        }
     }
 
     #[test]

@@ -22,12 +22,15 @@ use super::durability::majority_collection;
 
 #[path = "guild_launch_ending.rs"]
 mod ending_store;
+#[path = "guild_launch_marks.rs"]
+mod marks;
 #[path = "guild_launch_start.rs"]
 pub(super) mod start;
 #[path = "guild_launch_uses.rs"]
 mod uses;
 
 pub(crate) use ending_store::MongoGuildLaunchEndingStore;
+pub(crate) use marks::MongoGuildLaunchMarkStore;
 pub(crate) use uses::MongoGuildLaunchUseStore;
 
 pub(crate) const GRANTS: &str = "guild_launch_grants";
@@ -36,6 +39,9 @@ pub(crate) const USES: &str = "guild_launch_uses";
 /// by its own deadline; nothing delivers it yet.
 pub(crate) const ARCHIVE_TODOS: &str = "guild_archive_todos";
 pub(crate) const COLLECTIONS: [&str; 3] = [GRANTS, USES, ARCHIVE_TODOS];
+/// What is recorded against a use while it holds its share. Created by its
+/// own schema step, which serving shares requires like the steps before it.
+pub(crate) const MARKS: &str = "guild_launch_marks";
 const SCHEMA_VERSION: i64 = 1;
 
 #[derive(Debug, Serialize, Deserialize)]

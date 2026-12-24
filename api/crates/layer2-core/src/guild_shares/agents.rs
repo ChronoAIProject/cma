@@ -19,6 +19,8 @@ pub struct AgentFacts {
     pub presence: AgentPresence,
     /// A turn is running or admitted input still waits for one.
     pub turn_open: bool,
+    /// The running turn, while it waits for an approval.
+    pub awaiting_approval: Option<u64>,
 }
 
 impl AgentFacts {
@@ -42,6 +44,10 @@ impl AgentFacts {
                     agent.status,
                     AgentStatus::Working | AgentStatus::WaitingApproval
                 ),
+            awaiting_approval: agent
+                .conversation
+                .active_turn
+                .filter(|_| matches!(agent.status, AgentStatus::WaitingApproval)),
         }
     }
 }
