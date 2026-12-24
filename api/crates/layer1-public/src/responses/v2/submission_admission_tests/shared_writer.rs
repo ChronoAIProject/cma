@@ -1,7 +1,7 @@
 use super::*;
 use layer2_core::resource_access::{
-    AgentShareAudience, CreateAgentShareLink, ResourceSelector, ShareChange, ShareCommand,
-    ShareMode, ShareMutationReceipt,
+    AgentShareAudience, CreateAgentShareLink, ResourceSelector, ResourceShare, ShareChange,
+    ShareCommand, ShareMode,
 };
 
 const RESPONSES: &str = "/api/v2/agents/agt_fixture/responses";
@@ -60,11 +60,12 @@ impl OrganizationAuthority for OwnSignIn {
     }
 }
 
+/// Gives the share after the recipient has opened its link, because that changes its revision.
 async fn share_with(
     access: &ResourceAccessService,
     subject: &str,
     mode: ShareMode,
-) -> ShareMutationReceipt {
+) -> ResourceShare {
     let token = if mode == ShareMode::View { "1" } else { "2" }.repeat(64);
     let link = access
         .create_agent_share_link(
@@ -83,8 +84,7 @@ async fn share_with(
     access
         .redeem_agent_share_link(&context(subject), None, &link.share.id, &token)
         .await
-        .unwrap();
-    link
+        .unwrap()
 }
 
 async fn submit(
@@ -109,7 +109,7 @@ async fn submit(
 async fn a_recipient_who_may_write_sends_finds_and_follows_a_message_until_the_share_ends() {
     let (router, store, _, access) =
         admission_fixture_with(AdmissionFailure::KnownAborted, Arc::new(OwnSignIn)).await;
-    let link = share_with(&access, "writer", ShareMode::ViewWrite).await;
+    let share = share_with(&access, "writer", ShareMode::ViewWrite).await;
     let receipt = format!("{RESPONSES}/receipt");
     let body = json!({"input":"From the recipient", "stream":true});
 
@@ -177,9 +177,9 @@ async fn a_recipient_who_may_write_sends_finds_and_follows_a_message_until_the_s
                     agent_id: AgentId("agt_fixture".into()),
                 },
                 change: ShareChange::Revoke {
-                    share_id: link.share.id.clone(),
+                    share_id: share.id.clone(),
                 },
-                expected_share_revision: Some(link.share.revision),
+                expected_share_revision: Some(share.revision),
                 idempotency_key: "end-of-the-share".into(),
             },
         )
