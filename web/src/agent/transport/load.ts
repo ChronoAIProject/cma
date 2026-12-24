@@ -101,6 +101,16 @@ export async function loadV2Agent(
   // A later head or final history always requires its own publication proof.
   let previewChecked =
     onInputReady && reads.completedTranscript() ? prepared?.previewChecked : undefined;
+  let transcriptOffered = false;
+  let headOffered = false;
+  const checkHistory = () => {
+    const usageReady = usageComplete;
+    const proof = v2.authorize(signal);
+    // The load can end before anybody waits for this.
+    void proof.catch(() => undefined);
+    return { proof, usageReady };
+  };
+  let historyCheck: ReturnType<typeof checkHistory> | undefined;
   const publish = createProjectionPublication(
     hierarchy,
     async () => {
@@ -111,6 +121,11 @@ export async function loadV2Agent(
     () => v2.journal.read(),
     signal,
     preparedHistoryComplete,
+    () => {
+      // The head that was just shown can start the stream, which asks for the account at once. The
+      // history asks in the same step, so one check serves both and the next page does not wait.
+      if (headOffered && transcriptOffered && completedFirstPage) historyCheck ??= checkHistory();
+    },
   );
   const blank = conversationFromTranscript({ agentId, turns: [], throughSeq: 0 });
   const publishPreview = (preview: ConversationState, skipIfComplete = true) =>
@@ -126,6 +141,7 @@ export async function loadV2Agent(
     });
   const hierarchyPublished = onInputReady ? publishPreview(blank) : hierarchy;
   const publishTranscript = async (transcript: AgentTranscript | undefined) => {
+    transcriptOffered = true;
     if (!transcript) return;
     const preview = conversationFromTranscript(transcript);
     if (onInputReady) await publishPreview(preview);
@@ -173,8 +189,10 @@ export async function loadV2Agent(
       completedFirstPage.next_page_cursor !== null ||
       conversation.cursor > Number(completedFirstPage.through_cursor.split('.').at(-1)) ||
       waitingAtHead
-    )
+    ) {
+      headOffered = true;
       await publishPreview(conversation, false);
+    }
     return conversation;
   });
   const loadHistory = async () => {
@@ -186,9 +204,10 @@ export async function loadV2Agent(
       // Nothing is shown before the end here, so the usage shares the check below.
       onInputReady === undefined ? usageRead : undefined,
     ]);
-    const usageReadyBeforeCheck = usageComplete;
     // Check authority after every early publication callback.
-    await v2.authorize(signal);
+    historyCheck ??= checkHistory();
+    const { proof, usageReady: usageReadyBeforeCheck } = historyCheck;
+    await proof;
     pageHandoff = createIdentityHandoff(IDENTITY_HANDOFF_ENABLED);
     let conversation = blank;
     const items: V2AgentEventItem[] = [];

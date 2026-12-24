@@ -53,7 +53,7 @@ export type Read =
   | 'sandbox events';
 
 type Answer = Response | 'lost';
-type Planned = Answer | Promise<Answer> | (() => Answer);
+type Planned = Answer | Promise<Answer> | (() => Answer | Promise<Answer>);
 
 interface Entry {
   readonly at: number;
