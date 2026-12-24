@@ -1,4 +1,4 @@
-import { ApiError, SandboxFundingError, TransportError } from '@cma/client';
+import { ApiError, SandboxFundingError, TransportError, waitForDelay } from '@cma/client';
 
 export interface RecoveryPolicy {
   readonly enabled: boolean;
@@ -105,7 +105,7 @@ export async function withRequestRecovery<T>(
           }
           timer ??= setTimeout(() => controller.abort(expired()), remaining);
           onWait?.(performance.now() + delay);
-          await wait(delay, controller.signal);
+          await waitForDelay(delay, controller.signal);
           checkDeadline();
           retries += 1;
           localRetries += 1;
@@ -129,20 +129,4 @@ export async function withRequestRecovery<T>(
     signal?.removeEventListener('abort', abort);
     controller.abort();
   }
-}
-
-async function wait(ms: number, signal: AbortSignal): Promise<void> {
-  signal.throwIfAborted();
-  await new Promise<void>((resolve, reject) => {
-    const abort = () => {
-      clearTimeout(timer);
-      signal.removeEventListener('abort', abort);
-      reject(signal.reason);
-    };
-    const timer = setTimeout(() => {
-      signal.removeEventListener('abort', abort);
-      resolve();
-    }, ms);
-    signal.addEventListener('abort', abort, { once: true });
-  });
 }
