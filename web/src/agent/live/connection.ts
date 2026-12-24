@@ -38,8 +38,6 @@ export interface LoadRequest {
 export interface LoadedPart {
   readonly details: Details;
   readonly history: History;
-  /** The stream can start at the position of this part. */
-  readonly streamable: boolean;
   readonly change: Change;
   /** Why the history has a gap, if a request was refused. */
   readonly failure?: unknown;
@@ -76,6 +74,8 @@ export interface Connection {
   readonly readDetails: (place: Place, signal: AbortSignal) => Promise<Details>;
   /** The detail alone, for an Agent that is being prepared. */
   readonly readDetail: (signal: AbortSignal) => Promise<AgentDetail>;
+  /** Whether the conversation has a position. Text that is shown early does not have one yet. */
+  readonly canFollow: (conversation: ConversationState, history: History) => boolean;
   /** One stream. It ends when the server closes it and fails with the error otherwise. */
   readonly follow: (request: FollowRequest, report: (fact: StreamFact) => void) => Promise<void>;
   /**

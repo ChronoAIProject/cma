@@ -46,7 +46,6 @@ export async function loadAguiAgent(
       conversation: snapshot,
       historyLoading: true,
       historyUnavailable: false,
-      replayReady: true,
     });
     return { ...value, transcript, snapshot };
   });
@@ -92,6 +91,5 @@ export async function loadAguiAgent(
     historyLoading: false,
     historyUnavailable,
     historyFailure,
-    replayReady: true,
   };
 }

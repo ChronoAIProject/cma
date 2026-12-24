@@ -57,7 +57,6 @@ export function responsesConnection(
       ): LoadedPart => ({
         details: { detail: ready.detail, workspace: ready.workspace },
         history,
-        streamable: ready.conversation.agentCursor !== undefined,
         failure: ready.historyFailure,
         items: ready.v2Items,
         change(current, held) {
@@ -101,6 +100,7 @@ export function responsesConnection(
       signal.throwIfAborted();
       return detail;
     },
+    canFollow: ({ agentCursor }) => agentCursor !== undefined,
     async follow({ signal, from, once }, report) {
       await checkForStream(signal);
       const stream = ++streams;

@@ -33,12 +33,13 @@ class Holder {
   history: History = 'loading';
   readonly seen: string[] = [];
 
+  constructor(private readonly connection: Connection) {}
+
   show = (part: LoadedPart) => {
     this.conversation = part.change(this.conversation, this.history);
     this.history = part.history;
-    this.seen.push(
-      `${part.history}${part.streamable ? ', streamable' : ''}: ${this.texts().join(' | ')}`,
-    );
+    const streamable = this.connection.canFollow(this.conversation, this.history);
+    this.seen.push(`${part.history}${streamable ? ', streamable' : ''}: ${this.texts().join(' | ')}`);
   };
   report = (fact: StreamFact) => {
     if (fact.change) this.conversation = fact.change(this.conversation, this.history);
@@ -71,7 +72,7 @@ async function open(protocol: 'v2' | 'v1', prepare?: (service: ReadService) => v
   });
   await settle(100);
   const { connection, account } = await connecting;
-  const holder = new Holder();
+  const holder = new Holder(connection);
   const begin = (parts = true) =>
     outcome(connection.load({ signal: visit.signal, place, parts, anew: parts }, holder.show));
   const load = async (parts = true) => {

@@ -69,7 +69,6 @@ export class Reading {
   private connected?: Connected;
   private following?: Following;
   private stream?: AbortController;
-  private streamable = false;
   /** The server refused the stream for good, as far as it is known. */
   private refused = false;
   /** Answers that carry their own events and are still being read. */
@@ -135,9 +134,9 @@ export class Reading {
     const streaming =
       ready !== undefined &&
       this.access !== undefined &&
-      this.streamable &&
       !this.renewing &&
-      this.answers === 0;
+      this.answers === 0 &&
+      this.canFollow(ready);
     if (streaming && !this.stream) this.startStream();
     else if (!streaming && this.stream) this.endStream();
     const preparing =
@@ -148,6 +147,11 @@ export class Reading {
     this.preparationFailures = 0;
     if (preparing) this.soon(() => this.preparing && this.preparation.request());
     else this.preparation.clear();
+  }
+
+  private canFollow(state: Ready) {
+    const { connection } = this.connected ?? {};
+    return connection?.canFollow(state.conversation, historyOf(state)) ?? false;
   }
 
   /**
@@ -237,7 +241,6 @@ export class Reading {
     this.details.clear();
     this.failures = 0;
     this.detailsFailed = false;
-    this.streamable &&= renewing;
     this.renewing = renewing;
     this.requested = false;
     this.owner.update(() => state);
@@ -322,7 +325,6 @@ export class Reading {
         : retrySchedule(error, this.failures).next;
     const retryAt = wait === undefined ? undefined : Date.now() + wait;
     // What was on the screen before a new load stays, and its stream goes on.
-    this.streamable &&= retained !== undefined;
     this.renewing = false;
     if (isIdentityChanged(error)) this.disconnect();
     this.owner.update(() =>
@@ -336,7 +338,6 @@ export class Reading {
   private show(part: LoadedPart, read: number) {
     // What was refused may be allowed for the conversation as it is now.
     if (this.refused) this.endStream();
-    this.streamable ||= part.streamable;
     this.renewing = false;
     const kept = isReady(this.owner.state());
     const newer = this.shownRead > read;

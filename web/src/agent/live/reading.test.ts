@@ -26,24 +26,34 @@ const details = {
   detail: { ...AGENT_DETAIL, firstMessage: undefined },
   workspace: workspaceFixture(),
 };
-const conversation = (text: string, cursor: number): ConversationState => ({
+/** A stream can continue from `position`. Text that is shown early does not have one yet. */
+const conversation = (text: string, cursor: number, position = true): ConversationState => ({
   ...conversationFromTranscript({ agentId: 'agt_1', turns: [], throughSeq: 0 }),
   cursor,
+  agentCursor: position ? `position ${cursor}` : undefined,
   messages: [{ id: text, role: 'user', content: text, sequence: cursor, status: 'complete' }],
 });
 const loaded = (text: string, cursor = 1, change: Partial<LoadedPart> = {}): LoadedPart => ({
   details,
   history: 'complete',
-  streamable: true,
   change: () => conversation(text, cursor),
   ...change,
 });
+const early = (text: string, cursor: number): LoadedPart =>
+  loaded(text, cursor, {
+    history: 'loading',
+    change: () => conversation(text, cursor, false),
+  });
 const busy = (seconds: number) =>
   new ApiError(429, 'Busy', 'rate_limited', undefined, seconds * 1000);
 
 /** A connection that answers with what a test tells it, and an open Agent on it. */
 function open() {
-  const loads: { request: LoadRequest; answer: ReturnType<typeof deferred<LoadedPart>> }[] = [];
+  const loads: {
+    readonly request: LoadRequest;
+    readonly show: (part: LoadedPart) => void;
+    readonly answer: ReturnType<typeof deferred<LoadedPart>>;
+  }[] = [];
   const streams: {
     readonly request: FollowRequest;
     readonly report: (fact: StreamFact) => void;
@@ -52,7 +62,7 @@ function open() {
   }[] = [];
   const load = vi.fn<Connection['load']>(async (request, show) => {
     const answer = deferred<LoadedPart>();
-    loads.push({ request, answer });
+    loads.push({ request, show, answer });
     show(await answer.promise);
   });
   const readDetails = vi.fn<Connection['readDetails']>(async () => details);
@@ -64,7 +74,13 @@ function open() {
       }),
   );
   const connect = vi.fn(async () => ({
-    connection: { load, readDetails, readDetail: vi.fn(), follow },
+    connection: {
+      canFollow: ({ agentCursor }: ConversationState) => agentCursor !== undefined,
+      load,
+      readDetails,
+      readDetail: vi.fn(),
+      follow,
+    },
   }));
   const live = new LiveAgent('agt_1', { status: 'loading' }, vi.fn(), connect);
   const close = live.start();
@@ -74,7 +90,20 @@ function open() {
     const now = state();
     return now.status === 'ready' ? now.conversation.messages.map(({ content }) => content) : now;
   };
-  return { live, close, loads, streams, connect, load, readDetails, follow, state, texts };
+  const following = () => streams.filter(({ request }) => !request.signal.aborted);
+  return {
+    live,
+    close,
+    loads,
+    streams,
+    following,
+    connect,
+    load,
+    readDetails,
+    follow,
+    state,
+    texts,
+  };
 }
 
 async function opened() {
@@ -102,6 +131,27 @@ it('keeps the conversation on the screen while it is read again', async () => {
   expect(h.streams[1]!.request.from.cursor).toBe(7);
   // The queue reads itself again.
   expect(h.live.snapshot().reconnects).toBe(1);
+  h.close();
+});
+
+it('follows only while the conversation has a position, also after a return', async () => {
+  const h = open();
+  await advance();
+  h.loads[0]!.show(loaded('First', 5, { history: 'loading' }));
+  await advance();
+  expect(h.following()).toHaveLength(1);
+  h.live.permit(undefined);
+  await advance(1000);
+  h.live.permit(confirmed);
+  await advance();
+  expect(h.load).toHaveBeenCalledTimes(2);
+  expect(h.texts()).toEqual(['First']);
+  h.loads[1]!.show(early('First and second', 6));
+  await advance();
+  expect(h.following()).toHaveLength(0);
+  h.loads[1]!.show(loaded('First and second', 7, { history: 'loading' }));
+  await advance();
+  expect(h.following().map(({ request }) => request.from.cursor)).toEqual([7]);
   h.close();
 });
 

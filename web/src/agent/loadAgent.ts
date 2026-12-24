@@ -17,8 +17,6 @@ export interface ReadyAgent {
   readonly historyUnavailable?: boolean;
   readonly workspaceUnavailable?: boolean;
   readonly historyRetryAt?: number;
-  /** A complete transcript provides the durable baseline for background live replay. */
-  readonly replayReady?: boolean;
 }
 
 /** IDs from the current exact personal access read; projections are still read afresh. */

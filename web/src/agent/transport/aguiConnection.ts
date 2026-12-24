@@ -68,7 +68,6 @@ export function aguiConnection(
       ): LoadedPart => ({
         details: { detail: ready.detail, workspace: ready.workspace },
         history,
-        streamable: ready.replayReady === true,
         failure: ready.historyFailure,
         change(current, held) {
           if (held === 'complete')
@@ -95,6 +94,8 @@ export function aguiConnection(
       signal.throwIfAborted();
       return detail;
     },
+    // An Agent without any event has no position either, but then its history is complete.
+    canFollow: ({ cursor }, history) => cursor > 0 || history === 'complete',
     follow({ signal, from, once }, report) {
       const onEvent = events(from, report);
       // The client reports even the ordinary end of a followed stream as a failed read.
