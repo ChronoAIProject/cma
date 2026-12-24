@@ -413,7 +413,7 @@ test('LOCAL New agent fills the navigation and becomes an icon when it collapses
       return { fills: width === node.parentElement!.clientWidth, width, height, justifyContent };
     });
 
-  await settleShell(page, 1440, 320);
+  await settleShell(page, 1440, 272);
   const open = await shape();
   expect(open).toMatchObject({ fills: true, height: 36, justifyContent: 'flex-start' });
   expect(open.width).toBeGreaterThan(200);
