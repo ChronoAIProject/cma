@@ -17,7 +17,8 @@ BROWSERS = ("chromium", "firefox", "webkit")
 PREVIEW_PROFILES = ("default", "html", "outbound", "opening", "recovery")
 BROWSER_SHARDS = (
     "html-chromium", "html-webkit", "outbound", "deliverable-preview",
-    "answer-deliverables", "stop-latency", "recovery-manual", "recovery-automatic",
+    "answer-deliverables", "lifecycle-deletion", "lifecycle-navigation", "lifecycle-status",
+    "stop-latency", "recovery-manual", "recovery-automatic",
     *(f"{suite}-{browser}" for suite in ("opening", "polling") for browser in BROWSERS),
     *(f"performance-{browser}-{focus}"
       for browser in BROWSERS for focus in ("readiness", "composer", "other")),
@@ -31,6 +32,23 @@ MATRIX_STEPS = {
 
 
 
+def unfinished_steps(pages, legacy_steps):
+    """Name the work steps that failed or did not run in the latest execution of each job."""
+    latest = {}
+    for job in (job for page in pages for job in page["jobs"]):
+        name = job["name"].rsplit(" / ", 1)[-1]
+        if name in legacy_steps and job["run_attempt"] >= latest.get(name, job)["run_attempt"]:
+            latest[name] = job
+    lines = []
+    for name, job in latest.items():
+        steps = {step["name"]: step["conclusion"] for step in job.get("steps", [])}
+        failed = [step for step in legacy_steps[name] if steps.get(step) == "failure"]
+        missing = [step for step in legacy_steps[name] if steps.get(step) not in ("success", "failure")]
+        lines += [f"{name}, {label}: {', '.join(found)}"
+                  for label, found in (("failed", failed), ("did not run", missing)) if found]
+    return lines
+
+
 def check(needs, pages, run_id, attempt, legacy_steps):
     if not isinstance(needs, dict) or set(needs) != set(JOBS):
         return "incomplete", "qualification summary needs the complete registered job set"
@@ -42,7 +60,7 @@ def check(needs, pages, run_id, attempt, legacy_steps):
         detail = "Failed jobs: " + ", ".join(failed)
         if incomplete:
             detail += ". Incomplete jobs: " + ", ".join(incomplete)
-        return "failed", detail
+        return "failed", "\n".join([detail, *unfinished_steps(pages, legacy_steps)])
     if incomplete:
         return "incomplete", "Incomplete jobs: " + ", ".join(incomplete)
     if (not isinstance(legacy_steps, dict) or set(legacy_steps) != set(LEGACY_JOBS)

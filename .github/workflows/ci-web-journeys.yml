@@ -39,6 +39,7 @@ jobs:
           key: node-cache-${{ runner.os }}-${{ steps.npm-cache.outputs.architecture }}-npm-${{ hashFiles('web/package-lock.json') }}
       -
         name: "Install (lockfile integrity)"
+        id: npm-install
         run: "npm ci"
       -
         name: "Production build"
