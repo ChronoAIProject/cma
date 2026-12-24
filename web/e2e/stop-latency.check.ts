@@ -51,15 +51,14 @@ test('LOCAL Stop passes fresh identity barriers while a background identity read
       if (intercept) {
         heldIdentities += 1;
         marks.backgroundStarted = performance.now();
-        if (heldIdentities >= 2) blocked();
+        blocked();
         await held;
       }
       await route.fallback();
     });
-    // Focus refreshes application identity as well as transport observers.
-    // Hold both requests so an independent application check cannot be mistaken
-    // for the transport gate whose scheduling this regression exercises.
-    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    // Reopening the event stream checks the account through the gate that all
+    // background reads share. Hold that check: Stop has to pass without it.
+    fixture.endTails();
     await started;
     intercept = false;
     const receipt = page.waitForResponse(
@@ -85,16 +84,21 @@ test('LOCAL Stop passes fresh identity barriers while a background identity read
     expect(fixture.writes).toHaveLength(1);
     expect(fixture.writes[0]!.body.command).toEqual({ type: 'cancel' });
     // A delivered control still needs the original turn's durable terminal.
-    const pendingStop = page.locator('button.agent-composer__submit--stop');
-    await expect(pendingStop).toBeVisible();
-    await expect(
-      page.getByRole('region', { name: 'What the agent is working through' }),
-    ).toBeVisible();
+    const pendingStop = page.getByRole('button', { name: 'Stopping response', exact: true });
+    const stopping = page.getByRole('status').filter({ hasText: /^Stopping…$/ });
+    await expect(pendingStop).toBeDisabled();
+    await expect(stopping).toBeVisible();
     if (!released) {
       released = true;
       marks.backgroundReleased = performance.now();
       release();
     }
+    // The stream is back and the turn is still active.
+    await expect(
+      page.getByRole('region', { name: 'What the agent is working through' }),
+    ).toBeVisible();
+    await expect(pendingStop).toBeDisabled();
+    await expect(stopping).toBeVisible();
     if (!baseline) {
       expect(await readTerminalMarks()).toEqual([]);
       await page.evaluate(() => Object.assign(window, { __CMA_TERMINAL_OBSERVATION__: true }));
