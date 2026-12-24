@@ -177,6 +177,32 @@ it('connects at once after a hint, and keeps the regular attempt if that brings 
   expect(h.times().at(-1)).toBe(15_750);
 });
 
+it('remembers a hint for a stream that is still open, for one wait', async () => {
+  const h = start();
+  h.following.hurry();
+  await h.wait(1000);
+  expect(h.attempts).toHaveLength(1);
+  h.last().event();
+  h.last().close();
+  await h.wait(0);
+  expect(h.times()).toEqual([0, 1000]);
+  h.last().close();
+  await h.wait(249);
+  expect(h.attempts).toHaveLength(2);
+  await h.wait(1);
+  expect(h.times()).toEqual([0, 1000, 1250]);
+});
+
+it('does not shorten a time that the server names after the hint', async () => {
+  const h = start();
+  h.following.hurry();
+  h.last().fail(new ApiError(429, 'Busy', 'rate_limited', undefined, 20_000));
+  await h.wait(19_999);
+  expect(h.attempts).toHaveLength(1);
+  await h.wait(1);
+  expect(h.attempts).toHaveLength(2);
+});
+
 it('ends with a refusal that no repetition changes', async () => {
   const h = start();
   const error = new ApiError(400, 'Wrong position');

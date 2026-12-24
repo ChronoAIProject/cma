@@ -92,17 +92,19 @@ export class Following {
     }
   }
 
-  /** A command was accepted, so there may be news. An open stream brings them anyway. */
+  /** A command was accepted, so there may be news. If the stream ends now, the next one is due. */
   hurry() {
     this.hint.give();
   }
 }
 
-/** Ends a wait of one run early, but never one after a failure. */
+/** Ends one wait of a run early, the present or the next one, but never one after a failure. */
 class Hint {
+  private given = false;
   private skip?: () => void;
 
   give() {
+    this.given = true;
     this.skip?.();
   }
 
@@ -110,16 +112,15 @@ class Hint {
   async wait(due: number, early: boolean, signal: AbortSignal): Promise<number | undefined> {
     const skipped = new AbortController();
     if (early) this.skip = () => skipped.abort();
+    if (this.given) this.skip?.();
     try {
-      await waitForDelay(
-        Math.max(0, due - Date.now()),
-        AbortSignal.any([signal, skipped.signal]),
-      );
+      await waitForDelay(Math.max(0, due - Date.now()), AbortSignal.any([signal, skipped.signal]));
       return undefined;
     } catch {
       return due;
     } finally {
       this.skip = undefined;
+      this.given = false;
     }
   }
 }
