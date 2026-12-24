@@ -43,11 +43,14 @@
   --spacing-14: 56px;
   --spacing-16: 64px;
 
-  /* All in one unit: Tailwind sorts them by unit before it sorts them by size. */
-  --breakpoint-phone: 480px;
-  --breakpoint-compact: 640px;
-  --breakpoint-tablet: 768px;
-  --breakpoint-sidebar: 861px; /* The drawer replaces the sidebar up to 860px. */
+  /*
+   * The first pixel above the old max-width conditions, so that max-tablet: still includes 768px.
+   * All in one unit: Tailwind sorts them by unit before it sorts them by size.
+   */
+  --breakpoint-phone: 481px;
+  --breakpoint-compact: 641px;
+  --breakpoint-tablet: 769px;
+  --breakpoint-sidebar: 861px;
 
   /* Sizes follow the reader's text size setting, like every other text in the app. */
   --text-11: calc(11px * var(--cma-system-font-scale, 1));
