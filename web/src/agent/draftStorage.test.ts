@@ -1,5 +1,10 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { attachmentMessage, type DraftAttachment, type UploadedAttachment } from './attachments';
+import {
+  attachmentMessage,
+  messageDraft,
+  type DraftAttachment,
+  type UploadedAttachment,
+} from './attachments';
 import {
   acceptDraftCommand,
   agentDraftKey,
@@ -34,6 +39,21 @@ const ready: DraftAttachment = {
   uploaded: receipt,
 };
 afterEach(() => vi.restoreAllMocks());
+
+it.each([
+  ['a text', 'Read this', []],
+  ['a text with a file', 'Read this', [0]],
+  ['a file alone', '', [0]],
+])('puts %s of a sent message back into the box', (_name, content, files) => {
+  const text = attachmentMessage(
+    content,
+    files.map(() => ready),
+  );
+  const draft = messageDraft(text);
+  expect(draft.content).toBe(content);
+  expect(draft.attachments).toHaveLength(files.length);
+  expect(attachmentMessage(draft.content, draft.attachments)).toBe(text);
+});
 
 it('uses origin, owner and Agent in a separate versioned namespace and preserves exact text', () => {
   saveAgentDraft(owner, agent, value());
