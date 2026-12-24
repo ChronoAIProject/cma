@@ -17,6 +17,7 @@ import {
 import { ConversationHydration } from './hydration';
 import { loadV2Agent } from './load';
 import type { takeOpeningReads } from './openingReads';
+import { messageQueue } from './messageQueue';
 import { readWithIdentity } from './privateRead';
 import { readAgentDetails } from './projections';
 import { noteTerminalProjection, terminalFrameTiming } from './terminalTiming';
@@ -52,6 +53,7 @@ export function responsesConnection(
 
   return {
     session,
+    queue: messageQueue(session),
     commands: {
       async status(commandId, signal) {
         const command = await readWithIdentity(

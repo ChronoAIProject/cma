@@ -3,6 +3,7 @@ import type { AgentDetail, AgentLiveEvent, WorkspaceDetail } from '../../api/typ
 import type { ConversationState } from '../model';
 import type { AgentV2Session } from '../transport/client';
 import type { RecordPlace } from './earlierMessages';
+import type { QueueRow } from './input';
 
 /** Where an Agent lives. It never moves, so an answer that names another place is refused. */
 export interface Place {
@@ -71,6 +72,16 @@ export interface Commands {
   readonly findStop: (signal: AbortSignal) => Promise<void>;
 }
 
+/** What waits for the Agent on the server, also from other tabs and other people. */
+export interface Queue {
+  readonly list: (signal: AbortSignal) => Promise<readonly QueueRow[]>;
+  /**
+   * The commands whose message needs a look by the owner. Nobody else may ask, and nobody else
+   * does: this page opens only for an Agent that `useAgentAccess` calls `personalReady`.
+   */
+  readonly reviews: (signal: AbortSignal) => Promise<readonly string[]>;
+}
+
 /**
  * One conversation on the server, in the protocol this tab has chosen. A call makes its requests
  * once. It never waits, repeats or shows anything, and what it reports belongs to the account
@@ -96,6 +107,8 @@ export interface Connection {
   ) => (event: AgentLiveEvent) => void;
   /** Absent in the older protocol, whose stream says everything about an action. */
   readonly commands?: Commands;
+  /** Absent in the older protocol, which has no list of what waits. */
+  readonly queue?: Queue;
   /** For everything that is sent. This connection only reads. */
   readonly session?: AgentV2Session;
 }
