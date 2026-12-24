@@ -62,6 +62,40 @@ type Admission = {
   readonly preview: TriggerPreview;
 };
 
+/** The last saved request that this page sent or gave up. It is `sent` until it has failed. */
+type Attempt = {
+  readonly key: string;
+  readonly sent?: {
+    readonly owner: string;
+    readonly client: PublicClient;
+    readonly signal: AbortSignal;
+  };
+};
+
+/**
+ * Whether the page sends the saved request without a press. The answer for an account that is
+ * still being checked holds only for a request that belongs to no account yet.
+ */
+function startsByItself(
+  intent: BrowserIntent | undefined,
+  account: {
+    readonly checking: boolean;
+    readonly owner: string | undefined;
+    readonly allowed: boolean;
+    readonly needsSignIn: boolean;
+  },
+  attempt: Attempt | undefined,
+): boolean {
+  return (
+    intent !== undefined &&
+    intent.credentialRecovery === undefined &&
+    (intent.owner === undefined || intent.owner === account.owner) &&
+    (account.checking || (account.owner !== undefined && account.allowed)) &&
+    !account.needsSignIn &&
+    intent.key !== attempt?.key
+  );
+}
+
 export function PublicJourney({
   client,
   route,
@@ -165,11 +199,7 @@ function Entry({
       setError(cause.message);
     } else setError(publicCopy.storageUnavailable);
   }, []);
-  const {
-    isPending,
-    variables: pending,
-    mutateAsync: runSubmission,
-  } = usePublicAdmissionMutation();
+  const { mutateAsync: runSubmission } = usePublicAdmissionMutation();
   const [entryState, setEntryState] = useState<'checking' | 'manual' | 'accepted'>('checking');
   const entryRequest = useRef<ReturnType<PublicClient['requests']['entryIntent']> | undefined>(
     undefined,
@@ -177,6 +207,7 @@ function Entry({
   const entryApplied = useRef(false);
   const signingIn = useRef(false);
   const [needsSignIn, setNeedsSignIn] = useState(intent?.credentialRecovery !== undefined);
+  const [attempt, setAttempt] = useState<Attempt>();
   const [existing, setExisting] = useState<ExistingLaunchAgent>();
   const [revision, setRevision] = useState(0);
   const owner = state.status === 'authenticated' ? state.user.id : undefined;
@@ -186,16 +217,19 @@ function Entry({
     state.status === 'authenticated' &&
     (state.user.capabilities.includes('launch_triggers') ||
       state.user.capabilities.includes('create_sandbox'));
-  const attempted = useRef(new Set<string>());
   const submission = useRef<AbortController | undefined>(undefined);
-  const busy =
-    signInAction.busy ||
-    (isPending &&
-      pending !== undefined &&
-      pending.owner === owner &&
-      pending.client === client &&
-      allowed &&
-      !pending.signal.aborted);
+  const sent = attempt?.sent;
+  const sending =
+    sent !== undefined &&
+    sent.owner === owner &&
+    sent.client === client &&
+    allowed &&
+    !sent.signal.aborted;
+  const busy = signInAction.busy || sending;
+  const published = preview?.availability === 'published';
+  const checking = state.status === 'checking';
+  const automatic =
+    published && startsByItself(intent, { checking, owner, allowed, needsSignIn }, attempt);
   useLayoutEffect(() => () => submission.current?.abort(), [allowed, client, owner]);
   useEffect(() => {
     document.title = preview === undefined ? 'CMA' : publicCopy.pageTitle(preview.title);
@@ -217,6 +251,7 @@ function Entry({
         onNavigate({ kind: 'launch', launchId: result.id }, { replace: true });
       } catch (cause) {
         if (signal.aborted) return;
+        setAttempt({ key: selected.key });
         if (cause instanceof IntentConflictError) {
           storageFailure(cause);
           return;
@@ -302,14 +337,16 @@ function Entry({
       submission.current?.abort();
       const controller = createRequestCancellation();
       submission.current = controller;
+      const request = { owner, client, signal: controller.signal };
+      setAttempt({ key: selected.key, sent: request });
       setError(undefined);
       await runSubmission({
-        owner,
-        client,
-        signal: controller.signal,
+        ...request,
         settle: () => settle(selected, owner, controller.signal),
       }).catch((cause) => {
-        if (!controller.signal.aborted) setError(refusalSentence(cause));
+        if (controller.signal.aborted) return;
+        setAttempt({ key: selected.key });
+        setError(refusalSentence(cause));
       });
     },
     [allowed, client, owner, runSubmission, settle],
@@ -386,34 +423,26 @@ function Entry({
     void signIn(intent.path).catch((cause) => setError(refusalSentence(cause)));
   }, [entryState, intent, signIn, state.status]);
   useEffect(() => {
-    if (
-      preview?.availability !== 'published' ||
-      intent === undefined ||
-      intent.credentialRecovery !== undefined ||
-      owner === undefined ||
-      (intent.owner !== undefined && intent.owner !== owner) ||
-      !allowed ||
-      needsSignIn
-    )
-      return;
+    if (!automatic || intent === undefined || owner === undefined) return;
     let live = true;
     void Promise.resolve().then(() => {
-      const slot = `${owner}:${intent.key}`;
-      if (!live || attempted.current.has(slot)) return;
+      if (!live) return;
       const saved = readIntent(intent.path);
       if (
         saved?.id !== intent.id ||
         saved.key !== intent.key ||
         (saved.owner !== undefined && saved.owner !== owner)
-      )
+      ) {
+        // The tab no longer holds this request for this account, so only a press can go on.
+        setAttempt({ key: intent.key });
         return;
-      attempted.current.add(slot);
+      }
       void submit(saved);
     });
     return () => {
       live = false;
     };
-  }, [allowed, intent, needsSignIn, owner, preview?.availability, submit]);
+  }, [automatic, intent, owner, submit]);
   const start = (options?: SignInOptions, choice?: LaunchRepeatChoice) => {
     if (busy || recoveryBlocked || needsSignIn || state.status === 'checking') return;
     if (state.status === 'authenticated' && !allowed) {
@@ -449,20 +478,24 @@ function Entry({
       signInRequest.current = { path: selected.path, options };
       void (signInAction.canReconcile ? signInAction.reconcile() : signInAction.run());
     } else {
-      attempted.current.add(`${owner}:${selected.key}`);
       void submit(selected);
     }
   };
+  const checkingEntry =
+    intent === undefined &&
+    entryState === 'checking' &&
+    (checking || state.status === 'anonymous' || allowed);
+  const openingSignIn =
+    intent !== undefined && entryState === 'accepted' && state.status === 'anonymous';
+  // Progress is shown only while something is under way. Otherwise the page offers a button.
+  // A sign-in that a press opens stays on the button: its state ends before the browser leaves,
+  // so the page would change to progress and back.
   const preparing =
-    preview?.availability === 'published' &&
+    published &&
     preview.always_review === false &&
     error === undefined &&
     !needsSignIn &&
-    (state.status === 'checking' || state.status === 'anonymous' || allowed) &&
-    (intent === undefined
-      ? entryState === 'checking'
-      : (intent.owner === undefined || intent.owner === owner) &&
-        (entryState === 'accepted' || state.status !== 'anonymous'));
+    (checkingEntry || openingSignIn || automatic || sending);
   return (
     <>
       {preview === undefined ? (
