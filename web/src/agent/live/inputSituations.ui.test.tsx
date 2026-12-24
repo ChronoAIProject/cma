@@ -2619,11 +2619,11 @@ const situations: Record<string, Situation> = {
       await stage.finish(0);
       await stage.send('Hello');
     },
-    sees: { messages: ['Participant'] },
+    sees: { messages: ['Hello'] },
     sent: ['send (shared page) "Hello", key-1', 'send (shared page) "Hello", key-1'],
     received: ['Hello (completed)'],
     another: 'Send message',
-    reloaded: { messages: ['Participant'] },
+    reloaded: { messages: ['Hello'] },
     next: change.sharedPage,
   },
   'shared Agent: a message never arrived': {
@@ -2671,6 +2671,174 @@ const situations: Record<string, Situation> = {
   'shared Agent: the server has paused new work': {
     open: shared,
     arrange: refused(503, 'admission_paused', 60),
+    sees: {
+      box: 'Hello',
+      send: 'Send message',
+      status: ['The action didn’t complete. Refresh the conversation to check its status.'],
+    },
+    sent: ['send (shared page) "Hello", key-1'],
+    another: 'Send message',
+    reloaded: {},
+    presses: { 'Send message': ['send (shared page) "Hello", key-1'] },
+    next: change.sharedPage,
+  },
+  'shared Agent: refused while other text is written': {
+    open: shared,
+    arrange: async (stage) => {
+      const late = new Promise<Response>((resolve) =>
+        setTimeout(() => resolve(refusal(422, 'invalid_agent_request')), 3000),
+      );
+      await answered(() => notAdmitted(late))(stage);
+      await stage.type('Another thought');
+      await stage.settle(3000);
+    },
+    sees: {
+      box: 'Another thought',
+      send: 'Send message',
+      status: ['The action didn’t complete. Refresh the conversation to check its status.'],
+    },
+    sent: ['send (shared page) "Hello", key-1'],
+    another: 'Send message',
+    reloaded: {},
+    presses: { 'Send message': ['send (shared page) "Another thought", key-2'] },
+    next: change.sharedPage,
+  },
+  'shared Agent: offline before a message is sent': {
+    open: shared,
+    arrange: async (stage) => {
+      await stage.setOffline(true);
+      await stage.send('Hello');
+    },
+    sees: {
+      box: 'Hello',
+      send: 'Send message',
+      status: ['The action didn’t complete. Refresh the conversation to check its status.'],
+    },
+    another: 'Send message',
+    reloaded: { box: 'absent', editable: false, send: 'absent' },
+    presses: { 'Send message': [] },
+    next: change.sharedPage,
+  },
+  'shared Agent: writing is withdrawn after a lost answer': {
+    open: shared,
+    arrange: async (stage) => {
+      await answered(() => answerLost)(stage);
+      stage.service.state.mayWrite = false;
+      await stage.press('Refresh access');
+    },
+    sees: {
+      box: 'absent',
+      editable: false,
+      send: 'absent',
+      status: ['The action didn’t complete. Refresh the conversation to check its status.'],
+    },
+    sent: ['send (shared page) "Hello", key-1'],
+    received: ['Hello (queued)'],
+    another: '-',
+    reloaded: { box: 'absent', editable: false, send: 'absent' },
+    next: change.sharedPage,
+  },
+  'shared Agent: a message waits behind the response': {
+    open: shared,
+    arrange: withQueued,
+    sees: { send: 'Stop response', messages: ['First'] },
+    sent: ['send (shared page) "First", key-1', 'send (shared page) "Second", key-2'],
+    received: ['First (running)', 'Second (queued)'],
+    another: 'Queue message',
+    reloaded: { send: 'Stop response', messages: ['First'] },
+    next: change.sharedPage,
+  },
+  'shared Agent: a short text that was sent before waits again': {
+    open: shared,
+    arrange: async (stage) => {
+      await stage.send('Yes');
+      await stage.start(0);
+      await stage.finish(0);
+      await stage.send('Go on');
+      await stage.start(1);
+      await stage.send('Yes');
+    },
+    sees: { send: 'Stop response', messages: ['Yes', 'Go on'] },
+    sent: [
+      'send (shared page) "Yes", key-1',
+      'send (shared page) "Go on", key-2',
+      'send (shared page) "Yes", key-3',
+    ],
+    received: ['Yes (completed)', 'Go on (running)', 'Yes (queued)'],
+    another: 'Queue message',
+    reloaded: { send: 'Stop response', messages: ['Yes', 'Go on'] },
+    next: change.sharedPage,
+  },
+  'shared Agent: a waiting message starts': {
+    open: shared,
+    arrange: async (stage) => {
+      await withQueued(stage);
+      await stage.finish(0);
+      await stage.start(1);
+    },
+    sees: { send: 'Stop response', messages: ['First', 'Second'] },
+    sent: ['send (shared page) "First", key-1', 'send (shared page) "Second", key-2'],
+    received: ['First (completed)', 'Second (running)'],
+    another: 'Queue message',
+    reloaded: { send: 'Stop response', messages: ['First', 'Second'] },
+    next: change.sharedPage,
+  },
+  'shared Agent: a waiting message expires': {
+    open: shared,
+    arrange: async (stage) => {
+      await withQueued(stage);
+      stage.service.expire(stage.service.admitted[1]!);
+      await stage.finish(0);
+    },
+    sees: { messages: ['First'] },
+    sent: ['send (shared page) "First", key-1', 'send (shared page) "Second", key-2'],
+    received: ['First (completed)', 'Second (expired)'],
+    another: 'Send message',
+    reloaded: { messages: ['First'] },
+    next: change.sharedPage,
+  },
+  'shared Agent on the older protocol: a message is accepted': {
+    open: { shared: true, protocol: 'v1' },
+    arrange: (stage) => stage.send('Hello'),
+    sees: {},
+    sent: ['send (shared page) "Hello", key-1'],
+    received: ['Hello (queued)'],
+    another: 'Send message',
+    reloaded: {},
+    next: 'keep',
+  },
+  'shared Agent on the older protocol: a message arrived but its answer was lost': {
+    open: { shared: true, protocol: 'v1' },
+    arrange: answered(() => answerLost),
+    sees: {
+      box: 'Hello',
+      send: 'Send message',
+      status: ['The action didn’t complete. Refresh the conversation to check its status.'],
+    },
+    sent: ['send (shared page) "Hello", key-1'],
+    received: ['Hello (queued)'],
+    another: 'Send message',
+    reloaded: {},
+    presses: { 'Send message': ['send (shared page) "Hello", key-1'] },
+    next: change.sharedPage,
+  },
+  'shared Agent on the older protocol: a message never arrived': {
+    open: { shared: true, protocol: 'v1' },
+    arrange: answered(() => neverArrived),
+    sees: {
+      box: 'Hello',
+      send: 'Send message',
+      status: ['The action didn’t complete. Refresh the conversation to check its status.'],
+    },
+    sent: ['send (shared page) "Hello", key-1'],
+    another: 'Send message',
+    reloaded: {},
+    presses: { 'Send message': ['send (shared page) "Hello", key-1'] },
+    next: change.sharedPage,
+  },
+  'shared Agent on the older protocol: refused, invalid text': {
+    open: { shared: true, protocol: 'v1' },
+    arrange: refused(422, 'invalid_agent_request'),
     sees: {
       box: 'Hello',
       send: 'Send message',

@@ -75,7 +75,7 @@ export function inputScreen(agent = 'agt_1'): InputScreen {
       .filter(present)
       .map((row) => {
         const delivery = row.querySelector('.message__delivery')?.textContent;
-        const text = row.querySelector('.message__body')!.firstElementChild!.textContent;
+        const text = row.querySelector('.message__body > :not(.message__role)')!.textContent;
         return delivery ? `${text}: ${delivery}` : text;
       }),
     queue: [

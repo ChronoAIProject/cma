@@ -256,6 +256,8 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
     detail: AGENT_DETAIL,
     /** Somebody else's Agent, opened through its own page. */
     shared: false,
+    /** Whether the owner still lets this person write to it. */
+    mayWrite: true,
     /** Answers to an edit or a removal of a queued message, before the ordinary one. */
     changes: [] as Answer[],
     /** Answers to the question about a command in place of the ordinary one, as long as it is set. */
@@ -469,7 +471,7 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
     if (url.pathname.startsWith('/api/v1/resource-access/'))
       return json({
         capabilities: state.shared
-          ? ['view_details', 'view_history', 'interact']
+          ? ['view_details', 'view_history', ...(state.mayWrite ? ['interact'] : [])]
           : ['operate_agent'],
         revalidate_at: null,
         policy_revision: 1,
