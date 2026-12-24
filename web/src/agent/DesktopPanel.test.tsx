@@ -11,7 +11,7 @@ import type { StopRequestResult } from './useStopCommands';
 import { prepareDesktop } from './desktopPreparation';
 import { desktopSocket, stubDesktopSockets } from './desktopPreparation.fixture';
 import { binding, harness, item, json, page } from './transport/controller.fixture';
-import { commandStatus } from './transport/controls.fixture';
+import { commandStatus, queuedStatus } from './transport/controls.fixture';
 
 type Connection = EventTarget & {
   viewOnly: boolean;
@@ -553,9 +553,7 @@ it('leaves the next Stop to the person when the message that carried the first o
   h.snapshot.mockImplementation(async () =>
     json(page([item(1, { type: 'turn_started', turn_sequence: 1 }, binding)], 1)),
   );
-  h.command.mockImplementation(async () =>
-    json({ ...commandStatus(null), status: 'queued', delivery: null }),
-  );
+  h.command.mockImplementation(async () => json(queuedStatus()));
   let agent!: ReturnType<typeof useAgentController>;
   function View() {
     agent = useAgentController(h.client, 'agt_1');

@@ -10,7 +10,12 @@ import { accessRequests } from '../accessRequests';
 import { AgentSurface } from '../AgentSurface';
 import { useAgentController } from '../controller';
 import { binding, harness, item, json, page } from '../transport/controller.fixture';
-import { commandStatus, controlReceipt, observation } from '../transport/controls.fixture';
+import {
+  commandStatus,
+  controlReceipt,
+  observation,
+  queuedStatus,
+} from '../transport/controls.fixture';
 import { deferred } from '../transport/load.test.fixture';
 import type { RecoveryPolicy } from '../transport/requestRecovery';
 
@@ -308,13 +313,7 @@ export const server = {
   neverLooksUp: (h: Harness) => h.controlLookup.mockReturnValue(deferred<Response>().promise),
   stillDelivering: (h: Harness) =>
     h.command.mockImplementation(async () =>
-      json({
-        ...commandStatus(null),
-        status: 'queued',
-        turn_sequence: null,
-        observed_cursor: null,
-        delivery: null,
-      }),
+      json(queuedStatus()),
     ),
   deliveryFailed: (h: Harness) =>
     h.command.mockImplementation(async () =>

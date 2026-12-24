@@ -9,6 +9,7 @@ import {
   controlReceipt,
   interruptionReceipt,
   observation,
+  queuedStatus,
 } from './controls.fixture';
 import { deferred } from './load.test.fixture';
 
@@ -33,13 +34,7 @@ async function active() {
   h.snapshot.mockImplementation(async () =>
     json(page([item(1, { type: 'turn_started', turn_sequence: 1 }, binding)], 1)),
   );
-  const queued = {
-    ...commandStatus(null),
-    status: 'queued',
-    turn_sequence: null,
-    observed_cursor: null,
-    delivery: null,
-  };
+  const queued = queuedStatus();
   h.control.mockImplementation(async (id, init) =>
     json({ ...controlReceipt(id, JSON.parse(String(init?.body))), control: queued }, 202),
   );

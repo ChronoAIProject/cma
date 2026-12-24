@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ApiError } from '@cma/client';
 import { AgentV2Session } from './client';
 import { useControlStatus } from './controlStatus';
-import { commandStatus } from './controls.fixture';
+import { commandStatus, queuedStatus } from './controls.fixture';
 import { harness, json } from './controller.fixture';
 import { agentTransportJournal } from './journal';
 import { deferred } from './load.test.fixture';
@@ -138,13 +138,7 @@ it.each([false, true])(
       readAt.push(Date.now());
       return json(
         progress && Date.now() === 0
-          ? {
-              ...commandStatus(null),
-              status: 'queued',
-              turn_sequence: null,
-              observed_cursor: null,
-              delivery: null,
-            }
+          ? queuedStatus()
           : commandStatus(null, 1, Date.now() >= 700),
       );
     });
@@ -167,13 +161,7 @@ it('preserves the ordinary progress baseline when the early probe changes status
   vi.setSystemTime(0);
   const h = fixture();
   h.command.mockImplementationOnce(async () =>
-    json({
-      ...commandStatus(null),
-      status: 'queued',
-      turn_sequence: null,
-      observed_cursor: null,
-      delivery: null,
-    }),
+    json(queuedStatus()),
   );
   renderHook(() => useControlStatus(h.session, target, ignoreIdentityChange, h.stop));
   await advance(1000);

@@ -21,6 +21,17 @@ export function commandStatus(responseId: string | null, turn = 1, completed = f
   };
 }
 
+/** A command that still waits. The client rejects a queued receipt that names a turn. */
+export function queuedStatus(command = commandStatus(null)) {
+  return {
+    ...command,
+    status: 'queued',
+    turn_sequence: null,
+    observed_cursor: null,
+    delivery: null,
+  };
+}
+
 export function observation(responseId = 'resp_1', turn = 1, revision = 10, commandId = 'cmd_1') {
   const response = commandStatus(responseId, turn);
   response.receipt.command_id = commandId;
@@ -48,14 +59,10 @@ export function interruptionReceipt(responseId: string, request: V2ResponseInter
   return {
     object: 'cma.response.interruption',
     control: commandStatus(null, request.turn_sequence, true),
-    response: {
+    response: queuedStatus({
       ...message,
       receipt: { ...message.receipt, command_id: 'cmd_interrupted_next', agent_order: 2 },
-      status: 'queued',
-      turn_sequence: null,
-      observed_cursor: null,
-      delivery: null,
-    },
+    }),
     target: { response_id: responseId, turn_sequence: request.turn_sequence },
     expected_agent_revision: request.expected_agent_revision,
   };
