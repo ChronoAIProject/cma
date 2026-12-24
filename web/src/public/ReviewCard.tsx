@@ -14,6 +14,7 @@ import {
 import { SandboxCredentialSetup } from '../auth/SandboxCredentialSetup';
 import { routePath } from '../routing/routes';
 import { Modal } from '../ui/Modal';
+import { RefusalNotice } from '../ui/RefusalNotice';
 import { needNames, needOrder, publicCopy } from '../vocabulary/needs';
 import { refusal } from '../vocabulary/errors';
 import type { Refusal } from '../vocabulary/limits';
@@ -336,9 +337,11 @@ export function ReviewCard({
         })}
         <Presence>
           {failure === undefined ? null : (
-            <p className="public-error" role="alert">
-              {failure.message}
-            </p>
+            <RefusalNotice
+              className="public-error"
+              message={failure.message}
+              retryAt={failure.retryAt}
+            />
           )}
         </Presence>
         {needsSignIn ? (

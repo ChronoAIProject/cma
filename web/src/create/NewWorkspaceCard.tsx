@@ -4,6 +4,7 @@ import type { CmaWebClient } from '../api/client';
 import type { WorkspaceDetail } from '../api/types';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
+import { RefusalNotice } from '../ui/RefusalNotice';
 import type { CreationClient, CreationProfile } from './client';
 import { ProfilePicker } from './ProfilePicker';
 import { TrustConfirmation } from './TrustConfirmation';
@@ -125,9 +126,11 @@ export function NewWorkspaceCard({
         )}
         <Presence>
           {command.failure === undefined ? null : (
-            <p className="create-error" role="alert">
-              {command.failure.message}
-            </p>
+            <RefusalNotice
+              className="create-error"
+              message={command.failure.message}
+              retryAt={command.failure.retryAt}
+            />
           )}
         </Presence>
       </div>

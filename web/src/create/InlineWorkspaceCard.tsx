@@ -5,6 +5,7 @@ import type { CmaWebClient } from '../api/client';
 import type { WorkspaceDetail } from '../api/types';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
+import { RefusalNotice } from '../ui/RefusalNotice';
 import { Presence } from '../ui/Presence';
 import { useConnectionGate } from '../connections/useConnectionGate';
 import { validRepository } from './repository';
@@ -211,9 +212,11 @@ export function InlineWorkspaceCard({
         ) : null}
         <Presence>
           {failure === undefined || duplicateName ? null : (
-            <p className="create-error" role="alert">
-              {failure.message}
-            </p>
+            <RefusalNotice
+              className="create-error"
+              message={failure.message}
+              retryAt={failure.retryAt}
+            />
           )}
         </Presence>
       </div>

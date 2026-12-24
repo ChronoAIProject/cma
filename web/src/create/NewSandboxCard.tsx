@@ -22,6 +22,7 @@ import { SandboxFundingNotice } from '../usage/SandboxFundingNotice';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
 import { Modal } from '../ui/Modal';
+import { RefusalNotice } from '../ui/RefusalNotice';
 import type { CreationClient, CreationProfile } from './client';
 import { ProfilePicker } from './ProfilePicker';
 import { TrustConfirmation } from './TrustConfirmation';
@@ -221,9 +222,11 @@ function SandboxCard({
         <Presence>
           {command.failure === undefined ||
           (command.failure.credentialSetupRequired && accountChecked) ? null : (
-            <p className="create-error" role="alert">
-              {command.failure.message}
-            </p>
+            <RefusalNotice
+              className="create-error"
+              message={command.failure.message}
+              retryAt={command.failure.retryAt}
+            />
           )}
         </Presence>
         {storageError ? (

@@ -6,8 +6,11 @@ import { PUBLIC_RECORD, PUBLIC_TRUST, publicClient } from '../test/public';
 import { retrySentence } from '../vocabulary/limits';
 import { ReviewCard } from './ReviewCard';
 
+const reveal = vi.fn();
 beforeEach(() => {
   vi.useFakeTimers();
+  reveal.mockClear();
+  Element.prototype.scrollIntoView = reveal;
   vi.stubGlobal('fetch', async () =>
     Response.json({
       authenticated: true,
@@ -18,6 +21,7 @@ beforeEach(() => {
   );
 });
 afterEach(() => {
+  Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -62,6 +66,7 @@ it('waits until the stated time, then sends the original request', async () => {
     `Too many requests in a short time. ${retrySentence(Date.now() + 35_000)}`,
   );
   expect(button()).toBeDisabled();
+  expect(reveal.mock.contexts).toContain(screen.getByRole('alert'));
   await tick(34_999);
   await press();
   expect(button()).toBeDisabled();

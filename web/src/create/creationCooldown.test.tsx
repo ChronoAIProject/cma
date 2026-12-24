@@ -17,8 +17,14 @@ import { NewAgentCard } from './NewAgentCard';
 import { NewSandboxCard } from './NewSandboxCard';
 import { NewWorkspaceCard } from './NewWorkspaceCard';
 
-beforeEach(() => vi.useFakeTimers());
+const reveal = vi.fn();
+beforeEach(() => {
+  vi.useFakeTimers();
+  reveal.mockClear();
+  Element.prototype.scrollIntoView = reveal;
+});
 afterEach(() => {
+  Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
@@ -121,6 +127,8 @@ describe.each(Object.keys(cards))('a new %s refused', (name) => {
         `${text} ${retrySentence(Date.now() + 35_000)}`,
       );
       expect(held()).toBe(true);
+      // The button can be visible while its reason is still below the fold.
+      expect(reveal.mock.contexts).toContain(screen.getByRole('alert'));
       await tick(34_999);
       fireEvent.click(button());
       await tick();
@@ -141,6 +149,7 @@ describe.each(Object.keys(cards))('a new %s refused', (name) => {
       const { create, text, button, held } = await refuse(code);
       expect(screen.getByRole('alert').textContent).toBe(`${text} Wait a moment, then try again.`);
       expect(held()).toBe(false);
+      expect(reveal.mock.contexts).not.toContain(screen.getByRole('alert'));
       fireEvent.click(button());
       await tick();
       expect(create).toHaveBeenCalledTimes(2);
