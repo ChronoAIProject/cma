@@ -431,14 +431,14 @@ it('keeps Stop feedback on the initial turn from click until durable cancellatio
   act(() => {
     done = result.current.interruptWithMessage!('New turn');
   });
-  expect(result.current.stopRequest).toBe('stopping');
+  expect(result.current.stop).toEqual({ phase: 'sending', withMessage: true });
   expect(h.interrupt).not.toHaveBeenCalled();
   await act(async () => {
     observed.resolve(json(observation()));
     await done;
   });
   await waitFor(() => expect(h.command).toHaveBeenCalledOnce());
-  expect(result.current.stopRequest).toBe('stopping');
+  expect(result.current.stop).toMatchObject({ phase: 'stopping', withMessage: true });
   expect(result.current.controlNotice).toBeUndefined();
   expect(result.current.acceptedInterruptionMessage).toBe('New turn');
   expect(result.current.state).toMatchObject({ conversation: { activeRunId: '1' } });
@@ -457,7 +457,7 @@ it('keeps Stop feedback on the initial turn from click until durable cancellatio
   await waitFor(() =>
     expect(result.current.state).toMatchObject({ conversation: { activeRunId: '3' } }),
   );
-  expect(result.current.stopRequest).toBeUndefined();
+  expect(result.current.stop).toEqual({ phase: 'ready' });
   expect(h.control).not.toHaveBeenCalled();
   expect(h.interrupt).toHaveBeenCalledOnce();
   unmount();

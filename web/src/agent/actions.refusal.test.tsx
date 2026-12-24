@@ -12,12 +12,16 @@ import { workspaceFixture } from '../test/hierarchy';
 import { useAgentActions } from './actions';
 import type { AgentActionOptions } from './actionOptions';
 import { conversationFromTranscript } from './conversation';
+import { LiveAgents } from './live/LiveAgent';
 import { harness } from './transport/controller.fixture';
 
 function options(): AgentActionOptions {
+  const client = agentClient({ runAgent: vi.fn().mockResolvedValue(undefined) });
   return {
     agentId: 'agt_1',
-    client: agentClient({ runAgent: vi.fn().mockResolvedValue(undefined) }),
+    client,
+    live: new LiveAgents(client).find('agt_1'),
+    displayed: { status: 'loading' },
     historyIncomplete: false,
     commandsBlocked: false,
     activeTurn: false,
@@ -335,19 +339,20 @@ it.each(['discovery pending', 'eligible'] as const)(
     });
     const refusal = fundingRefusal();
     const operation = vi.fn().mockRejectedValueOnce(refusal).mockResolvedValue(undefined);
+    const client = agentClient({ restartAgent: operation });
     const funding = {
       ...fundingState(state === 'eligible' ? 'eligible' : 'off'),
       canSpend: () => allowed,
       reportRefusal,
     };
-    const { result } = renderHook(() => useAgentActions(input), {
+    const { result } = renderHook(() => useAgentActions({ ...input, client }), {
       wrapper: ({ children }: PropsWithChildren) => (
         <SandboxFundingContext value={funding}>{children}</SandboxFundingContext>
       ),
     });
     await act(async () => {
-      await result.current.command('restart', operation);
-      await result.current.command('restart', operation);
+      await result.current.restart!();
+      await result.current.restart!();
     });
     expect(reportRefusal).toHaveBeenCalledExactlyOnceWith(refusal);
     expect(operation).toHaveBeenCalledOnce();
@@ -365,11 +370,12 @@ it('does not forward a Restart refusal from the previous owner to the current st
   };
   const pending = deferred<void>();
   const operation = vi.fn(() => pending.promise);
+  const client = agentClient({ restartAgent: operation });
   const firstRefusal = vi.fn();
   const nextRefusal = vi.fn();
   let funding = { ...fundingState('eligible'), reportRefusal: firstRefusal };
   const hook = renderHook(
-    (owner: string) => useAgentActions({ ...input, options: { viewerId: owner } }),
+    (owner: string) => useAgentActions({ ...input, client, options: { viewerId: owner } }),
     {
       initialProps: 'alice',
       wrapper: ({ children }: PropsWithChildren) => (
@@ -379,7 +385,7 @@ it('does not forward a Restart refusal from the previous owner to the current st
   );
   let action: Promise<unknown> | undefined;
   act(() => {
-    action = hook.result.current.command('restart', operation);
+    action = hook.result.current.restart!();
   });
   await act(async () => {
     await Promise.resolve();

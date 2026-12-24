@@ -478,9 +478,17 @@ it('does not retry a control with the wrong target or hide its error', async () 
   const h = fixture();
   retainControl(h);
   h.command.mockImplementation(async () => json(commandStatus(null, 2)));
-  const hook = renderHook(() => useControlStatus(h.session, undefined, unchangedIdentity).notice);
+  const report = vi.fn();
+  const hook = renderHook(() =>
+    useControlStatus(h.session, undefined, unchangedIdentity, undefined, report),
+  );
   await advance(60000);
   expect(h.command).toHaveBeenCalledTimes(1);
-  expect(hook.result.current).toContain('Reload the conversation');
+  expect(report).toHaveBeenCalledExactlyOnceWith({
+    type: 'delivery',
+    target: { turn: '1', responseId: 'resp_1' },
+    commandId: 'cmd_control',
+    result: 'unreadable',
+  });
   hook.unmount();
 });

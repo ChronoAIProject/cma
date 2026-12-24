@@ -5,6 +5,7 @@ import { workspaceFixture } from '../test/hierarchy';
 import { conversationFromTranscript } from './conversation';
 import { controller } from './AgentSurface.fixture';
 import { AgentSurface } from './AgentSurface';
+import { stopUnavailable } from './live';
 
 it.each(['loading', 'unavailable'] as const)(
   'enables observed turn controls and queue actions while history is %s',
@@ -64,7 +65,11 @@ it.each(['loading', 'unavailable'] as const)(
     view.rerender(
       <AgentSurface
         agentId="agt_1"
-        controller={{ ...controls, controlBaselineReady: false }}
+        controller={{
+          ...controls,
+          controlBaselineReady: false,
+          stop: stopUnavailable('checking'),
+        }}
 
         onNavigate={vi.fn()}
       />,

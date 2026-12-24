@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { AgentCommandNotices, AgentSurfaceIssue } from './AgentSurfaceStates';
 import { PendingRequestPanel } from './PendingRequestPanel';
+import { StopRecoveryPanel } from './StopRecoveryPanel';
 
 const message = 'Keep this exact message.\n包含原始文本';
 const controller = {
@@ -189,10 +190,14 @@ it('shows recovery only after the initial matching Stop becomes uncertain', () =
     inputAvailability: { allowed: true },
     pendingControl: true,
     pending: 'interrupt' as const,
-    stopRequest: 'checking-request' as const,
   };
   const { rerender } = render(
-    <AgentCommandNotices controller={held} starting={false} unavailable={false} />,
+    <AgentCommandNotices
+      controller={held}
+      stop={{ phase: 'sending', withMessage: false }}
+      starting={false}
+      unavailable={false}
+    />,
   );
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   rerender(
@@ -206,7 +211,7 @@ it('shows recovery only after the initial matching Stop becomes uncertain', () =
   rerender(
     <AgentCommandNotices
       controller={{ ...held, pending: undefined }}
-      stopRetry={{ phase: 'needs-recovery', action: 'send' }}
+      stop={{ phase: 'needs_recovery', withMessage: false, action: 'retry' }}
       starting={false}
       unavailable={false}
     />,
@@ -216,17 +221,16 @@ it('shows recovery only after the initial matching Stop becomes uncertain', () =
 
 it.each([
   ['check', 'Check status'],
-  ['send', 'Try stopping again'],
+  ['retry', 'Try stopping again'],
 ] as const)('performs the %s step that its button names', (action, name) => {
-  const recoverPending = vi.fn(async () => {});
+  const continueStop = vi.fn(async () => {});
   render(
-    <PendingRequestPanel
-      controller={{ ...controller, pendingControl: true, recoverPending }}
-      stop={{ action }}
-      unavailable={false}
-      starting={false}
+    <StopRecoveryPanel
+      stop={{ phase: 'needs_recovery', withMessage: false, action }}
+      disabled={false}
+      onContinue={continueStop}
     />,
   );
   fireEvent.click(screen.getByRole('button', { name }));
-  expect(recoverPending).toHaveBeenCalledExactlyOnceWith(action);
+  expect(continueStop).toHaveBeenCalledExactlyOnceWith(action);
 });

@@ -16,6 +16,7 @@ import {
 import { MessageStream } from '../agent/MessageStream';
 import timeline from '../agent/TurnLayout.module.css';
 import { Composer } from '../agent/Composer';
+import { readyStop, stopUnavailable, type StopState } from '../agent/live';
 import { ComposerUsage } from '../agent/ComposerUsage';
 import { composerUsage } from '../agent/usage';
 import { conversationFromTranscript, type ConversationState } from '../agent/conversation';
@@ -38,6 +39,8 @@ import type { ArtifactPublicationScope } from './artifactRecovery';
 import { ChannelUsage } from './ChannelUsage';
 import { ResourceAccessDetails } from './ResourceAccessSummary';
 import './AgentShareLinks.css';
+
+const sendingStop: StopState = { phase: 'sending', withMessage: false };
 
 interface Props {
   readonly authEpoch?: number;
@@ -117,6 +120,7 @@ export function SharedAgent({
   const busy = command !== undefined && !command.signal.aborted;
   const [error, setError] = useState<string>();
   const [keys] = useState(() => new CommandKeys());
+  const [stoppingTurn, setStoppingTurn] = useState<string>();
   const mutation = useRef<{ cancel: () => void } | undefined>(undefined);
   const provenance = useAgentProvenance(agentId, shownAccess !== undefined || ready !== undefined);
   useEffect(() => {
@@ -469,6 +473,13 @@ export function SharedAgent({
             running={conversation?.activeRunId !== undefined}
             queueWhileRunning
             busy={busy}
+            stop={
+              activeRunId === undefined
+                ? stopUnavailable('idle')
+                : activeRunId === stoppingTurn
+                  ? sendingStop
+                  : readyStop
+            }
             inputAvailability={{ allowed: true }}
             onSend={async (text, accepted) => {
               const result = await run('interact', `input:${text}`, (signal, idempotencyKey) =>
@@ -478,11 +489,13 @@ export function SharedAgent({
                 accepted();
               }
             }}
-            onStop={() =>
-              run('interact', 'interrupt', (signal, idempotencyKey) =>
+            onStop={async () => {
+              setStoppingTurn(activeRunId);
+              await run('interact', 'interrupt', (signal, idempotencyKey) =>
                 client.agents.interrupt(agentId, { signal, idempotencyKey }),
-              ).then(() => {})
-            }
+              );
+              setStoppingTurn(undefined);
+            }}
           />
         </div>
       ) : (

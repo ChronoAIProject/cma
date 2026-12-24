@@ -26,6 +26,7 @@ export function LiveAgentPanel({
   | 'historyLoading'
   | 'onRefreshDesktopDetail'
   | 'onStopForControl'
+  | 'stop'
   | 'resourceAvailability'
 > & { readonly access: Access; readonly viewerId: string }) {
   const agent = useOpenController();
@@ -41,6 +42,7 @@ export function LiveAgentPanel({
         panel.detail,
       )}
       onStopForControl={agent.interruptForControl}
+      stop={agent.stop}
       resourceAvailability={computerAvailability(access, agent.resourceAvailability)}
       conversation={ready?.conversation}
       historyLoading={ready?.historyLoading || Boolean(ready?.historyUnavailable)}

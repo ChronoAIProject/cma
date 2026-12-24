@@ -5,6 +5,7 @@ import type { Dispatch, RefObject, SetStateAction } from 'react';
 import type { CmaWebClient, CommandKeys } from '../api/client';
 import type { AgentLiveEvent } from '../api/types';
 import type { AgentCommand, AgentResourceState } from './controllerTypes';
+import type { LiveAgent } from './live';
 import type { AgentV2Session } from './transport/client';
 import type { SandboxInputAvailability } from './sandboxInput';
 import type { SetActionError } from './actionError';
@@ -21,6 +22,9 @@ export interface AgentActionOptions {
   readonly actionAbortRef: RefObject<AbortController | undefined>;
   readonly actionKindRef: RefObject<AgentCommand | undefined>;
   readonly replayAbortRef: RefObject<AbortController | undefined>;
+  readonly live: LiveAgent;
+  /** What the person saw when they pressed. `stateRef` has what is current. */
+  readonly displayed: AgentResourceState;
   readonly stateRef: RefObject<AgentResourceState>;
   readonly keys: CommandKeys;
   readonly v2?: AgentV2Session;

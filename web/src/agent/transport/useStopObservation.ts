@@ -1,18 +1,21 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useLayoutEffect, useMemo, useRef, type RefObject } from 'react';
 import type { AgentCommand, AgentResourceState } from '../controllerTypes';
+import { savedStop } from '../live/savedStop';
+import type { LiveAgent } from '../live/LiveAgent';
 import type { ConversationState } from '../model';
 import type { AgentV2Session } from './client';
+import type { ControlRecord } from './controlRecord';
 import { useControlStatus } from './controlStatus';
-import { backgrounded, StopObservation } from './stopObservation';
-import type { StopRetryPhase } from './stopPresentation';
-import { checkStop } from './controls';
+import { checkStop, serverRetryAt } from './controls';
+import { StopObservation } from './stopObservation';
 
+/** Follows a saved Stop on the server and reports what it finds to `live`. */
 export function useStopObservation(
+  live: LiveAgent,
   session: AgentV2Session | undefined,
   binding: ConversationState['responseBinding'],
   state: RefObject<AgentResourceState>,
   onIdentityChange: (error: unknown) => boolean,
-  reload: () => void,
   pending?: AgentCommand,
 ) {
   const stop = useMemo(
@@ -53,69 +56,55 @@ export function useStopObservation(
       }),
     [state],
   );
-  const visibleSession = useRef<AgentV2Session | undefined>(undefined);
+  const { notice } = useControlStatus(session, binding, onIdentityChange, stop, live.report);
+  useSavedStopCheck(live, session, onIdentityChange, pending === undefined);
+  return { controlNotice: notice, stop };
+}
+
+/** A Stop saved before this view opened is looked up once. This never submits it. */
+function useSavedStopCheck(
+  live: LiveAgent,
+  session: AgentV2Session | undefined,
+  onIdentityChange: (error: unknown) => boolean,
+  idle: boolean,
+) {
+  const unchecked = useRef<ControlRecord>(undefined);
   useLayoutEffect(() => {
-    visibleSession.current = session;
-    return () => {
-      visibleSession.current = undefined;
-    };
+    unchecked.current = session && unansweredStop(session);
   }, [session]);
-  const { notice, stopRequest, presentation, stopOwnsNotice, pendingStop } = useControlStatus(
-    session,
-    binding,
-    onIdentityChange,
-    stop,
-  );
-  // Only a Stop retained before this view opened needs a receipt check.
-  const restored = useMemo(() => {
-    try {
-      const control = session?.journal.readControl();
-      if (control?.commandId === null && control.body.command.type === 'cancel') return control;
-    } catch {
-      // The session may already belong to a revoked identity.
-    }
-  }, [session]);
-  const [checked, setChecked] = useState<typeof restored>();
-  const checkingStopReceipt =
-    restored !== undefined && restored !== checked && pending === undefined;
-  useEffect(() => {
-    if (!checkingStopReceipt || !session || !restored) return;
+  useLayoutEffect(() => {
+    const control = unchecked.current;
+    if (!idle || !session || !control) return;
+    const target = { turn: String(control.body.turn_sequence), responseId: control.responseId };
     const controller = new AbortController();
-    void checkStop(session, restored, { signal: controller.signal, timeoutMs: 5000 })
-      .catch((error: unknown) => {
-        if (!controller.signal.aborted) onIdentityChange(error);
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setChecked(restored);
-      });
+    const { signal } = controller;
+    const end = live.requestStop({ type: 'continued', target, action: 'check' });
+    const check = async () => {
+      let retryAt: number | undefined;
+      try {
+        await checkStop(session, control, { signal, timeoutMs: 5000 });
+      } catch (error: unknown) {
+        if (!signal.aborted) {
+          onIdentityChange(error);
+          retryAt = serverRetryAt(error);
+        }
+      }
+      if (!signal.aborted) unchecked.current = undefined;
+      end({ saved: savedStop(session.journal.saved, target), retryAt });
+    };
+    void check();
     return () => controller.abort();
-  }, [checkingStopReceipt, session, restored, onIdentityChange]);
-  const stopRetry: StopRetryPhase | undefined =
-    pendingStop !== undefined && !checkingStopReceipt && pending === undefined
-      ? { phase: 'needs-recovery', ...pendingStop }
+  }, [live, session, onIdentityChange, idle]);
+}
+
+function unansweredStop(session: AgentV2Session): ControlRecord | undefined {
+  try {
+    const control = session.journal.readControl();
+    return control?.commandId === null && control.body.command.type === 'cancel'
+      ? control
       : undefined;
-  const stopPresentation = presentation && {
-    phase: presentation.phase,
-    delivered: presentation.delivered,
-    onCheckStatus: () => {
-      const current = state.current;
-      if (
-        current.status === 'ready' &&
-        current.v2 === visibleSession.current &&
-        !backgrounded() &&
-        stop.isCurrent(presentation.receipt)
-      )
-        reload();
-    },
-  };
-  return {
-    controlStatus: {
-      controlNotice: stopOwnsNotice ? undefined : notice,
-      stopRequest,
-      stopPresentation,
-      stopRetry,
-      checkingStopReceipt,
-    },
-    stop,
-  };
+  } catch {
+    // The session may already belong to a revoked identity.
+    return undefined;
+  }
 }

@@ -298,7 +298,7 @@ it('shows stopping feedback while retaining the active turn controls', () => {
     <Composer
       status="working"
       running
-      stopping
+      stop={{ phase: 'sending', withMessage: false }}
       inputAvailability={{ allowed: true }}
       busy={false}
       onSend={vi.fn()}

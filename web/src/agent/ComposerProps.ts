@@ -8,8 +8,7 @@ import type { UploadAttachment } from './attachments';
 import type { MessageMediaAccess } from './mediaSources';
 import type { SessionCommand } from './slashCommands';
 import type { SteeringMode } from './SteeringMode';
-import type { ResponseControlAvailability } from './controlReadiness';
-import type { ResponseStopState } from './ResponseStop';
+import type { StopState } from './live';
 import type { ComposerSuggestionEditorHandle } from './ComposerSuggestionEditor';
 import type { FirstTextSend } from './useFirstTextSend';
 
@@ -33,8 +32,10 @@ export interface ComposerProps {
   readonly queueWhileStarting?: boolean;
   readonly starting?: boolean;
   readonly controlsUnavailable?: boolean;
-  readonly responseControls?: ResponseControlAvailability;
-  readonly responseStopState?: ResponseStopState;
+  /** Without one, a running response can be stopped. */
+  readonly stop?: StopState;
+  /** The conversation shows the Stop status beside the reply. */
+  readonly stopShownAtReply?: boolean;
   readonly requestPending?: boolean;
   readonly inputCoolingDown?: boolean;
   readonly acceptedMessage?: string;
@@ -52,6 +53,5 @@ export interface ComposerProps {
     verified?: ConnectionReport,
   ) => Promise<void> | void;
   readonly onStop: () => Promise<void> | void;
-  /** The interrupt request is pending; the active turn remains server-authoritative. */
-  readonly stopping?: boolean;
+  readonly onReload?: () => void;
 }

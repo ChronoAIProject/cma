@@ -83,6 +83,17 @@ it('streams a response without rendering the page layout or sidebar', async () =
   expect(await screen.findByRole('treeitem', { name: /Turn ended/ })).toBeVisible();
 });
 
+it('reads the tab storage only to check the account and transport of each event', async () => {
+  const agent = await openStreaming();
+  const read = vi.spyOn(Storage.prototype, 'getItem');
+  for (let frame = 0; frame < 10; frame += 1) {
+    agent.live('text_delta', `word${frame} `, 1);
+    await settle();
+  }
+  expect(await screen.findByText(/word0 .*word9/)).toBeVisible();
+  expect(read.mock.calls.length).toBeLessThanOrEqual(20);
+});
+
 it('renders frames that arrive together once', async () => {
   const agent = await openStreaming();
   const before = renders.conversation;

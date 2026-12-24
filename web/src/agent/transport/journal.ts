@@ -1,6 +1,5 @@
 import { parseRecord, type InputRecord, type TransportRecord } from './journalRecord';
 import type { ControlRecord } from './controlRecord';
-import type { StopStep } from './stopOutcome';
 import { IdentityChangedError } from './identity';
 import type { AnswerContext, V2AgentEventItem } from '@cma/client';
 import { QueuedCancellationJournal } from './queuedJournal';
@@ -118,6 +117,7 @@ export interface SavedCommands {
   read(): InputRecord | null;
   readControl(): ControlRecord | null;
   readStopRecovery(control: ControlRecord): StopRecovery | undefined;
+  stopRepeatableAt(control: ControlRecord): number | undefined;
   readonly inputRefusal: Pick<ReturnType<typeof inputRefusalJournal>, 'retryAt'>;
   readonly interruption: Pick<InterruptionJournal, 'read'>;
   readonly legacySuggestion: Pick<LegacySuggestionJournal, 'read'>;
@@ -263,7 +263,7 @@ export class AgentTransportJournal implements SavedCommands {
       (value.control?.key !== previous.key || value.control.commandId !== null)
     ) {
       try {
-        this.storage.removeItem(this.stopRequestKey(previous));
+        this.storage.removeItem(this.savedStopKey(previous));
       } catch {
         // A stale entry cannot match another request.
       }
@@ -315,7 +315,7 @@ export class AgentTransportJournal implements SavedCommands {
     return this.current()?.control ?? null;
   }
 
-  private stopRequestKey({ key, responseId, body }: ControlRecord): string {
+  private savedStopKey({ key, responseId, body }: ControlRecord): string {
     const target = JSON.stringify([
       key,
       responseId,
@@ -330,7 +330,7 @@ export class AgentTransportJournal implements SavedCommands {
     return (
       current?.body.command.type === 'cancel' &&
       current.commandId === null &&
-      this.stopRequestKey(current) === this.stopRequestKey(control)
+      this.savedStopKey(current) === this.savedStopKey(control)
     );
   }
 
@@ -342,7 +342,7 @@ export class AgentTransportJournal implements SavedCommands {
       (saved && (saved.phase !== 'pending' || (saved.retryAt ?? 0) > Date.now()))
     )
       throw new Error('The retained control changed while its receipt was being recovered.');
-    const dispatch = this.stopRequestKey(control);
+    const dispatch = this.savedStopKey(control);
     this.writeStopRecovery(control, { ...saved, phase: 'sending' });
     liveStopDispatches.add(dispatch);
     return (phase?: 'pending' | 'refused', retryAt?: number) => {
@@ -371,25 +371,23 @@ export class AgentTransportJournal implements SavedCommands {
    * is still sending the request.
    */
   releaseStop(control: ControlRecord): boolean {
-    if (liveStopDispatches.has(this.stopRequestKey(control))) return false;
+    if (liveStopDispatches.has(this.savedStopKey(control))) return false;
     const saved = this.readStopRecovery(control);
     if (saved?.phase === 'sending' && this.retainsStop(control))
       this.writeStopRecovery(control, { ...saved, phase: 'pending' });
     return true;
   }
 
-  /** The one next step for a saved Stop. */
-  stopStep(control: ControlRecord): StopStep {
-    const saved = this.readStopRecovery(control);
-    if (saved?.phase === 'sending' || saved?.phase === 'accepted') return { action: 'check' };
-    const retryAt = saved?.retryAt ?? 0;
-    return retryAt > Date.now() ? { action: 'send', retryAt } : { action: 'send' };
+  /** The time the server named for an unanswered Stop, while it lies ahead. */
+  stopRepeatableAt(control: ControlRecord): number | undefined {
+    const retryAt = this.readStopRecovery(control)?.retryAt ?? 0;
+    return retryAt > Date.now() ? retryAt : undefined;
   }
 
   readStopRecovery(control: ControlRecord): StopRecovery | undefined {
     this.requireIdentity();
     if (control.body.command.type !== 'cancel' || control.commandId !== null) return;
-    const raw = this.storage.getItem(this.stopRequestKey(control));
+    const raw = this.storage.getItem(this.savedStopKey(control));
     if (raw === null) return;
     const data = JSON.parse(raw) as Partial<
       Record<'phase' | 'commandId' | 'sourceCommandId' | 'retryAt', unknown>
@@ -414,7 +412,7 @@ export class AgentTransportJournal implements SavedCommands {
 
   private writeStopRecovery(control: ControlRecord, recovery: StopRecovery): void {
     this.storage.setItem(
-      this.stopRequestKey(control),
+      this.savedStopKey(control),
       JSON.stringify(
         recovery.phase === 'accepted'
           ? recovery

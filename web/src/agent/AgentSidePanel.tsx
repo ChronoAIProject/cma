@@ -1,6 +1,7 @@
 import { AsyncStatus } from '../ui/AsyncStatus';
 import type { SandboxResourceAvailability } from './sandboxInput';
-import type { StopRequestOutcome } from './transport/stopOutcome';
+import type { StopState } from './live';
+import type { StopRequestResult } from './useStopCommands';
 import type { PrepareComputerReview } from './environment/ComputerRecoveryActions';
 import { ComputerScreen } from './environment/ComputerScreen';
 import { ComputerLifecycleNotice } from './environment/ComputerLifecycleNotice';
@@ -60,6 +61,7 @@ export function AgentSidePanel({
   observation,
   viewerId,
   onStopForControl,
+  stop,
   onRefreshDesktopDetail,
   resourceAvailability,
   canManageSandbox = false,
@@ -67,7 +69,8 @@ export function AgentSidePanel({
   onPrepareComputerReview,
 }: {
   readonly canManageSandbox?: boolean;
-  readonly onStopForControl?: () => Promise<StopRequestOutcome>;
+  readonly onStopForControl?: () => Promise<StopRequestResult>;
+  readonly stop?: StopState;
   readonly onRefreshDesktopDetail?: () => void;
   readonly resourceAvailability?: SandboxResourceAvailability;
   readonly agentId: string;
@@ -473,6 +476,7 @@ export function AgentSidePanel({
               controlsReady={controlsReady}
               mayViewHistory={!shared || authorized?.capabilities.includes('view_history') === true}
               onStopForControl={onStopForControl}
+              stop={stop}
               onClose={onClose}
             />
           </TabPanel>

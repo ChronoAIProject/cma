@@ -51,7 +51,6 @@ export function useSelectedAgent(
   client: CmaWebClient,
   viewer: string | undefined,
   agentId: string | undefined,
-  responseEnded: (cleared: boolean) => void,
 ) {
   const [selection, select] = useState(() => selectAgent(client, viewer, agentId));
   let { agent } = selection;
@@ -65,8 +64,8 @@ export function useSelectedAgent(
   const current = useRef(agent);
   useLayoutEffect(() => {
     current.current = agent;
-    return agent.start(responseEnded);
-  }, [agent, responseEnded]);
+    return agent.start();
+  }, [agent]);
   useLayoutEffect(() => {
     if (state.status === 'ready') noteTerminalUiCommit(state.conversation);
   }, [state]);

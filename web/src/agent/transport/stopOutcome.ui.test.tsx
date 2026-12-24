@@ -6,7 +6,7 @@ import { useAgentController } from '../controller';
 import { CmaClientProvider } from '../../api/context';
 import { binding, harness, item, json, page } from './controller.fixture';
 import { controlReceipt, observation } from './controls.fixture';
-import { recoverV2Control } from './controls';
+import { continueV2Stop, recoverV2Control } from './controls';
 import { IdentityChangedError } from './identity';
 import { agentTransportJournal, clearAgentTransport } from './journal';
 
@@ -100,24 +100,23 @@ describe('a press while the server asked to wait', () => {
     const view = renderHook(() => useAgentController(h.client, 'agt_1'));
     await waitFor(() => expect(h.streaming).toBe(true));
     const stop = async () => {
-      let outcome: unknown;
       await act(async () => {
-        outcome = await view.result.current.interruptForControl!();
+        await view.result.current.interruptForControl!();
       });
-      return outcome;
+      return view.result.current.stop;
     };
-    const waiting = { kind: 'waiting', retryAt: expect.any(Number) };
+    const waiting = {
+      phase: 'needs_recovery',
+      withMessage: false,
+      action: 'retry',
+      retryAt: expect.any(Number),
+    };
     const first = await stop();
     expect(first).toEqual(waiting);
     const requests = h.fetch.mock.calls.length;
     expect(await stop()).toEqual(first);
     expect(h.fetch).toHaveBeenCalledTimes(requests);
     expect(h.control).toHaveBeenCalledOnce();
-    expect(view.result.current.stopRetry).toEqual({
-      phase: 'needs-recovery',
-      action: 'send',
-      retryAt: (first as { retryAt: number }).retryAt,
-    });
     view.unmount();
   });
 
@@ -316,11 +315,10 @@ describe.each(rows)('saved Stop %s, lookup %s, waiting %s', (phase, lookup, wait
     const h = active();
     h.controlLookup.mockImplementation(lookups[lookup]);
     const session = (await h.client.agentTransport!.open('agt_1'))!;
-    const outcome = await recoverV2Control(
+    const outcome = await continueV2Stop(
       session,
       new AbortController().signal,
-      undefined,
-      want.label === 'Check status' ? 'check' : 'send',
+      want.label === 'Check status' ? 'check' : 'retry',
     ).then(
       ({ kind }) => kind,
       () => 'error',
@@ -375,8 +373,9 @@ it.each([
   const h = active();
   const view = renderHook(() => useAgentController(h.client, 'agt_1'));
   await waitFor(() => expect(h.streaming).toBe(true));
-  await waitFor(() => expect(view.result.current.checkingStopReceipt).toBe(false));
-  expect(view.result.current.stopRetry).toBeUndefined();
+  await waitFor(() => expect(h.controlLookup).toHaveBeenCalledOnce());
+  await act(async () => {});
+  expect(view.result.current.stop).toEqual({ phase: 'ready' });
   if (kind === 'unconfirmed') {
     // The same page is still sending this Stop.
     const journal = agentTransportJournal(sessionStorage, 'alice', 'agt_1');

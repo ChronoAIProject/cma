@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { useCallback, useState } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { CmaClientProvider } from '../../api/context';
 import { watchCurrentAccount } from '../../auth/retryMetadata';
@@ -10,6 +11,7 @@ import { renderWithQueryClient } from '../../test/query';
 import { accessRequests } from '../accessRequests';
 import { AgentSurface } from '../AgentSurface';
 import { useAgentController } from '../controller';
+import type { StopEvent } from '../live/stop';
 import { binding, cursor, harness, incarnation, item, json, page } from './controller.fixture';
 import { commandStatus, observation } from './controls.fixture';
 import { useControlStatus } from './controlStatus';
@@ -107,7 +109,11 @@ it.each(['alice', 'another-account'])(
     const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
     const account = watchCurrentAccount(runtime, provider, vi.fn());
     function View() {
-      const { presentation } = useControlStatus(
+      const [delivery, setDelivery] = useState<string>();
+      const report = useCallback((event: StopEvent) => {
+        if (event.type === 'delivery') setDelivery(event.result);
+      }, []);
+      useControlStatus(
         session,
         {
           responseId: 'resp_1',
@@ -115,12 +121,14 @@ it.each(['alice', 'another-account'])(
           turnSequence: 1,
         },
         changed,
+        undefined,
+        report,
       );
-      return <output>{presentation?.phase}</output>;
+      return <output>{delivery}</output>;
     }
     const view = renderWithQueryClient(<View />, { queryClient: runtime.queryClient });
     try {
-      await screen.findByText('delivery-failed');
+      await screen.findByText('failed');
       expect(h.command).toHaveBeenCalledOnce();
       expect(provider.current).toHaveBeenCalledOnce();
       hidden.mockReturnValue(true);
@@ -129,14 +137,13 @@ it.each(['alice', 'another-account'])(
       hidden.mockReturnValue(false);
       fireEvent(document, new Event('visibilitychange', { bubbles: true }));
       await waitFor(() => expect(provider.current).toHaveBeenCalledTimes(2));
-      expect(screen.getByText('delivery-failed')).toBeInTheDocument();
+      expect(screen.getByText('failed')).toBeInTheDocument();
       await act(async () => reply.resolve(verified(nextAccount)));
       if (nextAccount === 'alice') {
         expect(changed).not.toHaveBeenCalled();
-        expect(screen.getByText('delivery-failed')).toBeInTheDocument();
+        expect(screen.getByText('failed')).toBeInTheDocument();
       } else {
         await waitFor(() => expect(changed).toHaveBeenCalledOnce());
-        expect(screen.queryByText('delivery-failed')).not.toBeInTheDocument();
       }
       expect(provider.current).toHaveBeenCalledTimes(2);
       expect(h.command).toHaveBeenCalledOnce();
@@ -279,7 +286,7 @@ it('recovers the original Stop after a lost acknowledgement while the reply stay
   fireEvent.click(stop());
   const recover = await screen.findByRole('button', { name: 'Try stopping again' });
   expect(stop()).toBeDisabled();
-  expect(stop()).toHaveAccessibleDescription('Checking Stop request…');
+  expect(stop()).toHaveAccessibleDescription('The reply is still running.');
   escape();
   expect(transport.control).toHaveBeenCalledOnce();
   fireEvent.click(recover);

@@ -1,6 +1,12 @@
 import { requireInputAvailability, type AgentActionOptions } from './actionOptions';
-import { pendingRecoveryKind, recoverPendingV2Action } from './transport/recoverPending';
-import { stopOutcomeNotice, type StopAction } from './transport/stopOutcome';
+import { savedStop, type StopEnd } from './live';
+import { serverRetryAt } from './transport/controls';
+import {
+  pendingRecoveryKind,
+  pendingStopTarget,
+  recoverPendingV2Action,
+} from './transport/recoverPending';
+import { stopUnconfirmedNotice } from './transport/stopOutcome';
 
 type RecoveryOptions = Pick<
   AgentActionOptions,
@@ -17,12 +23,11 @@ type RecoveryOptions = Pick<
   | 'setPending'
   | 'setActionError'
   | 'setRequestRevision'
+  | 'live'
 > & {
   readonly resetInitialSend: () => void;
   readonly canSpend: () => boolean;
   readonly reportFailure: (error: unknown, signal: AbortSignal) => void;
-  /** The step a Stop panel offered. Its own text explains the outcome. */
-  readonly stopAction?: StopAction;
 };
 
 export async function recoverPendingAgentAction({
@@ -42,7 +47,7 @@ export async function recoverPendingAgentAction({
   resetInitialSend,
   canSpend,
   reportFailure,
-  stopAction,
+  live,
 }: RecoveryOptions) {
   const legacy =
     v2 === undefined ? client.agentTransport?.legacySession(agentId, options.viewerId) : undefined;
@@ -60,11 +65,19 @@ export async function recoverPendingAgentAction({
   )
     return;
   const controller = new AbortController();
+  const release = () => {
+    if (actionAbortRef.current !== controller) return false;
+    actionAbortRef.current = undefined;
+    actionKindRef.current = undefined;
+    setPending(undefined);
+    return true;
+  };
   actionAbortRef.current = controller;
   actionKindRef.current = 'send';
   resetInitialSend();
   setPending('send');
   setActionError(undefined);
+  let endStop: ((end: StopEnd) => void) | undefined;
   try {
     if (current.status === 'ready' && current.detail.status === 'starting')
       await requireInputAvailability(verifyInput, controller.signal, v2, legacy, 'required');
@@ -77,28 +90,37 @@ export async function recoverPendingAgentAction({
       }
       return;
     }
-    actionKindRef.current = pendingRecoveryKind(v2);
-    const { control, input } = await recoverPendingV2Action(
-      v2,
-      controller.signal,
-      canSpend,
-      stopAction,
-    );
-    const notice =
-      input === false
-        ? 'The original message is still awaiting confirmation. Check the pending request again.'
-        : stopAction === undefined
-          ? stopOutcomeNotice(control)
-          : undefined;
-    if (notice !== undefined) setActionError(notice);
+    const kind = pendingRecoveryKind(v2);
+    actionKindRef.current = kind;
+    const target = pendingStopTarget(v2);
+    const end =
+      target &&
+      live.requestStop(
+        { type: 'continued', target, action: 'retry' },
+        kind === 'interrupt'
+          ? () => {
+              controller.abort();
+              release();
+            }
+          : undefined,
+      );
+    endStop = (known) => end?.({ saved: savedStop(v2.journal.saved, target), ...known });
+    const { control, input } = await recoverPendingV2Action(v2, controller.signal, canSpend);
+    const retryAt = control.kind === 'waiting' ? control.retryAt : undefined;
+    endStop({ retryAt });
+    if (input === false)
+      setActionError(
+        'The original message is still awaiting confirmation. Check the pending request again.',
+      );
+    else if (
+      (control.kind === 'waiting' || control.kind === 'unconfirmed') &&
+      live.snapshot().stop.phase !== 'needs_recovery'
+    )
+      setActionError(stopUnconfirmedNotice(retryAt));
   } catch (error) {
+    endStop?.({ retryAt: serverRetryAt(error) });
     reportFailure(error, controller.signal);
   } finally {
-    if (actionAbortRef.current === controller) {
-      actionAbortRef.current = undefined;
-      actionKindRef.current = undefined;
-      setPending(undefined);
-      setRequestRevision((value) => value + 1);
-    }
+    if (release()) setRequestRevision((value) => value + 1);
   }
 }

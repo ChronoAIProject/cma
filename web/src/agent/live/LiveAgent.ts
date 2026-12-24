@@ -3,15 +3,35 @@ import type { CmaWebClient } from '../../api/client';
 import { agentReadRetryAt } from '../controllerError';
 import type { AgentResourceState } from '../controllerTypes';
 import { readCooldown, rememberReadCooldown } from '../readCooldown';
+import type { ConversationState } from '../model';
 import { retainTerminalProjections } from '../transport/terminalTiming';
+import { savedStop, stopTarget } from './savedStop';
+import {
+  changeStop,
+  noStop,
+  sameResponse,
+  STOP_OVERDUE_MS,
+  stopState,
+  type SavedStop,
+  type Stop,
+  type StopEvent,
+  type StopState,
+  type StopTarget,
+} from './stop';
 
 type Ready = Extract<AgentResourceState, { status: 'ready' }>;
-/** `cleared`: a saved Stop belonged to the response, and it was removed. */
-type ResponseEnded = (cleared: boolean) => void;
 
 /** One value for one moment. It is the same object until something in it changed. */
 export interface LiveAgentSnapshot {
   readonly state: AgentResourceState;
+  readonly stop: StopState;
+}
+
+/** What is known when a request about Stop ends. */
+export interface StopEnd {
+  readonly saved?: SavedStop;
+  /** The time the server named, if it did. */
+  readonly retryAt?: number;
 }
 
 /**
@@ -20,7 +40,12 @@ export interface LiveAgentSnapshot {
  */
 export class LiveAgent {
   private held: LiveAgentSnapshot;
-  private open?: { readonly responseEnded: ResponseEnded };
+  private facts: Stop = noStop;
+  private request?: { readonly event: StopEvent; readonly responseEnded?: () => void };
+  private delivery?: StopEvent;
+  private open = false;
+  private overdueAt?: number;
+  private timer?: ReturnType<typeof setTimeout>;
   private readonly listeners = new Set<() => void>();
 
   constructor(
@@ -28,7 +53,7 @@ export class LiveAgent {
     initial: AgentResourceState,
     private readonly retain: (agent: LiveAgent, state: AgentResourceState) => void,
   ) {
-    this.held = { state: initial };
+    this.held = { state: initial, stop: stopState(this.facts) };
   }
 
   readonly snapshot = () => this.held;
@@ -39,11 +64,12 @@ export class LiveAgent {
   };
 
   /** Only the open Agent takes updates. It can be opened again later. */
-  start(responseEnded: ResponseEnded): () => void {
-    const open = { responseEnded };
-    this.open = open;
+  start(): () => void {
+    this.open = true;
+    this.watchTime();
     return () => {
-      if (this.open === open) this.open = undefined;
+      this.open = false;
+      this.watchTime();
     };
   }
 
@@ -60,21 +86,106 @@ export class LiveAgent {
     this.publish(next);
   };
 
-  private followResponse(previous: AgentResourceState, { conversation, v2, v2Items }: Ready) {
+  /** The running response, if it is known. A reload does not end it. */
+  get running(): StopTarget | undefined {
+    return this.facts.target;
+  }
+
+  readonly report = (event: StopEvent) => {
+    if (event.type === 'delivery') this.delivery = event;
+    this.change(event);
+    this.publish(this.held.state);
+  };
+
+  /**
+   * Reports that a request about Stop starts. The returned function reports its end. It does
+   * nothing after a newer request started, or after the response ended.
+   */
+  requestStop(
+    event: Extract<StopEvent, { type: 'pressed' | 'continued' }>,
+    responseEnded?: () => void,
+  ): (end: StopEnd) => void {
+    const request = { event, responseEnded };
+    this.request = request;
+    this.report(event);
+    return (end) => {
+      if (this.request !== request) return;
+      this.request = undefined;
+      this.report({ type: 'settled', target: event.target, ...end });
+    };
+  }
+
+  private followResponse(previous: AgentResourceState, next: Ready) {
+    const { conversation, v2, v2Items } = next;
     const before = previous.status === 'ready' && previous.v2 === v2 ? previous : undefined;
     const closed = conversation.lastClosedResponse;
-    if (!v2 || !closed || before?.conversation.lastClosedResponse === closed) return;
-    // Clear the saved Stop first, so that the next response starts without it.
-    const cleared = v2.journal.settleStop(closed.responseId, closed.turnSequence, v2Items);
-    if (cleared || before?.conversation.responseBinding === closed)
-      this.open?.responseEnded(cleared);
+    if (v2 && closed && before?.conversation.lastClosedResponse !== closed) {
+      // Clear the saved Stop first, so that the next response starts without it.
+      const settled = v2.journal.settleStop(closed.responseId, closed.turnSequence, v2Items);
+      if (settled || before?.conversation.responseBinding === closed) {
+        const { responseEnded } = this.request ?? {};
+        this.request = undefined;
+        responseEnded?.();
+      }
+    }
+    const target = stopTarget(conversation);
+    const known = this.facts.target;
+    // Loading shows part of the history first, which does not say yet that nothing is running.
+    if (!target && (next.historyLoading || next.historyUnavailable) && !isClosed(known, closed))
+      return;
+    this.change({ type: 'response', target });
+    if (
+      !target ||
+      (before && sameResponse(known, target) && known?.responseId === target.responseId)
+    )
+      return;
+    this.change({ type: 'restored', target, saved: savedStop(v2?.journal.saved, target) });
+    // These can arrive before the conversation says which response is running.
+    if (this.request) this.change(this.request.event);
+    if (this.delivery) this.change(this.delivery);
+  }
+
+  private change(event: StopEvent) {
+    this.facts = changeStop(this.facts, event, performance.now());
   }
 
   private publish(state: AgentResourceState) {
-    if (state === this.held.state) return;
-    this.held = { state };
+    this.watchTime();
+    const stop = stopState(this.facts);
+    if (state === this.held.state && stop === this.held.stop) return;
+    this.held = { state, stop };
     for (const listener of [...this.listeners]) listener();
   }
+
+  /** The only clock of Stop. It runs while an accepted request waits for the response to end. */
+  private watchTime() {
+    const { request } = this.facts;
+    const due =
+      this.open && request.phase === 'stopping' && !request.overdue && !request.withMessage
+        ? request.since + STOP_OVERDUE_MS
+        : undefined;
+    if (due === this.overdueAt) return;
+    clearTimeout(this.timer);
+    this.overdueAt = due;
+    if (due === undefined) return;
+    this.timer = setTimeout(
+      () => {
+        this.overdueAt = undefined;
+        this.report({ type: 'time' });
+      },
+      Math.max(0, due - performance.now()),
+    );
+  }
+}
+
+function isClosed(
+  known: StopTarget | undefined,
+  closed: ConversationState['lastClosedResponse'],
+): boolean {
+  return (
+    closed !== undefined &&
+    sameResponse(known, { turn: String(closed.turnSequence), responseId: closed.responseId })
+  );
 }
 
 const keptAgents = 6;

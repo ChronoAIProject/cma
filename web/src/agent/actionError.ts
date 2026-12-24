@@ -11,6 +11,7 @@ import {
 import type { AgentV2Session } from './transport/client';
 import type { AgentActionOptions } from './actionOptions';
 import type { AgentCommand, AgentResourceState } from './controllerTypes';
+import { isAgentAccessIssue } from './controllerError';
 import { IdentityChangedError, isIdentityChanged } from './transport/identity';
 
 export interface InputErrorOwner {
@@ -112,10 +113,12 @@ export function useActionFailureReporter({
   readonly reportFundingRefusal: ((error: SandboxFundingError) => void) | undefined;
 }) {
   return useCallback(
-    (error: unknown, signal: AbortSignal) => {
+    (error: unknown, signal: AbortSignal, explained = false) => {
       if (signal.aborted || !ownsAction() || onIdentityChange(error)) return;
       if (error instanceof SandboxFundingError) reportFundingRefusal?.(error);
-      setActionError(errorMessage(error));
+      const message = errorMessage(error);
+      // Lost access ends every other explanation.
+      if (!explained || isAgentAccessIssue(message)) setActionError(message);
     },
     [onIdentityChange, errorMessage, setActionError, ownsAction, reportFundingRefusal],
   );

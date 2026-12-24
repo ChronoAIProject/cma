@@ -6,7 +6,7 @@ import { usePreparationProgress } from './preparationProgress';
 import { queueObservationRevision } from './queueObservationRevision';
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import { useControllerMode } from './controllerMode';
-import { agentReadRetryAt, errorMessage, isAgentAccessIssue } from './controllerError';
+import { agentReadRetryAt, errorMessage } from './controllerError';
 export { loadAgent, type ReadyAgent } from './loadAgent';
 import { CommandKeys, type CmaWebClient } from '../api/client';
 import type { AgentDetail, AgentLiveEvent } from '../api/types';
@@ -21,10 +21,10 @@ import { followV2Agent } from './transport/replay';
 import { discardOpeningReads } from './transport/openingReads';
 import { noteTerminalProjection } from './transport/terminalTiming';
 import { useAgentActions } from './actions';
-import { lifecycleCommands, sameStopResponse } from './lifecycleCommands';
+import { sameStopResponse } from './useStopCommands';
 import { useAgentActionError, useAgentIdentityChange } from './actionError';
 import { useStopObservation } from './transport/useStopObservation';
-import { useFirstReplyStop } from './transport/firstReplyStop';
+import { useStopAvailability } from './transport/firstReplyStop';
 import { completedInterruptTarget, confirmOrdinaryInput } from './transport/interruption';
 import { useQueuedInputs } from './transport/queuedInputsStatus';
 import { usePresentedAgent, usePresentedRetainedInputs } from './presentation';
@@ -50,24 +50,12 @@ export function useAgentController(
   const [actionError, setActionError, recoverInputError] = useAgentActionError();
   const actionAbortRef = useRef<AbortController | undefined>(undefined);
   const actionKindRef = useRef<AgentCommand | undefined>(undefined);
-  const settleStop = useCallback(
-    (retired: boolean) => {
-      if (actionKindRef.current === 'interrupt') {
-        actionAbortRef.current?.abort();
-        actionAbortRef.current = undefined;
-        actionKindRef.current = undefined;
-        setPending(undefined);
-      }
-      if (retired && actionKindRef.current === undefined)
-        setActionError((current) => (isAgentAccessIssue(current) ? current : undefined));
-    },
-    [setActionError],
-  );
   const {
     agent: live,
     state,
+    stop: stopState,
     stateRef,
-  } = useSelectedAgent(client, options.viewerId, agentId, settleStop);
+  } = useSelectedAgent(client, options.viewerId, agentId);
   const setState = live.update;
   const {
     inputAvailability,
@@ -206,12 +194,12 @@ export function useAgentController(
   const selectedV2 = state.status === 'ready' && state.detail.id === agentId ? state.v2 : undefined;
   const v2 = suspended ? undefined : selectedV2;
   const legacyVisible = usePageFocused();
-  const { controlStatus, stop } = useStopObservation(
+  const { controlNotice, stop } = useStopObservation(
+    live,
     v2,
     responseTarget,
     stateRef,
     onIdentityChange,
-    reload,
     pending,
   );
   const replayEnabled =
@@ -337,7 +325,13 @@ export function useAgentController(
     };
   }, [agentId, client, options.viewerId, suspended]);
   const applyAgentTitle = useAgentTitle(agentId, setState);
-  const { run, command, recoverPending, initialSend } = useAgentActions({
+  const {
+    run,
+    restart,
+    stop: stopActions,
+    recoverPending,
+    initialSend,
+  } = useAgentActions({
     agentId: suspended ? undefined : agentId,
     client,
     historyIncomplete: historyIncomplete || suspended,
@@ -361,6 +355,8 @@ export function useAgentController(
     errorMessage,
     onIdentityChange,
     options,
+    live,
+    displayed: state,
   });
   const presented = usePresentedAgent(approvalProjectionView(state), summary);
   const legacy = client.agentTransport?.legacySession(
@@ -374,9 +370,10 @@ export function useAgentController(
     onIdentityChange,
     recoverInputError,
   );
-  const responseControls = useFirstReplyStop(
+  useStopAvailability(
     state,
     controlReadiness.responseControlAvailability(state, agentId, suspended),
+    live.report,
   );
   const queuedInputs = useQueuedInputs(
     selectedV2,
@@ -389,15 +386,14 @@ export function useAgentController(
     responseTarget,
     queueReconnectRevision,
   );
-  const lifecycle = lifecycleCommands(client, command);
   return {
     live,
     retained,
     ...retainedInputs,
     queuedInputs: v2 === undefined ? undefined : queuedInputs,
-    ...controlStatus,
+    controlNotice,
     controlBaselineReady: controlReady,
-    responseControls,
+    stop: stopState,
     controlsUnavailable: controlReadiness.controlsUnavailable(state, v2 !== undefined, suspended),
     recoverPending: v2 === undefined && legacy === undefined ? undefined : recoverPending,
     state: presented,
@@ -408,15 +404,7 @@ export function useAgentController(
     progressObservation,
     setupAuthority,
     pending,
-    initialSendPending: pending === 'send' && initialSend === 'send',
-    stopRequest:
-      (pending === 'send' || pending === 'interrupt') &&
-      typeof initialSend === 'object' &&
-      initialSend.responseId === responseTarget?.responseId &&
-      initialSend.commandId === responseTarget.commandId &&
-      initialSend.turnSequence === responseTarget.turnSequence
-        ? 'stopping'
-        : controlStatus.stopRequest,
+    initialSendPending: pending === 'send' && initialSend,
     actionError: actionError ?? streamError,
     streamError,
     reload,
@@ -448,14 +436,7 @@ export function useAgentController(
             });
           },
     approve: (approvalId, decision) => run({ id: approvalId, decision }),
-    ...lifecycle,
-    interrupt: async () => {
-      if (sameStopResponse(state, stateRef.current)) await lifecycle.interrupt();
-    },
-    interruptForControl: async () => {
-      if (!sameStopResponse(state, stateRef.current))
-        throw new Error('This response is no longer active.');
-      return lifecycle.interruptForControl();
-    },
+    restart,
+    ...stopActions,
   };
 }

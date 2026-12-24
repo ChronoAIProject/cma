@@ -11,6 +11,7 @@ import type { AgentController } from './controller';
 import { useAgentController } from './controller';
 import { AgentSurface } from './AgentSurface';
 import { controller } from './AgentSurface.fixture';
+import { stopUnavailable } from './live';
 
 const { announcement } = vi.hoisted(() => ({ announcement: vi.fn() }));
 vi.mock('@react-aria/live-announcer', () => ({ announce: announcement }));
@@ -240,13 +241,17 @@ it('holds approval and Stop response controls during history hydration', async (
   render(
     <AgentSurface
       agentId="agt_1"
-      controller={controller({
-        status: 'ready',
-        detail: { ...AGENT_DETAIL, status: 'working' },
-        workspace: workspaceFixture(),
-        conversation,
-        historyLoading: true,
-      })}
+      controller={controller(
+        {
+          status: 'ready',
+          detail: { ...AGENT_DETAIL, status: 'working' },
+          workspace: workspaceFixture(),
+          conversation,
+          historyLoading: true,
+        },
+        undefined,
+        { stop: stopUnavailable('checking') },
+      )}
 
       onNavigate={vi.fn()}
     />,
@@ -273,7 +278,7 @@ it('shows the same Stop in the header and active reply until the next turn', () 
           },
         },
         undefined,
-        { stopRequest: stopping ? 'stopping' : undefined },
+        { stop: stopping ? { phase: 'sending', withMessage: false } : { phase: 'ready' } },
       )}
       onNavigate={vi.fn()}
     />

@@ -21,7 +21,8 @@ import { SteeringModePicker } from './SteeringMode';
 import './Composer.css';
 import styles from './Composer.module.css';
 import timeline from './TurnLayout.module.css';
-import { ResponseStop, useResponseStop } from './ResponseStop';
+import { ResponseStop, responseStop } from './ResponseStop';
+import { readyStop } from './live';
 import { ComposerSuggestionEditor } from './ComposerSuggestionEditor';
 import type { ComposerProps } from './ComposerProps';
 import { useComposerResize } from './useComposerResize';
@@ -43,9 +44,8 @@ export function Composer(props: ComposerProps) {
     pausedNotice,
     running,
     queueWhileRunning,
-    controlsUnavailable = false,
-    responseControls,
-    responseStopState,
+    stop = readyStop,
+    stopShownAtReply = false,
     requestPending = false,
     acceptedMessage,
     acceptedSteeringMessage,
@@ -58,7 +58,7 @@ export function Composer(props: ComposerProps) {
     firstTextSend,
     onSend,
     onStop,
-    stopping = false,
+    onReload,
   } = props;
   const [statusSlot, setStatusSlot] = useState<HTMLDivElement | null>(null);
   const [localContent, setLocalContent] = useState('');
@@ -85,18 +85,17 @@ export function Composer(props: ComposerProps) {
       return;
     focusTarget(inputRef.current, { preventScroll: true });
   }
-  const stopControl = useResponseStop({
+  const stopControl = responseStop({
+    stop,
     running,
-    availability: responseControls ?? (controlsUnavailable ? 'unbound' : 'available'),
     busy,
-    stopping,
-    state: responseStopState,
-    onStop: () => {
-      if (rechecking) return;
-      focusInput('stop');
-      return onStop();
-    },
+    locked: rechecking,
+    shownAtReply: stopShownAtReply,
   });
+  function pressStop() {
+    focusInput('stop');
+    void onStop();
+  }
   const noticeId = useId();
   const draftStatusId = useId();
   const capability = messageCapability(
@@ -395,7 +394,7 @@ export function Composer(props: ComposerProps) {
               if (commands.onKeyDown(event)) return;
               if (event.key === 'Escape' && stopControl.enabled && !event.defaultPrevented) {
                 event.preventDefault();
-                stopControl.stop();
+                pressStop();
                 return;
               }
               if (event.key === 'Enter' && !event.shiftKey) {
@@ -452,18 +451,12 @@ export function Composer(props: ComposerProps) {
               ) : (
                 <ResponseStop
                   statusSlot={statusSlot}
-                  control={
-                    rechecking
-                      ? { ...stopControl, enabled: false, onCheckStatus: undefined }
-                      : stopControl
-                  }
+                  control={stopControl}
                   shortcut={
-                    !rechecking &&
-                    stopControl.enabled &&
-                    inputFocused &&
-                    !inputComposing &&
-                    !commands.open
+                    stopControl.enabled && inputFocused && !inputComposing && !commands.open
                   }
+                  onStop={pressStop}
+                  onReload={onReload}
                 />
               )}
             </div>

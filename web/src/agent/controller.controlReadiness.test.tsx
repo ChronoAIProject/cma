@@ -59,7 +59,7 @@ it('uses the live target for Stop while later history is held, without replaying
   await waitFor(() => expect(h.streaming).toBe(true));
   await waitFor(() => {
     expect(view.result.current.inputAvailability.allowed).toBe(true);
-    expect(view.result.current.responseControls).toBe('available');
+    expect(view.result.current.stop).toEqual({ phase: 'ready' });
     expect(view.result.current.state).toMatchObject({
       historyLoading: true,
       conversation: {
@@ -179,7 +179,8 @@ it('keeps controls usable after a history-page failure while surfacing server re
   expect(h.control).toHaveBeenCalledTimes(2);
   expect(h.controlLookup).toHaveBeenCalledOnce();
   expect(view.result.current.pendingControl).toBe(true);
-  expect(view.result.current.actionError).toBeTruthy();
+  expect(view.result.current.stop).toMatchObject({ phase: 'needs_recovery', action: 'retry' });
+  expect(view.result.current.actionError).toBeUndefined();
   expect(view.result.current.controlBaselineReady).toBe(true);
   view.unmount();
 });

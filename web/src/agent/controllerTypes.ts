@@ -1,8 +1,5 @@
-import type { ResponseControlAvailability } from './controlReadiness';
-import type { StopRequestState } from './transport/controlStatus';
-import type { StopPresentation } from './transport/stopPresentation';
-import type { StopRetryPhase } from './transport/stopPresentation';
-import type { StopAction, StopRequestOutcome } from './transport/stopOutcome';
+import type { StopAction, StopState } from './live/stop';
+import type { StopRequestResult } from './useStopCommands';
 import type { AgentSummary } from '../api/types';
 import type { AnswerContext } from '@cma/client';
 import type { LegacySuggestionRecord } from './transport/legacySuggestionJournal';
@@ -49,14 +46,10 @@ export interface AgentController {
   readonly pendingControl?: boolean;
   readonly controlNotice?: string;
   readonly controlsUnavailable?: boolean;
-  readonly responseControls?: ResponseControlAvailability;
-  readonly stopRequest?: StopRequestState;
-  readonly stopPresentation?: StopPresentation;
-  readonly stopRetry?: StopRetryPhase;
-  readonly checkingStopReceipt?: boolean;
+  /** Everything about stopping the running response. */
+  readonly stop: StopState;
   readonly controlBaselineReady?: boolean;
-  /** A Stop panel passes the step its button shows. */
-  readonly recoverPending?: (stopAction?: StopAction) => Promise<void>;
+  readonly recoverPending?: () => Promise<void>;
   readonly state: AgentResourceState;
   readonly inputAvailability: SandboxInputAvailability;
   readonly resourceAvailability: SandboxResourceAvailability;
@@ -79,7 +72,9 @@ export interface AgentController {
     answerContext?: AnswerContext,
   ) => Promise<void>;
   readonly interrupt: () => Promise<void>;
-  readonly interruptForControl?: () => Promise<StopRequestOutcome>;
+  readonly interruptForControl?: () => Promise<StopRequestResult>;
+  /** The step the Stop state offers beside its text. */
+  readonly continueStop?: (action: StopAction) => Promise<void>;
   readonly steer?: AgentController['send'];
   readonly interruptWithMessage?: (
     content: string,

@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '@cma/client';
-import { rateLimitMessage } from '../../vocabulary/limits';
 import { binding, item, json, page } from '../transport/controller.fixture';
 import {
   openStage,
@@ -51,7 +50,7 @@ const checking: StopScreen = {
 const unresolved: StopScreen = {
   header: 'Working',
   button: 'Stop response (disabled)',
-  describedAs: 'Checking Stop request…',
+  describedAs: 'The reply is still running.',
   actions: ['Try stopping again'],
   status: ['The reply is still running.'],
 };
@@ -62,6 +61,10 @@ const waiting: StopScreen = {
     'The server is busy. You can try stopping again soon. (quiet)',
     'The reply is still running.',
   ],
+};
+const waitOver: StopScreen = {
+  ...unresolved,
+  status: ['You can try stopping again now.', 'The reply is still running.'],
 };
 const gone: StopScreen = { header: 'Ready', button: 'absent', actions: [], status: [] };
 const accessNotice =
@@ -78,8 +81,8 @@ const returned: StopScreen = {
   button: 'Stop response (disabled)',
   describedAs: undefined,
 };
+const unreadable = 'We couldn’t check this action. Reload the conversation to try again.';
 const accountUnavailable = new ApiError(503, 'Busy', 'unavailable', undefined, 1000);
-const serverProblem = 'CMA had a problem on its side. Try again in a moment.';
 const connectionLost = 'CMA could not be reached. Check your connection, then try again.';
 
 const stop = ['read the response', 'stop, key-1, revision 10'];
@@ -195,6 +198,7 @@ const situations: Record<string, Situation> = {
     },
     sees: {
       ...stopping,
+      describedAs: 'Interruption is not confirmed yet.',
       actions: ['Check status'],
       status: ['Interruption is not confirmed yet.'],
     },
@@ -222,8 +226,11 @@ const situations: Record<string, Situation> = {
     },
     sees: {
       ...stopping,
-      status: ['We couldn’t check this action. Reload the conversation to try again.', 'Stopping…'],
+      describedAs: unreadable,
+      actions: ['Check status'],
+      status: [unreadable],
     },
+    presses: { 'Check status': ['reload the conversation', 'read the delivery'] },
   },
 
   'the server is busy and says when to return': {
@@ -295,8 +302,7 @@ const situations: Record<string, Situation> = {
       stage.h.currentUser.mockRejectedValue(accountUnavailable);
       await stage.press();
     },
-    sees: { ...canStop, status: [serverProblem, 'Working'] },
-    presses: { 'Stop response': ['read the response'] },
+    sees: waiting,
   },
   'the account check failed, the wait is over': {
     arrange: async (stage) => {
@@ -304,8 +310,8 @@ const situations: Record<string, Situation> = {
       await stage.press();
       await stage.wait(1000);
     },
-    sees: { ...canStop, status: [serverProblem, 'Working'] },
-    presses: { 'Stop response': [...stop, 'read the delivery'] },
+    sees: waitOver,
+    presses: { 'Try stopping again': [...stop, 'read the delivery'] },
   },
   'the connection was lost after the request': {
     arrange: saveUnanswered,
@@ -325,7 +331,7 @@ const situations: Record<string, Situation> = {
       await stage.press();
       await stage.wait(40_000);
     },
-    sees: unresolved,
+    sees: waitOver,
     presses: { 'Try stopping again': sendAgain },
   },
   '429 without Retry-After': {
@@ -485,10 +491,7 @@ const situations: Record<string, Situation> = {
       await saveUnanswered(stage);
       await stage.setAccess('checking');
     },
-    sees: {
-      ...accessChecking,
-      status: [connectionLost, ...accessChecking.status],
-    },
+    sees: accessChecking,
   },
   'the person returned to the tab': {
     arrange: (stage) => stage.setAccess('rechecking'),
@@ -500,14 +503,14 @@ const situations: Record<string, Situation> = {
       await stage.press();
       await stage.setAccess('rechecking');
     },
-    sees: returned,
+    sees: stopping,
   },
   'the person returned to the tab with a saved Stop': {
     arrange: async (stage) => {
       await saveUnanswered(stage);
       await stage.setAccess('rechecking');
     },
-    sees: { ...returned, status: [connectionLost, 'Working'] },
+    sees: { ...unresolved, actions: ['Try stopping again (disabled)'] },
   },
   'access is back after it interrupted the request': {
     arrange: async (stage) => {
@@ -586,11 +589,15 @@ const situations: Record<string, Situation> = {
       await stage.press('Interrupt with message');
     },
     sees: {
-      ...canStop,
+      ...unresolved,
       // The unsent text is still in the composer, so its button sends.
       button: 'absent',
       describedAs: undefined,
-      status: ['We couldn’t confirm your new message. Your draft is saved.Try again', 'Working'],
+      actions: [],
+      status: [
+        'We couldn’t confirm your new message. Your draft is saved.Try again',
+        'The reply is still running.',
+      ],
     },
   },
 
@@ -610,8 +617,7 @@ const situations: Record<string, Situation> = {
   'older protocol: accepted, the response still runs': {
     open: { protocol: 'v1' },
     arrange: (stage) => stage.press(),
-    sees: canStop,
-    presses: { 'Stop response': ['stop (older protocol), key-2', 'reload the conversation'] },
+    sees: stopping,
   },
   'older protocol: accepted, not ended for 30 seconds': {
     open: { protocol: 'v1' },
@@ -619,8 +625,15 @@ const situations: Record<string, Situation> = {
       await stage.press();
       await stage.settle(30_000);
     },
-    sees: canStop,
-    presses: { 'Stop response': ['stop (older protocol), key-2', 'reload the conversation'] },
+    sees: {
+      ...canStop,
+      actions: ['Check status'],
+      status: ['Interruption is not confirmed yet.'],
+    },
+    presses: {
+      'Stop response': ['stop (older protocol), key-2', 'reload the conversation'],
+      'Check status': ['reload the conversation'],
+    },
   },
   'older protocol: the server is busy': {
     open: { protocol: 'v1' },
@@ -630,11 +643,7 @@ const situations: Record<string, Situation> = {
       );
       await stage.press();
     },
-    sees: {
-      ...canStop,
-      status: [rateLimitMessage(Date.parse('2026-09-16T00:00:10Z')), 'Working'],
-    },
-    presses: { 'Stop response': ['stop (older protocol), key-1'] },
+    sees: waiting,
   },
   'older protocol: the server is busy, the wait is over': {
     open: { protocol: 'v1' },
@@ -645,11 +654,8 @@ const situations: Record<string, Situation> = {
       await stage.press();
       await stage.settle(10_000);
     },
-    sees: {
-      ...canStop,
-      status: [rateLimitMessage(Date.parse('2026-09-16T00:00:10Z')), 'Working'],
-    },
-    presses: { 'Stop response': ['stop (older protocol), key-1'] },
+    sees: waitOver,
+    presses: { 'Try stopping again': ['stop (older protocol), key-1'] },
   },
 };
 
