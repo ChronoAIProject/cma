@@ -35,6 +35,7 @@ async fn response(f: &Fixture) -> (StatusCode, Value) {
         authorization: caller().authorization,
         profile: crate::auth::profile::Profile::default(),
         delegated_credential: Some("fixture-credential".into()),
+        asserted_person: false,
     };
     let context = f.auth.resource_request_context(&resolved);
     let mut request = Request::builder()

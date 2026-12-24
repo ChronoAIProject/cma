@@ -27,12 +27,39 @@ pub(crate) use launch_uses::{GuildLaunchUsePage, GuildLaunchUseStateView, GuildL
 use layer2_core::{
     account_deletion::OwnerSessionAuthority,
     guild_shares::{launch::GuildLaunchGrantService, GuildShareError, GuildShareService},
+    SubjectId,
 };
 pub(crate) use shapes::*;
 use std::sync::Arc;
 
 const OWNER_SESSION_REQUIRED: &str = "guild_share_owner_session_required";
 const MAX_BODY_BYTES: usize = 16 * 1024;
+const PATH: &str = "/api/v1/guild-shares";
+
+/// Whether a request path is one of the Guild share routes.
+pub fn matches_path(path: &str) -> bool {
+    path.strip_prefix(PATH)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
+/// The identity provider signed that the person themselves made this call
+/// to a Guild share route, with no key, agent or service acting for them.
+///
+/// It opens these routes and nothing else. It is not an owner session:
+/// account deletion, data export, legal consent and quota do not read it.
+#[derive(Debug, Clone)]
+pub struct GuildSharePerson {
+    subject: SubjectId,
+}
+
+impl GuildSharePerson {
+    pub fn asserted(subject: SubjectId) -> Self {
+        Self { subject }
+    }
+    pub fn subject(&self) -> &SubjectId {
+        &self.subject
+    }
+}
 
 pub fn guild_shares_router(
     service: Arc<GuildShareService>,
@@ -57,9 +84,11 @@ pub fn guild_shares_router(
         .layer(axum::middleware::map_response(private_no_store))
 }
 
-/// A share speaks for a person, so only that person's verified sign-in may
-/// manage it. Service accounts, delegated tokens, Agent keys and binding keys
-/// carry no owner session and are refused before any record is read.
+/// A share speaks for a person, so only that person may manage it: through
+/// their verified sign-in, or through a call the identity provider signed as
+/// made by the person themselves. Service accounts, delegated tokens, Agent
+/// keys and binding keys carry neither and are refused before any record is
+/// read.
 async fn personal_owner(request: Request, next: Next) -> Response {
     let extensions = request.extensions();
     let personal = match extensions.get::<AuthenticatedSubject>() {
@@ -67,9 +96,12 @@ async fn personal_owner(request: Request, next: Next) -> Response {
         None => true,
         Some(caller) => {
             extensions.get::<AuthMethod>().is_none()
-                && extensions
+                && (extensions
                     .get::<OwnerSessionAuthority>()
                     .is_some_and(|authority| authority.subject() == caller.subject())
+                    || extensions
+                        .get::<GuildSharePerson>()
+                        .is_some_and(|person| person.subject() == caller.subject()))
         }
     };
     if personal {

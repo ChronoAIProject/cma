@@ -191,6 +191,7 @@ impl AuthState {
             authorization: authorization.clone(),
             profile: identity.profile,
             delegated_credential: None,
+            asserted_person: identity.person,
         };
         let Some(mut owner) = self.store.subject(&subject).await? else {
             // Renewable CMA credentials are optional for synchronous resources.
@@ -258,8 +259,25 @@ impl AuthState {
         request.credential_source = CredentialSource::IdentityProxy {
             grant_digest: grant.id,
         };
+        request.asserted_person = identity.person;
         Ok(Some(request))
     }
+}
+
+/// What opens the Guild share routes to a person the identity provider
+/// vouches for: its signed assertion, verified for this request, names the
+/// subject's own sign-in and no binding acts for them. It is given on those
+/// routes alone and is deliberately not an owner session.
+pub(super) fn guild_share_person(
+    resolved: &RequestAuth,
+    verified_proxy: bool,
+    path: &str,
+) -> Option<layer1_public::rest::GuildSharePerson> {
+    let person = resolved.asserted_person
+        && verified_proxy
+        && resolved.binding.is_none()
+        && layer1_public::rest::guild_shares_matches_path(path);
+    person.then(|| layer1_public::rest::GuildSharePerson::asserted(resolved.subject.clone()))
 }
 
 pub(super) fn intersect(left: &Authorization, right: &Authorization) -> Authorization {

@@ -186,6 +186,21 @@ fn signed_in(router: Router) -> Router {
     router.layer(axum::middleware::from_fn(personal_session))
 }
 
+/// Gives whoever is authenticated the identity provider's word that the
+/// person themselves is calling, and no owner session.
+async fn person_assertion(mut request: Request, next: Next) -> Response {
+    if let Some(caller) = request.extensions().get::<AuthenticatedSubject>().cloned() {
+        request
+            .extensions_mut()
+            .insert(GuildSharePerson::asserted(caller.0));
+    }
+    next.run(request).await
+}
+
+fn vouched_for(router: Router) -> Router {
+    router.layer(axum::middleware::from_fn(person_assertion))
+}
+
 async fn call(
     router: &Router,
     subject: Option<&str>,
@@ -302,13 +317,64 @@ async fn only_a_verified_personal_sign_in_reaches_guild_shares() {
     let binding_key = signed_in(unreadable().layer(Extension(AuthMethod::BindingKey {
         binding_id: "binding-fixture".into(),
     })));
-    for router in [no_session, another_persons_session, binding_key] {
+    let another_persons_assertion = unreadable().layer(Extension(GuildSharePerson::asserted(
+        SubjectId::new(STRANGER),
+    )));
+    let binding_key_with_an_assertion =
+        vouched_for(unreadable().layer(Extension(AuthMethod::BindingKey {
+            binding_id: "binding-fixture".into(),
+        })));
+    for router in [
+        no_session,
+        another_persons_session,
+        binding_key,
+        another_persons_assertion,
+        binding_key_with_an_assertion,
+    ] {
         for (method, path, body) in operations() {
             let (status, problem, cache) = call(&router, Some(OWNER), method, &path, body).await;
             assert_eq!(status, StatusCode::FORBIDDEN, "{method} {path}");
             assert_eq!(problem["code"], OWNER_SESSION_REQUIRED, "{method} {path}");
             assert_eq!(cache.as_deref(), Some("private, no-store"));
         }
+    }
+}
+
+#[tokio::test]
+async fn the_identity_providers_word_for_the_person_reaches_guild_shares() {
+    let store = seeded(vec![share(SHARE, &["agt_one"], GuildShareState::Active, 1)]).await;
+    let router = vouched_for(router(store, true, false));
+    for (method, path, body) in operations() {
+        let (_, problem, _) = call(&router, Some(OWNER), method, &path, body).await;
+        assert_ne!(problem["code"], OWNER_SESSION_REQUIRED, "{method} {path}");
+    }
+    let (status, page, _) = call(&router, Some(OWNER), "GET", "/api/v1/guild-shares", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(page["items"][0]["share_id"], SHARE);
+    // It speaks for that person alone: nobody else's share becomes visible.
+    let path = format!("/api/v1/guild-shares/{SHARE}");
+    let (status, _, _) = call(&router, Some(STRANGER), "GET", &path, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[test]
+fn only_guild_share_paths_match() {
+    for path in [
+        "/api/v1/guild-shares",
+        "/api/v1/guild-shares/",
+        "/api/v1/guild-shares/gsh_1/launch-grants",
+    ] {
+        assert!(matches_path(path), "{path}");
+    }
+    for path in [
+        "/api/v1/guild-shares-elsewhere",
+        "/api/v1/guild-share",
+        "/api/v1/guild",
+        "/api/v1/account/deletion",
+        "/v1/guild-shares",
+        "api/v1/guild-shares",
+    ] {
+        assert!(!matches_path(path), "{path}");
     }
 }
 

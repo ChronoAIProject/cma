@@ -49,6 +49,11 @@ pub struct VerifiedIdentity {
     pub jti: String,
     pub profile: Profile,
     pub expires_at: SystemTime,
+    /// The issuer signed that the subject's own sign-in made this call, and
+    /// the assertion names no key, agent, organization or other owner. It
+    /// says who called. It grants nothing and is no proof that a person is
+    /// present.
+    pub person: bool,
 }
 
 /// A repeated header must not allow different HTTP layers to select different
@@ -246,6 +251,9 @@ fn identifier(value: &str) -> bool {
         && !value.chars().any(|c| c.is_control() || c.is_whitespace())
 }
 
+/// The one caller kind that names the subject's own sign-in.
+const PERSON: &str = "person";
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Claims {
@@ -266,6 +274,14 @@ struct Claims {
     _roles: Option<Vec<String>>,
     #[serde(rename = "groups")]
     _groups: Option<Vec<String>>,
+    // The caller's kind and the identifiers of a key or agent that acted. An
+    // issuer includes them only for a service that asked for them, and an
+    // older issuer never does.
+    principal_kind: Option<String>,
+    api_key_id: Option<String>,
+    owner_sub: Option<String>,
+    org_id: Option<String>,
+    agent_id: Option<String>,
 }
 
 impl Claims {
@@ -297,6 +313,16 @@ impl Claims {
         {
             return Err(VerifyError::Rejected("token_time"));
         }
+        // A kind this reader does not know, or none, names no person. Neither
+        // does a kind that the other identifiers contradict.
+        let person = self.principal_kind.as_deref() == Some(PERSON)
+            && self.api_key_id.is_none()
+            && self.agent_id.is_none()
+            && self.org_id.is_none()
+            && self
+                .owner_sub
+                .as_ref()
+                .is_none_or(|owner| *owner == self.sub);
         let clean =
             |value: Option<String>| value.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
         Ok(VerifiedIdentity {
@@ -311,6 +337,7 @@ impl Claims {
                 avatar_url: None,
             },
             expires_at: UNIX_EPOCH + Duration::from_secs(self.exp as u64),
+            person,
         })
     }
 }

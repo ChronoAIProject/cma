@@ -335,6 +335,11 @@ async fn attach_subject_inner(
         if let Some(authority) = owner_session {
             request.extensions_mut().insert(authority);
         }
+        let path = request.uri().path();
+        let person = super::nyxid_proxy::guild_share_person(&resolved, verified_proxy, path);
+        if let Some(person) = person {
+            request.extensions_mut().insert(person);
+        }
         if layer1_public::rest::admin::runtime_switches::matches_path(request.uri().path())
             && resolved
                 .delegated_credential

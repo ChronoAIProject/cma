@@ -192,6 +192,11 @@ pub struct RequestAuth {
     pub authorization: Authorization,
     pub profile: Profile,
     pub delegated_credential: Option<String>,
+    /// The identity provider's signed assertion for this request names the
+    /// subject's own sign-in: no key, agent, service account or other owner
+    /// made the call. Other ways of signing in leave it false, and so does an
+    /// assertion that states no caller kind. It is not an owner session.
+    pub asserted_person: bool,
 }
 
 impl AuthState {
@@ -333,6 +338,7 @@ impl AuthState {
                 authorization: Self::trusted_authorization(),
                 profile: Profile::default(),
                 delegated_credential: None,
+                asserted_person: false,
             })),
             AuthMode::Provider { .. } => {
                 if let Some(cookie) = session_routes::request_cookie(headers, AUTH_COOKIE) {

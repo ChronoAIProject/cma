@@ -176,6 +176,7 @@ pub(super) async fn request_for_browser_cookie_with_receipt(
             authorization: Authorization::none(),
             profile: state.profile.clone(),
             delegated_credential: None,
+            asserted_person: false,
         }));
     };
     let ordinary =
@@ -265,6 +266,7 @@ pub(super) async fn request_for_browser_cookie_with_receipt(
         authorization,
         profile: verified.profile.clone(),
         delegated_credential,
+        asserted_person: false,
     }))
 }
 

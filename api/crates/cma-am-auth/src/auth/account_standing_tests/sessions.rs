@@ -280,6 +280,7 @@ fn delete_authority_is_only_marked_for_verified_personal_credentials() {
             authorization: Authorization::new([Capability::UseOwnSandboxes]),
             profile: Profile::default(),
             delegated_credential: token,
+            asserted_person: false,
         };
         let marker = auth.owner_session_authority(&request);
         assert_eq!(

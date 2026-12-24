@@ -239,3 +239,5 @@ mod claims_tests;
 
 #[path = "jwt_tests/outages.rs"]
 mod outages;
+#[path = "jwt_tests/principal.rs"]
+mod principal;

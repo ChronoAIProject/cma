@@ -118,7 +118,9 @@ mod embed;
 #[cfg(test)]
 mod embed_tests;
 mod guild_shares;
-pub use guild_shares::guild_shares_router;
+pub use guild_shares::{
+    guild_shares_router, matches_path as guild_shares_matches_path, GuildSharePerson,
+};
 #[cfg(test)]
 mod history_export_tests;
 pub mod openapi;

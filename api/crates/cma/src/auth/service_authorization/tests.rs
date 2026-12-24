@@ -163,6 +163,7 @@ fn app(auth: Arc<AuthState>, source: CredentialSource) -> Router {
         authorization: AuthState::trusted_authorization(),
         profile: Default::default(),
         delegated_credential: None,
+        asserted_person: false,
     };
     crate::auth::service_authorization::router(auth.clone())
         .merge(crate::connections::router(
