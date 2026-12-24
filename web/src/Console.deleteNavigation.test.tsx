@@ -12,6 +12,7 @@ import type { AppRoute } from './routing/routes';
 import { AGENT_DETAIL, AGENT_TRANSCRIPT, AGENT_USAGE, agentClient } from './test/agent';
 import { sandboxFixture, workspaceFixture } from './test/hierarchy';
 import { renderAgentRoute } from './test/renderAgentRoute';
+import { ToastRegion } from './ui/ToastRegion';
 
 const user: User = {
   id: 'owner',
@@ -32,6 +33,7 @@ async function setup(
   status: 'deleted' | 'working' | 'stopped' | 'ready' = 'stopped',
   otherReady = false,
   initial: AppRoute = openAgent,
+  sandboxState: Partial<ReturnType<typeof sandboxFixture>> = {},
 ) {
   const receipt = deferred<void>();
   const original = workspaceFixture('stopped');
@@ -55,6 +57,7 @@ async function setup(
     owner: user.id,
     workspaceCount: 2,
     workspaces: [workspace, otherWorkspace],
+    ...sandboxState,
   };
   const write = vi.fn(() => receipt.promise);
   const client = agentClient({
@@ -231,6 +234,57 @@ describe('a delete recovered after a reload', () => {
     expect(write).not.toHaveBeenCalled();
     await waitFor(() => expect(screen.getByRole('main')).toHaveFocus());
   });
+
+  const retiring = sandboxFixture('retiring');
+  const stopped: typeof retiring = {
+    ...retiring,
+    lifecycle: {
+      ...retiring.lifecycle!,
+      result: {
+        state: 'failed',
+        code: 'retirement_retry_exhausted',
+        continuing: false,
+        actions: ['observe'],
+      },
+    },
+  };
+  // A Sandbox never returns from its retirement, so its Agent takes no input again even when the
+  // cleanup has stopped.
+  it.each([
+    ['is still running', retiring, 'Deleting Sandbox', 'Deleting 1 environment'],
+    ['has stopped', stopped, 'Sandbox deletion stopped', '1 deletion needs attention'],
+  ] as const)(
+    'leaves the open Agent when the cleanup of its Sandbox %s, and keeps the status in reach',
+    async (_name, { status, lifecycle }, title, message) => {
+      persistDeletion(user.id, {
+        action: { kind: 'delete_sandbox', sandboxId: AGENT_DETAIL.sandbox.id },
+        key: 'unconfirmed-delete',
+        accepted: false,
+      });
+      const { navigate, write, view, draw } = await setup('stopped', false, openAgent, {
+        status,
+        lifecycle,
+      });
+      render(<ToastRegion />);
+      saveAgentDraft(user.id, currentAgent, { revision: 'one', content: 'Draft', attachments: [] });
+      const dialog = await screen.findByRole('dialog', { name: title });
+      expect(navigate).not.toHaveBeenCalled();
+      await act(async () =>
+        fireEvent.click(within(dialog).getByText('Close', { selector: 'button' })),
+      );
+      expect(navigate).toHaveBeenCalledExactlyOnceWith({ kind: 'home' }, { replace: true });
+      expect(readAgentDraft(user.id, currentAgent).content).toBe('');
+      expect(write).not.toHaveBeenCalled();
+
+      await act(async () => view.rerender(draw({ kind: 'home' })));
+      const notice = await screen.findByRole('list', { name: 'Current notifications' });
+      await waitFor(() => expect(notice).toHaveTextContent(message));
+      fireEvent.click(within(notice).getByRole('button', { name: 'Deletion status' }));
+      const progress = await screen.findByRole('dialog', { name: 'Deletion progress' });
+      fireEvent.click(within(progress).getByRole('button', { name: /^View deletion status for/ }));
+      expect(await screen.findByRole('dialog', { name: title })).toBeVisible();
+    },
+  );
 
   it('keeps the deleted Agent open after its accepted delete is only looked up', async () => {
     persistDeletion(user.id, { ...unconfirmed(currentAgent), accepted: true });
