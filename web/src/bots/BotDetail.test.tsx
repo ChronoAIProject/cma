@@ -4,9 +4,18 @@ import userEvent from '@testing-library/user-event';
 import { ApiError } from '@cma/client';
 import { expect, it, vi } from 'vitest';
 import { BotDetail } from './BotDetail';
-import { bot, botClient } from './fixtures.test-support';
+import { bot, botClient, BotReads } from './fixtures.test-support';
+import type { BotClient } from './model';
 import { BotStatus } from './BotStatus';
 import { QueryIdentity, QueryIdentityReady } from '../data/queryIdentity';
+
+function Detail({ client }: { client: BotClient }) {
+  return (
+    <BotReads client={client}>
+      <BotDetail client={client} id={bot.bot_id} onNavigate={vi.fn()} />
+    </BotReads>
+  );
+}
 
 it('shows completed setup stages only when the recorded sequential checkpoint proves them', () => {
   const view = render(
@@ -56,7 +65,7 @@ it('shows synthetic test evidence and waits for explicit deletion confirmation a
       return value;
     }),
   });
-  render(<BotDetail viewer="owner" client={client} id={bot.bot_id} onNavigate={vi.fn()} />);
+  render(<Detail client={client} />);
   const user = userEvent.setup();
   await user.click(await screen.findByRole('button', { name: 'Run synthetic test' }));
   await screen.findByText('Accepted after 42 ms · Provider level L2');
@@ -84,7 +93,7 @@ it('carries the consumer state as a badge beside its title', async () => {
       return value;
     }),
   });
-  render(<BotDetail viewer="owner" client={client} id={bot.bot_id} onNavigate={vi.fn()} />);
+  render(<Detail client={client} />);
   expect(screen.getByRole('status', { name: 'Loading consumer' })).toBeInTheDocument();
   const header = (await screen.findByRole('heading', { name: bot.name })).closest('header')!;
   expect(within(header).getByText('Active').closest('.badge')).toHaveAttribute(
@@ -102,14 +111,7 @@ it('carries the consumer state as a badge beside its title', async () => {
 
 it('shows a recorded failure as an error alert', async () => {
   const failed = { ...bot, state: 'failed' as const, failure: 'The channel rejected the key.' };
-  render(
-    <BotDetail
-      viewer="owner"
-      client={botClient({ get: vi.fn(async () => failed) })}
-      id={bot.bot_id}
-      onNavigate={vi.fn()}
-    />,
-  );
+  render(<Detail client={botClient({ get: vi.fn(async () => failed) })} />);
   expect(await screen.findByRole('alert')).toHaveTextContent('The channel rejected the key.');
   expect(screen.getByText('Needs attention').closest('.badge')).toHaveAttribute(
     'data-tone',
@@ -131,7 +133,7 @@ it('uses explicit disable, enable and rotation actions, with no automatic retry 
     }),
     rotateKeys: vi.fn().mockRejectedValue(new TypeError('connection lost')),
   });
-  render(<BotDetail viewer="owner" client={client} id={bot.bot_id} onNavigate={vi.fn()} />);
+  render(<Detail client={client} />);
   const user = userEvent.setup();
   await user.click(await screen.findByRole('button', { name: 'Disable consumer' }));
   await user.click(await screen.findByRole('button', { name: 'Enable consumer' }));
@@ -162,7 +164,7 @@ it('keeps a lost rotation fenced through a same-owner outage until the channel v
       value={{ epoch: 0, ready, sessionSignal, canRead: () => ready && !sessionSignal.aborted }}
     >
       <QueryIdentityReady value={ready}>
-        <BotDetail viewer="owner" client={client} id={bot.bot_id} onNavigate={vi.fn()} />
+        <Detail client={client} />
       </QueryIdentityReady>
     </QueryIdentity>
   );
@@ -215,14 +217,7 @@ it('cancels an in-flight observation before publishing an accepted command', asy
         finishCommand = resolve;
       }),
   );
-  render(
-    <BotDetail
-      viewer="owner"
-      client={botClient({ get, disable })}
-      id={bot.bot_id}
-      onNavigate={vi.fn()}
-    />,
-  );
+  render(<Detail client={botClient({ get, disable })} />);
   const user = userEvent.setup();
   await user.click(await screen.findByRole('button', { name: 'Disable consumer' }));
   await user.click(screen.getByRole('button', { name: 'Refresh status' }));
@@ -246,9 +241,7 @@ it('omits the failure alert when bot.failure is undefined or whitespace-only', a
   const emptyFailure = { ...bot, failure: '   ' };
   const missingFailure = { ...bot, failure: undefined as unknown as null };
   const get = vi.fn().mockResolvedValueOnce(emptyFailure).mockResolvedValueOnce(missingFailure);
-  render(
-    <BotDetail viewer="owner" client={botClient({ get })} id={bot.bot_id} onNavigate={vi.fn()} />,
-  );
+  render(<Detail client={botClient({ get })} />);
   await screen.findByRole('heading', { name: bot.name });
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 

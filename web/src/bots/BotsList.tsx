@@ -8,8 +8,9 @@ import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
 import { IconRefreshOutline16 } from '../ui/icons';
 import { Table, TableCell } from '../ui/Table';
-import { stateLabels, stateTones, type BotClient } from './model';
-import { useBots } from '../data/bots';
+import { readProblem, stateLabels, stateTones } from './model';
+import { botList } from '../data/bots/reads';
+import { useRead } from '../data/read/useRead';
 
 const COLUMNS = [
   { header: 'Name' },
@@ -19,19 +20,12 @@ const COLUMNS = [
   { header: 'Updated' },
 ];
 
-export function BotsList({
-  client,
-  viewer,
-  onNavigate,
-}: {
-  readonly client: BotClient;
-  readonly viewer: string;
-  readonly onNavigate: (route: AppRoute) => void;
-}) {
+export function BotsList({ onNavigate }: { readonly onNavigate: (route: AppRoute) => void }) {
   const [cursors, setCursors] = useState<readonly (string | undefined)[]>([undefined]);
   const cursor = cursors.at(-1);
-  const current = useBots(viewer, client, cursor);
-  const page = current.value;
+  const consumers = useRead(botList, { after: cursor });
+  const page = consumers.state === 'ready' ? consumers.value : undefined;
+  const error = readProblem(consumers);
   useDocumentTitle('Consumers');
   return (
     <section aria-labelledby="bots-title">
@@ -47,7 +41,7 @@ export function BotsList({
                 variant="outline"
                 icon={<IconRefreshOutline16 />}
                 aria-label="Refresh consumers"
-                onClick={current.reload}
+                onClick={() => void consumers.refresh()}
               >
                 Refresh
               </Button>
@@ -59,12 +53,12 @@ export function BotsList({
         />
       </div>
       <div className="bots__body">
-        {current.error === undefined ? null : <Alert tone="error">{current.error}</Alert>}
+        {error === undefined ? null : <Alert tone="error">{error}</Alert>}
         <Table
           label="Your consumers"
           placement="bots__table"
           columns={COLUMNS}
-          loading={page === undefined && current.error === undefined}
+          loading={consumers.state === 'loading'}
           loadingLabel="Loading consumers"
           empty={
             page === undefined
@@ -96,7 +90,7 @@ export function BotsList({
             </tr>
           ))}
         </Table>
-        {page === undefined ? null : (
+        {consumers.state !== 'ready' ? null : (
           <nav className="bots__actions" aria-label="Consumer pages">
             <Button
               variant="outline"
@@ -113,9 +107,13 @@ export function BotsList({
               size="sm"
               aria-label="Next page"
               disabled={
-                !current.fresh || page.next_after === null || cursors.includes(page.next_after)
+                !consumers.fresh ||
+                consumers.value.next_after === null ||
+                cursors.includes(consumers.value.next_after)
               }
-              onClick={() => setCursors((values) => [...values, page.next_after ?? undefined])}
+              onClick={() =>
+                setCursors((values) => [...values, consumers.value.next_after ?? undefined])
+              }
             >
               Next
             </Button>

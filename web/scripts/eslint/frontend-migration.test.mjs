@@ -221,7 +221,7 @@ test.each([
   ['@react-aria/live-announcer', 'src/ui/example.ts'],
   ['zustand', 'src/state/example.ts'],
   ['zustand/middleware', 'src/state/example.ts'],
-  ['@tanstack/react-query', 'src/data/bots.ts'],
+  ['@tanstack/react-query', 'src/data/read/useRead.ts'],
   ['react-hook-form', 'src/ui/forms/example.ts'],
 ])('enforces the %s boundary on dynamic imports', async (library, owner) => {
   const code = `export const load = () => import('${library}');`;

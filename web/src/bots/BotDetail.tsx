@@ -12,19 +12,26 @@ import { IconRefreshOutline16 } from '../ui/icons';
 import { RiskConfirmation } from '../ui/RiskConfirmation';
 import { SkeletonRows } from '../ui/Skeleton';
 import { BotStatus, BotTestResult } from './BotStatus';
-import { definiteRefusal, problem, stateLabels, stateTones, type BotClient } from './model';
+import {
+  definiteRefusal,
+  problem,
+  readProblem,
+  stateLabels,
+  stateTones,
+  type BotClient,
+} from './model';
 import { QueryIdentity } from '../data/queryIdentity';
-import { useBot } from '../data/bots';
+import { botDetail, botList } from '../data/bots/reads';
+import { useRead } from '../data/read/useRead';
+import { useReadCache } from '../data/read/useReadCache';
 
 type Action = 'test' | 'disable' | 'enable' | 'rotateKeys' | 'delete';
 export function BotDetail({
   client,
-  viewer,
   id,
   onNavigate,
 }: {
   readonly client: BotClient;
-  readonly viewer: string;
   readonly id: string;
   readonly onNavigate: (route: AppRoute) => void;
 }) {
@@ -34,16 +41,20 @@ export function BotDetail({
   const [deletionAttempted, setDeletionAttempted] = useState(false);
   const submitting = useRef(false);
   const authority = useContext(QueryIdentity);
-  const current = useBot(viewer, client, id);
-  const deleted = deletionAttempted && current.denial?.status === 404;
-  const bot = deleted ? null : current.value;
-  const readError = deleted ? undefined : current.error;
+  const reads = useReadCache();
+  const consumer = useRead(botDetail, id);
+  const deleted = deletionAttempted && consumer.state === 'refused' && consumer.status === 404;
+  const bot = consumer.state === 'ready' ? consumer.value : undefined;
+  const fresh = consumer.state === 'ready' && consumer.fresh;
+  const readError = deleted ? undefined : readProblem(consumer);
   useDocumentTitle(bot?.name ?? 'Consumer');
   const settled =
-    bot != null && bot.operation === null && ['active', 'disabled', 'failed'].includes(bot.state);
+    bot !== undefined &&
+    bot.operation === null &&
+    ['active', 'disabled', 'failed'].includes(bot.state);
   const confirmed =
-    current.fresh &&
-    bot != null &&
+    fresh &&
+    bot !== undefined &&
     uncertain !== undefined &&
     ((uncertain.action === 'disable' && bot.state === 'disabled') ||
       (uncertain.action === 'enable' && bot.state === 'active') ||
@@ -61,13 +72,14 @@ export function BotDetail({
           ? { ...before, last_test: await client.bots.test(id, options) }
           : await client.bots[action](id, options);
       signal.throwIfAborted();
-      await current.acceptCommand(result, signal);
+      reads.accept(botDetail, id, result);
+      reads.refresh(botList);
     },
   });
   const busy = command.isPending;
-  const available = current.fresh && settled && !busy && !unconfirmed;
+  const available = fresh && settled && !busy && !unconfirmed;
   const run = async (action: Action) => {
-    if (!authority.canRead() || submitting.current || !available || bot == null) return;
+    if (!authority.canRead() || submitting.current || !available || bot === undefined) return;
     submitting.current = true;
     setFailure(undefined);
     setUncertain({ action, before: bot });
@@ -105,7 +117,7 @@ export function BotDetail({
           title={bot?.name ?? 'Consumer'}
           headingId="bot-detail-title"
           badge={
-            bot == null ? undefined : (
+            bot === undefined ? undefined : (
               <Badge tone={stateTones[bot.state]} live>
                 {stateLabels[bot.state]}
               </Badge>
@@ -117,7 +129,7 @@ export function BotDetail({
               size="sm"
               icon={<IconRefreshOutline16 />}
               aria-label="Refresh status"
-              onClick={current.reload}
+              onClick={() => void consumer.refresh()}
             >
               Refresh
             </Button>
@@ -126,15 +138,13 @@ export function BotDetail({
       </div>
       <div className="bots__body">
         {readError === undefined ? null : <Alert tone="error">{readError}</Alert>}
-        {bot === undefined && readError === undefined ? (
-          <SkeletonRows label="Loading consumer" />
-        ) : null}
-        {bot !== null ? null : (
+        {consumer.state === 'loading' ? <SkeletonRows label="Loading consumer" /> : null}
+        {!deleted ? null : (
           <AsyncStatus as="p" live="polite">
             Consumer deleted. Its channel and Agent access have been removed.
           </AsyncStatus>
         )}
-        {bot == null ? null : (
+        {bot === undefined ? null : (
           <>
             <BotStatus bot={bot} />
             <dl className="bots__facts">
@@ -220,7 +230,7 @@ export function BotDetail({
             {bot.operation === null ? null : (
               <p>Actions become available when the current operation finishes.</p>
             )}
-            {current.fresh ? null : <p>Current status must be checked before another action.</p>}
+            {fresh ? null : <p>Current status must be checked before another action.</p>}
             {!busy ? null : (
               <AsyncStatus as="p" live="polite">
                 Waiting for CMA to accept the request.

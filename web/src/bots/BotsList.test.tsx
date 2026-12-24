@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { ApiError } from '@cma/client';
 import { expect, it, vi } from 'vitest';
 import { BotsList } from './BotsList';
-import { bot, botClient } from './fixtures.test-support';
+import { bot, botClient, BotReads } from './fixtures.test-support';
 
 it('lists states and provider levels, pages explicitly, and opens canonical details', async () => {
   const list = vi
@@ -13,7 +13,11 @@ it('lists states and provider levels, pages explicitly, and opens canonical deta
     .mockResolvedValue({ items: [], next_after: null });
   const client = botClient({ list });
   const onNavigate = vi.fn();
-  render(<BotsList viewer="owner" client={client} onNavigate={onNavigate} />);
+  render(
+    <BotReads client={client}>
+      <BotsList onNavigate={onNavigate} />
+    </BotReads>,
+  );
   expect(screen.queryByText('No consumers on this page.')).not.toBeInTheDocument();
   const user = userEvent.setup();
   await user.click(await screen.findByRole('link', { name: 'Research assistant' }));
@@ -47,7 +51,11 @@ it('retains rows after a temporary outage but clears them after access denial', 
     .mockRejectedValueOnce(new ApiError(403, 'Reconnect your CMA account.'))
     .mockRejectedValueOnce(new ApiError(503, 'The Bot store is unavailable again.'))
     .mockResolvedValue({ items: [bot], next_after: null });
-  render(<BotsList viewer="owner" client={botClient({ list })} onNavigate={vi.fn()} />);
+  render(
+    <BotReads client={botClient({ list })}>
+      <BotsList onNavigate={vi.fn()} />
+    </BotReads>,
+  );
   await screen.findByRole('link', { name: 'Research assistant' });
   const user = userEvent.setup();
   await user.click(screen.getByRole('button', { name: 'Refresh consumers' }));
@@ -88,7 +96,11 @@ it('draws every state as its badge tone and the last test in words', async () =>
         : null,
   }));
   const list = vi.fn().mockResolvedValue({ items, next_after: null });
-  render(<BotsList viewer="owner" client={botClient({ list })} onNavigate={vi.fn()} />);
+  render(
+    <BotReads client={botClient({ list })}>
+      <BotsList onNavigate={vi.fn()} />
+    </BotReads>,
+  );
   await screen.findByRole('link', { name: 'Consumer 0' });
   const rows = within(screen.getByRole('table')).getAllByRole('row').slice(1);
   rows.forEach((row, index) => {
@@ -108,7 +120,11 @@ it('reserves rows while loading, then says when there are no consumers yet', asy
         finish = resolve;
       }),
   );
-  render(<BotsList viewer="owner" client={botClient({ list })} onNavigate={vi.fn()} />);
+  render(
+    <BotReads client={botClient({ list })}>
+      <BotsList onNavigate={vi.fn()} />
+    </BotReads>,
+  );
   expect(screen.getByRole('status')).toHaveTextContent('Loading consumers');
   await waitFor(() => expect(list).toHaveBeenCalledOnce());
   finish({ items: [], next_after: null });

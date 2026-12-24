@@ -8,7 +8,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { creationClient } from '../test/creation';
 import { BotCreate, type CreationIntent } from './BotCreate';
 import { useCreationIntent } from './creationIntent';
-import { bot, botClient } from './fixtures.test-support';
+import { bot, botClient, BotReads } from './fixtures.test-support';
 import type { BotClient } from './model';
 import { ServiceBody } from '../services/ServiceBody';
 import { requestNavigation } from '../routing/navigationGuard';
@@ -19,14 +19,15 @@ import { deferred } from '../data/testing/deferred.test-support';
 function Form({ client, navigate }: { client: BotClient; navigate: BotCreateNavigate }) {
   const { intent, retain } = useCreationIntent('owner');
   return (
-    <BotCreate
-      viewer="owner"
-      client={client}
-      profiles={creationClient()}
-      intent={intent}
-      retain={retain}
-      onNavigate={navigate}
-    />
+    <BotReads client={client}>
+      <BotCreate
+        client={client}
+        profiles={creationClient()}
+        intent={intent}
+        retain={retain}
+        onNavigate={navigate}
+      />
+    </BotReads>
   );
 }
 
@@ -392,7 +393,6 @@ it.each([false, true])(
     const create = vi.fn().mockResolvedValue(bot);
     const view = render(
       <BotCreate
-        viewer="owner"
         client={botClient({ create })}
         profiles={creationClient()}
         intent={intent}
