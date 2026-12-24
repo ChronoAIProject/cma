@@ -1,6 +1,8 @@
+import { useEffect } from 'react';
 import { useCmaClient } from './api/context';
 import { AgentControllerProvider } from './agent/AgentControllerProvider';
 import { ConsoleContent } from './ConsoleContent';
+import { AgentSurface } from './ConsolePages';
 import type { ConsoleAgentProps } from './ConsoleTypes';
 import { useConsoleNavigation } from './data/navigation';
 import { leaveDeletedAgent, useConsoleAgentAccess } from './resources/consoleAgentAccess';
@@ -13,6 +15,10 @@ export function ConsoleAgent(props: ConsoleAgentProps) {
   const { settlements, retirementPending = false, hierarchyRevision = 0 } = props;
   const selectedAgent = route.kind === 'agent' ? route.agentId : undefined;
   const client = useCmaClient();
+  useEffect(() => {
+    // Load the page code together with the Agent instead of after its access check.
+    if (selectedAgent !== undefined) AgentSurface.preload();
+  }, [selectedAgent]);
   const scopeClient = user.visitor ? undefined : client.resourceViews;
   const scope = useConsoleScope(scopeClient, user.id, route, visible);
   const access = useConsoleAgentAccess(

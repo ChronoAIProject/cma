@@ -154,6 +154,12 @@ export function ConsoleContent({
     surfaceRef,
   );
   const pendingAccess = client.resourceViews && !personalAgentId && !taskPreparation.operation;
+  const opening = openingPreparationFallback(
+    taskPreparation.fallback,
+    { client, viewerId: user.id, authEpoch, visible },
+    taskPreparation.disclosure,
+    taskPreparation.composerHeight,
+  );
   const content =
     route.kind === 'artifacts' || route.kind === 'document' ? (
       <Documents route={route} user={user} onNavigate={onNavigate} />
@@ -203,6 +209,7 @@ export function ConsoleContent({
       />
     ) : route.kind === 'agent' ? (
       <LiveAgentSurface
+        opening={opening}
         selectedRetired={selectedRetired}
         computerObservation={computerObservation}
         key={route.agentId}
@@ -442,12 +449,7 @@ export function ConsoleContent({
               route={route}
               managesTitle={consoleManagesTitle(route)}
               withdrawnTitle={access.taskUnavailable ? taskUnavailableTitle : undefined}
-              fallback={openingPreparationFallback(
-                taskPreparation.fallback,
-                { client, viewerId: user.id, authEpoch, visible },
-                taskPreparation.disclosure,
-                taskPreparation.composerHeight,
-              )}
+              fallback={opening}
             >
               {content}
             </RouteBoundary>
