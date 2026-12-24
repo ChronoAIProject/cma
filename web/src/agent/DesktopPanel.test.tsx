@@ -576,6 +576,7 @@ it('leaves the next Stop to the person when the message that carried the first o
   await waitFor(() => expect(agent.inputAvailability.allowed).toBe(true));
   await waitFor(() => expect(connections).toHaveLength(1));
   act(() => connectionAt(0).dispatchEvent(new Event('connect')));
+  vi.useFakeTimers();
   await act(async () => void (await agent.interruptWithMessage!('Do this first')));
   expect(agent.stop).toMatchObject({ phase: 'stopping', withMessage: true });
   const takeControl = screen.getByRole('button', { name: 'Take control' });
@@ -598,7 +599,8 @@ it('leaves the next Stop to the person when the message that carried the first o
       delivery: 'runtime_lost',
     }),
   );
-  expect(await screen.findByText(undelivered, undefined, { timeout: 10_000 })).toBeVisible();
+  await act(() => vi.advanceTimersByTimeAsync(3_000));
+  expect(screen.getByText(undelivered)).toBeVisible();
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(takeControl).toBeEnabled();
   expect(h.control).not.toHaveBeenCalled();
@@ -620,7 +622,7 @@ it('leaves the next Stop to the person when the message that carried the first o
   expect(h.control).toHaveBeenCalledOnce();
   expect(agent.stop).toMatchObject({ phase: 'stopping', withMessage: false });
   expect(connectionAt(0).viewOnly).toBe(true);
-}, 20_000);
+});
 
 it('reports stop failure without granting desktop input', async () => {
   const onStop = vi.fn().mockRejectedValue(new Error('Stop denied'));
