@@ -1,6 +1,7 @@
 import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
-import type { MetricsClient, Selection } from './model';
+import type { Selection } from './model';
+import type { MetricsClient } from '../../api/usage';
 import { startReportLoad } from './reportLoad';
 import {
   allowReportRetry,

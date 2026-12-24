@@ -5,11 +5,8 @@ import { expect, it, vi } from 'vitest';
 import { MetricsDashboard } from './MetricsDashboard';
 import { defaultSelection } from '../../data/usage/model';
 import { metricRow, metricsClient, reportFixture } from './testFixtures';
-import {
-  useMeasuredUsage,
-  usageSettingsChanged,
-  type ReadMeasuredUsage,
-} from '../../data/usage/reads';
+import { useMeasuredUsage, usageSettingsChanged } from '../../data/usage/reads';
+import type { ReadMeasuredUsage } from '../../api/measuredUsage';
 
 vi.mock('./MetricChart', () => ({ MetricChart: () => <p>Measured chart</p> }));
 it.each([false, true])(

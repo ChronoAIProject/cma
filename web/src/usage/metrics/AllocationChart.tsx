@@ -4,7 +4,7 @@ import { useId, useMemo, useState } from 'react';
 import type { UsageMetricPage, UsageMetricRow } from '@cma/client';
 import { OwnerAllocationChart } from './OwnerAllocationChart';
 import type { MetricsFailure } from '../../data/usage/failure';
-import type { MetricsClient } from '../../data/usage/model';
+import type { MetricsClient } from '../../api/usage';
 import { AllocationLabel } from './AllocationLabel';
 import { Picker } from '../../ui/Picker';
 import { Table, TableCell } from '../../ui/Table';

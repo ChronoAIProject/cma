@@ -1,5 +1,6 @@
 import { ApiError, type UsageMetricReport } from '@cma/client';
-import { metricQuery, type MetricsClient, type Selection } from './model';
+import { metricQuery, type Selection } from './model';
+import type { MetricsClient } from '../../api/usage';
 
 export interface LatestUsageMetricView {
   readonly report: UsageMetricReport;

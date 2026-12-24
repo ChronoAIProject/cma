@@ -1,8 +1,22 @@
 import type { Agent, AgentListOptions, Cma, OperationOptions } from '@cma/client';
 import { agentDisplayTitle } from './agentTitle';
-import { measuredUsageReader } from './measuredUsage';
-import type { ReadMeasuredUsage } from '../data/usage/reads';
-import type { MetricsClient } from '../data/usage/model';
+import { measuredUsageReader, type ReadMeasuredUsage } from './measuredUsage';
+
+type LegacyMetricsClient = Pick<
+  Cma['usageMetrics'],
+  | 'create'
+  | 'report'
+  | 'sandboxes'
+  | 'sandbox'
+  | 'series'
+  | 'owners'
+  | 'options'
+  | 'ownerAllocations'
+>;
+type InitialMetricsClient = Partial<
+  Pick<Cma['usageMetrics'], 'createInitial' | 'initialReport' | 'latestInitial' | 'receipt'>
+>;
+export type MetricsClient = LegacyMetricsClient & InitialMetricsClient;
 
 /** Account usage deliberately exposes only owner-scoped SDK operations. */
 export interface UsageClient {

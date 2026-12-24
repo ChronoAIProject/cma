@@ -1,5 +1,4 @@
 import type {
-  Cma,
   UsageMetricQuery,
   UsageMetricQuantity,
   UsageMetricSort,
@@ -15,21 +14,6 @@ import type {
 } from '@cma/client';
 import { statusLabel } from '../../vocabulary/status';
 
-type LegacyMetricsClient = Pick<
-  Cma['usageMetrics'],
-  | 'create'
-  | 'report'
-  | 'sandboxes'
-  | 'sandbox'
-  | 'series'
-  | 'owners'
-  | 'options'
-  | 'ownerAllocations'
->;
-type InitialMetricsClient = Partial<
-  Pick<Cma['usageMetrics'], 'createInitial' | 'initialReport' | 'latestInitial' | 'receipt'>
->;
-export type MetricsClient = LegacyMetricsClient & InitialMetricsClient;
 export type {
   UsageInitialCreate,
   UsageInitialData,

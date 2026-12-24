@@ -1,6 +1,7 @@
 import { focusManager } from '@tanstack/react-query';
 import type { UsageInitialData, UsageInitialProjection, UsageMetricReport } from '@cma/client';
-import type { MetricsClient, Selection } from './model';
+import type { Selection } from './model';
+import type { MetricsClient } from '../../api/usage';
 import type { MetricsFailure } from './failure';
 import type { UsageRetryState } from '../retry';
 import { clearDisabledViews } from './viewCapability';

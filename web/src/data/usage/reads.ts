@@ -2,14 +2,15 @@ import { useContext, useEffect, useId, useState } from 'react';
 import type { Cma, UsageReceipt } from '@cma/client';
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import { invalidatesUsageReport, metricsFailure } from './failure';
-import type { Metric, MetricsClient } from './model';
+import type { Metric } from './model';
+import type { ReadMeasuredUsage } from '../../api/measuredUsage';
+import type { MetricsClient } from '../../api/usage';
 import { usageRequest } from './request';
 import { QueryIdentity, runQueryRead } from '../queryIdentity';
 import { retryUsageRead } from '../retry';
 import { useCancelInactiveQuery, useDomainQuery, useReadScope, useReadVisible } from '../readScope';
 
 export type QuotaReader = Pick<Cma['accountQuotas'], 'read'>;
-export type ReadMeasuredUsage = (options: { readonly signal: AbortSignal }) => Promise<boolean>;
 
 export function useAccountQuota(api: QuotaReader) {
   return useDomainQuery('usage', api, ['quota'], (signal) => api.read({ signal }), {

@@ -1,7 +1,7 @@
 import { useCallback, useContext, useEffect, useState, useSyncExternalStore } from 'react';
 import type { UsageMetricPage, UsageMetricSort } from '@cma/client';
 import { invalidatesUsageReport } from './failure';
-import type { MetricsClient } from './model';
+import type { MetricsClient } from '../../api/usage';
 import { QueryIdentity } from '../queryIdentity';
 import type { useUsageSandboxPage } from './members';
 

@@ -36,7 +36,8 @@ import {
   type UsageReportOwner,
 } from '../../data/usage/reportOwner';
 import { invalidatesUsageReport, type MetricsFailure } from '../../data/usage/failure';
-import type { Group, Metric, MetricsClient, Selection } from '../../data/usage/model';
+import type { Group, Metric, Selection } from '../../data/usage/model';
+import type { MetricsClient } from '../../api/usage';
 import { allocationSelection } from '../useUsageSelection';
 import { SelectedResourceLabels } from './selectedResourceLabel';
 import './Metrics.css';

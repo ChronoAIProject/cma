@@ -1,6 +1,7 @@
 import { useContext, useEffect } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import type { MetricsClient, Selection } from './model';
+import type { Selection } from './model';
+import type { MetricsClient } from '../../api/usage';
 import type { LatestMetricsClient } from './latest';
 import type { UsageReportOwner } from './reportOwner';
 import { bindCacheOwner, entryFor, notify, reportKey } from './reportCache';

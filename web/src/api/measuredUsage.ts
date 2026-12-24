@@ -1,5 +1,6 @@
 import type { Cma } from '@cma/client';
-import type { ReadMeasuredUsage } from '../data/usage/reads';
+
+export type ReadMeasuredUsage = (options: { readonly signal: AbortSignal }) => Promise<boolean>;
 
 /** Session exposure works for owners and admins without granting settings access. */
 export function measuredUsageReader(auth: Cma['auth']): ReadMeasuredUsage {

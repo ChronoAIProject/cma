@@ -4,7 +4,8 @@ import type { UsageMetricReport, UsageMetricSeries } from '@cma/client';
 import { MetricChart } from './MetricChart';
 import { MetricsNotice } from './MetricsNotice';
 import { useUsageCharts } from '../../data/usage/members';
-import type { Group, Metric, MetricsClient } from '../../data/usage/model';
+import type { Group, Metric } from '../../data/usage/model';
+import type { MetricsClient } from '../../api/usage';
 import { invalidatesUsageReport, type MetricsFailure } from '../../data/usage/failure';
 
 export function MetricCharts({

@@ -8,7 +8,8 @@ import {
   type UsageMetricViewQuery,
 } from '@cma/client';
 import { isCancelledError, type QueryClient } from '@tanstack/react-query';
-import { metricQuery, type MetricsClient, type Selection } from './model';
+import { metricQuery, type Selection } from './model';
+import type { MetricsClient } from '../../api/usage';
 import { invalidatesUsageReport, metricsFailure } from './failure';
 import { latestQuery, unsupportedLatestRoute, type LatestMetricsClient } from './latest';
 import { jitteredRetryDelay } from './request';

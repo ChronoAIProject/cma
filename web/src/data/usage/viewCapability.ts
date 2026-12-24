@@ -1,5 +1,5 @@
 import { ApiError } from '@cma/client';
-import type { MetricsClient } from './model';
+import type { MetricsClient } from '../../api/usage';
 
 type ViewRoute = 'initial' | 'latest';
 const DISABLED_TTL_MS = 30_000;

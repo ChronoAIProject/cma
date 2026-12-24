@@ -12,7 +12,8 @@ import { RuntimeDiagnostics } from './RuntimeDiagnostics';
 import { PlatformSettingsPage } from './PlatformSettingsPage';
 import { Activity } from './Activity';
 import { activityView, operatorViews } from './capabilities';
-import { defaultSelection, type MetricsClient } from '../data/usage/model';
+import { defaultSelection } from '../data/usage/model';
+import type { MetricsClient } from '../api/usage';
 import { QueryIdentity, type QueryAuthority } from '../data/queryIdentity';
 import { prefetchUsageReport } from '../data/usage/report';
 import {

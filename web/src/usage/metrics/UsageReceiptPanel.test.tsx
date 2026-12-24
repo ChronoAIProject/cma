@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { createClient, type UsageReceiptView } from '@cma/client';
 import { deferred } from '../../data/testing/deferred.test-support';
 import { UsageReceiptPanel } from './UsageReceiptPanel';
-import type { MetricsClient } from '../../data/usage/model';
+import type { MetricsClient } from '../../api/usage';
 import { metricsClient } from './testFixtures';
 
 import { correctedView, originalEvidence, sandbox, periodStart } from './receipt.test-support';

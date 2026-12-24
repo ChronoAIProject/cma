@@ -19,7 +19,8 @@ import {
   useUsageSandboxPagination,
   type UsageInventoryScope,
 } from '../../data/usage/sandboxPagination';
-import type { Metric, MetricsClient } from '../../data/usage/model';
+import type { Metric } from '../../data/usage/model';
+import type { MetricsClient } from '../../api/usage';
 import { sandboxCount } from './sandboxCount';
 import { MetricsNotice } from './MetricsNotice';
 import './UsageInventory.css';

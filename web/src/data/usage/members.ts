@@ -5,8 +5,8 @@ import {
   type UsageMetricSort,
   type UsageReceiptQuery,
 } from '@cma/client';
-import type { UsageClient } from '../../api/usage';
-import type { Group, Metric, MetricsClient } from './model';
+import type { MetricsClient, UsageClient } from '../../api/usage';
+import type { Group, Metric } from './model';
 import { useUsageRead } from './reads';
 
 const metrics = ['cpu', 'memory', 'disk'] as const;

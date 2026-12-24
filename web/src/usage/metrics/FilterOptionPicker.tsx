@@ -7,7 +7,7 @@ import { IconChevronDownOutline14 } from '../../ui/icons';
 import { useUsageFilterOptions } from '../../data/usage/members';
 import { userOption } from './FilterOptionPickerUser';
 import { MetricsNotice } from './MetricsNotice';
-import type { MetricsClient } from '../../data/usage/model';
+import type { MetricsClient } from '../../api/usage';
 
 /** One bounded page at a time, independent of every report/polling lifecycle. */
 export function FilterOptionPicker({

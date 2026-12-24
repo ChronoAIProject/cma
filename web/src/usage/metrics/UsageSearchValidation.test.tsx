@@ -5,7 +5,8 @@ import { expect, it, vi } from 'vitest';
 import { ApiError, type UsageMetricQuery } from '@cma/client';
 import { renderWithQueryClient as render } from '../../test/query';
 import { MetricsDashboard } from './MetricsDashboard';
-import { defaultSelection, type MetricsClient, type Selection } from '../../data/usage/model';
+import { defaultSelection, type Selection } from '../../data/usage/model';
+import type { MetricsClient } from '../../api/usage';
 import { metricsClient, reportFixture } from './testFixtures';
 
 function Usage({ api, commit }: { api: MetricsClient; commit: (value: Selection) => void }) {

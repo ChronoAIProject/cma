@@ -4,7 +4,7 @@ import type { UsageReceipt } from '@cma/client';
 import { useReceiptDownload } from '../../data/usage/reads';
 import { Button } from '../../ui/Button';
 import { downloadFile } from '../../ui/downloadFile';
-import type { MetricsClient } from '../../data/usage/model';
+import type { MetricsClient } from '../../api/usage';
 
 type Interval = UsageReceipt['metrics'][number]['intervals'][number];
 const statusLabel: Record<Interval['measurement_status'], string> = {

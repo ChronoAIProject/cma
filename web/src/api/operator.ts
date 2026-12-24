@@ -6,9 +6,8 @@ import type {
   ProfileKind,
   ResourcePage,
 } from '@cma/client';
-import { measuredUsageReader } from './measuredUsage';
-import type { ReadMeasuredUsage } from '../data/usage/reads';
-import type { MetricsClient } from '../data/usage/model';
+import { measuredUsageReader, type ReadMeasuredUsage } from './measuredUsage';
+import type { MetricsClient } from './usage';
 
 export interface OperatorClient {
   readonly readMeasuredUsage: ReadMeasuredUsage;
