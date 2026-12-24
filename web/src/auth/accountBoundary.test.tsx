@@ -109,7 +109,7 @@ async function openTab(initial: AuthState) {
     import('../state/documents'),
     import('../state/agentRecovery'),
     import('../state/deletionNotice'),
-    import('../data/reportCache'),
+    import('../data/usage/reportCache'),
     import('../connections/preparation'),
   ]);
   const current = vi.fn<() => Promise<AuthState>>().mockResolvedValue(initial);

@@ -2,16 +2,16 @@ import { ApiError } from '@cma/client';
 import { act, waitFor } from '@testing-library/react';
 import type { PropsWithChildren } from 'react';
 import { expect, it, vi } from 'vitest';
-import { renderHookWithQueryClient as renderHook } from '../test/query';
-import { asOf, metricRow, metricsClient, reportFixture } from '../usage/metrics/testFixtures';
+import { renderHookWithQueryClient as renderHook } from '../../test/query';
+import { asOf, metricRow, metricsClient, reportFixture } from '../../usage/metrics/testFixtures';
 import {
   useUsageAgentPage,
   useUsageCharts,
   useUsageFilterOptions,
   useUsageSandboxPage,
-} from './usageMembers';
-import { useUsageSandboxPagination } from './usageSandboxPagination';
-import { QueryIdentity } from './queryIdentity';
+} from './members';
+import { useUsageSandboxPagination } from './sandboxPagination';
+import { QueryIdentity } from '../queryIdentity';
 
 it.each(['cursor', 'report scope', 'Sandbox'] as const)(
   'does not reuse a retained Agent page across a different %s',

@@ -6,8 +6,8 @@ import {
   type UsageInitialView,
   type UsageMetricReport,
 } from '@cma/client';
-import type { LatestUsageMetricView } from '../usage/metrics/latest';
-import { jitteredRetryDelay } from '../usage/metrics/request';
+import type { LatestUsageMetricView } from './latest';
+import { jitteredRetryDelay } from './request';
 import { notify, type ReportEntry } from './reportCache';
 
 export function validateReport(

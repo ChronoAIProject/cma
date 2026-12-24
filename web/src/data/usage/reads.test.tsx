@@ -3,8 +3,8 @@ import { ApiError } from '@cma/client';
 import { act, renderHook } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { expect, it, vi } from 'vitest';
-import { createQueryClient } from './queryClient';
-import { usageSettingsChanged, useMeasuredUsage } from './usage';
+import { createQueryClient } from '../queryClient';
+import { usageSettingsChanged, useMeasuredUsage } from './reads';
 
 it.each([new ApiError(403, 'Denied'), new ApiError(503, 'Unavailable')])(
   'retains measured charts while polling and withdraws them after %s',

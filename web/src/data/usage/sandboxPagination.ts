@@ -1,9 +1,9 @@
 import { useCallback, useContext, useEffect, useState, useSyncExternalStore } from 'react';
 import type { UsageMetricPage, UsageMetricSort } from '@cma/client';
-import { invalidatesUsageReport } from '../usage/metrics/failure';
-import type { MetricsClient } from '../usage/metrics/model';
-import { QueryIdentity } from './queryIdentity';
-import type { useUsageSandboxPage } from './usageMembers';
+import { invalidatesUsageReport } from './failure';
+import type { MetricsClient } from './model';
+import { QueryIdentity } from '../queryIdentity';
+import type { useUsageSandboxPage } from './members';
 
 export interface UsageInventoryScope {
   readonly key: string;

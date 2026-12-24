@@ -1,10 +1,10 @@
 import { AsyncStatus } from '../../ui/AsyncStatus';
 import { useState } from 'react';
 import type { UsageReceipt } from '@cma/client';
-import { useReceiptDownload } from '../../data/usage';
+import { useReceiptDownload } from '../../data/usage/reads';
 import { Button } from '../../ui/Button';
 import { downloadSavedDocument } from '../../documents/savedExport';
-import type { MetricsClient } from './model';
+import type { MetricsClient } from '../../data/usage/model';
 
 type Interval = UsageReceipt['metrics'][number]['intervals'][number];
 const statusLabel: Record<Interval['measurement_status'], string> = {

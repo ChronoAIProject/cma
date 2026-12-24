@@ -8,7 +8,7 @@ import {
 } from '@cma/client';
 import { renderWithQueryClient as render } from '../../test/query';
 import { MetricsDashboard } from './MetricsDashboard';
-import { defaultSelection, type Metric } from './model';
+import { defaultSelection, type Metric } from '../../data/usage/model';
 import { metricRow, metricsClient, reportFixture, seriesFixture } from './testFixtures';
 import { QueryIdentity } from '../../data/queryIdentity';
 import { formatUsageDateTime } from './UsageOverviewHeader';

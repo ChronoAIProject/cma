@@ -5,7 +5,7 @@ import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { ApiError } from '@cma/client';
 import { ReportSelector } from './ReportSelector';
-import { defaultSelection } from './model';
+import { defaultSelection } from '../../data/usage/model';
 import { metricsClient, metricRow, reportFixture } from './testFixtures';
 
 it('retains the chosen Sandbox name after closing and reopening discovery', async () => {

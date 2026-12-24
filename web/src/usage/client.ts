@@ -1,8 +1,8 @@
 import type { Agent, AgentListOptions, Cma, OperationOptions } from '@cma/client';
 import { agentDisplayTitle } from '../agent/presentation';
 import { measuredUsageReader } from './metrics/readMeasuredUsage';
-import type { ReadMeasuredUsage } from '../data/usage';
-import type { MetricsClient } from './metrics/model';
+import type { ReadMeasuredUsage } from '../data/usage/reads';
+import type { MetricsClient } from '../data/usage/model';
 
 /** Account usage deliberately exposes only owner-scoped SDK operations. */
 export interface UsageClient {

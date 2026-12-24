@@ -2,7 +2,7 @@ import type { UsageMetricRow } from '@cma/client';
 import { IconCheckOutline16 } from '../../ui/icons/IconCheckOutline16';
 import { IconWarningOutline16 } from '../../ui/icons/IconWarningOutline16';
 import { allocationCoverage } from './allocationCoverage';
-import { displayQuantity } from './model';
+import { displayQuantity } from '../../data/usage/model';
 import { humanDuration } from './humanDuration';
 import './UsageAllocationOverview.css';
 

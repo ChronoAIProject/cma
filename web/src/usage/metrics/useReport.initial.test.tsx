@@ -7,9 +7,9 @@ import {
   type MetricsClient,
   type Selection,
   type UsageInitialView,
-} from './model';
+} from '../../data/usage/model';
 import { metricRow, metricsClient, reportFixture } from './testFixtures';
-import { useUsageReport } from '../../data/usageReport';
+import { useUsageReport } from '../../data/usage/report';
 
 function initialPage(reportId: string) {
   return {

@@ -2,10 +2,10 @@ import { act, waitFor } from '@testing-library/react';
 import { renderHookWithQueryClient as renderHook } from '../../test/query';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError } from '@cma/client';
-import { anonymousReportOwner } from './reportOwner';
-import { defaultSelection } from './model';
+import { anonymousReportOwner } from '../../data/usage/reportOwner';
+import { defaultSelection } from '../../data/usage/model';
 import { asOf, metricsClient, reportFixture } from './testFixtures';
-import { prefetchUsageReport as prefetch, useUsageReport } from '../../data/usageReport';
+import { prefetchUsageReport as prefetch, useUsageReport } from '../../data/usage/report';
 
 const prefetchUsageReport = (
   api: Parameters<typeof prefetch>[0],

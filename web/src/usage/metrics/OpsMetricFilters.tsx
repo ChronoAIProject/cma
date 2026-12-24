@@ -14,7 +14,7 @@ import {
   type MetricsClient,
   type Range,
   type Selection,
-} from './model';
+} from '../../data/usage/model';
 
 export function OpsMetricFilters({
   api,

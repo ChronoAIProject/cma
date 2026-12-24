@@ -6,8 +6,8 @@ import { Button } from '../../ui/Button';
 import { Input } from '../../ui/Input';
 import { MetricsNotice } from './MetricsNotice';
 import { localDateTimeInput, utcDateTimeValue } from './CustomRangeFields';
-import { type MetricsClient } from './model';
-import { useUsageReceipt } from '../../data/usageMembers';
+import { type MetricsClient } from '../../data/usage/model';
+import { useUsageReceipt } from '../../data/usage/members';
 import { UsageReceiptDetail } from './UsageReceiptDetail';
 
 interface ReceiptLookup {

@@ -9,11 +9,11 @@ import { Modal } from '../ui/Modal';
 import { focusTarget } from '../ui/focus';
 import { Button } from '../ui/Button';
 import { MetricsDashboard } from './metrics/MetricsDashboard';
-import { useMeasuredUsage } from '../data/usage';
+import { useMeasuredUsage } from '../data/usage/reads';
 import { useUsageSelection } from '../state/usageSelection';
 import { UsageAgentPicker } from './UsageAgentPicker';
 import { AccountLimits } from './AccountLimits';
-import { anonymousReportOwner, type UsageReportOwner } from './metrics/reportOwner';
+import { anonymousReportOwner, type UsageReportOwner } from '../data/usage/reportOwner';
 
 export function UsageDialog({
   client,

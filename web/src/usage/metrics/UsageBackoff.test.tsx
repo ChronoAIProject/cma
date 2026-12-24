@@ -5,10 +5,10 @@ import {
 } from '../../test/query';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError } from '@cma/client';
-import { defaultSelection } from './model';
+import { defaultSelection } from '../../data/usage/model';
 import { metricsClient } from './testFixtures';
-import { useUsageReport } from '../../data/usageReport';
-import { useUsageRead } from '../../data/usage';
+import { useUsageReport } from '../../data/usage/report';
+import { useUsageRead } from '../../data/usage/reads';
 import { FilterOptionPicker } from './FilterOptionPicker';
 
 afterEach(() => vi.useRealTimers());

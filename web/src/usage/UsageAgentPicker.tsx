@@ -4,7 +4,7 @@ import { ProtocolError } from '@cma/client';
 import type { UsageClient } from './client';
 import { Button } from '../ui/Button';
 import { Picker } from '../ui/Picker';
-import { useUsageAgentPage } from '../data/usageMembers';
+import { useUsageAgentPage } from '../data/usage/members';
 import { resourceScopeId } from '../data/sourceIdentity';
 import { useReadVisible as useUsageVisible } from '../data/readScope';
 import { MetricsNotice } from './metrics/MetricsNotice';

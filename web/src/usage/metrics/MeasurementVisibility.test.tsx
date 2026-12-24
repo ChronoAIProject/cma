@@ -3,9 +3,13 @@ import { renderWithQueryClient as render } from '../../test/query';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { MetricsDashboard } from './MetricsDashboard';
-import { defaultSelection } from './model';
+import { defaultSelection } from '../../data/usage/model';
 import { metricRow, metricsClient, reportFixture } from './testFixtures';
-import { useMeasuredUsage, usageSettingsChanged, type ReadMeasuredUsage } from '../../data/usage';
+import {
+  useMeasuredUsage,
+  usageSettingsChanged,
+  type ReadMeasuredUsage,
+} from '../../data/usage/reads';
 
 vi.mock('./MetricChart', () => ({ MetricChart: () => <p>Measured chart</p> }));
 it.each([false, true])(

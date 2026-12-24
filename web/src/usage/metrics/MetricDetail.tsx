@@ -13,9 +13,9 @@ import { MetricChart } from './MetricChart';
 import { AllocatedCapacity, AllocatedPeriod, MetricReading } from './MetricSummary';
 import { MetricsNotice } from './MetricsNotice';
 import { usageRowStatusPresentation } from './lifecyclePresentation';
-import { useUsageSandboxDetail } from '../../data/usageMembers';
-import { metricLabels, type MetricsClient } from './model';
-import { invalidatesUsageReport, type MetricsFailure } from './failure';
+import { useUsageSandboxDetail } from '../../data/usage/members';
+import { metricLabels, type MetricsClient } from '../../data/usage/model';
+import { invalidatesUsageReport, type MetricsFailure } from '../../data/usage/failure';
 import { sandboxRowIdentity } from './sandboxRowIdentity';
 
 export function MetricDetail({

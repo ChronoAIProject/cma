@@ -12,14 +12,14 @@ import { RuntimeDiagnostics } from './RuntimeDiagnostics';
 import { PlatformSettingsPage } from './PlatformSettingsPage';
 import { Activity } from './Activity';
 import { activityView, operatorViews } from './capabilities';
-import { defaultSelection, type MetricsClient } from '../usage/metrics/model';
+import { defaultSelection, type MetricsClient } from '../data/usage/model';
 import { QueryIdentity, type QueryAuthority } from '../data/queryIdentity';
-import { prefetchUsageReport } from '../data/usageReport';
+import { prefetchUsageReport } from '../data/usage/report';
 import {
   anonymousReportOwner,
   UsageReportOwnerContext,
   type UsageReportOwner,
-} from '../usage/metrics/reportOwner';
+} from '../data/usage/reportOwner';
 import './Operations.css';
 import styles from './Operations.module.css';
 

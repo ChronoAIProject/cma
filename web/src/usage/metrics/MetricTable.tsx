@@ -14,16 +14,16 @@ import { Table, type TableColumn } from '../../ui/Table';
 import { Tab, TabList, TabPanel, Tabs } from '../../ui/Tabs';
 import { OpsSandboxTable } from './OpsSandboxTable';
 import styles from './OpsSandboxTable.module.css';
-import { USAGE_SANDBOX_PAGE_SIZE, useUsageSandboxPage } from '../../data/usageMembers';
+import { USAGE_SANDBOX_PAGE_SIZE, useUsageSandboxPage } from '../../data/usage/members';
 import {
   useUsageSandboxPagination,
   type UsageInventoryScope,
-} from '../../data/usageSandboxPagination';
-import type { Metric, MetricsClient } from './model';
+} from '../../data/usage/sandboxPagination';
+import type { Metric, MetricsClient } from '../../data/usage/model';
 import { sandboxCount } from './sandboxCount';
 import { MetricsNotice } from './MetricsNotice';
 import './UsageInventory.css';
-import { invalidatesUsageReport, type MetricsFailure } from './failure';
+import { invalidatesUsageReport, type MetricsFailure } from '../../data/usage/failure';
 import type { AllocationCoverageEvidence } from './allocationCoverage';
 import { sandboxRowDisambiguators, sandboxRowIdentity } from './sandboxRowIdentity';
 

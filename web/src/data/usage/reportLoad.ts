@@ -8,22 +8,18 @@ import {
   type UsageMetricViewQuery,
 } from '@cma/client';
 import { isCancelledError, type QueryClient } from '@tanstack/react-query';
-import { metricQuery, type MetricsClient, type Selection } from '../usage/metrics/model';
-import { invalidatesUsageReport, metricsFailure } from '../usage/metrics/failure';
-import {
-  latestQuery,
-  unsupportedLatestRoute,
-  type LatestMetricsClient,
-} from '../usage/metrics/latest';
-import { jitteredRetryDelay } from '../usage/metrics/request';
+import { metricQuery, type MetricsClient, type Selection } from './model';
+import { invalidatesUsageReport, metricsFailure } from './failure';
+import { latestQuery, unsupportedLatestRoute, type LatestMetricsClient } from './latest';
+import { jitteredRetryDelay } from './request';
 import {
   retryUsageRead,
   waitForUsageRetry as waitForRetry,
   REPORT_OBSERVATION_MS,
   UsageObservationLimit,
-} from './retry';
-import { reportRequest } from '../usage/metrics/reportRequests';
-import { observeUsageView, viewUnavailable } from '../usage/metrics/viewCapability';
+} from '../retry';
+import { reportRequest } from './reportRequests';
+import { observeUsageView, viewUnavailable } from './viewCapability';
 import {
   abortWhenIdle,
   clearReportOwner,
@@ -32,7 +28,7 @@ import {
   notify,
   type ReportEntry,
 } from './reportCache';
-import { resourceScopeId } from './resourceQuery';
+import { resourceScopeId } from '../resourceQuery';
 import { commitInitial, commitLatest, commitLegacy, validateReport } from './reportResult';
 
 let nextObservation = 0;

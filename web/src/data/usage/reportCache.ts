@@ -1,9 +1,9 @@
 import { focusManager } from '@tanstack/react-query';
 import type { UsageInitialData, UsageInitialProjection, UsageMetricReport } from '@cma/client';
-import type { MetricsClient, Selection } from '../usage/metrics/model';
-import type { MetricsFailure } from '../usage/metrics/failure';
-import type { UsageRetryState } from './retry';
-import { clearDisabledViews } from '../usage/metrics/viewCapability';
+import type { MetricsClient, Selection } from './model';
+import type { MetricsFailure } from './failure';
+import type { UsageRetryState } from '../retry';
+import { clearDisabledViews } from './viewCapability';
 
 type CommittedUsageReport = UsageMetricReport & {
   /** Optional fields supplied by the cached-report API when available. */

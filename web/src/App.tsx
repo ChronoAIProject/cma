@@ -54,7 +54,7 @@ const PublicJourney = lazyRoute(() =>
 import { ServiceBody } from './services/ServiceBody';
 import { GatewayPortalRoute } from './services/GatewayPortalRoute';
 import { SandboxFundingContext, useSandboxStanding } from './data/sandboxStanding';
-import { useReportOwner } from './usage/metrics/reportOwner';
+import { useReportOwner } from './data/usage/reportOwner';
 import { AccountDeletionPage } from './profile/AccountDeletionPage';
 import { QueryIdentityProvider } from './data/QueryIdentityProvider';
 import { FileSaveProvider } from './data/agentFiles/save';

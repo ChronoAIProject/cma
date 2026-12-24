@@ -3,9 +3,9 @@ import { useEffect } from 'react';
 import type { UsageMetricReport, UsageMetricSeries } from '@cma/client';
 import { MetricChart } from './MetricChart';
 import { MetricsNotice } from './MetricsNotice';
-import { useUsageCharts } from '../../data/usageMembers';
-import type { Group, Metric, MetricsClient } from './model';
-import { invalidatesUsageReport, type MetricsFailure } from './failure';
+import { useUsageCharts } from '../../data/usage/members';
+import type { Group, Metric, MetricsClient } from '../../data/usage/model';
+import { invalidatesUsageReport, type MetricsFailure } from '../../data/usage/failure';
 
 export function MetricCharts({
   api,

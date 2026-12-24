@@ -1,12 +1,12 @@
 import { useContext, useEffect } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import type { MetricsClient, Selection } from '../usage/metrics/model';
-import type { LatestMetricsClient } from '../usage/metrics/latest';
-import type { UsageReportOwner } from '../usage/metrics/reportOwner';
+import type { MetricsClient, Selection } from './model';
+import type { LatestMetricsClient } from './latest';
+import type { UsageReportOwner } from './reportOwner';
 import { bindCacheOwner, entryFor, notify, reportKey } from './reportCache';
-import { QueryIdentity } from './queryIdentity';
+import { QueryIdentity } from '../queryIdentity';
 import { startReportLoad } from './reportLoad';
-import { viewUnavailable } from '../usage/metrics/viewCapability';
+import { viewUnavailable } from './viewCapability';
 
 /** Two one-shot admissions, not hidden poll loops. Selected work retains priority. */
 export function useWarmUsageRanges(

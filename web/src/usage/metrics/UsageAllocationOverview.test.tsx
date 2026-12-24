@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError } from '@cma/client';
 import { UsageAllocationOverview } from './UsageAllocationOverview';
 import { MetricsDashboard } from './MetricsDashboard';
-import { defaultSelection } from './model';
+import { defaultSelection } from '../../data/usage/model';
 import { metricRow, metricsClient, reportFixture } from './testFixtures';
 
 afterEach(() => vi.useRealTimers());

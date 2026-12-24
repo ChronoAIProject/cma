@@ -15,7 +15,7 @@ import {
   type MetricsClient,
   type Range,
   type Selection,
-} from './model';
+} from '../../data/usage/model';
 import { OpsMetricFilters } from './OpsMetricFilters';
 import styles from './MetricFilters.module.css';
 

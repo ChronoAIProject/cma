@@ -6,7 +6,7 @@ import { RouteLoading } from '../routing/RouteBoundary';
 import { RouteModuleLoadError } from '../routing/lazyRoute';
 import type { OperatorClient } from './client';
 import { canOpenOperations } from './capabilities';
-import { type UsageReportOwner } from '../usage/metrics/reportOwner';
+import { type UsageReportOwner } from '../data/usage/reportOwner';
 
 export function OperationsRoute({
   operator,

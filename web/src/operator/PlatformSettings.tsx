@@ -17,7 +17,7 @@ import { operatorFailure, type OperatorFailure } from './failure';
 import { QueryIdentity } from '../data/queryIdentity';
 import { useOperatorReadActions, usePlatformSettings } from '../data/operator';
 import { FailureNotice } from './records';
-import { usageSettingsChanged } from '../data/usage';
+import { usageSettingsChanged } from '../data/usage/reads';
 import {
   SETTING_FIELD_PATHS,
   revertSettingDraft,

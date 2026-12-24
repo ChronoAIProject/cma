@@ -1,4 +1,4 @@
-import { clearUsageReports } from '../data/reportCache';
+import { clearUsageReports } from '../data/usage/reportCache';
 import { releaseNavigationGuard } from '../routing/navigationGuard';
 import { clearDeletionNoticeRecovery } from '../state/deletionNotice';
 import {

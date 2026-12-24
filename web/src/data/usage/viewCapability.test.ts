@@ -1,6 +1,6 @@
 import { ApiError, ProtocolError } from '@cma/client';
 import { afterEach, expect, it, vi } from 'vitest';
-import { metricsClient } from './testFixtures';
+import { metricsClient } from '../../usage/metrics/testFixtures';
 import { clearDisabledViews, observeUsageView, viewUnavailable } from './viewCapability';
 
 const signal = new AbortController().signal;

@@ -5,7 +5,7 @@ import { ApiError } from '@cma/client';
 import { expect, it, vi } from 'vitest';
 import { OwnerAllocationChart } from './OwnerAllocationChart';
 import { metricsClient } from './testFixtures';
-import type { Metric } from './model';
+import type { Metric } from '../../data/usage/model';
 
 const owners = (count: number) =>
   Array.from({ length: count }, (_, index) => ({

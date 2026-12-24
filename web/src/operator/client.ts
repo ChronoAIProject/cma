@@ -7,8 +7,8 @@ import type {
   ResourcePage,
 } from '@cma/client';
 import { measuredUsageReader } from '../usage/metrics/readMeasuredUsage';
-import type { ReadMeasuredUsage } from '../data/usage';
-import type { MetricsClient } from '../usage/metrics/model';
+import type { ReadMeasuredUsage } from '../data/usage/reads';
+import type { MetricsClient } from '../data/usage/model';
 
 export interface OperatorClient {
   readonly readMeasuredUsage: ReadMeasuredUsage;

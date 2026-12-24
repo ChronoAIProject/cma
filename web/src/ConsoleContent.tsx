@@ -51,7 +51,7 @@ import { WorkspaceAccessPage } from './resources/WorkspaceAccessPage';
 import { useNavigationScope } from './resources/NavigationScope';
 import { useConsoleScope } from './resources/useConsoleScope';
 import { DocsPage } from './services/DocsPage';
-import { useReportOwner } from './usage/metrics/reportOwner';
+import { useReportOwner } from './data/usage/reportOwner';
 import { OperationsRoute } from './operator/OperationsRoute';
 
 export function ConsoleContent({

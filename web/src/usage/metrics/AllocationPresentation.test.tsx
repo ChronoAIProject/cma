@@ -7,7 +7,7 @@ import { type UsageMetricPage, type UsageMetricQuantity } from '@cma/client';
 import { AllocationChart, allocationComparisons } from './AllocationChart';
 import { AllocationHistory } from './AllocationHistory';
 import { humanDuration } from './humanDuration';
-import type { Metric } from './model';
+import type { Metric } from '../../data/usage/model';
 import { UsageIdentity } from './UsageIdentity';
 import { asOf, metricRow, metricsClient } from './testFixtures';
 

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, type RefObject } from 'react';
 import { AsyncStatus } from '../../ui/AsyncStatus';
 import { Input } from '../../ui/Input';
-import type { Selection } from './model';
+import type { Selection } from '../../data/usage/model';
 import type { DraftUpdater } from './useMetricFilterDraft';
 
 const LOCAL_DATE_TIME = /^(\d{4,6})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?$/;

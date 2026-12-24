@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { clearSignedOutTab, retainVerifiedTabOwner, type TabCleanup } from './tabRecovery';
 import { tabCleanup } from '../tabCleanup';
 import { documentDraft, retainDocumentDraft } from '../state/documents';
-import { entryFor } from '../data/reportCache';
+import { entryFor } from '../data/usage/reportCache';
 import { metricsClient, reportFixture } from '../usage/metrics/testFixtures';
 import {
   agentShareHandoffPrefix,

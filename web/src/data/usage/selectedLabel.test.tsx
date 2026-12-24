@@ -2,9 +2,9 @@ import { ApiError } from '@cma/client';
 import { act, waitFor } from '@testing-library/react';
 import type { PropsWithChildren } from 'react';
 import { expect, it, vi } from 'vitest';
-import { renderHookWithQueryClient as renderHook } from '../test/query';
-import { UsageReportOwnerContext } from '../usage/metrics/reportOwner';
-import { useSelectedResourceLabel } from './selectedUsageLabel';
+import { renderHookWithQueryClient as renderHook } from '../../test/query';
+import { UsageReportOwnerContext } from './reportOwner';
+import { useSelectedResourceLabel } from './selectedLabel';
 
 it('withdraws a remembered name on account switch and treats denial as a failure', async () => {
   const source = {};

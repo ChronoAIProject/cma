@@ -3,8 +3,8 @@ import { signInPath } from '../../auth/nyxid';
 import { classifyReturnTarget } from '../../auth/returnTarget';
 import { Alert } from '../../ui/Alert';
 import { Button, buttonClassName } from '../../ui/Button';
-import type { MetricsFailure } from './failure';
-import { UsageReportOwnerContext } from './reportOwner';
+import type { MetricsFailure } from '../../data/usage/failure';
+import { UsageReportOwnerContext } from '../../data/usage/reportOwner';
 import { retainUsageSelectionForSignIn } from '../../state/usageSelection';
 
 export function MetricsNotice({

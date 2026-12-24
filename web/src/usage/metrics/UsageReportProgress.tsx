@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Alert } from '../../ui/Alert';
-import type { Range } from './model';
+import type { Range } from '../../data/usage/model';
 
 export const usageRangeLabel: Record<Range, string> = {
   '1h': 'Last hour',

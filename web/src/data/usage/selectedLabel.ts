@@ -1,9 +1,9 @@
 import { createContext, useContext } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { metricsFailure, type MetricsFailure } from '../usage/metrics/failure';
-import { retryUsageRead } from './retry';
-import { useDomainQuery, useReadScope, useReadVisible } from './readScope';
-import { QueryIdentity } from './queryIdentity';
+import { metricsFailure, type MetricsFailure } from './failure';
+import { retryUsageRead } from '../retry';
+import { useDomainQuery, useReadScope, useReadVisible } from '../readScope';
+import { QueryIdentity } from '../queryIdentity';
 
 export const SelectedResourceScope = createContext<object | undefined>(undefined);
 type LabelResult = { name: string; error?: never } | { name?: never; error: MetricsFailure };

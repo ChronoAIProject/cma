@@ -8,7 +8,7 @@ import { AllocationHistory } from './AllocationHistory';
 import { UsageInventoryRow } from './UsageInventoryRow';
 import { OwnerAllocationChart } from './OwnerAllocationChart';
 import { MetricSummary } from './MetricSummary';
-import type { Metric } from './model';
+import type { Metric } from '../../data/usage/model';
 import { asOf, metricRow, metricsClient, reportFixture } from './testFixtures';
 
 function InteractiveAllocationChart(

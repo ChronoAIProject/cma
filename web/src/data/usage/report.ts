@@ -1,6 +1,6 @@
 import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
-import type { MetricsClient, Selection } from '../usage/metrics/model';
+import type { MetricsClient, Selection } from './model';
 import { startReportLoad } from './reportLoad';
 import {
   allowReportRetry,
@@ -11,13 +11,13 @@ import {
   reportKey,
   retainVisible,
 } from './reportCache';
-import { UsageReportOwnerContext, type UsageReportOwner } from '../usage/metrics/reportOwner';
+import { UsageReportOwnerContext, type UsageReportOwner } from './reportOwner';
 
-import { useDomainQuery, useReadVisible } from './readScope';
-import { QueryIdentity, type QueryAuthority } from './queryIdentity';
-import { createQueryClient } from './queryClient';
+import { useDomainQuery, useReadVisible } from '../readScope';
+import { QueryIdentity, type QueryAuthority } from '../queryIdentity';
+import { createQueryClient } from '../queryClient';
 
-export { useReadVisible as useUsageVisible } from './readScope';
+export { useReadVisible as useUsageVisible } from '../readScope';
 
 let standalonePrefetchClient: QueryClient | undefined;
 
