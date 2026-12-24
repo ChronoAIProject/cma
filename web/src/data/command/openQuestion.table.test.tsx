@@ -42,7 +42,7 @@ interface Row {
   /** `first`: only if no earlier request with this key is without an answer. */
   readonly refuses?: 'always' | 'first';
   readonly key?: 'taken' | 'in flight';
-  /** A server that stores its answers gives this one again for the same key. */
+  /** As the first answer, a server that stores its answers gives this one again for the key. */
   readonly ends?: true;
   readonly waits?: true;
 }
@@ -122,7 +122,10 @@ const someLooks = looks.filter(
 );
 
 /** What the server and the list say now. */
-const server = { send: nothing, look: nothing };
+const server: { send: Row; look: Row; found?: { readonly value: string } } = {
+  send: nothing,
+  look: nothing,
+};
 const keys: string[] = [];
 const definition = {
   subject: 'Note',
@@ -130,7 +133,9 @@ const definition = {
   shownIn: 'the notes of this document',
   send: async (_client: unknown, _target: string, _text: string, { key }: { key: string }) => {
     keys.push(key);
-    throw server.send.make();
+    const failure = server.send.make();
+    if (failure !== undefined) throw failure;
+    return 'note-1';
   },
   codes: { final: ['notes_exhausted'], early: ['readers_unknown'] },
   refusals: {},
@@ -140,7 +145,7 @@ const lookup = {
   find: async () => {
     const failure = server.look.make();
     if (failure !== undefined) throw failure;
-    return undefined;
+    return server.found;
   },
 };
 const commands = {
@@ -219,7 +224,8 @@ async function breaks(
     if (keys.length > sent + 1) broken('one press sent two requests');
     if (new Set(keys).size > 1) broken('the open question got a new key');
     if (answer?.key === 'taken') ended = 'taken';
-    else if (kind === '24 hours, look' && answer?.ends) ended ??= 'stored';
+    // Later, the same error can come from in front of the command.
+    else if (kind === '24 hours, look' && answer?.ends && attempts === 0) ended = 'stored';
 
     const { current } = result;
     const isCertain =
@@ -240,6 +246,8 @@ async function breaks(
     const canTell = kind !== 'forever, repeat' || !ended;
     if (canTell && !check && !repeat) broken('no safe action');
     if (repeat && (kind === 'never, look' || ended)) broken('a repeat that cannot be right');
+    const looked = attempts > 0 && !answer;
+    if (looked && kind !== 'never, look' && !ended && !repeat) broken('no repeat after a look');
     const working = answer?.key === 'in flight';
     // The page looks by itself after an answer that ends the key, and that is an attempt, too.
     const tried = attempts > 0 || ended !== undefined;
@@ -296,4 +304,42 @@ it('leaves a person with one button only until the server stops to say that it w
   for (const kind of ['24 hours, look', 'forever, look', 'forever, repeat'] as const)
     found.push(...(await breaks(kind, withoutAnswer[0]!, working, nothing, stopped)));
   report(found);
+});
+
+it.each([
+  ['24 hours, look', 'a look'],
+  ['24 hours, look', 'the same request'],
+  ['forever, look', 'a look'],
+  ['forever, look', 'the same request'],
+  ['forever, repeat', 'the same request'],
+  ['never, look', 'a look'],
+] as const)('ends an open question of the kind "%s" if %s brings the success', async (kind, by) => {
+  const { result, unmount } = renderHook(() => useCommand(commands[kind], `${kind} ${by}`), {
+    wrapper: Page,
+  });
+  const press = () =>
+    act(async () => {
+      const { current } = result;
+      if (current.state === 'uncertain') await (current.check ?? current.repeat)?.();
+    });
+  keys.length = 0;
+  server.send = withoutAnswer[0]!;
+  server.look = nothing;
+  await act(async () => result.current.run?.('Hello'));
+  server.send = nothing;
+  if (by === 'a look') server.found = { value: 'note-1' };
+  else if (kind !== 'forever, repeat') await press();
+  await press();
+  server.found = undefined;
+  expect(result.current).toMatchObject({
+    state: 'done',
+    value: 'note-1',
+    message: 'The note was added.',
+  });
+  expect(new Set(keys).size).toBe(1);
+  // Only now is there a new key.
+  await act(async () => result.current.run?.('Hello'));
+  expect(result.current).toMatchObject({ state: 'done', message: undefined });
+  expect(new Set(keys).size).toBe(2);
+  unmount();
 });

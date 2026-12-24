@@ -57,7 +57,8 @@ export interface Uncertain {
   readonly restart: boolean;
   /**
    * The same request can bring nothing more: the server knows its key from another request, or
-   * has stored this error for it. The error is the result if a look finds nothing.
+   * has answered the first one with this error, which it stores. The error is the result if a look
+   * finds nothing.
    */
   readonly ended?: 'taken' | Refused;
 }
@@ -148,7 +149,8 @@ export async function send<Input, T>(
   };
   const proof = commandAnswer(error, repeated ? 'unanswered' : 'none', spec.codes);
   if (proof === 'refused') return { answer: refusal, error };
-  const isStored = spec.keyLasts === '24 hours' && endedWithError(error, spec.codes);
+  // A repeated request can get such an error from in front of the command, which may still run.
+  const isStored = !repeated && spec.keyLasts === '24 hours' && endedWithError(error, spec.codes);
   const ended = proof === 'key-taken' ? 'taken' : isStored ? refusal : undefined;
   if (ended && spec.settle.by === 'lookup')
     return { answer: await lookUp(place, sent, ended), error };
