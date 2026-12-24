@@ -1,7 +1,7 @@
 import { ApiError, ProtocolError, TransportError } from '@cma/client';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, renderHook, screen } from '@testing-library/react';
-import { StrictMode, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { unavailableClient, type CmaWebClient } from '../../api/client';
 import { CmaReadScope } from '../../api/context';
@@ -802,12 +802,10 @@ it.each([
   dialog.close();
   await act(async () => answer(sent));
   const onLate = vi.fn();
+  // On the first render, React repeats effects only if `StrictMode` is outside of everything else.
   const { result } = renderHook(() => useCommand(addNote, 'doc-1', { onLate }), {
-    wrapper: ({ children }) => (
-      <StrictMode>
-        <Page>{children}</Page>
-      </StrictMode>
-    ),
+    wrapper: Page,
+    reactStrictMode: true,
   });
   await act(async () => undefined);
   expect(result.current.state).toBe(state);
