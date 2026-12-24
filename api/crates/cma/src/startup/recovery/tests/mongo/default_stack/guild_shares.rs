@@ -2,7 +2,7 @@
 //! MongoDB and HTTP.
 use std::{
     process::Stdio,
-    time::{Duration, SystemTime},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use layer2_core::{
@@ -14,6 +14,7 @@ use serde_json::{json, Value};
 
 use super::super::{bind_test_address, http, inventory_stub, until_ready_with_budget};
 use super::{identity, production_binary, Fixture, Instant, StatusCode, TcpListener};
+use crate::store::account_notices::COLLECTION as NOTICES;
 use crate::store::guild_launch::{ARCHIVE_TODOS, GRANTS};
 use crate::store::guild_shares::MongoGuildShareStore;
 
@@ -22,6 +23,12 @@ const LAUNCHES: &str = "CHRONO_GUILD_LAUNCH_ENABLED";
 const DAILY: &str = "CHRONO_GUILD_LAUNCH_DAILY_LIMIT";
 const TOTAL: &str = "CHRONO_GUILD_LAUNCH_TOTAL_LIMIT";
 const WAIT: &str = "CHRONO_GUILD_LAUNCH_APPROVAL_WAIT_SECONDS";
+const EVENTS: &str = "CHRONO_IDENTITY_EVENTS_ENABLED";
+const SIGNING_SECRET: &str = "CHRONO_IDENTITY_EVENTS_SIGNING_SECRET";
+/// What this fixture's identity source signs its deliveries with.
+const SIGNED_WITH: &str = "synthetic-signing-value";
+const EVENT_ROUTE: &str = "/api/v1/identity-events";
+const EVENT: &str = "3f2b8a61-7c4d-4e1f-9a5b-0d6c2e8f4a17";
 /// A grant written straight into the database, already past its time.
 const LAPSED: &str = "ggr_22222222222222222222222222222222";
 const SHARES: &str = "/api/v1/guild-shares";
@@ -98,10 +105,21 @@ async fn serving(
 }
 
 /// With the switch on, startup must end with `reason` instead of serving.
-/// The fixture process reports why it stopped on its error stream.
 async fn refused(fixture: &Fixture, upstream: &str, credential: Option<&str>, reason: &str) {
+    unready(fixture, upstream, &[(SWITCH, "true")], credential, reason).await;
+}
+
+/// With `switches` set, startup must end with `reason` instead of serving.
+/// The fixture process reports why it stopped on its error stream.
+async fn unready(
+    fixture: &Fixture,
+    upstream: &str,
+    switches: &[(&str, &str)],
+    credential: Option<&str>,
+    reason: &str,
+) {
     let mut command = fixture.command(&bind_test_address(), upstream, "isolated");
-    command.env(SWITCH, "true");
+    command.envs(switches.iter().copied());
     if let Some(uri) = credential {
         command.env("CHRONO_MONGODB_URI", uri);
     }
@@ -156,6 +174,26 @@ async fn grant(client: &reqwest::Client, origin: &str, key: &str) -> (StatusCode
     .await
 }
 
+/// Delivers `body` to the event route as the identity source would, signed
+/// now with `secret`, or unsigned.
+async fn deliver(origin: &str, body: &str, secret: Option<&str>) -> StatusCode {
+    let sent = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+    let timestamp = sent.as_secs().to_string();
+    let mut request = http()
+        .post(format!("{origin}{EVENT_ROUTE}"))
+        .header("content-type", "application/json")
+        .header("x-nyxid-delivery-id", EVENT)
+        .header("x-nyxid-timestamp", &timestamp)
+        .body(body.to_owned());
+    if let Some(secret) = secret {
+        let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, secret.as_bytes());
+        let tag = ring::hmac::sign(&key, format!("{timestamp}.{body}").as_bytes());
+        let tag: String = tag.as_ref().iter().map(|b| format!("{b:02x}")).collect();
+        request = request.header("x-nyxid-signature", format!("sha256={tag}"));
+    }
+    request.send().await.unwrap().status()
+}
+
 async fn call(request: reqwest::RequestBuilder) -> (StatusCode, Value) {
     let response = request
         .bearer_auth(identity::ACCESS_TOKEN)
@@ -170,6 +208,10 @@ async fn exercise_guild_share_switch() {
     let (upstream, provider) = upstream().await;
     let unknown_agent = json!({"guild_workspace_id": "ws_fixture", "agent_id": "agt_unknown"});
     let empty = json!({"items": [], "next": null});
+    let disabled_at = layer2_core::rfc3339_at(SystemTime::now() - Duration::from_secs(5));
+    let event = json!({"event_id": EVENT, "occurred_at": disabled_at,
+        "event_type": "user.disabled", "data": {"user_id": "fixture-owner"}})
+    .to_string();
 
     // Off by default: the service starts without the schema and makes no share.
     let fixture = Box::pin(Fixture::start(0, false)).await;
@@ -185,6 +227,9 @@ async fn exercise_guild_share_switch() {
     let (status, page) = call(client.get(format!("{origin}{SHARES}"))).await;
     assert_eq!(status, StatusCode::OK, "{page}");
     assert_eq!(page, empty);
+    // Nor does it take the identity source's events: there is no such path.
+    let answer = deliver(&origin, &event, Some(SIGNED_WITH)).await;
+    assert_eq!(answer, StatusCode::NOT_FOUND);
     child.kill().await.unwrap();
     fixture.cleanup().await;
 
@@ -301,7 +346,73 @@ async fn exercise_guild_share_switch() {
         "CHRONO_GUILD_LAUNCH_ENABLED requires CHRONO_GUILD_LAUNCH_APPROVAL_WAIT_SECONDS",
     )
     .await;
-    let on = [(SWITCH, "true"), (LAUNCHES, "true"), (WAIT, "1800")];
+    // Nor without hearing from the identity source when an owner can no
+    // longer sign in. Shares alone did not need that either.
+    misconfigured(
+        &fixture,
+        &upstream,
+        &[(SWITCH, "true"), (LAUNCHES, "true"), (WAIT, "1800")],
+        "CHRONO_GUILD_LAUNCH_ENABLED requires CHRONO_IDENTITY_EVENTS_ENABLED",
+    )
+    .await;
+    // Hearing it needs the secret its deliveries are signed with, and the
+    // schema step for what is recorded of them, before anything is served.
+    misconfigured(
+        &fixture,
+        &upstream,
+        &[(SWITCH, "true"), (EVENTS, "true")],
+        "CHRONO_IDENTITY_EVENTS_ENABLED requires CHRONO_IDENTITY_EVENTS_SIGNING_SECRET",
+    )
+    .await;
+    let hearing = [
+        (SWITCH, "true"),
+        (EVENTS, "true"),
+        (SIGNING_SECRET, SIGNED_WITH),
+    ];
+    let reason = "account notice schema must be migrated";
+    unready(&fixture, &upstream, &hearing, None, reason).await;
+    fixture.prepare_account_notice_schema().await;
+
+    // With launches off the events are taken all the same: a delivery
+    // signed by the source is recorded and acted on by the service's own
+    // credential, and one signed by anybody else is turned away.
+    let (mut child, origin, _) = serving(&fixture, &upstream, &hearing).await;
+    let notices = fixture.db.collection::<Document>(NOTICES);
+    for signer in [None, Some("another-value")] {
+        let answer = deliver(&origin, &event, signer).await;
+        assert_eq!(answer, StatusCode::UNAUTHORIZED);
+    }
+    assert_eq!(notices.count_documents(doc! {}).await.unwrap(), 0);
+    for _ in 0..2 {
+        let taken = deliver(&origin, &event, Some(SIGNED_WITH)).await;
+        assert_eq!(taken, StatusCode::NO_CONTENT);
+    }
+    assert_eq!(notices.count_documents(doc! {}).await.unwrap(), 1);
+    // Acted on once, it waits out its grace before it is finished.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let notice = loop {
+        let row = notices
+            .find_one(doc! {"_id": EVENT})
+            .await
+            .unwrap()
+            .unwrap();
+        if row.get_str("due_at").unwrap() > row.get_str("received_at").unwrap() {
+            break row;
+        }
+        assert!(Instant::now() < deadline, "the notice was left as {row}");
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    };
+    assert_eq!(notice.get_str("state").unwrap(), "pending");
+    assert_eq!(notice.get_str("subject").unwrap(), "fixture-owner");
+    assert_eq!(notice.get_str("disabled_at").unwrap(), disabled_at);
+    child.kill().await.unwrap();
+    let on = [
+        (SWITCH, "true"),
+        (LAUNCHES, "true"),
+        (WAIT, "1800"),
+        (EVENTS, "true"),
+        (SIGNING_SECRET, SIGNED_WITH),
+    ];
 
     // Both on, no limit configured: the service serves and gives no grant.
     let (mut child, origin, client) = serving(&fixture, &upstream, &on).await;
@@ -316,6 +427,8 @@ async fn exercise_guild_share_switch() {
         (SWITCH, "true"),
         (LAUNCHES, "true"),
         (WAIT, "1800"),
+        (EVENTS, "true"),
+        (SIGNING_SECRET, SIGNED_WITH),
         (DAILY, "20"),
         (TOTAL, "200"),
     ];
@@ -362,11 +475,11 @@ async fn exercise_guild_share_switch() {
     assert_eq!(ended.get_str("state").unwrap(), "ended");
     let end = ended.get_document("end").unwrap();
     assert_eq!(end.get_str("reason").unwrap(), "expired");
-    let notices = fixture.db.collection::<Document>(ARCHIVE_TODOS);
-    let notice = notices.find_one(doc! {}).await.unwrap().unwrap();
-    assert_eq!(notice.get_str("_id").unwrap(), LAPSED);
-    assert_eq!(notice.get_str("share_id").unwrap(), SEEDED);
-    assert_eq!(notices.count_documents(doc! {}).await.unwrap(), 1);
+    let todos = fixture.db.collection::<Document>(ARCHIVE_TODOS);
+    let todo = todos.find_one(doc! {}).await.unwrap().unwrap();
+    assert_eq!(todo.get_str("_id").unwrap(), LAPSED);
+    assert_eq!(todo.get_str("share_id").unwrap(), SEEDED);
+    assert_eq!(todos.count_documents(doc! {}).await.unwrap(), 1);
     // The owner reads the ended grant and its runs through the routes.
     let (status, page) = call(client.get(format!("{origin}{SHARES}/{SEEDED}/launch-grants"))).await;
     assert_eq!(status, StatusCode::OK, "{page}");

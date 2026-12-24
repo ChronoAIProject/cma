@@ -253,6 +253,9 @@ fn start_workers(mut composition: ControlPlaneComposition, shutdown: &mut Shutdo
     if let Some(worker) = composition.guild_launch_ending {
         shutdown.push("guild_launch_ending", worker.spawn(shutdown.subscribe()));
     }
+    if let Some(worker) = composition.account_notices {
+        shutdown.push("account_notices", worker.spawn(shutdown.subscribe()));
+    }
 }
 
 type HttpServer = Pin<Box<dyn Future<Output = std::io::Result<()>> + Send>>;
