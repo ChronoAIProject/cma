@@ -1,19 +1,31 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, createClient, TransportError } from '@cma/client';
+import { ApiError, createClient, TransportError, type V2CommandStatus } from '@cma/client';
 import { retrySentence } from '../../vocabulary/limits';
+import { IdentityChangedError } from '../transport/identity';
+import { InterruptionNotSubmittedError } from '../transport/interruption';
 import {
   changeInput,
   composer,
   messageView,
+  nextKey,
   noInput,
+  onScreen,
   restoredInput,
   savedInput,
   type Input,
   type InputEvent,
   type MessageRequest,
+  type OwnMessage,
   type ShownMessage,
 } from './input';
-import { checkMessage, continueMessage, sendMessage, type InputServer } from './inputDelivery';
+import {
+  askForEnd,
+  checkMessage,
+  continueMessage,
+  sendMessage,
+  statusEvent,
+  type InputServer,
+} from './inputDelivery';
 import { inputService, refusal } from './inputService.fixture';
 
 const START = Date.parse('2026-09-16T00:00:00Z');
@@ -34,8 +46,9 @@ const lost = () => new TransportError('The connection was closed');
 function openPage(saved?: Input, signIn = () => 'sign-in-1') {
   let input = saved ? restoredInput(JSON.parse(JSON.stringify(savedInput(saved)))) : noInput;
   let box = '';
+  let open = true;
   const report = (event: InputEvent) => {
-    input = changeInput(input, event, Date.now());
+    if (open) input = changeInput(input, event, Date.now());
   };
   const owner = {
     state: () => input,
@@ -51,12 +64,16 @@ function openPage(saved?: Input, signIn = () => 'sign-in-1') {
       box = text;
       return true;
     },
+    accountChanged: () => {
+      open = false;
+      input = noInput;
+    },
   };
   return {
     owner,
     box: () => box,
     type: (text: string) => void (box = text),
-    only: () => input.messages[0]!,
+    only: () => input.messages[0] as OwnMessage,
     view: () => messageView(input, input.messages[0]!, Date.now()),
     canSend: () => composer(input, Date.now()).canSend,
   };
@@ -82,6 +99,7 @@ function scripted(
     submit?: readonly (string | Error)[];
     find?: readonly (string | undefined | Error)[];
     conversation?: readonly ShownMessage[];
+    check?: readonly (true | Error)[];
   },
 ) {
   const requests: string[] = [];
@@ -94,7 +112,12 @@ function scripted(
   };
   const submit = [...(answers.submit ?? [])];
   const find = [...(answers.find ?? [])];
+  const check = [...(answers.check ?? [])];
   const server: InputServer = {
+    check: async () => {
+      const answer = check.shift();
+      if (answer instanceof Error) throw answer;
+    },
     find: async ({ id }) => next('look up', find, id),
     refresh: async () => {
       requests.push('read');
@@ -183,7 +206,7 @@ describe('what went wrong before', () => {
       type: 'conversation',
       messages: [{ sequence: 5, text: 'Stop, do this', commandId: 'cmd-1' }],
     });
-    expect(page.owner.state().messages).toEqual([]);
+    expect(onScreen(page.owner.state())).toEqual({ waiting: [], others: [] });
   });
 
   it('says at the message itself what happened to it', async () => {
@@ -210,6 +233,319 @@ describe('what went wrong before', () => {
       expect(page.canSend()).toBe(true);
     },
   );
+});
+
+/** A page that opens with a message whose answer was lost. */
+const openUnconfirmed = () => {
+  const { id, text, request, from } = pressed('key-1', 'Hello');
+  const message = { id, text, request, from, delivery: { phase: 'unconfirmed' } } as const;
+  return openPage({ ...noInput, messages: [message] });
+};
+const offline = () => new TypeError('Failed to fetch');
+const asks = [
+  ['a person asks', continueMessage],
+  ['the page asks by itself', checkMessage],
+] as const;
+
+describe('a question about a message holds its text', () => {
+  it.each(asks)('so nobody hears it before the account is checked: %s', async (_, ask) => {
+    const page = openUnconfirmed();
+    const { server, requests } = scripted(page, { check: [offline()] });
+    await ask(page.owner, server, 'key-1');
+    expect(requests).toEqual([]);
+    expect(page.view().status).toBe('Awaiting confirmation');
+    expect(page.canSend()).toBe(true);
+  });
+});
+
+describe('another account signed in with this browser', () => {
+  const changed = () => new IdentityChangedError();
+  /** The client reports what stopped a request as the cause of its own error. */
+  const wrapped = () => new TransportError('Could not send', { cause: changed() });
+  const send = (page: ReturnType<typeof openPage>, server: InputServer) =>
+    sendMessage(page.owner, server, pressed('key-1', 'Hello'));
+
+  it.each<[string, Parameters<typeof scripted>[1], readonly string[]]>([
+    ['before the message leaves the page', { check: [changed()] }, []],
+    ['while the message leaves the page', { submit: [wrapped()] }, ['send key-1']],
+    [
+      'before the question about it',
+      { submit: [lost()], check: [true, changed()] },
+      ['send key-1'],
+    ],
+  ])('%s: nothing of it stays, and nothing goes back into the box', async (_, answers, sent) => {
+    const page = openPage();
+    const { server, requests } = scripted(page, answers);
+    await send(page, server);
+    expect(requests).toEqual(sent);
+    expect(page.owner.state()).toEqual(noInput);
+    expect(page.box()).toBe('');
+    expect(send(page, server)).toBeUndefined();
+  });
+
+  it.each(asks)('before a message from earlier is asked about: %s', async (_, ask) => {
+    const page = openUnconfirmed();
+    const { server, requests } = scripted(page, { check: [changed()] });
+    await ask(page.owner, server, 'key-1');
+    expect(requests).toEqual([]);
+    expect(page.owner.state()).toEqual(noInput);
+  });
+});
+
+describe('before the request leaves the page', () => {
+  it.each([{ kind: 'message' }, interrupt] as const)(
+    'a failed check of the account means that nothing was sent: $kind',
+    async (request) => {
+      const page = openPage();
+      const { server, requests } = scripted(page, { check: [offline()] });
+      await sendMessage(page.owner, server, pressed('key-1', 'Hello', request));
+      expect(requests).toEqual([]);
+      expect(page.view().status).toBe('Not sent');
+      expect(page.box()).toBe('Hello');
+      expect(page.canSend()).toBe(true);
+    },
+  );
+
+  it.each([
+    ['the check of the account fails', { check: [true, true, offline()] }],
+    [
+      'the interruption stops by itself',
+      { submit: [lost(), new InterruptionNotSubmittedError(lost())] },
+    ],
+  ] as const)('an earlier attempt can still arrive when %s', async (_, answers) => {
+    const page = openPage();
+    const { server } = scripted(page, { submit: [lost()], ...answers });
+    const asking = { ...server, find: undefined };
+    await sendMessage(page.owner, asking, pressed('key-1', 'Hello', interrupt));
+    await continueMessage(page.owner, asking, 'key-1');
+    expect(page.view().status).toBe('Awaiting confirmation');
+    expect(page.box()).toBe('');
+  });
+
+  it('says at once whether it took the press', async () => {
+    const page = openPage();
+    const { server } = scripted(page, { submit: ['cmd-1'] });
+    const sending = sendMessage(page.owner, server, pressed('key-1', 'Hello'));
+    expect(sending).toBeInstanceOf(Promise);
+    expect(page.view().status).toBe('Sending…');
+    expect(sendMessage(page.owner, server, pressed('key-2', 'Second'))).toBeUndefined();
+    await sending;
+    expect(page.owner.state().messages.map(({ id }) => id)).toEqual(['key-1']);
+  });
+
+  it('leaves a refused suggestion out of the message box', async () => {
+    const page = openPage();
+    const { server } = scripted(page, { submit: [problem(422, 'invalid_response_input')] });
+    const request = { kind: 'answer', answer: { turn_sequence: 3, answer_sequence: 5 } } as const;
+    await sendMessage(page.owner, server, { ...pressed('key-1', 'Yes', request), box: false });
+    expect(page.box()).toBe('');
+    expect(page.view()).toMatchObject({
+      status: 'Not sent',
+      actions: [{ label: 'Restore to draft', enabled: true }, { label: 'Dismiss' }],
+    });
+  });
+});
+
+describe('an interruption whose response ended first', () => {
+  const notAdmitted = () => problem(409, 'response_interrupt_not_admitted');
+  /** The press goes on as an ordinary message, like `InputServer` allows it. */
+  const goingOn = ({ server }: ReturnType<typeof scripted>): InputServer => ({
+    ...server,
+    find: undefined,
+    submit: async (message, rekeyed) => {
+      if (message.request.kind !== 'interrupt') return server.submit(message, rekeyed);
+      try {
+        return await server.submit(message, rekeyed);
+      } catch (error) {
+        if (!(error instanceof ApiError) || error.code !== 'response_interrupt_not_admitted')
+          throw error;
+      }
+      const request = { kind: 'message' } as const;
+      return server.submit({ ...message, id: rekeyed(request), request }, rekeyed);
+    },
+  });
+  const press = pressed('key-1', 'Hello', interrupt);
+
+  it('is not sent if its next request is refused too', async () => {
+    const page = openPage();
+    const { requests, server } = scripted(page, {
+      submit: [notAdmitted(), problem(429, 'rate_limited', 40)],
+    });
+    await sendMessage(page.owner, goingOn({ requests, server }), press);
+    expect(requests).toEqual(['send key-1', `send ${nextKey('key-1')}`]);
+    expect(page.only()).toMatchObject({ id: nextKey('key-1'), delivery: { phase: 'refused' } });
+    expect(page.box()).toBe('Hello');
+  });
+
+  it('comes to the same next key when the page was closed before it was saved', async () => {
+    const page = openPage();
+    const saved: Input[] = [];
+    const first = scripted(page, { submit: [notAdmitted(), lost()] });
+    const owner = {
+      ...page.owner,
+      report: (event: InputEvent) => {
+        // The browser saves nothing any more once the press is saved.
+        if (saved.length === 0) saved.push(page.owner.state());
+        page.owner.report(event);
+      },
+    };
+    await sendMessage(owner, goingOn(first), press);
+
+    const reopened = openPage(saved[0]);
+    expect(reopened.only()).toMatchObject({ id: 'key-1', delivery: { phase: 'unconfirmed' } });
+    // The next key may have arrived from the page before, so no refusal is certain here.
+    const second = scripted(reopened, { submit: [notAdmitted(), problem(429, 'rate_limited')] });
+    await continueMessage(reopened.owner, goingOn(second), 'key-1');
+    expect(second.requests).toEqual(['read', 'send key-1', `send ${nextKey('key-1')}`]);
+    expect(reopened.view().status).toBe('Awaiting confirmation');
+    expect(reopened.box()).toBe('');
+  });
+});
+
+const statusOf = (given: object) =>
+  ({
+    failure: null,
+    delivery: null,
+    review_required: false,
+    ...given,
+  }) as unknown as V2CommandStatus;
+
+it.each([
+  ['completed', { status: 'completed', delivery: 'execution_observed' }, 'ran'],
+  ['failed after its start', { status: 'failed', delivery: 'execution_observed' }, 'ran'],
+  ['cancelled', { status: 'cancelled' }, 'removed'],
+  ['expired', { status: 'failed', failure: 'queue_timeout' }, 'expired'],
+  ['lost its run', { status: 'failed', failure: 'runtime_lost' }, 'uncertain'],
+  ['ended in review', { status: 'failed', review_required: true }, 'uncertain'],
+  ['never reached the Agent', { status: 'failed', delivery: 'pre_write_failed' }, 'unsent'],
+  ['lost its access', { status: 'failed', failure: 'authority_revoked' }, 'access'],
+  ['needs a setup', { status: 'failed', failure: 'connections_required' }, 'setup'],
+  ['failed in another way', { status: 'failed', failure: 'execution_failed' }, 'failed'],
+] as const)('knows the end of a message that %s', (_, given, outcome) => {
+  const event = statusEvent('cmd-1', statusOf(given));
+  expect(event).toEqual({ type: 'ended', commandId: 'cmd-1', outcome });
+});
+
+const working = { status: 'in_progress', delivery: 'dispatch_fenced' };
+it.each([
+  ['waits', { status: 'queued' }, undefined],
+  ['runs', { status: 'in_progress', delivery: 'execution_observed' }, undefined],
+  ['needs a review', { ...working, review_required: true }, 'review'],
+  ['has to be recovered', { ...working, delivery: 'recovery_required' }, 'uncertain'],
+  ['has just lost its runtime', { ...working, delivery: 'runtime_lost' }, 'uncertain'],
+] as const)('leaves a message open that %s', (_, given, notice) => {
+  const event = statusEvent('cmd-1', statusOf(given));
+  expect(event).toEqual({ type: 'observed', commandId: 'cmd-1', notice });
+});
+
+describe('what became of an accepted message', () => {
+  const unread = 'Message status could not be confirmed. Refresh status.';
+  const uncertain =
+    'Message execution could not be confirmed. Review the conversation before trying again.';
+  const unknown = () => problem(404, 'response_not_found');
+  const review = statusOf({ ...working, review_required: true });
+
+  it.each<
+    [
+      string,
+      {
+        status?: readonly (V2CommandStatus | Error)[];
+        readable?: readonly (boolean | Error)[];
+        check?: readonly (true | Error)[];
+      },
+      { asked: string; status?: string },
+    ]
+  >([
+    ['the server names its end', { status: [statusOf({ status: 'completed' })] }, { asked: 's' }],
+    ['the server needs a review', { status: [review] }, { asked: 's', status: 'Needs review' }],
+    ['the network fails', { status: [lost()] }, { asked: 's', status: unread }],
+    ['the server is busy', { status: [problem(503, 'x')] }, { asked: 's', status: unread }],
+    ['the account cannot be checked', { check: [offline()] }, { asked: '', status: unread }],
+    ['the sign-in expired', { status: [problem(401, 'x')] }, { asked: 's', status: 'Sent' }],
+    ['access was taken away', { status: [problem(403, 'x')] }, { asked: 's', status: 'Sent' }],
+    [
+      'the Agent is not there for this person either',
+      { status: [unknown()], readable: [false] },
+      { asked: 'sr', status: 'Sent' },
+    ],
+    [
+      'nobody can say whether the Agent is there',
+      { status: [unknown()], readable: [lost()] },
+      { asked: 'sr', status: 'Sent' },
+    ],
+    [
+      'access was away for a moment',
+      { status: [unknown(), statusOf({ status: 'queued' })], readable: [true] },
+      { asked: 'srs', status: 'Sent' },
+    ],
+    [
+      'the second question has no answer',
+      { status: [unknown(), lost()], readable: [true] },
+      { asked: 'srs', status: unread },
+    ],
+    [
+      'the server does not know it, twice',
+      { status: [unknown(), unknown()], readable: [true] },
+      { asked: 'srs', status: uncertain },
+    ],
+  ])('when %s', async (_, answers, expected) => {
+    const page = openPage();
+    await sendMessage(
+      page.owner,
+      scripted(page, { submit: ['cmd-1'] }).server,
+      pressed('key-1', 'Hello'),
+    );
+    let asked = '';
+    const next = <T>(name: string, list: readonly (T | Error)[] | undefined, index: number) => {
+      asked += name;
+      const answer = list?.[index];
+      if (answer === undefined) throw new Error(`Unexpected question: ${name}`);
+      if (answer instanceof Error) throw answer;
+      return answer;
+    };
+    let statuses = 0;
+    await askForEnd(
+      page.owner,
+      {
+        check: async () => {
+          const answer = answers.check?.[0];
+          if (answer instanceof Error) throw answer;
+        },
+        status: async () => next('s', answers.status, statuses++),
+        readable: async () => next('r', answers.readable, 0),
+      },
+      'cmd-1',
+    );
+    expect(asked).toBe(expected.asked);
+    expect(page.owner.state().messages).toHaveLength(expected.status === undefined ? 0 : 1);
+    if (expected.status === undefined) return;
+    expect(page.view().status).toBe(expected.status);
+    // Its text can go out again, but only on purpose.
+    expect(page.only().text).toBe('Hello');
+    const labels = page.view().actions.map(({ label }) => label);
+    expect(labels).toEqual(
+      expected.status === 'Sent'
+        ? []
+        : [expected.status === uncertain ? 'Restore to draft' : 'Refresh status', 'Dismiss'],
+    );
+  });
+
+  it('is nobody’s business after another account signed in', async () => {
+    const page = openPage();
+    await sendMessage(
+      page.owner,
+      scripted(page, { submit: ['cmd-1'] }).server,
+      pressed('key-1', 'Hello'),
+    );
+    const check = async () => {
+      throw new IdentityChangedError();
+    };
+    const never = async () => {
+      throw new Error('Asked for another account');
+    };
+    await askForEnd(page.owner, { check, status: never, readable: never }, 'cmd-1');
+    expect(page.owner.state()).toEqual(noInput);
+  });
 });
 
 describe('what an answer proves', () => {
@@ -329,6 +665,7 @@ function connectedPage(signIn: () => string, network = (send: typeof fetch): typ
   const sdk = createClient({ fetch: network(service.fetch) });
   const page = openPage(undefined, signIn);
   const server: InputServer = {
+    check: async () => undefined,
     find: async ({ id, text }) =>
       (
         await sdk.responsesV2.findAgentInputReceipt(
@@ -347,7 +684,20 @@ function connectedPage(signIn: () => string, network = (send: typeof fetch): typ
       });
       page.owner.report({ type: 'conversation', messages });
     },
-    submit: async ({ id, text }) => {
+    submit: async ({ id, text, request }) => {
+      if (request.kind === 'interrupt') {
+        const { responseId, turn: turn_sequence, revision: expected_agent_revision } = request;
+        const { response, control } = await sdk.responsesV2.interruptWithInput(
+          agent,
+          responseId,
+          { turn_sequence, expected_agent_revision, text },
+          { idempotencyKey: id },
+        );
+        return {
+          commandId: response.receipt.command_id,
+          controlId: control.receipt.command_id,
+        };
+      }
       const { commandId } = await sdk.responsesV2.submitAgentInput(
         agent,
         { input: text, stream: true },
@@ -429,6 +779,59 @@ describe('a message that never reached the server', () => {
   });
 });
 
+describe('a message that waits after its answer was lost', () => {
+  /** What the page sees of the queue. */
+  const list = ({ service, page }: ReturnType<typeof connectedPage>) =>
+    page.owner.report({
+      type: 'queue',
+      rows: service.admitted.flatMap(({ number, state, text, revision }) =>
+        state === 'queued'
+          ? [
+              {
+                commandId: `cmd_${String(number)}`,
+                responseId: `resp_${String(number)}`,
+                revision,
+                text,
+              },
+            ]
+          : [],
+      ),
+    });
+
+  it('goes out again under its key when a person asks, and is there once', async () => {
+    const tab = connectedPage(() => 'sign-in-1');
+    const running = tab.service.admitElsewhere('First');
+    tab.service.start(running);
+    const request = { ...interrupt, responseId: 'resp_1', turn: running.turn! };
+    tab.service.state.interruptions.push({ admitted: true, heard: 'connection lost' });
+    const press = {
+      ...pressed('key-1', 'Do this first', request),
+      from: { signIn: 'sign-in-1', after: 100 },
+    };
+    // An interruption cannot be looked up. Its repeated request is answered with its receipt.
+    const server = { ...tab.server, find: undefined };
+    await sendMessage(tab.page.owner, server, press);
+    list(tab);
+    expect(tab.page.owner.state().messages).toHaveLength(2);
+    await continueMessage(tab.page.owner, server, 'key-1');
+    expect(tab.service.received()).toEqual(['First (running)', 'Do this first (queued)']);
+    expect(tab.page.owner.state().messages).toHaveLength(1);
+    expect(tab.page.view().status).toBe('Queued');
+  });
+
+  it('is not held back by an equal text of another tab', async () => {
+    const tab = connectedPage(() => 'sign-in-1');
+    tab.service.answers.push({ admitted: false, heard: 'connection lost' });
+    await sendMessage(tab.page.owner, tab.server, pressed('key-1', 'continue'));
+    tab.service.admitElsewhere('continue');
+    list(tab);
+    await continueMessage(tab.page.owner, tab.server, 'key-1');
+    expect(tab.service.received()).toEqual(['continue (queued)', 'continue (queued)']);
+    list(tab);
+    expect(onScreen(tab.page.owner.state()).waiting).toHaveLength(2);
+  });
+});
+
 it('waits for the first request of a Stop only, and then one press sends the text once', async () => {
   const page = openPage();
   const { server, requests } = scripted(page, { submit: ['cmd-2'] });
@@ -475,7 +878,7 @@ describe('a new sign-in between two attempts', () => {
     await runWithoutAnswer(tab);
     const message = tab.page.only();
     expect(await tab.server.find!(message)).toBeUndefined();
-    await tab.server.submit(message, () => undefined);
+    await tab.server.submit(message, () => nextKey(message.id));
     expect(tab.service.received()).toEqual(['Hello (running)', 'Hello (queued)']);
   });
 
