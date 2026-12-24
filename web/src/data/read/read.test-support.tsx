@@ -7,7 +7,7 @@ import { unavailableClient, type CmaWebClient } from '../../api/client';
 import { CmaReadScope } from '../../api/context';
 import { createQueryClient } from '../queryClient';
 import { QueryIdentity, useQueryIdentity } from '../queryIdentity';
-import { defineRead } from './spec';
+import { defineRead, type IsRefused } from './spec';
 
 export interface Bot {
   readonly id: string;
@@ -20,32 +20,34 @@ export const get = vi.fn<(id: string, signal: AbortSignal) => Promise<Bot>>();
 export const owner = vi.fn<(id: string) => Promise<string>>();
 export const list = vi.fn<(page: number, signal: AbortSignal) => Promise<readonly string[]>>();
 
-export const detail = defineRead({
-  name: 'test.detail',
+export const ofBot = (id: string) => ({ bot: id });
+/** What the specs of one endpoint have in common. A finished spec cannot be copied. */
+export const readsDetail = {
   freshFor: 30_000,
-  read: (_client, id: string, signal) => get(id, signal),
-  about: (id) => ({ bot: id }),
-  every: (value) => (value?.busy ? 2_000 : 60_000),
-});
-/** What a spec still has to say is its name and which resource the value belongs to. */
+  read: (_client: CmaWebClient, id: string, signal: AbortSignal) => get(id, signal),
+};
 export const readsOwner = {
   freshFor: 30_000,
   read: (_client: CmaWebClient, id: string) => owner(id),
 };
-/** A second endpoint about the same resource. */
-export const ownerOf = defineRead({
-  ...readsOwner,
-  name: 'test.owner',
-  about: (id) => ({ bot: id }),
-});
-export const all = defineRead({
-  name: 'test.list',
+export const readsList = {
   partOf: 'Every account has its own list.',
   freshFor: 30_000,
-  read: (_client, page: number, signal) => list(page, signal),
-  without: (ids, isRefused) => ids.filter((id) => !isRefused({ bot: id })),
+  read: (_client: CmaWebClient, page: number, signal: AbortSignal) => list(page, signal),
+  without: (ids: readonly string[], isRefused: IsRefused) =>
+    ids.filter((id) => !isRefused({ bot: id })),
+};
+
+export const detail = defineRead({
+  ...readsDetail,
+  name: 'bot.detail',
+  about: ofBot,
+  every: (value) => (value?.busy ? 2_000 : 60_000),
 });
-export const polledList = defineRead({ ...all, name: 'test.polledList', every: () => 5_000 });
+/** A part of the same resource, from another endpoint. */
+export const ownerOf = defineRead({ ...readsOwner, name: 'test.owner', partOf: ofBot });
+export const all = defineRead({ ...readsList, name: 'test.list' });
+export const polledList = defineRead({ ...readsList, name: 'test.polledList', every: () => 5_000 });
 
 const signedIn = () => ({
   cache: createQueryClient(),
