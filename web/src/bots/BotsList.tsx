@@ -3,12 +3,12 @@ import { PageHeader } from '../ui/PageHeader';
 import { useDocumentTitle } from '../ui/useDocumentTitle';
 import type { AppRoute } from '../routing/routes';
 import { ResourceLink } from '../resources/ResourceLink';
-import { Alert } from '../ui/Alert';
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
 import { IconRefreshOutline16 } from '../ui/icons';
+import { ReadView } from '../ui/ReadView';
 import { Table, TableCell } from '../ui/Table';
-import { readProblem, stateLabels, stateTones } from './model';
+import { stateLabels, stateTones } from './model';
 import { botList } from '../data/bots/reads';
 import { useRead } from '../data/read/useRead';
 
@@ -24,8 +24,6 @@ export function BotsList({ onNavigate }: { readonly onNavigate: (route: AppRoute
   const [cursors, setCursors] = useState<readonly (string | undefined)[]>([undefined]);
   const cursor = cursors.at(-1);
   const consumers = useRead(botList, { after: cursor });
-  const page = consumers.state === 'ready' ? consumers.value : undefined;
-  const error = readProblem(consumers);
   useDocumentTitle('Consumers');
   return (
     <section aria-labelledby="bots-title">
@@ -53,72 +51,66 @@ export function BotsList({ onNavigate }: { readonly onNavigate: (route: AppRoute
         />
       </div>
       <div className="bots__body">
-        {error === undefined ? null : <Alert tone="error">{error}</Alert>}
-        <Table
-          label="Your consumers"
-          placement="bots__table"
-          columns={COLUMNS}
-          loading={consumers.state === 'loading'}
-          loadingLabel="Loading consumers"
-          empty={
-            page === undefined
-              ? undefined
-              : cursors.length === 1
-                ? 'No consumers yet'
-                : 'No consumers on this page.'
-          }
-        >
-          {page?.items.map((bot) => (
-            <tr key={bot.bot_id}>
-              <TableCell>
-                <ResourceLink route={{ kind: 'bot', botId: bot.bot_id }} onNavigate={onNavigate}>
-                  {bot.name}
-                </ResourceLink>
-              </TableCell>
-              <TableCell>
-                <Badge tone={stateTones[bot.state]}>{stateLabels[bot.state]}</Badge>
-              </TableCell>
-              <TableCell>{bot.channel?.level ?? 'Not reported'}</TableCell>
-              <TableCell>
-                {bot.last_test === null
-                  ? 'Not tested'
-                  : `Accepted after ${String(bot.last_test.accepted_after_ms)} ms`}
-              </TableCell>
-              <TableCell>
-                <time dateTime={bot.updated_at}>{new Date(bot.updated_at).toLocaleString()}</time>
-              </TableCell>
-            </tr>
-          ))}
-        </Table>
-        {consumers.state !== 'ready' ? null : (
-          <nav className="bots__actions" aria-label="Consumer pages">
-            <Button
-              variant="outline"
-              size="sm"
-              aria-label="Previous page"
-              disabled={cursors.length === 1}
-              onClick={() => setCursors((values) => values.slice(0, -1))}
-            >
-              Previous
-            </Button>
-            <span>Page {cursors.length}</span>
-            <Button
-              variant="outline"
-              size="sm"
-              aria-label="Next page"
-              disabled={
-                !consumers.fresh ||
-                consumers.value.next_after === null ||
-                cursors.includes(consumers.value.next_after)
-              }
-              onClick={() =>
-                setCursors((values) => [...values, consumers.value.next_after ?? undefined])
-              }
-            >
-              Next
-            </Button>
-          </nav>
-        )}
+        <ReadView reading={consumers} what="consumers">
+          {(page, fresh) => (
+            <>
+              <Table
+                label="Your consumers"
+                placement="bots__table"
+                columns={COLUMNS}
+                empty={cursors.length === 1 ? 'No consumers yet' : 'No consumers on this page.'}
+              >
+                {page.items.map((bot) => (
+                  <tr key={bot.bot_id}>
+                    <TableCell>
+                      <ResourceLink
+                        route={{ kind: 'bot', botId: bot.bot_id }}
+                        onNavigate={onNavigate}
+                      >
+                        {bot.name}
+                      </ResourceLink>
+                    </TableCell>
+                    <TableCell>
+                      <Badge tone={stateTones[bot.state]}>{stateLabels[bot.state]}</Badge>
+                    </TableCell>
+                    <TableCell>{bot.channel?.level ?? 'Not reported'}</TableCell>
+                    <TableCell>
+                      {bot.last_test === null
+                        ? 'Not tested'
+                        : `Accepted after ${String(bot.last_test.accepted_after_ms)} ms`}
+                    </TableCell>
+                    <TableCell>
+                      <time dateTime={bot.updated_at}>
+                        {new Date(bot.updated_at).toLocaleString()}
+                      </time>
+                    </TableCell>
+                  </tr>
+                ))}
+              </Table>
+              <nav className="bots__actions" aria-label="Consumer pages">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  aria-label="Previous page"
+                  disabled={cursors.length === 1}
+                  onClick={() => setCursors((values) => values.slice(0, -1))}
+                >
+                  Previous
+                </Button>
+                <span>Page {cursors.length}</span>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  aria-label="Next page"
+                  disabled={!fresh || page.next_after === null || cursors.includes(page.next_after)}
+                  onClick={() => setCursors((values) => [...values, page.next_after ?? undefined])}
+                >
+                  Next
+                </Button>
+              </nav>
+            </>
+          )}
+        </ReadView>
       </div>
     </section>
   );

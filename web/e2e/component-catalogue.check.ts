@@ -51,6 +51,19 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(region.getByRole('columnheader')).toHaveCount(1);
   });
 
+  test(`every state of a read is readable at 390px in ${theme}`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+    await page.setViewportSize({ width: 390, height: 900 });
+    await page.goto(`/_dev/components?theme=${theme}#ReadView`);
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+    const example = page.locator('#ReadView');
+    for (const text of await example.locator('.alert__title, .alert__body').all())
+      await expectReadableText(text);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      390,
+    );
+  });
+
   test(`toolbar button has readable enabled text in ${theme}`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
     await page.setViewportSize({ width: 390, height: 900 });
@@ -502,3 +515,14 @@ for (const width of [390, 1440]) {
     });
   }
 }
+
+test('keyboard focus stays in place when a read recovers', async ({ page }) => {
+  await page.goto('/_dev/components#ReadView');
+  const sample = page.locator('#ReadView [data-state="Recovers after a press"]');
+  const retry = sample.getByRole('button', { name: 'Try again: sample' });
+  await retry.focus();
+  await page.keyboard.press('Enter');
+  await expect(sample.getByText('A sample value that stays on screen.')).toBeVisible();
+  await expect(retry).toHaveCount(0);
+  await expect(sample.getByText('The sample loaded.')).toBeFocused();
+});

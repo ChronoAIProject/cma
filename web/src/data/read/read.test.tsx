@@ -181,7 +181,6 @@ it('does not reveal a refused value again when an outage follows', async () => {
     state: 'refused',
     status: 410,
     error: { message: 'gone' },
-    problem: { error: { message: 'down' } },
   });
 });
 

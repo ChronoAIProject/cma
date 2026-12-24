@@ -4,7 +4,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { expect, it, vi } from 'vitest';
 import { bot, botClient, BotReads } from '../../bots/fixtures.test-support';
-import { readProblem, type BotClient } from '../../bots/model';
+import type { BotClient } from '../../bots/model';
 import { renderHookWithQueryClient } from '../../test/query';
 import { createQueryClient } from '../queryClient';
 import { QueryIdentity, type QueryAuthority } from '../queryIdentity';
@@ -17,7 +17,7 @@ function shown<T>(reading: ReturnType<typeof useRead<string, T>>) {
     value: reading.state === 'ready' ? reading.value : undefined,
     fresh: reading.state === 'ready' && reading.fresh,
     denial: reading.state === 'refused' ? reading.error : undefined,
-    error: readProblem(reading),
+    error: 'problem' in reading ? reading.problem?.error.message : undefined,
     reload: () => void reading.refresh(),
   };
 }

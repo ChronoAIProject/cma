@@ -29,7 +29,6 @@ export type Reading<T> =
       readonly state: 'refused';
       readonly status: RefusalStatus;
       readonly error: ApiError;
-      readonly problem?: Problem;
     }
   /** No attempt has succeeded yet. It stays this way while another one runs. */
   | { readonly state: 'failed'; readonly refreshing: boolean; readonly problem: Problem };
@@ -72,7 +71,7 @@ export function useRead<Input extends ReadInput, T>(
   if (!authority.ready) return { state: 'loading', refresh };
   if (data && 'refused' in data) {
     const { refused } = data;
-    return { state: 'refused', status: refused.status, error: refused, problem, refresh };
+    return { state: 'refused', status: refused.status, error: refused, refresh };
   }
   if (data) {
     const fresh = !problem && !isStale && !isFetching;

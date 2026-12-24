@@ -1,4 +1,4 @@
-import { limitMessage } from './limits';
+import { limitMessage, retrySentence } from './limits';
 import { ApiError, ProtocolError, TransportError } from '@cma/client';
 import { CredentialAccountError, credentialSetupMessage } from '../auth/credentialSetup';
 import { visitorAllowanceGuidanceEnabled } from '../public/visitorAllowanceFeature';
@@ -102,6 +102,23 @@ function statusSentence(status: number): string | undefined {
   if (status === 429) return 'CMA is receiving too many requests. Wait a moment, then try again.';
   if (status >= 500) return 'CMA had a problem on its side. Try again in a moment.';
   return undefined;
+}
+
+/**
+ * Why a read failed, in words for a person, and when to try again. It never shows
+ * the text of an error that was not written for people.
+ */
+export function readFailureSentence(error: unknown, retryAt?: number): string {
+  if (error instanceof ApiError) {
+    const { status, code, message } = error;
+    const limit = limitMessage({ status, code, message }, retryAt);
+    if (limit !== undefined) return limit;
+    if (retryAt !== undefined)
+      return `CMA cannot answer this request right now. ${retrySentence(retryAt)}`;
+  }
+  const known =
+    error instanceof ApiError || error instanceof ProtocolError || error instanceof TransportError;
+  return readableError(known ? error : undefined, 'CMA sent an answer that this page cannot use.');
 }
 
 /**

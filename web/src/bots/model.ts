@@ -1,5 +1,4 @@
 import { ApiError, type Bot, type BotAdmission, type Cma } from '@cma/client';
-import type { Reading } from '../data/read/useRead';
 import type { StatusTone } from '../vocabulary/status';
 
 export interface BotClient {
@@ -90,19 +89,6 @@ export function problem(error: unknown): string {
   return error instanceof ApiError
     ? error.message
     : 'The request could not be confirmed. Refresh to check its status.';
-}
-/** What to tell the user about a read: its latest failure, or else its refusal. */
-export function readProblem(reading: Reading<unknown>): string | undefined {
-  switch (reading.state) {
-    case 'loading':
-      return undefined;
-    case 'ready':
-      return reading.problem && problem(reading.problem.error);
-    case 'refused':
-      return problem(reading.problem?.error ?? reading.error);
-    case 'failed':
-      return problem(reading.problem.error);
-  }
 }
 export function denied(error: unknown): boolean {
   return error instanceof ApiError && [401, 403, 404].includes(error.status);

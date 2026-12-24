@@ -1,5 +1,6 @@
+import { ApiError, TransportError } from '@cma/client';
 import styles from './catalogue.module.css';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ComponentProps } from 'react';
 import { invalidateToasts, publishToast, setToastScope } from '../state/toasts';
 import { Alert, type AlertTone } from '../ui/Alert';
 import { AsyncStatus } from '../ui/AsyncStatus';
@@ -7,6 +8,7 @@ import { Badge, StatusBadge } from '../ui/Badge';
 import { Button } from '../ui/Button';
 import { PageHeader, PageHeaderChip } from '../ui/PageHeader';
 import { Presence } from '../ui/Presence';
+import { ReadView } from '../ui/ReadView';
 import { RetryButton } from '../ui/RetryButton';
 import { ShellLoading, Skeleton, SkeletonRows } from '../ui/Skeleton';
 import { StateDot, type StateDotState } from '../ui/StateDot';
@@ -150,6 +152,50 @@ function TitleExample() {
   );
 }
 
+function ReadViewExample() {
+  const [retryAt] = useState(() => Date.now() + 60 * 60_000);
+  const [recovered, setRecovered] = useState(false);
+  const refresh = () => Promise.resolve(false);
+  const value = 'A sample value that stays on screen.';
+  const down = { error: new TransportError('sample outage') };
+  const busy = { error: new ApiError(503, 'sample outage'), retryAt };
+  const refused = (status: 401 | 403 | 404 | 410) =>
+    ({
+      state: 'refused',
+      status,
+      error: new ApiError(status, 'Ask the owner for access.'),
+      refresh,
+    }) as const;
+  const recover = () => {
+    setRecovered(true);
+    return Promise.resolve(true);
+  };
+  const readings: Record<string, ComponentProps<typeof ReadView<string>>['reading']> = {
+    Loading: { state: 'loading', refresh },
+    Ready: { state: 'ready', value, fresh: true, refresh },
+    'Refresh failed': { state: 'ready', value, fresh: false, problem: down, refresh },
+    'Refresh failed, time stated': { state: 'ready', value, fresh: false, problem: busy, refresh },
+    'First read failed': { state: 'failed', problem: down, refresh },
+    'First read failed, time stated': { state: 'failed', problem: busy, refresh },
+    'Refused, sign in again': refused(401),
+    'Refused, no access': refused(403),
+    'Refused, not found': refused(404),
+    'Refused, gone': refused(410),
+    'Recovers after a press': recovered
+      ? { state: 'ready', value, fresh: true, refresh }
+      : { state: 'failed', problem: down, refresh: recover },
+  };
+  return Object.entries(readings).map(([state, reading]) => (
+    <Sample key={state} state={state}>
+      <div style={{ flex: 1 }}>
+        <ReadView reading={reading} what="sample">
+          {(text) => <p>{text}</p>}
+        </ReadView>
+      </div>
+    </Sample>
+  ));
+}
+
 function RetryButtonExample() {
   const [retryAt] = useState(() => Date.now() + 60 * 60_000);
   return (
@@ -262,6 +308,7 @@ export const feedbackExamples: readonly Example[] = [
   },
   { name: 'AsyncStatus', render: AsyncStatusExample },
   { name: 'Presence', render: PresenceExample },
+  { name: 'ReadView', render: ReadViewExample },
   { name: 'RetryButton', render: RetryButtonExample },
   {
     name: 'PageHeader',

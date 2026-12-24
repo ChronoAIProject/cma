@@ -10,16 +10,9 @@ import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
 import { IconRefreshOutline16 } from '../ui/icons';
 import { RiskConfirmation } from '../ui/RiskConfirmation';
-import { SkeletonRows } from '../ui/Skeleton';
+import { ReadView } from '../ui/ReadView';
 import { BotStatus, BotTestResult } from './BotStatus';
-import {
-  definiteRefusal,
-  problem,
-  readProblem,
-  stateLabels,
-  stateTones,
-  type BotClient,
-} from './model';
+import { definiteRefusal, problem, stateLabels, stateTones, type BotClient } from './model';
 import { QueryIdentity } from '../data/queryIdentity';
 import { botDetail, botList } from '../data/bots/reads';
 import { useRead } from '../data/read/useRead';
@@ -46,7 +39,6 @@ export function BotDetail({
   const deleted = deletionAttempted && consumer.state === 'refused' && consumer.status === 404;
   const bot = consumer.state === 'ready' ? consumer.value : undefined;
   const fresh = consumer.state === 'ready' && consumer.fresh;
-  const readError = deleted ? undefined : readProblem(consumer);
   useDocumentTitle(bot?.name ?? 'Consumer');
   const settled =
     bot !== undefined &&
@@ -137,152 +129,153 @@ export function BotDetail({
         />
       </div>
       <div className="bots__body">
-        {readError === undefined ? null : <Alert tone="error">{readError}</Alert>}
-        {consumer.state === 'loading' ? <SkeletonRows label="Loading consumer" /> : null}
-        {!deleted ? null : (
+        {deleted ? (
           <AsyncStatus as="p" live="polite">
             Consumer deleted. Its channel and Agent access have been removed.
           </AsyncStatus>
-        )}
-        {bot === undefined ? null : (
-          <>
-            <BotStatus bot={bot} />
-            <dl className="bots__facts">
-              <dt>Provider</dt>
-              <dd>{bot.provider === 'cma_codex' ? 'CMA' : bot.provider}</dd>
-              <dt>Provider level</dt>
-              <dd>{bot.channel?.level ?? 'Not reported'}</dd>
-              <dt>Sandbox profile</dt>
-              <dd>
-                {bot.sandbox_profile
-                  ? `${bot.sandbox_profile.id} · Version ${bot.sandbox_profile.revision}`
-                  : 'Not reported'}
-              </dd>
-              <dt>Workspace profile</dt>
-              <dd>
-                {bot.workspace_profile
-                  ? `${bot.workspace_profile.id} · Version ${bot.workspace_profile.revision}`
-                  : 'Not reported'}
-              </dd>
-              <dt>Access expiry</dt>
-              <dd>
-                {bot.credentials_expire_at === null
-                  ? 'Not reported'
-                  : new Date(bot.credentials_expire_at).toLocaleString()}
-              </dd>
-            </dl>
-            {bot.connection_ref ? (
-              <section className="bots__section">
-                <div className="bots__section-header">
-                  <h2>Event Gateway connection</h2>
+        ) : (
+          <ReadView reading={consumer} what="consumer">
+            {(bot) => (
+              <>
+                <BotStatus bot={bot} />
+                <dl className="bots__facts">
+                  <dt>Provider</dt>
+                  <dd>{bot.provider === 'cma_codex' ? 'CMA' : bot.provider}</dd>
+                  <dt>Provider level</dt>
+                  <dd>{bot.channel?.level ?? 'Not reported'}</dd>
+                  <dt>Sandbox profile</dt>
+                  <dd>
+                    {bot.sandbox_profile
+                      ? `${bot.sandbox_profile.id} · Version ${bot.sandbox_profile.revision}`
+                      : 'Not reported'}
+                  </dd>
+                  <dt>Workspace profile</dt>
+                  <dd>
+                    {bot.workspace_profile
+                      ? `${bot.workspace_profile.id} · Version ${bot.workspace_profile.revision}`
+                      : 'Not reported'}
+                  </dd>
+                  <dt>Access expiry</dt>
+                  <dd>
+                    {bot.credentials_expire_at === null
+                      ? 'Not reported'
+                      : new Date(bot.credentials_expire_at).toLocaleString()}
+                  </dd>
+                </dl>
+                {bot.connection_ref ? (
+                  <section className="bots__section">
+                    <div className="bots__section-header">
+                      <h2>Event Gateway connection</h2>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => onNavigate({ kind: 'event_gateway' })}
+                      >
+                        Open Event Gateway
+                      </Button>
+                    </div>
+                    <p>The Gateway manages the channel connection and message delivery.</p>
+                  </section>
+                ) : bot.channel === null ? null : (
+                  <div>
+                    <h2>Callback URL</h2>
+                    <code className="bots__callback">{bot.channel.callback_url}</code>
+                  </div>
+                )}
+                <h2>Last test</h2>
+                <BotTestResult result={bot.last_test} />
+                <div className="bots__actions">
                   <Button
                     variant="outline"
                     size="sm"
-                    onClick={() => onNavigate({ kind: 'event_gateway' })}
+                    disabled={!available || bot.state !== 'active'}
+                    onClick={() => void run('test')}
                   >
-                    Open Event Gateway
+                    Run synthetic test
                   </Button>
-                </div>
-                <p>The Gateway manages the channel connection and message delivery.</p>
-              </section>
-            ) : bot.channel === null ? null : (
-              <div>
-                <h2>Callback URL</h2>
-                <code className="bots__callback">{bot.channel.callback_url}</code>
-              </div>
-            )}
-            <h2>Last test</h2>
-            <BotTestResult result={bot.last_test} />
-            <div className="bots__actions">
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={!available || bot.state !== 'active'}
-                onClick={() => void run('test')}
-              >
-                Run synthetic test
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={!available || !['active', 'disabled'].includes(bot.state)}
-                onClick={() => void run(bot.state === 'disabled' ? 'enable' : 'disable')}
-              >
-                {bot.state === 'disabled' ? 'Enable consumer' : 'Disable consumer'}
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={!available || !['active', 'disabled'].includes(bot.state)}
-                onClick={() => setConfirm('rotateKeys')}
-              >
-                Rotate keys
-              </Button>
-              <Button
-                variant="danger"
-                size="sm"
-                disabled={!available}
-                onClick={() => setConfirm('delete')}
-              >
-                Delete consumer
-              </Button>
-            </div>
-            {bot.operation === null ? null : (
-              <p>Actions become available when the current operation finishes.</p>
-            )}
-            {fresh ? null : <p>Current status must be checked before another action.</p>}
-            {!busy ? null : (
-              <AsyncStatus as="p" live="polite">
-                Waiting for CMA to accept the request.
-              </AsyncStatus>
-            )}
-            {failure === undefined ? null : <Alert tone="error">{failure}</Alert>}
-            {!unconfirmed || busy ? null : (
-              <AsyncStatus as="p" live="polite">
-                The {uncertain.action === 'rotateKeys' ? 'key rotation' : uncertain.action} outcome
-                is unconfirmed. Refresh status to inspect recorded progress. This page will not
-                repeat the request automatically.
-              </AsyncStatus>
-            )}
-            {confirm !== 'rotateKeys' ? null : (
-              <div className="bots__confirm">
-                <p>
-                  Replace this Bot’s access keys. CMA updates its connection before revoking the old
-                  keys.
-                </p>
-                <div className="bots__actions">
                   <Button
-                    variant="ghost"
+                    variant="outline"
                     size="sm"
-                    disabled={busy}
-                    onClick={() => setConfirm(undefined)}
+                    disabled={!available || !['active', 'disabled'].includes(bot.state)}
+                    onClick={() => void run(bot.state === 'disabled' ? 'enable' : 'disable')}
                   >
-                    Cancel rotation
+                    {bot.state === 'disabled' ? 'Enable consumer' : 'Disable consumer'}
                   </Button>
                   <Button
-                    variant="primary"
+                    variant="outline"
+                    size="sm"
+                    disabled={!available || !['active', 'disabled'].includes(bot.state)}
+                    onClick={() => setConfirm('rotateKeys')}
+                  >
+                    Rotate keys
+                  </Button>
+                  <Button
+                    variant="danger"
                     size="sm"
                     disabled={!available}
-                    onClick={() => void run('rotateKeys')}
+                    onClick={() => setConfirm('delete')}
                   >
-                    Confirm key rotation
+                    Delete consumer
                   </Button>
                 </div>
-              </div>
+                {bot.operation === null ? null : (
+                  <p>Actions become available when the current operation finishes.</p>
+                )}
+                {fresh ? null : <p>Current status must be checked before another action.</p>}
+                {!busy ? null : (
+                  <AsyncStatus as="p" live="polite">
+                    Waiting for CMA to accept the request.
+                  </AsyncStatus>
+                )}
+                {failure === undefined ? null : <Alert tone="error">{failure}</Alert>}
+                {!unconfirmed || busy ? null : (
+                  <AsyncStatus as="p" live="polite">
+                    The {uncertain.action === 'rotateKeys' ? 'key rotation' : uncertain.action}{' '}
+                    outcome is unconfirmed. Refresh status to inspect recorded progress. This page
+                    will not repeat the request automatically.
+                  </AsyncStatus>
+                )}
+                {confirm !== 'rotateKeys' ? null : (
+                  <div className="bots__confirm">
+                    <p>
+                      Replace this Bot’s access keys. CMA updates its connection before revoking the
+                      old keys.
+                    </p>
+                    <div className="bots__actions">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        disabled={busy}
+                        onClick={() => setConfirm(undefined)}
+                      >
+                        Cancel rotation
+                      </Button>
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        disabled={!available}
+                        onClick={() => void run('rotateKeys')}
+                      >
+                        Confirm key rotation
+                      </Button>
+                    </div>
+                  </div>
+                )}
+                <RiskConfirmation
+                  open={confirm === 'delete'}
+                  title={`Delete ${bot.name}`}
+                  description="This removes the Bot’s connection, routes and access. It stops receiving new channel messages. Existing CMA conversations remain retained."
+                  acknowledgeLabel="I understand this Bot connection will be removed."
+                  confirmLabel="Confirm deletion"
+                  busy={busy}
+                  confirmDisabled={!available}
+                  onCancel={() => setConfirm(undefined)}
+                  onConfirm={() => void run('delete')}
+                  failure={failure}
+                />
+              </>
             )}
-            <RiskConfirmation
-              open={confirm === 'delete'}
-              title={`Delete ${bot.name}`}
-              description="This removes the Bot’s connection, routes and access. It stops receiving new channel messages. Existing CMA conversations remain retained."
-              acknowledgeLabel="I understand this Bot connection will be removed."
-              confirmLabel="Confirm deletion"
-              busy={busy}
-              confirmDisabled={!available}
-              onCancel={() => setConfirm(undefined)}
-              onConfirm={() => void run('delete')}
-              failure={failure}
-            />
-          </>
+          </ReadView>
         )}
       </div>
     </section>
