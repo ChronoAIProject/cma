@@ -80,7 +80,8 @@ export function DeletionDialog({
   readonly checkingSignIn?: boolean;
   readonly settlements?: DeletionSettlements;
   readonly getReturnFocus?: () => HTMLElement | null;
-  readonly onClose: () => void;
+  /** `accepted` is true once a response or a status check proved the delete. */
+  readonly onClose: (accepted?: boolean) => void;
 }) {
   const exiting = usePresenceExiting();
   const sessionSignal = useSessionReadSignal();
@@ -471,9 +472,10 @@ export function DeletionDialog({
     autoDelete.current = false;
   };
   const close = () => {
+    const accepted = complete || latestRequest.current.accepted;
     invalidate();
     if (!started || completedRef.current) persist(undefined);
-    onClose();
+    onClose(accepted);
   };
   const abandon = () => {
     const value = latestRequest.current;

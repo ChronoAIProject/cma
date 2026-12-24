@@ -40,7 +40,6 @@ function options(): AgentActionOptions {
     setRequestRevision: vi.fn(),
     applyLive: vi.fn(),
     reload: vi.fn(),
-    refreshDetail: vi.fn(),
     errorMessage: String,
     onIdentityChange: () => false,
     options: { viewerId: 'alice' },

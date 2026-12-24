@@ -74,8 +74,6 @@ async function setup(prepared = false, finishConnections?: () => void) {
     clearActionError: vi.fn(),
     interrupt: vi.fn(),
     approve: vi.fn(),
-    stop: vi.fn(),
-    delete: vi.fn(),
   };
   const draw = (nextController = controller) => (
     <AgentSurface

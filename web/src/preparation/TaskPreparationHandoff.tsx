@@ -1,6 +1,6 @@
 import { useMemo, useState, type RefObject } from 'react';
 import type { AgentLifecycleOperationView, CmaWebClient } from '../api/client';
-import type { AgentController } from '../agent/controllerTypes';
+import type { AgentShell } from '../agent/AgentControllerProvider';
 import type { AgentAccessValue } from '../resources/agentAccess';
 import type { AuthorizedRead } from '../data/authorizedTypes';
 import { usePreparationDisclosure } from './usePreparationDisclosure';
@@ -22,7 +22,7 @@ export function useTaskPreparationHandoff(
   }: {
     readonly accessUncertain: boolean;
     readonly access: AuthorizedRead<AgentAccessValue>;
-    readonly agent: AgentController;
+    readonly agent: AgentShell;
   },
   rootRef: RefObject<HTMLElement | null>,
 ) {
@@ -51,24 +51,23 @@ export function useTaskPreparationHandoff(
     access.status !== 'error' &&
     (access.status !== 'ready' || access.value.detail.access !== 'shared') &&
     !agent.retained;
+  const { detail } = agent;
   const opening =
     canObserve &&
-    (agent.state.status === 'idle' ||
-      agent.state.status === 'loading' ||
-      (agent.state.status === 'ready' && agent.state.detail.id !== agentId));
-  const firstMessage = agent.state.status === 'ready' ? agent.state.detail.firstMessage : undefined;
+    (agent.status === 'idle' ||
+      agent.status === 'loading' ||
+      (detail !== undefined && detail.id !== agentId));
+  const firstMessage = detail?.firstMessage;
   const observingSetup =
     opening ||
-    (agent.state.status === 'ready' &&
-      (agent.state.detail.status === 'starting' ||
-        (firstMessage?.purpose === 'task' && firstMessage.state === 'queued')));
+    detail?.status === 'starting' ||
+    (firstMessage?.purpose === 'task' && firstMessage.state === 'queued');
   const disclosure = usePreparationDisclosure(
     scope,
     rootRef,
     agentId !== undefined && observingSetup,
   );
-  const finished =
-    agent.state.status === 'ready' && agent.state.detail.id === agentId && !observingSetup;
+  const finished = detail !== undefined && detail.id === agentId && !observingSetup;
   if (handoff && (!matchingHandoff || finished)) setHandoff(undefined);
   return {
     retain(operation: AgentLifecycleOperationView, composerHeight?: number) {

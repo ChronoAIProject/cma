@@ -48,7 +48,6 @@ export function useAgentActions({
   setRequestRevision,
   applyLive,
   reload,
-  refreshDetail,
   errorMessage,
   onIdentityChange,
   options,
@@ -517,9 +516,7 @@ export function useAgentActions({
         }
         keys.settle(scope);
         if (!turnControl) options.onHierarchyChange?.();
-        if (name === 'delete') options.onDeleted?.();
-        else if (name === 'stop' && v2 !== undefined) refreshDetail();
-        else if (name !== 'interrupt' || (v2 === undefined && !requireStop)) reload();
+        if (name !== 'interrupt' || (v2 === undefined && !requireStop)) reload();
       } catch (error: unknown) {
         reportFailure(error, controller.signal);
         if (requireStop) throw error;
@@ -545,7 +542,6 @@ export function useAgentActions({
       keys,
       options,
       reload,
-      refreshDetail,
       stateRef,
       v2,
       actionAbortRef,
