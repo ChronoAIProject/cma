@@ -44,6 +44,7 @@ impl AuthState {
             authorization: principal.caller().authorization,
             profile: Profile::default(),
             delegated_credential: Some(token),
+            asserted_person: false,
             binding: Some(principal),
         }))
     }

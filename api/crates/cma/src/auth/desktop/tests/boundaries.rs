@@ -9,6 +9,7 @@ fn request(source: CredentialSource) -> RequestAuth {
         authorization: Authorization::new([Capability::UseOwnSandboxes]),
         profile: Profile::default(),
         delegated_credential: Some(uuid::Uuid::new_v4().to_string()),
+        asserted_person: false,
     }
 }
 

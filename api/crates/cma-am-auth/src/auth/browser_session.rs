@@ -57,6 +57,7 @@ impl AuthState {
                 authorization: Authorization::none(),
                 profile: Profile::default(),
                 delegated_credential: None,
+                asserted_person: false,
             }));
         };
         if state.subject != login.subject {

@@ -114,6 +114,7 @@ impl PeerBrowserClaim {
             authorization: self.authorization.clone(),
             profile: state.profile,
             delegated_credential: Some(credential.to_owned()),
+            asserted_person: false,
         };
         let receipt = PeerBrowserReceipt {
             claim: Arc::new(self),

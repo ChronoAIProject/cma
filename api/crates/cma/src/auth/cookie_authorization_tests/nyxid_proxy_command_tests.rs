@@ -82,6 +82,7 @@ fn context(auth: &AuthState, grant: &ProxyGrant, credential: &str) -> CallerCont
         authorization: grant.authorization.clone(),
         profile: Profile::default(),
         delegated_credential: Some(credential.into()),
+        asserted_person: false,
     })
 }
 

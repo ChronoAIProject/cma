@@ -55,6 +55,7 @@ pub(super) async fn request_for_bearer_use(
                 ),
                 profile: verified.profile.clone(),
                 delegated_credential: Some(token),
+                asserted_person: false,
             })),
             permissions::PermissionEvidence::Inactive => Ok(None),
         },
