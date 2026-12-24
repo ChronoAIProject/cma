@@ -6,6 +6,7 @@ import { expect, it, vi } from 'vitest';
 import { unavailableClient, type CmaWebClient } from '../../api/client';
 import { CmaReadScope } from '../../api/context';
 import type { DocumentView } from '../../api/documents';
+import type { AgentDetail } from '../../api/types';
 import { createQueryClient } from '../queryClient';
 import { defineCommand } from './spec';
 import { useCommand, type Command } from './useCommand';
@@ -16,11 +17,15 @@ import { useCommand, type Command } from './useCommand';
  * exists only once, and a change of a version that somebody else can change, too.
  */
 
-/** It has no value. When it is done, there is nothing left to read. */
+/**
+ * It has no value. The server accepts it before the Agent is gone, and the owner can still read a
+ * deleted Agent. So its status confirms the command. A 404 does not: the Agent may still exist, and
+ * the server gives this answer to everybody who has lost the access to it.
+ */
 const deleteAgent = defineCommand<undefined, void>({
   name: 'test.delete-agent',
   subject: 'Delete Agent',
-  outcome: 'the Agent was deleted',
+  outcome: 'the deletion of the Agent was started',
   shownIn: 'the Agents of this Workspace',
   keyLasts: '24 hours',
   send: (client, agentId, _input, { key, signal }) =>
@@ -28,13 +33,8 @@ const deleteAgent = defineCommand<undefined, void>({
   settle: {
     by: 'lookup',
     find: async (client, agentId, _input, { signal }) => {
-      try {
-        await client.readAgent(agentId, { signal });
-        return undefined;
-      } catch (error) {
-        if (error instanceof ApiError && error.status === 404) return { value: undefined };
-        throw error;
-      }
+      const { status } = await client.readAgent(agentId, { signal });
+      return status === 'deleting' || status === 'deleted' ? { value: undefined } : undefined;
     },
   },
   codes: { final: [] },
@@ -125,20 +125,42 @@ const press = <Input, T>({ current }: Shown<Input, T>, name: 'check' | 'repeat')
     await action();
   });
 
-it('confirms a deletion by the missing Agent', async () => {
+async function deletedWithoutAnswer(answer: () => Promise<Pick<AgentDetail, 'status'>>) {
   const send = vi.fn<CmaWebClient['deleteAgent']>().mockRejectedValueOnce(lost());
-  const readAgent = vi
-    .fn<CmaWebClient['readAgent']>()
-    .mockRejectedValueOnce(new ApiError(404, 'Not found', 'agent_not_found'));
+  const readAgent = vi.fn(answer) as unknown as CmaWebClient['readAgent'];
   const onDone = vi.fn();
   const { result } = renderHook(() => useCommand(deleteAgent, 'agent-1', { onDone }), {
     wrapper: page({ deleteAgent: send, readAgent }),
   });
   await run(result, undefined);
   await press(result, 'check');
-  expect(result.current).toMatchObject({ state: 'done', message: 'The Agent was deleted.' });
-  expect(onDone).toHaveBeenCalledOnce();
   expect(send).toHaveBeenCalledOnce();
+  return { command: result.current, onDone };
+}
+
+it.each(['deleting', 'deleted'] as const)(
+  'confirms a deletion by the status %s',
+  async (status) => {
+    const { command, onDone } = await deletedWithoutAnswer(async () => ({ status }));
+    expect(command).toMatchObject({
+      state: 'done',
+      message: 'The deletion of the Agent was started.',
+    });
+    expect(onDone).toHaveBeenCalledOnce();
+  },
+);
+
+it('does not take an Agent for deleted because this account can no longer read it', async () => {
+  const { command, onDone } = await deletedWithoutAnswer(async () => {
+    throw new ApiError(404, 'Not found', 'agent_not_found');
+  });
+  expect(command).toMatchObject({
+    state: 'uncertain',
+    message:
+      'The status cannot be read, so it is not clear whether the deletion of the Agent was started. Look at the Agents of this Workspace before you start again.',
+    restart: expect.any(Function),
+  });
+  expect(onDone).not.toHaveBeenCalled();
 });
 
 it('hands the only copy of a secret to the next component', async () => {

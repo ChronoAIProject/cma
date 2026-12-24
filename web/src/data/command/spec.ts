@@ -48,6 +48,10 @@ interface Lookup<Input, T> {
    * Returns undefined if there is no result yet. A command that has no value, such as a deletion,
    * confirms its result with `{ value: undefined }`. `since` is the time of the command, so that
    * an older resource with the same name is not taken for the result.
+   *
+   * Let a 404 or 403 pass. It does not confirm a deletion, because the server gives the same answer
+   * to a person who has lost the access. Read a state that says so. If there is none, look in a list
+   * that this person can still read. Without either, nobody can tell, and the page then says so.
    */
   readonly find: (
     client: CmaWebClient,
