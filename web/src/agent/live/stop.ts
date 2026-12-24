@@ -20,6 +20,12 @@ export type StopUnavailable =
 /** How a person continues a saved request. `check` never submits it. */
 export type StopContinuation = 'check' | 'retry';
 
+/**
+ * What a person can ask for. `press` is the Stop button. The desktop takes over while an earlier
+ * request is still on its way, or while the button leaves the next step to another one.
+ */
+export type StopStep = 'press' | 'takeover' | StopContinuation;
+
 /** `withMessage`: the message that interrupts the response carries the Stop. */
 export type StopRequest =
   | { readonly phase: 'ready' }
@@ -38,12 +44,14 @@ export type StopRequest =
   | { readonly phase: 'checking' }
   /** "Try stopping again" is on its way. */
   | { readonly phase: 'retrying' }
-  /** Not accepted as far as this tab knows. Only a person continues, not before `retryAt`. */
+  /** Not accepted as far as this tab knows. Only a person continues. */
   | {
       readonly phase: 'needs_recovery';
       readonly withMessage: boolean;
       readonly action: StopContinuation;
       readonly retryAt?: number;
+      /** The server has named `retryAt`, and that time has not come yet. */
+      readonly waiting?: true;
     }
   /** Accepted, but it never reached the response. A new press sends a new request. */
   | { readonly phase: 'failed' };
@@ -74,8 +82,14 @@ export type StopEvent =
   /** The conversation was read again, so a refusal may be out of date. */
   | { readonly type: 'renewed' }
   | { readonly type: 'rereading'; readonly active: boolean }
-  | { readonly type: 'time' }
-  | { readonly type: 'pressed'; readonly target: StopTarget; readonly withMessage?: boolean }
+  /** Time has passed. `at` is the time of day, which the server's times are compared with. */
+  | { readonly type: 'time'; readonly at: number }
+  | {
+      readonly type: 'pressed';
+      readonly target: StopTarget;
+      readonly withMessage?: boolean;
+      readonly takeover?: boolean;
+    }
   | {
       readonly type: 'continued';
       readonly target: StopTarget;
@@ -167,26 +181,37 @@ function hasFailed(stop: SavedStop, undelivered: readonly string[]): boolean {
 }
 
 /**
- * Whether a person may start this step at the time `now`. One Stop is enough, so nothing repeats
- * a Stop that is on its way. A check sends nothing, and a message still has to be sent.
+ * Whether a person may take this step now. Every button, Escape and `LiveAgent` ask here, so that
+ * what is offered is also taken. One Stop is enough, so nothing repeats one that is on its way.
  */
+export function mayTakeStep(state: StopState, step: StopStep): boolean {
+  if (state.phase === 'unavailable') return false;
+  if (state.phase === 'needs_recovery' && state.waiting) return false;
+  switch (step) {
+    case 'press':
+      return offersPress(state);
+    // It sends no Stop.
+    case 'check':
+      return true;
+    case 'retry':
+    case 'takeover':
+      return state.phase !== 'stopping' || repeatable(state);
+  }
+}
+
+/** Whether the Stop button is the next step, now or once the time that the server named is over. */
+function offersPress(request: StopRequest): boolean {
+  return request.phase === 'ready' || request.phase === 'failed' || repeatable(request);
+}
+
+/** A message still has to be sent, and a request about another response is not held by this one. */
 export function mayRequestStop(
   stop: Stop,
   event: Extract<StopEvent, { type: 'pressed' | 'continued' }>,
-  now: number,
 ): boolean {
   if (event.withMessage || !sameResponse(stop.target, event.target)) return true;
-  const state = stopState(stop);
-  switch (state.phase) {
-    case 'unavailable':
-      return false;
-    case 'needs_recovery':
-      return (state.retryAt ?? 0) <= now;
-    case 'stopping':
-      return repeatable(state) || (event.type === 'continued' && event.action === 'check');
-    default:
-      return true;
-  }
+  const press = event.type === 'pressed' && event.takeover ? 'takeover' : 'press';
+  return mayTakeStep(stopState(stop), event.type === 'continued' ? event.action : press);
 }
 
 /** `now` comes from one steady clock. It measures how long an accepted Stop has waited. */
@@ -208,6 +233,10 @@ export function changeStop(stop: Stop, event: StopEvent, now: number): Stop {
         ? stop
         : { ...stop, rereading: event.active };
     case 'time':
+      if (stop.request.phase === 'needs_recovery')
+        return stop.request.waiting && (stop.request.retryAt ?? 0) <= event.at
+          ? withRequest(stop, { ...stop.request, waiting: undefined })
+          : stop;
       return stop.request.phase === 'stopping' &&
         !stop.request.withMessage &&
         now - stop.request.since >= STOP_OVERDUE_MS
@@ -240,7 +269,7 @@ function changeRequest(
       // A request of this page reports its own end.
       return ['sending', 'checking', 'retrying'].includes(request.phase)
         ? stop
-        : known(stop, event.saved, now);
+        : known(stop, event.saved, now, waitsUntil(request));
     case 'settled': {
       const { refused } = event;
       return known(refused ? { ...stop, refused } : stop, event.saved, now, event.retryAt);
@@ -296,6 +325,8 @@ function known(stop: Stop, saved: readonly SavedStop[] = [], now: number, retryA
       withMessage: !failed && current?.withMessage === true,
       action: current?.state === 'unanswered' ? 'check' : 'retry',
       retryAt: waitUntil,
+      // The clock ends this, also at once.
+      waiting: waitUntil === undefined ? undefined : true,
     });
   if (current) return withRequest(stop, notDelivered(current));
   return request.phase === 'failed' ? stop : withRequest(stop, readyStop);
@@ -304,6 +335,11 @@ function known(stop: Stop, saved: readonly SavedStop[] = [], now: number, retryA
 /** A message has its own notice, so the response can be stopped as before. */
 function notDelivered({ withMessage }: { readonly withMessage?: boolean }): StopRequest {
   return withMessage ? readyStop : { phase: 'failed' };
+}
+
+/** The records do not have every time that the server has named. */
+function waitsUntil(request: StopRequest): number | undefined {
+  return request.phase === 'needs_recovery' && request.waiting ? request.retryAt : undefined;
 }
 
 function latest(left: number | undefined, right: number | undefined): number | undefined {
@@ -357,11 +393,7 @@ export function stopState({ target, request, ...stop }: Stop): StopState {
   if (!blocked) return stop.rereading ? whileRereading(request) : request;
   // Without access nothing about the request may be shown or done. Other reasons only
   // prevent a new press, so a request already made stays visible.
-  return blocked === 'checking-access' ||
-    blocked === 'denied' ||
-    request.phase === 'ready' ||
-    request.phase === 'failed' ||
-    repeatable(request)
+  return blocked === 'checking-access' || blocked === 'denied' || offersPress(request)
     ? unavailable[blocked]
     : stop.rereading
       ? whileRereading(request)
@@ -386,6 +418,8 @@ export interface StopView {
     readonly action: StopAction;
     readonly label: 'Check status' | 'Try stopping again';
     readonly retryAt?: number;
+    /** Not before `retryAt`. */
+    readonly waiting?: boolean;
     /** This step is on its way, so it cannot be asked for again. */
     readonly working?: boolean;
   };
@@ -402,13 +436,11 @@ const reasons: Record<StopUnavailable, string | undefined> = {
 };
 const button = {
   label: 'Stop response',
-  enabled: false,
   inProgress: false,
   atReply: false,
 } as const;
 const stopping = {
   label: 'Stopping response',
-  enabled: false,
   inProgress: true,
   buttonText: 'Stopping…',
   atReply: true,
@@ -418,11 +450,15 @@ const reload = ({ rereading }: { readonly rereading?: true }) =>
 
 /** `replyConfirmed` is false while the page cannot tell whether the reply still runs. */
 export function stopView(state: StopState, replyConfirmed = true): StopView {
+  return { ...describe(state, replyConfirmed), enabled: mayTakeStep(state, 'press') };
+}
+
+function describe(state: StopState, replyConfirmed: boolean): Omit<StopView, 'enabled'> {
   switch (state.phase) {
     case 'unavailable':
       return { ...button, text: reasons[state.reason] };
     case 'ready':
-      return { ...button, enabled: true };
+      return button;
     case 'sending':
       return { ...stopping, text: 'Stopping…' };
     case 'stopping':
@@ -434,7 +470,7 @@ export function stopView(state: StopState, replyConfirmed = true): StopView {
         };
       if (!state.overdue) return { ...stopping, text: 'Stopping…' };
       return {
-        ...(repeatable(state) ? { ...button, enabled: true, atReply: true } : stopping),
+        ...(repeatable(state) ? { ...button, atReply: true } : stopping),
         text: 'Interruption is not confirmed yet.',
         next: reload(state),
       };
@@ -455,12 +491,12 @@ export function stopView(state: StopState, replyConfirmed = true): StopView {
               action: state.action,
               label: state.action === 'check' ? 'Check status' : 'Try stopping again',
               retryAt: state.retryAt,
+              waiting: !mayTakeStep(state, state.action),
             },
       };
     case 'failed':
       return {
         ...button,
-        enabled: true,
         text: 'The Stop request could not be delivered.',
         atReply: true,
         next: reload(state),

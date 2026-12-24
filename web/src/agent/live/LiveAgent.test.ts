@@ -77,7 +77,7 @@ describe('snapshot', () => {
     agent.subscribe(changed);
     const first = agent.snapshot();
     agent.update((state) => state);
-    agent.report({ type: 'time' });
+    agent.report({ type: 'time', at: Date.now() });
     agent.report({ type: 'pressed', target: { ...target, responseId: 'resp_9' } });
     expect(agent.snapshot()).toBe(first);
     expect(changed).not.toHaveBeenCalled();
@@ -190,12 +190,39 @@ describe('Stop', () => {
   it('lets only the newest request report its end', () => {
     const { agent } = open(ready());
     const first = agent.requestStop({ type: 'pressed', target })!;
-    const second = agent.requestStop({ type: 'pressed', target })!;
+    const second = agent.requestStop({ type: 'pressed', target, takeover: true })!;
     first({});
     expect(phase(agent)).toBe('sending');
     second({ saved: [{ state: 'repeatable' }] });
     first({ saved: accepted });
     expect(phase(agent)).toBe('needs_recovery');
+  });
+
+  it('offers the next step by itself once the time that the server has named is over', () => {
+    const { agent, close } = open(ready());
+    const again = { type: 'continued', target, action: 'retry' } as const;
+    const refuse = (seconds: number) =>
+      agent.requestStop({ type: 'pressed', target, takeover: true })!({
+        retryAt: Date.now() + seconds * 1000,
+      });
+    refuse(5);
+    const changed = vi.fn();
+    agent.subscribe(changed);
+    vi.advanceTimersByTime(4999);
+    expect(agent.snapshot().stop).toMatchObject({ phase: 'needs_recovery', waiting: true });
+    expect(agent.requestStop(again)).toBeUndefined();
+    expect(changed).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(changed).toHaveBeenCalledOnce();
+    expect(agent.snapshot().stop).toMatchObject({ phase: 'needs_recovery', waiting: undefined });
+
+    // The time goes on while another Agent is open.
+    refuse(5);
+    close();
+    vi.advanceTimersByTime(5000);
+    agent.start();
+    vi.advanceTimersByTime(0);
+    expect(agent.requestStop(again)).toBeTypeOf('function');
   });
 
   it('answers a press with nothing while a Stop is on its way', () => {

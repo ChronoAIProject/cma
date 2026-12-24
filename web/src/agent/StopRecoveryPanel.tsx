@@ -1,6 +1,5 @@
 import { useClock } from '../ui/useClock';
 import { Button } from '../ui/Button';
-import { useRetryCooldown } from '../ui/useRetryCooldown';
 import { AgentRequestCooldownNotice } from './agentRequestCooldown';
 import type { AgentController } from './controllerTypes';
 import { stopView, stopWaitText, type StopState } from './live';
@@ -17,7 +16,7 @@ export function StopRecoveryPanel({
   readonly onContinue?: AgentController['continueStop'];
 }) {
   const next = stop.phase === 'needs_recovery' ? stopView(stop).next : undefined;
-  const waiting = useRetryCooldown(next?.retryAt);
+  const waiting = next?.waiting ?? false;
   const now = useClock(waiting);
   if (!next) return null;
   const { action, label, retryAt } = next;

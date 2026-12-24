@@ -92,7 +92,9 @@ export function useStopCommands({
       return 'over';
     const session = current.v2;
     const end = live.requestStop(
-      action === 'press' ? { type: 'pressed', target } : { type: 'continued', target, action },
+      action === 'press'
+        ? { type: 'pressed', target, takeover }
+        : { type: 'continued', target, action },
       () => {
         controller.abort();
         release();

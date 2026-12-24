@@ -200,6 +200,7 @@ describe('a press while the server asked to wait', () => {
       withMessage: false,
       action: 'retry',
       retryAt: expect.any(Number),
+      waiting: true,
     };
     const first = await stop();
     expect(first).toEqual(waiting);

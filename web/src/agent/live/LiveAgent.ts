@@ -10,6 +10,7 @@ import { connect } from '../transport/connect';
 import { stopHindrance } from '../controlReadiness';
 import { retainTerminalProjections } from '../transport/terminalTiming';
 import { ActionWatch, type ActionProblem } from './actionWatch';
+import { LONGEST_TIMER_MS } from './dueRead';
 import type { StreamState } from './following';
 import { notPrepared, type PreparationView, type ReadSandboxEvents } from './preparation';
 import { Reading, type Access, type Connect } from './reading';
@@ -26,6 +27,7 @@ import {
   type Stop,
   type StopEvent,
   type StopRefusal,
+  type StopRequest,
   type StopState,
   type StopTarget,
 } from './stop';
@@ -88,7 +90,8 @@ export class LiveAgent {
   private suspended = false;
   /** The page has taken its access away and has not confirmed it again. */
   private away = false;
-  private overdueAt?: number;
+  /** The request that the timer belongs to. */
+  private timed?: StopRequest;
   private timer?: ReturnType<typeof setTimeout>;
   private readonly listeners = new Set<() => void>();
   private readonly reading?: Reading;
@@ -247,7 +250,7 @@ export class LiveAgent {
     event: Extract<StopEvent, { type: 'pressed' | 'continued' }>,
     responseEnded?: () => void,
   ): ((end: StopEnd) => void) | undefined {
-    return this.open && mayRequestStop(this.facts, event, Date.now())
+    return this.open && mayRequestStop(this.facts, event)
       ? this.beginRequest({ event, responseEnded })
       : undefined;
   }
@@ -303,7 +306,10 @@ export class LiveAgent {
   }
 
   private change(event: StopEvent) {
-    this.facts = changeStop(this.facts, event, performance.now());
+    const now = performance.now();
+    const facts = changeStop(this.facts, event, now);
+    // What is saved can name a time that is already over.
+    this.facts = changeStop(facts, { type: 'time', at: Date.now() }, now);
   }
 
   private publish(change: Partial<LiveAgentSnapshot>) {
@@ -319,25 +325,33 @@ export class LiveAgent {
     for (const listener of [...this.listeners]) listener();
   }
 
-  /** The only clock of Stop. It runs while an accepted request waits for the response to end. */
+  /**
+   * The only clock of Stop. It runs while an accepted request waits for the response to end, and
+   * until the time that the server has named for the next request.
+   */
   private watchTime() {
     const { request } = this.facts;
-    const due =
-      this.open && request.phase === 'stopping' && !request.overdue && !request.withMessage
-        ? request.since + STOP_OVERDUE_MS
-        : undefined;
-    if (due === this.overdueAt) return;
+    if (this.timed === (this.open ? request : undefined)) return;
     clearTimeout(this.timer);
-    this.overdueAt = due;
-    if (due === undefined) return;
+    this.timed = this.open ? request : undefined;
+    const left = this.open ? timeLeft(request) : undefined;
+    if (left === undefined) return;
     this.timer = setTimeout(
       () => {
-        this.overdueAt = undefined;
-        this.report({ type: 'time' });
+        this.timed = undefined;
+        this.report({ type: 'time', at: Date.now() });
       },
-      Math.max(0, due - performance.now()),
+      Math.min(Math.max(0, left), LONGEST_TIMER_MS),
     );
   }
+}
+
+/** How long this request stays as it is if nothing but time passes. */
+function timeLeft(request: StopRequest): number | undefined {
+  if (request.phase === 'needs_recovery' && request.waiting)
+    return (request.retryAt ?? 0) - Date.now();
+  if (request.phase === 'stopping' && !request.overdue && !request.withMessage)
+    return request.since + STOP_OVERDUE_MS - performance.now();
 }
 
 function isClosed(
