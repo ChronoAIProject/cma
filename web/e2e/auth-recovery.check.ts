@@ -3,6 +3,7 @@ import { writeFile } from 'node:fs/promises';
 import { ReplicaFixture } from './replica-recovery.fixture';
 import { binding } from './agent-v2.fixture';
 import {
+  checkStop,
   input as message,
   recoverMessage,
   retryStop,
@@ -114,7 +115,8 @@ for (const action of ['send', 'cancel'] as const) {
         const input = message(page);
         const stop = stopButton(page);
         const stopping = stoppingButton(page);
-        const recover = action === 'send' ? recoverMessage(page) : retryStop(page);
+        const recoverStop = phase === 'confirmation' ? checkStop(page) : retryStop(page);
+        const recover = action === 'send' ? recoverMessage(page) : recoverStop;
         await expect(input).toBeVisible();
         await expect.poll(() => fixture.streams.size).toBe(1);
         if (action === 'send') await input.fill('Auth recovery request');
