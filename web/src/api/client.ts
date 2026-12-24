@@ -30,7 +30,7 @@ import type {
 import type { ResourceViewsClient } from '../resources/client';
 import type { BotClient } from '../bots/model';
 import type { createAgentTransport } from '../agent/transport/client';
-import type { ConnectionTarget } from '../connections/client';
+import type { ConnectionTarget } from './connectionTarget';
 import type { AgentFilesClient } from './agentFiles';
 import type { AgentBrowserClient, AgentBrowserControlClient } from '@cma/client';
 import type { DocumentsClient } from './documents';

@@ -10,7 +10,7 @@ import {
 } from '@cma/client';
 import { AgentLifecycleCreateError } from './client';
 import type { AgentLifecycleConnectionRequired, CmaWebClient, ReadOptions } from './client';
-import { isConnectionTarget } from '../connections/client';
+import { isConnectionTarget } from './connectionTarget';
 import type { ProfileReference } from './types';
 import { agentDetail, runtimeUpdate, sandboxDetail, sandboxSummary } from './rest/hierarchy';
 import { createAgentTransport, type AgentTransportOptions } from '../agent/transport/client';
