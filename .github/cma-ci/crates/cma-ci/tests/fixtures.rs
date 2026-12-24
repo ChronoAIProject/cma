@@ -7,12 +7,13 @@ use std::{
     process::{Command, Output},
 };
 
+const POLICY: &str = ".github/cma-ci/policy/architecture.toml";
+
 struct Fixture(PathBuf);
 impl Fixture {
     fn new(case: &str) -> Self {
         let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
             .join(format!("{case}-{}", std::process::id()));
-        fs::create_dir_all(dir.join("api")).unwrap();
         let f = Self(dir);
         f.write(
             "api/Cargo.toml",
@@ -36,7 +37,6 @@ other = { package = "provider", path = "provider" }
         f
     }
     fn package(&self, path: &str, name: &str, deps: &str) {
-        fs::create_dir_all(self.0.join(path).join("src")).unwrap();
         self.write(&format!("{path}/src/lib.rs"), "");
         self.write(
             &format!("{path}/Cargo.toml"),
@@ -44,7 +44,9 @@ other = { package = "provider", path = "provider" }
         );
     }
     fn write(&self, path: &str, text: &str) {
-        fs::write(self.0.join(path), text).unwrap();
+        let path = self.0.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
     }
     fn policy(&self, layer: &str, complete: bool) {
         let mut data = format!(
@@ -74,7 +76,7 @@ allow = []
         if !complete {
             data.truncate(data.rfind("[[packages]]").unwrap());
         }
-        self.write("policy.toml", &data);
+        self.write(POLICY, &data);
     }
     fn lock(&self, dep: &str, reverse: bool) {
         let mut data=format!("version = 4\n\n[[package]]\nname = \"caller\"\nversion = \"1.0.0\"\ndependencies = [{dep:?}]\n\n[[package]]\nname = \"provider\"\nversion = \"1.0.0\"\n");
@@ -96,8 +98,6 @@ allow = []
                 mode,
                 "--workspace",
                 "api",
-                "--policy",
-                "policy.toml",
                 "--format",
                 "json",
             ])
@@ -223,7 +223,7 @@ fn both_modes_refuse_missing_coverage_or_unreadable_input() {
     f.policy("core", true);
     f.write("api/Cargo.lock", "version = 4\n");
     assert!(f.run("report", 2).stdout.is_empty());
-    f.write("policy.toml", "schema_version = invalid");
+    f.write(POLICY, "schema_version = invalid");
     assert!(f.run("check", 2).stdout.is_empty());
 }
 

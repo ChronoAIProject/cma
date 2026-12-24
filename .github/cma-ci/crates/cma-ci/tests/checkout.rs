@@ -41,6 +41,21 @@ fn compare_report_with_independent_cargo_metadata() {
                 "json",
             ]),
     );
+    let workflow_report = json(
+        Command::new(env!("CARGO_BIN_EXE_cma-ci"))
+            .current_dir(root.join(".github/cma-ci"))
+            .args([
+                "architecture",
+                "report",
+                "--workspace",
+                "../../api",
+                "--policy",
+                "policy/architecture.toml",
+                "--format",
+                "json",
+            ]),
+    );
+    assert_eq!(report, workflow_report);
     let api = root.join("api");
     let read = |extra: &[&str]| {
         json(

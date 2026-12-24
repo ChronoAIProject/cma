@@ -99,7 +99,8 @@ fn run() -> Result<ExitCode, String> {
         .ok_or(USAGE)?
         .canonicalize()
         .map_err(|e| format!("workspace: {e}"))?;
-    let policy_file = policy.unwrap_or_else(|| root.join("../config/architecture/crates.toml"));
+    let policy_file =
+        policy.unwrap_or_else(|| root.join("../.github/cma-ci/policy/architecture.toml"));
     let input = fs::read_to_string(&policy_file)
         .map_err(|e| format!("cannot read architecture policy: {e}"))?;
     let policy: Policy =
