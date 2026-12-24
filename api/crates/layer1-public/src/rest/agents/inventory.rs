@@ -26,6 +26,9 @@ use crate::{
     AuthenticatedCaller,
 };
 
+mod to_cma_account;
+pub use to_cma_account::PersonalAgentInventory;
+
 const DEFAULT_PAGE_LIMIT: u16 = 200;
 
 #[derive(Debug, Deserialize, utoipa::IntoParams)]
@@ -69,17 +72,6 @@ impl AgentPageParams {
             page,
         ))
     }
-}
-
-/// Durable personal Agent inventory without any runtime service dependency.
-#[async_trait::async_trait]
-pub trait PersonalAgentInventory: Send + Sync {
-    async fn list(
-        &self,
-        caller: &Caller,
-        query: &AgentListQuery,
-        page: &PageRequest,
-    ) -> Result<Page<AgentInventoryItem>, AgentReadError>;
 }
 
 pub fn personal_agent_inventory_router(inventory: Arc<dyn PersonalAgentInventory>) -> Router {

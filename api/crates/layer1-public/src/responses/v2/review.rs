@@ -5,13 +5,10 @@ use layer2_core::sandbox::{
     AgentEventStreamAuthorization,
 };
 
-pub(super) const CODE: &str = "response_review_required";
-pub(super) const MESSAGE: &str =
-    "Needs review. Contact your CMA administrator about this response.";
-
-pub(super) fn conflict() -> Response {
-    error::error(StatusCode::CONFLICT, CODE, MESSAGE, None)
-}
+mod to_cma_conversation_service;
+pub(super) use to_cma_conversation_service::conflict;
+pub(super) use to_cma_conversation_service::CODE;
+pub(super) use to_cma_conversation_service::MESSAGE;
 
 pub(super) async fn check(
     state: &ResponsesV2State,

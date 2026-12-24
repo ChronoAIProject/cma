@@ -1,6 +1,10 @@
 use super::{cursor, error::Error, shapes::EventItem, AgentV2State};
 use layer2_core::sandbox::{AgentEventStreamAuthorization, AgentReplayWindow};
 
+mod to_cma_api_rest;
+pub(crate) use to_cma_api_rest::preference;
+pub(crate) use to_cma_api_rest::tool_exit_codes;
+
 pub(super) const MAX_BYTES: usize = 4 * 1024 * 1024;
 
 pub(super) struct Preferences {
@@ -129,20 +133,6 @@ pub(super) fn tool_output(headers: &axum::http::HeaderMap) -> bool {
     preference(headers, "cma-tool-output")
 }
 
-pub(crate) fn tool_exit_codes(headers: &axum::http::HeaderMap) -> bool {
-    preference(headers, "cma-tool-exit-codes")
-}
-
 pub(super) fn retained_output(headers: &axum::http::HeaderMap) -> bool {
     preference(headers, "cma-retained-output")
-}
-
-pub(crate) fn preference(headers: &axum::http::HeaderMap, requested: &str) -> bool {
-    headers.get_all("prefer").iter().any(|value| {
-        value.to_str().is_ok_and(|value| {
-            value
-                .split(',')
-                .any(|token| token.trim().eq_ignore_ascii_case(requested))
-        })
-    })
 }

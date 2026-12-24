@@ -1,6 +1,9 @@
 use layer2_core::sandbox::agent_io::AgentEventKind;
 use serde::Serialize;
 
+mod to_cma_api_rest;
+pub(super) use to_cma_api_rest::ResponseBinding;
+
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub(super) struct EventItem {
     /// Present only with Prefer: cma-retained-output on a private-prefix failure.
@@ -15,23 +18,6 @@ pub(super) struct EventItem {
     /// Present only for verified steering input when Prefer: cma-message-bindings is requested.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message_command_id: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
-pub(super) struct ResponseBinding {
-    pub command_id: String,
-    pub response_id: String,
-    pub turn_sequence: u64,
-}
-
-impl From<layer2_core::sandbox::AgentResponseBinding> for ResponseBinding {
-    fn from(value: layer2_core::sandbox::AgentResponseBinding) -> Self {
-        Self {
-            command_id: value.command_id.to_string(),
-            response_id: value.response_id.to_string(),
-            turn_sequence: value.turn_sequence,
-        }
-    }
 }
 
 #[derive(Serialize, utoipa::ToSchema)]

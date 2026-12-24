@@ -1,6 +1,9 @@
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
+mod to_cma_connections;
+pub use to_cma_connections::SandboxProfileReference;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ProfileVisibilityValue {
@@ -128,13 +131,6 @@ pub struct AgentProfileReference {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema, Default)]
 #[serde(deny_unknown_fields)]
 pub struct WorkspaceProfileReference {
-    pub id: String,
-    pub revision: u32,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema, Default)]
-#[serde(deny_unknown_fields)]
-pub struct SandboxProfileReference {
     pub id: String,
     pub revision: u32,
 }

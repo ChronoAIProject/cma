@@ -11,18 +11,10 @@ use utoipa::ToSchema;
 
 use super::PROBLEM_BASE;
 
-pub(super) const SANDBOX_CREDENTIAL_SETUP_DETAIL: &str = "Sign in to CMA through /auth/login with this same account to authorize renewable Sandbox credentials. For keyed operations, retry this refused command with a new Idempotency-Key after sign-in succeeds.";
+mod to_cma_auth;
+pub use to_cma_auth::ProblemDocument;
 
-/// RFC 9457 problem details returned by REST refusals.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
-pub struct ProblemDocument {
-    #[serde(rename = "type")]
-    pub problem_type: String,
-    pub title: String,
-    pub status: u16,
-    pub detail: String,
-    pub code: String,
-}
+pub(super) const SANDBOX_CREDENTIAL_SETUP_DETAIL: &str = "Sign in to CMA through /auth/login with this same account to authorize renewable Sandbox credentials. For keyed operations, retry this refused command with a new Idempotency-Key after sign-in succeeds.";
 
 pub(crate) fn problem_document(
     status: StatusCode,

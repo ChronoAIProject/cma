@@ -9,6 +9,9 @@ use std::{
     task::{Context, Poll as TaskPoll},
 };
 
+mod to_cma_conversation_service;
+pub use to_cma_conversation_service::ContractKind;
+
 #[derive(Clone, Copy)]
 pub(crate) enum Kind {
     Agui,
@@ -68,23 +71,6 @@ fn increment(counter: &AtomicU64) {
     let _ = counter.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| {
         Some(v.saturating_add(1))
     });
-}
-
-/// The protocol paths covered by semantic close observations in this slice.
-#[derive(Clone, Copy, Debug)]
-pub enum ContractKind {
-    Agui,
-    Responses,
-    ResponsesV2,
-}
-impl ContractKind {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Agui => "agui",
-            Self::Responses => "responses",
-            Self::ResponsesV2 => "responses_v2",
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -10,6 +10,9 @@ use zeroize::Zeroize;
 
 use crate::rest::{problem_document, problem_response};
 
+mod to_cma_auth;
+pub use to_cma_auth::DelegatedCredential;
+
 /// Additional authentication scope established by trusted middleware.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AuthMethod {
@@ -81,36 +84,6 @@ where
             .get::<AuthenticatedSubject>()
             .cloned()
             .ok_or(NotAuthenticated)
-    }
-}
-
-/// A credential delegated for exactly one outbound request.
-#[derive(Clone)]
-pub struct DelegatedCredential(String);
-
-impl DelegatedCredential {
-    pub fn new(value: String) -> Self {
-        Self(value)
-    }
-
-    pub fn value(&self) -> &str {
-        &self.0
-    }
-
-    pub fn into_value(mut self) -> String {
-        std::mem::take(&mut self.0)
-    }
-}
-
-impl std::fmt::Debug for DelegatedCredential {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "DelegatedCredential(<redacted {} bytes>)", self.0.len())
-    }
-}
-
-impl Drop for DelegatedCredential {
-    fn drop(&mut self) {
-        self.0.zeroize();
     }
 }
 
