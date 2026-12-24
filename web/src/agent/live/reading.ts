@@ -99,14 +99,17 @@ export class Reading {
 
   /** Without access everything stops and nothing is lost. It goes on once there is access again. */
   permit(access: Access | undefined) {
+    const state = this.owner.state();
     if (access && !sameVisit(access, this.visit)) {
       // What was started with other rights, or for another place, ends first.
       this.allow(undefined);
       this.visit = access;
-      const state = this.owner.state();
       // An incomplete history already has its own waiting time.
       if (!(isReady(state) && state.historyUnavailable && this.opening.owed))
         this.opening.request(agentReadRetryAt(state));
+    } else if (access && !this.access && state.status === 'error' && !this.opening.owed) {
+      // The reason may be gone when a person comes back, and nothing else would try again.
+      this.opening.request();
     }
     this.allow(access);
   }

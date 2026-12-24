@@ -257,6 +257,31 @@ it.each([
   h.close();
 });
 
+it.each([
+  ['access is refused', new ApiError(403, 'Forbidden', 'forbidden')],
+  ['the Agent is not there', new ApiError(404, 'Not found', 'agent_not_found')],
+  ['the account has changed', new IdentityChangedError()],
+])('tries once more when a person comes back after %s', async (_, refusal) => {
+  const h = open();
+  await advance();
+  h.loads[0]!.answer.reject(refusal);
+  await advance(60_000);
+  expect(h.state()).toMatchObject({ status: 'error' });
+  expect(h.load).toHaveBeenCalledOnce();
+  h.live.permit({ ...confirmed, checking: true });
+  h.live.permit(confirmed);
+  await advance();
+  expect(h.load).toHaveBeenCalledOnce();
+  h.live.permit(undefined);
+  h.live.permit(confirmed);
+  await advance();
+  expect(h.load).toHaveBeenCalledTimes(2);
+  h.loads[1]!.answer.resolve(loaded('First'));
+  await advance();
+  expect(h.texts()).toEqual(['First']);
+  h.close();
+});
+
 it.each([403, 404])('starts from nothing when the details are refused with %i', async (status) => {
   const h = await opened();
   h.readDetails.mockRejectedValueOnce(new ApiError(status, 'Refused', 'refused'));
