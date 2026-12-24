@@ -23,15 +23,13 @@ pub use activity_coverage::{ActivityPage, ActivityRetention};
 pub use activity_detail::{ActivityDetail, DetailKey};
 pub use authz::{Authorization, Caller, Capability};
 pub use clock::{rfc3339_at, seconds_from_rfc3339};
-pub use directory::{
-    DirectoryQuery, PublicIdentity, RegisteredUser, UserDirectory, UserDirectoryStore,
-};
+pub use directory::{DirectoryQuery, PublicIdentity, RegisteredUser};
 pub use error::CoreError;
 pub use ids::{
     AgentId, AgentProfileId, LaunchId, SandboxId, SandboxProfileId, ServiceHandoffId, ServiceId,
     SkillId, SubjectId, WorkspaceId, WorkspaceProfileId, WorktreeId, DELETED_ACCOUNT_SUBJECT,
 };
-pub use operation::{OperationClaim, OperationReservation, OperationStore, StoreError};
+pub use operation::{OperationClaim, OperationReservation, StoreError};
 pub use operation_keys::{
     ingress_payload_digest, pool_shard_id, sandbox_shard_id, CompensationDebtKind, DerivedOpKey,
     DeterministicKeyTree, OutboxStatus, SHARD_BUCKET_COUNT,
