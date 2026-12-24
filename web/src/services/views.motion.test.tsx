@@ -92,7 +92,7 @@ it('fades a retained Event Gateway on re-entry while preserving its form and avo
   chooseService('Agent Manager');
   const confirmation = await screen.findByRole('dialog', { name: 'Leave without saving?' });
   fireEvent.click(within(confirmation).getByRole('button', { name: 'Leave without saving' }));
-  await screen.findByRole('heading', { name: 'Welcome to CMA' });
+  await screen.findByRole('heading', { name: /^Good (morning|afternoon|evening)\.$/ });
   expect(field).not.toBeVisible();
   expect(screen.queryByRole('link', { name: /^Image Manager/ })).not.toBeInTheDocument();
   chooseService('Event Gateway');

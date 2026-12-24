@@ -223,6 +223,7 @@ it('gives a new command after a refusal', async () => {
     subject: 'Note',
     state: 'refused',
     code: 'note_too_long',
+    details: {},
     input: 'Too long',
     message: 'Shorten the note.',
     run: expect.any(Function),

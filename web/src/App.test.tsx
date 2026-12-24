@@ -37,7 +37,7 @@ describe('the retained application shell', () => {
         <App />
       </AuthContextProvider>,
     );
-    expect(await screen.findByRole('heading', { name: 'Welcome to CMA' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Give it a job.' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /account menu/i })).toBeInTheDocument();
   });
 
@@ -56,7 +56,7 @@ describe('the retained application shell', () => {
         <App />
       </AuthContextProvider>,
     );
-    expect(await screen.findByRole('heading', { name: 'Welcome to CMA' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Give it a job.' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Get Started' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Hide navigation' })).toHaveAttribute(
       'aria-expanded',
