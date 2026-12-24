@@ -30,7 +30,8 @@ it('holds only a random value', () => {
   expect(localStorage.getItem(KEY)).toMatch(new RegExp(`^${UUID}$`));
   publishSignOutNotice();
   expect(currentSignIn()).toMatch(new RegExp(`^${UUID}/${UUID}$`));
-  expect(Object.keys(localStorage).sort()).toEqual([KEY, SIGN_OUT_NOTICE_KEY].sort());
+  const keys = Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index));
+  expect(keys.sort()).toEqual([KEY, SIGN_OUT_NOTICE_KEY].sort());
   sessionStorage.removeItem('cma:task-viewer');
 });
 
@@ -54,7 +55,7 @@ it('changes when a tab with an older version signs out', () => {
 });
 
 it('counts a reload as another sign-in while the browser refuses storage', async () => {
-  vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+  vi.spyOn(localStorage, 'getItem').mockImplementation(() => {
     throw new DOMException('Storage is not available', 'SecurityError');
   });
   const signIn = currentSignIn();
@@ -63,7 +64,7 @@ it('counts a reload as another sign-in while the browser refuses storage', async
 });
 
 it('counts a reload as another sign-in while the storage is full', async () => {
-  vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+  vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
     throw new DOMException('Full', 'QuotaExceededError');
   });
   const signIn = currentSignIn();

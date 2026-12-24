@@ -153,7 +153,7 @@ it.each(lost)('takes over an unanswered %s from before the update, once', (...gi
 it('leaves an accepted message to the server, which lists it', () => {
   const journal = earlierVersion();
   const { key } = journal.retain(text);
-  journal.accepted(key, 'response-1', 'command-1');
+  journal.accepted(key, { responseId: 'response-1', commandId: 'command-1' });
   expect(open().read()).toEqual(empty);
 });
 
