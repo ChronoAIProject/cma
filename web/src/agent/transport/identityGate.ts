@@ -4,6 +4,8 @@ export type CurrentUser = (
     readonly requireLatest?: boolean;
     /** A person asked. Only a wait the server named may hold this check back. */
     readonly manual?: boolean;
+    /** Nobody waits for what this check is for, so it holds up no other one. */
+    readonly background?: boolean;
   },
 ) => Promise<string | undefined>;
 
@@ -18,6 +20,8 @@ interface Batch {
   readonly subscribers: Set<Subscriber>;
   /** One of the callers acts for a person. */
   manual: boolean;
+  /** None of the callers may hold up another check. */
+  background: boolean;
 }
 
 const counts = { requests: 0, joined: 0, handoffs: 0 };
@@ -43,17 +47,21 @@ export function createIdentityHandoff(enabled = IDENTITY_HANDOFF_ENABLED) {
   };
 }
 
-/** One in-flight read and one queued batch; completed authority is never cached. */
+/**
+ * One in-flight read and one queued batch; completed authority is never cached. A background read
+ * comes on top: the next batch starts beside it, unless that one is in the background as well.
+ */
 export function createIdentityGate(currentUser: CurrentUser) {
-  let running: Batch | undefined;
+  const running = new Set<Batch>();
   let queued: Batch | undefined;
 
   const start = () => {
-    if (running !== undefined || queued === undefined) return;
     const batch = queued;
+    if (batch === undefined) return;
+    if ([...running].some(({ background }) => batch.background || !background)) return;
     queued = undefined;
     if (batch.subscribers.size === 0) return;
-    running = batch;
+    running.add(batch);
     counts.requests += 1;
     const settle = (complete: (subscriber: Subscriber) => void) => {
       for (const subscriber of batch.subscribers) {
@@ -61,7 +69,7 @@ export function createIdentityGate(currentUser: CurrentUser) {
         complete(subscriber);
       }
       batch.subscribers.clear();
-      running = undefined;
+      running.delete(batch);
       // Start only after queued callers have registered. No caller can join a
       // request that began before its own check, even when results resolve fast.
       queueMicrotask(start);
@@ -79,14 +87,15 @@ export function createIdentityGate(currentUser: CurrentUser) {
   return {
     check(
       signal?: AbortSignal,
-      { manual = false }: { readonly manual?: boolean } = {},
+      { manual = false, background = false }: Parameters<CurrentUser>[1] = {},
     ): Promise<string | undefined> {
       if (signal?.aborted) return Promise.reject(signal.reason);
       if (queued === undefined)
-        queued = { request: new AbortController(), subscribers: new Set(), manual };
+        queued = { request: new AbortController(), subscribers: new Set(), manual, background };
       else counts.joined += 1;
       const batch = queued;
       batch.manual ||= manual;
+      batch.background &&= background;
       const result = new Promise<string | undefined>((resolve, reject) => {
         const subscriber: Subscriber = {
           resolve,

@@ -60,6 +60,46 @@ it('queues callers arriving during a read and never returns an older proof to th
   expect(await Promise.all(later)).toEqual(['bob', 'bob']);
 });
 
+it('lets a check start beside one in the background, and joins them where it can', async () => {
+  const reads = [deferred(), deferred(), deferred()];
+  let begun = 0;
+  const current = vi.fn<CurrentUser>(() => reads[begun++]!.promise);
+  const gate = createIdentityGate(current);
+  const inTheBackground = () => gate.check(undefined, { background: true });
+  const list = inTheBackground();
+  await Promise.resolve();
+  const reviews = inTheBackground();
+  await Promise.resolve();
+  expect(current).toHaveBeenCalledOnce();
+  // This one waits for neither, and takes the waiting one along.
+  const stream = gate.check();
+  await Promise.resolve();
+  expect(current).toHaveBeenCalledTimes(2);
+  reads[1]!.resolve('alice');
+  expect(await Promise.all([stream, reviews])).toEqual(['alice', 'alice']);
+  // It is no older proof for anybody who comes now.
+  const page = gate.check();
+  const next = inTheBackground();
+  await Promise.resolve();
+  expect(current).toHaveBeenCalledTimes(3);
+  reads[0]!.resolve('alice');
+  reads[2]!.resolve('bob');
+  expect(await Promise.all([list, page, next])).toEqual(['alice', 'bob', 'bob']);
+});
+
+it('lets a check in the background wait for the others', async () => {
+  const first = deferred();
+  const current = vi.fn<CurrentUser>().mockReturnValueOnce(first.promise).mockResolvedValue('bob');
+  const gate = createIdentityGate(current);
+  const page = gate.check();
+  await Promise.resolve();
+  const list = gate.check(undefined, { background: true });
+  await Promise.resolve();
+  expect(current).toHaveBeenCalledOnce();
+  first.resolve('alice');
+  expect(await Promise.all([page, list])).toEqual(['alice', 'bob']);
+});
+
 it('isolates cancellation and aborts the underlying request only after the last subscriber leaves', async () => {
   const pending = deferred();
   const current = vi.fn<CurrentUser>().mockReturnValue(pending.promise);
