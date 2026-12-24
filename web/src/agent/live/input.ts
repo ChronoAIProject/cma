@@ -108,8 +108,16 @@ export interface ShownMessage {
   readonly commandId?: string;
 }
 
+/** `stopping`: the first request of a Stop has not ended yet. What follows it holds nothing. */
 export type InputBlock =
-  'loading' | 'checking-access' | 'denied' | 'read-only' | 'sandbox' | 'connections' | 'funding';
+  | 'loading'
+  | 'checking-access'
+  | 'denied'
+  | 'read-only'
+  | 'sandbox'
+  | 'connections'
+  | 'funding'
+  | 'stopping';
 
 export interface Input {
   readonly blocked?: InputBlock;

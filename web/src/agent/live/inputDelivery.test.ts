@@ -429,6 +429,20 @@ describe('a message that never reached the server', () => {
   });
 });
 
+it('waits for the first request of a Stop only, and then one press sends the text once', async () => {
+  const page = openPage();
+  const { server, requests } = scripted(page, { submit: ['cmd-2'] });
+  page.type('Do this first');
+  page.owner.report({ type: 'availability', blocked: 'stopping' });
+  await sendMessage(page.owner, server, pressed('key-1', page.box(), interrupt));
+  expect([requests, page.owner.state().messages, page.box()]).toEqual([[], [], 'Do this first']);
+  // Its answer is lost. The page looks for it by itself, and meanwhile the text can go out.
+  page.owner.report({ type: 'availability' });
+  await sendMessage(page.owner, server, pressed('key-2', page.box(), interrupt));
+  expect(requests).toEqual(['send key-2']);
+  expect(page.view().status).toBe('Sent');
+});
+
 it('sends a refused text once, also after a reload, and its note goes with it', async () => {
   const tab = connectedPage(() => 'sign-in-1');
   tab.service.answers.push({ admitted: false, heard: refusal(503, 'admission_paused') });
