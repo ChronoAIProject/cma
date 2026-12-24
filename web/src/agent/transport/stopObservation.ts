@@ -19,7 +19,7 @@ export class StopObservation {
   /** `wake`: the stream has news about it, so a lost stream should not wait. */
   constructor(
     readonly isCurrent: (receipt: StopReceipt) => boolean,
-    private readonly wake: () => void,
+    private readonly wake: (ended: boolean) => void,
   ) {}
 
   admitted(receipt: StopReceipt) {
@@ -27,7 +27,7 @@ export class StopObservation {
       return;
     this.admittedFor.set(receipt.journal, receipt.commandId);
     if (backgrounded()) return;
-    this.wake();
+    this.wake(false);
     return true;
   }
 
@@ -35,6 +35,6 @@ export class StopObservation {
     if (this.completedFor.get(receipt.journal) === receipt.commandId || !this.isCurrent(receipt))
       return;
     this.completedFor.set(receipt.journal, receipt.commandId);
-    this.wake();
+    this.wake(true);
   }
 }

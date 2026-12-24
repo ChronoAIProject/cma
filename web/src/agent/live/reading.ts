@@ -215,9 +215,9 @@ export class Reading {
     await connection.follow({ signal, from: state.conversation, once: true }, this.report);
   }
 
-  /** Something was accepted that the stream will report, so a lost stream should not wait. */
-  hurryStream() {
-    this.following?.hurry();
+  /** The stream has news, so a lost one should not wait. `ended`: the running reply has ended. */
+  hurryStream(ended?: boolean) {
+    this.following?.hurry(ended);
   }
 
   /**

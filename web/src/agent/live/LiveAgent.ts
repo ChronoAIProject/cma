@@ -143,7 +143,7 @@ export class LiveAgent {
   }
 
   /** A command was accepted that ends in the stream, so a lost stream connects at once. */
-  readonly hurryStream = () => this.reading?.hurryStream();
+  readonly hurryStream = (ended?: boolean) => this.reading?.hurryStream(ended);
 
   /** Absent unless the answer to a message carries its events. The stream pauses until `end`. */
   readonly answer = () => this.reading?.answer();

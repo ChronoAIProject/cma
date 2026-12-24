@@ -1,6 +1,7 @@
 import { ApiError, TransportError } from '@cma/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { conversationFromTranscript } from '../conversation';
+import type { ConversationState } from '../model';
 import type { Connection, FollowRequest, StreamFact } from './connection';
 import { Following, type StreamState } from './following';
 import { SETTLED_MS } from './limits';
@@ -18,14 +19,17 @@ interface Attempt {
   readonly at: number;
   readonly from: number;
   readonly accept: () => void;
-  readonly event: () => void;
+  readonly event: (change?: Partial<ConversationState>) => void;
   readonly close: () => void;
   readonly fail: (error: unknown) => void;
 }
 
 /** A server that does nothing by itself, and every attempt that reached it. */
 function start() {
-  let conversation = conversationFromTranscript({ agentId: 'agt_1', turns: [], throughSeq: 0 });
+  let conversation: ConversationState = {
+    ...conversationFromTranscript({ agentId: 'agt_1', turns: [], throughSeq: 0 }),
+    activeRunId: '1',
+  };
   const attempts: Attempt[] = [];
   const shown: string[] = [];
   const reconnected = vi.fn();
@@ -38,10 +42,10 @@ function start() {
         at: now(),
         from: from.cursor,
         accept: () => report({ type: 'accepted' }),
-        event: () =>
+        event: (change) =>
           report({
             type: 'event',
-            change: (current) => ({ ...current, cursor: current.cursor + 1 }),
+            change: (current) => ({ ...current, cursor: current.cursor + 1, ...change }),
           }),
         close,
         fail,
@@ -177,9 +181,9 @@ it('connects at once after a hint, and keeps the regular attempt if that brings 
   expect(h.times().at(-1)).toBe(15_750);
 });
 
-it('remembers a hint for a stream that is still open, for one wait', async () => {
+it('remembers for one wait that the reply has ended, while the stream is still open', async () => {
   const h = start();
-  h.following.hurry();
+  h.following.hurry(true);
   await h.wait(1000);
   expect(h.attempts).toHaveLength(1);
   h.last().event();
@@ -193,9 +197,23 @@ it('remembers a hint for a stream that is still open, for one wait', async () =>
   expect(h.times()).toEqual([0, 1000, 1250]);
 });
 
+it.each([
+  ['the stream brings the end of the reply itself', true],
+  ['a command was only accepted', false],
+])('waits as usual when %s', async (_, ended) => {
+  const h = start();
+  h.following.hurry(ended);
+  h.last().event(ended ? { activeRunId: undefined } : undefined);
+  h.last().close();
+  await h.wait(249);
+  expect(h.attempts).toHaveLength(1);
+  await h.wait(1);
+  expect(h.attempts).toHaveLength(2);
+});
+
 it('does not shorten a time that the server names after the hint', async () => {
   const h = start();
-  h.following.hurry();
+  h.following.hurry(true);
   h.last().fail(new ApiError(429, 'Busy', 'rate_limited', undefined, 20_000));
   await h.wait(19_999);
   expect(h.attempts).toHaveLength(1);

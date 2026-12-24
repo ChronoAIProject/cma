@@ -33,7 +33,7 @@ interface Loss {
  */
 export class Following {
   private loss: Loss = { failures: 0 };
-  private hint = new Hint();
+  private hint = this.newHint();
 
   constructor(
     private readonly connection: Connection,
@@ -44,7 +44,7 @@ export class Following {
   async run(signal: AbortSignal): Promise<void> {
     // The run before can still be busy with its end. This is all that is taken from it.
     let { failures, failure, due } = this.loss;
-    const hint = new Hint();
+    const hint = this.newHint();
     this.hint = hint;
     const notice = new LossNotice(this.owner.changed);
     let accepted = false;
@@ -92,19 +92,29 @@ export class Following {
     }
   }
 
-  /** A command was accepted, so there may be news. If the stream ends now, the next one is due. */
-  hurry() {
-    this.hint.give();
+  /**
+   * There may be news. A stream that waits connects now. An open one brings them itself, unless
+   * the running reply has `ended` and the stream closes before it says so.
+   */
+  hurry(ended = false) {
+    this.hint.give(ended);
+  }
+
+  private newHint() {
+    return new Hint(() => this.owner.conversation().activeRunId);
   }
 }
 
-/** Ends one wait of a run early, the present or the next one, but never one after a failure. */
+/** Ends one wait of a run early, but never one after a failure. */
 class Hint {
-  private given = false;
+  /** The reply that has ended on the server. The next wait is over as long as it still runs here. */
+  private ended?: string;
   private skip?: () => void;
 
-  give() {
-    this.given = true;
+  constructor(private readonly running: () => string | undefined) {}
+
+  give(ended: boolean) {
+    if (ended) this.ended = this.running();
     this.skip?.();
   }
 
@@ -112,7 +122,7 @@ class Hint {
   async wait(due: number, early: boolean, signal: AbortSignal): Promise<number | undefined> {
     const skipped = new AbortController();
     if (early) this.skip = () => skipped.abort();
-    if (this.given) this.skip?.();
+    if (this.ended !== undefined && this.ended === this.running()) this.skip?.();
     try {
       await waitForDelay(Math.max(0, due - Date.now()), AbortSignal.any([signal, skipped.signal]));
       return undefined;
@@ -120,7 +130,7 @@ class Hint {
       return due;
     } finally {
       this.skip = undefined;
-      this.given = false;
+      this.ended = undefined;
     }
   }
 }
