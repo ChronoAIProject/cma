@@ -408,13 +408,18 @@ describe('what a screen shows', () => {
     ['checking by itself', ['Checking your message receipt', undefined]],
     [
       'unconfirmed',
-      ['Awaiting confirmation', 'We can’t confirm this message arrived.', 'Try again', 'Dismiss'],
+      [
+        'Awaiting confirmation',
+        'We can’t confirm this message arrived. “Dismiss” hides it here and does not take it back.',
+        'Try again',
+        'Dismiss',
+      ],
     ],
     [
       'unknown',
       [
         'Not confirmed',
-        'We can’t find out whether this message arrived. You signed in again after sending it. Check the conversation before you send it again.',
+        'We can’t find out whether this message arrived. You signed in again after sending it. Check the conversation before you send it again. “Dismiss” hides it here and does not take it back.',
         ...decide,
       ],
     ],

@@ -192,7 +192,7 @@ describe('what went wrong before', () => {
     await sendMessage(page.owner, server, pressed('key-1', 'Hello', interrupt));
     page.type('Another thought');
     expect(page.only().text).toBe('Hello');
-    expect(page.view().text).toBe('We can’t confirm this message arrived.');
+    expect(page.view().text).toMatch(/^We can’t confirm this message arrived\./);
   });
 
   it.each([{ kind: 'message' }, interrupt] as const)(

@@ -584,6 +584,9 @@ const unknownReasons: Record<UnknownReason, string> = {
   'not-recorded': 'It was sent from an earlier version of this page.',
 };
 
+/** The message can still run, so this must not look like taking it back. */
+const dismissal = '“Dismiss” hides it here and does not take it back.';
+
 /** Everything a screen says and offers about one message. */
 export function messageView(input: Input, message: InputMessage, now: number): MessageView {
   const { delivery } = message;
@@ -612,14 +615,17 @@ export function messageView(input: Input, message: InputMessage, now: number): M
       } as const;
       return {
         status: 'Awaiting confirmation',
-        text: delivery.reason ?? 'We can’t confirm this message arrived.',
+        text: `${delivery.reason ?? 'We can’t confirm this message arrived.'} ${dismissal}`,
         actions: [ask, discard],
       };
     }
     case 'unknown':
       return {
         status: 'Not confirmed',
-        text: `We can’t find out whether this message arrived. ${unknownReasons[delivery.because]} Check the conversation before you send it again.`,
+        text: [
+          `We can’t find out whether this message arrived. ${unknownReasons[delivery.because]} Check the conversation before you send it again.`,
+          ...(message.inBox ? [] : [dismissal]),
+        ].join(' '),
         actions: decide,
       };
     case 'refused':
