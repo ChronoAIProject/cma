@@ -3,7 +3,7 @@ import { AgentControllerProvider } from './agent/AgentControllerProvider';
 import { ConsoleContent } from './ConsoleContent';
 import type { ConsoleAgentProps } from './ConsoleTypes';
 import { useConsoleNavigation } from './data/navigation';
-import { leaveDeletedAgent, useConsoleAgentAccess } from './resources/consoleAgentAccess';
+import { useConsoleAgentAccess } from './resources/consoleAgentAccess';
 import { useConsoleScope } from './resources/useConsoleScope';
 import { navigationAgent } from './shell/navigation';
 
@@ -45,7 +45,6 @@ export function ConsoleAgent(props: ConsoleAgentProps) {
         authorizedLineage: agentAccess.personalLineage,
         summary: navigationAgent(hierarchy.navigation, selectedAgent)?.agent,
         onHierarchyChange: hierarchy.refresh,
-        onDeleted: () => leaveDeletedAgent(user.id, selectedAgent, onNavigate),
       }}
     >
       <ConsoleContent

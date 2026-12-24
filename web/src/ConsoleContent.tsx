@@ -3,7 +3,7 @@ import { ComputerContext } from './agent/environment/context';
 import { Documents, SharedAgent } from './ConsolePages';
 import { AgentDraftReconciliation, LiveAgentPanel, LiveAgentSurface } from './ConsoleLiveAgent';
 import { BotManagement } from './BotManagement';
-import { useContext, useMemo, useState } from 'react';
+import { useContext, useMemo, useRef, useState } from 'react';
 import { useCmaClient, useOperatorClient, usePublisherClient } from './api/context';
 import { canOpenOperations } from './operator/capabilities';
 import { AgentViewPositions } from './agent/viewPosition';
@@ -18,6 +18,7 @@ import { RouteNavigationContext } from './routing/RouteNavigation';
 import { isBotRoute, routePath } from './routing/routes';
 import { useViewArrival } from './ui/arrivalMotion';
 import { DeliverablePreviewFrame as AppFrame } from './agent/DeliverablePreviewFrame';
+import type { NavigationDrawer } from './shell/AppFrame';
 import { Sidebar } from './shell/Sidebar';
 import { ManagerNavigation, useEnvironmentNavigation } from './shell/ManagerNavigation';
 import { SandboxPage } from './sandbox/SandboxPage';
@@ -38,7 +39,7 @@ import { ConsoleLanding, useHomeAgentEntry } from './ConsoleLanding';
 import { useTaskPreparationHandoff } from './preparation/TaskPreparationHandoff';
 import { openingPreparationFallback } from './preparation/OpeningPreparation';
 import './Console.css';
-import { leaveAfterSidebarDelete } from './resources/consoleAgentAccess';
+import { leaveDeletedTarget } from './resources/consoleAgentAccess';
 import { useNavigationOpeningPreparation } from './agent/useOpeningPreparation';
 import { AgentSharePage } from './resources/AgentSharePage';
 import { ConsoleInventory } from './ConsoleInventory';
@@ -69,6 +70,7 @@ export function ConsoleContent({
   hierarchy,
 }: ConsoleContentProps) {
   const surfaceRef = useViewArrival(routePath(route), true, false);
+  const drawer = useRef<NavigationDrawer>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const selectedAgent = route.kind === 'agent' ? route.agentId : undefined;
   const positions = useMemo(() => new AgentViewPositions(user.id), [user.id]);
@@ -132,8 +134,8 @@ export function ConsoleContent({
     { view: routePath(route), environment: route.kind === 'sandbox', agentId: personalAgentId },
     authEpoch,
     navigation,
-    (action, dismiss) =>
-      leaveAfterSidebarDelete(action, access, detail, onNavigate, dismiss)
+    (action) =>
+      leaveDeletedTarget(action, access, detail, onNavigate, () => drawer.current?.close())
         ? surfaceRef.current
         : null,
   );
@@ -355,6 +357,7 @@ export function ConsoleContent({
           ) : undefined
         }
         overlay={visible ? actions.overlay : undefined}
+        drawer={drawer}
         sidebarCollapsed={sharedCollapsed ?? sidebarCollapsed}
         onSidebarCollapsedChange={onSidebarCollapsedChange ?? setSidebarCollapsed}
         sidebar={({ collapsed, onToggle, onNavigate: onSidebarNavigate }) => (
@@ -409,7 +412,7 @@ export function ConsoleContent({
                   onNavigate(target);
                 }}
                 onAgentIntent={navigationScope === '' ? onAgentIntent : undefined}
-                onAction={(action) => actions.selectFromSidebar(action, onSidebarNavigate)}
+                onAction={actions.select}
               />
             }
             account={consoleAccount(user, collapsed, onSignOut, onNavigate, onSidebarNavigate)}
