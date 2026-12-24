@@ -49,15 +49,17 @@ export function browserHistory(onChange: () => void) {
   const tag = (next: Position) => {
     window.history.replaceState({ ...fields(window.history.state), [marker]: next }, '');
   };
-  if (!position(window.history.state)) tag({ session: crypto.randomUUID(), index: 0 });
+  const mark = () => {
+    if (!position(window.history.state)) tag({ session: crypto.randomUUID(), index: 0 });
+    current = entry();
+  };
   let current = entry();
   let restoring: { source: Entry; target: Entry } | undefined;
   let replay: Entry | undefined;
   let traversal: ReturnType<typeof setTimeout> | undefined;
   let live = true;
   const publish = () => {
-    if (!position(window.history.state)) tag({ session: crypto.randomUUID(), index: 0 });
-    current = entry();
+    mark();
     onChange();
     queueMicrotask(() => window.dispatchEvent(new Event('cma:navigate')));
   };
@@ -69,7 +71,7 @@ export function browserHistory(onChange: () => void) {
     omitInventoryVisit = false,
   ) => {
     if (restoring || replay) return;
-    current = entry();
+    mark();
     const target = { url, state };
     requestNavigation(target, () => {
       if (!live) return;
@@ -167,6 +169,10 @@ export function browserHistory(onChange: () => void) {
   window.addEventListener('cma:protect-navigation', onProtection);
   return {
     navigate,
+    /** Gives the entry the application was opened on its place, so that Back can be measured. */
+    mark,
+    /** The browser is on its way between two entries. Its address is neither page's. */
+    traversing: () => restoring !== undefined || replay !== undefined,
     dispose: () => {
       live = false;
       clearTimeout(traversal);

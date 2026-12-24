@@ -18,7 +18,8 @@ import { RouteNavigation } from './routing/RouteNavigation';
 import { routeLoadingLabel } from './routing/routePresentation';
 import { AsyncStatus } from './ui/AsyncStatus';
 import usageLoading from './usage/UsageLoading.module.css';
-import { isBotRoute, routePath, useAppRouter } from './routing/routes';
+import { isBotRoute, routePath } from './routing/routes';
+import { useAppRouter } from './routing/useRouter';
 import type { AppRouter, AppRoute } from './routing/routes';
 import {
   observeTaskPrefillIdentity,
@@ -330,7 +331,9 @@ function AppContent({
       </div>
     );
   const navigateService = (next: AppRoute) =>
-    router.navigate(next.kind === 'agent_manager' ? lastAgentRoute : next);
+    next.kind === 'agent_manager'
+      ? router.navigate(lastAgentRoute, { restore: true })
+      : router.navigate(next);
   const shell = (
     <div className="service-shell">
       <IdentityNotice />
@@ -417,9 +420,7 @@ function AgentApp({
 
   // Callback parameters never prove readiness. The original target verifies
   // the durable connection after a popup or explicit same-tab return.
-  if (window.location.pathname === '/connection-return') {
-    return <ConnectionReturnPage />;
-  }
+  if (router.route.kind === 'connection_return') return <ConnectionReturnPage />;
 
   if (
     (router.route.kind === 'public_trigger' || router.route.kind === 'launch') &&

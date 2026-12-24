@@ -8,7 +8,8 @@ import { useUsageSelection } from '../state/usageSelection';
 import { resolveTabSelection } from '../ui/Tabs';
 import { useUnsavedFormNavigation } from '../ui/forms/useUnsavedFormNavigation';
 import { defaultSelection, type Selection } from '../usage/metrics/model';
-import { useAppRouter, type AppRouter } from './routes';
+import type { AppRouter } from './routes';
+import { useAppRouter } from './useRouter';
 
 /*
  * The pages that keep state in the address or in the history entry, driven through

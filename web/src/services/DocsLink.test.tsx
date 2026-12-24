@@ -1,7 +1,8 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
-import { useAppRouter, routePath } from '../routing/routes';
+import { routePath } from '../routing/routes';
+import { useAppRouter } from '../routing/useRouter';
 import { DocumentNavigationGuard } from '../documents/DocumentNavigationGuard';
 import { DocsLink } from './DocsLink';
 

@@ -13,7 +13,8 @@ import {
   readInventoryVisit,
   rememberInventoryVisit,
 } from './inventoryVisit';
-import { parseRoute, routePath, useAppRouter, type AppRoute } from './routes';
+import { parseRoute, routePath, type AppRoute } from './routes';
+import { useAppRouter } from './useRouter';
 
 const scope = { owner: 'viewer-a', signOutNotice: null };
 const selection = {
