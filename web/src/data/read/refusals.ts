@@ -155,9 +155,11 @@ export function noteFailure(account: ReadAccount, read: OpenRead, error: unknown
   const refused = isRefusal(error) && error.status !== known?.error.status ? error : known?.error;
   if (!refused) return;
   const asked = now();
+  // A page that keeps the read open would open it anew, and ask at once, for another object.
+  const since = known ?? { read, since: asked };
   replace(ledger, [
     ...ledger.refusals.filter((refusal) => refusal !== known),
-    { read, error: refused, since: known?.since ?? asked, asked },
+    { ...since, error: refused, asked },
   ]);
   if (refused === known?.error) return;
   // Access can come back with fewer rights, and a list in pages comes back page by page.

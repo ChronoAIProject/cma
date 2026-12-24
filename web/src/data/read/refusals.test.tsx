@@ -359,7 +359,7 @@ it('goes on asking for a refused read whose own page is closed', async () => {
   const { result } = open(() => useRead(ownerOf, 'b1'));
   await tick(60_000);
   expect(result.current).toMatchObject({ state: 'refused', asksAgain: true });
-  expect(checks.length).toBeGreaterThan(2);
+  expect(checks).toEqual([5, 5, 15, 35]);
   get.mockResolvedValue(idle);
   await tick(120_000);
   expect(result.current).toMatchObject({ state: 'ready', value: 'me' });
