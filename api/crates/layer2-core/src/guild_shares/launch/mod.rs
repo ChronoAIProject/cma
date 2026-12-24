@@ -9,6 +9,7 @@ mod authorizer;
 mod model;
 mod service;
 mod start;
+mod stop;
 mod store;
 mod uses;
 

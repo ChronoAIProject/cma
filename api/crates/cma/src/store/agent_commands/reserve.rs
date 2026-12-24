@@ -125,12 +125,22 @@ async fn apply_reservation(
         ReservationGuard::Control { replacement, .. } => replacement,
         _ => None,
     };
-    // A launch grant admits through its own guard and nowhere else.
+    // A launch grant admits its message through its own guard, and the
+    // interrupt of that message's turn as a control whose target was proved
+    // to be a turn of the same grant. Its authority reserves nothing else.
     let launch = match guard {
         ReservationGuard::GuildLaunch(admission) => Some(admission),
         _ => None,
     };
-    if launch.is_some() != request.envelope.has_guild_launch_authority()
+    let stop = matches!(
+        guard,
+        ReservationGuard::Control {
+            replacement: None,
+            queued: None,
+            ..
+        }
+    ) && request.envelope.command == AgentCommand::Interrupt;
+    if launch.is_some() != (request.envelope.has_guild_launch_authority() && !stop)
         || replacement.is_some_and(|message| message.envelope.has_guild_launch_authority())
     {
         return Err(CommandLedgerError::NotAdmissible.into());

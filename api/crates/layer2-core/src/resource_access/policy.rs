@@ -333,17 +333,14 @@ impl AccessDecision {
         result
     }
 
-    /// What an owner's Guild launch grant carries: one message to the
-    /// owner's own Agent, or waking that Agent's Sandbox for it. It is the
-    /// owner's authority, handed on for this alone; no approval, control,
-    /// view or other management comes with it.
-    pub(crate) fn guild_launch(revive_parent: bool) -> Self {
+    /// What an owner's Guild launch grant carries, one capability at a
+    /// time: a message to the owner's own Agent, waking that Agent's
+    /// Sandbox for it, or interrupting the turn it began. It is the owner's
+    /// authority, handed on for this alone; no approval, steering, view or
+    /// other management comes with it.
+    pub(crate) fn guild_launch(capability: ResourceCapability) -> Self {
         let mut result = Self::empty();
-        result.capabilities.insert(if revive_parent {
-            ResourceCapability::ManageSandbox
-        } else {
-            ResourceCapability::Interact
-        });
+        result.capabilities.insert(capability);
         result.independent = result.capabilities.clone();
         result.observe_independent(super::ResourceAuthorizationBasis::PersonalOwner);
         result.guild_launch = true;

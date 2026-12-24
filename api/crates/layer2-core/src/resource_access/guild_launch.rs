@@ -4,8 +4,11 @@ use super::*;
 use crate::{Authorization, Caller, SubjectId};
 
 impl ResourceAccessService {
-    /// `target` must be `owner`'s own Agent, to send it the message, or that
-    /// Agent's Sandbox, to wake it. The owner's account must be in standing.
+    /// `target` must be `owner`'s own Agent, to send it the message or to
+    /// interrupt the turn that message began, or that Agent's Sandbox, to
+    /// wake it. Which turn may be interrupted is not decided here: the
+    /// command store admits the interrupt only against a turn the same
+    /// grant began. The owner's account must be in standing.
     /// The result names the owner as caller but holds none of the owner's
     /// capabilities, so it authorizes nothing beyond its own decision.
     pub(crate) async fn authorize_guild_launch(
@@ -15,11 +18,12 @@ impl ResourceAccessService {
         capability: ResourceCapability,
     ) -> Result<AuthorizedResource, ResourceAccessError> {
         let decision = match (target, capability) {
-            (ResourceTarget::Agent { .. }, ResourceCapability::Interact) => {
-                AccessDecision::guild_launch(false)
-            }
-            (ResourceTarget::Sandbox { .. }, ResourceCapability::ManageSandbox) => {
-                AccessDecision::guild_launch(true)
+            (
+                ResourceTarget::Agent { .. },
+                ResourceCapability::Interact | ResourceCapability::OperateAgent,
+            )
+            | (ResourceTarget::Sandbox { .. }, ResourceCapability::ManageSandbox) => {
+                AccessDecision::guild_launch(capability)
             }
             _ => return Err(AccessError::NotFound.into()),
         };

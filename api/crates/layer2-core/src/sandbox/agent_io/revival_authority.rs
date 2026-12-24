@@ -123,7 +123,8 @@ impl ResourceAccessService {
 
     /// The grant's counterpart of `authorize_queued_command`: run the
     /// message, or first wake the Sandbox it waits on, as for the owner's
-    /// own queued message. The caller has proved the grant.
+    /// own queued message. A grant's request to stop a turn wakes nothing.
+    /// The caller has proved the grant.
     pub(crate) async fn authorize_queued_guild_launch(
         &self,
         owner: &crate::SubjectId,
@@ -136,7 +137,8 @@ impl ResourceAccessService {
         let Some((agent, parent)) = execution.readiness_target(envelope) else {
             return Ok(QueuedCommandAuthorization::Execute(execution));
         };
-        if agent.status != crate::sandbox::AgentStatus::Paused
+        if !matches!(envelope.command, AgentCommand::Message { .. })
+            || agent.status != crate::sandbox::AgentStatus::Paused
             || parent.status != crate::sandbox::SandboxStatus::Paused
             || command.predates_owner_restart(agent)
             || agent.requested_stop_reason.is_some()

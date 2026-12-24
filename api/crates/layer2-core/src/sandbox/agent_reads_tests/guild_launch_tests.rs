@@ -688,7 +688,7 @@ async fn a_waiting_guild_command_does_not_start_after_its_grant_stopped_covering
 }
 
 #[tokio::test]
-async fn a_grant_reaches_only_its_owners_own_agent_and_only_to_send_or_wake() {
+async fn a_grant_reaches_only_its_owners_own_agent_and_only_to_send_stop_or_wake() {
     let launches = Launches::granted().await;
     let owner = &launches.agent.owner;
     let agent = ResourceTarget::Agent {
@@ -720,10 +720,23 @@ async fn a_grant_reaches_only_its_owners_own_agent_and_only_to_send_or_wake() {
         wake.decision.capabilities().collect::<Vec<_>>(),
         vec![ResourceCapability::ManageSandbox]
     );
+    // Interrupting is the one further thing, and the command store admits
+    // it only against a turn the same grant began.
+    let stop = authorize(owner, &agent, ResourceCapability::OperateAgent)
+        .await
+        .unwrap();
+    assert_eq!(
+        stop.decision.capabilities().collect::<Vec<_>>(),
+        vec![ResourceCapability::OperateAgent]
+    );
+    assert!(stop.decision.is_guild_launch());
     for (subject, target, capability) in [
-        (owner, &agent, ResourceCapability::OperateAgent),
+        (owner, &agent, ResourceCapability::ResolveApproval),
+        (owner, &agent, ResourceCapability::ViewHistory),
+        (owner, &agent, ResourceCapability::ManageSharing),
         (owner, &agent, ResourceCapability::ManageSandbox),
         (owner, &sandbox, ResourceCapability::Interact),
+        (owner, &sandbox, ResourceCapability::OperateAgent),
         (
             &SubjectId::new("other"),
             &agent,
@@ -756,6 +769,28 @@ async fn a_grant_reaches_only_its_owners_own_agent_and_only_to_send_or_wake() {
             .await,
         Err(ResourceAccessError::Access(AccessError::NotFound))
     ));
+    // Under a grant's authority only its message and its interrupt run:
+    // no steering and no answer to an approval.
+    for other in [
+        AgentCommand::Steer {
+            input: AgentInput::text("Do something else."),
+        },
+        AgentCommand::AnswerApproval {
+            approval_id: "approval".into(),
+            decision: AgentApprovalDecision::Allow,
+        },
+    ] {
+        let mut envelope = command.receipt.envelope.clone();
+        envelope.request_fingerprint = other.fingerprint().unwrap();
+        envelope.command = other;
+        assert!(matches!(
+            launches
+                .access
+                .authorize_guild_launch_execution(owner, &envelope)
+                .await,
+            Err(ResourceAccessError::Access(AccessError::NotFound))
+        ));
+    }
 }
 
 #[tokio::test]
