@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { DocumentError, type DocumentsClient, type DocumentView } from '../api/documents';
-import { useAppRouter } from '../routing/routes';
+import { useAppRouter } from '../routing/useRouter';
 import { DocumentPage } from './DocumentPage';
 import { documentDraft, retainDocumentDraft } from './drafts';
 

@@ -3,7 +3,8 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { useLayoutEffect } from 'react';
 import { DocumentNavigationGuard } from '../documents/DocumentNavigationGuard';
 import { navigateAppPath } from './navigationGuard';
-import { useAppRouter, type AppRouter } from './routes';
+import type { AppRouter } from './routes';
+import { useAppRouter } from './useRouter';
 
 const id = `doc_${'a'.repeat(32)}`;
 const path = `/artifacts/${id}`;

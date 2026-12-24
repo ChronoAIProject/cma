@@ -1,7 +1,9 @@
 import styles from './SandboxTabs.module.css';
 import { useState, type ReactNode } from 'react';
 import { Tab, TabList, TabPanel, Tabs } from '../ui/Tabs';
-import type { SandboxTab } from './sandboxTabRoute';
+import type { SearchOf } from '../routing/routes';
+
+export type SandboxTab = SearchOf<'sandbox'>['tab'];
 
 export interface SandboxTabPanel {
   readonly id: SandboxTab;

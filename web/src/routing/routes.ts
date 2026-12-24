@@ -1,6 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { browserHistory } from './browserHistory';
-import { inventoryEntry, recordInventoryArrival, retireInventoryArrival } from './inventoryVisit';
+import type { Param } from './search';
 import { table, type Address, type Page, type Path } from './table';
 
 type Table = typeof table;
@@ -50,6 +48,7 @@ export function isBotRoute(route: AppRoute): route is BotRoute {
 
 interface Pattern extends Address, Pick<Page, 'keepsAddress'> {
   readonly kind: Kind;
+  readonly alias?: true;
   readonly segments: readonly string[];
   readonly params: readonly string[];
   /** Compared with the address as written, before percent-decoding. */
@@ -76,8 +75,12 @@ const links = pages
 /** The parser tries the path with the fewest parameters first. */
 const patterns = pages
   .flatMap(([kind, { aliases = [], verbatimAliases = [] }]) => [
-    ...aliases.map((path) => compile(kind, path)),
-    ...verbatimAliases.map((path): Pattern => ({ ...compile(kind, path), verbatim: true })),
+    ...aliases.map((path): Pattern => ({ ...compile(kind, path), alias: true })),
+    ...verbatimAliases.map((path): Pattern => ({
+      ...compile(kind, path),
+      alias: true,
+      verbatim: true,
+    })),
   ])
   .concat(links)
   .sort((a, b) => a.params.length - b.params.length);
@@ -96,7 +99,13 @@ function accepts(accepted: RegExp | readonly string[] | undefined, value: string
   return accepted instanceof RegExp ? accepted.test(value) : accepted.includes(value);
 }
 
-export function parseRoute(pathname: string): AppRoute {
+export interface RouteMatch {
+  readonly route: AppRoute;
+  /** The other address of the page that was used, as the table spells it. */
+  readonly alias?: Path;
+}
+
+export function matchRoute(pathname: string): RouteMatch {
   const segments =
     pathname === '' || pathname === '/' ? [] : pathname.slice(1).split('/').map(decodeSegment);
   const valid = pathname === '' || (pathname.startsWith('/') && !segments.includes(undefined));
@@ -113,15 +122,20 @@ export function parseRoute(pathname: string): AppRoute {
       })
     );
   });
-  if (!match) return { kind: 'not_found', pathname };
-  const { kind, keepsAddress, fixed } = match;
+  if (!match) return { route: { kind: 'not_found', pathname } };
+  const { kind, keepsAddress, fixed, alias, path } = match;
   const params = match.segments.flatMap((part, index) =>
     part.startsWith(':') ? [[part.slice(1), segments[index]]] : [],
   );
   // The table gives every kind its fields, which TypeScript cannot follow through the search.
-  return (
+  const route = (
     keepsAddress ? { kind, pathname } : { kind, ...Object.fromEntries(params), ...fixed }
   ) as AppRoute;
+  return { route, ...(alias && { alias: path }) };
+}
+
+export function parseRoute(pathname: string): AppRoute {
+  return matchRoute(pathname).route;
 }
 
 export function routePath(route: AppRoute): string {
@@ -136,128 +150,94 @@ export function routePath(route: AppRoute): string {
   return path.replace(/:(\w+)/g, (_, name: string) => encodeURIComponent(String(fields[name])));
 }
 
+/** The part of an address behind the path. A `URL` and `window.location` both have it. */
+export interface AddressSearch {
+  readonly search: string;
+  readonly hash: string;
+}
+
+/** The pages that declare `search` in the table. */
+export type SearchKind = {
+  [K in Kind]: Table[K] extends { readonly search: unknown } ? K : never;
+}[Kind];
+
+type Declared<K extends SearchKind> = Table[K]['search'];
+export type SearchOf<K extends SearchKind> = {
+  readonly [Name in keyof Declared<K>]: Declared<K>[Name] extends Param<infer Value>
+    ? Value
+    : never;
+};
+export type SearchPatch<K extends SearchKind = SearchKind> = {
+  [Each in K]: Partial<SearchOf<Each>>;
+}[K];
+
+const emptySearch: AddressSearch = { search: '', hash: '' };
+
+function applyPatch(
+  { search = {} }: Page,
+  patch: Readonly<Record<string, string | undefined>>,
+  address: AddressSearch,
+): AddressSearch {
+  const params = new URLSearchParams(address.search);
+  let hash = address.hash;
+  for (const [name, value] of Object.entries(patch)) {
+    const raw = (value && search[name]?.write(value)) || '';
+    if (name === 'hash') hash = raw && `#${raw}`;
+    else if (raw) params.set(name, raw);
+    else params.delete(name);
+  }
+  const query = params.toString();
+  return { search: query && `?${query}`, hash };
+}
+
+/** The address with old values replaced, or undefined when it has none. */
+export function renewSearch(kind: Kind, address: AddressSearch): AddressSearch | undefined {
+  const page: Page = table[kind];
+  const params = new URLSearchParams(address.search);
+  for (const [name, values] of Object.entries(page.oldSearch ?? {})) {
+    const raw = params.get(name);
+    if (raw !== null && Object.hasOwn(values, raw))
+      return applyPatch(page, values[raw] ?? {}, address);
+  }
+}
+
+export function readSearch<K extends SearchKind>(kind: K, address: AddressSearch): SearchOf<K> {
+  const page: Page = table[kind];
+  const { search, hash } = renewSearch(kind, address) ?? address;
+  const params = new URLSearchParams(search);
+  // The table gives every name its value type, which TypeScript cannot follow through entries.
+  return Object.fromEntries(
+    Object.entries(page.search ?? {}).map(([name, param]) => [
+      name,
+      param.read(name === 'hash' ? hash.slice(1) : params.get(name)),
+    ]),
+  ) as SearchOf<K>;
+}
+
+/** Writes the named values into an address. Defaults are left out; everything else stays. */
+export function writeSearch(
+  kind: Kind,
+  patch: SearchPatch,
+  address: AddressSearch = emptySearch,
+): AddressSearch {
+  return applyPatch(table[kind], patch, address);
+}
+
+export interface NavigateOptions {
+  readonly replace?: boolean;
+  /** What the page opens with. */
+  readonly search?: SearchPatch;
+  /** Open the page of an earlier visit with the search it was left with. */
+  readonly restore?: boolean;
+  /** Runs once the address has changed, before the page does. */
+  readonly onCommit?: () => void;
+}
+
 export interface AppRouter {
   readonly route: AppRoute;
   readonly backgroundRoute?: AppRoute;
   readonly usageAppearanceNotice?: boolean;
   readonly billingReturn?: boolean;
   readonly closeUsage?: () => void;
-  readonly navigate: (
-    route: AppRoute,
-    options?: { readonly replace?: boolean; readonly onCommit?: () => void },
-  ) => void;
-}
-
-interface RouteState {
-  readonly billingReturn?: boolean;
-  readonly route: AppRoute;
-  readonly backgroundRoute?: AppRoute;
-  readonly usageAppearanceNotice?: boolean;
-}
-const SAFE_USAGE_BACKGROUND: AppRoute = { kind: 'agent_manager' };
-
-function savedBackground(): AppRoute | undefined {
-  const value: unknown = window.history.state?.usageBackground;
-  if (typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//')) return;
-  const route = parseRoute(new URL(value, window.location.origin).pathname);
-  return route.kind === 'usage' || route.kind === 'not_found' ? undefined : route;
-}
-
-/** Retired URLs replace their entry; Back never repeats the redirect. */
-function currentRoute(): RouteState {
-  const path = window.location.pathname;
-  const route = parseRoute(path);
-  if (route.kind === 'inventory') recordInventoryArrival(route, routePath(route));
-  const usageAppearanceNotice = path === '/settings' || path === '/settings/general';
-  if (
-    path === '/console' ||
-    path === '/event-gateway/legacy-console' ||
-    path === '/developer' ||
-    path === '/settings' ||
-    (path.startsWith('/settings/') && route.kind === 'usage')
-  ) {
-    window.history.replaceState(
-      window.history.state,
-      '',
-      routePath(route) + window.location.search + window.location.hash,
-    );
-  }
-  return {
-    route,
-    usageAppearanceNotice,
-    billingReturn:
-      path === '/usage' && window.location.search === '?billing_return=1' && !window.location.hash,
-    backgroundRoute:
-      route.kind === 'usage' ? (savedBackground() ?? SAFE_USAGE_BACKGROUND) : undefined,
-  };
-}
-
-export function useAppRouter(): AppRouter {
-  const [state, setState] = useState<RouteState>(currentRoute);
-  const committedRoute = useRef(state.route);
-  const history = useRef<ReturnType<typeof browserHistory> | undefined>(undefined);
-  const controller = useCallback(() => {
-    if (history.current) return history.current;
-    const path = window.location.pathname;
-    const initial = parseRoute(path);
-    const needsInventoryMarker =
-      initial.kind === 'inventory' && routePath(initial) === path && !inventoryEntry(path);
-    const publish = () => {
-      retireInventoryArrival(committedRoute.current);
-      const next = currentRoute();
-      committedRoute.current = next.route;
-      setState((previous) => {
-        if (next.backgroundRoute && routePath(next.backgroundRoute) === routePath(previous.route))
-          return { ...next, backgroundRoute: previous.route };
-        return next;
-      });
-    };
-    history.current = browserHistory(publish);
-    if (needsInventoryMarker) publish();
-    return history.current;
-  }, []);
-  useEffect(() => {
-    controller();
-    return () => {
-      history.current?.dispose();
-      history.current = undefined;
-    };
-  }, [controller]);
-
-  const navigate = useCallback<AppRouter['navigate']>(
-    (next, options) => {
-      const current = parseRoute(window.location.pathname);
-      const opening = next.kind === 'usage' && current.kind !== 'usage';
-      const background = opening
-        ? window.location.pathname + window.location.search + window.location.hash
-        : undefined;
-      const path = routePath(next);
-      const historyState =
-        next.kind === 'usage'
-          ? opening
-            ? {
-                usageBackground: background,
-                ...(current.kind === 'artifacts' && {
-                  artifactLibrary: window.history.state?.artifactLibrary,
-                }),
-              }
-            : window.history.state
-          : null;
-      if (current.kind === 'usage' && next.kind === 'usage' && !options?.replace) return;
-      controller().navigate(
-        path,
-        historyState,
-        options?.replace,
-        options?.onCommit,
-        next.kind === 'inventory' || current.kind === 'inventory',
-      );
-    },
-    [controller],
-  );
-
-  const closeUsage = useCallback(() => {
-    if (savedBackground() && window.history.length > 1) window.history.back();
-    else navigate(SAFE_USAGE_BACKGROUND, { replace: true });
-  }, [navigate]);
-  return { ...state, navigate, closeUsage };
+  readonly navigate: (route: AppRoute, options?: NavigateOptions) => void;
 }

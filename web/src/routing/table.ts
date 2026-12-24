@@ -1,3 +1,5 @@
+import { choice, type Param } from './search';
+
 export type Path = `/${string}`;
 
 export interface Address {
@@ -19,6 +21,18 @@ export interface Page {
   readonly verbatimAliases?: readonly Path[];
   /** The route carries the address it was opened with instead of parameters. */
   readonly keepsAddress?: true;
+  /**
+   * What the page keeps in its address behind the path. `hash` is the fragment, any
+   * other name a query parameter. The router leaves parameters it does not find here.
+   */
+  readonly search?: Readonly<Record<string, Param<string>>>;
+  /**
+   * Values in links of earlier releases, by parameter, and what they mean now. The
+   * address changes once the page shows, because sign-in cannot return to a fragment.
+   */
+  readonly oldSearch?: Readonly<
+    Record<string, Readonly<Record<string, Readonly<Record<string, string>>>>>
+  >;
 }
 
 /**
@@ -42,7 +56,21 @@ export const table = {
     ],
   },
   agent: { title: 'Agent', paths: ['/agents/:agentId'] },
-  sandbox: { title: 'Sandbox', paths: ['/sandboxes/:sandboxId'] },
+  sandbox: {
+    title: 'Sandbox',
+    paths: ['/sandboxes/:sandboxId'],
+    search: {
+      tab: choice('overview', 'tools', 'machine'),
+      hash: choice('', 'progress', 'workspaces'),
+    },
+    oldSearch: {
+      tab: {
+        activity: { tab: 'overview', hash: 'progress' },
+        access: { tab: 'tools', hash: '' },
+        workspaces: { tab: 'machine', hash: 'workspaces' },
+      },
+    },
+  },
   workspace: { title: 'Workspace', paths: ['/workspaces/:workspaceId'] },
   artifacts: { title: 'Artifacts', paths: ['/artifacts'] },
   document: {
@@ -71,6 +99,7 @@ export const table = {
     aliases: ['/settings', '/settings/general', '/settings/usage'],
   },
   account_deletion: { title: 'Account deletion', paths: ['/account/deletion'] },
+  connection_return: { title: 'Returning to CMA', paths: ['/connection-return'] },
   docs: {
     title: 'Documentation',
     paths: [
