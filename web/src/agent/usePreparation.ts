@@ -26,6 +26,7 @@ export function usePreparation({
   client,
   agentId,
   preparation: { active, read, step, failure },
+  hidden,
   epoch,
   permitted,
   options: { viewerId, authEpoch, onHierarchyChange },
@@ -33,6 +34,8 @@ export function usePreparation({
   readonly client: CmaWebClient;
   readonly agentId: string | undefined;
   readonly preparation: PreparationView;
+  /** The failure whose notice a person has dismissed. */
+  readonly hidden: unknown;
   readonly epoch: number;
   /** Whether the page has access now and does not ask for it again. */
   readonly permitted: boolean;
@@ -50,7 +53,7 @@ export function usePreparation({
     if (!preparing || read?.epoch !== epoch) return;
     return { scope: { client, agentId, viewerId, authEpoch }, startedAt: read.startedAt };
   }, [preparing, read, epoch, client, agentId, viewerId, authEpoch]);
-  if (!preparing || failure === undefined) return { setupAuthority };
+  if (!preparing || failure === undefined || failure === hidden) return { setupAuthority };
   return {
     setupAuthority,
     preparationError:

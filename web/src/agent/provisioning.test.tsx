@@ -1,5 +1,6 @@
 import { act, render, renderHook, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { TransportError } from '@cma/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { AGENT_DETAIL, AGENT_TRANSCRIPT, agentClient } from '../test/agent';
 import { useAgentController } from './controller';
@@ -140,6 +141,33 @@ it('rejects changed startup lineage before reading history and retains error bac
   await act(() => vi.advanceTimersByTimeAsync(1));
   expect(readAgent).toHaveBeenCalledTimes(3);
   expect(readAgentTranscript).toHaveBeenCalledTimes(1);
+  unmount();
+});
+
+it('takes the notice of a failed preparation read away on request, until the next failure', async () => {
+  vi.useFakeTimers();
+  const notice = 'Preparation progress could not be refreshed. Reconnecting.';
+  const starting = { ...AGENT_DETAIL, status: 'starting' as const, readyAt: undefined };
+  const readAgent = vi
+    .fn()
+    .mockResolvedValueOnce(starting)
+    .mockImplementation(async () => {
+      throw new TransportError('connection lost');
+    });
+  const client = agentClient({ readAgent });
+  const { result, unmount } = renderHook(() => useAgentController(client, 'agt_1'));
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  expect(result.current.actionError).toBe(notice);
+  act(() => result.current.clearActionError());
+  expect(result.current.actionError).toBeUndefined();
+  await act(() => vi.advanceTimersByTimeAsync(6000));
+  expect(readAgent).toHaveBeenCalledTimes(3);
+  expect(result.current.actionError).toBe(notice);
+  act(() => result.current.clearActionError());
+  readAgent.mockResolvedValue(starting);
+  await act(() => vi.advanceTimersByTimeAsync(12_000));
+  expect(readAgent.mock.calls.length).toBeGreaterThan(3);
+  expect(result.current.actionError).toBeUndefined();
   unmount();
 });
 

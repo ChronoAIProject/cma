@@ -118,8 +118,9 @@ export function useAgentController(
   useLayoutEffect(() => observeTerminal(terminal), [observeTerminal, terminal]);
   const activeTurn = conversation?.activeRunId !== undefined;
   const responseTarget = activeTurn ? conversation?.responseBinding : undefined;
-  const [hiddenStream, hideStream] = useState<StreamView>();
-  const streamError = stream === hiddenStream ? undefined : streamNotice(stream);
+  /** What a person has dismissed. The next loss or failure is another one and is shown again. */
+  const [hidden, hide] = useState<{ stream?: StreamView; preparation?: unknown }>({});
+  const streamError = stream === hidden.stream ? undefined : streamNotice(stream);
   const [keys] = useState(() => new CommandKeys());
   const failed = state.status === 'error';
   useEffect(() => {
@@ -171,6 +172,7 @@ export function useAgentController(
     client,
     agentId,
     preparation,
+    hidden: hidden.preparation,
     epoch,
     permitted: access !== undefined && !access.checking,
     options,
@@ -271,7 +273,7 @@ export function useAgentController(
     applyAgentTitle,
     clearActionError: () => {
       setActionError(undefined);
-      hideStream(stream);
+      hide({ stream, preparation: preparation.failure });
     },
     send: (content, onAccepted, onReceiptObserved, onRefused, answerContext) =>
       run(content, onAccepted, onReceiptObserved, onRefused, 'send', undefined, answerContext),
