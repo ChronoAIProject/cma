@@ -91,6 +91,9 @@ interface Item {
   readonly response_binding: unknown;
 }
 
+/** The command that started a turn, in the only form that the server's transcript passes on. */
+const commandOf = (turn: number) => `cmd_${turn.toString(16).padStart(32, '0')}`;
+
 /** The recorded events of one Agent. Every other projection is computed from them. */
 class Log {
   readonly items: Item[] = [];
@@ -179,8 +182,13 @@ class Log {
           outcome: { type: 'active' },
         });
       else if (kind.type === 'message' && turn) {
+        const started = turn.turn_sequence as number;
         (turn.messages as unknown[]).push({
           sequence,
+          // As on the server: only the input that started the turn names its command.
+          ...(kind.role === 'user' && sequence === started + 1
+            ? { command_id: commandOf(started) }
+            : {}),
           role: kind.role,
           content: kind.content,
           appended_at: at,
@@ -557,7 +565,7 @@ export function readService(protocol: 'v2' | 'v1' = 'v2') {
             events.activeTurn?.sequence === turn ? queuedStatus() : commandStatus(null, turn, true);
           return json(controlReceipt(response!, body), 202);
         });
-      return ask('controls', () => json(observation(response, turn, 10, `cmd_${turn}`)));
+      return ask('controls', () => json(observation(response, turn, 10, commandOf(turn))));
     }
     state.unlisted.add(`${init?.method ?? 'GET'} ${path}`);
     return refuse(404, 'not_found');
@@ -587,7 +595,7 @@ export function readService(protocol: 'v2' | 'v1' = 'v2') {
     add(
       agent,
       { type: 'turn_started', turn_sequence: turn },
-      { response_id: `resp_${turn}`, command_id: `cmd_${turn}`, turn_sequence: turn },
+      { response_id: `resp_${turn}`, command_id: commandOf(turn), turn_sequence: turn },
       live,
     );
     add(agent, { type: 'message', role: 'user', content: text }, null, live);
