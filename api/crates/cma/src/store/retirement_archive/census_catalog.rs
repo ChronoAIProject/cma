@@ -84,9 +84,11 @@ pub(super) static OUTSIDE_MANIFEST: LazyLock<Vec<&'static str>> = LazyLock::new(
         crate::store::legacy_answer::COLLECTION,
         // A Guild share belongs to its owner and outlives any one Sandbox.
         crate::store::guild_shares::COLLECTION,
-        // Launch grants, their uses and archive notices follow the share, not a Sandbox.
+        // Launch grants, their uses, what is recorded against a use and
+        // archive notices follow the share, not a Sandbox.
         crate::store::guild_launch::GRANTS,
         crate::store::guild_launch::USES,
+        crate::store::guild_launch::MARKS,
         crate::store::guild_launch::ARCHIVE_TODOS,
         // Account erasure control is bound to receipts, never to a Sandbox.
         crate::store::account_deletions::PROGRESS,

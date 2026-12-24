@@ -198,6 +198,7 @@ pub(crate) const ERASURE: &[Entry] = &[
     entry!(crate::store::guild_shares::COLLECTION, Owner(&["owner"]) => true),
     entry!(crate::store::guild_launch::GRANTS, Owner(&["owner"]) => true),
     entry!(crate::store::guild_launch::USES, Owner(&["owner"]) => true),
+    entry!(crate::store::guild_launch::MARKS, Owner(&["owner"]) => true),
     // Names no owner or Agent. Each notice expires on its own deadline.
     entry!(crate::store::guild_launch::ARCHIVE_TODOS, Retained("guild-archive-delivery") => true),
     // Retain capture authority and storage/key references for object erasure.

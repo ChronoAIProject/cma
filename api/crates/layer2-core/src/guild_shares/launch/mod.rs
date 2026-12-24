@@ -7,6 +7,7 @@
 mod admission;
 mod authorizer;
 mod ending;
+mod marks;
 mod model;
 mod service;
 mod start;
@@ -24,6 +25,9 @@ pub use ending::InMemoryGuildLaunchEndingStore;
 pub use ending::{
     GuildLaunchEnding, GuildLaunchEndingRound, GuildLaunchEndingStore, GuildLaunchScan, ROUND_ROWS,
 };
+#[cfg(any(test, feature = "test-support"))]
+pub use marks::InMemoryGuildLaunchMarkStore;
+pub use marks::{GuildLaunchMark, GuildLaunchMarkStore, GuildLaunchStop, GuildLaunchStopReason};
 pub use model::{
     GuildLaunchAccess, GuildLaunchEnd, GuildLaunchEndPhase, GuildLaunchEndReason, GuildLaunchGrant,
     GuildLaunchGrantState, GuildLaunchUsage, MAX_GRANT_SECONDS,

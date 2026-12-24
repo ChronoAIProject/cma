@@ -61,7 +61,7 @@ fn serving_needs_every_action_on_every_collection() {
         "authenticatedUserPrivileges":privileges}}
     };
     let all: Vec<&str> = collections().collect();
-    assert_eq!(all.len(), 4);
+    assert_eq!(all.len(), 5);
     let without = |skipped: &str| -> Vec<(&str, &[&str])> {
         all.iter()
             .filter(|collection| **collection != skipped)

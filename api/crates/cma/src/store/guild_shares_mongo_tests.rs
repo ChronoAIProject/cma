@@ -116,6 +116,13 @@ async fn serving_waits_for_the_whole_schema_step_and_refuses_drift() {
         Err("guild launch schema must be migrated")
     );
     crate::store::prepare_guild_launch_for_test(&database).await;
+    // Work begun under a grant is stopped by what is recorded against its
+    // use, so that schema is required too.
+    assert_eq!(
+        ready(&database).await,
+        Err("guild launch mark schema must be migrated")
+    );
+    crate::store::prepare_guild_launch_marks_for_test(&database).await;
     // The disposable replica set authenticates no user, so the schema checks
     // pass and the privilege check is the one that still refuses.
     assert_eq!(

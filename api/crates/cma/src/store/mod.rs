@@ -287,6 +287,18 @@ pub(crate) async fn prepare_guild_launch_for_test(database: &mongodb::Database) 
         );
     }
 }
+/// Creates what the explicit Guild launch mark schema step creates.
+#[cfg(test)]
+pub(crate) async fn prepare_guild_launch_marks_for_test(database: &mongodb::Database) {
+    for (_, index) in migrations::guild_launch_marks::inspect(database)
+        .await
+        .unwrap()
+    {
+        assert!(migrations::guild_launch_marks::create(database, index)
+            .await
+            .unwrap());
+    }
+}
 #[cfg(test)]
 mod schema_mongo_integration_tests;
 pub(crate) mod segment_operations;
