@@ -115,6 +115,7 @@ api/crates/
   cmaeg/             CMA Event Gateway service binary
   cma-service-auth/  technical NyxID transport with per-service sessions
   cma-types/         shared data definitions; depends on no workspace crate
+  cma-conversation-types/  conversation values and their validation
 ```
 
 ### Layer 1: public interfaces
@@ -275,6 +276,10 @@ depends on no `layer4-runtime` code. The independent runtime shares only wire-pr
 `cma-types` holds identifiers, records and pure helpers used by more than one layer. It
 depends on no workspace crate, owns no service, store or clock, and `layer2-core` may
 depend on it. A definition moves there only with its old path re-exported unchanged.
+
+`cma-conversation-types` holds conversation values and their pure validators,
+depends only on `cma-types` within the workspace, and may be used directly
+only by `layer2-core`.
 
 ### Service extraction in progress
 
