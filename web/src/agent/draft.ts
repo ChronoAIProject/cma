@@ -99,12 +99,13 @@ export function useAgentDraft(
     cache.delete(agentId ?? '');
     setStored({ scope: { client, viewerId, agentId }, entry, cache });
   }
+  // One subscription per mount: switching Agents must not leave a gap that loses an acceptance.
   useEffect(
     () =>
       subscribeDrafts((owner, removal) => {
-        if (owner !== scope.viewerId) return;
         setStored((previous) => {
-          if (previous.scope !== scope) return previous;
+          const { scope } = previous;
+          if (owner !== scope.viewerId) return previous;
           if (removal.kind === 'owner')
             return {
               ...previous,
@@ -135,7 +136,7 @@ export function useAgentDraft(
           };
         });
       }),
-    [scope],
+    [],
   );
   const update = useCallback(
     (change: (value: DraftValue) => DraftValue) => {
