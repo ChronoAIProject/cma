@@ -24,6 +24,8 @@ export interface AgentRunRequest {
 }
 
 export interface AgentStreamOptions extends OperationOptions {
+  /** The server accepted the request. No event has arrived yet. */
+  readonly onAccepted?: () => void;
   readonly onEvent: (event: AgentConversationEvent) => void | Promise<void>;
 }
 

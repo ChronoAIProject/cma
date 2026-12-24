@@ -56,6 +56,15 @@ export interface AgentStreamOptions extends ReadOptions {
   readonly onEvent: (event: AgentLiveEvent) => void;
 }
 
+export interface AgentReplayOptions extends AgentStreamOptions {
+  /** The server accepted the request. No event has arrived yet. */
+  readonly onAccepted?: () => void;
+  /** False reads to the present end and stops there. */
+  readonly follow?: boolean;
+  /** How often a broken stream is opened again without a new event. */
+  readonly maxReconnects?: number;
+}
+
 export interface AgentLifecycleCreateInput {
   readonly name: string;
   readonly title_mode?: 'automatic' | 'named';
@@ -332,7 +341,7 @@ export interface CmaWebClient {
     options?: ReadOptions,
   ): Promise<SandboxProfileSettings>;
   readSandboxEvents(id: string, options?: PageOptions<number>): Promise<readonly SandboxEvent[]>;
-  replayAgent(threadId: string, options: AgentStreamOptions): Promise<void>;
+  replayAgent(threadId: string, options: AgentReplayOptions): Promise<void>;
   runAgent(request: AgentRunRequest, options: AgentStreamOptions): Promise<void>;
   createSandbox(input: CreateSandboxInput, options: CommandOptions): Promise<SandboxDetail>;
   createWorkspace(

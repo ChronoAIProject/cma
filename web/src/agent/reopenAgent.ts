@@ -4,6 +4,7 @@ import { foldV2Item } from './transport/projection';
 import { withApprovalProjection } from './transport/externalApprovalProjection';
 import type { CmaWebClient } from '../api/client';
 import type { AgentLoadLineage, ReadyAgent, loadAgent } from './loadAgent';
+import { readAgentDetails } from './transport/projections';
 
 /** Reopening a complete view refreshes metadata; replay resumes at its saved cursor. */
 export async function reopenAgent(
@@ -14,36 +15,23 @@ export async function reopenAgent(
 ) {
   const { id, sandbox } = retained.detail;
   const workspaceId = retained.workspace.id;
-  await retained.v2?.authorize(signal);
-  const attempt = new AbortController();
-  const lifetime = AbortSignal.any([signal, attempt.signal]);
-  const [detail, workspace] = await Promise.all([
-    client.readAgent(id, { signal: lifetime }),
-    client.readWorkspace(workspaceId, { signal: lifetime }),
-  ]).catch((error: unknown) => {
-    attempt.abort();
-    throw error;
-  });
-  signal.throwIfAborted();
   if (
-    detail.id !== id ||
-    workspace.id !== workspaceId ||
-    detail.workspace.id !== workspaceId ||
-    workspace.sandboxId !== sandbox.id ||
-    detail.sandbox.id !== sandbox.id ||
-    (lineage &&
-      (lineage.agentId !== id ||
-        lineage.workspaceId !== workspaceId ||
-        lineage.sandboxId !== sandbox.id))
+    lineage &&
+    (lineage.agentId !== id ||
+      lineage.workspaceId !== workspaceId ||
+      lineage.sandboxId !== sandbox.id)
   )
     throw new Error('Agent projections changed identity.');
   await retained.v2?.authorize(signal);
-  return { detail, workspace };
+  const place = { workspaceId, sandboxId: sandbox.id };
+  const details = await readAgentDetails(client, id, place, signal);
+  await retained.v2?.authorize(signal);
+  return details;
 }
 
 export function refreshConversation(
   current: ConversationState,
-  next: Awaited<ReturnType<typeof loadAgent>>,
+  next: Pick<Awaited<ReturnType<typeof loadAgent>>, 'conversation' | 'durableEvents' | 'v2Items'>,
 ): ConversationState {
   if (next.v2Items !== undefined) {
     if (current.agentIncarnation !== next.conversation.agentIncarnation)
