@@ -38,7 +38,11 @@
     "projects": [""],
     "titles": [
       "AsyncStatus announces the sample only after the demo action",
-      "the catalogue publishes and dismisses a sample notification"
+      "the catalogue publishes and dismisses a sample notification",
+      "\"Start again\" does not appear under the pointer at 1600px",
+      "\"Start again\" does not appear under the pointer at 768px",
+      "\"Start again\" does not appear under the pointer at 390px",
+      "\"Start again\" does not appear under the pointer at 320px"
     ]
   },
   {
