@@ -270,10 +270,9 @@ const replaced = (input: Input, message: InputMessage, next: InputMessage): Inpu
 function without(input: Input, message: InputMessage, commandId = commandOf(message)): Input {
   const messages = input.messages.filter((row) => row !== message);
   if (commandId === undefined) return { ...input, messages };
-  const known = input.settled.find((row) => row.commandId === commandId);
-  const others = input.settled.filter((row) => row !== known);
-  const own = known?.own || isOwn(message);
-  return { ...input, messages, settled: [...others, { commandId, own }].slice(-200) };
+  const others = input.settled.filter((row) => row.commandId !== commandId);
+  const settled = [...others, { commandId, own: isOwn(message) }].slice(-200);
+  return { ...input, messages, settled };
 }
 
 /**

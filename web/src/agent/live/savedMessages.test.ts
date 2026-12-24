@@ -377,6 +377,15 @@ describe('an accepted message from before the update', () => {
     expect(after(ended(1, 'expired'))).toEqual([]);
   });
 
+  it('does not come back after its end, although that version still has it', () => {
+    const journal = earlierVersion();
+    send(journal);
+    expect(after(ended(1, 'ran'))).toEqual([]);
+    send(journal);
+    seen(journal, 1, text);
+    expect(open().read().messages).toEqual([]);
+  });
+
   it('is taken over once, although that version goes on saving what it sees', () => {
     const journal = earlierVersion();
     send(journal);
