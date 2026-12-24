@@ -3,7 +3,7 @@ import { Presence } from '../ui/Presence';
 import { useRef, useState } from 'react';
 import { usePublisherPages, usePublisherRead } from '../data/publisherReads';
 import type { TriggerDocument } from '@cma/client';
-import type { AppRoute } from '../routing/routes';
+import { routePath, type AppRoute } from '../routing/routes';
 import { Alert } from '../ui/Alert';
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
@@ -154,7 +154,7 @@ function PublisherEditor({
           breadcrumb={[
             {
               label: 'Triggers',
-              href: '/triggers/manage',
+              href: routePath({ kind: 'triggers' }),
               onSelect: locked ? undefined : () => navigate(''),
             },
             { label: currentTitle },
@@ -212,7 +212,10 @@ function PublisherEditor({
             {items.map((item) => (
               <li key={item.id}>
                 <a
-                  href={`/triggers/manage/${encodeURIComponent(item.id)}${item.revision_count > 0 ? '/embed' : ''}`}
+                  href={routePath({
+                    kind: item.revision_count > 0 ? 'trigger_embed' : 'trigger',
+                    triggerId: item.id,
+                  })}
                   aria-current={selectedId === item.id ? 'page' : undefined}
                   aria-disabled={locked}
                   onClick={(event) => {
