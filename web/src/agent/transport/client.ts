@@ -170,6 +170,11 @@ export class AgentV2Session {
 
   /** Cancel must not wait for an unrelated projection's identity request. */
   async authorizeCancel(signal?: AbortSignal): Promise<void> {
+    return this.checkIdentity((attempt) => this.cancelUser(attempt, { manual: true }), signal);
+  }
+
+  /** The same check for a lookup that nobody asked for. After a failure it waits like a poll. */
+  async authorizeStopLookup(signal?: AbortSignal): Promise<void> {
     return this.checkIdentity(this.cancelUser, signal);
   }
 
@@ -355,7 +360,7 @@ export function createAgentTransport(sdk: Cma, options: AgentTransportOptions) {
   const gate = createIdentityGate(options.currentUser);
   // Shared across every Agent: at most one extra fresh identity read, even when
   // many tabs cancel concurrently. All gates retain the same journal authority.
-  const cancelGate = createIdentityGate((signal) => options.currentUser(signal, { manual: true }));
+  const cancelGate = createIdentityGate(options.currentUser);
   // Send and receipt/recovery checks cannot wait for background observation.
   // Keep Cancel independent too: three bounded gates, never one per Agent.
   const inputGate = createIdentityGate(options.currentUser);

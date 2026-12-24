@@ -16,6 +16,8 @@ interface Subscriber {
 interface Batch {
   readonly request: AbortController;
   readonly subscribers: Set<Subscriber>;
+  /** One of the callers acts for a person. */
+  manual: boolean;
 }
 
 const counts = { requests: 0, joined: 0, handoffs: 0 };
@@ -65,7 +67,7 @@ export function createIdentityGate(currentUser: CurrentUser) {
       queueMicrotask(start);
     };
     try {
-      void currentUser(batch.request.signal).then(
+      void currentUser(batch.request.signal, { manual: batch.manual }).then(
         (user) => settle((subscriber) => subscriber.resolve(user)),
         (error: unknown) => settle((subscriber) => subscriber.reject(error)),
       );
@@ -75,11 +77,16 @@ export function createIdentityGate(currentUser: CurrentUser) {
   };
 
   return {
-    check(signal?: AbortSignal): Promise<string | undefined> {
+    check(
+      signal?: AbortSignal,
+      { manual = false }: { readonly manual?: boolean } = {},
+    ): Promise<string | undefined> {
       if (signal?.aborted) return Promise.reject(signal.reason);
-      if (queued === undefined) queued = { request: new AbortController(), subscribers: new Set() };
+      if (queued === undefined)
+        queued = { request: new AbortController(), subscribers: new Set(), manual };
       else counts.joined += 1;
       const batch = queued;
+      batch.manual ||= manual;
       const result = new Promise<string | undefined>((resolve, reject) => {
         const subscriber: Subscriber = {
           resolve,

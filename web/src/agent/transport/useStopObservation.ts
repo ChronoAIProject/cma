@@ -82,7 +82,7 @@ function useSavedStopCheck(
     const check = async () => {
       let retryAt: number | undefined;
       try {
-        await checkStop(session, control, { signal, timeoutMs: 5000 });
+        await checkStop(session, control, { signal, timeoutMs: 5000, automatic: true });
       } catch (error: unknown) {
         if (!signal.aborted) {
           onIdentityChange(error);

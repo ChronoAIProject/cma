@@ -1,4 +1,6 @@
 import { beforeEach, expect, it, vi } from 'vitest';
+import type { AuthState } from '../../auth/types';
+import { currentTransportUser } from '../../auth/retryMetadata';
 import { harness } from './controller.fixture';
 import { IdentityChangedError } from './identity';
 import { agentTransportJournal, clearAgentTransport } from './journal';
@@ -50,6 +52,23 @@ it('shares one bounded Cancel gate across 200 sessions while background work als
   await later;
   expect(maximum).toBe(2);
   expect(active).toBe(0);
+});
+
+it('holds an automatic check back after a failure and lets a person ask again', async () => {
+  const h = harness();
+  const session = (await h.client.agentTransport!.open('agt_1'))!;
+  const current = vi.fn(async (): Promise<AuthState> => ({
+    status: 'error',
+    reason: 'identity_unavailable',
+    message: 'Unavailable',
+    retry: { kind: 'http', status: 503 },
+  }));
+  h.currentUser.mockImplementation(currentTransportUser({ current }));
+  await expect(session.authorizeStopLookup()).rejects.toMatchObject({ status: 503 });
+  await expect(session.authorizeStopLookup()).rejects.toMatchObject({ status: 503 });
+  expect(current).toHaveBeenCalledOnce();
+  await expect(session.authorizeCancel()).rejects.toMatchObject({ status: 503 });
+  expect(current).toHaveBeenCalledTimes(2);
 });
 
 it('an abort-resistant background request cannot delay fresh Cancel checks', async () => {
