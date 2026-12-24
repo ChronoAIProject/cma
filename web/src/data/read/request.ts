@@ -94,7 +94,7 @@ export async function requestAnswer<T>(
     recheckRows(account, answer.at, (isRefused) => read.rows?.(answer.value, isRefused));
     return answer;
   } catch (error) {
-    if (authority.canRead()) noteFailure(account, read, error);
+    if (authority.canRead() && !querySignal.aborted) noteFailure(account, read, error);
     throw error;
   }
 }

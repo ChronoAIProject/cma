@@ -22,6 +22,7 @@ import {
   setUpReads,
   switchAccount,
   tick,
+  type Bot,
 } from './read.test-support';
 import { defineRead } from './spec';
 import { useRead } from './useRead';
@@ -39,6 +40,8 @@ const live = defineRead({ ...aboutBot, every: () => 5_000 });
 /** It polls, but it leaves the next attempt to the user after a failure. */
 const untilFailure = defineRead({ ...aboutBot, every: (_bot, error) => (error ? false : 5_000) });
 const unpolled = defineRead(aboutBot);
+let strangePause = 0;
+const strange = defineRead({ ...aboutBot, every: () => strangePause });
 const shareLink = defineRead({
   ...readsOwner,
   name: 'bot.detail',
@@ -398,6 +401,30 @@ it('starts with short pauses again when access returns and is refused once more'
   }
 });
 
+it('does not count a cancelled attempt as a check of the refusal', async () => {
+  get.mockRejectedValue(failure(403));
+  open(() => useRead(live, 'b1'));
+  await tick();
+  get.mockReturnValueOnce(deferred<Bot>().promise);
+  await tick(6_000);
+  expect(get).toHaveBeenCalledTimes(2);
+  await act(() => app.cache.cancelQueries());
+  await tick(6_000);
+  expect(get).toHaveBeenCalledTimes(3);
+});
+
+it.each([0, -1, Infinity, NaN])(
+  'leaves the next check to the user when `every` is %s',
+  async (ms) => {
+    strangePause = ms;
+    get.mockRejectedValue(failure(403));
+    const { result } = open(() => useRead(strange, 'b1'));
+    await tick(60 * 60_000);
+    expect(get).toHaveBeenCalledOnce();
+    expect(result.current).toMatchObject({ state: 'refused', asksAgain: false });
+  },
+);
+
 it.each([
   ['the resource is gone for good', live, 410],
   ['the read plans nothing after a failure', untilFailure, 403],
@@ -687,6 +714,33 @@ it('checks the resource when one of its parts is refused, unless that was just c
     list: { value: ['b1', 'b2'] },
   });
   expect([get, owner, list].map(({ mock }) => mock.calls.length)).toEqual([3, 2, 2]);
+});
+
+it('checks the resource at the next refusal of a part, if the first one came too soon for that', async () => {
+  const { result } = open(() => ({ detail: useRead(unpolled, 'b1'), part: useRead(partOf, 'b1') }));
+  part.mockRejectedValue(failure(404));
+  await tick();
+  // The resource was still there at the first refusal. Access to it ended right after that.
+  get.mockRejectedValue(failure(404));
+  await tick(60_000);
+  expect(get).toHaveBeenCalledOnce();
+  expect(result.current).toMatchObject({ detail: { value: idle }, part: { state: 'refused' } });
+
+  act(() => void result.current.part.refresh());
+  await tick();
+  expect(get).toHaveBeenCalledTimes(2);
+  expect(result.current.detail).toMatchObject({ state: 'refused', status: 404 });
+  expect(result.current.detail).not.toHaveProperty('value');
+});
+
+it('does not check the resource when a refused part cannot be reached', async () => {
+  const { result } = open(() => ({ detail: useRead(unpolled, 'b1'), part: useRead(partOf, 'b1') }));
+  part.mockRejectedValueOnce(failure(404)).mockRejectedValue(failure(422));
+  await tick(60_000);
+  act(() => void result.current.part.refresh());
+  await tick();
+  expect(part).toHaveBeenCalledTimes(2);
+  expect(get).toHaveBeenCalledOnce();
 });
 
 it('hides a part with its resource, and reads it anew when access returns', async () => {

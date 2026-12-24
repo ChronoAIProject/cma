@@ -72,7 +72,10 @@ export function readOptions<Input extends ReadInput, T>(
       const refusal = refusalOf(account, queryHash);
       const interval = every?.(data?.value, error ?? refusal?.error ?? null) ?? false;
       const pause = refusal ? pauseOf(refusal) : 0;
-      return interval !== false && pause < Infinity && Math.max(interval, pause);
+      // TanStack Query sets no timer for 0, Infinity or NaN.
+      if (interval === false || !(interval > 0)) return false;
+      const next = Math.max(interval, pause);
+      return next < Infinity && next;
     },
   };
 

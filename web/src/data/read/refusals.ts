@@ -161,19 +161,17 @@ export function noteFailure(account: ReadAccount, read: OpenRead, error: unknown
     ...ledger.refusals.filter((refusal) => refusal !== known),
     { ...since, error: refused, asked },
   ]);
+  const { covers, resource } = read;
+  // A page asks for the resource and its parts at the same time. That answer is recent enough.
+  // Access can end right after it, so each later refusal of the part checks the resource again.
+  if (resource && !covers && isRefusal(error))
+    recheckResource(account, resource, (at) => elapsed(at) > justNow);
   if (refused === known?.error) return;
   // Access can come back with fewer rights, and a list in pages comes back page by page.
   // What was read before must not appear in the meantime.
   cache.getQueryCache().get(read.queryHash)?.setState({ data: undefined });
 
-  const { covers, resource } = read;
-  if (!resource) return;
-  if (!covers) {
-    // A page asks for the resource and its parts at the same time. That answer is recent enough.
-    recheckResource(account, resource, (at) => elapsed(at) > justNow);
-    return;
-  }
-  if (!['sandbox', 'workspace'].includes(kindOf(resource) ?? '')) return;
+  if (!covers || !resource || !['sandbox', 'workspace'].includes(kindOf(resource) ?? '')) return;
   // What lies inside can be granted by itself, or it was visible only through this resource.
   // Only the server knows, so ask again about all of it. A list can name some of it too.
   void cache.invalidateQueries({
