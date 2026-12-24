@@ -158,6 +158,8 @@ for (const action of ['send', 'cancel'] as const) {
             .getByRole('status')
             .filter({ hasText: 'The reply is still running.' });
           await expect(action === 'cancel' ? pendingStop : problem).toBeVisible();
+          // The same button must not offer a second Stop during the wait.
+          if (action === 'cancel') await expect(stop).toBeDisabled();
           expect(fixture.writes.length).toBe(faultPosts);
           faultActive = false;
           if (action === 'send')
