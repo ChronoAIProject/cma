@@ -69,25 +69,7 @@ const lost = () => Promise.reject(new TypeError('connection closed'));
 
 const answerTo = ({ text }: Admitted) => `Answer to ${text}`;
 
-/** The older protocol reads finished turns from here instead of from recorded events. */
-function transcript(agent: string, admitted: readonly Admitted[]): AgentTranscript {
-  const finished = admitted.filter((row) => row.agent === agent && row.state === 'completed');
-  return {
-    agentId: agent,
-    throughSeq: Math.max(0, ...finished.map((row) => row.turn! + 3)),
-    turns: finished.map((row) => ({
-      turnSequence: row.turn!,
-      startedAt: at,
-      ownerMessage: row.text,
-      agentMessages: [answerTo(row)],
-      outcome: { type: 'completed' },
-      messages: [
-        { sequence: row.turn! + 1, role: 'user', content: row.text, appendedAt: at },
-        { sequence: row.turn! + 2, role: 'assistant', content: answerTo(row), appendedAt: at },
-      ],
-    })),
-  };
-}
+const id = (kind: 'cmd' | 'resp', { number }: Admitted) => `${kind}_${number}`;
 
 function workspaceWithBothAgents() {
   const workspace = workspaceFixture();
@@ -162,6 +144,75 @@ class History {
   }
 }
 
+type Turn = AgentTranscript['turns'][number];
+
+/**
+ * `GET /api/v1/agents/{id}/transcript`, folded from the recorded events as the server does it
+ * (`AgentTranscriptFold`, then `public_transcript`). A turn is in it from its start:
+ *
+ * | Turn                                 | Recorded as        | Outcome in the transcript     |
+ * |--------------------------------------|--------------------|-------------------------------|
+ * | running                              | `TurnStarted`      | `active`                      |
+ * | waiting for an approval              | (another event)    | `active`, without the reason  |
+ * | completed                            | `TurnCompleted`    | `completed`, `at`             |
+ * | failed                               | `TurnFailed`       | `failed`, `at`, `failure`     |
+ * | stopped, lost, or given up for a     | `TurnInterrupted`  | `interrupted`, `at`: the same |
+ * | message that interrupts              |                    | for all of them               |
+ *
+ * - A message without a turn is not in it: one that waits, was removed, expired or was refused.
+ * - `through_seq` is the last event of the Agent, not the end of the last turn.
+ * - The message that started the turn names its command. One that joined the turn later does not.
+ * - A visitor learns no command at all (`shared_transcript`). Everything else is the same, also the
+ *   `failure`, whose text is made safe for both (`sanitize_agent_transcript`).
+ * - Not built here: `retained_output`, which both get when a turn failed because the history is full.
+ */
+function transcript(agent: string, events: History, shared: boolean): AgentTranscript {
+  const turns: (Omit<Turn, 'outcome' | 'messages'> & {
+    outcome: Turn['outcome'];
+    messages: Turn['messages'][number][];
+    agentMessages: string[];
+  })[] = [];
+  for (const row of events.items) {
+    const kind = row.kind as { type: string; role?: 'user' | 'assistant'; content?: string };
+    const turn = turns.at(-1);
+    if (kind.type === 'turn_started')
+      turns.push({
+        turnSequence: row.sequence,
+        startedAt: row.appended_at,
+        ownerMessage: '',
+        agentMessages: [],
+        messages: [],
+        outcome: { type: 'active' },
+      });
+    else if (turn && kind.type === 'message') {
+      const { role, content } = kind as { role: 'user' | 'assistant'; content: string };
+      const first = row.sequence === turn.turnSequence + 1 && role === 'user';
+      const command = 'message_command_id' in row ? String(row.message_command_id) : undefined;
+      if (first) Object.assign(turn, { ownerMessage: content });
+      if (role === 'assistant') turn.agentMessages.push(content);
+      turn.messages.push({
+        sequence: row.sequence,
+        ...(first && command && !shared ? { commandId: command } : {}),
+        role,
+        content,
+        appendedAt: row.appended_at,
+      });
+    } else if (turn && kind.type in ENDS)
+      turn.outcome = {
+        type: ENDS[kind.type],
+        at: row.appended_at,
+        ...('failure' in kind ? { failure: kind.failure } : {}),
+      };
+  }
+  return { agentId: agent, throughSeq: events.items.length, turns };
+}
+
+const ENDS: Record<string, string> = {
+  turn_completed: 'completed',
+  turn_failed: 'failed',
+  turn_cancelled: 'interrupted',
+};
+
 /**
  * The part of the service that a message meets. It keeps what it admitted, so a test can count
  * what reached the Agent instead of only what the page claims.
@@ -208,7 +259,6 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
       ...(body === undefined ? {} : { body: body as Record<string, unknown> }),
     });
   };
-  const id = (kind: 'cmd' | 'resp', { number }: Admitted) => `${kind}_${number}`;
   const byKey = (key: string) =>
     admitted.find((command) => command.key === key && command.signIn === state.signIn);
   const admit = (agent: string, key: string, text: string) => {
@@ -546,7 +596,7 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
         );
       },
       readAgentUsage: async (agent) => ({ ...AGENT_USAGE, agentId: agent }),
-      readAgentTranscript: async (agent) => transcript(agent, admitted),
+      readAgentTranscript: async (agent) => transcript(agent, history(agent), state.shared),
       readAgentEvents: async () => ({ items: [] }),
       replayAgent: async (_agent, { onEvent, signal }) =>
         new Promise<void>((resolve) => {

@@ -1508,7 +1508,7 @@ const situations: Record<string, Situation> = {
       send: 'Queue message (disabled)',
       messages: ['First', 'Do this first'],
       actions: ['Try again'],
-      status: ['Reply incomplete', interruptionLocked],
+      status: [interruptionLocked],
       saved: 'Do this first',
     },
     presses: { 'Try again': ['stop response 1 and send "Do this first", key-2'] },
