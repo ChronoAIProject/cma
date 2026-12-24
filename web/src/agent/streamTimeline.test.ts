@@ -68,30 +68,21 @@ it('does not sort or rebuild historical tool groups when only text changes', () 
   expect(project(state).items).toEqual(baseline.items);
 });
 
-it('updates grouped failures and rebuilds ordering when a settled tool moves', () => {
+it('keeps a single activity position when a later tool moves or fails', () => {
   const { project } = createStreamTimeline();
   const baseline = history();
   const original = project(baseline);
   const changed = {
     ...baseline,
-    toolCalls: baseline.toolCalls.map((tool) => ({ ...tool, status: 'failed', detail: 'Failure' })),
+    toolCalls: [baseline.toolCalls[0]!, { ...baseline.toolCalls[1]!, order: 5, status: 'failed' }],
   };
-  expect(project(changed).items[1]).toMatchObject({
-    kind: 'tools',
-    failed: true,
-    items: [{ detail: 'Failure' }, { detail: 'Failure' }],
-  });
-  expect(original.items[1]).toMatchObject({ failed: false });
-  const moved = {
-    ...changed,
-    toolCalls: [changed.toolCalls[0]!, { ...changed.toolCalls[1]!, order: 5 }],
-  };
-  expect(project(moved).items.map((item) => item.kind)).toEqual([
-    'message',
-    'tool',
-    'message',
-    'tool',
+  const next = project(changed);
+  expect(next.items).toBe(original.items);
+  expect(next.toolCallsByTurn.get(undefined)).toMatchObject([
+    { id: 'one', status: 'completed' },
+    { id: 'two', status: 'failed' },
   ]);
+  expect(original.toolCallsByTurn.get(undefined)?.[1]?.status).toBe('completed');
 });
 
 it('refreshes author continuation and final-reply placement after history and identity changes', () => {
@@ -138,7 +129,7 @@ it('updates pending-tool visibility, empty plans and recovery notices', () => {
     toolCalls: [{ id: 'pending', runId: 'live', title: 'Work', status: 'running', order: 2 }],
     plans: [{ id: 'plan', entries: [], order: 3 }],
   };
-  expect(project(state).items).toHaveLength(2);
+  expect(project(state).items).toHaveLength(3);
   const stopped = {
     ...state,
     activeRunId: undefined,
@@ -154,40 +145,22 @@ it('updates pending-tool visibility, empty plans and recovery notices', () => {
   ]);
 });
 
-it.each([false, true])(
-  'projects recorded tools at turn end (command inspected: %s)',
-  (inspected) => {
-    const { project, keepLiveCommand } = createStreamTimeline();
-    const state: ConversationState = {
-      ...history(),
-      activeRunId: 'live',
-      toolCalls: [
-        {
-          id: 'command',
-          title: 'Run',
-          kind: 'execute',
-          runId: 'live',
-          status: 'running',
-          order: 2,
-        },
-        { id: 'read', title: 'Read', kind: 'read', runId: 'live', status: 'completed', order: 3 },
-      ],
-    };
-    expect(project(state, true).items[1]).toMatchObject({ kind: 'command' });
-    if (inspected) keepLiveCommand('command');
-    const settled = {
-      ...state,
-      toolCalls: state.toolCalls.map((tool) => ({ ...tool, status: 'completed' })),
-    };
-    expect(project(settled, true).items[1]).toMatchObject({ kind: 'command' });
-    const ended = project({ ...settled, activeRunId: undefined }, true);
-    expect(ended.items[1]).toMatchObject(
-      inspected
-        ? { kind: 'command', item: { id: 'command', status: 'completed' } }
-        : { kind: 'tools', items: [{ id: 'command' }, { id: 'read' }] },
-    );
-  },
-);
+it('keeps all calls from the same turn available before and after it ends', () => {
+  const { project } = createStreamTimeline();
+  const state: ConversationState = {
+    ...history(),
+    activeRunId: 'live',
+    toolCalls: [
+      { id: 'command', title: 'Run', kind: 'execute', runId: 'live', status: 'running', order: 2 },
+      { id: 'read', title: 'Read', kind: 'read', runId: 'live', status: 'completed', order: 5 },
+    ],
+  };
+  const active = project(state);
+  const ended = project({ ...state, activeRunId: undefined });
+  expect(active.items.map(({ kind }) => kind)).toEqual(['message', 'tool', 'message']);
+  expect(active.toolCallsByTurn.get('live')).toEqual(state.toolCalls);
+  expect(ended).toBe(active);
+});
 
 it('places the accepted command before its first turn entry, then replaces it with the recorded input', () => {
   const { project } = createStreamTimeline();
@@ -217,7 +190,7 @@ it('places the accepted command before its first turn entry, then replaces it wi
     state: 'accepted' as const,
     receipt: { commandId: 'cmd_new', responseId: 'resp_new' },
   };
-  expect(project(state, false, [accepted]).items.map(({ kind }) => kind)).toEqual([
+  expect(project(state, [accepted]).items.map(({ kind }) => kind)).toEqual([
     'message',
     'optimistic',
     'tool',
@@ -241,7 +214,7 @@ it('places the accepted command before its first turn entry, then replaces it wi
       },
     ],
   };
-  const projected = project(recorded, false, []).items;
+  const projected = project(recorded).items;
   expect(projected.map(({ kind }) => kind)).toEqual([
     'message',
     'message',
@@ -282,8 +255,8 @@ it('keeps an earlier opener ahead of a later turn even when the earlier history 
     ]),
   };
   const rowIds = (projection: ReturnType<typeof project>) =>
-    projection.items.map((row) => (row.kind === 'tools' ? row.id : row.item.id));
-  expect(rowIds(project(state, false, openers))).toEqual(['local:1', 'local:3', 'next-reply']);
+    projection.items.map((row) => row.item.id);
+  expect(rowIds(project(state, openers))).toEqual(['local:1', 'local:3', 'next-reply']);
 
   const recorded: ConversationState = {
     ...state,

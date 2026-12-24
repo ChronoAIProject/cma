@@ -105,6 +105,7 @@ it.each([1, 3])(
       screen.getByText('The Stop request was delivered; the reply has not ended yet.'),
     ).toBeVisible();
     expect(h.command).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(screen.getByRole('button', { name: 'Stopping response' })).toBeVisible();
     await act(async () => h.durable(started + 1, { type: 'turn_cancelled', turn_sequence: turn }));
     expect(screen.queryByRole('button', { name: 'Stopping response' })).not.toBeInTheDocument();

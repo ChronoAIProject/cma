@@ -91,11 +91,14 @@ export function registerSharedAgentReplayCases() {
     );
     expect(screen.getAllByText('A new message during history loading.')).toHaveLength(1);
     expect(screen.getAllByText('A new live answer')).toHaveLength(1);
-    const process = screen.getByRole('button', { name: /^Read / });
+    const process = screen.getAllByRole('button', { name: 'View activity' })[0]!;
     expect(process).toHaveAttribute('aria-expanded', 'false');
     await userEvent.click(process);
     expect(process).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByRole('article', { name: 'Tool call: Read files' })).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Activity' })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Step 1 Completed' }));
+    expect(screen.getByText('Read files', { selector: 'pre' })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(screen.queryByRole('button', { name: 'Allow' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Stop response' })).toBeEnabled();
     await act(async () =>
@@ -265,11 +268,14 @@ export function registerSharedAgentReplayCases() {
     );
     const composer = screen.getByRole('textbox', { name: 'Message' });
     fireEvent.change(composer, { target: { value: 'Keep this draft' } });
-    const process = screen.getByRole('button', { name: /^Read / });
+    const process = screen.getAllByRole('button', { name: 'View activity' })[0]!;
     expect(process).toHaveAttribute('aria-expanded', 'false');
     fireEvent.click(process);
     expect(process).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByRole('article', { name: 'Tool call: Read files' })).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Activity' })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Step 1 Completed' }));
+    expect(screen.getByText('Read files', { selector: 'pre' })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(screen.getByRole('button', { name: 'Allow' })).toBeEnabled();
     expect(screen.queryByRole('button', { name: 'Stop response' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Queue message' })).toBeEnabled();
@@ -281,7 +287,7 @@ export function registerSharedAgentReplayCases() {
     expect(replayAgent).toHaveBeenCalledOnce();
     expect(streams[0]?.aborted).toBe(false);
     expect(screen.getByText('A live partial answer')).toBeInTheDocument();
-    expect(screen.getByRole('article', { name: 'Tool call: Read files' })).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: 'View activity' })[0]).toBe(process);
     expect(screen.getByRole('button', { name: 'Allow' })).toBeEnabled();
     expect(screen.queryByRole('button', { name: 'Stop response' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Queue message' })).toBeEnabled();
@@ -303,9 +309,7 @@ export function registerSharedAgentReplayCases() {
     await act(() => vi.advanceTimersByTimeAsync(30_000));
     expect(streams[0]?.aborted).toBe(true);
     expect(screen.queryByText('A live partial answer continues.')).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole('article', { name: 'Tool call: Read files' }),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: 'Activity' })).not.toBeInTheDocument();
     expect(screen.queryByRole('textbox', { name: 'Message' })).not.toBeInTheDocument();
     shown.unmount();
   });

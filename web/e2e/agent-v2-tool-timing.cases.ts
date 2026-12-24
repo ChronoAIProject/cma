@@ -31,7 +31,6 @@ for (const sameInstant of [false, true]) {
         duration: sameInstant ? '<0.1s' : '0.6s',
       },
     ];
-    const summary = `Ran 1 command · Read 1 file · Searched 1 time ${sameInstant ? '0.6s' : '1.1s'}`;
     try {
       await fixture.route(page, baseURL!);
       await page.goto('/agents/agt_contract');
@@ -59,24 +58,23 @@ for (const sameInstant of [false, true]) {
         );
       fixture.append({ type: 'turn_completed', turn_sequence: 1 });
       const inspect = async () => {
-        const group = page.getByRole('button', { name: summary, exact: true });
-        await expect(group).toBeVisible();
-        await group.click();
-        await expect(page.locator('.agent-event--tool')).toHaveCount(3);
+        await page.getByRole('button', { name: 'View activity' }).click();
+        const dialog = page.getByRole('dialog', { name: 'Activity' });
+        const rows = dialog.getByRole('article');
+        await expect(rows).toHaveCount(3);
         for (const width of [1440, 390, 320]) {
           await page.setViewportSize({ width, height: 900 });
           await expect
-            .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1))
-            .toBe(true);
+            .poll(() => dialog.evaluate((node) => node.scrollWidth - node.clientWidth))
+            .toBe(0);
         }
-        for (const tool of tools) {
-          const row = page.getByRole('article', { name: `Tool call: ${tool.title}`, exact: true });
-          await expect(row.getByText(tool.duration, { exact: true })).toBeVisible();
-          await expect(row.getByRole('img', { name: 'Completed' })).toBeVisible();
+        for (const [index, tool] of tools.entries()) {
+          const row = rows.nth(index);
+          await expect(row.getByTitle('Recorded tool interval')).toHaveText(tool.duration);
+          await expect(row.getByText('Completed', { exact: true })).toBeVisible();
         }
-        await expect(
-          page.locator('.tool-call__duration').filter({ hasText: /^0\.0s$/ }),
-        ).toHaveCount(0);
+        await expect(dialog.getByText('0.0s', { exact: true })).toHaveCount(0);
+        await page.keyboard.press('Escape');
       };
       await inspect();
       await page.reload();
@@ -118,28 +116,19 @@ for (const application of ['Browser', 'Desktop']) {
     try {
       await fixture.route(page, baseURL!);
       await page.goto('/agents/agt_contract');
-      const summary = page.getByRole('button', {
-        name: `Checked it in ${application} · 2 steps 2s`,
-        exact: true,
-      });
-      await summary.click();
-      await expect(page.locator('.tool-call__screen')).toHaveCount(2);
-      await expect(page.locator('.tool-call__screen time')).toHaveCount(2);
-      await expect(page.getByText('<1s', { exact: true })).toBeVisible();
+      await page.getByRole('button', { name: 'View activity' }).click();
+      const dialog = page.getByRole('dialog', { name: 'Activity' });
+      const steps = dialog.getByRole('button', { name: /^Command \d/ });
+      await expect(steps).toHaveCount(2);
+      await expect(dialog.getByText('<1s', { exact: true })).toBeVisible();
       for (const width of [1440, 390, 320]) {
         await page.setViewportSize({ width, height: 900 });
         await expect
-          .poll(() =>
-            page.locator('.tool-call__screen').evaluateAll((rows) =>
-              rows.every((row) => {
-                const literal = row.querySelector('.tool-call__literal')!.getBoundingClientRect();
-                const time = row.querySelector('time')!.getBoundingClientRect();
-                return literal.width > 0 && time.right <= row.getBoundingClientRect().right + 1;
-              }),
-            ),
-          )
-          .toBe(true);
+          .poll(() => dialog.evaluate((node) => node.scrollWidth - node.clientWidth))
+          .toBe(0);
       }
+      for (const step of await steps.all()) await step.press('Enter');
+      await expect(dialog.locator('time')).toHaveCount(2);
       expect(fixture.writes).toEqual([]);
       expect(fixture.boundary.writes).toEqual([]);
       expect(fixture.boundary.unexpected).toEqual([]);
@@ -159,9 +148,6 @@ for (const scenario of [
       { title: 'Read fixture', kind: 'read' },
     ],
     finish: '2026-11-05T14:33:00.020Z',
-    label: 'Ran 1 command · Read 1 file',
-    coverage: '<0.1s · 1/2 timed',
-    tooltip: 'Sum of recorded tool intervals · 1/2 timed',
   },
   {
     name: 'Browser steps',
@@ -171,9 +157,6 @@ for (const scenario of [
       { title: `cma-browser input '{"kind":"key","key":"Enter"}'`, kind: 'execute' },
     ],
     finish: '2026-11-05T14:33:19.000Z',
-    label: 'Checked it in Browser · 3 steps',
-    coverage: '19s · 1/3 timed',
-    tooltip: 'Recorded interval from earliest start to latest finish · 1/3 timed',
   },
 ]) {
   test(`LOCAL tool timing keeps partial coverage visible for ${scenario.name} with Large text`, async ({
@@ -207,44 +190,19 @@ for (const scenario of [
       await fixture.route(page, baseURL!);
       await page.goto('/agents/agt_contract');
       await expect(page.locator('html')).toHaveAttribute('data-system-text-size', 'large');
-      const group = page.getByRole('button', {
-        name: `${scenario.label} ${scenario.coverage}`,
-        exact: true,
-      });
-      const timing = group.getByTitle(scenario.tooltip, { exact: true });
-      await expect(timing).toHaveText(scenario.coverage);
+      await page.getByRole('button', { name: 'View activity' }).click();
+      const dialog = page.getByRole('dialog', { name: 'Activity' });
+      const steps = dialog.getByRole('article');
+      await expect(steps).toHaveCount(scenario.tools.length);
+      const timing = dialog.getByTitle('Recorded tool interval');
+      await expect(timing).toHaveCount(1);
       await expect(timing).toBeInViewport({ ratio: 1 });
       await expect
-        .poll(() =>
-          timing.evaluate((element) => {
-            const range = document.createRange();
-            range.selectNodeContents(element);
-            const bounds = range.getBoundingClientRect();
-            const button = element.closest('button')!.getBoundingClientRect();
-            return (
-              bounds.left >= button.left - 1 &&
-              bounds.right <= button.right + 1 &&
-              bounds.top >= button.top - 1 &&
-              bounds.bottom <= button.bottom + 1 &&
-              document.documentElement.scrollWidth <= innerWidth + 1
-            );
-          }),
-        )
-        .toBe(true);
-
-      await group.click();
-      const recorded = page.getByRole('article', {
-        name: `Tool call: ${scenario.tools[0]!.title}`,
-        exact: true,
-      });
-      await expect(recorded.getByTitle('Recorded tool interval')).toBeVisible();
-      for (const tool of scenario.tools.slice(1)) {
-        const untimed = page.getByRole('article', {
-          name: `Tool call: ${tool.title}`,
-          exact: true,
-        });
-        await expect(untimed.getByTitle('Recorded tool interval')).toHaveCount(0);
-      }
+        .poll(() => dialog.evaluate((node) => node.scrollWidth - node.clientWidth))
+        .toBe(0);
+      const timedStep = steps.filter({ has: page.getByTitle('Recorded tool interval') });
+      await timedStep.getByRole('button').press('Enter');
+      await expect(timedStep.getByText(scenario.tools[0]!.title, { exact: true })).toBeVisible();
     } finally {
       await fixture.close(page);
     }

@@ -3,7 +3,7 @@ import { sandboxChildStatus } from '../sandbox/lifecycle';
 import type { SandboxStatusObservation } from '../sandbox/presentation';
 import { currentExternalApproval } from './externalApproval';
 import type { ConversationState } from './model';
-import type { StopDisplay } from './transport/stopPresentation';
+import { stopNeedsAttention, type StopDisplay } from './transport/stopPresentation';
 
 export type TurnAvailability = 'available' | 'unconfirmed' | 'covered';
 export type TurnStatus = 'activity' | 'unconfirmed' | 'stopping' | 'covered';
@@ -30,7 +30,10 @@ export function turnStatus(
 }
 
 export function turnShowsStop(status: TurnStatus, stop?: StopDisplay): boolean {
-  return status === 'stopping' || (status !== 'covered' && !!stop && !('onCheckStatus' in stop));
+  return (
+    status === 'stopping' ||
+    (status !== 'covered' && !!stop && (!('onCheckStatus' in stop) || stopNeedsAttention(stop)))
+  );
 }
 
 export function ownerTurnAvailability(

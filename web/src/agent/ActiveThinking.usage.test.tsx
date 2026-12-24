@@ -76,7 +76,6 @@ it.each(['responses', 'agui'] as const)(
           );
     const view = render(draw(observed));
     expect(screen.queryByLabelText('Turn input tokens: 13,963')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'View activity' }));
     expect(screen.getByRole('button', { name: /^Context usage:/ })).toHaveAccessibleDescription(
       /27,801 input · 107 output/,
     );
@@ -93,9 +92,10 @@ it.each(['responses', 'agui'] as const)(
     );
     fireEvent.click(screen.getByRole('button', { name: 'View activity' }));
     expect(screen.queryByLabelText('Turn input tokens: 13,963')).not.toBeInTheDocument();
-    expect(
-      screen.getByRole('region', { name: 'What the agent is working through' }),
-    ).not.toHaveTextContent(/input|output|tokens/);
+    expect(screen.getByRole('dialog', { name: 'Activity' })).not.toHaveTextContent(
+      /input unavailable|output unavailable|input tokens|output tokens/,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(screen.getByRole('button', { name: /^Context usage:/ })).toHaveAccessibleDescription(
       /27,801 input · 107 output/,
     );
@@ -113,9 +113,10 @@ it('keeps legacy context-only reports distinct from real token counts and report
   const view = render(draw(legacy));
   expect(screen.queryByText('Turn input unavailable · output unavailable')).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'View activity' }));
-  expect(
-    screen.getByRole('region', { name: 'What the agent is working through' }),
-  ).not.toHaveTextContent(/input|output|tokens/);
+  expect(screen.getByRole('dialog', { name: 'Activity' })).not.toHaveTextContent(
+    /input unavailable|output unavailable|input tokens|output tokens/,
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Close' }));
   const observed = foldAgentEvent(legacy, {
     seq: 26,
     appendedAt: at,

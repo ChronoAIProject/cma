@@ -78,8 +78,7 @@
   }
 }
 
-.rows,
-.liveRow {
+.rows {
   border: 1px solid var(--dsw-alias-border-l1);
   border-radius: 14px;
   background: var(--dsw-alias-bg-layer-1);
@@ -87,10 +86,6 @@
 
 .rows {
   margin-top: 4px;
-}
-
-.liveRow {
-  margin-block: 8px;
 }
 
 .row {
@@ -162,24 +157,8 @@
 }
 
 .output,
-.liveOutput {
-  margin-block: var(--space-2);
-  padding: var(--space-2) var(--space-3);
-  background: var(--dsw-alias-markdown-code-block);
-  border-radius: 9px;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  font: var(--dsw-alias-workspace-tool-font);
-}
-
 .inlineDetails {
   padding-inline: var(--space-3);
-}
-
-.liveOutput {
-  margin-inline: var(--space-3);
-  max-height: 100px;
-  overflow: auto;
 }
 
 .failure {
@@ -207,33 +186,45 @@
   }
 }
 
-@container agent-conversation (max-width: 16rem) {
-  .liveRow .line > .detailsPlacement {
-    display: grid;
-    grid-template-columns: max-content minmax(0, 1fr);
-    grid-template-areas:
-      'literal literal'
-      'duration outcome';
-    gap: 0 var(--space-1);
-    padding-inline: var(--space-2);
-  }
+.activityStep + .activityStep {
+  border-block-start: 1px solid var(--dsw-alias-border-l1);
+}
 
-  .liveRow .icon {
-    display: none;
-  }
+.activityStep > .activityStepPlacement {
+  display: flex;
+  justify-content: start;
+  gap: var(--space-2);
+  inline-size: 100%;
+  min-block-size: 48px;
+  padding-inline: var(--space-2);
+  text-align: start;
+}
 
-  .liveRow .literal {
-    grid-area: literal;
-    white-space: normal;
-    overflow-wrap: anywhere;
-  }
+.activityStep > .activityStepPlacement:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--dsw-alias-brand-primary);
+}
 
-  .liveRow .duration {
-    grid-area: duration;
+@media (forced-colors: active) {
+  .activityStep > .activityStepPlacement:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
   }
+}
 
-  .liveRow .outcome {
-    grid-area: outcome;
-    max-width: 100%;
-  }
+.activityStepName {
+  flex: 1;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.activityOutput {
+  padding: 0 var(--space-2) var(--space-3) var(--space-5);
+  min-inline-size: 0;
+}
+
+.activityOutput .output {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }

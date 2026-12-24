@@ -39,7 +39,7 @@ for (const theme of ['light', 'dark']) {
         await expect(assistant.locator('.message__avatar')).toHaveCount(1);
         await expect(status).toHaveCount(1);
         await expect(status.getByRole('status')).toHaveText('Responding');
-        await expect(status.getByText('21s', { exact: true })).toHaveAttribute('aria-live', 'off');
+        await expect(page.locator('[data-tone=active] time')).toHaveText('21s');
         await expect(status.locator('.agent-mascot')).toHaveCount(0);
         await expect(page.getByRole('heading', { name: 'Working on it' })).toHaveCount(0);
         await expect(page.getByText(/Still waiting|No new activity seen here/)).toHaveCount(0);
@@ -75,9 +75,9 @@ for (const theme of ['light', 'dark']) {
         const activity = status.getByRole('button', { name: 'View activity' });
         await activity.focus();
         await page.keyboard.press('Enter');
-        await expect(activity).toHaveAttribute('aria-expanded', 'true');
-        await expect(activity).toBeFocused();
-        await page.keyboard.press('Space');
+        const panel = page.getByRole('dialog', { name: 'Activity' });
+        await expect(panel.getByRole('button', { name: 'Close' })).toBeFocused();
+        await page.keyboard.press('Escape');
         await expect(activity).toHaveAttribute('aria-expanded', 'false');
         await expect(activity).toBeFocused();
         await page.screenshot({ path: info.outputPath(`streaming-${theme}-${width}.png`) });

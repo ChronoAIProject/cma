@@ -85,7 +85,8 @@ test('native operations survive real public history, complete scrollback and aut
       output.getByRole('button', { name: /Previous operation|Return Live/ }),
     ).toHaveCount(0);
     await computer.getByRole('button', { name: 'Close computer' }).click();
-    await page.getByRole('button', { name: /^Ran 4 commands/ }).click();
+    await page.getByRole('button', { name: 'View activity' }).click();
+    await page.getByRole('button', { name: /^Command 4\b/ }).click();
     const jump = page.getByRole('button', { name: 'View in Operations', exact: true }).last();
     await jump.click();
     await expect(computer.getByRole('tab', { name: 'Operations' })).toHaveAttribute(

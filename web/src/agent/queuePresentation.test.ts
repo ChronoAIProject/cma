@@ -131,7 +131,7 @@ it('places only the exact started input above its reply when queued inputs have 
   const otherTab = queuePresentation(state, [], control);
   for (const visible of [sender, otherTab]) {
     expect(visible.items.map(({ commandId }) => commandId)).toEqual(['b']);
-    expect(project(state, false, visible.messages).items).toMatchObject([
+    expect(project(state, visible.messages).items).toMatchObject([
       { kind: 'optimistic', item: { receipt: { commandId: 'a' } } },
       { kind: 'message', item: { id: 'reply' } },
     ]);
@@ -430,7 +430,7 @@ it('does not sort a thousand history rows during ten live updates with a restore
   };
   const queueState = queue(['b']);
   const started = { ...active('b'), messages: [...previous, reply] };
-  const baseline = project(started, false, queuePresentation(started, [], queueState).messages);
+  const baseline = project(started, queuePresentation(started, [], queueState).messages);
   const sort = vi.spyOn(Array.prototype, 'sort');
   let projected = baseline;
   try {
@@ -443,7 +443,7 @@ it('does not sort a thousand history rows during ten live updates with a restore
         index === 9
           ? { ...queueState, items: [{ ...row('b'), input: 'Updated accepted text' }] }
           : queueState;
-      projected = project(state, false, queuePresentation(state, [], control).messages);
+      projected = project(state, queuePresentation(state, [], control).messages);
     }
     expect(sort).not.toHaveBeenCalled();
   } finally {
