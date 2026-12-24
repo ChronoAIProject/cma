@@ -8,7 +8,7 @@ import {
   type SkipToken,
 } from '@tanstack/react-query';
 import { readKey, specKey, type ReadAccount } from './account';
-import { metaOf, type OpenRead, type OpenReadOf } from './refusals';
+import { metaOf, pauseOf, refusalOf, type OpenRead, type OpenReadOf } from './refusals';
 import { requestAnswer, type Answer } from './request';
 import { skip, type ReadInput, type ReadSpec, type Skip } from './spec';
 
@@ -18,9 +18,7 @@ interface ReadOptions<T> {
   readonly enabled: boolean;
   readonly meta?: QueryMeta;
   readonly staleTime?: number;
-  readonly refetchInterval?: (query: {
-    readonly state: { readonly data?: Answer<T>; readonly error: Error | null };
-  }) => number | false;
+  readonly refetchInterval?: () => number | false;
   readonly refetchOnWindowFocus?: boolean | 'always';
   readonly retry?: false;
 }
@@ -31,7 +29,7 @@ export function readOptions<Input extends ReadInput, T>(
   spec: ReadSpec<Input, T>,
   input: Input | Skip,
 ): { readonly options: ReadOptions<T>; readonly read: OpenRead } {
-  const { client, authority, key } = account;
+  const { cache, client, authority, key } = account;
   const endpoint = hashKey(specKey(key, spec));
   if (input === skip) {
     const queryKey = [...specKey(key, spec), 'skipped'];
@@ -43,6 +41,7 @@ export function readOptions<Input extends ReadInput, T>(
         resource: undefined,
         covers: false,
         watch: () => () => undefined,
+        next: () => false,
       },
     };
   }
@@ -64,10 +63,16 @@ export function readOptions<Input extends ReadInput, T>(
       const asksOnMount = !isOpen;
       return new QueryObserver(current.cache, {
         ...options,
-        refetchInterval: false,
         refetchOnMount: asksOnMount,
         retryOnMount: asksOnMount,
       }).subscribe(() => undefined);
+    },
+    next: () => {
+      const { data, error } = cache.getQueryCache().get<Answer<T>>(queryHash)?.state ?? {};
+      const refusal = refusalOf(account, queryHash);
+      const interval = every?.(data?.value, error ?? refusal?.error ?? null) ?? false;
+      const pause = refusal ? pauseOf(refusal) : 0;
+      return interval !== false && pause < Infinity && Math.max(interval, pause);
     },
   };
 
@@ -82,7 +87,7 @@ export function readOptions<Input extends ReadInput, T>(
       enabled: authority.ready,
       meta: metaOf(read),
       staleTime: freshFor,
-      refetchInterval: ({ state: { data, error } }) => every?.(data?.value, error) ?? false,
+      refetchInterval: read.next,
       // Polling stops while the tab is hidden, so a polled read catches up at once.
       refetchOnWindowFocus: every ? 'always' : true,
       ...(spec.retry === false && { retry: false }),

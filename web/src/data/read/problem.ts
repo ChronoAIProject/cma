@@ -1,6 +1,6 @@
 import { serverDelay, TransportError } from '@cma/client';
-import { onlineManager, type UseBaseQueryResult } from '@tanstack/react-query';
-import { useMemo, useState } from 'react';
+import { notifyManager, onlineManager, type QueryClient } from '@tanstack/react-query';
+import { useCallback, useMemo, useState, useSyncExternalStore } from 'react';
 import { retryFloor } from '../authorizedRetry';
 import type { ReadAccount } from './account';
 import type { OpenRead } from './refusals';
@@ -15,24 +15,30 @@ export interface Problem {
 
 const offline = new TransportError('The browser has no connection.');
 
+/** What the cache knows about a read, also if only another page has opened it. */
+function useQueryState(cache: QueryClient, queryHash: string) {
+  const subscribe = useCallback(
+    (notify: () => void) => cache.getQueryCache().subscribe(notifyManager.batchCalls(notify)),
+    [cache],
+  );
+  return useSyncExternalStore(subscribe, () => cache.getQueryCache().get(queryHash)?.state);
+}
+
+/** The wait that the server demands at this moment, if any. */
+const currentWait = (cache: QueryClient, read: OpenRead) =>
+  [waitKey(read), read.endpoint]
+    .map((key) => retryFloor(cache, key))
+    .find((wait) => wait && wait.retryAt > Date.now());
+
 /** Why the latest attempt brought no answer. Missing while the attempts can still succeed. */
-export function useProblem(
-  { cache }: ReadAccount,
-  read: OpenRead,
-  query: Pick<UseBaseQueryResult, 'error' | 'failureReason' | 'fetchStatus' | 'status'>,
-): Problem | undefined {
+export function useProblem({ cache }: ReadAccount, read: OpenRead) {
   const { queryHash } = read;
-  const { error: final, fetchStatus, status } = query;
-  // Looking at it makes the page render as soon as an attempt fails and the server states a time.
-  void query.failureReason;
-  const idle = fetchStatus === 'idle';
+  const { error: final = null, fetchStatus, status } = useQueryState(cache, queryHash) ?? {};
+  const running = fetchStatus === 'fetching' || fetchStatus === 'paused';
   // Another input can cause the wait. That concerns this read only once it asks too.
-  const floor =
-    idle && !final
-      ? undefined
-      : (retryFloor(cache, waitKey(read)) ?? retryFloor(cache, read.endpoint));
+  const wait = running || final ? currentWait(cache, read) : undefined;
   const unsent = fetchStatus === 'paused' && !onlineManager.isOnline() ? offline : undefined;
-  const latest = final ?? floor?.stated ?? unsent;
+  const latest = final ?? wait?.stated ?? unsent;
 
   // While there is no value, TanStack Query forgets the failure as soon as it tries again.
   const [failure, setFailure] = useState<{ readonly queryHash: string; readonly error: Error }>();
@@ -41,6 +47,8 @@ export function useProblem(
   else if (!latest && known && status === 'success') setFailure(undefined);
 
   const error = latest ?? known;
-  const retryAt = serverDelay(error) === undefined ? undefined : floor?.retryAt;
-  return useMemo(() => error && { error, retryAt }, [error, retryAt]);
+  const retryAt = serverDelay(error) === undefined ? undefined : wait?.retryAt;
+  const problem = useMemo((): Problem | undefined => error && { error, retryAt }, [error, retryAt]);
+  // Final means that no attempt is left that could still bring an answer.
+  return { problem, isFinal: final !== null };
 }

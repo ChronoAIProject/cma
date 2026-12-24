@@ -9,14 +9,15 @@ import {
 import { runQueryRead } from '../queryIdentity';
 import type { ReadAccount } from './account';
 import { now, type Moment } from './clock';
-import { isRefusal, lift, recheckRows, refuse, type OpenRead, type OpenReadOf } from './refusals';
+import { lift, noteFailure, recheckRows, type OpenRead, type OpenReadOf } from './refusals';
 import { takeTurn } from './turns';
 
 /** What the cache holds. */
 export interface Answer<T> {
   readonly value: T;
-  /** When it was asked for. The server can have changed at any time since then. */
+  /** When it was asked for. Of two answers, the one that was asked for later is newer. */
   readonly at: Moment;
+  readonly arrived: Moment;
 }
 
 /** A wait that the server states counts for all inputs about the same resource, such as pages. */
@@ -63,7 +64,7 @@ export async function requestAnswer<T>(
       const value = await raceWithAbortSignal(signal, () => send(signal));
       signal.throwIfAborted();
       settle();
-      return { value, at };
+      return { value, at, arrived: now() };
     } catch (error) {
       signal.throwIfAborted();
       const answer = error instanceof ApiError ? error : undefined;
@@ -93,7 +94,7 @@ export async function requestAnswer<T>(
     recheckRows(account, answer.at, (isRefused) => read.rows?.(answer.value, isRefused));
     return answer;
   } catch (error) {
-    if (isRefusal(error) && authority.canRead()) refuse(account, read, error);
+    if (authority.canRead()) noteFailure(account, read, error);
     throw error;
   }
 }

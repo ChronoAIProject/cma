@@ -1,6 +1,7 @@
 import { ApiError } from '@cma/client';
 import { hashKey, notifyManager, type QueryClient, type QueryMeta } from '@tanstack/react-query';
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
+import { resourceScopeId } from '../sourceIdentity';
 import type { ReadAccount } from './account';
 import { elapsed, now, type Moment } from './clock';
 import { askAgain } from './askAgain';
@@ -26,6 +27,8 @@ export interface OpenRead {
   readonly covers: boolean;
   /** Keep the read open without showing it. Returns how to close it. */
   readonly watch: (account: ReadAccount) => () => void;
+  /** Milliseconds until the app asks again by itself, or false if it does not. */
+  readonly next: () => number | false;
 }
 
 /** What `requestAnswer` needs to know about the value as well. */
@@ -44,15 +47,13 @@ export const metaOf = ({ resource, covers, rows }: OpenReadOf<never>): QueryMeta
 interface Refusal {
   readonly read: OpenRead;
   readonly error: RefusalError;
-  /** When the server was last asked about it. */
-  asked: Moment;
-  /** How long a list has to wait before it can cause the next check. */
-  pause: number;
+  readonly since: Moment;
+  /** When the latest attempt to read it failed. */
+  readonly asked: Moment;
 }
 
 const firstPause = 10_000;
 const longestPause = 300_000;
-/** A page asks for a resource and its parts at the same time. */
 const justNow = 5_000;
 
 declare module '@tanstack/react-query' {
@@ -66,7 +67,7 @@ declare module '@tanstack/react-query' {
   }
 }
 
-/** All refusals of one account. */
+/** All refusals of one account, as one client got them. */
 interface Ledger {
   refusals: readonly Refusal[];
   readonly listeners: Set<() => void>;
@@ -75,11 +76,11 @@ interface Ledger {
 // Not in the query cache, where a read ends with its last page and any reset empties it.
 const ledgers = new WeakMap<QueryClient, Map<string, Ledger>>();
 
-function ledgerOf({ cache, key }: ReadAccount): Ledger {
+function ledgerOf({ cache, client, key }: ReadAccount): Ledger {
   let accounts = ledgers.get(cache);
   if (!accounts) ledgers.set(cache, (accounts = new Map()));
-  // Every sign-in has a key of its own, so it starts without refusals.
-  const account = hashKey(key);
+  // Every sign-in has a key of its own, so it starts without refusals. So does another client.
+  const account = hashKey([key, resourceScopeId(client)]);
   let ledger = accounts.get(account);
   if (!ledger) accounts.set(account, (ledger = { refusals: [], listeners: new Set() }));
   return ledger;
@@ -109,18 +110,56 @@ const isSame = (place: Place, resource: Place) =>
 const isCovered = (resource: Resource | undefined, { covers, resource: refused }: OpenRead) =>
   covers && resource !== undefined && refused !== undefined && isSame(resource, refused);
 
-export function refuse(account: ReadAccount, read: OpenRead, error: RefusalError) {
+/** The refusal of the read itself, not of a resource around it. */
+export const refusalOf = (account: ReadAccount, queryHash: string) =>
+  ledgerOf(account).refusals.find(({ read }) => read.queryHash === queryHash);
+
+/**
+ * Milliseconds between two checks of a refusal that the user did not ask for. The first check may
+ * come at once, and each later one takes about twice as long.
+ */
+export function pauseOf({ error, since, asked }: Refusal) {
+  // 410 says that the resource will not come back.
+  if (error.status === 410) return Infinity;
+  if (asked === since) return 0;
+  return Math.min(firstPause + asked.steady - since.steady, longestPause);
+}
+
+/**
+ * Something about the resource was refused, maybe because the whole resource is. Only the read
+ * that shows the resource can tell, so ask that one again.
+ */
+function recheckResource(
+  { cache, key }: ReadAccount,
+  resource: Resource,
+  isOutdated: (at: Moment) => boolean,
+) {
+  void cache.invalidateQueries(
+    {
+      queryKey: key,
+      predicate: ({ meta, state }) => {
+        const { at } = (state.data as Answer<unknown> | undefined) ?? {};
+        const whole = meta?.covers && meta.resource;
+        return !!whole && isSame(whole, resource) && !!at && isOutdated(at);
+      },
+    },
+    { cancelRefetch: false },
+  );
+}
+
+/** An attempt to read failed. If the server refused it, that counts until the read succeeds. */
+export function noteFailure(account: ReadAccount, read: OpenRead, error: unknown) {
   const { cache, key } = account;
   const ledger = ledgerOf(account);
-  const known = ledger.refusals.find((refusal) => refusal.read.queryHash === read.queryHash);
-  if (known?.error.status === error.status) {
-    known.asked = now();
-    return;
-  }
+  const known = refusalOf(account, read.queryHash);
+  const refused = isRefusal(error) && error.status !== known?.error.status ? error : known?.error;
+  if (!refused) return;
+  const asked = now();
   replace(ledger, [
     ...ledger.refusals.filter((refusal) => refusal !== known),
-    { read, error, asked: now(), pause: 0 },
+    { read, error: refused, since: known?.since ?? asked, asked },
   ]);
+  if (refused === known?.error) return;
   // Access can come back with fewer rights, and a list in pages comes back page by page.
   // What was read before must not appear in the meantime.
   cache.getQueryCache().get(read.queryHash)?.setState({ data: undefined });
@@ -128,18 +167,8 @@ export function refuse(account: ReadAccount, read: OpenRead, error: RefusalError
   const { covers, resource } = read;
   if (!resource) return;
   if (!covers) {
-    // The part may be refused because the whole resource is. Ask, unless that was just confirmed.
-    void cache.invalidateQueries(
-      {
-        queryKey: key,
-        predicate: ({ meta, state }) => {
-          const { at } = (state.data as Answer<unknown> | undefined) ?? {};
-          const whole = meta?.covers && meta.resource;
-          return !!whole && isSame(whole, resource) && !!at && elapsed(at) > justNow;
-        },
-      },
-      { cancelRefetch: false },
-    );
+    // A page asks for the resource and its parts at the same time. That answer is recent enough.
+    recheckResource(account, resource, (at) => elapsed(at) > justNow);
     return;
   }
   if (!['sandbox', 'workspace'].includes(kindOf(resource) ?? '')) return;
@@ -178,7 +207,7 @@ export function lift(account: ReadAccount, lifted: OpenRead) {
 /**
  * A list that was asked for after a refusal and still names the resource contradicts it. The row
  * stays hidden, so nobody can open the resource to find out. That is why the refused read is asked
- * again, for all lists together and less and less often.
+ * again, for all lists together.
  */
 export function recheckRows(
   account: ReadAccount,
@@ -186,18 +215,14 @@ export function recheckRows(
   visit: (isRefused: IsRefused) => void,
 ) {
   for (const refusal of ledgerOf(account).refusals) {
-    const { read, error } = refusal;
-    // 410 says that the resource will not come back.
-    if (error.status === 410 || asked.steady <= refusal.asked.steady) continue;
-    if (elapsed(refusal.asked) < refusal.pause) continue;
+    const { read } = refusal;
+    if (asked.steady <= refusal.asked.steady || elapsed(refusal.asked) < pauseOf(refusal)) continue;
     let named = false;
     visit((resource) => {
       named ||= isCovered(resource, read);
       return false;
     });
     if (!named) continue;
-    refusal.asked = now();
-    refusal.pause = Math.min(Math.max(refusal.pause * 2, firstPause), longestPause);
     const close = read.watch(account);
     void askAgain(account, read.queryHash).finally(close);
   }

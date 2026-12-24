@@ -16,10 +16,13 @@ import {
   get,
   idle,
   list,
+  ofBot,
   open,
   owner,
   ownerOf,
   polledList,
+  readsDetail,
+  readsList,
   readsOwner,
   setUpReads,
   switchAccount,
@@ -38,16 +41,23 @@ const text = defineRead({
 });
 const count = defineRead({ name: 'test.same', freshFor: 0, read: async () => 1, partOf: 'Text.' });
 const patient = defineRead({
-  ...ownerOf,
+  ...readsOwner,
   name: 'test.patient',
+  partOf: ofBot,
   every: (_value, error) => (error ? 1_000 : false),
   retry: false,
+});
+const untilFailure = defineRead({
+  ...readsOwner,
+  name: 'test.untilFailure',
+  partOf: ofBot,
+  every: (_value, error) => (error ? false : 5_000),
 });
 const history = defineRead({
   name: 'test.history',
   freshFor: 30_000,
   read: (_client, { id }: { readonly id: string; readonly page: number }) => owner(id),
-  partOf: ({ id }) => ({ bot: id }),
+  partOf: ({ id }) => ofBot(id),
 });
 
 const useDetail = () => useRead(detail, 'b1');
@@ -188,6 +198,23 @@ it('honours Retry-After across a remount and a refresh by the user', async () =>
   await tick(1_000);
   expect(get).toHaveBeenCalledTimes(5);
   expect(second.result.current).toMatchObject({ state: 'ready', problem: undefined });
+});
+
+it('does not call a read failed because of a wait that is over', async () => {
+  list.mockRejectedValueOnce(failure(429, 20_000));
+  const first = open(() => useRead(all, 1));
+  await tick();
+  expect(first.result.current).toMatchObject({
+    state: 'failed',
+    problem: { error: { status: 429 } },
+  });
+  first.unmount();
+  await tick(10 * 60_000);
+  list.mockImplementation(() => new Promise(() => undefined));
+  const second = open(() => useRead(all, 2));
+  await tick();
+  expect(list).toHaveBeenCalledTimes(2);
+  expect(second.result.current.state).toBe('loading');
 });
 
 it('names no time when the server did not', async () => {
@@ -387,6 +414,69 @@ it.each([
   happen();
   await tick(later);
   expect(result.current).toMatchObject({ state: 'ready', fresh: false });
+});
+
+it('counts from its arrival how recent an answer is', async () => {
+  const slow = deferred<string>();
+  owner.mockImplementationOnce(() => slow.promise);
+  const { result } = open(() => useRead(ownerOf, 'b1'));
+  await tick(40_000);
+  slow.resolve('me');
+  await tick();
+  expect(result.current).toMatchObject({ state: 'ready', value: 'me', fresh: true });
+  await tick(29_000);
+  expect(result.current).toMatchObject({ fresh: true });
+  await tick(1_001);
+  expect(result.current).toMatchObject({ fresh: false });
+});
+
+it('explains a failure that the app repeats by itself only to a user who asked', async () => {
+  const { result } = open(() => useRead(polledList, 1));
+  await tick();
+  list.mockRejectedValue(failure(503));
+  await tick(60_000);
+  const value = ['b1', 'b2'];
+  expect(result.current).toMatchObject({ value, fresh: false, problem: undefined });
+
+  act(() => void result.current.refresh());
+  await tick(10_000);
+  const problem = { error: { status: 503 } };
+  expect(result.current).toMatchObject({ value, fresh: false, problem });
+  // The user still waits for an answer, whoever asks for it.
+  await tick(60_000);
+  expect(result.current).toMatchObject({ value, problem });
+
+  list.mockResolvedValue(value);
+  await tick(5_000);
+  expect(result.current).toMatchObject({ value, fresh: true, problem: undefined });
+  list.mockRejectedValue(failure(503));
+  await tick(60_000);
+  expect(result.current).toMatchObject({ value, fresh: false, problem: undefined });
+});
+
+it.each([
+  ['is not polled', ownerOf],
+  ['stops polling after a failure', untilFailure],
+])('explains the last failure of a read that %s', async (_reason, spec) => {
+  const { result } = open(() => useRead(spec, 'b1'));
+  await tick();
+  owner.mockRejectedValue(failure(503));
+  act(() => focusManager.setFocused(false));
+  await tick(40_000);
+  act(() => focusManager.setFocused(true));
+  await tick();
+  // More attempts follow, so this is not the last one.
+  expect(result.current).toMatchObject({ value: 'me', fresh: false, problem: undefined });
+  await tick(10_000);
+  const asked = owner.mock.calls.length;
+  await tick(60 * 60_000);
+  expect(owner).toHaveBeenCalledTimes(asked);
+  expect(result.current).toMatchObject({
+    state: 'ready',
+    value: 'me',
+    fresh: false,
+    problem: { error: { status: 503 } },
+  });
 });
 
 it('says at once that there is no connection, and reads when it returns', async () => {
@@ -592,7 +682,8 @@ export const wrong: ReadSpec<string, Bot> = defineRead({
   read: async (_client, id: string) => id,
 });
 defineRead({
-  ...all,
+  ...readsList,
+  name: 'test.length',
   // @ts-expect-error a list without a resource is still a list
   without: (ids) => ids.length,
 });
@@ -607,12 +698,15 @@ defineRead({
 });
 // @ts-expect-error a read has to say what it belongs to
 defineRead({ name: 'test.nowhere', freshFor: 0, read: async () => 1 });
-const ofBot = (id: string) => ({ bot: id });
 // @ts-expect-error a read cannot show a resource and be only a part of it
-defineRead({ ...readsOwner, name: 'test.both', about: ofBot, partOf: ofBot });
+defineRead({ ...readsDetail, name: 'bot.detail', about: ofBot, partOf: ofBot });
+// @ts-expect-error only the read that everybody with access may call shows the resource
+defineRead({ ...readsOwner, name: 'bot.owner', about: ofBot });
+// @ts-expect-error a consumer is not what this read shows
+defineRead({ ...readsOwner, name: 'document.detail', about: ofBot });
 const ofLostAgent = (id: string) => ({ agent: id, sandbox: undefined });
 // @ts-expect-error a resource that is not known has to be written down as such
-defineRead({ ...readsOwner, name: 'test.orphan', about: ofLostAgent });
+defineRead({ ...readsOwner, name: 'agent.detail', about: ofLostAgent });
 defineRead({
   name: 'test.numbers',
   freshFor: 0,
@@ -630,6 +724,10 @@ export function useTypeContract(input: string | Skip) {
   void (useRead(detail, input).state === 'skipped');
   // @ts-expect-error the spec decides the input type
   useRead(detail, 1);
+  // @ts-expect-error a copy is another read, and a new one on every render
+  useRead({ ...detail, freshFor: 0 }, 'b1');
+  // @ts-expect-error a command cannot reach any read with a copy
+  useReadCache().refresh({ ...detail });
   // @ts-expect-error a command result has the type that the spec reads
   useReadCache().accept(detail, 'b1', 'not a Bot');
 }

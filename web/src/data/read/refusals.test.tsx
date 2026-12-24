@@ -1,6 +1,6 @@
 import { act } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
-import type { CmaWebClient } from '../../api/client';
+import { unavailableClient, type CmaWebClient } from '../../api/client';
 import { deferred } from '../testing/deferred.test-support';
 import {
   all,
@@ -12,9 +12,12 @@ import {
   idle,
   list,
   open,
+  ofBot,
   owner,
   ownerOf,
   polledList,
+  readsDetail,
+  readsList,
   readsOwner,
   setUpReads,
   switchAccount,
@@ -25,11 +28,21 @@ import { useRead } from './useRead';
 import { useReadCache } from './useReadCache';
 
 const part = vi.fn<(id: string) => Promise<string>>();
-const polledOwner = defineRead({ ...ownerOf, name: 'test.polledOwner', every: () => 5_000 });
+const polledOwner = defineRead({
+  ...readsOwner,
+  name: 'test.polledOwner',
+  partOf: ofBot,
+  every: () => 5_000,
+});
+const aboutBot = { ...readsDetail, name: 'bot.detail', about: ofBot } as const;
+const live = defineRead({ ...aboutBot, every: () => 5_000 });
+/** It polls, but it leaves the next attempt to the user after a failure. */
+const untilFailure = defineRead({ ...aboutBot, every: (_bot, error) => (error ? false : 5_000) });
+const unpolled = defineRead(aboutBot);
 const shareLink = defineRead({
   ...readsOwner,
-  name: 'test.shareLink',
-  about: (link) => (link.startsWith('b') ? { bot: link } : undefined),
+  name: 'bot.detail',
+  about: (link) => (link.startsWith('b') ? ofBot(link) : undefined),
 });
 
 /** A part of the resource, such as its comments or its sharing settings. */
@@ -37,7 +50,7 @@ const partOf = defineRead({
   name: 'test.part',
   freshFor: 30_000,
   read: (_client, id: string) => part(id),
-  partOf: (id) => ({ bot: id }),
+  partOf: ofBot,
 });
 
 /** Agents are named by the way to them: `sandbox/workspace/agent`. */
@@ -51,23 +64,18 @@ const readsPart = (part: string) => ({
 });
 const sandboxOf = defineRead({
   ...readsPart('sandbox'),
-  name: 'test.sandbox',
+  name: 'sandbox.detail',
   about: (path) => ({ sandbox: agentAt(path).sandbox }),
 });
 const workspaceOf = defineRead({
   ...readsPart('workspace'),
-  name: 'test.workspace',
+  name: 'workspace.detail',
   about: (path) => ({ workspace: agentAt(path).workspace, sandbox: agentAt(path).sandbox }),
 });
-const agentOf = defineRead({ ...readsPart('agent'), name: 'test.agent', about: agentAt });
-const accessOf = defineRead({
-  ...readsPart('access'),
-  name: 'test.access',
-  about: agentAt,
-  expires: { after: 55_000 },
-});
+const agentOf = defineRead({ ...readsPart('agent'), name: 'agent.detail', about: agentAt });
+const accessOf = defineRead({ ...readsPart('access'), name: 'test.access', partOf: agentAt });
 const agents = defineRead({
-  ...all,
+  ...readsList,
   name: 'test.agents',
   without: (paths, isRefused) => paths.filter((path) => !isRefused(agentAt(path))),
 });
@@ -117,6 +125,8 @@ it('does not let answers that are on their way undo a refusal', async () => {
   await tick();
   expect(view.result.current.owner).toMatchObject({ state: 'refused', status: 403 });
   expect(view.result.current.list).toMatchObject({ state: 'ready', value: ['b2'] });
+  // The list was asked for before the refusal, so it does not contradict that.
+  expect(get).toHaveBeenCalledTimes(2);
 });
 
 it('leaves the age and the last failure of a list alone', async () => {
@@ -202,9 +212,31 @@ it('says when an attempt to ask again about a refused resource brings no answer'
     status: 403,
     problem: { error: { status: 503 } },
   });
+  // Nobody has asked on this page.
   expect(view.result.current.owner).toMatchObject({ state: 'refused', problem: undefined });
+  act(() => void view.result.current.owner.refresh());
+  await tick(10_000);
+  expect(view.result.current.owner).toMatchObject({
+    state: 'refused',
+    status: 403,
+    problem: { error: { status: 503 } },
+  });
   await refuse(view);
-  expect(view.result.current.detail).toMatchObject({ problem: undefined });
+  expect(view.result.current).toMatchObject({
+    detail: { state: 'refused', problem: undefined },
+    owner: { state: 'refused', problem: undefined },
+  });
+});
+
+it('stays silent about an attempt to ask again that the app repeats by itself', async () => {
+  const { result } = open(() => ({ detail: useRead(live, 'b1'), owner: useRead(ownerOf, 'b1') }));
+  await tick();
+  get.mockRejectedValue(failure(403));
+  await tick(5_000);
+  get.mockRejectedValue(failure(503));
+  await tick(60_000);
+  const silent = { state: 'refused', status: 403, asksAgain: true, problem: undefined };
+  expect(result.current).toMatchObject({ detail: silent, owner: silent });
 });
 
 it('forgets what was read before the refusal', async () => {
@@ -246,6 +278,26 @@ it('starts without refusals after another sign-in', async () => {
   });
 });
 
+it('starts without refusals with another API client, and has them again with the first', async () => {
+  const view = open(useDetailAndList);
+  await tick();
+  await refuse(view);
+  const { client } = app;
+  app.client = { ...unavailableClient };
+  get.mockResolvedValue(idle);
+  view.rerender();
+  expect(view.result.current.detail.state).toBe('loading');
+  await tick();
+  expect(view.result.current).toMatchObject({
+    detail: { state: 'ready', value: idle },
+    list: { value: ['b1', 'b2'] },
+  });
+  get.mockImplementation(() => new Promise(() => undefined));
+  app.client = client;
+  view.rerender();
+  expect(view.result.current.detail.state).toBe('refused');
+});
+
 it('does not show what a command returned while the resource is refused', async () => {
   const view = open(useEverything);
   await tick();
@@ -267,15 +319,75 @@ it('does not show what a command returned while the resource is refused', async 
   });
 });
 
-it('stops polling a refused read, and shows it again when the user asks', async () => {
-  get.mockResolvedValue(busy);
+/** Refuses from now on, and notes after how many seconds the server was asked. */
+function refuseFromNow(status: number) {
+  const start = Date.now();
+  const checks: number[] = [];
+  get.mockImplementation(async () => {
+    checks.push(Math.round((Date.now() - start) / 1_000));
+    throw failure(status);
+  });
+  return checks;
+}
+
+it('goes on asking for a polled read that is refused, less and less often', async () => {
+  const { result } = open(() => ({ detail: useRead(live, 'b1'), owner: useRead(ownerOf, 'b1') }));
+  await tick();
+  const checks = refuseFromNow(403);
+  await tick(20 * 60_000);
+  expect(result.current).toMatchObject({
+    detail: { state: 'refused', status: 403, asksAgain: true, problem: undefined },
+    owner: { state: 'refused', status: 403, asksAgain: true },
+  });
+  expect(checks).toEqual([5, 10, 25, 55, 115, 235, 475, 775, 1_075]);
+
+  // A short denial heals by itself, also where only a part of the resource is shown.
+  get.mockResolvedValue(idle);
+  await tick(300_000);
+  expect(result.current).toMatchObject({
+    detail: { state: 'ready', value: idle },
+    owner: { state: 'ready', value: 'me' },
+  });
+});
+
+it('goes on asking for a refused read whose own page is closed', async () => {
+  const page = open(() => useRead(live, 'b1'));
+  await tick();
+  const checks = refuseFromNow(404);
+  await tick(5_000);
+  page.unmount();
+  const { result } = open(() => useRead(ownerOf, 'b1'));
+  await tick(60_000);
+  expect(result.current).toMatchObject({ state: 'refused', asksAgain: true });
+  expect(checks.length).toBeGreaterThan(2);
+  get.mockResolvedValue(idle);
+  await tick(120_000);
+  expect(result.current).toMatchObject({ state: 'ready', value: 'me' });
+});
+
+it.each([
+  ['the resource is gone for good', live, 410],
+  ['the read plans nothing after a failure', untilFailure, 403],
+  ['the read is not polled', unpolled, 403],
+])('leaves the next check to the user when %s', async (_reason, spec, status) => {
+  const { result } = open(() => ({ detail: useRead(spec, 'b1'), owner: useRead(ownerOf, 'b1') }));
+  await tick();
+  get.mockRejectedValue(failure(status));
+  act(() => void result.current.detail.refresh());
+  await tick();
+  const asked = get.mock.calls.length;
+  await tick(60 * 60_000);
+  expect(get).toHaveBeenCalledTimes(asked);
+  expect(result.current).toMatchObject({
+    detail: { state: 'refused', status, asksAgain: false },
+    owner: { state: 'refused', status, asksAgain: false },
+  });
+});
+
+it('shows a refused read again when the user asks where only a part is shown', async () => {
   const { result } = open(useEverything);
   await tick();
-  get.mockRejectedValue(failure(403));
-  await tick(2_000);
-  expect(result.current.detail).toMatchObject({ state: 'refused', status: 403 });
-  await tick(300_000);
-  expect(get).toHaveBeenCalledTimes(2);
+  await refuse({ result });
 
   get.mockResolvedValue(idle);
   owner.mockResolvedValue('somebody else');
@@ -369,7 +481,7 @@ it.each([
   ['the resource is gone for good', 410, ['b1', 'b2']],
   ['later lists no longer name it', 404, ['b2']],
 ])('does not ask again when %s', async (_reason, status, later) => {
-  const view = open(() => ({ detail: useRead(detail, 'b1'), list: useRead(polledList, 1) }));
+  const view = open(() => ({ detail: useRead(unpolled, 'b1'), list: useRead(polledList, 1) }));
   await tick();
   list.mockResolvedValue(later);
   await refuse(view, status);
@@ -422,16 +534,11 @@ it('keeps an Agent in a refused Sandbox unconfirmed while the server cannot answ
     sandbox: { state: 'refused', status: 404 },
     agent: unconfirmed,
     access: unconfirmed,
+    elsewhere: { state: 'ready' },
     list: { value: ['s1/w1/a1', 's2/w2/a2'] },
   });
   await tick(54_000);
   expect(result.current).toMatchObject({ agent: unconfirmed, access: unconfirmed });
-
-  // Nobody has confirmed the access for too long. The details have no such limit.
-  await tick(1_000);
-  expect(result.current.access).toMatchObject({ state: 'failed' });
-  expect(result.current.agent).toMatchObject(unconfirmed);
-  expect(result.current.elsewhere).toMatchObject({ state: 'ready' });
 });
 
 it('hides an Agent that was visible only through a refused Sandbox', async () => {
@@ -530,7 +637,7 @@ it('checks the resource when one of its parts is refused, unless that was just c
 
   // The part stays refused, but that is not news.
   act(() => void view.result.current.part.refresh());
-  await tick(60_000);
+  await tick(50_000);
   expect(get).toHaveBeenCalledTimes(2);
 });
 

@@ -7,7 +7,7 @@ import { useWithin } from './clock';
 import { readOptions } from './options';
 import { useProblem, type Problem } from './problem';
 import { isRefusal, useRefusals, type RefusalStatus } from './refusals';
-import { skip, type ReadInput, type ReadSpec, type Skip } from './spec';
+import { skip, type DeclaredRead, type ReadInput, type Skip } from './spec';
 import { useRequested } from './useRequested';
 
 export type Reading<T> =
@@ -21,6 +21,10 @@ export type Reading<T> =
        */
       readonly fresh: boolean;
       readonly refreshing: boolean;
+      /**
+       * The latest attempt failed, and the user asked for it or has to ask for the next one. A
+       * failure that the app is about to repeat by itself is not given here.
+       */
       readonly problem?: Problem;
     }
   /** The account may not see it. A later failure does not change that, only a later success. */
@@ -28,6 +32,8 @@ export type Reading<T> =
       readonly state: 'refused';
       readonly status: RefusalStatus;
       readonly error: ApiError;
+      /** The app checks by itself whether it still holds. If not, the user has to ask. */
+      readonly asksAgain: boolean;
       /** The latest attempt brought no answer, so the refusal may be out of date. */
       readonly problem?: Problem;
     }
@@ -48,31 +54,37 @@ export interface Refresh {
 
 /** The only way for a component to read from the server. */
 export function useRead<Input extends ReadInput, T>(
-  spec: ReadSpec<Input, T>,
+  spec: DeclaredRead<Input, T>,
   input: Input,
 ): Reading<T> & Refresh;
 export function useRead<Input extends ReadInput, T>(
-  spec: ReadSpec<Input, T>,
+  spec: DeclaredRead<Input, T>,
   input: Input | Skip,
 ): (Reading<T> | Skipped) & Refresh;
 export function useRead<Input extends ReadInput, T>(
-  spec: ReadSpec<Input, T>,
+  spec: DeclaredRead<Input, T>,
   input: Input | Skip,
 ): (Reading<T> | Skipped) & Refresh {
   const account = useReadAccount();
   const { options, read } = readOptions(account, spec, input);
   const { queryHash } = read;
   const { error: refusal, elsewhere, isRefused } = useRefusals(account, read);
-  const query = useQuery({
-    ...options,
-    enabled: options.enabled && !elsewhere,
-    // Nothing on a refused page needs polling. Opening it, returning to it or the user asks again.
-    ...(refusal && { refetchInterval: false }),
-  });
+  const query = useQuery({ ...options, enabled: options.enabled && !elsewhere });
   const { data, failureReason, fetchStatus, isStale } = query;
-  const problem = useProblem(account, read, query);
 
-  const isRecent = useWithin(data?.at, spec.freshFor);
+  // Only the refused read can end a refusal.
+  const asked = elsewhere ?? read;
+  const { problem, isFinal } = useProblem(account, asked);
+  const { requested: refreshRequested, unanswered, follow } = useRequested(account, asked);
+  const refresh = useCallback(
+    () => follow(askAgain(account, asked.queryHash)),
+    [follow, account, asked.queryHash],
+  );
+  const asksAgain = asked.next() !== false;
+  // An attempt that the app repeats by itself needs no explanation, unless the user waits for it.
+  const explained = unanswered || (isFinal && !asksAgain) ? problem : undefined;
+
+  const isRecent = useWithin(data?.arrived, spec.freshFor);
   const { without } = spec;
   const stored = data?.value;
   const value = useMemo(
@@ -81,16 +93,7 @@ export function useRead<Input extends ReadInput, T>(
     [stored, without, isRefused],
   );
 
-  // Only the refused read can end a refusal.
-  const askedHash = elsewhere?.queryHash ?? queryHash;
-  const { requested: refreshRequested, follow } = useRequested(askedHash);
-  const refresh = useCallback(
-    () => follow(askAgain(account, askedHash)),
-    [follow, account, askedHash],
-  );
-
-  // While another read is refused, this one does not ask, so its last failure is an old one.
-  const unanswered = elsewhere || isRefusal(problem?.error) ? undefined : problem;
+  const unchecked = isRefusal(problem?.error) ? undefined : explained;
   const refreshing = fetchStatus !== 'idle';
   const fresh = isRecent && !isStale && !refreshing && !failureReason && !problem;
   const state =
@@ -108,11 +111,30 @@ export function useRead<Input extends ReadInput, T>(
   return useMemo((): (Reading<T> | Skipped) & Refresh => {
     const asking = { refresh, refreshRequested };
     if (state === 'refused' && refusal)
-      return { state, status: refusal.status, error: refusal, problem: unanswered, ...asking };
+      return {
+        state,
+        status: refusal.status,
+        error: refusal,
+        asksAgain,
+        problem: unchecked,
+        ...asking,
+      };
     // `state` says that there is a value. The value itself can be undefined.
     if (state === 'ready')
-      return { state, value: value as T, fresh, refreshing, problem, ...asking };
+      return { state, value: value as T, fresh, refreshing, problem: explained, ...asking };
     if (state === 'failed' && problem) return { state, refreshing, problem, ...asking };
     return { state: state === 'skipped' ? state : 'loading', ...asking };
-  }, [state, refusal, unanswered, value, fresh, refreshing, problem, refresh, refreshRequested]);
+  }, [
+    state,
+    refusal,
+    asksAgain,
+    unchecked,
+    value,
+    fresh,
+    refreshing,
+    explained,
+    problem,
+    refresh,
+    refreshRequested,
+  ]);
 }
