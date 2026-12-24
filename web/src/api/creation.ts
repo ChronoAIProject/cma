@@ -6,11 +6,7 @@ import type {
   ProfileChoice,
   TrustDisclosure,
 } from '../create/client';
-import type {
-  MarketplaceEntry,
-  ProfileUse,
-  ResolvedProfileRevision,
-} from '../profiles/marketplace/client';
+import type { MarketplaceEntry, ResolvedProfileRevision } from '../profiles/marketplace/client';
 import { agentContent, sandboxContent, workspaceContent } from './rest/profile-content';
 import { profileRevision } from './rest/profile-documents';
 import { marketplaceClient } from './rest/marketplace';
@@ -57,17 +53,6 @@ export function fromMarketplace(entry: MarketplaceEntry): CreationProfile {
       ? entry.trust.requiresConfirmation
       : entry.kind === 'workspace' && entry.revision.content.setupCommands.length > 0,
   );
-}
-
-/** The handoff retains the reviewed immutable body, not another latest-revision read. */
-export function fromProfileUse(selection: ProfileUse): CreationProfile {
-  if (
-    selection.kind !== selection.entry.kind ||
-    selection.profile.id !== selection.entry.revision.profileId ||
-    selection.profile.revision !== selection.entry.revision.revision
-  )
-    throw new Error('Profile selection changed.');
-  return fromMarketplace(selection.entry);
 }
 
 export function createCreationClient(sdk: Cma): CreationClient {

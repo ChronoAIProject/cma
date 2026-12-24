@@ -31,7 +31,7 @@ export function modelLimitMessage(code: string): string | undefined {
   return Object.hasOwn(modelLimits, code) ? modelLimits[code] : undefined;
 }
 
-function utcTime(time: Date): string {
+export function utcTime(time: Date): string {
   return new Intl.DateTimeFormat(undefined, {
     year: 'numeric',
     month: 'short',
@@ -46,15 +46,18 @@ function utcTime(time: Date): string {
 }
 
 export function retryDeadline(delay?: number): number | undefined {
-  return delay !== undefined && Number.isSafeInteger(delay) && delay > 0 && delay <= 2_147_483_647
-    ? Date.now() + delay
-    : undefined;
+  return delay === undefined ? undefined : Date.now() + delay;
 }
 
 export function retrySentence(retryAt?: number): string {
   return retryAt === undefined
     ? 'Wait a moment, then try again.'
     : `Try again after ${utcTime(new Date(retryAt))}.`;
+}
+
+/** For a button that only looks and must wait. */
+export function recheckSentence(retryAt: number): string {
+  return `Check again after ${utcTime(new Date(retryAt))}.`;
 }
 
 export function rateLimitMessage(retryAt?: number): string {
@@ -83,6 +86,11 @@ export function limitMessage(
     return `The Agent request queue is full. ${retrySentence(retryAt)}`;
   if (status === 503 && code === 'sandbox_capacity_unavailable')
     return `Sandbox capacity is temporarily full. ${retrySentence(retryAt)}`;
+  // The server counts for the whole platform or for one owner, and does not say which.
+  if (status === 503 && code === 'session_capacity_unavailable')
+    return `Too many Agents are working at the same time. ${retrySentence(retryAt)}`;
+  if (status === 503 && code === 'admission_paused')
+    return `CMA has paused new work. Work that is already running continues. ${retrySentence(retryAt)}`;
   if (status !== 402 || code === undefined) return undefined;
   const message = modelLimitMessage(code);
   if (code !== 'owner_budget_exhausted') return message;

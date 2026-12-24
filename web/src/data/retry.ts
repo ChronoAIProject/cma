@@ -1,5 +1,13 @@
-import { ApiError, raceWithAbortSignal, TimeoutError, TransportError } from '@cma/client';
-import { jitteredRetryDelay, UsageBackoff, usageRequest } from '../usage/metrics/request';
+import {
+  ApiError,
+  jitteredRetryDelay,
+  raceWithAbortSignal,
+  retryDelay,
+  TimeoutError,
+  TransportError,
+  waitUntil,
+} from '@cma/client';
+import { UsageBackoff, usageRequest } from '../usage/metrics/request';
 
 export interface UsageRetryState {
   failures: number;
@@ -12,24 +20,6 @@ export class UsageObservationLimit extends Error {
   constructor() {
     super('The report is taking longer than expected');
   }
-}
-
-export function waitForUsageRetry(milliseconds: number, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const aborted = () => {
-      clearTimeout(timer);
-      reject(signal.reason);
-    };
-    const timer = setTimeout(
-      () => {
-        signal.removeEventListener('abort', aborted);
-        resolve();
-      },
-      Math.min(2_147_483_647, Math.max(0, milliseconds)),
-    );
-    signal.addEventListener('abort', aborted, { once: true });
-    if (signal.aborted) aborted();
-  });
 }
 
 function isTransientUsageFailure(error: unknown): boolean {
@@ -72,7 +62,7 @@ export async function retryUsageRead<T>(
   while (true) {
     if (state.retryAt > Date.now()) {
       changed(true);
-      await waitForUsageRetry(state.retryAt - Date.now(), signal);
+      await waitUntil(state.retryAt, signal);
     }
     signal.throwIfAborted();
     try {
@@ -91,13 +81,9 @@ export async function retryUsageRead<T>(
       if (reportObservation && error instanceof UsageBackoff && error.reportingBudget)
         pressureSince ??= Date.now();
       else pressureSince = undefined;
-      const floor =
-        error instanceof UsageBackoff
-          ? error.retryAt
-          : Date.now() + (error instanceof ApiError ? (error.retryAfterMs ?? 0) : 0);
       state.retryAt = Math.max(
-        floor,
-        Date.now() + jitteredRetryDelay(Math.min(30_000, 1000 * 2 ** (state.failures - 1))),
+        error instanceof UsageBackoff ? error.retryAt : 0,
+        Date.now() + retryDelay(error, state.failures, 'usage'),
       );
       if (state.failures > maxRetries) throw error;
       // Keep the same attempt cap. Reserve the last report read for recovery

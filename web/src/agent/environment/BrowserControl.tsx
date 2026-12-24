@@ -1,7 +1,7 @@
-import { readRetryDelay } from '../transport/readRetry';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ApiError,
+  retryDelay,
   type AgentBrowserControlClient,
   type BrowserControl as Control,
   type BrowserControlChange,
@@ -10,7 +10,7 @@ import {
 import { Button } from '../../ui/Button';
 import { AsyncStatus } from '../../ui/AsyncStatus';
 import { focusTarget } from '../../ui/focus';
-import { useCommand } from '../../data/command';
+import { useSessionMutation } from '../../data/command';
 import {
   browserControlConnected,
   subscribeToBrowserControlConnection,
@@ -84,7 +84,7 @@ export function BrowserControl({
   const renewAt = useRef(0);
   const readRetry = useRef({ at: 0, failures: 0 });
   const [view, setView] = useState<View>({ phase: 'loading' });
-  const operation = useCommand({
+  const operation = useSessionMutation({
     send: (perform: (signal: AbortSignal) => Promise<Control>, { signal }) => perform(signal),
   });
   const sending = operation.isPending;
@@ -198,7 +198,7 @@ export function BrowserControl({
       if (version.alive) accept(value);
     } catch (error) {
       if (version.alive && !pollSignal?.aborted) {
-        readRetry.current.at = Date.now() + readRetryDelay(error, ++readRetry.current.failures);
+        readRetry.current.at = Date.now() + retryDelay(error, ++readRetry.current.failures, 'read');
         fail(error, current.current.pending);
       }
     } finally {

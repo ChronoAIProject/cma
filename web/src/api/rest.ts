@@ -10,15 +10,9 @@ import {
 } from '@cma/client';
 import { AgentLifecycleCreateError } from './client';
 import type { AgentLifecycleConnectionRequired, CmaWebClient, ReadOptions } from './client';
-import type { ConnectionTarget } from '../connections/client';
-import type { CreateInlineWorkspaceInput, ProfileReference } from './types';
-import {
-  agentDetail,
-  runtimeUpdate,
-  sandboxDetail,
-  sandboxSummary,
-  workspaceDetail,
-} from './rest/hierarchy';
+import { isConnectionTarget } from './connectionTarget';
+import type { ProfileReference } from './types';
+import { agentDetail, runtimeUpdate, sandboxDetail, sandboxSummary } from './rest/hierarchy';
 import { createAgentTransport, type AgentTransportOptions } from '../agent/transport/client';
 import { agentSettingsClient } from './rest/agentSettings';
 import { agentSkillsClient } from './rest/agentSkills';
@@ -29,33 +23,6 @@ import { computerClient } from './rest/computer';
 import { agentHistoryClient } from './rest/agentHistory';
 import { BusinessReadError, readBusinessProblem } from './rest/businessReadProblem';
 import { readWorkspaceDetail } from './rest/workspaceRead';
-
-/** The write succeeded; a failed detail read must not release its command key. */
-export class CreatedResourceReadError extends Error {
-  constructor(
-    readonly resource: 'Sandbox' | 'Workspace',
-    readonly resourceId: string,
-    cause: unknown,
-  ) {
-    super(
-      `${resource} created, but its details could not be loaded. Retry to load the existing ${resource}.`,
-      { cause },
-    );
-    this.name = 'CreatedResourceReadError';
-  }
-}
-
-async function createdDetail<Value>(
-  resource: 'Sandbox' | 'Workspace',
-  id: string,
-  read: () => Promise<Value>,
-): Promise<Value> {
-  try {
-    return await read();
-  } catch (cause) {
-    throw new CreatedResourceReadError(resource, id, cause);
-  }
-}
 
 /** One public SDK transport, with explicit wire-to-view conversion at the boundary. */
 export function createRestWebClient(sdk: Cma, transport?: AgentTransportOptions): CmaWebClient {
@@ -278,59 +245,8 @@ export function createRestWebClient(sdk: Cma, transport?: AgentTransportOptions)
     },
     replayAgent: (id, options) => sdk.agui.replay(id, options),
     runAgent: (request, options) => sdk.agui.run(request, options),
-    createSandbox: async (input, options) => {
-      const created = await sdk.sandboxes.create(
-        {
-          sandbox_profile: { id: input.sandboxProfile.id, revision: input.sandboxProfile.revision },
-          name: input.name,
-          trust_confirmed: input.trustConfirmed,
-          commands_digest: input.commandsDigest,
-        },
-        options,
-      );
-      return createdDetail('Sandbox', created.id, async () =>
-        sandboxDetail(await sdk.sandboxes.read(created.id, { signal: options.signal })),
-      );
-    },
-    createWorkspace: async (sandboxId, input, options) => {
-      const created = await sdk.workspaces.create(
-        sandboxId,
-        {
-          workspace_profile: {
-            id: input.workspaceProfile.id,
-            revision: input.workspaceProfile.revision,
-          },
-          trust_confirmed: input.trustConfirmed,
-          commands_digest: input.commandsDigest,
-        },
-        options,
-      );
-      return createdDetail('Workspace', created.id, async () =>
-        workspaceDetail(await sdk.workspaces.read(created.id, { signal: options.signal })),
-      );
-    },
-    createInlineWorkspace: async (
-      sandboxId: string,
-      input: CreateInlineWorkspaceInput,
-      options,
-    ) => {
-      const created = await sdk.workspaces.createInline(sandboxId, input, options);
-      return createdDetail('Workspace', created.id, async () =>
-        workspaceDetail(await sdk.workspaces.read(created.id, { signal: options.signal })),
-      );
-    },
-    createAgent: async (workspaceId, input, options) =>
-      agentDetail(
-        await sdk.agents.create(
-          workspaceId,
-          {
-            agent_profile: { id: input.agentProfile.id, revision: input.agentProfile.revision },
-            title: input.title,
-            first_message: input.firstMessage,
-          },
-          options,
-        ),
-      ),
+    createInlineWorkspace: (sandboxId, input, options) =>
+      sdk.workspaces.createInline(sandboxId, input, options),
     pauseSandbox: async (id, options) => (await sdk.sandboxes.pause(id, options)).revision,
     reviveSandbox: async (id, options) => (await sdk.sandboxes.revive(id, options)).revision,
     setSandboxAlwaysOn: async (id, alwaysOn, expectedRevision, options) => {
@@ -354,32 +270,4 @@ export function createRestWebClient(sdk: Cma, transport?: AgentTransportOptions)
     },
     deleteAgent: (id, options) => sdk.agents.delete(id, options),
   };
-}
-
-function isConnectionTarget(value: unknown): value is ConnectionTarget {
-  if (typeof value !== 'object' || value === null) return false;
-  const candidate = value as { type?: unknown; id?: unknown; profile?: unknown };
-  if (
-    (candidate.type === 'sandbox' ||
-      candidate.type === 'workspace' ||
-      candidate.type === 'agent' ||
-      candidate.type === 'launch') &&
-    typeof candidate.id === 'string' &&
-    candidate.id.length > 0
-  )
-    return true;
-  if (
-    candidate.type !== 'sandbox_profile' ||
-    typeof candidate.profile !== 'object' ||
-    candidate.profile === null
-  )
-    return false;
-  const profile = candidate.profile as { id?: unknown; revision?: unknown };
-  return (
-    typeof profile.id === 'string' &&
-    profile.id.length > 0 &&
-    typeof profile.revision === 'number' &&
-    Number.isSafeInteger(profile.revision) &&
-    profile.revision > 0
-  );
 }

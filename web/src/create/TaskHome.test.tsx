@@ -5,7 +5,6 @@ import { createClient } from '@cma/client';
 import { createRestWebClient } from '../api/rest';
 import { TaskHome } from './TaskHome';
 import { CreationFlow } from './CreationFlow';
-import { creationClient } from '../test/creation';
 import { taskClient } from '../test/taskHomeTestSupport';
 import { AVAILABLE_CAPACITY } from '../test/capacity';
 
@@ -102,11 +101,9 @@ it('opens ordinary contextual creation as editable task templates without admitt
       request={{ kind: 'new_agent', workspaceId: 'workspace-owned' }}
       viewerId="owner"
       client={client}
-      catalog={creationClient()}
       canCreateSandbox={false}
       onClose={() => {}}
       onCreated={() => {}}
-      onChanged={() => {}}
     />,
   );
   expect(screen.getByLabelText('Your task')).toHaveValue('');

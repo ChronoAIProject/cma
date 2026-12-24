@@ -1,17 +1,18 @@
 import { Picker } from '../ui/Picker';
-import { useState } from 'react';
-import type { CreateInlineWorkspaceRequest } from '@cma/client';
-import type { CmaWebClient } from '../api/client';
-import type { WorkspaceDetail } from '../api/types';
+import { useLayoutEffect, useRef, useState } from 'react';
+import type { CreateInlineWorkspaceInput } from '../api/types';
 import { Button } from '../ui/Button';
+import { CommandFeedback } from '../ui/CommandFeedback';
+import { focusLostToDocument } from '../ui/focus';
 import { Modal } from '../ui/Modal';
-import { Presence } from '../ui/Presence';
+import { recoverFocus } from '../ui/plate';
 import { useConnectionGate } from '../connections/useConnectionGate';
+import { useCommand } from '../data/command/useCommand';
+import { createWorkspace, newWorkspaceName, repositoryName } from '../data/workspaces/create';
 import { validRepository } from './repository';
-import { useCreationCommand } from './transaction';
 import './Create.css';
 
-type InlineSourceType = CreateInlineWorkspaceRequest['source']['type'];
+type InlineSourceType = CreateInlineWorkspaceInput['source']['type'];
 const EMPTY_SOURCE = 'empty' as const;
 const GIT_SOURCE = 'git_repository' as const;
 const WORKSPACE_NAME_HELP =
@@ -22,24 +23,25 @@ const WORKSPACE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
 /** Direct Agent Manager workspace admission without a Workspace Profile picker. */
 export function InlineWorkspaceCard({
-  client,
   sandboxId,
   onCreated,
   onClose,
 }: {
-  readonly client: CmaWebClient;
   readonly sandboxId: string;
-  readonly onCreated: (workspace: WorkspaceDetail) => void;
+  readonly onCreated: () => void;
   readonly onClose: () => void;
 }) {
-  const [sourceType, setSourceType] = useState<InlineSourceType>(EMPTY_SOURCE);
-  const [name, setName] = useState('workspace');
+  const create = useCommand(createWorkspace, sandboxId, { onDone: onCreated });
+  const locked = create.state === 'sending' || create.state === 'uncertain';
+  // A dialog that opens on an open question, or on a refusal that waited, shows what was sent.
+  const [sent] = useState(locked || create.state === 'refused' ? create.input : undefined);
+  const [sourceType, setSourceType] = useState<InlineSourceType>(sent?.source.type ?? EMPTY_SOURCE);
+  const [name, setName] = useState(sent ? (sent.name ?? '') : 'workspace');
   const [nameTouched, setNameTouched] = useState(false);
-  const [url, setUrl] = useState('');
+  const sentRepository = sent?.source.type === GIT_SOURCE ? sent.source : undefined;
+  const [url, setUrl] = useState(sentRepository?.url ?? '');
   const [repositoryTouched, setRepositoryTouched] = useState(false);
-  const [reference, setReference] = useState('');
-  const [submittedName, setSubmittedName] = useState<string>();
-  const command = useCreationCommand(onCreated);
+  const [reference, setReference] = useState(sentRepository?.reference ?? '');
   const connections = useConnectionGate();
   const repositoryUrl = url.trim();
   // The Workspace API checks the raw authority before URL normalization.
@@ -49,47 +51,36 @@ export function InlineWorkspaceCard({
   const workspaceName = name.trim();
   const clone = sourceType === GIT_SOURCE;
   const derivedName =
-    clone && repositoryReady && workspaceName === ''
-      ? new URL(repositoryUrl).pathname
-          .replace(/\/$/, '')
-          .split('/')
-          .at(-1)!
-          .replace(/\.git$/, '')
-      : undefined;
+    clone && repositoryReady && workspaceName === '' ? repositoryName(repositoryUrl) : undefined;
   const effectiveName = derivedName ?? workspaceName;
   const nameReady = WORKSPACE_NAME.test(effectiveName);
   const waitingForRepositoryName = clone && workspaceName === '' && !repositoryReady;
   const nameError =
     !waitingForRepositoryName && !nameReady && (nameTouched || derivedName !== undefined);
   const ready = nameReady && (!clone || repositoryReady);
-  const failure = command.failure;
-  const duplicateName = !failure?.uncertain && failure?.code === 'workspace_name_conflict';
-  const nameConflict = duplicateName && submittedName === effectiveName;
-  const submitUnavailable = command.pending || (!failure?.uncertain && !ready);
+  const taken =
+    create.state === 'refused' && create.code === 'workspace_name_conflict' ? create : undefined;
+  const nameConflict = taken !== undefined && newWorkspaceName(taken.input) === effectiveName;
+  const canSubmit = create.run !== undefined && ready;
+
+  // The field has its own message, so it takes the focus of the button that led to it.
+  const nameField = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => {
+    if (nameConflict && focusLostToDocument()) recoverFocus(nameField.current);
+  }, [nameConflict]);
 
   const submit = () => {
-    if (!ready) return;
-    const source =
+    const source: CreateInlineWorkspaceInput['source'] =
       sourceType === EMPTY_SOURCE
-        ? ({ type: 'empty' } as const)
+        ? { type: EMPTY_SOURCE }
         : {
             type: GIT_SOURCE,
             url: repositoryUrl,
             ...(reference.trim() === '' ? {} : { reference: reference.trim() }),
           };
-    setSubmittedName(effectiveName);
-    connections.run({ type: 'sandbox', id: sandboxId }, () => {
-      void command.submit((options) =>
-        client.createInlineWorkspace(
-          sandboxId,
-          {
-            source,
-            ...(workspaceName === '' ? {} : { name: workspaceName }),
-          },
-          options,
-        ),
-      );
-    });
+    connections.run({ type: 'sandbox', id: sandboxId }, () =>
+      create.run?.({ source, ...(workspaceName === '' ? {} : { name: workspaceName }) }),
+    );
   };
 
   if (connections.pending) return connections.dialog;
@@ -98,27 +89,18 @@ export function InlineWorkspaceCard({
       open
       title="New workspace"
       onClose={onClose}
-      dismissible={!command.locked}
       footer={
         <>
-          <Button aria-disabled={command.locked} onClick={() => !command.locked && onClose()}>
-            Cancel
-          </Button>
+          {/* Closing stops nothing. The Sandbox page shows what became of the command. */}
+          <Button onClick={onClose}>{locked ? 'Close' : 'Cancel'}</Button>
           <Button
             variant="primary"
-            data-initial-focus={submittedName === undefined ? undefined : 'true'}
-            aria-disabled={submitUnavailable}
-            onClick={() => {
-              if (submitUnavailable) return;
-              if (failure?.uncertain) command.retry();
-              else submit();
-            }}
+            // The dialog returns here from a connection check, which sends the command.
+            data-initial-focus={create.state === 'sending' ? 'true' : undefined}
+            held={!canSubmit}
+            onClick={submit}
           >
-            {command.pending
-              ? 'Creating'
-              : command.failure?.uncertain
-                ? 'Retry creation'
-                : 'Create workspace'}
+            {create.state === 'sending' ? 'Creating' : 'Create workspace'}
           </Button>
         </>
       }
@@ -133,7 +115,7 @@ export function InlineWorkspaceCard({
           <Picker
             id="inline-workspace-source"
             value={sourceType}
-            disabled={command.locked}
+            disabled={locked}
             onChange={(choice) => setSourceType(choice as InlineSourceType)}
             label="Workspace source"
             options={[
@@ -145,9 +127,10 @@ export function InlineWorkspaceCard({
         <div className="create-form__field">
           <label htmlFor="inline-workspace-name">Workspace name</label>
           <input
+            ref={nameField}
             id="inline-workspace-name"
             value={name}
-            disabled={command.locked}
+            disabled={locked}
             onChange={(event) => setName(event.target.value)}
             onBlur={() => setNameTouched(true)}
             aria-invalid={nameError || nameConflict || undefined}
@@ -171,7 +154,7 @@ export function InlineWorkspaceCard({
           </p>
           {nameConflict ? (
             <p id="inline-workspace-name-conflict" className="field__error" role="alert">
-              {failure.message}
+              {taken.message}
             </p>
           ) : null}
         </div>
@@ -183,7 +166,7 @@ export function InlineWorkspaceCard({
                 id="inline-workspace-url"
                 type="url"
                 value={url}
-                disabled={command.locked}
+                disabled={locked}
                 onChange={(event) => setUrl(event.target.value)}
                 onBlur={() => setRepositoryTouched(true)}
                 aria-invalid={repositoryError || undefined}
@@ -202,20 +185,14 @@ export function InlineWorkspaceCard({
               <input
                 id="inline-workspace-reference"
                 value={reference}
-                disabled={command.locked}
+                disabled={locked}
                 onChange={(event) => setReference(event.target.value)}
                 placeholder="main"
               />
             </div>
           </>
         ) : null}
-        <Presence>
-          {failure === undefined || duplicateName ? null : (
-            <p className="create-error" role="alert">
-              {failure.message}
-            </p>
-          )}
-        </Presence>
+        {taken ? null : <CommandFeedback command={create} />}
       </div>
     </Modal>
   );

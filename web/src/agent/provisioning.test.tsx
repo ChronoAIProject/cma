@@ -26,11 +26,9 @@ it('polls a starting Agent until its first message is durably delivered without 
           readyAt: undefined,
         },
   );
-  const createAgent = vi.fn();
   const runAgent = vi.fn();
   const client = agentClient({
     readAgent,
-    createAgent,
     runAgent,
     readAgentTranscript: async () =>
       delivered ? AGENT_TRANSCRIPT : { agentId: 'agt_1', throughSeq: 0, turns: [] },
@@ -52,7 +50,6 @@ it('polls a starting Agent until its first message is durably delivered without 
     await vi.advanceTimersByTimeAsync(10000);
   });
   expect(readAgent).toHaveBeenCalledTimes(4);
-  expect(createAgent).not.toHaveBeenCalled();
   expect(runAgent).not.toHaveBeenCalled();
   unmount();
 });

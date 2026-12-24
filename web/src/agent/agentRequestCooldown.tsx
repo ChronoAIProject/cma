@@ -1,6 +1,6 @@
 import { ApiError } from '@cma/client';
 import { useProvisioningClock } from '../create/useProvisioningClock';
-import { useRetryCooldown } from '../ui/useRetryCooldown';
+import { useRetryCooldown } from '../vocabulary/useRetryCooldown';
 import { retryDeadline } from '../vocabulary/limits';
 
 export function agentRequestRetryAt(error: unknown): number | null | undefined {

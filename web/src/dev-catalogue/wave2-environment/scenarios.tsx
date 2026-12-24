@@ -39,7 +39,11 @@ const contents = { agents: [AGENT_DETAIL], workspaces: [workspace], failed: fals
 const unavailable = { agents: [], workspaces: [], failed: true };
 const empty = { agents: [], workspaces: [], failed: false };
 const noop = () => undefined;
-const passiveActions = { onRetry: noop, onAction: noop, onNavigate: noop };
+const passiveActions = {
+  onRetry: noop,
+  onAction: noop,
+  onNavigate: noop,
+};
 const profiles = referenceClient();
 const baseClient = agentClient({
   readAgentResources: async () => ({

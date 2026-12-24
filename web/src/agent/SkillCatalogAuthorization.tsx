@@ -7,7 +7,7 @@ import {
   navigateToServiceAuthorization,
   startServiceAuthorization,
 } from '../auth/serviceAuthorization';
-import { useCommand } from '../data/command';
+import { useSessionMutation } from '../data/command';
 import { routePath } from '../routing/routes';
 import { ActionButton } from '../ui/actions/ActionButton';
 import { useAsyncAction } from '../ui/actions/useAsyncAction';
@@ -23,7 +23,7 @@ export function SkillCatalogAuthorization(props: AuthorizationProps) {
 
 function AuthorizationAction({ agentId, owner }: AuthorizationProps) {
   const returnTo = routePath({ kind: 'agent', agentId });
-  const { run } = useCommand({
+  const { run } = useSessionMutation({
     send: (_input: undefined, { signal }) =>
       startServiceAuthorization(
         { type: 'agent', id: agentId },

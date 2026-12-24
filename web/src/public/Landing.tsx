@@ -5,7 +5,7 @@ import { ApiError, type TriggerPreview } from '@cma/client';
 import { readSignupOptions, type SignupOptions } from '../auth/signup';
 import { Button } from '../ui/Button';
 import { focusWhenUnclaimed } from '../ui/focusWhenUnclaimed';
-import { useRetryCooldown } from '../ui/useRetryCooldown';
+import { useRetryCooldown } from '../vocabulary/useRetryCooldown';
 import { limitMessage, retryDeadline } from '../vocabulary/limits';
 import { LegalNotice } from '../auth/LegalNotice';
 import type { LegalTerms } from '../auth/types';

@@ -1,23 +1,19 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError, type Launch } from '@cma/client';
 import { AuthContextProvider } from './context';
 import type { AuthProvider } from './types';
 import { needsSandboxCredentialSetup } from './credentialSetup';
-import { NewSandboxCard } from '../create/NewSandboxCard';
 import { PublicJourney } from '../public/PublicJourney';
 import { ReviewCard } from '../public/ReviewCard';
 import { createIntent, readIntent } from '../public/intent';
 import { connectionClient } from '../connections/client';
 import { readDraftRecovery } from '../public/draftRecovery';
-import { agentClient } from '../test/agent';
-import { creationClient, CREATION_SANDBOX } from '../test/creation';
-import { sandboxFixture } from '../test/hierarchy';
 import { PUBLIC_RECORD, PUBLIC_TRUST, PUBLIC_USER, publicClient } from '../test/public';
 
 const refusal = () => new ApiError(409, 'Sign in again.', 'sandbox_credential_setup_required');
-type Surface = 'sandbox' | 'landing' | 'review';
+type Surface = 'landing' | 'review';
 
 async function setup(
   surface: Surface,
@@ -26,7 +22,7 @@ async function setup(
 ) {
   const command = vi.fn();
   for (const error of errors) command.mockRejectedValueOnce(error);
-  command.mockResolvedValue(surface === 'sandbox' ? sandboxFixture() : PUBLIC_RECORD);
+  command.mockResolvedValue(PUBLIC_RECORD);
   const completed = vi.fn();
   let authenticatedSubject = PUBLIC_USER.id;
   vi.mocked(connectionClient.check).mockImplementation(async () => ({
@@ -63,18 +59,7 @@ async function setup(
   const mount = () =>
     render(
       <AuthContextProvider provider={provider}>
-        {surface === 'sandbox' ? (
-          <NewSandboxCard
-            client={agentClient({
-              createSandbox: command,
-              readCreateAccount: async () => subject,
-            })}
-            catalog={creationClient()}
-            initial={{ ...CREATION_SANDBOX, requiresConfirmation: false }}
-            onCreated={completed}
-            onClose={vi.fn()}
-          />
-        ) : surface === 'landing' ? (
+        {surface === 'landing' ? (
           <PublicJourney
             client={{ requests: { ...client.requests, createOrResumeBound: command } }}
             route={{
@@ -99,16 +84,7 @@ async function setup(
   const actor = userEvent.setup();
   if (surface === 'review' && screen.queryByRole('checkbox'))
     await actor.click(screen.getByRole('checkbox'));
-  if (surface === 'sandbox')
-    fireEvent.change(await screen.findByLabelText('Name (optional)'), {
-      target: { value: 'Keep my draft' },
-    });
-  const name =
-    surface === 'sandbox'
-      ? 'Create sandbox'
-      : surface === 'landing'
-        ? 'Open in CMA'
-        : (options.actionName ?? 'Continue');
+  const name = surface === 'landing' ? 'Open in CMA' : (options.actionName ?? 'Continue');
   await actor.click(await screen.findByRole('button', { name }));
   await screen.findByText('Sign in to CMA with this same account before trying again.');
   return {
@@ -136,7 +112,7 @@ afterEach(() => {
   sessionStorage.clear();
 });
 
-for (const surface of ['sandbox', 'landing', 'review'] as const) {
+for (const surface of ['landing', 'review'] as const) {
   it(`${surface} keeps the draft and requires an explicit fresh-key retry after same-account checking`, async () => {
     const test = await setup(surface);
     expect(screen.getByRole('button', { name: test.name })).toBeDisabled();
@@ -145,14 +121,7 @@ for (const surface of ['sandbox', 'landing', 'review'] as const) {
     const login = new URL(test.popup.location.href, window.location.origin);
     expect(login.pathname).toBe('/auth/login');
     expect([...login.searchParams]).toEqual([
-      [
-        'return_to',
-        surface === 'sandbox'
-          ? '/'
-          : surface === 'landing'
-            ? '/t/public-example/plc_readme'
-            : '/t/public-example',
-      ],
+      ['return_to', surface === 'landing' ? '/t/public-example/plc_readme' : '/t/public-example'],
     ]);
     expect(test.command).toHaveBeenCalledOnce();
     await test.actor.click(screen.getByRole('button', { name: 'Check signed-in account' }));
@@ -166,8 +135,6 @@ for (const surface of ['sandbox', 'landing', 'review'] as const) {
         redirect: 'error',
       }),
     );
-    if (surface === 'sandbox')
-      expect(screen.getByLabelText('Name (optional)')).toHaveValue('Keep my draft');
     if (surface === 'review') expect(screen.getByRole('checkbox')).toBeChecked();
     await test.actor.click(screen.getByRole('button', { name: test.name }));
     await waitFor(() => expect(test.completed).toHaveBeenCalled());
@@ -183,9 +150,7 @@ for (const surface of ['sandbox', 'landing', 'review'] as const) {
     await test.actor.click(screen.getByRole('button', { name: 'Check signed-in account' }));
     await waitFor(() => expect(screen.getByRole('button', { name: test.name })).toBeEnabled());
     await test.actor.click(screen.getByRole('button', { name: test.name }));
-    const retry = await screen.findByRole('button', {
-      name: surface === 'sandbox' ? 'Retry creation' : 'Try again',
-    });
+    const retry = await screen.findByRole('button', { name: 'Try again' });
     expect(screen.queryByRole('region', { name: 'CMA sign-in required' })).not.toBeInTheDocument();
     await test.actor.click(retry);
     await waitFor(() => expect(test.completed).toHaveBeenCalled());
@@ -236,17 +201,12 @@ for (const surface of ['sandbox', 'landing', 'review'] as const) {
       await waitFor(() => expect(screen.getByRole('button', { name: test.name })).toBeEnabled());
       if (phase === 'ambiguous') {
         await test.actor.click(screen.getByRole('button', { name: test.name }));
-        await screen.findByRole('button', {
-          name: surface === 'sandbox' ? 'Retry creation' : 'Try again',
-        });
+        await screen.findByRole('button', { name: 'Try again' });
       }
       const writes = test.command.mock.calls.length;
       test.setSubject('different-owner');
       await test.actor.click(
-        screen.getByRole('button', {
-          name:
-            phase === 'fresh' ? test.name : surface === 'sandbox' ? 'Retry creation' : 'Try again',
-        }),
+        screen.getByRole('button', { name: phase === 'fresh' ? test.name : 'Try again' }),
       );
       await screen.findByText('Sign in with the same CMA account that made this request.');
       expect(test.command).toHaveBeenCalledTimes(writes);
@@ -258,8 +218,7 @@ for (const surface of ['sandbox', 'landing', 'review'] as const) {
       expect(test.command).toHaveBeenCalledTimes(writes);
       test.setSubject(PUBLIC_USER.id);
       await test.actor.click(screen.getByRole('button', { name: 'Check signed-in account' }));
-      const retryName =
-        surface === 'sandbox' ? 'Retry creation' : surface === 'review' ? 'Try again' : test.name;
+      const retryName = surface === 'review' ? 'Try again' : test.name;
       await waitFor(() => expect(screen.getByRole('button', { name: retryName })).toBeEnabled());
       expect(test.command).toHaveBeenCalledTimes(writes);
       await test.actor.click(screen.getByRole('button', { name: retryName }));
@@ -414,25 +373,24 @@ it('keeps the original Draft subject, trust and ambiguous Start packet through r
 });
 
 it('keeps credential recovery available when identity checking is unavailable', async () => {
-  const test = await setup('sandbox');
+  const test = await setup('landing');
   test.session.mockRejectedValueOnce(new TypeError('identity unavailable'));
   await test.actor.click(screen.getByRole('button', { name: 'Sign in to CMA' }));
   await test.actor.click(screen.getByRole('button', { name: 'Check signed-in account' }));
   await screen.findByText('Your CMA account could not be checked. Try again.');
-  expect(screen.getByRole('button', { name: 'Create sandbox' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: test.name })).toBeDisabled();
   expect(screen.getByRole('button', { name: 'Check signed-in account' })).toBeEnabled();
   expect(test.command).toHaveBeenCalledOnce();
 });
 
 it('does not treat the same-account check as proof that the next creation must be accepted', async () => {
-  const test = await setup('sandbox', [refusal(), refusal()]);
+  const test = await setup('landing', [refusal(), refusal()]);
   await test.actor.click(screen.getByRole('button', { name: 'Sign in to CMA' }));
   await test.actor.click(screen.getByRole('button', { name: 'Check signed-in account' }));
-  await waitFor(() => expect(screen.getByRole('button', { name: 'Create sandbox' })).toBeEnabled());
-  await test.actor.click(screen.getByRole('button', { name: 'Create sandbox' }));
+  await waitFor(() => expect(screen.getByRole('button', { name: test.name })).toBeEnabled());
+  await test.actor.click(screen.getByRole('button', { name: test.name }));
   await screen.findByRole('region', { name: 'CMA sign-in required' });
   expect(test.completed).not.toHaveBeenCalled();
-  expect(screen.getByLabelText('Name (optional)')).toHaveValue('Keep my draft');
   await act(async () => undefined);
   expect(test.command).toHaveBeenCalledTimes(2);
 });

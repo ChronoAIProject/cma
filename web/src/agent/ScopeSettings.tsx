@@ -1,4 +1,4 @@
-import { useCommand } from '../data/command';
+import { useSessionMutation } from '../data/command';
 import { useScheduledRead } from '../data/readScheduler';
 import { useResourceAuthority } from '../data/resourceQuery';
 import { useTransientRead } from '../data/transientRead';
@@ -70,7 +70,7 @@ export function useScopeSettings({
   const inFlight = useRef<object | undefined>(undefined);
   const cancelReload = useRef<(() => void) | undefined>(undefined);
   const read = useTransientRead();
-  const write = useCommand({
+  const write = useSessionMutation({
     send: (retained: ScopeUpdateIntent, { signal, idempotencyKey }) =>
       accessRequests.replace(
         detail.id,

@@ -38,13 +38,13 @@ afterEach(() => {
 });
 
 it.each([
-  ['Agent Manager', '/agent-manager', 'Welcome to CMA'],
+  ['Agent Manager', '/agent-manager', 'Give it a job.'],
   ['Event Gateway', '/event-gateway', 'Connect events to action'],
 ])(
   'enters %s with expanded navigation after home redirect and on direct entry',
   async (service, path, heading) => {
     const home = show();
-    await screen.findByRole('heading', { name: 'Welcome to CMA' });
+    await screen.findByRole('heading', { name: 'Give it a job.' });
     expect(window.location.pathname).toBe('/agent-manager');
     if (service === 'Event Gateway') chooseService(service);
     await screen.findByRole('heading', { name: heading });
@@ -60,7 +60,7 @@ it.each([
 
 it('retains manual toggles across service navigation and avoids a home history loop', async () => {
   show();
-  await screen.findByRole('heading', { name: 'Welcome to CMA' });
+  await screen.findByRole('heading', { name: 'Give it a job.' });
   fireEvent.click(screen.getByRole('button', { name: 'Hide navigation' }));
   chooseService('Event Gateway');
   await screen.findByRole('region', { name: 'Channel workspace' });
@@ -87,7 +87,7 @@ it('keeps narrow-screen automatic collapse when entering a service from home', a
     height: 844,
   } as DOMRect);
   show();
-  await screen.findByRole('heading', { name: 'Welcome to CMA' });
+  await screen.findByRole('heading', { name: 'Give it a job.' });
   expect(await screen.findByRole('button', { name: 'Show navigation' })).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Show navigation' }));
   expect(screen.getByRole('button', { name: 'Hide navigation' })).toBeVisible();

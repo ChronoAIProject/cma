@@ -1,4 +1,4 @@
-import { useCommand } from '../data/command';
+import { useSessionMutation } from '../data/command';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { focusElement } from '../ui/focus/focusElement';
 import { useContext, useEffect, useRef, useState } from 'react';
@@ -125,7 +125,7 @@ export function BotCreate({
   const connection = validateConsumerConnection(draft, selected !== undefined);
   const policy = validateConsumerPolicy(draft);
   const ready = [connection.valid, true, policy.valid];
-  const creation = useCommand({
+  const creation = useSessionMutation({
     send: (body: CreateBot, { idempotencyKey, signal }) =>
       client.bots.create(body, { idempotencyKey, signal }),
   });

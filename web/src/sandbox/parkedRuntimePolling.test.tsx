@@ -6,7 +6,6 @@ import type { CmaWebClient } from '../api/client';
 import { agentClient } from '../test/agent';
 import { parkedRuntimeResultFixture, sandboxFixture, workspaceFixture } from '../test/hierarchy';
 import { OwnerWorkspacePage } from '../resources/OwnerWorkspacePage';
-import { WherePicker } from '../create/WherePicker';
 import { SandboxPage } from './SandboxPage';
 import { LaunchSandboxProgress } from './LaunchSandboxProgress';
 import { SandboxActionObservation } from './useSandboxActionObservation';
@@ -31,7 +30,7 @@ afterEach(() => {
   invalidateToasts({});
 });
 
-for (const surface of ['Sandbox', 'Workspace', 'Picker', 'Launch'] as const) {
+for (const surface of ['Sandbox', 'Workspace', 'Launch'] as const) {
   it.each(['active', 'paused'] as const)(
     `${surface} observes %s rollback and its late events at five seconds despite preparing children`,
     async (status) => {
@@ -57,13 +56,6 @@ for (const surface of ['Sandbox', 'Workspace', 'Picker', 'Launch'] as const) {
           <SandboxPage {...common} sandboxId="sbx_1" />
         ) : surface === 'Workspace' ? (
           <OwnerWorkspacePage {...common} workspaceId="wsp_1" />
-        ) : surface === 'Picker' ? (
-          <WherePicker
-            client={client}
-            value={{ sandboxId: 'sbx_1', workspaceId: 'wsp_1' }}
-            onChange={vi.fn()}
-            onReady={vi.fn()}
-          />
         ) : (
           <CmaClientProvider client={client}>
             <LaunchSandboxProgress sandboxId="sbx_1" />

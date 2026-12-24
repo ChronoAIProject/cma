@@ -5,8 +5,10 @@ import { Alert, type AlertTone } from '../ui/Alert';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { Badge, StatusBadge } from '../ui/Badge';
 import { Button } from '../ui/Button';
+import { CommandFeedback } from '../ui/CommandFeedback';
 import { PageHeader, PageHeaderChip } from '../ui/PageHeader';
 import { Presence } from '../ui/Presence';
+import { RetryButton } from '../ui/RetryButton';
 import { ShellLoading, Skeleton, SkeletonRows } from '../ui/Skeleton';
 import { StateDot, type StateDotState } from '../ui/StateDot';
 import { Table, TableActions, TableCell, TableNote } from '../ui/Table';
@@ -149,6 +151,104 @@ function TitleExample() {
   );
 }
 
+function RetryButtonExample() {
+  const [retryAt] = useState(() => Date.now() + 60 * 60_000);
+  return (
+    <>
+      <Sample state="Ready">
+        <RetryButton subject="sample item" onRetry={() => undefined} working={false} />
+        <RetryButton
+          subject="sample request"
+          label="Check status"
+          onRetry={() => undefined}
+          working={false}
+        />
+      </Sample>
+      <Sample state="Waiting for the time the server stated">
+        <RetryButton
+          subject="sample list"
+          onRetry={() => undefined}
+          working={false}
+          retryAt={retryAt}
+        />
+      </Sample>
+      <Sample state="Working after a press">
+        <RetryButton subject="slow sample" onRetry={() => undefined} working />
+      </Sample>
+    </>
+  );
+}
+
+const lookedOnce = {
+  state: 'uncertain',
+  message:
+    'There is no sign yet that the sample was created. Trying again repeats the same request, so this cannot happen twice. Look at the list of samples before you start again. The result can take a few minutes to appear.',
+} as const;
+
+/** The second button appears while a person may still be pressing the first one. */
+function OpenQuestionExample() {
+  const [step, setStep] = useState<'asked' | 'looked' | 'ended'>('asked');
+  const subject = 'sample command';
+  const steps = {
+    asked: {
+      state: 'uncertain',
+      message:
+        'No answer arrived, so it is not clear whether the sample was created. Check the status before you try again.',
+      check: () => setStep('looked'),
+    },
+    looked: { ...lookedOnce, repeat: () => undefined, restart: () => setStep('ended') },
+    ended: { state: 'idle', message: 'You can start again now.' },
+  } as const;
+  return <CommandFeedback command={{ subject, ...steps[step] }} />;
+}
+
+function CommandFeedbackExample() {
+  const subject = 'sample command';
+  return (
+    <>
+      <Sample state="Refused, so nothing changed">
+        {/* A result takes a lost focus. This one must not take it when the catalogue opens. */}
+        <div inert>
+          <CommandFeedback
+            command={{ subject, state: 'refused', message: 'This name is already in use.' }}
+          />
+        </div>
+      </Sample>
+      <Sample state="No answer, so it may have happened">
+        <OpenQuestionExample />
+      </Sample>
+      <Sample state="One look found nothing, so a person can also start again">
+        <CommandFeedback
+          command={{
+            subject: 'sample request',
+            ...lookedOnce,
+            repeat: () => undefined,
+            restart: () => undefined,
+          }}
+        />
+      </Sample>
+      <Sample state="Nothing can tell any more, so a person has to look">
+        <CommandFeedback
+          command={{
+            subject: 'sample record',
+            state: 'uncertain',
+            message:
+              'CMA can no longer tell what became of this request, so it is not clear whether the sample was created. Look at the list of samples before you start again. The result can take a few minutes to appear.',
+            restart: () => undefined,
+          }}
+        />
+      </Sample>
+      <Sample state="Confirmed by a check">
+        <div inert>
+          <CommandFeedback
+            command={{ subject, state: 'done', message: 'The sample was created.' }}
+          />
+        </div>
+      </Sample>
+    </>
+  );
+}
+
 export const feedbackExamples: readonly Example[] = [
   { name: 'ToastRegion', render: ToastRegionExample },
   {
@@ -243,6 +343,8 @@ export const feedbackExamples: readonly Example[] = [
   },
   { name: 'AsyncStatus', render: AsyncStatusExample },
   { name: 'Presence', render: PresenceExample },
+  { name: 'RetryButton', render: RetryButtonExample },
+  { name: 'CommandFeedback', render: CommandFeedbackExample },
   {
     name: 'PageHeader',
     alsoCovers: ['PageHeaderChip'],

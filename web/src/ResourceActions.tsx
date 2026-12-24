@@ -41,9 +41,7 @@ import { useAcceptedDeletionChecks } from './data/acceptedDeletionChecks';
 import { useQuerySession } from './data/queryIdentity';
 
 export type CreateAction =
-  | Extract<TreeAction, { kind: 'new_agent' | 'new_workspace' }>
-  | { kind: 'new_agent' }
-  | { kind: 'new_sandbox' };
+  Extract<TreeAction, { kind: 'new_agent' | 'new_workspace' }> | { kind: 'new_agent' };
 export function useResourceActions(
   client: CmaWebClient,
   onChanged: (target: ResourceChange) => void,
