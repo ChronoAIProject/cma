@@ -89,26 +89,48 @@ function replace(ledger: Ledger, refusals: readonly Refusal[]) {
 // From the innermost to the outermost. The first one that is given is the resource itself.
 const kinds = ['agent', 'workspace', 'sandbox', 'bot', 'document'] as const;
 type Place = Partial<Record<(typeof kinds)[number], string>>;
+const kindOf = (place: Place) => kinds.find((kind) => place[kind] !== undefined);
 
-/** Whether the resource is the one that a read is about, or lies inside it. */
-function isCovered(resource: Place | undefined, read: Pick<OpenRead, 'resource' | 'covers'>) {
-  const refused: Place = (read.covers && read.resource) || {};
-  const kind = kinds.find((name) => refused[name] !== undefined);
-  return kind !== undefined && resource?.[kind] === refused[kind];
+/** Whether the place is the given resource or lies inside it. */
+function isWithin(place: Place, resource: Place) {
+  const kind = kindOf(resource);
+  return kind !== undefined && place[kind] === resource[kind];
+}
+
+/** Whether a refusal of the read hides the resource. */
+function isCovered(resource: Resource | undefined, { covers, resource: refused }: OpenRead) {
+  if (!covers || !resource || !refused) return false;
+  return kindOf(resource) === kindOf(refused) && isWithin(resource, refused);
 }
 
 export function refuse(account: ReadAccount, read: OpenRead, error: RefusalError) {
+  const { cache, key } = account;
   const ledger = ledgerOf(account);
   const known = ledger.refusals.find((refusal) => refusal.read.queryHash === read.queryHash);
-  if (known?.error.status === error.status) known.asked = now();
-  else
-    replace(ledger, [
-      ...ledger.refusals.filter((refusal) => refusal !== known),
-      { read, error, asked: now(), pause: 0 },
-    ]);
+  if (known?.error.status === error.status) {
+    known.asked = now();
+    return;
+  }
+  replace(ledger, [
+    ...ledger.refusals.filter((refusal) => refusal !== known),
+    { read, error, asked: now(), pause: 0 },
+  ]);
   // Access can come back with fewer rights, and a list in pages comes back page by page.
   // What was read before must not appear in the meantime.
-  account.cache.getQueryCache().get(read.queryHash)?.setState({ data: undefined });
+  cache.getQueryCache().get(read.queryHash)?.setState({ data: undefined });
+
+  const { covers, resource } = read;
+  if (!covers || !resource || !['sandbox', 'workspace'].includes(kindOf(resource) ?? '')) return;
+  // What lies inside can be granted by itself, or it was visible only through this resource.
+  // Only the server knows, so ask again about all of it. A list can name some of it too.
+  void cache.invalidateQueries({
+    queryKey: key,
+    predicate: ({ queryHash, meta }) => {
+      const place = meta?.resource;
+      if (queryHash === read.queryHash || isCovered(place, read)) return false;
+      return meta?.hasRows === true || (place !== undefined && isWithin(place, resource));
+    },
+  });
 }
 
 /** The server answers the read again. Whatever its refusal took away is asked for again. */

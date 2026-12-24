@@ -1,5 +1,6 @@
 import { act } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
+import type { CmaWebClient } from '../../api/client';
 import { deferred } from '../testing/deferred.test-support';
 import {
   all,
@@ -39,25 +40,30 @@ const partOf = defineRead({
   partOf: (id) => ({ bot: id }),
 });
 
-const agentPath = (path: string) => {
+/** Agents are named by the way to them: `sandbox/workspace/agent`. */
+const agentAt = (path: string) => {
   const [sandbox = '', workspace = '', agent = ''] = path.split('/');
   return { sandbox, workspace, agent };
 };
+const readsPart = (part: string) => ({
+  freshFor: 30_000,
+  read: (_client: CmaWebClient, path: string) => owner(`${part} ${path}`),
+});
 const sandboxOf = defineRead({
-  ...readsOwner,
+  ...readsPart('sandbox'),
   name: 'test.sandbox',
-  about: (path) => ({ sandbox: agentPath(path).sandbox }),
+  about: (path) => ({ sandbox: agentAt(path).sandbox }),
 });
 const workspaceOf = defineRead({
-  ...readsOwner,
+  ...readsPart('workspace'),
   name: 'test.workspace',
-  about: (path) => ({ workspace: agentPath(path).workspace, sandbox: agentPath(path).sandbox }),
+  about: (path) => ({ workspace: agentAt(path).workspace, sandbox: agentAt(path).sandbox }),
 });
-const agentOf = defineRead({ ...readsOwner, name: 'test.agent', about: agentPath });
+const agentOf = defineRead({ ...readsPart('agent'), name: 'test.agent', about: agentAt });
 const agents = defineRead({
   ...all,
   name: 'test.agents',
-  without: (paths, isRefused) => paths.filter((path) => !isRefused(agentPath(path))),
+  without: (paths, isRefused) => paths.filter((path) => !isRefused(agentAt(path))),
 });
 
 const useDetailAndList = () => ({ detail: useRead(detail, 'b1'), list: useRead(all, 1) });
@@ -348,35 +354,70 @@ it.each([
   expect(view.result.current.list).toMatchObject({ value: ['b2'] });
 });
 
-it('takes along what lies inside a refused resource, but nothing around it', async () => {
-  list.mockResolvedValue(['s1/w1/a1', 's1/w2/a2', 's2/w3/a3']);
-  const { result } = open(() => ({
-    sandbox: useRead(sandboxOf, 's1/w1/a1'),
-    workspace: useRead(workspaceOf, 's1/w1/a1'),
-    sibling: useRead(agentOf, 's1/w2/a2'),
-    agent: useRead(agentOf, 's1/w1/a1'),
-    list: useRead(agents, 1),
-  }));
-  const states = () =>
-    [
-      result.current.sandbox,
-      result.current.workspace,
-      result.current.agent,
-      result.current.sibling,
-    ].map(({ state }) => state);
-  await tick();
-  expect(states()).toEqual(['ready', 'ready', 'ready', 'ready']);
+const useHierarchy = () => ({
+  sandbox: useRead(sandboxOf, 's1/w1/a1'),
+  workspace: useRead(workspaceOf, 's1/w1/a1'),
+  agent: useRead(agentOf, 's1/w1/a1'),
+  elsewhere: useRead(agentOf, 's2/w2/a2'),
+  list: useRead(agents, 1),
+});
+const calls = (path: string) => owner.mock.calls.filter(([asked]) => asked === path).length;
 
+it('keeps an Agent that is shared without its Sandbox', async () => {
+  list.mockResolvedValue(['s1/w1/a1', 's2/w2/a2']);
+  const { result } = open(useHierarchy);
+  await tick();
+  owner.mockImplementation(async (asked) => {
+    if (asked.startsWith('sandbox')) throw failure(404);
+    return 'me';
+  });
+  act(() => void result.current.sandbox.refresh());
+  await tick();
+  expect(result.current).toMatchObject({
+    sandbox: { state: 'refused', status: 404 },
+    workspace: { state: 'ready', fresh: true },
+    agent: { state: 'ready', fresh: true },
+    list: { value: ['s1/w1/a1', 's2/w2/a2'], fresh: true },
+  });
+  // The server was asked again about what lies inside, but not about anything else.
+  expect(['workspace s1/w1/a1', 'agent s1/w1/a1', 'agent s2/w2/a2'].map(calls)).toEqual([2, 2, 1]);
+  expect(list).toHaveBeenCalledTimes(2);
+});
+
+it('hides at once what was visible only through a refused resource', async () => {
+  list.mockResolvedValue(['s1/w1/a1', 's2/w2/a2']);
+  const { result } = open(useHierarchy);
+  await tick();
+  owner.mockImplementation(async (asked) => {
+    if (asked.includes('s1/')) throw failure(403);
+    return 'me';
+  });
+  act(() => void result.current.sandbox.refresh());
+  await tick();
+  expect(result.current).toMatchObject({
+    sandbox: { state: 'refused' },
+    workspace: { state: 'refused' },
+    agent: { state: 'refused' },
+    elsewhere: { state: 'ready' },
+    list: { value: ['s2/w2/a2'] },
+  });
+  expect(owner.mock.calls.length).toBeLessThanOrEqual(8);
+});
+
+it('does not touch what is around a refused resource', async () => {
+  list.mockResolvedValue(['s1/w1/a1', 's2/w2/a2']);
+  const { result } = open(useHierarchy);
+  await tick();
   owner.mockRejectedValue(failure(403));
   act(() => void result.current.agent.refresh());
   await tick();
-  expect(states()).toEqual(['ready', 'ready', 'refused', 'ready']);
-  expect(result.current.list).toMatchObject({ value: ['s1/w2/a2', 's2/w3/a3'] });
-
-  act(() => void result.current.sandbox.refresh());
-  await tick();
-  expect(states()).toEqual(['refused', 'refused', 'refused', 'refused']);
-  expect(result.current.list).toMatchObject({ value: ['s2/w3/a3'] });
+  expect(result.current).toMatchObject({
+    sandbox: { state: 'ready' },
+    workspace: { state: 'ready' },
+    agent: { state: 'refused' },
+    list: { value: ['s2/w2/a2'] },
+  });
+  expect(list).toHaveBeenCalledOnce();
 });
 
 it('refuses only the part when a part of a resource is refused', async () => {
