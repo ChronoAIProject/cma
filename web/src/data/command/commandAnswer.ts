@@ -1,4 +1,4 @@
-import { ApiError, CmaError, SandboxFundingError } from '@cma/client';
+import { ApiError, CmaError, ProtocolError, SandboxFundingError } from '@cma/client';
 
 /**
  * What a failed request proves about the command that it carried.
@@ -47,12 +47,22 @@ const refusedAfterLookup = new Set([
   'session_capacity_unavailable',
 ]);
 
+/**
+ * The server could not check who asks or count and record the request, so the request never
+ * reached its endpoint.
+ */
+const neverReached = [
+  'activity_admission_unavailable',
+  'identity_unavailable',
+  'request_budget_unavailable',
+  'resource_request_unavailable',
+];
+
 /** The server gives these before it looks for the key, although their status says otherwise. */
 const refusedBeforeLookup = new Set([
+  ...neverReached,
   // It compares the model with the Agent's current one first.
   'model_mismatch',
-  // It could not count the request, so the request never reached its endpoint.
-  'request_budget_unavailable',
 ]);
 
 /** The browser throws these before it sends anything. */
@@ -96,8 +106,41 @@ export function commandAnswer(
   return [401, 402, 403, 404, 410, 429].includes(status) ? thisAttemptRefused : 'uncertain';
 }
 
+/**
+ * With these answers the server only says that it could not look at the request now. They pass by
+ * themselves, and then the same request brings the answer. So the page keeps offering it, because
+ * a new key could do the work twice. The list is the same for all commands, and a definition cannot
+ * add to it: a code that does not pass would leave a person without a way out.
+ */
+const passes = new Set([...neverReached, 'idempotency_in_flight', 'rate_limited']);
+
 /** The server lost its way to the command or to its record, so it can still tell later. */
-const lostItsWay = new Set(['agent_owner_unavailable', 'store_failed']);
+const lostItsWay = ['agent_owner_unavailable', 'store_failed'];
+
+/** These pass, too. But they come from the endpoint, so a server that stores answers repeats them. */
+const passesUnlessStored = new Set([
+  ...lostItsWay,
+  'agent_command_unavailable',
+  'agent_operation_in_flight',
+]);
+
+/**
+ * True if CMA answered a repeated request, but the answer proves nothing, and the same request
+ * would bring it again. `stored` says that the server keeps its answers for the key.
+ */
+export function settlesNothing(error: unknown, stored: boolean): error is ApiError {
+  // Another service answers about funding, and without a code the answer did not come from CMA.
+  if (!(error instanceof ApiError) || error instanceof SandboxFundingError || !error.code)
+    return false;
+  if (error.status === 401 || passes.has(error.code)) return false;
+  return stored || !passesUnlessStored.has(error.code);
+}
+
+/** True if a look at the resource will fail again, because it is gone, closed or unreadable. */
+export function cannotLook(error: unknown): boolean {
+  if (error instanceof ProtocolError) return true;
+  return error instanceof ApiError && [403, 404, 410].includes(error.status);
+}
 
 /**
  * The server stopped working on the command with an error. The general REST commands store this
@@ -108,6 +151,6 @@ export function endedWithError(error: unknown, codes?: EndpointCodes): boolean {
   if (!(error instanceof ApiError) || error instanceof SandboxFundingError) return false;
   // Without a code, the answer came from something between the browser and CMA.
   const { status, code = '' } = error;
-  if (status < 500 || code === '' || lostItsWay.has(code)) return false;
+  if (status < 500 || code === '' || lostItsWay.includes(code)) return false;
   return commandAnswer(error, 'none', codes) === 'uncertain';
 }

@@ -9,7 +9,13 @@ import {
 import { expect, it } from 'vitest';
 import { FundingDispatchDenied } from '../fundingDispatchDenied';
 import { fundingRefusal } from '../../test/sandboxFunding';
-import { commandAnswer, endedWithError, type CommandAnswer } from './commandAnswer';
+import {
+  cannotLook,
+  commandAnswer,
+  endedWithError,
+  settlesNothing,
+  type CommandAnswer,
+} from './commandAnswer';
 
 /** The check of the account names its errors like this. It runs before the request. */
 class AccountCheckFailed extends CmaError {
@@ -65,7 +71,10 @@ const rows: readonly Row[] = [
     problem(404, 'agent_not_found'),
     problem(410, 'partition_agent_missing'),
     problem(422, 'model_mismatch'),
+    problem(503, 'activity_admission_unavailable'),
+    problem(503, 'identity_unavailable'),
     problem(503, 'request_budget_unavailable'),
+    problem(503, 'resource_request_unavailable'),
     problem(429, 'rate_limited'),
     // The browser never sent it.
     new AccountCheckFailed('AccountChanged'),
@@ -119,6 +128,10 @@ it.each(cases)('$title is $none, and $unanswered after a lost answer', (row) => 
 it.each([
   { error: problem(503, 'hierarchy_service_unavailable'), ended: true },
   { error: problem(500, 'internal_error'), ended: true },
+  // The request never reached its endpoint, so an earlier one can still be on its way.
+  { error: problem(503, 'activity_admission_unavailable'), ended: false },
+  { error: problem(503, 'identity_unavailable'), ended: false },
+  { error: problem(503, 'resource_request_unavailable'), ended: false },
   // Its server never reached the command.
   { error: problem(503, 'agent_owner_unavailable'), ended: false },
   { error: problem(503, 'store_failed'), ended: false },
@@ -149,4 +162,45 @@ it('lets an endpoint say what its own codes prove', () => {
   // An error that proves a refusal does not need a look.
   expect(endedWithError(problem(500, 'room_broken'))).toBe(true);
   expect(endedWithError(problem(500, 'room_broken'), codes)).toBe(false);
+});
+
+it.each([
+  // The server would judge the same request in the same way again.
+  { error: problem(403, 'forbidden'), stored: true, fresh: true },
+  { error: problem(409, 'some_new_code'), stored: true, fresh: true },
+  { error: problem(500, 'internal_error'), stored: true, fresh: true },
+  { error: problem(422, 'model_mismatch'), stored: true, fresh: true },
+  // It could not look at the request, and says so again only if it stores its answers.
+  { error: problem(503, 'store_failed'), stored: true, fresh: false },
+  { error: problem(503, 'agent_owner_unavailable'), stored: true, fresh: false },
+  { error: problem(503, 'agent_command_unavailable'), stored: true, fresh: false },
+  { error: problem(409, 'agent_operation_in_flight'), stored: true, fresh: false },
+  // These come from in front of the endpoint and pass.
+  { error: problem(401, 'session_renewal_required'), stored: false, fresh: false },
+  { error: problem(409, 'idempotency_in_flight'), stored: false, fresh: false },
+  { error: problem(429, 'rate_limited'), stored: false, fresh: false },
+  { error: problem(503, 'activity_admission_unavailable'), stored: false, fresh: false },
+  { error: problem(503, 'identity_unavailable'), stored: false, fresh: false },
+  { error: problem(503, 'request_budget_unavailable'), stored: false, fresh: false },
+  { error: problem(503, 'resource_request_unavailable'), stored: false, fresh: false },
+  // CMA did not give these.
+  { error: problem(504), stored: false, fresh: false },
+  { error: fundingRefusal(402), stored: false, fresh: false },
+  { error: new TransportError('offline'), stored: false, fresh: false },
+])('$error.status $error.code settles nothing: $stored if stored, else $fresh', (row) => {
+  expect(settlesNothing(row.error, true)).toBe(row.stored);
+  expect(settlesNothing(row.error, false)).toBe(row.fresh);
+});
+
+it.each([
+  { error: problem(403, 'forbidden'), ends: true },
+  { error: problem(404, 'sandbox_not_found'), ends: true },
+  { error: problem(410), ends: true },
+  { error: new ProtocolError('unreadable'), ends: true },
+  { error: problem(401), ends: false },
+  { error: problem(429, 'rate_limited'), ends: false },
+  { error: problem(503, 'store_failed'), ends: false },
+  { error: new TransportError('offline'), ends: false },
+])('a look cannot succeed after $error.name $error.status: $ends', ({ error, ends }) => {
+  expect(cannotLook(error)).toBe(ends);
 });
