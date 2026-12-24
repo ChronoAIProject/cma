@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { BOOTSTRAP_AGENT, bootstrapSandbox } from '../../test/bootstrap';
 import { sandboxFixture } from '../../test/hierarchy';
 import { agentTransportJournal } from '../transport/journal';
@@ -27,6 +27,24 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+/** Why a situation will be different once `input.ts` holds the state of the messages. */
+const change = {
+  unlocked:
+    'A message without a known end no longer locks the composer. "Try again" asks the server and then sends the same request again.',
+  refused:
+    'The server refused the first attempt, so the message was not sent. It is not "awaiting confirmation", and the text can go out again.',
+  remembered: 'After a reload the message still says that it was not sent, and why.',
+  keyTaken:
+    'The server has another request with this key, so asking again cannot help. The person decides, with a warning.',
+  named: 'What is said about a message stands at that message, also when other text is written.',
+  settled: 'The conversation shows the message, so nothing about it stays open.',
+  statedTime:
+    'The time that the server stated is shown and holds the button, as for other messages.',
+  olderProtocol:
+    'A message on the older protocol has a key and a record too. It is not lost and not sent twice.',
+} as const;
+type Change = (typeof change)[keyof typeof change];
+
 interface Situation {
   readonly open?: StageOptions;
   /** Built with the recovery of refused messages switched on. */
@@ -44,6 +62,8 @@ interface Situation {
   readonly reloaded: Partial<InputScreen> & { readonly sends?: readonly string[] };
   /** Each enabled button that acts on a message, and what a press sends. */
   readonly presses?: Readonly<Record<string, readonly string[]>>;
+  /** Whether the new state of a message keeps this, or why it changes. */
+  readonly next: 'keep' | Change;
 }
 
 const idle: InputScreen = {
@@ -523,3 +543,44 @@ const situations: Record<string, Situation> = {
 /** Buttons that act on a message. Copying, dismissing and opening an editor send nothing. */
 const acts = (label: string) =>
   label !== 'absent' && !/\(disabled\)$|^(Copy|Dismiss|Edit queued)/.test(label);
+
+describe.each(Object.entries(situations))('%s', (_, situation) => {
+  const { open, arrange, sees, sent = [], received = [], another, presses = {} } = situation;
+  const { sends = [], ...afterReload } = situation.reloaded;
+
+  async function reach() {
+    build.refusalRecovery = situation.refusalRecovery === true;
+    const stage = await openStage(open);
+    onTestFinished(stage.close);
+    await arrange?.(stage);
+    return stage;
+  }
+
+  it('shows and sends', async () => {
+    const stage = await reach();
+    const seen = stage.screen();
+    expect(seen).toEqual({ ...idle, ...sees });
+    expect(stage.sent()).toEqual(sent);
+    expect(stage.service.received()).toEqual(received);
+    expect([seen.send, ...seen.actions].filter(acts)).toEqual(Object.keys(presses));
+    if (!seen.editable) return expect(another).toBe('-');
+    await stage.type('Something else');
+    expect(stage.screen().send).toBe(another);
+  });
+
+  it('after a reload', async () => {
+    const stage = await reach();
+    const before = stage.service.requests.length;
+    await stage.reload();
+    expect(stage.screen()).toEqual({ ...idle, ...afterReload });
+    expect(stage.sent(before)).toEqual(sends);
+  });
+
+  for (const [label, requests] of Object.entries(presses))
+    it(`"${label}" is pressed`, async () => {
+      const stage = await reach();
+      const before = stage.service.requests.length;
+      await stage.press(label);
+      expect(stage.sent(before)).toEqual(requests);
+    });
+});
