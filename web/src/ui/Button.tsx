@@ -9,7 +9,7 @@ const hookClass = 'button';
 
 /*
  * Unavailable is dimmed rather than recoloured, so a primary button that cannot be pressed is
- * still recognisably the primary button. A visible pending label keeps its full contrast.
+ * still recognisably the primary button. A pending label that shows keeps its full contrast.
  */
 const baseClass =
   'group/button inline-flex cursor-pointer items-center justify-center gap-1 transition-control disabled:cursor-not-allowed disabled:opacity-disabled data-visible-pending:opacity-100';
@@ -34,7 +34,7 @@ const variantClasses = {
 /** A press settles the button; reduced motion keeps it still. */
 const pressClass = 'active:scale-press motion-reduce:active:scale-none';
 
-/** In forced colors the ring is not painted, so `outline-hidden` keeps an outline there. */
+/** Forced colors do not paint a shadow, so `outline-hidden` keeps an outline there. */
 const ringClass = 'focus-visible:shadow-focus focus-visible:outline-hidden';
 
 /** An icon-only button is square at every size. */
@@ -55,7 +55,7 @@ const sizeClasses = {
 } as const;
 
 /*
- * A fixed box rather than whatever the glyph draws itself at, so a row of buttons has its labels
+ * One box size rather than whatever the glyph draws itself at, so a row of buttons has its labels
  * on one baseline no matter which glyphs they carry.
  */
 const iconClass = 'inline-flex size-4 flex-none items-center justify-center';
