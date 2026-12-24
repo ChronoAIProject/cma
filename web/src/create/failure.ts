@@ -1,7 +1,7 @@
 import { ApiError } from '@cma/client';
 import { CreateAccountError } from '../auth/createAccount';
 import { SandboxCreationStorageError } from '../state/sandboxCreateRecovery';
-import { limitMessage } from '../vocabulary/limits';
+import { limitRefusal, retrySentence } from '../vocabulary/limits';
 import { profileFailure, type ProfileFailure } from '../profiles/failure';
 import {
   CredentialAccountError,
@@ -12,6 +12,8 @@ import {
 export interface CreationFailure extends ProfileFailure {
   readonly code: string;
   readonly credentialSetupRequired: boolean;
+  /** The deadline the message names, if the server stated a wait. */
+  readonly retryAt?: number;
 }
 
 const messages: Readonly<Record<string, string>> = {
@@ -46,14 +48,17 @@ export function creationFailure(error: unknown, unresolved = false): CreationFai
     typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'string'
       ? error.code
       : '';
-  const limit = error instanceof ApiError ? limitMessage(error) : undefined;
+  const limit = error instanceof ApiError ? limitRefusal(error) : undefined;
+  const retryAt = limit?.retryAt;
+  const wait = retryAt === undefined ? '' : `${retrySentence(retryAt)} `;
   const recoveryMessage =
     unresolved && !failure.uncertain
-      ? 'This retry was refused. The original creation is still unresolved. Retry uses the same request.'
+      ? `This retry was refused. The original creation is still unresolved. ${wait}Retry uses the same request.`
       : undefined;
   return {
     ...failure,
     code,
+    retryAt,
     uncertain: unresolved || (!(error instanceof SandboxCreationStorageError) && failure.uncertain),
     credentialSetupRequired:
       needsSandboxCredentialSetup(error) || error instanceof CredentialAccountError,
@@ -65,7 +70,7 @@ export function creationFailure(error: unknown, unresolved = false): CreationFai
         ? error.message
         : needsSandboxCredentialSetup(error)
           ? credentialSetupMessage
-          : (limit ?? messages[code])) ??
+          : (limit?.message ?? messages[code])) ??
       (failure.uncertain
         ? failure.message
         : 'Creation was refused. Review the selected profile and location before trying again.'),

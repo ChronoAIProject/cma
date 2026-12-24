@@ -3,6 +3,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { createRequestCancellation, ApiError, type Launch, type TriggerPreview } from '@cma/client';
 import { Button } from '../ui/Button';
 import { useAsyncAction } from '../ui/actions/useAsyncAction';
+import { useRetryCooldown } from '../ui/useRetryCooldown';
 import type { ActionOutcome } from '../ui/actions/types';
 import {
   checkCredentialRecoveryOwner,
@@ -13,8 +14,10 @@ import {
 import { SandboxCredentialSetup } from '../auth/SandboxCredentialSetup';
 import { routePath } from '../routing/routes';
 import { Modal } from '../ui/Modal';
+import { RefusalNotice } from '../ui/RefusalNotice';
 import { needNames, needOrder, publicCopy } from '../vocabulary/needs';
-import { refusalSentence } from '../vocabulary/errors';
+import { refusal } from '../vocabulary/errors';
+import type { Refusal } from '../vocabulary/limits';
 import { connectionCopy } from '../vocabulary/connect';
 import type { PublicClient } from './client';
 import { isUnsettledCommand } from './admission';
@@ -75,13 +78,17 @@ export function ReviewCard({
   );
   const [connectionsReady, setConnectionsReady] = useState(false);
   const [connectionRevision, setConnectionRevision] = useState(0);
-  const [error, setError] = useState<string | undefined>(
+  const [failure, setFailure] = useState<Refusal | undefined>(
     storageBlocked
-      ? publicCopy.storageReadUnavailable
+      ? { message: publicCopy.storageReadUnavailable }
       : recovery === undefined
         ? undefined
-        : credentialSetupMessage,
+        : { message: credentialSetupMessage },
   );
+  // Another message replaces a refusal together with the time it stated.
+  const setError = (message?: string) =>
+    setFailure(message === undefined ? undefined : { message });
+  const waiting = useRetryCooldown(failure?.retryAt);
   const command = useRef<DraftStartCommand | undefined>(recovery?.command);
   const unresolved = useRef(recovery?.command !== undefined);
   const [uncertain, setUncertain] = useState(recovery?.command !== undefined);
@@ -186,8 +193,9 @@ export function ReviewCard({
       setNeedsSignIn(required);
       explicitRetryRequired.current = true;
       if (!unknown) command.current = undefined;
-      let message = refusalSentence(cause);
-      setError(message);
+      const refused = refusal(cause);
+      let { message } = refused;
+      setFailure(refused);
       if (attempt !== undefined) {
         const retained: DraftCredentialRecovery = {
           owner,
@@ -247,7 +255,7 @@ export function ReviewCard({
     unknownMessage: publicCopy.retry,
     reportUnexpectedError: (cause) => {
       explicitRetryRequired.current = true;
-      setError(refusalSentence(cause));
+      setFailure(refusal(cause));
     },
   });
   const satisfy = () => {
@@ -267,7 +275,9 @@ export function ReviewCard({
         <Button
           variant="primary"
           disabled={
-            startAction.busy || (!storageBlocked && (needsSignIn || (!uncertain && !canStart)))
+            startAction.busy ||
+            waiting ||
+            (!storageBlocked && (needsSignIn || (!uncertain && !canStart)))
           }
           onClick={() => {
             if (storageBlocked) retryRead();
@@ -326,10 +336,12 @@ export function ReviewCard({
           }
         })}
         <Presence>
-          {error === undefined ? null : (
-            <p className="public-error" role="alert">
-              {error}
-            </p>
+          {failure === undefined ? null : (
+            <RefusalNotice
+              className="public-error"
+              message={failure.message}
+              retryAt={failure.retryAt}
+            />
           )}
         </Presence>
         {needsSignIn ? (
