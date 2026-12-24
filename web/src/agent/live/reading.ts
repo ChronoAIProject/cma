@@ -248,6 +248,17 @@ export class Reading {
   }
 
   /**
+   * The server says that the running reply is over, but the stream has not said so. A new one
+   * starts from where the conversation is and brings what the other one has missed.
+   */
+  renewStream() {
+    this.endStream();
+    this.changed();
+    // The other one can have closed just now. Then the new one would wait first.
+    this.hurryStream();
+  }
+
+  /**
    * In the older protocol the answer to a message carries its events, and the stream pauses.
    * Absent in the other one.
    */

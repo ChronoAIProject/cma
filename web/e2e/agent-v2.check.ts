@@ -202,6 +202,10 @@ for (const outcome of [
     const posts: { body: string | null; key: string | undefined }[] = [];
     let reads = 0;
     let lookups = 0;
+    let streams = 0;
+    page.on('request', (request) => {
+      if (new URL(request.url()).pathname === '/api/v2/agents/agt_contract/events') streams += 1;
+    });
     const receipt = (revision: number) => ({
       object: 'cma.response.control',
       control: commandStatus(fixture.started, true),
@@ -209,6 +213,7 @@ for (const outcome of [
       expected_agent_revision: revision,
     });
     try {
+      await page.clock.install();
       await fixture.route(page, baseURL!);
       await page.route('**/api/v1/resource-access/agent/agt_contract', (route) =>
         route.fulfill({
@@ -266,13 +271,32 @@ for (const outcome of [
         });
       });
       await page.goto('/agents/agt_contract');
+      await expect.poll(() => fixture.streams.size).toBe(1);
       await stop.click();
 
       if (outcome === 'fresh' || outcome === 'admitted') {
         await expect(page.getByRole('button', { name: 'Stopping response' })).toBeDisabled();
         await expect.poll(() => fixture.reads).toContain('/api/v2/commands/cmd_control');
       } else if (outcome === 'changed turn') {
+        const over = page
+          .getByRole('status')
+          .filter({ hasText: 'This response is no longer active.' });
+        await expect(over).toHaveCount(1);
+        await expect(stop).toBeDisabled();
+        // The open stream has not brought the end, so a new one asks for it.
+        await expect.poll(() => streams).toBe(2);
+        await expect.poll(() => fixture.streams.size).toBe(1);
+        // It does not bring the end either, and nothing else is tried without a person.
+        await page.clock.runFor(10_000);
+        await expect(over).toHaveCount(1);
+        await expect(stop).toBeDisabled();
+        expect(streams).toBe(2);
+        fixture.append({ type: 'turn_completed', turn_sequence: 1 });
+        await expect(stop).toHaveCount(0);
+        const next = { response_id: 'resp_next', command_id: 'cmd_next', turn_sequence: 3 };
+        fixture.append({ type: 'turn_started', turn_sequence: 3 }, next);
         await expect(stop).toBeEnabled();
+        await expect(over).toHaveCount(0);
       } else {
         await expect(retry).toBeVisible();
       }

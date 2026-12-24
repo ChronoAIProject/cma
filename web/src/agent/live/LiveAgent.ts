@@ -265,7 +265,9 @@ export class LiveAgent {
       this.request = undefined;
       this.report({ type: 'settled', target: request.event.target, ...end });
       // The conversation does not know yet that its response has ended.
-      if (end.refused === 'inactive') this.reading?.hurryStream();
+      if (end.refused !== 'inactive') return;
+      if (this.held.stream.state === 'lost') this.reading?.hurryStream();
+      else this.reading?.renewStream();
     };
   }
 

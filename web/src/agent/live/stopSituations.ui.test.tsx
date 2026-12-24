@@ -806,6 +806,28 @@ it('keeps the Stop on the page while "Check status" waits for a busy server, and
   stage.close();
 });
 
+it('reads on from its place when the server says that the response is over', async () => {
+  const stage = await openStage();
+  server.observes(stage.h, { target_active: false });
+  const streams = () =>
+    stage.requests.map(({ request }) => request).filter((request) => request.includes('/events?'));
+  const first = streams();
+  expect(first).toHaveLength(1);
+  await stage.press();
+  // The open stream has not brought the end. The new one asks for the same place again.
+  expect(streams()).toEqual([...first, ...first]);
+  expect(stage.h.cancel).toHaveBeenCalledOnce();
+  const over = cannotStop('This response is no longer active.');
+  expect(stopScreen()).toEqual(over);
+  // It has not brought the end either. Nothing else is tried without another press.
+  await stage.wait(60_000);
+  expect(streams()).toHaveLength(2);
+  expect(stopScreen()).toEqual(over);
+  await stage.end('turn_completed');
+  expect(stopScreen()).toEqual(gone);
+  stage.close();
+});
+
 it('offers Stop for the next response after the server refused it for this one', async () => {
   const stage = await openStage();
   server.observes(stage.h, { target_active: false });
