@@ -64,7 +64,7 @@ function verifyConfig(config, evidence) {
 }
 
 function invocation(suite) {
-  return `node node_modules/playwright/cli.js test --config e2e/${suite.config}.config.ts`;
+  return `node node_modules/playwright/cli.js test --config e2e/${suite.config}.config.ts --global-timeout=285000`;
 }
 
 function verify(workflow, config, suite) {
@@ -87,8 +87,9 @@ function verify(workflow, config, suite) {
     ?.trim()
     .split("\n")
     .map((line) => line.trim());
-  assert.deepEqual(run, [`${command} --list`, command]);
-  assert.doesNotMatch(step, /continue-on-error|\bif:|CMA_E2E_BROWSER_PATH/);
+  assert.deepEqual(run, [command.replace(/--global-timeout=\d+$/, "--list"), command]);
+  assert.deepEqual(step.match(/\bif:.*/g), ["if: *web_browser_ready"]);
+  assert.doesNotMatch(step, /continue-on-error|CMA_E2E_BROWSER_PATH/);
   for (const prerequisite of [
     "Production build",
     "Install pinned local browser",

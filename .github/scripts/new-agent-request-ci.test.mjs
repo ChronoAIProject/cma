@@ -19,8 +19,8 @@ const config = readFileSync(
 const invocation =
   "node node_modules/playwright/cli.js test --config e2e/new-agent-request.config.ts";
 const evidencePath = "${{ runner.temp }}/cma-new-agent-request";
-const afterFirstShard =
-  "!cancelled() && (steps.new_agent_request.outcome == 'success' || steps.new_agent_request.outcome == 'failure')";
+const limit = " --global-timeout=285000";
+const afterSetup = "!cancelled() && steps.browser_install.outcome == 'success'";
 const onShardFailure =
   "failure() && (steps.new_agent_request.outcome == 'failure' || steps.new_agent_request_second.outcome == 'failure')";
 
@@ -34,7 +34,7 @@ function verify(workflow, suite) {
   const shards = steps.filter((step) => step.run?.includes(invocation));
   assert.deepEqual(
     shards.map((step) => step.run),
-    [invocation + " --shard=1/2", invocation + " --shard=2/2"],
+    [invocation + " --shard=1/2" + limit, invocation + " --shard=2/2" + limit],
   );
   const [first, second] = shards;
   assert.equal(first.id, "new_agent_request");
@@ -45,9 +45,8 @@ function verify(workflow, suite) {
   for (const step of shards) {
     assert.equal(step["continue-on-error"], undefined);
     assert.equal(step["timeout-minutes"], 5);
+    assert.equal(step.if, afterSetup);
   }
-  assert.equal(first.if, undefined);
-  assert.equal(second.if, afterFirstShard);
   assert.equal(
     first.env.CMA_NEW_AGENT_REQUEST_EVIDENCE_DIR,
     evidencePath + "/first",
@@ -89,7 +88,11 @@ test("missing, repeated or filtered shards and changed step bounds fail the cont
       "id: new_agent_request_second\n",
       "id: new_agent_request_second\n        continue-on-error: true\n",
     ],
-    [afterFirstShard, "success()"],
+    [
+      "id: new_agent_request_second\n        if: *web_browser_ready",
+      "id: new_agent_request_second\n        if: success()",
+    ],
+    [limit + '"', '"'],
     [
       onShardFailure,
       "failure() && steps.new_agent_request.outcome == 'failure'",
