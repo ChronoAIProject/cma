@@ -5,6 +5,7 @@ import { SkillCatalogAuthorization } from '../agent/SkillCatalogAuthorization';
 import { ServiceAuthorizationDialog } from '../profile/ServiceAuthorizationDialog';
 import { ServicePage } from '../services/ServicePage';
 import { currentSignIn } from '../state/signIn';
+import { tabCleanup } from '../tabCleanup';
 import { renderWithQueryClient as render } from '../test/query';
 import { MetricsNotice } from '../usage/metrics/MetricsNotice';
 import { AuthContextProvider } from './context';
@@ -132,7 +133,7 @@ it('marks the window that renews the Sandbox credential, and the check that foll
   const opened = openedWindow();
   const checked = vi.fn();
   render(
-    <AuthContextProvider provider={provider}>
+    <AuthContextProvider tabCleanup={tabCleanup} provider={provider}>
       <SandboxCredentialSetup expectedSubject="viewer-a" onChecked={checked} />
     </AuthContextProvider>,
   );
@@ -149,7 +150,7 @@ it('marks the window that renews the Sandbox credential, and the check that foll
 it('marks the sign-in behind the link when the browser blocks the window', async () => {
   vi.spyOn(window, 'open').mockReturnValue(null);
   render(
-    <AuthContextProvider provider={provider}>
+    <AuthContextProvider tabCleanup={tabCleanup} provider={provider}>
       <SandboxCredentialSetup expectedSubject="viewer-a" onChecked={vi.fn()} />
     </AuthContextProvider>,
   );

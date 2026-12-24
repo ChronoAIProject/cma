@@ -3,6 +3,7 @@ import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-li
 import type { ReactNode } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { AuthContextProvider, useAuth } from '../auth/context';
+import { tabCleanup } from '../tabCleanup';
 import type { AuthProvider, AuthState } from '../auth/types';
 import { QueryIdentityProvider } from '../data/QueryIdentityProvider';
 import { useQuerySession } from '../data/queryIdentity';
@@ -44,7 +45,7 @@ function authFixture() {
   const provider: AuthProvider = { current, signIn: async () => {}, signOut: async () => {} };
   function Wrapper({ children }: { children: ReactNode }) {
     return (
-      <AuthContextProvider provider={provider}>
+      <AuthContextProvider tabCleanup={tabCleanup} provider={provider}>
         <QueryIdentityProvider epoch={0}>{children}</QueryIdentityProvider>
       </AuthContextProvider>
     );

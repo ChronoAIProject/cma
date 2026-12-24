@@ -3,6 +3,7 @@ import { renderServiceWithQueryClient as render } from '../data/services/test-su
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import { AuthContextProvider } from '../auth/context';
+import { tabCleanup } from '../tabCleanup';
 import { createMockAuthProvider } from '../test/mock';
 import { ServicePage } from './ServicePage';
 import { consoleLinks } from '../ConsoleLinks';
@@ -131,7 +132,10 @@ describe('independent CMA service navigation', () => {
     const fetcher = vi.fn();
     vi.stubGlobal('fetch', fetcher);
     render(
-      <AuthContextProvider provider={createMockAuthProvider({ initiallyAuthenticated: true })}>
+      <AuthContextProvider
+        tabCleanup={tabCleanup}
+        provider={createMockAuthProvider({ initiallyAuthenticated: true })}
+      >
         <App />
       </AuthContextProvider>,
     );
