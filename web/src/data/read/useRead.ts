@@ -1,5 +1,6 @@
 import { serverDelay, type ApiError } from '@cma/client';
 import { focusManager, hashKey, useQuery } from '@tanstack/react-query';
+import { useState } from 'react';
 import { retryFloor } from '../authorizedRetry';
 import { readOptions, useReadAccount, type RefusalStatus } from './cache';
 import type { ReadInput, ReadSpec } from './spec';
@@ -30,7 +31,8 @@ export type Reading<T> =
       readonly error: ApiError;
       readonly problem?: Problem;
     }
-  | { readonly state: 'failed'; readonly problem: Problem };
+  /** No attempt has succeeded yet. It stays this way while another one runs. */
+  | { readonly state: 'failed'; readonly refreshing: boolean; readonly problem: Problem };
 
 interface Refresh {
   /** Read now, or as soon as the server allows it. Resolves to whether a value came back. */
@@ -45,7 +47,13 @@ export function useRead<Input extends ReadInput, T>(
   const account = useReadAccount();
   const { authority, cache } = account;
   const options = readOptions(account, spec, input);
-  const { data, error, isFetching, isStale, refetch } = useQuery(options);
+  const { data, error: latest, isFetching, isStale, refetch } = useQuery(options);
+  const queryHash = hashKey(options.queryKey);
+
+  // While there is no value, TanStack Query forgets the failure as soon as it tries again.
+  const [failure, setFailure] = useState<{ readonly queryHash: string; readonly error: Error }>();
+  if (latest && failure?.error !== latest) setFailure({ queryHash, error: latest });
+  const error = latest ?? (!data && failure?.queryHash === queryHash ? failure.error : undefined);
 
   const refresh = async () => {
     if (!authority.canRead() || !focusManager.isFocused()) return false;
@@ -57,9 +65,7 @@ export function useRead<Input extends ReadInput, T>(
     ? {
         error,
         retryAt:
-          serverDelay(error) === undefined
-            ? undefined
-            : retryFloor(cache, hashKey(options.queryKey))?.retryAt,
+          serverDelay(error) === undefined ? undefined : retryFloor(cache, queryHash)?.retryAt,
       }
     : undefined;
 
@@ -72,5 +78,7 @@ export function useRead<Input extends ReadInput, T>(
     const fresh = !problem && !isStale && !isFetching;
     return { state: 'ready', value: data.value, fresh, refreshing: isFetching, problem, refresh };
   }
-  return problem ? { state: 'failed', problem, refresh } : { state: 'loading', refresh };
+  return problem
+    ? { state: 'failed', refreshing: isFetching, problem, refresh }
+    : { state: 'loading', refresh };
 }

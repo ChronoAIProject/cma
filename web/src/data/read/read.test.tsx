@@ -146,9 +146,14 @@ it('reports a failure when nothing was ever read, and recovers by polling', asyn
   get.mockRejectedValue(new ApiError(503, 'down'));
   const { result } = open(useDetail);
   await tick(10_000);
-  expect(result.current).toMatchObject({ state: 'failed', problem: { error: { status: 503 } } });
-  get.mockResolvedValue(idle);
+  const failed = { state: 'failed', problem: { error: { status: 503 } } };
+  expect(result.current).toMatchObject({ ...failed, refreshing: false });
+  const next = deferred<Bot>();
+  get.mockImplementationOnce(() => next.promise);
   await tick(60_000);
+  expect(result.current).toMatchObject({ ...failed, refreshing: true });
+  next.resolve(idle);
+  await tick();
   expect(result.current).toMatchObject({ state: 'ready', value: idle });
 });
 
