@@ -519,7 +519,8 @@ selects the Web track. See [the frontend design system](web/design/SYSTEM.md).
 | --- | --- | --- |
 | M0 live after #6433 lands | Vitest units and critical coverage | Four unit shards and a separate coverage run for the designated auth and Agent transport sources. |
 | M0 live once B1 wires the checks into required Web CI | ESLint and application TypeScript | `npm run lint` and `npm run typecheck` run in the required Web workflow. |
-| M0 live once B2 wires the guard into required Web CI | CSS boundary guard | `web/scripts/css-boundaries.mjs` checks the non-module stylesheet count, module selectors and composition, and label tokens in borders and outlines. |
+| M0 live once B2 wires the guard into required Web CI | CSS boundary guard | `web/scripts/css-boundaries.mjs` checks that the counts of global sheets and of modules only fall, module selectors and composition, and label tokens in borders and outlines. |
+| Live with the Tailwind foundation | Style lint | `npm run lint` rejects unknown classes, arbitrary values outside the exceptions in rule 2, class names built from strings, and anything but layout utilities in `placement`. |
 | M4 phased | Full data-layer lint | Import direction, client construction, network APIs, and polling ownership. |
 | M5 phased | Route-table validation | Route round-trip tests and browser history ownership. |
 | M6 phased | Visual lint, design coverage, and Playwright PR smoke | Layout rules R1–R7, the `web/design/coverage.json` inventory and reference checks, and a required smoke project. |
@@ -533,15 +534,21 @@ selects the Web track. See [the frontend design system](web/design/SYSTEM.md).
    Keep feature, `ui/`, and `shell/` code out of `data/`. Keep `api-client/`
    independent of the rest of the application.
 
-2. **Styles.** Use colocated `*.module.css` and reduce the count and size of legacy
-   global sheets as they migrate. Keep module selectors local and compose classes
-   within the same directory. Avoid selectors that match class attributes. Use
-   semantic colors and keep text tokens out of borders and outlines. Position
-   shared controls with layout-only `*Placement` classes. The M0 guard checks the
-   global stylesheet count against the comparison base and the ceiling of 136. It
-   also checks `:global` and `[class~=...]` selectors in modules, module composition,
-   and label tokens in border and outline declarations. Review stylesheet size,
-   literal colors, other class-attribute patterns, and placement declarations.
+2. **Styles.** Style with Tailwind 4 utilities on the element they belong to.
+   `web/src/styles/app.css` holds the one theme. It contains only our tokens, and
+   a color works only in its own role. Do not use `@apply`, class names built from
+   strings, or arbitrary values other than grid templates, relative `calc()` sizes,
+   and safe areas. Keep the variants of a shared component in one typed object, and
+   position shared controls with layout-only `placement`.
+   Existing global sheets and CSS Modules are converted one directory at a time:
+   convert a component completely, delete its sheet in the same pull request, and
+   never style one component with both. Add no new global sheet or module. Plain
+   CSS remains in `web/src/styles/` only for rendered Markdown, code highlighting,
+   scrollbars, fonts, and keyframes. The M0 guard checks that the counts of global
+   sheets (ceiling 136) and of modules only fall against the comparison base, and
+   keeps its checks of `:global` and `[class~=...]` selectors in modules, module
+   composition, and label tokens in border and outline declarations until the last
+   old sheet is gone.
 
 3. **Server state.** M4 consolidates server-state caching in TanStack Query
    and application reads into domain hooks in `data/<domain>/`, `usePolledQuery`
