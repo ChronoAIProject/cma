@@ -373,12 +373,12 @@ it('keeps the original Draft subject, trust and ambiguous Start packet through r
 });
 
 it('keeps credential recovery available when identity checking is unavailable', async () => {
-  const test = await setup('sandbox');
+  const test = await setup('landing');
   test.session.mockRejectedValueOnce(new TypeError('identity unavailable'));
   await test.actor.click(screen.getByRole('button', { name: 'Sign in to CMA' }));
   await test.actor.click(screen.getByRole('button', { name: 'Check signed-in account' }));
   await screen.findByText('Your CMA account could not be checked. Try again.');
-  expect(screen.getByRole('button', { name: 'Create sandbox' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: test.name })).toBeDisabled();
   expect(screen.getByRole('button', { name: 'Check signed-in account' })).toBeEnabled();
   expect(test.command).toHaveBeenCalledOnce();
 });

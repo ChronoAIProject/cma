@@ -142,8 +142,10 @@ export async function send<Input, T>(
   return { answer: { state: 'uncertain', message, retryAt, next }, error };
 }
 
+type Outcome = Pick<CommandSpec<never, unknown>, 'outcome' | 'settle'>;
+
 /** A page that loaded again knows that the command was given, but not whether an answer came. */
-export function interrupted({ outcome, settle }: CommandSpec<never, unknown>): Uncertain {
+export function interrupted({ outcome, settle }: Outcome): Uncertain {
   const lookup = settle.by === 'lookup';
   const advice = lookup ? 'Check the status before you try again.' : SAFE_REPEAT;
   const message = `The page was closed before an answer arrived, so it is not clear whether ${outcome}. ${advice}`;
@@ -151,7 +153,7 @@ export function interrupted({ outcome, settle }: CommandSpec<never, unknown>): U
 }
 
 /** The key cannot tell anything more. A new page forgets the command, but not what it did. */
-function unsettled({ outcome, settle }: CommandSpec<never, unknown>): Uncertain {
+function unsettled({ outcome, settle }: Outcome): Uncertain {
   const message = `It is not clear whether ${outcome}, and repeating the request cannot tell. To start again, look whether it happened, then reload the page.`;
   return { state: 'uncertain', message, next: settle.by === 'lookup' ? 'check' : undefined };
 }

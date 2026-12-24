@@ -11,14 +11,8 @@ import {
 import { AgentLifecycleCreateError } from './client';
 import type { AgentLifecycleConnectionRequired, CmaWebClient, ReadOptions } from './client';
 import { isConnectionTarget } from '../connections/client';
-import type { CreateInlineWorkspaceInput, ProfileReference } from './types';
-import {
-  agentDetail,
-  runtimeUpdate,
-  sandboxDetail,
-  sandboxSummary,
-  workspaceDetail,
-} from './rest/hierarchy';
+import type { ProfileReference } from './types';
+import { agentDetail, runtimeUpdate, sandboxDetail, sandboxSummary } from './rest/hierarchy';
 import { createAgentTransport, type AgentTransportOptions } from '../agent/transport/client';
 import { agentSettingsClient } from './rest/agentSettings';
 import { agentSkillsClient } from './rest/agentSkills';

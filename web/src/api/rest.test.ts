@@ -14,7 +14,6 @@ import {
 } from '../test/rest';
 import { createRestWebClient } from './rest';
 import { WorkspaceReadUnavailable } from './rest/workspaceRead';
-import { profileFailure } from '../profiles/failure';
 
 const options = { idempotencyKey: 'command-819' };
 

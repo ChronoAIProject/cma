@@ -1,14 +1,13 @@
 import '../test/connectedAccounts';
-import { QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { useState, type ReactNode } from 'react';
+import { useState, type ReactElement } from 'react';
 import { expect, it, vi } from 'vitest';
 import { CmaClientProvider } from '../api/context';
 import { createRestWebClient } from '../api/rest';
-import { createQueryClient } from '../data/queryClient';
 import { SandboxWorkspaces } from '../sandbox/SandboxWorkspaces';
 import { sandboxFixture } from '../test/hierarchy';
+import { renderWithQueryClient } from '../test/query';
 import {
   restTransport,
   WIRE_SANDBOX_DETAIL,
@@ -31,20 +30,18 @@ const READ_ONLY = {
   exportHistory: false,
 };
 
-function page(transport: Transport) {
-  const cache = createQueryClient();
+function show(view: ReactElement, transport: Transport) {
   const client = createRestWebClient(transport.sdk);
-  return ({ children }: { readonly children: ReactNode }) => (
-    <QueryClientProvider client={cache}>
-      <CmaClientProvider client={client}>{children}</CmaClientProvider>
-    </QueryClientProvider>
-  );
+  return renderWithQueryClient(view, {
+    wrapper: ({ children }) => <CmaClientProvider client={client}>{children}</CmaClientProvider>,
+  });
 }
 
 function open(transport: Transport, onCreated: () => void) {
-  render(<InlineWorkspaceCard sandboxId="sandbox-1" onCreated={onCreated} onClose={vi.fn()} />, {
-    wrapper: page(transport),
-  });
+  show(
+    <InlineWorkspaceCard sandboxId="sandbox-1" onCreated={onCreated} onClose={vi.fn()} />,
+    transport,
+  );
 }
 
 const writes = (transport: Transport) =>
@@ -132,12 +129,13 @@ it('repeats the same request if the server does not have it', async () => {
   transport.fetch.mockRejectedValueOnce(new TypeError('response lost'));
   const onCreated = vi.fn();
   open(transport, onCreated);
-  const name = screen.getByLabelText('Workspace name');
-  fireEvent.change(name, { target: { value: 'original-workspace' } });
+  // The connection check replaces the form for a moment, and with it the input.
+  const name = () => screen.getByLabelText('Workspace name');
+  fireEvent.change(name(), { target: { value: 'original-workspace' } });
   await user.click(button('Create workspace'));
   await screen.findByRole('alert');
   const isLocked = () => {
-    expect(name).toBeDisabled();
+    expect(name()).toBeDisabled();
     expect(button('Workspace source')).toBeDisabled();
     expect(button('Create workspace')).toHaveAttribute('aria-disabled', 'true');
   };
@@ -221,10 +219,10 @@ it('keeps an open question on the Sandbox page after the dialog closes', async (
       </>
     );
   }
-  render(<SandboxView />, { wrapper: page(transport) });
+  show(<SandboxView />, transport);
   const dialog = () => within(screen.getByRole('dialog', { name: 'New workspace' }));
   const close = async () => {
-    await user.click(dialog().getByRole('button', { name: 'Close' }));
+    await user.click(dialog().getByText('Close', { selector: 'button' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   };
   await user.click(dialog().getByRole('button', { name: 'Workspace source' }));
