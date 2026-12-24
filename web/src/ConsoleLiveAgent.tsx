@@ -1,16 +1,26 @@
-import { useEffect, type ComponentProps } from 'react';
+import { useEffect, type ComponentProps, type ReactNode } from 'react';
 import { useLiveAgent } from './agent/AgentControllerProvider';
+import { AgentOpening } from './agent/AgentOpening';
 import { AgentSidePanel } from './agent/AgentSidePanel';
 import { desktopResumeRefresh } from './agent/DesktopWorkspace';
 import { computerAvailability } from './ConsoleComputer';
 import { AgentSurface } from './ConsolePages';
 import type { useConsoleAgentAccess } from './resources/consoleAgentAccess';
+import { useRouteModule } from './routing/useRouteModule';
 
 type Access = ReturnType<typeof useConsoleAgentAccess>;
 
 /** The open conversation. It renders with each streamed update. */
-export function LiveAgentSurface(props: Omit<ComponentProps<typeof AgentSurface>, 'controller'>) {
-  return <AgentSurface {...props} controller={useLiveAgent()} />;
+export function LiveAgentSurface({
+  opening = <AgentOpening />,
+  ...props
+}: Omit<ComponentProps<typeof AgentSurface>, 'controller'> & {
+  /** Shown while the page code loads. */
+  readonly opening?: ReactNode;
+}) {
+  const controller = useLiveAgent();
+  const page = useRouteModule(AgentSurface);
+  return page ? <page.default {...props} controller={controller} /> : opening;
 }
 
 /** The files and Computer panel for the open conversation. */
