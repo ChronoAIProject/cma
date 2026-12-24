@@ -257,6 +257,19 @@ it.each([
   h.close();
 });
 
+it.each([403, 404])('starts from nothing when the details are refused with %i', async (status) => {
+  const h = await opened();
+  h.readDetails.mockRejectedValueOnce(new ApiError(status, 'Refused', 'refused'));
+  h.live.refreshDetails();
+  await advance();
+  expect(h.state()).toEqual({ status: 'loading' });
+  h.loads[1]!.answer.reject(new ApiError(503, 'Unavailable', 'unavailable'));
+  await advance();
+  expect(h.state()).toMatchObject({ status: 'error' });
+  expect(h.following()).toHaveLength(0);
+  h.close();
+});
+
 it('waits as long as the server named before it repairs the history, also for a person', async () => {
   const h = open();
   await advance();

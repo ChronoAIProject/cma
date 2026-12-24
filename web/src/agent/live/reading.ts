@@ -175,12 +175,18 @@ export class Reading {
   reload(): boolean {
     const state = this.owner.state();
     if (agentReadRetryAt(state) > Date.now()) return false;
-    if (isReady(state))
-      this.startOver({ ...state, historyLoading: true, historyUnavailable: false });
-    else this.startOver({ status: 'loading' });
-    this.requested = true;
-    this.opening.request();
+    this.beginAnew(
+      isReady(state)
+        ? { ...state, historyLoading: true, historyUnavailable: false }
+        : { status: 'loading' },
+    );
     return true;
+  }
+
+  private beginAnew(state: AgentResourceState, at?: number) {
+    this.startOver(state);
+    this.requested = true;
+    this.opening.request(at);
   }
 
   /** The Agent was restarted. What is known of its details is out of date until they are read. */
@@ -397,7 +403,8 @@ export class Reading {
       if (signal.aborted || this.identityChanged(error)) return;
       if (!transientReadFailure(error)) {
         console.warn('[agent.detail] Metadata access changed; revalidating the Agent view.');
-        this.reload();
+        // Nothing of what was allowed before may stay on the screen.
+        this.beginAnew({ status: 'loading' }, agentReadRetryAt(this.owner.state()));
         return;
       }
       if (error instanceof WorkspaceReadUnavailable)
