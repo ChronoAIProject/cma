@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Alert } from './Alert';
 import { focusLostToDocument } from './focus';
-import { recoverFocus } from './plate';
+import { isFocusAvailable, recoverFocus } from './plate';
 import { RetryButton } from './RetryButton';
 
 /** An open question has exactly one button. */
@@ -34,9 +34,15 @@ function buttonOf(question: Question) {
   return { label: 'Start again', press: question.restart };
 }
 
-/** The message takes the focus if the button that led to it is gone. */
+/**
+ * The message takes the focus if the button or field that led to it is gone or disabled. A held
+ * button keeps it. Firefox and WebKit still name a disabled element as the active one here and
+ * drop the focus later.
+ */
 function takeLostFocus(message: HTMLElement | null) {
-  if (focusLostToDocument()) recoverFocus(message);
+  const active = document.activeElement;
+  const isLost = active instanceof HTMLElement && !isFocusAvailable(active);
+  if (isLost || focusLostToDocument()) recoverFocus(message);
 }
 
 /**

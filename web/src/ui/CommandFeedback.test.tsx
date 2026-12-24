@@ -88,3 +88,30 @@ it('takes the focus if the refused form had to come back first', () => {
   render(<CommandFeedback command={{ subject, state: 'refused', message: 'It is full.' }} />);
   expect(screen.getByRole('alert')).toHaveFocus();
 });
+
+it('takes the focus from a button that is disabled together with the message', () => {
+  const page = (command: Parameters<typeof CommandFeedback>[0]['command']) => (
+    <>
+      <CommandFeedback command={command} />
+      <button disabled={command.state === 'uncertain'}>Send</button>
+    </>
+  );
+  const { rerender } = render(page({ subject, state: 'sending' }));
+  act(() => screen.getByRole('button', { name: 'Send' }).focus());
+  rerender(page({ ...uncertain, check: nothing }));
+  expect(screen.getByRole('alert')).toHaveFocus();
+});
+
+it('leaves the focus on a button that can still be used', () => {
+  const page = (command: Parameters<typeof CommandFeedback>[0]['command']) => (
+    <>
+      <CommandFeedback command={command} />
+      <button>Send</button>
+    </>
+  );
+  const { rerender } = render(page({ subject, state: 'sending' }));
+  const button = screen.getByRole('button', { name: 'Send' });
+  act(() => button.focus());
+  rerender(page({ subject, state: 'refused', message: 'It is full.' }));
+  expect(button).toHaveFocus();
+});
