@@ -115,6 +115,7 @@ it('keeps the regular reconnect deadline if the early tail closes without progre
 
 it('uses the paired completion if the healthy tail closes after admission', async () => {
   const { h, view, status } = await active();
+  await waitFor(() => expect(view.result.current.inputAvailability.allowed).toBe(true));
   vi.useFakeTimers();
   await act(() => view.result.current.interruptWithMessage!('Follow up'));
   expect(h.cancel).not.toHaveBeenCalled();
