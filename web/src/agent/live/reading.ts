@@ -51,6 +51,8 @@ export interface ReadingOwner {
 export class Reading {
   private access?: Access;
   private visit?: Access;
+  /** Nothing has been read in this visit yet. A read that was cut off does not count. */
+  private arriving = false;
   private connected?: Connected;
   private following?: Following;
   private stream?: AbortController;
@@ -104,6 +106,7 @@ export class Reading {
       // What was started with other rights, or for another place, ends first.
       this.allow(undefined);
       this.visit = access;
+      this.arriving = true;
       // An incomplete history already has its own waiting time.
       if (!(isReady(state) && state.historyUnavailable && this.opening.owed))
         this.opening.request(this.retryAt);
@@ -256,6 +259,7 @@ export class Reading {
     this.detailsRetryAt = 0;
     this.awaitingText = false;
     this.requested = false;
+    this.arriving = false;
     this.owner.update(() => state);
   }
 
@@ -300,7 +304,8 @@ export class Reading {
         signal.throwIfAborted();
         this.showDetails(details, read);
       } else {
-        await connection.load({ signal, place, anew: !repairing }, (part) => {
+        const { arriving } = this;
+        await connection.load({ signal, place, anew: !repairing, arriving }, (part) => {
           signal.throwIfAborted();
           // Another part can still arrive after the load has failed. It must not hide the failure.
           if (over) return;
@@ -313,6 +318,8 @@ export class Reading {
     } catch (error) {
       over = true;
       if (!signal.aborted) return this.openingFailed(error, repairing);
+    } finally {
+      if (!signal.aborted) this.arriving = false;
     }
   }
 

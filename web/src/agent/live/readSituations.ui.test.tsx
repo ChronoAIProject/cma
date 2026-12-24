@@ -819,6 +819,78 @@ describe('return and change of Agent', () => {
     stage.close();
   });
 
+  // The pointer reaches the link a moment before it is pressed.
+  it('A8: ends what was prepared for a conversation that is complete', async () => {
+    const stage = await opened();
+    await stage.open('home');
+    await stage.during(500);
+    await stage.point('agt_1');
+    expect(await stage.during(2)).toMatchInlineSnapshot(`
+      [
+        "0 ms: access",
+      ]
+    `);
+    await stage.open('agt_1');
+    await stage.point('agt_1', false);
+    expect(await stage.during(500)).toMatchInlineSnapshot(`
+      [
+        "0 ms: access + permissions",
+        "0 ms:   shows | title: Agent 1 | status: Ready | person: First question | agent: First answer | notice: Loading Agent settings…",
+        "8 ms: account",
+        "10 ms:   no longer | notice: Loading Agent settings…",
+        "18 ms: account",
+        "28 ms: agent + workspace + queue + stream after 4 + account",
+        "38 ms: account",
+        "48 ms: account",
+      ]
+    `);
+    stage.close();
+  });
+
+  it('A9: reads a conversation once if it was left while its history was loading', async () => {
+    const stage = await openStage({ before: longHistory });
+    await stage.during(105);
+    await stage.open('home');
+    expect(await stage.during(500)).toMatchInlineSnapshot(`
+      [
+        "0 ms: cancelled: stream after 10 + cancelled: account",
+        "0 ms:   no longer | title: Agent 1 | status: Loading activity | person: First question | agent: First answer | person: Second question | agent: Second answer | notice: Loading conversation activity. (quiet)",
+      ]
+    `);
+    await stage.point('agt_1');
+    expect(await stage.during(2)).toMatchInlineSnapshot(`
+      [
+        "0 ms: access",
+      ]
+    `);
+    await stage.open('agt_1');
+    await stage.point('agt_1', false);
+    expect(await stage.during(500)).toMatchInlineSnapshot(`
+      [
+        "0 ms: access + permissions",
+        "0 ms:   shows | title: Agent 1 | status: Loading activity | person: First question | agent: First answer | person: Second question | agent: Second answer | notice: Loading conversation activity. (quiet) | notice: Loading Agent settings…",
+        "8 ms: account",
+        "10 ms:   no longer | notice: Loading Agent settings…",
+        "18 ms: account + agent + workspace + transcript + usage + events + head",
+        "28 ms: queue + account",
+        "38 ms: account",
+        "48 ms: account",
+        "58 ms: account",
+        "68 ms: account + stream after 10 + events after 2",
+        "78 ms: queue + account",
+        "88 ms: account + events after 4",
+        "98 ms: account",
+        "108 ms: events after 6",
+        "118 ms: account",
+        "128 ms: events after 8",
+        "138 ms: account",
+        "148 ms:   no longer | status: Loading activity | notice: Loading conversation activity. (quiet)",
+        "148 ms:   shows | status: Ready",
+      ]
+    `);
+    stage.close();
+  });
+
   it('A2: repairs an incomplete history after its waiting time', async () => {
     const stage = await openStage({
       before: (service) => {
@@ -1982,7 +2054,7 @@ describe('hidden tab, access and account', () => {
         "20 ms: account + stream after 4",
         "20 ms:   no longer | notice: Agent access: loading",
         "20 ms:   shows | title: Agent 1 | status: Ready | person: First question | agent: First answer",
-        "30 ms: account + agent + workspace + transcript + usage + events + head",
+        "30 ms: account",
         "40 ms: agent + workspace + queue + account",
         "50 ms: account",
         "60 ms: account",

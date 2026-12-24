@@ -30,6 +30,8 @@ export interface LoadRequest {
    * is held, and ends complete or fails.
    */
   readonly anew: boolean;
+  /** The first load of a visit. It uses what pointing at the link has just read. */
+  readonly arriving?: boolean;
   /** The account was just checked. What was read right before may be shown. */
   readonly onChecked?: () => void;
 }
@@ -71,6 +73,7 @@ export type StreamFact =
 export interface Connection {
   /** Reports each part as soon as it may be shown and ends with the last one. */
   readonly load: (request: LoadRequest, show: (part: LoadedPart) => void) => Promise<void>;
+  /** For a conversation that is complete. Everything else that was prepared for it ends. */
   readonly readDetails: (place: Place, signal: AbortSignal) => Promise<Details>;
   /** The detail alone, for an Agent that is being prepared. */
   readonly readDetail: (signal: AbortSignal) => Promise<AgentDetail>;
