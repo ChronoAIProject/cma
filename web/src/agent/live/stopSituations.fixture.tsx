@@ -311,10 +311,7 @@ export const server = {
   neverAnswers: (h: Harness) => h.control.mockReturnValueOnce(deferred<Response>().promise),
   neverObserves: (h: Harness) => h.observe.mockReturnValue(deferred<Response>().promise),
   neverLooksUp: (h: Harness) => h.controlLookup.mockReturnValue(deferred<Response>().promise),
-  stillDelivering: (h: Harness) =>
-    h.command.mockImplementation(async () =>
-      json(queuedStatus()),
-    ),
+  stillDelivering: (h: Harness) => h.command.mockImplementation(async () => json(queuedStatus())),
   deliveryFailed: (h: Harness) =>
     h.command.mockImplementation(async () =>
       json({

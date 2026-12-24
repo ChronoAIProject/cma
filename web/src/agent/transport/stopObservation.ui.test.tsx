@@ -46,9 +46,7 @@ it.each([1, 3])(
     );
     h.observe.mockImplementation(async (responseId) => json(observation(responseId, turn)));
     h.command
-      .mockImplementationOnce(async () =>
-        json(queuedStatus(commandStatus(null, turn))),
-      )
+      .mockImplementationOnce(async () => json(queuedStatus(commandStatus(null, turn))))
       .mockImplementation(async () =>
         json({ ...commandStatus(null, turn, true), delivery: 'write_confirmed' }),
       );
@@ -115,9 +113,7 @@ it('checks the full durable history once and leaves a previously selected action
   const h = harness();
   const start = item(1, { type: 'turn_started', turn_sequence: 1 }, binding);
   h.snapshot.mockImplementation(async () => json(page([start], 1)));
-  h.command.mockImplementation(async () =>
-    json(queuedStatus()),
-  );
+  h.command.mockImplementation(async () => json(queuedStatus()));
   const view = renderHook(() => useAgentController(h.client, 'agt_1'));
   await waitFor(() => expect(h.streaming).toBe(true));
   await waitFor(() => expect(view.result.current.inputAvailability.allowed).toBe(true));

@@ -11,7 +11,7 @@ import type { StopRequestResult } from './useStopCommands';
 import { prepareDesktop } from './desktopPreparation';
 import { desktopSocket, stubDesktopSockets } from './desktopPreparation.fixture';
 import { binding, harness, item, json, page } from './transport/controller.fixture';
-import { commandStatus, queuedStatus } from './transport/controls.fixture';
+import { commandStatus, controlReceipt, queuedStatus } from './transport/controls.fixture';
 
 type Connection = EventTarget & {
   viewOnly: boolean;
@@ -603,8 +603,22 @@ it('leaves the next Stop to the person when the message that carried the first o
   expect(takeControl).toBeEnabled();
   expect(h.control).not.toHaveBeenCalled();
 
+  // The Stop of the person is a new command, and it still waits.
+  const { receipt } = commandStatus(null);
+  const second = queuedStatus({
+    ...commandStatus(null),
+    receipt: { ...receipt, command_id: 'cmd_second' },
+  });
+  h.control.mockImplementation(async (responseId, init) =>
+    json({ ...controlReceipt(responseId, JSON.parse(String(init?.body))), control: second }, 202),
+  );
+  const answer = h.fetch.getMockImplementation()!;
+  h.fetch.mockImplementation(async (input, init) =>
+    String(input) === '/api/v2/commands/cmd_second' ? json(second) : answer(input, init),
+  );
   await takeOver();
   expect(h.control).toHaveBeenCalledOnce();
+  expect(agent.stop).toMatchObject({ phase: 'stopping', withMessage: false });
   expect(connectionAt(0).viewOnly).toBe(true);
 }, 20_000);
 

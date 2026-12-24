@@ -137,9 +137,7 @@ it.each([false, true])(
     h.command.mockImplementation(async () => {
       readAt.push(Date.now());
       return json(
-        progress && Date.now() === 0
-          ? queuedStatus()
-          : commandStatus(null, 1, Date.now() >= 700),
+        progress && Date.now() === 0 ? queuedStatus() : commandStatus(null, 1, Date.now() >= 700),
       );
     });
     const completed = vi.spyOn(h.stop, 'completed');
@@ -160,9 +158,7 @@ it.each([false, true])(
 it('preserves the ordinary progress baseline when the early probe changes status', async () => {
   vi.setSystemTime(0);
   const h = fixture();
-  h.command.mockImplementationOnce(async () =>
-    json(queuedStatus()),
-  );
+  h.command.mockImplementationOnce(async () => json(queuedStatus()));
   renderHook(() => useControlStatus(h.session, target, ignoreIdentityChange, h.stop));
   await advance(1000);
   expect(h.command).toHaveBeenCalledTimes(3);
