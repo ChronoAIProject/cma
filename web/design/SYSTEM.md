@@ -21,10 +21,18 @@ Each HTML reference is one file with a relative stylesheet link to `../../src/st
 
 Compose shared controls and feedback with safe display data and action callbacks. Use feature kits to compose domain-free controls for one feature. Put shared variants, their contracts, and their tests in `web/src/ui/`. Keep the live announcer there. Reuse shared native controls and use shared wrappers for interactions that need React Aria's keyboard or focus behavior. Keep skinned component libraries out of the application. See the library and import rules in [CLAUDE.md §7](../../CLAUDE.md#7-frontend-rules).
 
-Write new styles as Tailwind utilities on the element they belong to. Use only the tokens of our theme, and use each color only in its own role. Do not introduce literal colors, arbitrary values, copied theme values, page-specific palette variables, or overrides of palette definitions. Do not assemble class names from strings, because Tailwind only finds complete names in the source.
+Write new styles as Tailwind utilities on the element they belong to. Use only the tokens of our theme, and use each color only in its own role. Do not introduce literal colors, copied theme values, page-specific palette variables, or overrides of palette definitions. Do not assemble class names from strings, because Tailwind only finds complete names in the source.
 Preserve shared colors, borders, typography, control dimensions, and spacing through component APIs. Keep the variants of a shared component in one typed object of class strings inside that component.
 
 The existing global sheets and CSS Modules are being converted one directory at a time. Convert a component completely and delete its sheet in the same pull request. Never style one component with both systems, and add no new sheet or module. Plain CSS remains only where there is no element of ours to carry a class: rendered Markdown, code highlighting, scrollbars, fonts, and keyframes. Keep it in `web/src/styles/`.
+
+### Theme and lint
+
+`web/src/styles/app.css` holds the theme and lists every converted file in an `@source` line. Tailwind reads only those files, and lint checks exactly the same ones. Add the line when you convert a file.
+
+A step is named by its size, such as `text-14` and `rounded-10`. Spacing counts in units of four pixels, so `p-3.5` is 14 px. Use the nearest step. Add a step only when several places need it, and state the reason in the pull request.
+
+Write class strings in the attribute, or in a constant whose name ends in `Class` or `Classes`. Lint reads only those and refuses class names from anywhere else. Do not use arbitrary values other than grid templates, relative `calc()` sizes, and safe areas. `eslint --fix` sorts the classes.
 
 ### Placement and overlays
 
