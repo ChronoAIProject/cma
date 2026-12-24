@@ -189,6 +189,24 @@ it('does not show a refused value again when an outage follows, even much later'
   expect(result.current.list).toMatchObject({ value: ['b2'] });
 });
 
+it('says when an attempt to ask again about a refused resource brings no answer', async () => {
+  const view = open(useEverything);
+  await tick();
+  await refuse(view);
+  expect(view.result.current.detail).toMatchObject({ problem: undefined });
+  get.mockRejectedValue(failure(503));
+  act(() => void view.result.current.detail.refresh());
+  await tick(10_000);
+  expect(view.result.current.detail).toMatchObject({
+    state: 'refused',
+    status: 403,
+    problem: { error: { status: 503 } },
+  });
+  expect(view.result.current.owner).toMatchObject({ state: 'refused', problem: undefined });
+  await refuse(view);
+  expect(view.result.current.detail).toMatchObject({ problem: undefined });
+});
+
 it('forgets what was read before the refusal', async () => {
   get.mockResolvedValue({ id: 'secret', busy: false });
   const view = open(useDetailAndList);

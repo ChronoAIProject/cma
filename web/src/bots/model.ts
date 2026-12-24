@@ -99,7 +99,7 @@ export function readProblem(reading: Reading<unknown>): string | undefined {
     case 'ready':
       return reading.problem && problem(reading.problem.error);
     case 'refused':
-      return problem(reading.error);
+      return problem((reading.problem ?? reading).error);
     case 'failed':
       return problem(reading.problem.error);
   }

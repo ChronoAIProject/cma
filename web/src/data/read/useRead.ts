@@ -6,7 +6,7 @@ import { askAgain } from './askAgain';
 import { useWithin } from './clock';
 import { lifetime, readOptions } from './options';
 import { useProblem, type Problem } from './problem';
-import { useRefusals, type RefusalStatus } from './refusals';
+import { isRefusal, useRefusals, type RefusalStatus } from './refusals';
 import { skip, type ReadInput, type ReadSpec, type Skip } from './spec';
 import { useIsRecent } from './useIsRecent';
 
@@ -24,7 +24,13 @@ export type Reading<T> =
       readonly problem?: Problem;
     }
   /** The account may not see it. A later failure does not change that, only a later success. */
-  | { readonly state: 'refused'; readonly status: RefusalStatus; readonly error: ApiError }
+  | {
+      readonly state: 'refused';
+      readonly status: RefusalStatus;
+      readonly error: ApiError;
+      /** The latest attempt brought no answer, so the refusal may be out of date. */
+      readonly problem?: Problem;
+    }
   /** There is no value to show. It stays this way while another attempt runs. */
   | { readonly state: 'failed'; readonly refreshing: boolean; readonly problem: Problem };
 
@@ -81,6 +87,8 @@ export function useRead<Input extends ReadInput, T>(
     [account, refusedHash, queryHash],
   );
 
+  // While another read is refused, this one does not ask, so its last failure is an old one.
+  const unanswered = elsewhere || isRefusal(problem?.error) ? undefined : problem;
   const refreshing = fetchStatus !== 'idle';
   const fresh = isRecent && !isStale && !refreshing && !failureReason && !problem;
   const state =
@@ -97,10 +105,10 @@ export function useRead<Input extends ReadInput, T>(
               : 'loading';
   return useMemo((): (Reading<T> | Skipped) & Refresh => {
     if (state === 'refused' && refusal)
-      return { state, status: refusal.status, error: refusal, refresh };
+      return { state, status: refusal.status, error: refusal, problem: unanswered, refresh };
     // `state` says that there is a value. The value itself can be undefined.
     if (state === 'ready') return { state, value: value as T, fresh, refreshing, problem, refresh };
     if (state === 'failed' && problem) return { state, refreshing, problem, refresh };
     return { state: state === 'skipped' ? state : 'loading', refresh };
-  }, [state, refusal, value, fresh, refreshing, problem, refresh]);
+  }, [state, refusal, unanswered, value, fresh, refreshing, problem, refresh]);
 }
