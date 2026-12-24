@@ -625,15 +625,15 @@ const situations: Record<string, Situation> = {
       await stage.press('Interrupt with message');
     },
     sees: {
-      ...unresolved,
-      // The unsent text is still in the composer, so its button sends.
-      button: 'absent',
-      describedAs: undefined,
+      ...canStop,
       actions: [],
       status: [
         'We couldn’t confirm your new message. Your draft is saved.Try again',
         'The reply is still running.',
       ],
+    },
+    presses: {
+      'Stop response': ['read the response', 'stop, key-2, revision 10', 'read the delivery'],
     },
   },
 
@@ -719,6 +719,46 @@ describe('what a person sees of Stop and what a press sends', () => {
     }
   });
 });
+
+it.each([
+  { arrived: true, reloaded: false },
+  { arrived: true, reloaded: true },
+  { arrived: false, reloaded: false },
+  { arrived: false, reloaded: true },
+])(
+  'stops after an unanswered message and never sends that message twice: %o',
+  async ({ arrived, reloaded }) => {
+    const text = 'Do this first';
+    const stage = await openStage();
+    stage.h.interrupt.mockRejectedValueOnce(new TypeError('connection closed'));
+    await stage.chooseInterrupt(text);
+    await stage.press('Interrupt with message');
+    if (reloaded) await stage.reopen();
+    let before = stage.requests.length;
+    await stage.press();
+    expect(stage.sent(before)).toContain('stop, key-2, revision 10');
+    expect(stage.h.control).toHaveBeenCalledOnce();
+    await stage.end();
+
+    // The server answers the first key again, or it says that the response is over.
+    if (!arrived)
+      stage.h.interrupt.mockResolvedValueOnce(refusal(409, 'response_interrupt_not_admitted'));
+    before = stage.requests.length;
+    await stage.press('Try again');
+    const sent = stage.sent(before).filter((request) => request !== 'read the delivery');
+    expect(sent).toEqual(['stop and send, key-1']);
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+    const field = screen.getByRole('textbox', { name: 'Message' });
+    expect(field).toHaveValue(arrived ? '' : text);
+    expect(stage.h.post).not.toHaveBeenCalled();
+    if (!arrived) {
+      await stage.press('Send message');
+      expect(stage.h.post).toHaveBeenCalledOnce();
+      expect(stage.h.interrupt).toHaveBeenCalledTimes(2);
+    }
+    stage.close();
+  },
+);
 
 it.each(['Escape', 'button'] as const)(
   'sends one Stop for %s and a second press in the same moment',

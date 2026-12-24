@@ -14,6 +14,7 @@ async function activeAgent() {
   const onHierarchyChange = vi.fn();
   const view = renderHook(() => useAgentController(h.client, 'agt_1', { onHierarchyChange }));
   await waitFor(() => expect(h.streaming).toBe(true));
+  await waitFor(() => expect(view.result.current.inputAvailability.allowed).toBe(true));
   onHierarchyChange.mockClear();
   return { h, view, onHierarchyChange };
 }

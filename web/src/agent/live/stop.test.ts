@@ -395,6 +395,7 @@ describe('a Stop of the older protocol, which names no command', () => {
       enabled: true,
       inProgress: false,
       atReply: true,
+      replacesSend: false,
       text: 'Interruption is not confirmed yet.',
       next: { action: 'reload', label: 'Check status' },
     });
@@ -450,6 +451,16 @@ describe('what a screen shows', () => {
       },
     ],
     [
+      { ...recovery, withMessage: true, action: 'retry' },
+      {
+        label: 'Stop response',
+        enabled: true,
+        text: 'The reply is still running.',
+        atReply: true,
+        replacesSend: true,
+      },
+    ],
+    [
       phases.failed,
       {
         enabled: true,
@@ -493,6 +504,14 @@ describe('what a screen shows', () => {
   });
 });
 
+it('offers no Stop beside an unresolved message while something else prevents a press', () => {
+  const saved = [{ state: 'repeatable', withMessage: true }] as const;
+  const opened = changeStop(at('ready'), { type: 'restored', target, saved }, 0);
+  expect(stopView(stopState(opened))).toMatchObject({ enabled: true, next: undefined });
+  const blocked = changeStop(opened, { type: 'availability', reason: 'unsupported' }, 0);
+  expect(stopState(blocked)).toEqual({ phase: 'unavailable', reason: 'unsupported' });
+});
+
 /** A small seeded generator keeps a failing sequence repeatable. */
 function random(seed: number) {
   let state = seed;
@@ -505,7 +524,8 @@ function random(seed: number) {
 /**
  * A tab, its saved records and a server, driven the way the transport drives them: a request is
  * reported when it starts and when it ends, and its end reports what is saved then. The tab has
- * one place for a plain Stop and one for a message that interrupts. One of them can be unresolved.
+ * one place for a plain Stop and one for a message that interrupts. A Stop can follow a message that
+ * is unresolved, but a message waits until the Stop before it is resolved.
  * A record stays when its response ends, so it can be about an earlier response than the running one.
  */
 function world(seed: number) {
@@ -547,14 +567,15 @@ function world(seed: number) {
         : { type: 'continued', target: about, action: kind, withMessage };
     if (!mayRequestStop(stop, event)) return;
     request = { kind, withMessage, target: about };
-    // The tab refuses a plain Stop while a message is unresolved.
-    if (kind !== 'check' && (withMessage || message?.state !== 'repeatable')) {
+    if (kind !== 'check') {
       submissions += 1;
-      const first = plain?.response !== about || plain.state === 'accepted';
-      if (!withMessage && first && arriving(accepted()).length > 0) secondStops += 1;
-      if (!unresolved()) revision += pick(2);
-      if (withMessage) message = { response: about, withMessage, revision, state: 'repeatable' };
-      else plain = { response: about, revision, state: 'unanswered' };
+      const before = withMessage ? message : plain;
+      const repeated = before?.response === about && before.state !== 'accepted';
+      if (!withMessage && !repeated && arriving(accepted()).length > 0) secondStops += 1;
+      if (!repeated) revision += pick(2);
+      const record = { response: about, revision: repeated ? before.revision : revision };
+      if (withMessage) message = { ...record, withMessage, state: 'repeatable' };
+      else plain = { ...record, state: 'unanswered' };
     }
     report(event);
   };
@@ -609,7 +630,8 @@ function world(seed: number) {
       if (!unresolved()) begin('press', true);
     },
     continueMessage: () => {
-      if (message?.state === 'repeatable') begin('retry', true);
+      const stopResolved = !plain || plain.state === 'accepted';
+      if (message?.state === 'repeatable' && stopResolved) begin('retry', true);
     },
     continue: () => {
       const action = stopView(stopState(stop)).next?.action;
@@ -723,10 +745,15 @@ describe('random sequences', () => {
     });
   });
 
-  it('never offers a new Stop while a request is unresolved', () => {
-    everyStep(({ state, unresolved }, story) => {
+  it('offers a new Stop beside an unresolved request only if that request is a message', () => {
+    let offered = 0;
+    everyStep(({ state, plain, unresolved }, story) => {
       if (unresolved) expect(['ready', 'failed'], story).not.toContain(state.phase);
+      const { enabled } = stopView(state);
+      if (plain && plain.state !== 'accepted') expect(enabled, story).toBe(false);
+      else if (unresolved && enabled) offered += 1;
     });
+    expect(offered).toBeGreaterThan(100);
   });
 
   it('never sends a second Stop while one is on its way', () => {

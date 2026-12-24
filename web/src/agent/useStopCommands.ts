@@ -1,6 +1,12 @@
 import { startAction, type AgentActionOptions } from './actionOptions';
 import type { AgentResourceState } from './controllerTypes';
-import { sameResponse, savedStops, type StopAction, type StopContinuation } from './live';
+import {
+  sameResponse,
+  savedStops,
+  stopUnresolved,
+  type StopAction,
+  type StopContinuation,
+} from './live';
 import { runId } from './transport/runId';
 import { continueV2Stop, serverRetryAt, submitV2Control } from './transport/controls';
 import { backgrounded } from './transport/stopObservation';
@@ -93,7 +99,7 @@ export function useStopCommands({
       return 'over';
     const { stop } = live.snapshot();
     // The desktop can ask while the conversation still counts down.
-    if (stop.phase === 'needs_recovery' && (stop.retryAt ?? 0) > Date.now()) return 'requested';
+    if (stopUnresolved(stop) && (stop.retryAt ?? 0) > Date.now()) return 'requested';
     const session = current.v2;
     const end = live.requestStop(
       action === 'press' ? { type: 'pressed', target } : { type: 'continued', target, action },
@@ -146,7 +152,7 @@ export function useStopCommands({
         saved: savedStops(session?.journal.saved, target),
         retryAt: serverRetryAt(error),
       });
-      const explained = live.snapshot().stop.phase === 'needs_recovery';
+      const explained = stopUnresolved(live.snapshot().stop);
       reportFailure(error, signal, explained);
       if (takeover && !explained) throw error;
       return 'requested';

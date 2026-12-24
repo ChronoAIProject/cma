@@ -584,14 +584,15 @@ it('fences pending interruptions across ordinary input, other actions and accoun
   } as const;
   journal.interruption.retain(intent);
   expect(() => journal.retain('Another')).toThrow('pending interruption');
-  expect(() =>
+  const control = (command: { type: 'cancel' } | { type: 'steer'; text: string }) => () =>
     journal.retainControl({
-      key: 'cancel',
+      key: command.type,
       responseId: 'resp_1',
       commandId: null,
-      body: { turn_sequence: 1, expected_agent_revision: 10, command: { type: 'cancel' } },
-    }),
-  ).toThrow('pending interruption');
+      body: { turn_sequence: 1, expected_agent_revision: 10, command },
+    });
+  expect(control({ type: 'steer', text: 'Another' })).toThrow('pending interruption');
+  expect(control({ type: 'cancel' })().key).toBe('cancel');
   expect(() =>
     journal.interruption.retain({ ...intent, body: { ...intent.body, text: 'Changed' } }),
   ).toThrow('pending interruption');

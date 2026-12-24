@@ -9,6 +9,7 @@ import { sandboxFixture } from '../../test/hierarchy';
 import { accessRequests } from '../accessRequests';
 import { AgentSurface } from '../AgentSurface';
 import { useAgentController } from '../controller';
+import { useAgentDraft } from '../draft';
 import { binding, harness, item, json, page } from '../transport/controller.fixture';
 import {
   commandStatus,
@@ -221,6 +222,7 @@ export async function openStage(options: StageOptions = {}) {
       viewerId: VIEWER,
       suspended: checking,
     });
+    const draft = useAgentDraft(client, VIEWER, 'agt_1');
     return (
       <CmaClientProvider client={client}>
         <AgentSurface
@@ -231,6 +233,7 @@ export async function openStage(options: StageOptions = {}) {
           recheckingDeliveries={access === 'rechecking'}
           lifecycleClient={client}
           controller={controller}
+          draft={draft}
           onNavigate={() => {}}
         />
       </CmaClientProvider>

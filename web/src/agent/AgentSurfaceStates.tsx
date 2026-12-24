@@ -12,7 +12,7 @@ import { isConnectionReport, type ConnectionReport } from '../connections/client
 import type { useConnectionGate } from '../connections/useConnectionGate';
 import type { AgentController } from './controller';
 import type { AgentResourceState } from './controllerTypes';
-import { readyStop, type StopState } from './live';
+import { readyStop, stopUnresolved, type StopState } from './live';
 import styles from './AgentSurfaceStates.module.css';
 import './AgentSurfaceStates.css';
 
@@ -160,7 +160,7 @@ export function AgentCommandNotices({
     stop.phase === 'sending' ||
     stop.phase === 'checking' ||
     stop.phase === 'retrying' ||
-    (stop.phase === 'needs_recovery' && !stop.withMessage);
+    stopUnresolved(stop);
   const showPendingControl =
     controller.pendingControl && controller.pending !== 'send' && !stopExplained;
   return (

@@ -29,6 +29,7 @@ export function responseStop({
   return {
     enabled: offered && !locked,
     inProgress: view.inProgress,
+    replacesSend: running && view.replacesSend,
     repeated,
     notice:
       repeated && offered
