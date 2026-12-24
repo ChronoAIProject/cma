@@ -484,6 +484,23 @@ it('also finds what an earlier version sent after a rollback', () => {
   expect(settled).toEqual(saved.settled);
 });
 
+it.each(['unconfirmed', 'refused'] as const)(
+  'does not hide what an earlier version sent when a message here is %s',
+  (phase) => {
+    earlierVersion();
+    open().write({ ...empty, messages: [{ ...message, delivery: { phase } }] });
+    earlierVersion().interruption.retain({
+      key: 'old-key',
+      responseId: 'response-1',
+      body: { ...cancel, text: 'Sent after the rollback' },
+      receipt: null,
+    });
+    // Twice, because what is not taken over is also removed from the older records.
+    for (const { messages } of [open().read(), open().read()])
+      expect(messages.map(({ id }) => id)).toEqual([message.id, 'old-key']);
+  },
+);
+
 it('keeps the first of two edits of one message, one from before and one after a rollback', () => {
   earlierVersion();
   const change = { ...saved.changes[0]!, commandId: 'command-2' };
