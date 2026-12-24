@@ -169,7 +169,7 @@ it('refreshes save eligibility and restores Pause only after the server clears i
   expect(screen.getByRole('button', { name: 'Pause' })).toBeEnabled();
   await act(() => vi.advanceTimersByTimeAsync(60_000));
   expect(
-    screen.getByText('Running', { selector: '[role="status"] .badge__word' }),
+    screen.getByText('Running', { selector: '[role="status"][data-tone] > span' }),
   ).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Pause' })).toBeDisabled();
   expect(screen.getByRole('button', { name: 'Pause' })).toHaveAccessibleDescription(
@@ -191,7 +191,7 @@ it('refreshes save eligibility and restores Pause only after the server clears i
   fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
   await act(() => vi.advanceTimersByTimeAsync(2000));
   expect(
-    screen.getByText('Running', { selector: '[role="status"] .badge__word' }),
+    screen.getByText('Running', { selector: '[role="status"][data-tone] > span' }),
   ).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Pause' })).toBeDisabled();
   await act(() => vi.advanceTimersByTimeAsync(4999));
