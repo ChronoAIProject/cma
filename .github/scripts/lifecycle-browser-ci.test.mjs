@@ -251,20 +251,24 @@ const desktopConfig = readFileSync(
   new URL("../../web/e2e/desktop-conversation.config.ts", import.meta.url),
   "utf8",
 );
-const desktopCommand = "npx playwright test --config e2e/desktop-conversation.config.ts";
+const desktopCommand = (part) =>
+  `npx playwright test --config e2e/desktop-conversation.config.ts --shard=${part}/2 --global-timeout=285000`;
 const keyboardFiles = [
   "command-search-selection.check.ts",
   "gateway-docs-fragment.check.ts",
 ];
 
 function verifyDesktopKeyboard(workflow, config) {
-  const name = "Desktop and conversation browser layout";
-  const job = jobRunning(workflow, name);
-  const step = job.split(`name: "${name}"`)[1]?.split("\n      -")[0];
-  assert.equal(step?.match(/^\s*run: "([^"\n]+)"\s*$/m)?.[1], desktopCommand);
-  assert.doesNotMatch(step, /continue-on-error|\bif:/);
-  const build = job.indexOf('name: "Production build"');
-  assert.ok(build >= 0 && build < job.indexOf(desktopCommand));
+  for (const part of [1, 2]) {
+    const name = `Desktop and conversation browser layout (${part}/2)`;
+    const job = jobRunning(workflow, name);
+    const step = job.split(`name: "${name}"`)[1]?.split("\n      -")[0];
+    assert.equal(step?.match(/^\s*run: "([^"\n]+)"\s*$/m)?.[1], desktopCommand(part));
+    assert.deepEqual(step.match(/\bif:.*/g), [`if: "!cancelled() && steps.browser_install.outcome == 'success'"`]);
+    assert.doesNotMatch(step, /continue-on-error/);
+    const build = job.indexOf('name: "Production build"');
+    assert.ok(build >= 0 && build < job.indexOf(desktopCommand(part)));
+  }
   assert.doesNotMatch(config, /\b(?:testIgnore|grep|grepInvert|projects|shard|repeatEach)\b|\.\.\./);
   assert.equal([...config.matchAll(/\btestMatch['"]?\s*:/g)].length, 1);
   const selection = config.match(/testMatch:\s*\[([\s\S]*?)\]/)?.[1] ?? "";
@@ -283,9 +287,10 @@ test("shell keyboard regressions cannot be omitted or filtered", () => {
     assert.throws(() =>
       verifyDesktopKeyboard(journeys, desktopConfig.replace(`'${file}'`, "'other.check.ts'")),
     );
-  assert.throws(() =>
-    verifyDesktopKeyboard(journeys.replace(desktopCommand, `${desktopCommand} --grep subset`), desktopConfig),
-  );
+  for (const replacement of ["true", desktopCommand(1), `${desktopCommand(2)} --grep subset`])
+    assert.throws(() =>
+      verifyDesktopKeyboard(journeys.replace(desktopCommand(2), replacement), desktopConfig),
+    );
 });
 
 function verifyDocuments(

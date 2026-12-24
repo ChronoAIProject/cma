@@ -49,14 +49,6 @@ jobs:
           WEB_PREVIEW_PROFILE: default
         run: "bash scripts/ci-preview-download.sh"
       -
-        name: "Typecheck every harness entry point"
-        working-directory: "web"
-        run: "npm run e2e:typecheck"
-      -
-        name: "Fail-closed fixtures and cleanup mechanics"
-        working-directory: "web"
-        run: "npm run test -- e2e/environment.test.ts e2e/owner-mechanics.test.ts"
-      -
         name: "Install pinned local browser"
         id: browser_install
         timeout-minutes: 10
@@ -69,54 +61,80 @@ jobs:
           node --test ../.github/scripts/install-contract-video.test.mjs
           node ../.github/scripts/install-contract-video.mjs
       -
+        name: "Typecheck every harness entry point"
+        # Once setup succeeds, each suite runs even if an earlier suite fails. Playwright stops
+        # before the step limit, so that it can still report how many cases did not run.
+        if: "!cancelled() && steps.browser_install.outcome == 'success'"
+        working-directory: "web"
+        run: "npm run e2e:typecheck"
+      -
+        name: "Fail-closed fixtures and cleanup mechanics"
+        if: "!cancelled() && steps.browser_install.outcome == 'success'"
+        working-directory: "web"
+        run: "npm run test -- e2e/environment.test.ts e2e/owner-mechanics.test.ts"
+      -
         name: "Owner timing browser fixtures"
+        if: "!cancelled() && steps.browser_install.outcome == 'success'"
         timeout-minutes: 5
         run: 'CMA_TEST_CHROME="${CMA_E2E_BROWSER_PATH:?}" npm run e2e:owner-timing:test'
       -
         name: "Local browser guard mechanics"
+        if: "!cancelled() && steps.browser_install.outcome == 'success'"
         working-directory: "web"
         run: |
           node --test ../.github/scripts/agent-v2-ci.test.mjs ../.github/scripts/tree-row-menu-ci.test.mjs ../.github/scripts/new-agent-request-ci.test.mjs ../.github/scripts/lifecycle-browser-ci.test.mjs ../.github/scripts/channel-setup-ci.test.mjs ../.github/scripts/connection-journey-ui-ci.test.mjs ../.github/scripts/ui-primitives-ci.test.mjs ../.github/scripts/operations-effective-config-ci.test.mjs
           npm run e2e:mechanics
       -
         name: "Fetch the UI contract inventory base"
-        if: "github.event.pull_request.base.sha != ''"
+        if: "!cancelled() && steps.browser_install.outcome == 'success' && github.event.pull_request.base.sha != ''"
         timeout-minutes: 2
         env:
           CMA_UI_CONTRACT_BASE: "${{ github.event.pull_request.base.sha }}"
         run: git fetch --no-tags --depth=1 origin "$CMA_UI_CONTRACT_BASE"
       -
         name: "UI contract inventory integrity"
+        if: "!cancelled() && steps.browser_install.outcome == 'success'"
         timeout-minutes: 5
         env:
           CMA_UI_CONTRACT_BASE: "${{ github.event.pull_request.base.sha }}"
         run: "node --test ../.github/scripts/ui-contract-inventory.test.mjs"
       -
         name: "Local compiled connection journeys"
+        if: "!cancelled() && steps.browser_install.outcome == 'success'"
         timeout-minutes: 5
-        run: "node node_modules/playwright/cli.js test --config e2e/connection-journey-ui.config.ts"
+        run: "node node_modules/playwright/cli.js test --config e2e/connection-journey-ui.config.ts --global-timeout=285000"
       -
         name: "CSS collisions"
+        if: "!cancelled() && steps.browser_install.outcome == 'success'"
         run: "npm run check:css"
       -
         name: "Computed styles"
+        if: "!cancelled() && steps.browser_install.outcome == 'success'"
         timeout-minutes: 5
         run: "npm run check:styles"
       -
         name: "Compiled web build identity"
+        if: "!cancelled() && steps.browser_install.outcome == 'success'"
         timeout-minutes: 5
-        run: "npx playwright test --config e2e/build-identity.config.ts"
+        run: "npx playwright test --config e2e/build-identity.config.ts --global-timeout=285000"
       -
-        name: "Desktop and conversation browser layout"
+        name: "Desktop and conversation browser layout (1/2)"
+        if: "!cancelled() && steps.browser_install.outcome == 'success'"
         timeout-minutes: 5
-        run: "npx playwright test --config e2e/desktop-conversation.config.ts"
+        run: "npx playwright test --config e2e/desktop-conversation.config.ts --shard=1/2 --global-timeout=285000"
+      -
+        name: "Desktop and conversation browser layout (2/2)"
+        if: "!cancelled() && steps.browser_install.outcome == 'success'"
+        timeout-minutes: 5
+        run: "npx playwright test --config e2e/desktop-conversation.config.ts --shard=2/2 --global-timeout=285000"
       -
         name: "Local row menu pointer and keyboard contracts"
         id: row_menu
+        if: "!cancelled() && steps.browser_install.outcome == 'success'"
         timeout-minutes: 5
         env:
           CMA_ROW_MENU_EVIDENCE_DIR: "${{ runner.temp }}/cma-row-menu"
-        run: "node node_modules/playwright/cli.js test --config e2e/tree-row-menu.config.ts"
+        run: "node node_modules/playwright/cli.js test --config e2e/tree-row-menu.config.ts --global-timeout=285000"
       -
         name: "Row menu failure evidence"
         if: "failure() && steps.row_menu.outcome == 'failure'"
@@ -126,49 +144,74 @@ jobs:
           path: "${{ runner.temp }}/cma-row-menu"
           retention-days: 1
       -
-        name: "Local UI primitive contracts"
+        name: "Local UI primitive contracts (1/3)"
         id: ui_primitives
+        if: "!cancelled() && steps.browser_install.outcome == 'success'"
         timeout-minutes: 5
         env:
-          CMA_UI_PRIMITIVES_EVIDENCE_DIR: "${{ runner.temp }}/cma-ui-primitives"
-        run: "node scripts/ui-contracts/run-browser.mjs run e2e/ui-primitives.config.ts"
+          CMA_UI_PRIMITIVES_EVIDENCE_DIR: "${{ runner.temp }}/cma-ui-primitives/1"
+        run: "node scripts/ui-contracts/run-browser.mjs run e2e/ui-primitives.config.ts --part=1/3"
+      -
+        name: "Local UI primitive contracts (2/3)"
+        id: ui_primitives_second
+        if: "!cancelled() && steps.browser_install.outcome == 'success'"
+        timeout-minutes: 5
+        env:
+          CMA_UI_PRIMITIVES_EVIDENCE_DIR: "${{ runner.temp }}/cma-ui-primitives/2"
+        run: "node scripts/ui-contracts/run-browser.mjs run e2e/ui-primitives.config.ts --part=2/3"
+      -
+        name: "Local UI primitive contracts (3/3)"
+        id: ui_primitives_third
+        if: "!cancelled() && steps.browser_install.outcome == 'success'"
+        timeout-minutes: 5
+        env:
+          CMA_UI_PRIMITIVES_EVIDENCE_DIR: "${{ runner.temp }}/cma-ui-primitives/3"
+        run: "node scripts/ui-contracts/run-browser.mjs run e2e/ui-primitives.config.ts --part=3/3"
       -
         name: "Local shared action contracts"
+        if: "!cancelled() && steps.browser_install.outcome == 'success'"
         timeout-minutes: 5
         env:
           CMA_USAGE_EVIDENCE_DIR: "${{ runner.temp }}/cma-ui-action"
         run: "node scripts/ui-contracts/run-browser.mjs run e2e/usage.config.ts"
       -
         name: "Component catalogue browser contracts"
+        if: "!cancelled() && steps.browser_install.outcome == 'success'"
         timeout-minutes: 5
         run: "node scripts/ui-contracts/run-browser.mjs run e2e/component-catalogue.config.ts"
       -
         name: "Form foundation browser contracts"
+        if: "!cancelled() && steps.browser_install.outcome == 'success'"
         timeout-minutes: 5
         run: "node scripts/ui-contracts/run-browser.mjs run e2e/form-foundation.config.ts"
       -
         name: "Query authority browser contracts"
+        if: "!cancelled() && steps.browser_install.outcome == 'success'"
         timeout-minutes: 5
         run: "node scripts/ui-contracts/run-browser.mjs run e2e/authorized-query.config.ts"
       -
         name: "Structured validation browser contracts"
+        if: "!cancelled() && steps.browser_install.outcome == 'success'"
         timeout-minutes: 5
         run: "node scripts/ui-contracts/run-browser.mjs run e2e/structured-validation.config.ts"
       -
         name: "Menu motion browser contracts"
+        if: "!cancelled() && steps.browser_install.outcome == 'success'"
         timeout-minutes: 5
         run: "node scripts/ui-contracts/run-browser.mjs run e2e/migration/s2a-02.config.ts"
       -
         name: "Nested Popover browser contracts"
+        if: "!cancelled() && steps.browser_install.outcome == 'success'"
         timeout-minutes: 5
         run: "node scripts/ui-contracts/run-browser.mjs run e2e/migration/s2a-03.config.ts"
       -
         name: "Tabs and Tooltip browser contracts"
+        if: "!cancelled() && steps.browser_install.outcome == 'success'"
         timeout-minutes: 5
         run: "node scripts/ui-contracts/run-browser.mjs run e2e/migration/tabs-tooltip-followup.config.ts"
       -
         name: "UI primitive failure evidence"
-        if: "failure() && steps.ui_primitives.outcome == 'failure'"
+        if: "failure() && (steps.ui_primitives.outcome == 'failure' || steps.ui_primitives_second.outcome == 'failure' || steps.ui_primitives_third.outcome == 'failure')"
         uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
         with:
           name: "ui-primitives-failure"
@@ -177,10 +220,11 @@ jobs:
       -
         name: "Local channel setup validation"
         id: channel_setup
+        if: "!cancelled() && steps.browser_install.outcome == 'success'"
         timeout-minutes: 5
         env:
           CMA_CHANNEL_SETUP_EVIDENCE_DIR: "${{ runner.temp }}/cma-channel-setup"
-        run: "node node_modules/playwright/cli.js test --config e2e/channel-setup.config.ts"
+        run: "node node_modules/playwright/cli.js test --config e2e/channel-setup.config.ts --global-timeout=285000"
       -
         name: "Channel setup failure evidence"
         if: "failure() && steps.channel_setup.outcome == 'failure'"
@@ -190,18 +234,24 @@ jobs:
           path: "${{ runner.temp }}/cma-channel-setup"
           retention-days: 1
       -
-        name: "Local channel authoring contracts"
-        id: channel_authoring
+        name: "Local signed channel contracts"
+        id: channel_signed
+        if: "!cancelled() && steps.browser_install.outcome == 'success'"
         timeout-minutes: 5
-        shell: bash
         env:
           CMA_CHANNEL_SETUP_EVIDENCE_DIR: "${{ runner.temp }}/cma-channel-authoring"
-        run: |
-          node node_modules/playwright/cli.js test --config e2e/hmac-channel.config.ts
-          node node_modules/playwright/cli.js test --config e2e/wh-eg-authoring.config.ts
+        run: "node node_modules/playwright/cli.js test --config e2e/hmac-channel.config.ts --global-timeout=285000"
+      -
+        name: "Local channel authoring contracts"
+        id: channel_authoring
+        if: "!cancelled() && steps.browser_install.outcome == 'success'"
+        timeout-minutes: 5
+        env:
+          CMA_CHANNEL_SETUP_EVIDENCE_DIR: "${{ runner.temp }}/cma-channel-authoring"
+        run: "node node_modules/playwright/cli.js test --config e2e/wh-eg-authoring.config.ts --global-timeout=285000"
       -
         name: "Channel authoring failure evidence"
-        if: "failure() && steps.channel_authoring.outcome == 'failure'"
+        if: "failure() && (steps.channel_signed.outcome == 'failure' || steps.channel_authoring.outcome == 'failure')"
         uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
         with:
           name: "channel-authoring-failure"
@@ -210,10 +260,11 @@ jobs:
       -
         name: "Local credential recovery contracts"
         id: credential_setup
+        if: "!cancelled() && steps.browser_install.outcome == 'success'"
         timeout-minutes: 5
         env:
           CMA_CREDENTIAL_EVIDENCE_DIR: "${{ runner.temp }}/cma-credential-setup"
-        run: "node node_modules/playwright/cli.js test --config e2e/credential-setup-ci.config.ts"
+        run: "node node_modules/playwright/cli.js test --config e2e/credential-setup-ci.config.ts --global-timeout=285000"
       -
         name: "Credential recovery failure evidence"
         if: "failure() && steps.credential_setup.outcome == 'failure'"

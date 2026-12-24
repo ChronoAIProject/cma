@@ -210,12 +210,13 @@ end
 
 # After its setup, a job runs every suite. A failed or slow suite must not hide the ones after it.
 def check_web_independent_steps(jobs)
-  {'web' => 'npm-install', 'web-lifecycle' => 'browser_install'}.each do |name, setup|
+  {'web' => 'npm-install', 'web-lifecycle' => 'browser_install', 'web-journeys' => 'browser_install'}.each do |name, setup|
     steps = jobs.fetch(name).fetch('steps')
     ready = steps.index { |step| step['id'] == setup }
     suites = steps.drop(ready + 1).select { |step| step.key?('run') }
+    condition = "!cancelled() && steps.#{setup}.outcome == 'success'"
     require_check(suites.any? && suites.all? { |step|
-      step['if'] == "!cancelled() && steps.#{setup}.outcome == 'success'"
+      [condition, "#{condition} && github.event.pull_request.base.sha != ''"].include?(step['if'])
     }, "each suite of #{name} must run after its setup, whatever the suites before it report")
   end
 end
@@ -303,6 +304,7 @@ WEB_JOB_MUTATIONS = [
   ->(d) { d['ci-web']['jobs']['web']['steps'] << {'name' => 'Lint', 'run' => 'npm run lint'} },
   ->(d) { d['ci-web']['jobs']['web']['steps'].find { |s| s['name'] == 'Web artifact identity contract' }.delete('if') },
   ->(d) { d['ci-web']['jobs']['web-lifecycle']['steps'].find { |s| s['id'] == 'sandbox_status_filter' }.delete('if') },
+  ->(d) { d['ci-web-journeys']['jobs']['web-journeys']['steps'].find { |s| s['id'] == 'ui_primitives' }.delete('if') },
   ->(d) { d['ci-web']['jobs']['web']['steps'] << {'name' => 'Advisory typecheck', 'run' => 'npm run typecheck'} },
   ->(d) { d['ci-web-required']['jobs'].delete('web-result') },
   ->(d) { d['ci-web-required']['jobs']['web-result']['continue-on-error'] = true },
