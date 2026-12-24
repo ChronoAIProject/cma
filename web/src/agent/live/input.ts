@@ -495,7 +495,7 @@ function afterList(input: Input, rows: readonly QueueRow[]): Input {
       : { ...message, text, delivery: { ...delivery, waiting: row?.waiting } };
   });
   const isNew = (commandId: string) =>
-    !withCommand(input, commandId) && !isSettled(input, commandId) && !shownWith(input, commandId);
+    !withCommand(input, commandId) && !isSettled(input, commandId);
   const added = [...listed].flatMap(([commandId, { text, waiting }]): OtherMessage[] =>
     isNew(commandId)
       ? [{ id: commandId, text, delivery: { phase: 'accepted', commandId, waiting } }]

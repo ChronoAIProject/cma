@@ -532,6 +532,7 @@ describe('facts about one message give one result, whichever comes first', () =>
   it.each<[string, Input, readonly InputEvent[], readonly string[]]>([
     ['its end and its start', waiting, [end, start], []],
     ['a lost run and its start', waiting, [lostRun, start], [notice]],
+    ['the start of one from elsewhere and an earlier list', noInput, [start, older], []],
     ['its answer and its end', elsewhere, [taken, end], ['Expired before starting: Hello']],
     ['its answer and its start', elsewhere, [taken, start], []],
     ['its answer, its start and a lost run', elsewhere, [taken, start, lostRun], [notice]],
