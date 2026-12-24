@@ -224,7 +224,7 @@ pub(super) fn verify_complete_log(
 }
 
 #[cfg(test)]
-#[path = "stored_format_pins_tests/agent_log.rs"]
+#[path = "stored_format_pins_tests/agent_log_tests.rs"]
 mod stored_format_pins_tests;
 
 #[cfg(test)]

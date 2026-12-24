@@ -56,8 +56,8 @@ macro_rules! verify_tags {
 
 pub(super) use {tags, verify_tags};
 
-mod lifecycle;
-mod sandbox;
+mod lifecycle_tests;
+mod sandbox_tests;
 
 #[track_caller]
 fn check_fragment<T>(label: &str, value: &T, fixture: &Document)

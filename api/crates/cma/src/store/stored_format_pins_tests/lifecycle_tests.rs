@@ -1,5 +1,5 @@
 //! Codec shapes only. Some historical fields cannot coexist in an admitted operation.
-use super::sandbox::{lease, lease_fixture};
+use super::sandbox_tests::{lease, lease_fixture};
 use super::*;
 use layer2_core::ids::{SandboxId, SandboxProfileId, SubjectId};
 use layer2_core::sandbox::{lifecycle::MajorOpKind, retirement_archive::*, store::*, *};
@@ -418,7 +418,7 @@ fn lifecycle_fields_have_both_sparse_and_populated_byte_cases() {
         &SandboxRecoveryPause { notice: None },
         &doc! {"notice":null},
     );
-    let mut sparse = super::sandbox::minimal_row();
+    let mut sparse = super::sandbox_tests::minimal_row();
     let empty = sparse
         .get_document_mut("record")
         .unwrap()
@@ -456,9 +456,9 @@ fn lifecycle_fields_have_both_sparse_and_populated_byte_cases() {
 #[test]
 fn migration_requires_the_version_five_work_envelope() {
     use crate::store::work_schema;
-    let mut value = super::sandbox::sandbox_fixture();
+    let mut value = super::sandbox_tests::sandbox_fixture();
     value.lifecycle.runtime_migration_admission = Some(Box::new(migration()));
-    let mut row = super::sandbox::minimal_row();
+    let mut row = super::sandbox_tests::minimal_row();
     let body = row.get_document_mut("record").unwrap();
     body.get_document_mut("lifecycle")
         .unwrap()
@@ -669,7 +669,7 @@ fn capture_fixture() -> SandboxCheckpointCapture {
 fn historical_checkpoint_authority_is_normalized_before_decoding() {
     // Retained captures used an authority object instead of capture_id and
     // started_at. Freeze the synthetic writer-resume identity independently.
-    let mut old = super::sandbox::minimal_row();
+    let mut old = super::sandbox_tests::minimal_row();
     let lifecycle = old
         .get_document_mut("record")
         .unwrap()
@@ -688,7 +688,7 @@ fn historical_checkpoint_authority_is_normalized_before_decoding() {
         },
     );
     lifecycle.insert("checkpoint_capture", old_capture);
-    let mut restored = super::sandbox::sandbox_fixture();
+    let mut restored = super::sandbox_tests::sandbox_fixture();
     restored.lifecycle.next_authority = 2;
     let mut capture = capture_fixture();
     capture.capture_id = identity.into();
