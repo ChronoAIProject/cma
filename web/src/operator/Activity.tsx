@@ -16,7 +16,7 @@ import { activityDateRangeError, type ActivityFilters } from './activityFilters'
 import { OUTCOMES } from './activityResult';
 import type { OperatorClient } from '../api/operator';
 import { useActivityActors } from '../data/operator/reads';
-import { stateWord } from './records';
+import { stateWord } from '../vocabulary/states';
 
 const ENTRY_CHANNEL_LABEL = 'Entry channel';
 const REQUEST_RESULT_LABEL = 'Request result';

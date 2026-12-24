@@ -5,7 +5,7 @@ import type { Cma } from '@cma/client';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { Table, TableCell } from '../ui/Table';
-import { stateWord } from '../operator/records';
+import { stateWord } from '../vocabulary/states';
 import { useUsageHistory } from '../data/usage/reads';
 import { uptime, usageTime } from './format';
 

@@ -1,6 +1,6 @@
 import { useEffect, useState, type ComponentProps } from 'react';
 import { Operations } from '../ConsolePages';
-import { UnavailableView } from '../ConsoleViews';
+import { UnavailableView } from '../ui/UnavailableView';
 import type { Capability } from '../auth/types';
 import { RouteLoading } from '../routing/RouteBoundary';
 import { RouteModuleLoadError } from '../routing/lazyRoute';

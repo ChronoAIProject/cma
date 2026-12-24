@@ -122,7 +122,3 @@ export function Timestamp({ value }: { readonly value: string }) {
     </time>
   );
 }
-
-export function stateWord(value: string): string {
-  return value.replaceAll('_', ' ');
-}
