@@ -222,7 +222,10 @@ export function statusEvent(commandId: string, status: V2CommandStatus): InputEv
 /** What is asked about an accepted message. The older protocol has no such question. */
 export interface StatusServer extends Pick<InputServer, 'check'> {
   readonly status: (commandId: string) => Promise<V2CommandStatus>;
-  /** Whether this person can still read the Agent. The connection knows it from its own reads. */
+  /**
+   * Whether this person can read the Agent now. It has to begin a read after the call: an earlier
+   * one can be older than the loss of access, and a message that still runs would get an end.
+   */
   readonly readable: () => Promise<boolean>;
 }
 
