@@ -1,17 +1,28 @@
-//! The Guild share switch across a full startup, over real MongoDB and HTTP.
-use std::{process::Stdio, time::Duration};
+//! The Guild share and launch switches across a full startup, over real
+//! MongoDB and HTTP.
+use std::{
+    process::Stdio,
+    time::{Duration, SystemTime},
+};
 
 use layer2_core::{
     guild_shares::{GuildShare, GuildShareId, GuildShareState, GuildShareStore as _},
     AgentId, SubjectId,
 };
+use mongodb::bson::{doc, Document};
 use serde_json::{json, Value};
 
 use super::super::{bind_test_address, http, inventory_stub, until_ready_with_budget};
 use super::{identity, production_binary, Fixture, Instant, StatusCode, TcpListener};
+use crate::store::guild_launch::{ARCHIVE_TODOS, GRANTS};
 use crate::store::guild_shares::MongoGuildShareStore;
 
 const SWITCH: &str = "CHRONO_GUILD_SHARES_ENABLED";
+const LAUNCHES: &str = "CHRONO_GUILD_LAUNCH_ENABLED";
+const DAILY: &str = "CHRONO_GUILD_LAUNCH_DAILY_LIMIT";
+const TOTAL: &str = "CHRONO_GUILD_LAUNCH_TOTAL_LIMIT";
+/// A grant written straight into the database, already past its time.
+const LAPSED: &str = "ggr_22222222222222222222222222222222";
 const SHARES: &str = "/api/v1/guild-shares";
 const SEEDED: &str = "gsh_11111111111111111111111111111111";
 
@@ -54,19 +65,17 @@ fn candidate(fixture: &Fixture, bind: &str, upstream: &str) -> tokio::process::C
     command
 }
 
-/// Starts the service and signs the fixture owner in.
+/// Starts the service with `switches` set and signs the fixture owner in.
 async fn serving(
     fixture: &Fixture,
     upstream: &str,
-    switch: Option<&str>,
+    switches: &[(&str, &str)],
 ) -> (tokio::process::Child, String, reqwest::Client) {
     let bind = bind_test_address();
     let origin = format!("http://{bind}");
     let started = Instant::now();
     let mut command = candidate(fixture, &bind, upstream);
-    if let Some(value) = switch {
-        command.env(SWITCH, value);
-    }
+    command.envs(switches.iter().copied());
     let mut child = command.stderr(Stdio::inherit()).spawn().unwrap();
     until_ready_with_budget(
         &http(),
@@ -108,6 +117,44 @@ async fn refused(fixture: &Fixture, upstream: &str, credential: Option<&str>, re
     );
 }
 
+/// The service itself, given `switches`, must stop with `reason` before it
+/// serves anything.
+async fn misconfigured(fixture: &Fixture, upstream: &str, switches: &[(&str, &str)], reason: &str) {
+    let mut command = candidate(fixture, &bind_test_address(), upstream);
+    command.envs(switches.iter().copied());
+    let child = command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let output = tokio::time::timeout(Duration::from_secs(30), child.wait_with_output())
+        .await
+        .expect("the service must stop instead of serving")
+        .unwrap();
+    let evidence = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(!output.status.success(), "{evidence}");
+    assert!(
+        evidence.contains(reason),
+        "the service stopped for another reason: {evidence}"
+    );
+}
+
+/// Asks for a launch grant on the seeded share, to last one day.
+async fn grant(client: &reqwest::Client, origin: &str, key: &str) -> (StatusCode, Value) {
+    let expires_at = layer2_core::rfc3339_at(SystemTime::now() + Duration::from_secs(86_400));
+    call(
+        client
+            .post(format!("{origin}{SHARES}/{SEEDED}/launch-grants"))
+            .header("idempotency-key", key)
+            .json(&json!({"expected_version": 2, "access": "owner", "expires_at": expires_at})),
+    )
+    .await
+}
+
 async fn call(request: reqwest::RequestBuilder) -> (StatusCode, Value) {
     let response = request
         .bearer_auth(identity::ACCESS_TOKEN)
@@ -125,7 +172,7 @@ async fn exercise_guild_share_switch() {
 
     // Off by default: the service starts without the schema and makes no share.
     let fixture = Box::pin(Fixture::start(0, false)).await;
-    let (mut child, origin, client) = serving(&fixture, &upstream, None).await;
+    let (mut child, origin, client) = serving(&fixture, &upstream, &[]).await;
     let (status, problem) = call(
         client
             .post(format!("{origin}{SHARES}"))
@@ -173,7 +220,7 @@ async fn exercise_guild_share_switch() {
     .await;
 
     // On, with the schema and the generated runtime role.
-    let (mut child, origin, client) = serving(&fixture, &upstream, Some("true")).await;
+    let (mut child, origin, client) = serving(&fixture, &upstream, &[(SWITCH, "true")]).await;
     let (status, page) = call(client.get(format!("{origin}{SHARES}"))).await;
     assert_eq!(status, StatusCode::OK, "{page}");
     assert_eq!(page, empty);
@@ -214,22 +261,101 @@ async fn exercise_guild_share_switch() {
     assert_eq!(status, StatusCode::OK, "{page}");
     assert_eq!(page["items"], json!([share]));
 
-    // Its launch grants are read from MongoDB too. None can be given: the
-    // launch switch cannot be turned on in this version.
+    // Its launch grants are read from MongoDB too. None is given while the
+    // launch switch is off.
     let grants = format!("{origin}{SHARES}/{SEEDED}/launch-grants");
     let (status, page) = call(client.get(&grants)).await;
     assert_eq!(status, StatusCode::OK, "{page}");
     assert_eq!(page, empty);
-    let (status, problem) = call(
-        client
-            .post(&grants)
-            .header("idempotency-key", "fixture-grant-1")
-            .json(&json!({"expected_version": 2, "access": "owner",
-                "expires_at": "2099-01-01T00:00:00Z"})),
-    )
-    .await;
+    let (status, problem) = grant(&client, &origin, "fixture-grant-1").await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{problem}");
     assert_eq!(problem["code"], "guild_launch_disabled");
+    child.kill().await.unwrap();
+
+    // The launch switch needs the share switch. Alone it stops the service.
+    misconfigured(
+        &fixture,
+        &upstream,
+        &[(LAUNCHES, "true")],
+        "CHRONO_GUILD_LAUNCH_ENABLED requires CHRONO_GUILD_SHARES_ENABLED",
+    )
+    .await;
+
+    // Both on, no limit configured: the service serves and gives no grant.
+    let on = [(SWITCH, "true"), (LAUNCHES, "true")];
+    let (mut child, origin, client) = serving(&fixture, &upstream, &on).await;
+    let (status, problem) = grant(&client, &origin, "fixture-grant-2").await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{problem}");
+    assert_eq!(problem["code"], "guild_launch_limits_unconfigured");
+    child.kill().await.unwrap();
+
+    // Both on with both limits: a request is decided by the share itself.
+    // This one is closed, so it is refused for that and nothing else.
+    let limited = [
+        (SWITCH, "true"),
+        (LAUNCHES, "true"),
+        (DAILY, "20"),
+        (TOTAL, "200"),
+    ];
+    let (mut child, origin, client) = serving(&fixture, &upstream, &limited).await;
+    let (status, problem) = grant(&client, &origin, "fixture-grant-3").await;
+    assert_eq!(status, StatusCode::CONFLICT, "{problem}");
+    assert_eq!(problem["code"], "guild_share_closed");
+    child.kill().await.unwrap();
+
+    // The ending rounds run in the service whenever shares are on, with
+    // launches switched off again: a grant past its time is ended, its
+    // ending completed and its one notice recorded, by the service's own
+    // credential.
+    let at = |seconds: u64, earlier: bool| {
+        let now = SystemTime::now();
+        let offset = Duration::from_secs(seconds);
+        layer2_core::rfc3339_at(if earlier { now - offset } else { now + offset })
+    };
+    let records = fixture.db.collection::<Document>(GRANTS);
+    records
+        .insert_one(doc! {"_id": LAPSED, "document_schema_version": 1_i64,
+        "owner": "fixture-owner", "guild_workspace_id": "ws_fixture", "share_id": SEEDED,
+        "agent_id": "agt_removed", "mapping_version": 1_i64, "access": "owner",
+        "state": "active", "granted_at": at(7200, true), "expires_at": at(60, true),
+        "used_total": 0_i64, "usage_day": &at(7200, true)[..10], "used_today": 0_i64,
+        "admission_fence": 0_i64, "key_sha256": "0".repeat(64)})
+        .await
+        .unwrap();
+    let (mut child, origin, client) = serving(&fixture, &upstream, &[(SWITCH, "true")]).await;
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let ended = loop {
+        let row = records
+            .find_one(doc! {"_id": LAPSED})
+            .await
+            .unwrap()
+            .unwrap();
+        let phase = row.get_document("end").and_then(|end| end.get_str("phase"));
+        if phase.ok() == Some("done") {
+            break row;
+        }
+        assert!(Instant::now() < deadline, "the grant was left as {row}");
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    };
+    assert_eq!(ended.get_str("state").unwrap(), "ended");
+    let end = ended.get_document("end").unwrap();
+    assert_eq!(end.get_str("reason").unwrap(), "expired");
+    let notices = fixture.db.collection::<Document>(ARCHIVE_TODOS);
+    let notice = notices.find_one(doc! {}).await.unwrap().unwrap();
+    assert_eq!(notice.get_str("_id").unwrap(), LAPSED);
+    assert_eq!(notice.get_str("share_id").unwrap(), SEEDED);
+    assert_eq!(notices.count_documents(doc! {}).await.unwrap(), 1);
+    // The owner reads the ended grant and its runs through the routes.
+    let (status, page) = call(client.get(format!("{origin}{SHARES}/{SEEDED}/launch-grants"))).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(page["items"][0]["grant_id"], LAPSED);
+    assert_eq!(page["items"][0]["state"], "ended");
+    assert_eq!(page["items"][0]["end"]["reason"], "expired");
+    assert_eq!(page["items"][0]["end"]["phase"], "done");
+    let runs = format!("{origin}{SHARES}/{SEEDED}/launch-grants/{LAPSED}/uses");
+    let (status, page) = call(client.get(runs)).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(page, empty);
 
     child.kill().await.unwrap();
     provider.abort();

@@ -463,27 +463,33 @@ fn home_backup_expiry_cannot_enable_without_a_qualified_production_provider() {
 }
 
 #[test]
-fn guild_launches_cannot_be_enabled_in_this_version() {
+fn guild_launches_are_off_unless_configured_and_need_guild_shares() {
     let key = "CHRONO_GUILD_LAUNCH_ENABLED";
-    for off in [vec![], vec![(key, "false")]] {
+    let shares = "CHRONO_GUILD_SHARES_ENABLED";
+    for off in [vec![], vec![(key, "false")], vec![(shares, "true")]] {
         let policy = configured(&off).unwrap().guild_launch;
         assert!(!policy.enabled);
         assert_eq!((policy.daily_limit, policy.total_limit), (None, None));
     }
+    // On, and still without limits: neither has a default.
+    let policy = configured(&[(key, "true"), (shares, "true")])
+        .unwrap()
+        .guild_launch;
+    assert!(policy.enabled);
+    assert_eq!((policy.daily_limit, policy.total_limit), (None, None));
     let bundled = format!("{key}=true");
-    for on in [
+    for alone in [
         vec![(key, "true")],
+        vec![(key, "true"), (shares, "false")],
         vec![("CHRONO_FEATURE_SWITCHES", bundled.as_str())],
         vec![
             (key, "true"),
-            ("CHRONO_GUILD_SHARES_ENABLED", "true"),
             ("CHRONO_GUILD_LAUNCH_DAILY_LIMIT", "5"),
             ("CHRONO_GUILD_LAUNCH_TOTAL_LIMIT", "20"),
         ],
     ] {
-        let error = configured(&on).unwrap_err();
-        assert!(error.contains(key), "{error}");
-        assert!(error.contains("cannot be true in this version"), "{error}");
+        let error = configured(&alone).unwrap_err();
+        assert!(error.contains(key) && error.contains(shares), "{error}");
     }
     // The limits are read as configured and never defaulted.
     let policy = configured(&[

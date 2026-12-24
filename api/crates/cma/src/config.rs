@@ -313,7 +313,7 @@ impl Config {
             account_deletion::transaction_drain(&mut lookup)?;
         let global_sandbox_limit = global_admission::from_lookup(&mut lookup)?;
         let public_owner_sandbox_limit = public_owner_sandbox_limit::from_lookup(&mut lookup)?;
-        let guild_launch = guild_launch::from_lookup(&mut lookup)?;
+        let guild_launch = guild_launch::from_lookup(&mut lookup, features.guild_shares)?;
         let bounded_admission_agents = admission_log::from_lookup(&mut lookup)?;
         let rate_limits = RateLimitConfig::from_lookup(&mut lookup)?;
         let trusted_proxies = TrustedProxyConfig::from_lookup(&mut lookup)?;
