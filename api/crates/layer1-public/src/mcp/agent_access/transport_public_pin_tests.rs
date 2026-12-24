@@ -10,16 +10,20 @@ fn client_request(stub: &Stub, value: Value) -> HttpRequest<Body> {
     req
 }
 
+fn assert_header(response: &Response, name: &str, expected: &str) {
+    let values = response.headers().get_all(name).iter().collect::<Vec<_>>();
+    assert_eq!(values, [expected], "{name}");
+}
+
 async fn assert_reply(response: Response, status: u16, expected: &str) {
     assert_eq!(response.status().as_u16(), status);
-    let headers = response.headers();
-    assert_eq!(headers["cache-control"], "no-store");
-    assert_eq!(headers["x-content-type-options"], "nosniff");
-    assert_eq!(headers["mcp-protocol-version"], "2025-06-18");
+    assert_header(&response, "cache-control", "no-store");
+    assert_header(&response, "x-content-type-options", "nosniff");
+    assert_header(&response, "mcp-protocol-version", "2025-06-18");
     if status == 202 {
-        assert!(!headers.contains_key("content-type"));
+        assert!(!response.headers().contains_key("content-type"));
     } else {
-        assert_eq!(headers["content-type"], "application/json");
+        assert_header(&response, "content-type", "application/json");
     }
     let bytes = to_bytes(response.into_body(), 4096).await.unwrap();
     assert_eq!(std::str::from_utf8(&bytes).unwrap(), expected);
@@ -80,7 +84,7 @@ async fn transport_refusals_keep_their_status_challenge_and_error_body() {
     let mut unauthorized = ping();
     unauthorized.headers_mut().remove(header::AUTHORIZATION);
     let response = app.clone().oneshot(unauthorized).await.unwrap();
-    assert_eq!(response.headers()["www-authenticate"], "Bearer");
+    assert_header(&response, "www-authenticate", "Bearer");
     assert_reply(
         response,
         401,
@@ -141,19 +145,29 @@ async fn transport_refusals_keep_their_status_challenge_and_error_body() {
 #[tokio::test]
 async fn rate_limit_names_the_retry_delay_and_preserves_the_http_error_shape() {
     let stub = Stub::new(true);
-    let app = stub.router();
     let ping = || client_request(&stub, rpc("ping", json!({})));
-    for _ in 0..60 {
-        assert_eq!(app.clone().oneshot(ping()).await.unwrap().status(), 200);
+    // The limiter uses std::time. Discard a stalled batch only if its window
+    // could have expired, then try once more with a fresh limiter.
+    for _ in 0..2 {
+        let app = stub.router();
+        let start = std::time::Instant::now();
+        for _ in 0..60 {
+            assert_eq!(app.clone().oneshot(ping()).await.unwrap().status(), 200);
+        }
+        let response = app.oneshot(ping()).await.unwrap();
+        if start.elapsed() >= Duration::from_secs(60) {
+            continue;
+        }
+        assert_header(&response, "retry-after", "60");
+        assert_reply(
+            response,
+            429,
+            r#"{"error":"Agent access request limit reached"}"#,
+        )
+        .await;
+        return;
     }
-    let response = app.oneshot(ping()).await.unwrap();
-    assert_eq!(response.headers()["retry-after"], "60");
-    assert_reply(
-        response,
-        429,
-        r#"{"error":"Agent access request limit reached"}"#,
-    )
-    .await;
+    panic!("neither batch of 61 pings finished inside the 60-second rate window");
 }
 
 #[tokio::test]
@@ -238,6 +252,11 @@ async fn both_mcp_routers_expose_only_the_two_pinned_post_bindings() {
     assert!(count >= 2);
     assert_eq!(route_services(actual.clone()), count);
 
+    let sibling = HttpRequest::post("/api/v1/other")
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(actual.clone().oneshot(sibling).await.unwrap().status(), 404);
+
     for (path, status) in [("/api/v1/mcp", 501), ("/api/v1/agent-tools", 401)] {
         let post = HttpRequest::post(path).body(Body::empty()).unwrap();
         assert_eq!(
@@ -248,6 +267,6 @@ async fn both_mcp_routers_expose_only_the_two_pinned_post_bindings() {
         let get = HttpRequest::get(path).body(Body::empty()).unwrap();
         let response = actual.clone().oneshot(get).await.unwrap();
         assert_eq!(response.status(), 405, "{path}");
-        assert_eq!(response.headers()["allow"], "POST", "{path}");
+        assert_header(&response, "allow", "POST");
     }
 }

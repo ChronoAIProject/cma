@@ -1,5 +1,5 @@
 use super::*;
-use crate::responses::{retrieve, OutputMessage, OutputText};
+use crate::responses::retrieve;
 use crate::rest::agents_tests::{conversation_fixture, seeded_agent};
 use layer2_core::sandbox::AgentLiveFragment;
 use layer2_core::sandbox::{AgentStatus, AgentUpdateRecorder, DurableAgentUpdateRecorder};
@@ -54,18 +54,9 @@ fn fragment(agent: &Agent, after_seq: u64, kind: AgentLiveFragmentKind) -> Agent
 
 fn response(agent: &Agent, text: &str) -> crate::responses::ResponseObject {
     let mut response = retrieve::empty(&crate::agent_page::AgentPageOrigin::test(), agent, 3);
-    response.output.push(OutputMessage {
-        id: retrieve::output_id(&agent.id, 3, 0),
-        kind: "message",
-        status: "completed",
-        role: "assistant",
-        content: vec![OutputText {
-            kind: "output_text",
-            text: text.into(),
-            annotations: vec![],
-            logprobs: vec![],
-        }],
-    });
+    response
+        .output
+        .push(retrieve::output_message(agent, 3, 0, text));
     response
 }
 
