@@ -12,7 +12,7 @@ import {
   useState,
 } from 'react';
 import { useControllerMode } from './controllerMode';
-import { agentReadRetryAt, errorMessage, streamNotice } from './controllerError';
+import { errorMessage, streamNotice } from './controllerError';
 import { CommandKeys, type CmaWebClient } from '../api/client';
 import type { AgentDetail } from '../api/types';
 import { accessCheckedInputAvailability, useSandboxInput } from './sandboxInput';
@@ -145,12 +145,10 @@ export function useAgentController(
   const detail = state.status === 'ready' ? state.detail : undefined;
   useAgentSummary(agentId, detail, summary, setState);
   const reload = useCallback(() => {
-    if (agentReadRetryAt(stateRef.current) > Date.now()) return;
     // An explicit retry requires fresh history even when navigation warmed the Agent.
     if (agentId !== undefined) discardOpeningReads(client, agentId);
-    setActionError(undefined);
-    live.reload();
-  }, [client, agentId, live, stateRef, setActionError]);
+    if (live.reload()) setActionError(undefined);
+  }, [client, agentId, live, setActionError]);
   const historyUnavailable =
     state.status === 'ready' && state.detail.id === agentId && state.historyUnavailable === true;
   const historyLoading =

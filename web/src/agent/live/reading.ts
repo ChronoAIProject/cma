@@ -167,7 +167,8 @@ export class Reading {
 
   /**
    * Reads the conversation again as if nothing were known of it. What is on the screen stays there
-   * until something new can take its place. Does nothing while the server wants to be left alone.
+   * until something new can take its place. While the server wants to be left alone it does nothing
+   * and answers `false`.
    */
   reload(): boolean {
     const state = this.owner.state();

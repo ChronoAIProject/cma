@@ -126,7 +126,7 @@ export class LiveAgent {
   }
 
   /** Reads the conversation from nothing. What is on the screen stays until there is new text. */
-  readonly reload = () => this.reading?.reload();
+  readonly reload = () => this.reading?.reload() ?? false;
 
   /** A restart was accepted. Nobody can ask for another one before the new details are here. */
   readonly restarted = () => this.reading?.restarted();
