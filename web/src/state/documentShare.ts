@@ -1,4 +1,5 @@
-import { parseRoute } from '../routing/routes';
+import { router } from '../routing/router';
+import { readSearch } from '../routing/routes';
 import { documentShareHandoffPrefix } from './persisted';
 import {
   handoffGeneration,
@@ -11,15 +12,15 @@ import {
 export { validDocumentShareToken };
 
 function fragmentToken(id: string): string | undefined {
-  const route = parseRoute(window.location.pathname);
+  const at = router.location();
+  const { route } = at.visit;
   if (route.kind !== 'document' || route.documentId !== id) return undefined;
-  const value = new URLSearchParams(window.location.hash.slice(1)).get('token');
+  const value = new URLSearchParams(readSearch('document', at).hash).get('token');
   return validDocumentShareToken(value) ? value : undefined;
 }
 
 function clearFragment() {
-  const { pathname, search } = window.location;
-  window.history.replaceState(window.history.state, '', pathname + search);
+  if (!router.removeHash()) throw new Error('The browser kept the share token in the address.');
 }
 
 /** Put fresh link authority in tab storage before leaving for sign-in. */

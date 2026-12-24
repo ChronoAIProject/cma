@@ -1,6 +1,7 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
+import { router } from '../routing/router';
 import { MessageContent } from './MessageContent';
 
 afterEach(() => vi.restoreAllMocks());
@@ -151,15 +152,8 @@ it.each([false, true])(
 it('opens same-origin document links within the SPA and keeps their fragment authority', () => {
   const id = `doc_${'a'.repeat(32)}`;
   const token = 'b'.repeat(64);
-  const changed = vi.fn((event: Event) => event.preventDefault());
-  const push = vi.spyOn(window.history, 'pushState');
-  window.addEventListener('cma:route-request', changed);
+  const open = vi.spyOn(router, 'open').mockImplementation(() => {});
   render(<MessageContent content={`[Document](/artifacts/${id}#token=${token})`} />);
   screen.getByRole('link', { name: 'Document' }).click();
-  expect(push).not.toHaveBeenCalled();
-  expect(changed).toHaveBeenCalledOnce();
-  expect((changed.mock.calls[0]![0] as CustomEvent<string>).detail).toBe(
-    `/artifacts/${id}#token=${token}`,
-  );
-  window.removeEventListener('cma:route-request', changed);
+  expect(open).toHaveBeenCalledExactlyOnceWith(`/artifacts/${id}#token=${token}`);
 });

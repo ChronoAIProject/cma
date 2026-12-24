@@ -155,12 +155,12 @@ it('shows one setting card per item and keeps one draft without a prompt between
   const field = screen.getByLabelText('Visitor Sandboxes', { selector: 'input' });
   fireEvent.change(field, { target: { value: '3' } });
 
-  const next = settingsItemHref('auto_pause');
+  const next = settingsItemHref('auto_pause', window.location);
   expect(needsNavigationConfirmation({ url: next, state: null })).toBe(false);
   expect(needsNavigationConfirmation({ url: '/docs', state: null })).toBe(true);
   act(() => {
     window.history.pushState(null, '', next);
-    window.dispatchEvent(new Event('cma:navigate'));
+    window.dispatchEvent(new PopStateEvent('popstate'));
   });
   expect(screen.getByRole('link', { name: 'Automatic Pause', current: 'page' })).toBeVisible();
   expect(cardTitles()).toEqual(['Automatic pause', 'Idle Sandbox operations']);

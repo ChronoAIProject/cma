@@ -1,10 +1,10 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { useLayoutEffect } from 'react';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { replaceLibraryFilters, useLibraryFilters } from '../documents/libraryHistory';
-import { useOperationsTab } from '../operator/useOperationsTab';
+import { useLibraryFilters } from '../documents/useLibraryFilters';
+import { useOperationsTab, type OperationsTab } from '../operator/useOperationsTab';
 import { useSandboxPageNavigation } from '../sandbox/useSandboxPageNavigation';
-import { useUsageSelection } from '../state/usageSelection';
+import { useUsageSelection } from '../usage/useUsageSelection';
 import { resolveTabSelection } from '../ui/Tabs';
 import { useUnsavedFormNavigation } from '../ui/forms/useUnsavedFormNavigation';
 import { defaultSelection, type Selection } from '../usage/metrics/model';
@@ -69,18 +69,18 @@ function Operations() {
   const tab = selected === 'activity' ? selected : resolveTabSelection(selected, tabs, tabs);
   useReport('operations', {
     state: { tab, ...(tab === 'settings' && { section, item }), ...chosen(selection) },
-    change: (next: string | Partial<Selection>) =>
+    change: (next: OperationsTab | Partial<Selection>) =>
       typeof next === 'string' ? selectTab(next) : select({ ...selection, ...next }),
   });
   return null;
 }
 
 function Library({ viewer }: { readonly viewer: string }) {
-  const { scope, query } = useLibraryFilters(viewer);
+  const [{ scope, query }, replace] = useLibraryFilters(viewer);
   useReport('library', {
     state: { scope, query },
     change: (next: Partial<{ scope: 'all' | 'owned' | 'shared'; query: string }>) =>
-      replaceLibraryFilters(viewer, { scope, query, ...next }),
+      replace({ scope, query, ...next }),
   });
   return null;
 }
@@ -229,7 +229,7 @@ const OPENED: readonly (readonly [at: string, read: State, left?: string])[] = [
     `${settings}&section=nothing&item=nothing`,
     { tab: 'settings', section: 'service-configuration' },
   ],
-  [`${settings}&section=`, { tab: 'settings', section: 'service-configuration' }],
+  [`${settings}&section=`, { tab: 'settings', section: 'warm-pools' }],
   [
     `${settings}&section=sandbox-limits&item=cloud_metering`,
     { tab: 'settings', section: 'sandbox-limits' },
@@ -481,4 +481,25 @@ it('keeps the Sandbox tab and the artifact filters behind Your usage', async () 
   expect(state('library')).toEqual({ scope: 'all', query: 'plan' });
   await traverse(-1);
   expect(state('library')).toEqual({ scope: 'all', query: 'plan' });
+});
+
+it.each([
+  { at: '/operations?owner=o&range=7d', read: { tab: 'sandboxes', owner: 'o', range: '7d' } },
+  {
+    at: `${settings}&section=sandbox-limits`,
+    read: { tab: 'settings', section: 'sandbox-limits' },
+  },
+])('keeps $at behind Your usage, whose filters are its own', async ({ at, read }) => {
+  const view = open(at);
+  act(() => router.navigate({ kind: 'usage' }));
+  change('usage', { range: '30d' });
+  expect([state('operations'), state('usage')]).toEqual([read, { range: '30d' }]);
+  change('operations', 'activity');
+  expect([state('operations'), address()]).toEqual([read, '/usage?range=30d']);
+  view.unmount();
+  pages = {};
+  render(<App />);
+  expect([state('operations'), state('usage')]).toEqual([read, { range: '30d' }]);
+  await traverse(-1);
+  expect([state('operations'), address()]).toEqual([read, at]);
 });

@@ -16,7 +16,8 @@ import {
   type SettingsItemId,
   type SettingsSection,
 } from './settingsSections';
-import { navigateAppPath } from '../routing/navigationGuard';
+import { router } from '../routing/router';
+import { usePageAddress } from '../routing/useRouter';
 import { WarmPools } from './WarmPools';
 import styles from './SettingsLayout.module.css';
 
@@ -31,6 +32,7 @@ export function PlatformSettingsPage({
   readonly section: SettingsSection;
   readonly item?: SettingsItemId;
 }) {
+  const address = usePageAddress('operations');
   const read = usePlatformSettings(client, section !== 'warm-pools');
   const shows = (id: SettingsItemId) => showsSettingsItem(section, item, id);
   // Reserve the full section until its initial editor read settles. Independent
@@ -39,13 +41,13 @@ export function PlatformSettingsPage({
   const links = settingsSections.map(({ id, label }) => ({
     id,
     label,
-    href: settingsSectionHref(id),
+    href: settingsSectionHref(id, address),
     children: settingsSectionItems(id)
       .filter((child) => supportsSetting(child.id, read.data?.settings))
       .map((child) => ({
         ...child,
         label: settingsLinkTitle(child.label),
-        href: settingsItemHref(child.id),
+        href: settingsItemHref(child.id, address),
       })),
   }));
   const choices = links.flatMap(({ id, label, href, children }) => [
@@ -59,7 +61,7 @@ export function PlatformSettingsPage({
           label="Platform settings sections"
           current={item ?? section}
           items={links}
-          onNavigate={navigateAppPath}
+          onNavigate={router.open}
         />
       </div>
       <div className={styles.compact}>
@@ -71,7 +73,7 @@ export function PlatformSettingsPage({
           options={choices.map(({ id, label }) => ({ value: id, label }))}
           onChange={(id) => {
             const next = choices.find((choice) => choice.id === id);
-            if (next && id !== (item ?? section)) navigateAppPath(next.href);
+            if (next && id !== (item ?? section)) router.open(next.href);
           }}
         />
       </div>

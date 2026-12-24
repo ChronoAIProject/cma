@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest';
 import { useLayoutEffect } from 'react';
 import { DocumentNavigationGuard } from '../documents/DocumentNavigationGuard';
-import { navigateAppPath } from './navigationGuard';
+import { router as appRouter } from './router';
 import type { AppRouter } from './routes';
 import { useAppRouter } from './useRouter';
 
@@ -61,7 +61,7 @@ it('keeps one pending target and commits exactly one confirmed navigation', () =
   act(() => {
     router.navigate({ kind: 'artifacts' });
     router.navigate({ kind: 'docs' });
-    navigateAppPath(`/artifacts/doc_${'b'.repeat(32)}`);
+    appRouter.open(`/artifacts/doc_${'b'.repeat(32)}`);
   });
   expect(screen.getAllByRole('dialog')).toHaveLength(1);
   expect(push).not.toHaveBeenCalled();
@@ -138,16 +138,16 @@ it('restores a multi-entry traversal before asking and cancels another Back whil
 it('uses the browser entry index to restore an older unindexed entry without replacing it', async () => {
   vi.stubGlobal('navigation', {
     get currentEntry() {
-      return { index: history.state?.nativeIndex ?? history.state?.cmaNavigation?.index ?? 0 };
+      // The unindexed legacy entry is one browser slot before the indexed app entry.
+      return {
+        index: history.state?.nativeIndex ?? (history.state?.cmaNavigation?.index ?? 0) + 1,
+      };
     },
   });
   history.replaceState({ nativeIndex: 0, legacy: 'preserved' }, '', '/docs');
   history.pushState(null, '', '/artifacts');
   render(<Harness />);
   act(() => router.navigate({ kind: 'document', documentId: id }));
-  // The unindexed legacy entry is one browser slot before the indexed app entry.
-  history.replaceState({ ...history.state, nativeIndex: 2 }, '');
-  act(() => window.dispatchEvent(new Event('cma:protect-navigation')));
   act(() => history.go(-2));
   await screen.findByRole('dialog');
   expect(location.pathname).toBe(path);

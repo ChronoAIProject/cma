@@ -5,16 +5,10 @@ import {
   saveHistoryHandoff,
 } from '../state/historyHandoff';
 import { tabRecoveryScope } from '../state/recoveryScope';
+import { browserHistoryIndex } from './browserHistory';
 import { retainTaskPrefill, taskPrefillLanding } from './taskPrefill';
 
 const handoffParameter = 'cmaHistoryDocument';
-
-export function browserHistoryIndex(): number | undefined {
-  const navigation = (window as Window & { navigation?: { currentEntry?: { index: number } } })
-    .navigation;
-  const index = navigation?.currentEntry?.index;
-  return index !== undefined && index >= 0 ? index : undefined;
-}
 
 function matchingHandoff(url: URL, id: string) {
   const snapshot = readHistoryHandoff(id);

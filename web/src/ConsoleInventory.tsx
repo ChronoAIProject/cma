@@ -3,13 +3,9 @@ import { AgentInventory, readInventoryView, type InventoryView } from './resourc
 import { UnavailableView } from './ConsoleViews';
 import { useResourceAuthority } from './data/resourceQuery';
 import type { ResourceViewsClient } from './resources/client';
-import {
-  rememberInventoryVisit,
-  inventoryEntry,
-  inventoryOwner,
-  inventoryArrival,
-  readCurrentInventoryVisit,
-} from './routing/inventoryVisit';
+import { inventoryOwner } from './routing/inventoryVisit';
+import { router } from './routing/router';
+import { useVisitState } from './routing/useRouter';
 import { RouteNavigationContext } from './routing/RouteNavigation';
 import { routePath, type AppRoute, type AppRouter } from './routing/routes';
 import { scopeValue } from './resources/scope';
@@ -34,13 +30,10 @@ export function ConsoleInventory({
   const { subject, epoch, enabled, session } = useResourceAuthority();
   const recovery = tabRecoveryScope();
   const owner = recovery && inventoryOwner(subject, recovery);
-  const arrival = inventoryArrival(route);
-  const pendingEntry =
-    foreground &&
-    arrival !== undefined &&
-    (!arrival.active ||
-      (window.location.pathname === path &&
-        (!arrival.entry || arrival.entry !== inventoryEntry(path))));
+  const [saved] = useVisitState('inventory', owner);
+  const visit = router.visitNumber(route);
+  const active = router.visit().route === route;
+  const pendingEntry = foreground && visit !== undefined && !active;
   const [retained, setRetained] = useState<{
     route: InventoryRoute;
     subject: string | undefined;
@@ -63,7 +56,7 @@ export function ConsoleInventory({
       subject,
       epoch,
       recovery,
-      view: readInventoryView(owner && readCurrentInventoryVisit(path, arrival, owner)),
+      view: readInventoryView(active ? saved : undefined),
     });
 
   if (client === undefined)
@@ -82,19 +75,20 @@ export function ConsoleInventory({
       visit={
         current && {
           view: current.view,
-          arrival: arrival?.sequence,
+          arrival: visit,
           onChange: (view) => {
             if (!foreground) return;
             setRetained({ ...current, view });
-            if (!enabled || session?.aborted || !arrival?.active || !arrival.entry) return;
+            if (!enabled || session?.aborted) return;
+            // The account can change, or become readable again, without a new render.
             const scope = inventoryOwner(subject);
             if (
-              !scope ||
-              scope.owner !== (current.recovery?.owner ?? subject) ||
-              scope.signOutNotice !== current.recovery?.signOutNotice
+              scope &&
+              scope.owner === (current.recovery?.owner ?? subject) &&
+              scope.signOutNotice === current.recovery?.signOutNotice &&
+              !router.setVisitState('inventory', route, scope, view)
             )
-              return;
-            rememberInventoryVisit({ path, entry: arrival.entry, scope, selection: view });
+              console.warn('Could not save the Agent inventory visit.');
           },
         }
       }

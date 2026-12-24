@@ -14,3 +14,8 @@ export function choice<const Value extends string>(
     write: (value) => (value === initial ? '' : value),
   };
 }
+
+/** Free text, cut where the page would. */
+export function text(max = Infinity): Param<string> {
+  return { read: (raw) => (raw ?? '').slice(0, max), write: (value) => value };
+}

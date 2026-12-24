@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { navigateAppPath } from '../routing/navigationGuard';
+import { router } from '../routing/router';
 import { routePath, type AppRoute, type DocsView } from '../routing/routes';
 import './DocsLink.css';
 
@@ -25,7 +25,7 @@ export function DocsLink({
           return;
         event.preventDefault();
         if (onNavigate) onNavigate(route);
-        else navigateAppPath(href);
+        else router.open(href);
       }}
     >
       {children}
