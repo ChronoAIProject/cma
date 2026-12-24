@@ -1,0 +1,100 @@
+import {
+  ApiError,
+  CredentialError,
+  ProtocolError,
+  TransportError,
+  ValidationError,
+} from '@cma/client';
+import { expect, it } from 'vitest';
+import { FundingDispatchDenied } from '../data/fundingDispatchDenied';
+import { fundingRefusal } from '../test/sandboxFunding';
+import { commandAnswer, type CommandAnswer } from './commandAnswer';
+
+const problem = (status: number, code?: string) => new ApiError(status, 'Problem', code);
+
+/** The answer without an earlier attempt, and with an unanswered one. */
+type Row = readonly [error: unknown, none: CommandAnswer, unanswered: CommandAnswer];
+
+const always = (answer: CommandAnswer, ...errors: readonly unknown[]): readonly Row[] =>
+  errors.map((error) => [error, answer, answer]);
+
+const rows: readonly Row[] = [
+  // The server looked up the key first, or the content itself is wrong.
+  ...always(
+    'refused',
+    problem(400, 'invalid_request'),
+    problem(413, 'request_too_large'),
+    problem(422, 'invalid_response_input'),
+    problem(422, 'capability_unsupported'),
+    problem(422),
+    problem(409, 'agent_command_not_admissible'),
+    problem(409, 'agent_not_ready'),
+    problem(409, 'queued_input_not_admitted'),
+    problem(409, 'queued_response_cancellation_not_admitted'),
+    problem(409, 'response_control_not_admitted'),
+    problem(409, 'response_interrupt_not_admitted'),
+    problem(409, 'sandbox_not_ready'),
+    problem(409, 'workspace_name_conflict'),
+    problem(429, 'agent_limit_reached'),
+    problem(429, 'sandbox_limit_reached'),
+    problem(429, 'workspace_limit_reached'),
+    problem(503, 'admission_paused'),
+    problem(503, 'sandbox_capacity_unavailable'),
+    problem(503, 'session_capacity_unavailable'),
+  ),
+  // This attempt was refused before the server looked for an earlier one.
+  ...[
+    problem(401, 'session_renewal_required'),
+    problem(402, 'owner_budget_exhausted'),
+    fundingRefusal(402),
+    problem(403, 'forbidden'),
+    problem(404, 'agent_not_found'),
+    problem(410, 'partition_agent_missing'),
+    problem(422, 'model_mismatch'),
+    problem(429, 'rate_limited'),
+    // The browser never sent it.
+    new CredentialError('missing'),
+    new FundingDispatchDenied(),
+    new ValidationError('invalid'),
+  ].map((error): Row => [error, 'refused', 'uncertain']),
+  ...always(
+    'uncertain',
+    problem(408),
+    problem(409, 'idempotency_in_flight'),
+    problem(409, 'agent_operation_in_flight'),
+    problem(409, 'some_new_code'),
+    problem(409),
+    problem(500),
+    problem(502),
+    problem(503, 'store_failed'),
+    problem(503, 'agent_owner_unavailable'),
+    problem(503, 'agent_command_unavailable'),
+    fundingRefusal(503),
+    problem(504),
+    new TransportError('offline'),
+    new ProtocolError('unreadable'),
+    new DOMException('Stopped', 'AbortError'),
+    new Error('unexpected'),
+    undefined,
+  ),
+  // Routes disagree on the status of these codes, so the code decides.
+  ...always(
+    'key-taken',
+    problem(409, 'idempotency_key_reused'),
+    problem(422, 'idempotency_key_reused'),
+    problem(409, 'agent_command_key_conflict'),
+    problem(422, 'agent_command_key_conflict'),
+    problem(409, 'idempotency_recovery_required'),
+  ),
+];
+
+const cases = rows.map(([error, none, unanswered]) => {
+  const { name, status, code } = (error ?? {}) as Partial<ApiError>;
+  const title = [name ?? 'nothing', status, code].filter(Boolean).join(' ');
+  return { title, error, none, unanswered };
+});
+
+it.each(cases)('$title is $none, and $unanswered after a lost answer', (row) => {
+  expect(commandAnswer(row.error, 'none')).toBe(row.none);
+  expect(commandAnswer(row.error, 'unanswered')).toBe(row.unanswered);
+});
