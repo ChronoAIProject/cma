@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import type { SandboxStatus } from '../api/types';
-import type { StatusTone } from '../vocabulary/status';
-import { sandboxStatusPresentation } from './presentation';
+import type { StatusTone } from './status';
+import { sandboxStatusPresentation } from './sandboxStatus';
 
 const cases = [
   ['provisioning', 'Starting', 'active'],

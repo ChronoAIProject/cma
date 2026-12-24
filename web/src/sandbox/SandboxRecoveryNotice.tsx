@@ -8,7 +8,7 @@ import { lifecycleStageCopy, sandboxProgressCopy } from '../vocabulary/sandboxPr
 import {
   sandboxCurrentOperationResult,
   sandboxHasParkedRuntimeUpdate,
-} from './parkedRuntimeUpdate';
+} from '../vocabulary/parkedRuntimeUpdate';
 import { useRecoveryCompletion } from './useRecoveryCompletion';
 
 function interruptionReason(sandbox: SandboxDetail): string | undefined {

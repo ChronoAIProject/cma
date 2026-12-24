@@ -4,7 +4,7 @@ import type { AppRoute } from '../routing/routes';
 import { currentSandboxReadVersion, sandboxLifecycleRead } from '../data/resourceAccess';
 import { readOnce, useReadRuntime, watchRead, type ReadObservation } from '../data/readScheduler';
 import { publishToast, invalidateToasts } from '../state/toasts';
-import { sandboxHasParkedRuntimeUpdate } from './parkedRuntimeUpdate';
+import { sandboxHasParkedRuntimeUpdate } from '../vocabulary/parkedRuntimeUpdate';
 import type { SandboxActionRequest } from './sandboxActionRequest';
 
 export function useSandboxActionObservation(

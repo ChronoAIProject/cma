@@ -1,7 +1,10 @@
 import { useId, useState } from 'react';
 import type { AdminSandboxDetail, SandboxEvent } from '@cma/client';
 import { runtimeUpdate, sandboxLifecycle } from '../api/rest/hierarchy';
-import { sandboxStatusPresentation, type SandboxStatusObservation } from '../sandbox/presentation';
+import {
+  sandboxStatusPresentation,
+  type SandboxStatusObservation,
+} from '../vocabulary/sandboxStatus';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';

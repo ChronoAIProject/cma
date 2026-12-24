@@ -3,8 +3,8 @@ import { sandboxCheckpointCaptureHeld } from './lifecycle';
 import {
   sandboxCurrentOperationResult,
   sandboxHasParkedRuntimeUpdate,
-} from './parkedRuntimeUpdate';
-export { sandboxHasParkedRuntimeUpdate } from './parkedRuntimeUpdate';
+} from '../vocabulary/parkedRuntimeUpdate';
+export { sandboxHasParkedRuntimeUpdate } from '../vocabulary/parkedRuntimeUpdate';
 
 const CHECKING = 'Checking the current Sandbox status.';
 const WAIT = 'Wait for the current Sandbox operation to finish.';

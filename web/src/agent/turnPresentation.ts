@@ -1,6 +1,6 @@
 import type { AgentStatus } from '../api/types';
 import { sandboxChildStatus } from '../sandbox/lifecycle';
-import type { SandboxStatusObservation } from '../sandbox/presentation';
+import type { SandboxStatusObservation } from '../vocabulary/sandboxStatus';
 import { currentExternalApproval } from './externalApproval';
 import type { ConversationState } from './model';
 import type { StopDisplay } from './transport/stopPresentation';

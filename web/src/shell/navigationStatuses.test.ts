@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import type { SandboxLifecycle, SandboxStatus } from '../api/types';
 import { parkedRuntimeResultFixture, sandboxFixture } from '../test/hierarchy';
-import { sandboxStatusPresentation } from '../sandbox/presentation';
+import { sandboxStatusPresentation } from '../vocabulary/sandboxStatus';
 import { sandboxNavigation } from './navigationStatuses';
 
 const statuses = {

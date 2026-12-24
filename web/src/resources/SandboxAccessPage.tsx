@@ -19,7 +19,7 @@ import { Section } from '../ui/Section';
 import { ResourceLink } from './ResourceLink';
 import { StatusBadge } from '../ui/Badge';
 import { useDocumentTitle } from '../ui/useDocumentTitle';
-import { sandboxStatusPresentation } from '../sandbox/presentation';
+import { sandboxStatusPresentation } from '../vocabulary/sandboxStatus';
 import { environmentName } from '../sandbox/environmentDisplay';
 import { accessibleSandboxObservation } from './HierarchyTree';
 import { useAccessibleSandbox } from '../data/resourceAccess';

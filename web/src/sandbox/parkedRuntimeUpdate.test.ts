@@ -5,11 +5,11 @@ import { sandboxFixture, workspaceFixture } from '../test/hierarchy';
 import type { SandboxDetail, SandboxStatus } from '../api/types';
 import { sandboxLifecycle as decodeLifecycle } from '../api-client/instances/lifecycle';
 import { sandboxLifecycle as presentLifecycle } from '../api/rest/hierarchy';
-import { sandboxHasParkedRuntimeUpdate } from './parkedRuntimeUpdate';
+import { sandboxHasParkedRuntimeUpdate } from '../vocabulary/parkedRuntimeUpdate';
 import { sandboxDeletionReason } from './deletionEligibility';
 import { taskPresentation } from '../shell/taskPresentation';
 import { sandboxNavigation } from '../shell/navigationStatuses';
-import { sandboxStatusPresentation } from './presentation';
+import { sandboxStatusPresentation } from '../vocabulary/sandboxStatus';
 import { sandboxChildrenAvailable, sandboxRefreshDelay } from './lifecycle';
 
 function parkedRuntimeResultFixture(status: 'active' | 'paused' = 'active'): SandboxDetail {

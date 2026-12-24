@@ -9,8 +9,8 @@ import {
   sandboxChildStatus,
   sandboxCheckpointCaptureHeld,
 } from '../sandbox/lifecycle';
-import { sandboxStatusPresentation } from '../sandbox/presentation';
-import { sandboxHasParkedRuntimeUpdate } from '../sandbox/parkedRuntimeUpdate';
+import { sandboxStatusPresentation } from '../vocabulary/sandboxStatus';
+import { sandboxHasParkedRuntimeUpdate } from '../vocabulary/parkedRuntimeUpdate';
 import { taskPresentation } from './taskPresentation';
 import { toneDot } from '../ui/Badge';
 import {

@@ -1,4 +1,4 @@
-import { sandboxStatusPresentation } from '../sandbox/presentation';
+import { sandboxStatusPresentation } from './sandboxStatus';
 import type { SandboxLifecycle, SandboxDetail } from '../api/types';
 import { environmentParkedWord } from './status';
 

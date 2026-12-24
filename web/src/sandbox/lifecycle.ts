@@ -1,9 +1,12 @@
 import type { AgentStatus, SandboxLifecycle, SandboxSummary, WorkspaceStatus } from '../api/types';
-import { sandboxStatusPresentation, type SandboxStatusObservation } from './presentation';
+import {
+  sandboxStatusPresentation,
+  type SandboxStatusObservation,
+} from '../vocabulary/sandboxStatus';
 import {
   sandboxCurrentOperationResult,
   sandboxHasParkedRuntimeUpdate,
-} from './parkedRuntimeUpdate';
+} from '../vocabulary/parkedRuntimeUpdate';
 
 export function transitionRefreshDelay(startedAt: number): number {
   return Date.now() - startedAt < 10_000 ? 250 : 1500;

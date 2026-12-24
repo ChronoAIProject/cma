@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { SandboxDetail } from '../api/types';
-import { sandboxHasParkedRuntimeUpdate } from './parkedRuntimeUpdate';
+import { sandboxHasParkedRuntimeUpdate } from '../vocabulary/parkedRuntimeUpdate';
 
 interface RecoveryObservation {
   readonly sandboxId: string;

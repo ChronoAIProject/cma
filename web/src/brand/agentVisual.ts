@@ -5,7 +5,10 @@ import type { ConversationState } from '../agent/model';
 import { recordedTurnActivity } from '../agent/ThinkingProgress';
 import { acceptanceForTurn, taskAcceptanceReason } from '../agent/taskAcceptance';
 import { sandboxChildStatus } from '../sandbox/lifecycle';
-import { sandboxStatusPresentation, type SandboxStatusObservation } from '../sandbox/presentation';
+import {
+  sandboxStatusPresentation,
+  type SandboxStatusObservation,
+} from '../vocabulary/sandboxStatus';
 import { taskWords, type TaskStatus } from '../shell/taskStatus';
 
 export type AgentVisualAction =

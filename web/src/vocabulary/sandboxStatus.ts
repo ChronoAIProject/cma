@@ -1,5 +1,5 @@
 import type { SandboxLifecycle, SandboxStatus } from '../api/types';
-import { environmentParkedWord, environmentStatusWord, statusTone } from '../vocabulary/status';
+import { environmentParkedWord, environmentStatusWord, statusTone } from './status';
 import {
   sandboxHasParkedRuntimeUpdate,
   type SandboxRuntimeObservation,
