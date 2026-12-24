@@ -1,4 +1,4 @@
-import { useCommand } from '../../command';
+import { useSessionMutation } from '../../command';
 import { segment, serviceRequest } from '../../../services/client';
 import type { Channel, ChannelListItem } from '../../../services/channelTypes';
 
@@ -9,7 +9,7 @@ interface ChannelSaveInput {
 }
 
 export function useChannelSave() {
-  return useCommand<ChannelSaveInput, ChannelListItem>({
+  return useSessionMutation<ChannelSaveInput, ChannelListItem>({
     send: ({ path, method, body }, { signal, idempotencyKey }) =>
       serviceRequest<ChannelListItem>('event-gateway', path, {
         method,
@@ -21,7 +21,7 @@ export function useChannelSave() {
 }
 
 export function useChannelRecoveryCheck() {
-  return useCommand<string, Channel>({
+  return useSessionMutation<string, Channel>({
     send: (record, { signal }) =>
       serviceRequest<Channel>('event-gateway', `/v1/channel-records/${segment(record)}`, {
         signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),

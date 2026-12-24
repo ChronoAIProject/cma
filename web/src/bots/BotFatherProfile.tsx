@@ -1,4 +1,4 @@
-import { useCommand } from '../data/command';
+import { useSessionMutation } from '../data/command';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { useRef, useState } from 'react';
 import { PageHeader } from '../ui/PageHeader';
@@ -32,7 +32,7 @@ export function BotFatherProfile({
   const [confirmed, setConfirmed] = useState(false);
   const [failure, setFailure] = useState<string>();
   const submitting = useRef(false);
-  const command = useCommand({
+  const command = useSessionMutation({
     send: async (reviewed: FatherDraft, { signal }) => {
       const retain = (value: FatherReceipt) => {
         retainFatherReceipt(value);

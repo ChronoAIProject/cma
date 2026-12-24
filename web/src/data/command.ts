@@ -33,7 +33,7 @@ export function commandRequest(session?: AbortSignal) {
 }
 
 /** Each invocation owns its variables. Only TanStack retries replay them automatically. */
-export function useCommand<Input, Output>({
+export function useSessionMutation<Input, Output>({
   send,
   retry,
   invalidate,

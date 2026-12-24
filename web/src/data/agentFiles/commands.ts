@@ -1,4 +1,4 @@
-import { useCommand } from '../command';
+import { useSessionMutation } from '../command';
 
 export interface FileCommand {
   readonly action: (signal: AbortSignal) => Promise<void>;
@@ -7,7 +7,7 @@ export interface FileCommand {
 }
 
 export function useAgentFileCommand() {
-  return useCommand({
+  return useSessionMutation({
     send: ({ action, lifetime }: FileCommand, { signal }) => {
       const request = AbortSignal.any([lifetime, signal]);
       request.throwIfAborted();

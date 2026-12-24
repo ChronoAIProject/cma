@@ -1,5 +1,5 @@
 import styles from './SkillsSettings.module.css';
-import { useCommand } from '../data/command';
+import { useSessionMutation } from '../data/command';
 import { recoverFocus } from '../ui/plate';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { Alert } from '../ui/Alert';
@@ -122,7 +122,7 @@ function SkillsSettingsForm({
           ? 'No matching Ornn skills.'
           : `${entries.length} ${entries.length === 1 ? 'skill' : 'skills'} loaded`;
   const [versions, setVersions] = useState<Record<string, string>>({});
-  const installCommand = useCommand({
+  const installCommand = useSessionMutation({
     send: (skill: { id: string; version: string }, options) => {
       if (!client.installAgentSkill) throw new Error('Skill installation is unavailable.');
       return client.installAgentSkill(agentId, skill, options);
