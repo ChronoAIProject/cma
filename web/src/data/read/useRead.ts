@@ -4,11 +4,10 @@ import { useCallback, useMemo } from 'react';
 import { useReadAccount } from './account';
 import { askAgain } from './askAgain';
 import { useWithin } from './clock';
-import { lifetime, readOptions } from './options';
+import { readOptions } from './options';
 import { useProblem, type Problem } from './problem';
 import { isRefusal, useRefusals, type RefusalStatus } from './refusals';
 import { skip, type ReadInput, type ReadSpec, type Skip } from './spec';
-import { useIsRecent } from './useIsRecent';
 import { useRequested } from './useRequested';
 
 export type Reading<T> =
@@ -73,11 +72,9 @@ export function useRead<Input extends ReadInput, T>(
   const { data, failureReason, fetchStatus, isStale } = query;
   const problem = useProblem(account, read, query);
 
-  const isRecent = useIsRecent(account, queryHash, spec.freshFor, data?.at);
-  const isValid = useWithin(data?.at, data ? lifetime(spec, data) : 0);
-  const shown = isValid ? data : undefined;
+  const isRecent = useWithin(data?.at, spec.freshFor);
   const { without } = spec;
-  const stored = shown?.value;
+  const stored = data?.value;
   const value = useMemo(
     () =>
       stored !== undefined && typeof without === 'function' ? without(stored, isRefused) : stored,
@@ -103,7 +100,7 @@ export function useRead<Input extends ReadInput, T>(
         ? 'loading'
         : refusal
           ? 'refused'
-          : shown
+          : data
             ? 'ready'
             : problem
               ? 'failed'

@@ -37,8 +37,6 @@ const text = defineRead({
   partOf: 'Text.',
 });
 const count = defineRead({ name: 'test.same', freshFor: 0, read: async () => 1, partOf: 'Text.' });
-const opened = defineRead({ ...ownerOf, name: 'test.opened', freshFor: 'while open' });
-const quiet = defineRead({ ...ownerOf, name: 'test.quiet', freshFor: 0, onReturn: false });
 const patient = defineRead({
   ...ownerOf,
   name: 'test.patient',
@@ -50,12 +48,6 @@ const history = defineRead({
   freshFor: 30_000,
   read: (_client, { id }: { readonly id: string; readonly page: number }) => owner(id),
   partOf: ({ id }) => ({ bot: id }),
-});
-/** The answer is the time until which it is valid, if it is not empty. */
-const access = defineRead({
-  ...ownerOf,
-  name: 'test.access',
-  expires: { after: 55_000, at: (until) => until || null },
 });
 
 const useDetail = () => useRead(detail, 'b1');
@@ -358,72 +350,6 @@ it('cancels a request when the last component that needs it goes away', async ()
   expect(result.current).toMatchObject({ state: 'ready', value: idle });
 });
 
-it('asks again while open only when told to, if the answer counts for as long', async () => {
-  const useOpened = () => ({ reading: useRead(opened, 'b1'), reads: useReadCache() });
-  const first = open(useOpened);
-  await tick(20 * 60_000);
-  expect(first.result.current.reading).toMatchObject({ value: 'me', fresh: true });
-  const second = open(useOpened);
-  expect(second.result.current.reading).toMatchObject({ value: 'me', fresh: true });
-  await tick();
-  expect(first.result.current.reading).toMatchObject({ fresh: true });
-  first.unmount();
-  await tick();
-  expect(second.result.current.reading).toMatchObject({ value: 'me', fresh: true });
-  expect(owner).toHaveBeenCalledOnce();
-
-  owner.mockRejectedValueOnce(failure(400));
-  act(() => void second.result.current.reading.refresh());
-  await tick();
-  expect(second.result.current.reading).toMatchObject({ value: 'me', fresh: false });
-  act(() => void second.result.current.reading.refresh());
-  await tick();
-  expect(second.result.current.reading).toMatchObject({ value: 'me', fresh: true });
-  const confirmation = deferred<string>();
-  owner.mockImplementationOnce(() => confirmation.promise);
-  act(() => second.result.current.reads.accept(opened, 'b1', 'you'));
-  await tick();
-  expect(second.result.current.reading).toMatchObject({ value: 'you', fresh: false });
-  confirmation.resolve('me');
-  await tick();
-  expect(second.result.current.reading).toMatchObject({ value: 'me', fresh: true });
-  expect(owner).toHaveBeenCalledTimes(4);
-
-  second.unmount();
-  await tick();
-  const third = open(useOpened);
-  expect(third.result.current.reading).toMatchObject({ value: 'me', fresh: false });
-  await tick();
-  expect(third.result.current.reading).toMatchObject({ value: 'me', fresh: true });
-  expect(owner).toHaveBeenCalledTimes(5);
-});
-
-it('keeps an answer confirmed when one page hands it over to the next', async () => {
-  let page = 'first';
-  const { result, rerender } = open(() => [
-    useRead(opened, page === 'first' ? 'b1' : 'b2'),
-    useRead(opened, page === 'first' ? 'b2' : 'b1'),
-  ]);
-  await tick();
-  page = 'second';
-  rerender();
-  await tick();
-  expect(result.current).toMatchObject([{ fresh: true }, { fresh: true }]);
-  expect(owner).toHaveBeenCalledTimes(2);
-});
-
-it('does not ask when the user or the connection returns, if the read says so', async () => {
-  open(() => [useRead(quiet, 'b1'), useRead(polledList, 1)]);
-  await tick();
-  act(() => focusManager.setFocused(false));
-  act(() => focusManager.setFocused(true));
-  act(() => onlineManager.setOnline(false));
-  act(() => onlineManager.setOnline(true));
-  await tick();
-  expect(list.mock.calls.length).toBeGreaterThan(1);
-  expect(owner).toHaveBeenCalledOnce();
-});
-
 it('reads nothing for a skipped input, and starts when there is something to ask', async () => {
   let input: string | Skip = skip;
   const { result, rerender } = open(() => useRead(detail, input));
@@ -449,45 +375,6 @@ it('lets the last failure decide when to ask next', async () => {
   expect(owner).toHaveBeenCalledTimes(2);
   await tick(60_000);
   expect(owner).toHaveBeenCalledTimes(2);
-});
-
-it('hides an answer about access when the server does not confirm it in time', async () => {
-  owner.mockResolvedValue('');
-  const { result, unmount } = open(() => useRead(access, 'b1'));
-  await tick();
-  owner.mockRejectedValue(failure(503));
-  await tick(54_000);
-  expect(result.current).toMatchObject({ state: 'ready', value: '' });
-  await tick(1_000);
-  expect(result.current).not.toHaveProperty('value');
-  await tick(20_000);
-  expect(result.current).toMatchObject({ state: 'failed', problem: { error: { status: 503 } } });
-  owner.mockResolvedValue('');
-  act(() => void result.current.refresh());
-  await tick();
-  expect(result.current).toMatchObject({ state: 'ready' });
-
-  // Nor does it wait in the cache for somebody to open the page again.
-  unmount();
-  await tick();
-  owner.mockRejectedValue(failure(503));
-  const again = open(() => useRead(access, 'b1'));
-  expect(again.result.current.state).toBe('loading');
-});
-
-it('asks for an answer about access again by the time that the server stated', async () => {
-  owner.mockImplementation(async () => new Date(Date.now() + 20_000).toISOString());
-  const { result } = open(() => useRead(access, 'b1'));
-  await tick();
-  await tick(19_000);
-  expect(owner).toHaveBeenCalledOnce();
-  await tick(1_000);
-  expect(owner).toHaveBeenCalledTimes(2);
-  expect(result.current).toMatchObject({ state: 'ready', fresh: true });
-
-  owner.mockImplementation(async () => new Date(Date.now() - 1).toISOString());
-  await tick(21_000);
-  expect(result.current.state).toBe('failed');
 });
 
 it.each([

@@ -49,39 +49,22 @@ export type ReadInput =
 export const skip = Symbol('skip');
 export type Skip = typeof skip;
 
-/**
- * How long an answer is recent enough to act on. Milliseconds, or as long as a page shows
- * it: then only opening the read, the user or a command asks again.
- */
-export type FreshFor = number | 'while open';
-
-/** For a value that says what the account may see or do. */
-export interface Expiry<T> {
-  /** Milliseconds after its request began. */
-  readonly after: number;
-  /** The server can state an earlier time in its answer. */
-  readonly at?: (value: T) => string | null | undefined;
-}
-
 interface ReadRules<Input extends ReadInput, T> {
   /** Identifies the read in the query devtools. */
   readonly name: `${string}.${string}`;
   readonly read: (client: CmaWebClient, input: Input, signal: AbortSignal) => Promise<T>;
-  readonly freshFor: FreshFor;
+  /** Milliseconds for which an answer is recent enough to act on. */
+  readonly freshFor: number;
   /**
    * Milliseconds until the next automatic read. The value is missing if there never was one,
    * and the error if the latest attempt succeeded. A refused read is not polled.
    */
   readonly every?: (value: T | undefined, error: Error | null) => number | false;
-  /** Set to false to not read again when the user returns to the tab or the connection returns. */
-  readonly onReturn?: false;
   /**
    * The value without the resources that are refused. If the value can never name one,
    * a sentence that says why.
    */
   readonly without?: ((value: T, isRefused: IsRefused) => T) | string;
-  /** Hide the value unless the server confirms it in time, and forget it when its page closes. */
-  readonly expires?: Expiry<T>;
   /** Report the first failure instead of retrying it. */
   readonly retry?: false;
 }

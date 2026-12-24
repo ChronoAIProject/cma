@@ -18,7 +18,6 @@ import {
   tick,
   type Bot,
 } from './read.test-support';
-import { useOutcomes } from './useOutcomes';
 import { useRead } from './useRead';
 import { useReadCache } from './useReadCache';
 
@@ -168,49 +167,4 @@ it('does not report success for a refresh that another update has cancelled', as
   act(() => result.current.reads.accept(detail, 'b1', busy));
   await tick(20_000);
   expect(answered).toBe(false);
-});
-
-it('tells a part of the app that asks for nothing what the reads of others brought', async () => {
-  const seen: unknown[] = [];
-  const watcher = open(() =>
-    useOutcomes(detail, (resource) => {
-      const begun = get.mock.calls.length;
-      return (outcome) => seen.push({ resource, begun, ...outcome });
-    }),
-  );
-  const { result } = open(usePage);
-  await tick();
-  const resource = { bot: 'b1' };
-  expect(seen).toEqual([{ resource, begun: 0, value: idle }]);
-  get.mockRejectedValue(failure(404));
-  act(() => void result.current.detail.refresh());
-  await tick();
-  expect(seen).toHaveLength(2);
-  expect(seen[1]).toMatchObject({ resource, begun: 1, error: { status: 404 } });
-
-  // What a command shows is no outcome, but the read that follows it is.
-  get.mockImplementation(() => new Promise(() => undefined));
-  act(() => result.current.reads.accept(detail, 'b1', busy));
-  await tick();
-  expect(seen).toHaveLength(2);
-  get.mockResolvedValue(busy);
-  act(() => result.current.reads.refresh(detail));
-  await tick();
-  expect(seen).toHaveLength(3);
-  expect(seen[2]).toMatchObject({ value: busy });
-
-  watcher.unmount();
-  act(() => result.current.reads.refresh(detail));
-  await tick();
-  expect(seen).toHaveLength(3);
-});
-
-it('follows reads that start together with the part of the app that watches them', async () => {
-  const seen: unknown[] = [];
-  open(() => {
-    useOutcomes(detail, () => (outcome) => seen.push(outcome));
-    return useRead(detail, 'b1');
-  });
-  await tick();
-  expect(seen).toEqual([{ value: idle }]);
 });
