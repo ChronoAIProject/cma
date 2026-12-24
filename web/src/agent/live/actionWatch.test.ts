@@ -69,6 +69,7 @@ function prepare(command: typeof cancel | typeof steer = cancel, answered = true
     commands: () => ({ status, findStop }),
     running: () => now.running,
     undelivered: () => [],
+    messages: () => [],
     requesting: () => now.requesting,
     report: vi.fn<ActionOwner['report']>(),
     beginCheck: vi.fn<ActionOwner['beginCheck']>(() => ended),

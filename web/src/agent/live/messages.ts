@@ -133,6 +133,12 @@ export class AgentMessages {
     this.sent.showList(rows);
   }
 
+  /** The commands whose message needs a look by the owner. */
+  showReviews(commandIds: readonly string[]) {
+    for (const commandId of commandIds)
+      this.store.report({ type: 'observed', commandId, notice: 'review' });
+  }
+
   /** What waits now is in the list, and only the rest has to be asked for. */
   private accepted() {
     if (this.list) this.list.refresh();

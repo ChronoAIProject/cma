@@ -11,6 +11,7 @@ import { stopHindrance } from '../controlReadiness';
 import { retainTerminalProjections } from '../transport/terminalTiming';
 import { ActionWatch, type ActionProblem } from './actionWatch';
 import type { StreamState } from './following';
+import type { Input, InputBlock, InputMessage } from './input';
 import { notPrepared, type PreparationView, type ReadSandboxEvents } from './preparation';
 import { Reading, type Access, type Connect } from './reading';
 import { unopened, type Ready } from './readyState';
@@ -29,6 +30,7 @@ import {
   type StopState,
   type StopTarget,
 } from './stop';
+import { Writing, type WritingPage } from './writing';
 
 export interface StreamView {
   readonly state: StreamState;
@@ -56,6 +58,10 @@ export interface LiveAgentSnapshot {
   /** When the paused Sandbox went on, if the stream has said so. */
   readonly resumedAt?: string;
   readonly preparation: PreparationView;
+  /** The messages of this tab and those that wait. Nothing can be sent before a page has opened. */
+  readonly input: Input;
+  /** The list of the messages that wait may be out of date. */
+  readonly listUnreadable: boolean;
 }
 
 /** What is known when a request about Stop ends. */
@@ -93,6 +99,9 @@ export class LiveAgent {
   private readonly listeners = new Set<() => void>();
   private readonly reading?: Reading;
   private readonly actions?: ActionWatch;
+  private readonly writing: Writing;
+  /** Ends the Stop of a message that is on its way. */
+  private interrupting?: { readonly target: StopTarget; readonly end?: (end: StopEnd) => void };
   /** The number of the last account for which the actions were asked for. */
   private epoch?: number;
 
@@ -103,6 +112,17 @@ export class LiveAgent {
     connect: Connect,
     readSandboxEvents: ReadSandboxEvents,
   ) {
+    this.writing = new Writing(id ?? '', {
+      state: () => this.held.state,
+      answer: () => this.reading?.answer(),
+      catchUp: (signal) => this.catchUp(signal),
+      stopping: () => {
+        const { request } = this.facts;
+        return request.phase === 'sending' && !request.withMessage;
+      },
+      changed: () => this.messagesChanged(),
+      identityChanged: (error) => this.identityChanged(error),
+    });
     this.held = {
       state: initial,
       stop: stopState(this.facts),
@@ -110,19 +130,26 @@ export class LiveAgent {
       reconnects: 0,
       renewals: 0,
       preparation: notPrepared,
+      input: this.writing.input,
+      listUnreadable: false,
     };
     if (id === undefined) return;
     this.reading = new Reading(id, connect, readSandboxEvents, {
       state: () => this.held.state,
       update: this.update,
       stream: (state, refusal) => this.publish({ stream: { state, refusal } }),
-      reconnected: () => this.publish({ reconnects: this.held.reconnects + 1 }),
+      reconnected: () => {
+        this.publish({ reconnects: this.held.reconnects + 1 });
+        this.writing.refreshList();
+      },
       resumed: (resumedAt) => this.publish({ resumedAt }),
       preparation: (preparation) => this.publish({ preparation }),
+      connected: (connected) => this.writing.connect(connected),
     });
     this.actions = new ActionWatch({
       state: () => this.held.state,
       commands: () => this.reading?.commands,
+      messages: () => this.writing.input.messages,
       running: () => this.running,
       undelivered: () => this.facts.undelivered,
       requesting: () => this.request !== undefined && !this.request.automatic,
@@ -152,6 +179,7 @@ export class LiveAgent {
     return () => {
       this.reading?.close();
       this.actions?.close();
+      this.writing.permit(undefined);
       this.open = false;
       this.watchTime();
     };
@@ -165,6 +193,7 @@ export class LiveAgent {
     this.checkReading(this.held.state);
     this.publish({});
     this.reading?.permit(access?.hidden ? undefined : access);
+    this.writing.permit(access);
     if (!access || access.hidden || access.checking) {
       this.actions?.permit(false);
       return;
@@ -200,6 +229,30 @@ export class LiveAgent {
     if (this.open) this.actions?.changed();
   };
 
+  /** A page has opened where a person can write. Gives what closes it. */
+  readonly write = (page: WritingPage) => this.writing.open(page);
+
+  /** Absent before such a page and the conversation are there. */
+  get messages() {
+    return this.writing.messages;
+  }
+
+  /** Why the page can take no message now, if it cannot. */
+  readonly block = (blocked: InputBlock | undefined) => this.writing.block(blocked);
+
+  /** For a person who does not trust the list of what waits. */
+  readonly readListAgain = () => this.writing.readListAgain();
+
+  /**
+   * What a message has to ask for now to interrupt the running response. Absent if there is none,
+   * or if this protocol cannot do it.
+   */
+  readonly interruption = () => {
+    const { turn, responseId } = this.running ?? {};
+    if (turn === undefined || responseId === undefined) return;
+    return this.writing.interruption?.({ responseId, turn: Number(turn) });
+  };
+
   /** Absent unless the answer to a message carries its events. The stream pauses until `end`. */
   readonly answer = () => this.reading?.answer();
 
@@ -222,6 +275,7 @@ export class LiveAgent {
     this.publish({ state: next, renewals: renewed ? renewals + 1 : renewals });
     this.actions?.changed(renewed);
     this.reading?.changed();
+    this.writing.changed();
   };
 
   /** The running response, if it is known. A reload does not end it. */
@@ -233,6 +287,7 @@ export class LiveAgent {
     if (event.type === 'delivery') this.delivery = event;
     this.change(event);
     this.publish({});
+    this.writing.showBlock();
     // It can end a request, or make another one the current Stop.
     if (this.open) this.actions?.changed();
   };
@@ -290,10 +345,40 @@ export class LiveAgent {
       (before && sameResponse(known, target) && known?.responseId === target.responseId)
     )
       return;
-    this.change({ type: 'restored', target, saved: savedStops(v2?.journal.saved, target) });
+    this.change({ type: 'restored', target, saved: this.savedStops(target, v2) });
     // These can arrive before the conversation says which response is running.
     if (this.request) this.change(this.request.event);
     if (this.delivery) this.change(this.delivery);
+  }
+
+  /** Every request to stop this response that the tab knows, also one that came with a message. */
+  readonly savedStops = (target: StopTarget, session = this.session) =>
+    savedStops(session?.journal.saved, target, this.writing.input.messages);
+
+  private get session() {
+    const { state } = this.held;
+    return state.status === 'ready' ? state.v2 : undefined;
+  }
+
+  private messagesChanged() {
+    this.followInterruption();
+    this.publish({});
+    if (this.open) this.actions?.changed();
+  }
+
+  /** A message that interrupts is the Stop of its response as long as it is on its way. */
+  private followInterruption() {
+    const { request } = this.writing.input.messages.find(isInterrupting) ?? {};
+    if (request?.kind === 'interrupt') {
+      if (this.interrupting) return;
+      const target = { responseId: request.responseId, turn: String(request.turn) };
+      const end = this.requestStop({ type: 'pressed', target, withMessage: true });
+      this.interrupting = { target, end };
+    } else if (this.interrupting) {
+      const { target, end } = this.interrupting;
+      this.interrupting = undefined;
+      end?.({ saved: this.savedStops(target) });
+    }
   }
 
   /** Access and the reading of the conversation decide what Stop can offer. */
@@ -313,6 +398,8 @@ export class LiveAgent {
       ...change,
       stop: stopState(this.facts),
       actionProblem: this.actions?.problem,
+      input: this.writing.input,
+      listUnreadable: this.writing.listUnreadable,
     };
     if (sameSnapshot(this.held, next)) return;
     this.held = next;
@@ -339,6 +426,9 @@ export class LiveAgent {
     );
   }
 }
+
+const isInterrupting = ({ request, delivery }: InputMessage) =>
+  request?.kind === 'interrupt' && delivery.phase === 'sending';
 
 function isClosed(
   known: StopTarget | undefined,

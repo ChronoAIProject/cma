@@ -46,6 +46,8 @@ export interface ReadingOwner {
   /** The paused Sandbox runs again, and the details do not know it yet. */
   readonly resumed: (at: string) => void;
   readonly preparation: (view: PreparationView) => void;
+  /** Absent once another account has answered. */
+  readonly connected: (connected: Connected | undefined) => void;
 }
 
 /**
@@ -299,6 +301,7 @@ export class Reading {
         changed: this.owner.stream,
         reconnected: this.owner.reconnected,
       });
+      this.owner.connected(connected);
     }
     return this.connected.connection;
   }
@@ -307,6 +310,7 @@ export class Reading {
     this.endStream();
     this.connected = undefined;
     this.following = undefined;
+    this.owner.connected(undefined);
   }
 
   private async open(signal: AbortSignal): Promise<number | undefined> {

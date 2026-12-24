@@ -7,6 +7,7 @@ import { rateLimitDelay } from '../transport/readRetry';
 import type { Commands } from './connection';
 import { DueRead } from './dueRead';
 import type { StopEnd } from './LiveAgent';
+import type { InputMessage } from './input';
 import { isReady } from './readyState';
 import { acceptedAction, savedStops, unansweredStop, type AcceptedAction } from './savedStop';
 import type { StopEvent, StopTarget } from './stop';
@@ -24,6 +25,8 @@ export type ActionProblem = 'failed' | 'unreadable' | 'only-message-kept';
 export interface ActionOwner {
   readonly state: () => AgentResourceState;
   readonly commands: () => Commands | undefined;
+  /** One of them can stop a response. */
+  readonly messages: () => readonly InputMessage[];
   readonly running: () => StopTarget | undefined;
   readonly undelivered: () => readonly string[];
   /** Whether a person's request about Stop is on its way. It learns the answer itself. */
@@ -115,7 +118,8 @@ export class ActionWatch {
       this.lookup.clear();
       this.unchecked = records && unansweredStop(records);
     }
-    const action = records && acceptedAction(records, this.owner.undelivered());
+    const action =
+      records && acceptedAction(records, this.owner.undelivered(), this.owner.messages());
     const other = action?.commandId !== this.action?.commandId || action?.key !== this.action?.key;
     if (other || again) this.follow(action, other);
     if (!this.unchecked || this.owner.requesting() || this.lookup.owed) return;
@@ -243,7 +247,7 @@ export class ActionWatch {
   ) {
     if (!cancel) return;
     const target = { turn: String(turnSequence), responseId };
-    const saved = savedStops(this.session?.journal.saved, target);
+    const saved = savedStops(this.session?.journal.saved, target, this.owner.messages());
     this.owner.report({ type: 'delivery', target, commandId, result, saved });
   }
 
@@ -269,6 +273,6 @@ export class ActionWatch {
     const retryAt = named === undefined ? undefined : Date.now() + named;
     // One that was cut off here is still owed.
     if (!signal.aborted) this.unchecked = undefined;
-    end({ saved: savedStops(session.journal.saved, target), retryAt });
+    end({ saved: savedStops(session.journal.saved, target, this.owner.messages()), retryAt });
   }
 }
