@@ -7,6 +7,7 @@ import { Badge, StatusBadge } from '../ui/Badge';
 import { Button } from '../ui/Button';
 import { PageHeader, PageHeaderChip } from '../ui/PageHeader';
 import { Presence } from '../ui/Presence';
+import { RefusalNotice } from '../ui/RefusalNotice';
 import { ShellLoading, Skeleton, SkeletonRows } from '../ui/Skeleton';
 import { StateDot, type StateDotState } from '../ui/StateDot';
 import { Table, TableActions, TableCell, TableNote } from '../ui/Table';
@@ -243,6 +244,14 @@ export const feedbackExamples: readonly Example[] = [
   },
   { name: 'AsyncStatus', render: AsyncStatusExample },
   { name: 'Presence', render: PresenceExample },
+  {
+    name: 'RefusalNotice',
+    render: () => (
+      <Sample state="Refused">
+        <RefusalNotice message="Too many requests in a short time. Wait a moment, then try again." />
+      </Sample>
+    ),
+  },
   {
     name: 'PageHeader',
     alsoCovers: ['PageHeaderChip'],
