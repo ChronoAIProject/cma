@@ -89,7 +89,7 @@ test("missing, repeated or filtered shards and changed step bounds fail the cont
       "id: new_agent_request_second\n        continue-on-error: true\n",
     ],
     [
-      "id: new_agent_request_second\n        if: *web_browser_ready",
+      "id: new_agent_request_second\n        if: *web_lifecycle_ready",
       "id: new_agent_request_second\n        if: success()",
     ],
     [limit + '"', '"'],

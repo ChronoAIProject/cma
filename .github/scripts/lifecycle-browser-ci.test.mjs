@@ -88,7 +88,7 @@ function verify(workflow, config, suite) {
     .split("\n")
     .map((line) => line.trim());
   assert.deepEqual(run, [command.replace(/--global-timeout=\d+$/, "--list"), command]);
-  assert.deepEqual(step.match(/\bif:.*/g), ["if: *web_browser_ready"]);
+  assert.deepEqual(step.match(/\bif:.*/g), ["if: *web_lifecycle_ready"]);
   assert.doesNotMatch(step, /continue-on-error|CMA_E2E_BROWSER_PATH/);
   for (const prerequisite of [
     "Production build",

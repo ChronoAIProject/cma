@@ -132,7 +132,7 @@ jobs:
         id: receipt_recovery
         # Once setup succeeds, each suite runs even if an earlier suite fails. Playwright stops
         # before the step limit, so that it can still report how many cases did not run.
-        if: &web_browser_ready "!cancelled() && steps.browser_install.outcome == 'success'"
+        if: &web_lifecycle_ready "!cancelled() && steps.browser_install.outcome == 'success'"
         timeout-minutes: 5
         env:
           CMA_RECEIPT_EVIDENCE_DIR: "${{ runner.temp }}/cma-receipt-recovery"
@@ -148,7 +148,7 @@ jobs:
       -
         name: "Local Sandbox status filter contracts"
         id: sandbox_status_filter
-        if: *web_browser_ready
+        if: *web_lifecycle_ready
         timeout-minutes: 5
         env:
           CMA_SANDBOX_FILTER_EVIDENCE_DIR: "${{ runner.temp }}/cma-sandbox-filter"
@@ -166,7 +166,7 @@ jobs:
       -
         name: "Local Artifacts and Settings focus contracts"
         id: artifacts_settings_focus
-        if: *web_browser_ready
+        if: *web_lifecycle_ready
         timeout-minutes: 5
         env:
           CMA_ARTIFACTS_SETTINGS_EVIDENCE_DIR: "${{ runner.temp }}/cma-artifacts-settings-focus"
@@ -184,7 +184,7 @@ jobs:
       -
         name: "Local New agent request isolation (1/2)"
         id: new_agent_request
-        if: *web_browser_ready
+        if: *web_lifecycle_ready
         timeout-minutes: 5
         env:
           CMA_NEW_AGENT_REQUEST_EVIDENCE_DIR: "${{ runner.temp }}/cma-new-agent-request/first"
@@ -192,7 +192,7 @@ jobs:
       -
         name: "Local New agent request isolation (2/2)"
         id: new_agent_request_second
-        if: *web_browser_ready
+        if: *web_lifecycle_ready
         timeout-minutes: 5
         env:
           CMA_NEW_AGENT_REQUEST_EVIDENCE_DIR: "${{ runner.temp }}/cma-new-agent-request/second"
@@ -349,7 +349,8 @@ jobs:
       -
         name: "Local Agent v2 contracts (2/2)"
         id: agent_v2_second
-        if: *web_browser_ready
+        # Once setup succeeds, each suite runs even if an earlier suite fails.
+        if: &web_browser_ready "!cancelled() && steps.browser_install.outcome == 'success'"
         timeout-minutes: 8
         env:
           CMA_AGENT_V2_PREVIEW_URL: "http://127.0.0.1:4389" # A timed-out first shard can leave its preview listening.
