@@ -8,8 +8,8 @@ pub use admission::{
     GUILD_LAUNCH_AUTHORITY_PREFIX, STARTUP_COMMAND_AUTHORITY_PREFIX,
 };
 pub use command::AgentInputOrder;
-pub use external_event::{external_event_key, MAX_EXTERNAL_EVENT_BYTES};
-pub use input::AgentAttachmentReference;
+pub use external_event::{external_event_key, ExternalEventContext, MAX_EXTERNAL_EVENT_BYTES};
+pub use input::{AgentAttachmentReference, AgentContent};
 
 #[cfg(test)]
 mod event_tests;
