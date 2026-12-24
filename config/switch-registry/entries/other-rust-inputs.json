@@ -34,6 +34,7 @@
     {"key": "CHRONO_ENVIRONMENT", "site": {"path": "api/crates/cma/src/health/releases.rs", "symbol": "configured"}, "category": "platform_binding"},
     {"key": "CHRONO_ENVIRONMENT", "site": {"path": "api/crates/cma/src/runtime_pointer/registry.rs", "symbol": "from_lookup"}, "category": "configuration_parameter"},
     {"key": "CHRONO_GITHUB_REPOSITORY_RUNTIME_IMAGES", "site": {"path": "api/crates/cma/src/config/runtime.rs", "symbol": "from_lookup"}, "category": "configuration_parameter"},
+    {"key": "CHRONO_GUILD_LAUNCH_APPROVAL_WAIT_SECONDS", "site": {"path": "api/crates/cma/src/config/guild_launch.rs", "symbol": "approval_wait"}, "category": "configuration_parameter"},
     {"key": "CHRONO_GUILD_LAUNCH_DAILY_LIMIT", "site": {"path": "api/crates/cma/src/config/guild_launch.rs", "symbol": "from_lookup"}, "category": "configuration_parameter"},
     {"key": "CHRONO_GUILD_LAUNCH_TOTAL_LIMIT", "site": {"path": "api/crates/cma/src/config/guild_launch.rs", "symbol": "from_lookup"}, "category": "configuration_parameter"},
     {"key": "CHRONO_HOME_BACKUP_EXPORT_SOURCE_SHA", "site": {"path": "api/crates/cma/src/store/home_backups/evidence_export/cli.rs", "symbol": "command"}, "category": "build_metadata"},

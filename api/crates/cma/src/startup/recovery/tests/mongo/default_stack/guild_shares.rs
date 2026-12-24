@@ -21,6 +21,7 @@ const SWITCH: &str = "CHRONO_GUILD_SHARES_ENABLED";
 const LAUNCHES: &str = "CHRONO_GUILD_LAUNCH_ENABLED";
 const DAILY: &str = "CHRONO_GUILD_LAUNCH_DAILY_LIMIT";
 const TOTAL: &str = "CHRONO_GUILD_LAUNCH_TOTAL_LIMIT";
+const WAIT: &str = "CHRONO_GUILD_LAUNCH_APPROVAL_WAIT_SECONDS";
 /// A grant written straight into the database, already past its time.
 const LAPSED: &str = "ggr_22222222222222222222222222222222";
 const SHARES: &str = "/api/v1/guild-shares";
@@ -291,8 +292,18 @@ async fn exercise_guild_share_switch() {
     )
     .await;
 
+    // Launches are not on without the wait a turn may spend on an approval.
+    // Shares alone did not need it.
+    misconfigured(
+        &fixture,
+        &upstream,
+        &[(SWITCH, "true"), (LAUNCHES, "true")],
+        "CHRONO_GUILD_LAUNCH_ENABLED requires CHRONO_GUILD_LAUNCH_APPROVAL_WAIT_SECONDS",
+    )
+    .await;
+    let on = [(SWITCH, "true"), (LAUNCHES, "true"), (WAIT, "1800")];
+
     // Both on, no limit configured: the service serves and gives no grant.
-    let on = [(SWITCH, "true"), (LAUNCHES, "true")];
     let (mut child, origin, client) = serving(&fixture, &upstream, &on).await;
     let (status, problem) = grant(&client, &origin, "fixture-grant-2").await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{problem}");
@@ -304,6 +315,7 @@ async fn exercise_guild_share_switch() {
     let limited = [
         (SWITCH, "true"),
         (LAUNCHES, "true"),
+        (WAIT, "1800"),
         (DAILY, "20"),
         (TOTAL, "200"),
     ];

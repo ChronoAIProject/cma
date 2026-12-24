@@ -89,7 +89,7 @@ pub(super) fn ending(
             launches,
             Arc::new(stores.sandbox_model.guild_launch_ending()),
             stores.sandbox_model.clone(),
-            None,
+            config.guild_launch_approval_wait,
         ))
     })
 }

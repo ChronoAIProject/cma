@@ -183,6 +183,8 @@ pub struct Config {
     pub(crate) global_sandbox_limit: u16,
     pub(crate) public_owner_sandbox_limit: Option<std::num::NonZeroU16>,
     pub(crate) guild_launch: layer2_core::guild_shares::launch::GuildLaunchPolicy,
+    /// How long a turn begun under a launch grant may wait for one approval.
+    pub(crate) guild_launch_approval_wait: Option<std::time::Duration>,
     pub(crate) agent_log_fleet_percent: u8,
     pub(crate) bounded_admission_agents: Vec<layer2_core::AgentId>,
     pub bind: SocketAddr,
@@ -314,6 +316,8 @@ impl Config {
         let global_sandbox_limit = global_admission::from_lookup(&mut lookup)?;
         let public_owner_sandbox_limit = public_owner_sandbox_limit::from_lookup(&mut lookup)?;
         let guild_launch = guild_launch::from_lookup(&mut lookup, features.guild_shares)?;
+        let guild_launch_approval_wait =
+            guild_launch::approval_wait(&mut lookup, guild_launch.enabled)?;
         let bounded_admission_agents = admission_log::from_lookup(&mut lookup)?;
         let rate_limits = RateLimitConfig::from_lookup(&mut lookup)?;
         let trusted_proxies = TrustedProxyConfig::from_lookup(&mut lookup)?;
@@ -371,6 +375,7 @@ impl Config {
             global_sandbox_limit,
             public_owner_sandbox_limit,
             guild_launch,
+            guild_launch_approval_wait,
             account_deletion_enabled,
             legal_terms,
             creation_outcomes,

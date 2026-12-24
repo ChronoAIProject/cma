@@ -472,11 +472,22 @@ fn guild_launches_are_off_unless_configured_and_need_guild_shares() {
         assert_eq!((policy.daily_limit, policy.total_limit), (None, None));
     }
     // On, and still without limits: neither has a default.
-    let policy = configured(&[(key, "true"), (shares, "true")])
-        .unwrap()
-        .guild_launch;
+    let wait = "CHRONO_GUILD_LAUNCH_APPROVAL_WAIT_SECONDS";
+    let on = configured(&[(key, "true"), (shares, "true"), (wait, "1800")]).unwrap();
+    let policy = on.guild_launch;
     assert!(policy.enabled);
     assert_eq!((policy.daily_limit, policy.total_limit), (None, None));
+    let half_an_hour = std::time::Duration::from_secs(1800);
+    assert_eq!(on.guild_launch_approval_wait, Some(half_an_hour));
+    // The approval wait has no default either, and launches are not on
+    // without it. With launches off it is still read.
+    let error = configured(&[(key, "true"), (shares, "true")]).unwrap_err();
+    assert!(error.contains(key) && error.contains(wait), "{error}");
+    let error = configured(&[(shares, "true"), (wait, "59")]).unwrap_err();
+    assert!(error.contains(wait), "{error}");
+    let off = configured(&[(shares, "true"), (wait, "1800")]).unwrap();
+    assert_eq!(off.guild_launch_approval_wait, Some(half_an_hour));
+    assert_eq!(configured(&[]).unwrap().guild_launch_approval_wait, None);
     let bundled = format!("{key}=true");
     for alone in [
         vec![(key, "true")],
