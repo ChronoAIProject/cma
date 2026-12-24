@@ -2,6 +2,7 @@ import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-li
 import { afterEach, expect, it, vi } from 'vitest';
 import { createClient } from '@cma/client';
 import { AuthContextProvider, useAuth } from './auth/context';
+import { tabCleanup } from './tabCleanup';
 import type { AuthProvider } from './auth/types';
 import { unavailableClient, type CmaWebClient } from './api/client';
 import { useTaskExperience } from './taskExperience';
@@ -46,7 +47,7 @@ it('refreshes current identity on focus and fences policy to that exact account'
   });
   const client = { ...unavailableClient, taskExperience: sdk.taskExperience };
   render(
-    <AuthContextProvider provider={provider}>
+    <AuthContextProvider tabCleanup={tabCleanup} provider={provider}>
       <Probe client={client} />
     </AuthContextProvider>,
   );

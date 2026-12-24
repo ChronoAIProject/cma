@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { ResourceViewsClient } from './client';
 import { CommandKeys } from '../api/client';
-import { useAuthenticatedSubject } from '../auth/context';
+import { useAuthenticatedSubject } from '../auth/identity';
 import { Modal } from '../ui/Modal';
 import { useEffectiveResourceAccess } from '../data/resourceAccess';
 import { ShareScopeEditor } from './ShareScopeEditor';

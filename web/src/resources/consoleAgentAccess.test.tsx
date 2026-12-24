@@ -8,6 +8,7 @@ import { binding, harness } from '../agent/transport/controller.fixture';
 import { WIRE_AGENT } from '../test/rest';
 import { AGENT_DETAIL } from '../test/agent';
 import { AuthContextProvider } from '../auth/context';
+import { tabCleanup } from '../tabCleanup';
 import type { AuthProvider } from '../auth/types';
 import { QueryIdentityProvider } from '../data/QueryIdentityProvider';
 import { useQuerySession } from '../data/queryIdentity';
@@ -372,7 +373,7 @@ function readerDownloads() {
     {
       initialProps: original,
       wrapper: ({ children }) => (
-        <AuthContextProvider provider={selection.viewer.provider}>
+        <AuthContextProvider tabCleanup={tabCleanup} provider={selection.viewer.provider}>
           <QueryIdentityProvider epoch={selection.epoch}>{children}</QueryIdentityProvider>
         </AuthContextProvider>
       ),

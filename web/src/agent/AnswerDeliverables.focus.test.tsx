@@ -2,6 +2,7 @@ import type { AnswerDeliverables as Deliveries } from '@cma/client';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { AuthContextProvider } from '../auth/context';
+import { tabCleanup } from '../tabCleanup';
 import type { AuthProvider, AuthState } from '../auth/types';
 import { QueryIdentityProvider } from '../data/QueryIdentityProvider';
 import { AnswerDeliverables } from './AnswerDeliverables';
@@ -25,7 +26,7 @@ it('keeps a mounted delivery list pending when focus interrupts its read', async
   };
   const answerDeliverables = vi.fn().mockReturnValueOnce(delayed.promise).mockResolvedValue(result);
   render(
-    <AuthContextProvider provider={provider}>
+    <AuthContextProvider tabCleanup={tabCleanup} provider={provider}>
       <QueryIdentityProvider epoch={0}>
         <AnswerDeliveryContext.Provider
           value={{
