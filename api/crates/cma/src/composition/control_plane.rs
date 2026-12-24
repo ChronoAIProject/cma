@@ -267,6 +267,7 @@ impl ControlPlaneComposition {
             config,
             &stores,
             standing.clone(),
+            account_notices::presence(&auth),
             layer2_core::sandbox::agent_io::AgentCommandService::new(
                 stores.sandbox_model.clone(),
                 resource_access.clone(),

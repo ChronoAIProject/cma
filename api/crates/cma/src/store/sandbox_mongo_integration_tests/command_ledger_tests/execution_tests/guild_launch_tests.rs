@@ -9,6 +9,7 @@ use crate::store::{
 };
 use layer2_core::{
     account_deletion::{AccountDeletionStore, AccountStanding, AvailableAccounts},
+    account_presence::KnownAccounts,
     guild_shares::{
         launch::{
             refusal, GuildLaunchAdmission, GuildLaunchCommandAuthorizer, GuildLaunchGrant,
@@ -82,6 +83,9 @@ struct Process {
     execution: Arc<crate::commands::ResourceCommandExecution>,
     personal: Arc<Authority>,
     sends: Arc<AtomicUsize>,
+    /// Who can still sign in, as this process is told. Everyone, until a
+    /// test says otherwise.
+    accounts: Arc<KnownAccounts>,
 }
 
 impl Process {
@@ -113,12 +117,14 @@ impl Process {
             interruptible,
         );
         let standing: Arc<dyn AccountStanding> = Arc::new(AvailableAccounts);
+        let accounts = Arc::new(KnownAccounts::default());
         let launches = Arc::new(GuildLaunchService::new(
             shares(&store),
             Arc::new(store.guild_launch_grants()),
             Arc::new(store.guild_launch_uses()),
             Arc::new(store.guild_launch_marks()),
             standing,
+            accounts.clone(),
             AgentCommandService::new(store.clone(), base.access.clone(), Arc::new(NoCredential)),
             store.clone(),
             policy,
@@ -142,6 +148,7 @@ impl Process {
             execution,
             personal,
             sends,
+            accounts,
         }
     }
 

@@ -3,6 +3,7 @@ mod access;
 pub(crate) use access::deliverables;
 mod account_deletion;
 pub(crate) mod account_erasure;
+mod account_notices;
 mod account_quota;
 pub(crate) mod activity;
 mod adapter;
