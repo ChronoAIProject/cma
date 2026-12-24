@@ -67,6 +67,8 @@ export class Reading {
   private reads = 0;
   private shownRead = 0;
   private detailsFailed = false;
+  /** The server named this time for the details. A failed refresh changes nothing that is shown. */
+  private detailsRetryAt = 0;
   private starts: (() => void)[] = [];
 
   private readonly opening = new DueRead((signal) => this.open(signal));
@@ -106,12 +108,17 @@ export class Reading {
       this.visit = access;
       // An incomplete history already has its own waiting time.
       if (!(isReady(state) && state.historyUnavailable && this.opening.owed))
-        this.opening.request(agentReadRetryAt(state));
+        this.opening.request(this.retryAt);
     } else if (access && !this.access && state.status === 'error' && !this.opening.owed) {
       // The reason may be gone when a person comes back, and nothing else would try again.
       this.opening.request();
     }
     this.allow(access);
+  }
+
+  /** The server wants to be left alone until then, whichever read it has said that to. */
+  private get retryAt() {
+    return Math.max(agentReadRetryAt(this.owner.state()), this.detailsRetryAt);
   }
 
   private allow(access: Access | undefined) {
@@ -172,7 +179,7 @@ export class Reading {
    */
   reload(): boolean {
     const state = this.owner.state();
-    if (agentReadRetryAt(state) > Date.now()) return false;
+    if (this.retryAt > Date.now()) return false;
     this.beginAnew(
       isReady(state)
         ? { ...state, historyLoading: true, historyUnavailable: false }
@@ -255,6 +262,7 @@ export class Reading {
     this.details.clear();
     this.failures = 0;
     this.detailsFailed = false;
+    this.detailsRetryAt = 0;
     this.awaitingText = false;
     this.requested = false;
     this.owner.update(() => state);
@@ -309,16 +317,16 @@ export class Reading {
         });
       }
       this.failures = 0;
-      return gap && this.waitAfter(gap.failure);
+      return gap && this.repairLater(gap.failure);
     } catch (error) {
       over = true;
       if (!signal.aborted) return this.openingFailed(error, repairing);
     }
   }
 
-  /** A time that the server named also counts for the next visit and for a person who asks. */
-  private waitAfter(failure: unknown) {
+  private repairLater(failure: unknown) {
     const named = serverDelay(failure);
+    // Only a time that the server named also counts for a person who asks.
     if (named !== undefined)
       this.owner.update((current) =>
         isReady(current) ? { ...current, historyRetryAt: Date.now() + named } : current,
@@ -402,15 +410,17 @@ export class Reading {
       if (!transientReadFailure(error)) {
         console.warn('[agent.detail] Metadata access changed; revalidating the Agent view.');
         // Nothing of what was allowed before may stay on the screen.
-        this.beginAnew({ status: 'loading' }, agentReadRetryAt(this.owner.state()));
+        this.beginAnew({ status: 'loading' }, this.retryAt);
         return;
       }
       if (error instanceof WorkspaceReadUnavailable)
         this.owner.update((current) =>
           isReady(current) ? { ...current, workspaceUnavailable: true } : current,
         );
-      const wait = this.waitAfter(error);
+      const wait = rateLimitDelay(error, REPAIR_MS);
       this.details.holdUntil(Date.now() + wait);
+      const named = serverDelay(error);
+      if (named !== undefined) this.detailsRetryAt = Date.now() + named;
       this.detailsFailed = !this.detailsFailed;
       console.warn('[agent.detail] Metadata refresh unavailable.', {
         retryScheduled: this.detailsFailed,
