@@ -378,6 +378,28 @@ it.each([403, 404])('starts from nothing when the details are refused with %i', 
   h.close();
 });
 
+it('says why nothing is shown when the details are refused while a repair waits', async () => {
+  const h = open();
+  await advance();
+  h.loads[0]!.answer.resolve(loaded('First', 1, { history: 'unavailable', failure: busy(20) }));
+  await advance(1000);
+  h.readDetails.mockRejectedValueOnce(new ApiError(403, 'Refused', 'refused'));
+  h.live.refreshDetails();
+  await advance();
+  expect(h.state()).toEqual({
+    status: 'error',
+    message: 'Agent is busy. Retrying automatically.',
+    retryAt: Date.now() + 19_000,
+  });
+  await advance(18_999);
+  expect(h.load).toHaveBeenCalledOnce();
+  await advance(1);
+  h.loads[1]!.answer.resolve(loaded('First'));
+  await advance();
+  expect(h.texts()).toEqual(['First']);
+  h.close();
+});
+
 it.each([
   ['at the time that the server named for the details', busy(20), 19_000],
   ['at once if the server named none', new TransportError('connection lost'), 0],

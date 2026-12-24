@@ -12,7 +12,7 @@ import type { Connected, Details, LoadedPart, Place, StreamFact } from './connec
 import { DueRead } from './dueRead';
 import { Following, type StreamState } from './following';
 import { Preparation, type PreparationView, type ReadSandboxEvents } from './preparation';
-import { historyOf, isReady, placeOf, type Ready } from './readyState';
+import { historyOf, isReady, placeOf, unopened, type Ready } from './readyState';
 
 /** An incomplete history is read again after this time, and later after a longer one. */
 const REPAIR_MS = 5000;
@@ -188,10 +188,10 @@ export class Reading {
     return true;
   }
 
-  private beginAnew(state: AgentResourceState, at?: number) {
+  private beginAnew(state: AgentResourceState) {
     this.startOver(state);
     this.requested = true;
-    this.opening.request(at);
+    this.opening.request(agentReadRetryAt(state));
   }
 
   /** The Agent was restarted. What is known of its details is out of date until they are read. */
@@ -421,7 +421,7 @@ export class Reading {
       if (!transientReadFailure(error)) {
         console.warn('[agent.detail] Metadata access changed; revalidating the Agent view.');
         // Nothing of what was allowed before may stay on the screen.
-        this.beginAnew({ status: 'loading' }, this.retryAt);
+        this.beginAnew(unopened(this.retryAt));
         return;
       }
       if (error instanceof WorkspaceReadUnavailable)

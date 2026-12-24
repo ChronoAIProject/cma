@@ -11,7 +11,7 @@ import { retainTerminalProjections } from '../transport/terminalTiming';
 import type { StreamState } from './following';
 import { notPrepared, type PreparationView, type ReadSandboxEvents } from './preparation';
 import { Reading, type Access, type Connect } from './reading';
-import type { Ready } from './readyState';
+import { unopened, type Ready } from './readyState';
 import { savedStops, stopTarget } from './savedStop';
 import {
   changeStop,
@@ -308,10 +308,7 @@ export class LiveAgents {
 
   private opening(id: string | undefined): AgentResourceState {
     if (id === undefined) return { status: 'idle' };
-    const retryAt = readCooldown(this.client, this.viewer, id);
-    return retryAt > Date.now()
-      ? { status: 'error', message: 'Agent is busy. Retrying automatically.', retryAt }
-      : { status: 'loading' };
+    return unopened(readCooldown(this.client, this.viewer, id));
   }
 
   private readonly retain = (agent: LiveAgent, state: AgentResourceState) => {
