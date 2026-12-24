@@ -165,7 +165,7 @@ class Lane:
         receipts, output = self.root / "receipts.json", self.root / "output"
         receipts.write_text(json.dumps([self.receipt]))
         env = {"GITHUB_EVENT_NAME": "push", "GITHUB_RUN_ID": str(RUN_ID), "GITHUB_RUN_ATTEMPT": "1",
-               "GH_TOKEN": "fixture", "CD_COMPONENT": "am", "CD_TASKS": self.tasks(),
+               "GH_TOKEN": "fixture", "CD_TAG_PUSH_TOKEN": "writer", "CD_COMPONENT": "am", "CD_TASKS": self.tasks(),
                "CD_RECEIPTS_PATH": str(receipts), "GITHUB_OUTPUT": str(output), "PATH": os.environ["PATH"]}
         stdout = io.StringIO()
         with patch.dict(os.environ, env, clear=True), patch.object(staging_cd_finalize, "event_identity"), \
