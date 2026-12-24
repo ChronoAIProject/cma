@@ -52,8 +52,6 @@ const SCOPED_DEFAULTS = [
   '--textarea-panel-inset',
   '--textarea-panel-min-height',
   '--textarea-panel-radius',
-  // Tailwind's text steps read it first. Only a leading utility would set it.
-  '--tw-leading',
   '--workspace-row-height',
 ];
 

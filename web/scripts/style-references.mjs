@@ -41,6 +41,19 @@ export function styleReferences(css, flowCss, scopedDefaults = []) {
   for (const name of scopedDefaults) {
     if (!missingFallback.has(name)) body.delete(name);
   }
+  // Tailwind connects its utilities with these. Where none of them sets the value, it comes from
+  // the registration or from the fallback, which may be empty.
+  const initial = new Set();
+  sheet.walkAtRules('property', (rule) => {
+    if (rule.nodes.some((node) => node.prop === 'initial-value')) initial.add(rule.params);
+  });
+  const withoutFallback = new Set(
+    [...css.matchAll(/var\(\s*(--tw-[\w-]+)\s*\)/g)].map((match) => match[1]),
+  );
+  for (const name of body) {
+    if (name.startsWith('--tw-') && (initial.has(name) || !withoutFallback.has(name)))
+      body.delete(name);
+  }
   return { body: [...body].sort(), flow: [...flow].sort() };
 }
 

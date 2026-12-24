@@ -17,6 +17,20 @@ describe('computed-style scope inventory', () => {
     ).toEqual(['--height', '--other', '--token']);
   });
 
+  it('asks a Tailwind variable for an initial value or a fallback at every use', () => {
+    const css = `
+      @property --tw-shadow { syntax: '*'; inherits: false; initial-value: 0 0 #0000; }
+      @property --tw-ring-inset { syntax: '*'; inherits: false; }
+      .a { box-shadow: var(--tw-ring-inset,) 0 0 red, var(--tw-shadow); }
+      .b { line-height: var(--tw-leading, 22px); }
+    `;
+    expect(styleReferences(css, vendor).body).toEqual([]);
+    expect(
+      styleReferences(`${css} .c { box-shadow: var(--tw-ring-inset) var(--tw-typo); }`, vendor)
+        .body,
+    ).toEqual(['--tw-ring-inset', '--tw-typo']);
+  });
+
   it('checks vendor fallback chains on Flow and keeps CMA aliases on body', () => {
     expect(
       styleReferences(
