@@ -13,18 +13,28 @@ for (const reload of [false, true])
   }) => {
     test.fail(
       true,
-      'Recovery only reads the receipt, so a message that no replica admitted is never sent.',
+      'A press must send the same body with the same key when the server does not know the key. ' +
+        'Today it only reads the receipt, so the message is never sent and blocks every other one.',
     );
     const fixture = await open(page, baseURL!, 'send');
+    const recover = recoverMessage(page);
     try {
       fixture.drop = 'send';
       await press(page, 'send');
-      await expect(recoverMessage(page)).toBeEnabled({ timeout: 10_000 });
       if (reload) {
+        await expect.poll(() => fixture.writes.length).toBe(1);
         await page.reload();
-        await expect(recoverMessage(page)).toBeEnabled();
+        await expect(recover).toBeEnabled();
+        await expect.poll(() => fixture.receiptReads.length).toBeGreaterThanOrEqual(1);
+        // Opening the page again never sends the message by itself.
+        expect(fixture.writes).toHaveLength(1);
+        await recover.click();
+      } else {
+        // The first press may recover the message itself.
+        const delivered = page.locator('.message--user').getByText('Sent', { exact: true });
+        await expect(recover.or(delivered)).toBeVisible({ timeout: 10_000 });
+        if (await recover.isVisible()) await recover.click();
       }
-      await recoverMessage(page).click();
       await sent(page, 'send');
       await oneCommand(page, fixture, 'send', 2);
     } finally {
@@ -33,7 +43,11 @@ for (const reload of [false, true])
   });
 
 test('LOCAL a quiet reconnect removes its notice', async ({ page, baseURL }) => {
-  test.fail(true, 'Only a new event removes the notice, and a quiet response sends none.');
+  test.fail(
+    true,
+    'A successful reconnect must remove the notice. Today only a new event does, and a quiet ' +
+      'response sends none.',
+  );
   const fixture = await open(page, baseURL!, 'cancel');
   try {
     for (const stream of fixture.streams) stream.destroy();
@@ -43,6 +57,45 @@ test('LOCAL a quiet reconnect removes its notice', async ({ page, baseURL }) => 
     await page.waitForTimeout(4000);
     await expect(stop(page)).toBeEnabled();
     await expect(page.getByText('Live updates are reconnecting.')).toHaveCount(0);
+  } finally {
+    await fixture.close(page);
+  }
+});
+
+test('LOCAL a Stop press shows that it waits for the account check', async ({ page, baseURL }) => {
+  test.fail(
+    true,
+    'A press during the wait after a failed account check must show that it is waiting. ' +
+      'Today the page stays the same and nothing is sent.',
+  );
+  const fixture = await open(page, baseURL!, 'cancel');
+  try {
+    let failedAt = 0;
+    await page.route('**/auth/session', (route) => {
+      if (failedAt && performance.now() - failedAt >= 500) return route.fallback();
+      failedAt ||= performance.now();
+      return route.fulfill({
+        status: 503,
+        headers: { 'retry-after': '1', 'cache-control': 'no-store' },
+        json: {
+          type: 'about:blank',
+          status: 503,
+          code: 'identity_unavailable',
+          retryable: true,
+        },
+      });
+    });
+    await press(page, 'cancel');
+    await expect(
+      page.getByRole('alert').filter({ hasText: 'CMA had a problem on its side.' }),
+    ).toBeVisible();
+    // The server asked for one second. The client itself waits for three.
+    await expect.poll(() => performance.now() - failedAt).toBeGreaterThanOrEqual(1100);
+    await expect(stop(page)).toBeEnabled();
+    await stop(page).click();
+    // Whatever the wait looks like, it is not the same button that offers Stop.
+    await expect(stop(page).and(page.locator(':enabled'))).toHaveCount(0, { timeout: 1000 });
+    expect(fixture.writes.length).toBeLessThanOrEqual(1);
   } finally {
     await fixture.close(page);
   }
