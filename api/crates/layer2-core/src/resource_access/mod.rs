@@ -8,7 +8,9 @@ mod binding;
 mod context;
 pub mod execution;
 mod guild_launch;
-mod identity;
+mod identity {
+    pub use cma_types::resource_access::{ResourceActor, ResourceOwner};
+}
 mod inventory;
 mod inventory_memberships;
 pub(crate) use inventory_memberships::InventoryMemberships;
@@ -21,7 +23,11 @@ mod policy;
 pub mod revocations;
 mod sandbox_inventory;
 mod service;
-mod share;
+mod share {
+    pub use cma_types::resource_access::{
+        ResourceSelector, ResourceShare, ShareMode, SharingIsolation,
+    };
+}
 mod share_links;
 pub use share_links::{AgentShareAudience, AgentShareLink, CreateAgentShareLink};
 mod share_command;

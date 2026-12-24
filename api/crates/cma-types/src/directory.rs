@@ -76,7 +76,7 @@ impl UserDirectory {
         self.store.user(subject).await
     }
 
-    pub(crate) async fn exact_user(
+    pub async fn exact_user(
         &self,
         subject: &SubjectId,
     ) -> Result<Option<RegisteredUser>, StoreError> {
@@ -113,10 +113,7 @@ impl UserDirectory {
 
     /// Called only after the resource policy has authorized sharing management.
     /// Exposes only public identity fields, with a non-empty search and hard cap.
-    pub(crate) async fn share_recipients(
-        &self,
-        text: &str,
-    ) -> Result<Vec<PublicIdentity>, StoreError> {
+    pub async fn share_recipients(&self, text: &str) -> Result<Vec<PublicIdentity>, StoreError> {
         if text.trim().len() < 2 || text.len() > 128 {
             return Ok(Vec::new());
         }

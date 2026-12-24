@@ -1,0 +1,1 @@
+pub const MAX_ACTIVE_RESOURCE_SHARES: usize = 128;
