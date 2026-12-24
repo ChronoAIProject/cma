@@ -1,7 +1,6 @@
 import type { ReactNode } from 'react';
-import type { DocsView } from '../routing/docsRoutes';
 import { navigateAppPath } from '../routing/navigationGuard';
-import { routePath, type AppRoute } from '../routing/routes';
+import { routePath, type AppRoute, type DocsView } from '../routing/routes';
 import './DocsLink.css';
 
 export function DocsLink({

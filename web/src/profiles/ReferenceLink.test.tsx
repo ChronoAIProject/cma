@@ -49,11 +49,7 @@ it('resolves original names, deduplicates service reads, and links canonical ide
   );
   expect(services).toHaveBeenCalledOnce();
   await userEvent.click(await screen.findByRole('link', { name: 'Research workspace' }));
-  expect(navigate).toHaveBeenCalledWith({
-    kind: 'profile',
-    profileKind: 'workspace',
-    profileId: 'wkp_internal',
-  });
+  expect(navigate).toHaveBeenCalledWith({ kind: 'retired_profile', pathname: '/profiles' });
   expect(screen.queryByText('agp_internal')).not.toBeInTheDocument();
 });
 
