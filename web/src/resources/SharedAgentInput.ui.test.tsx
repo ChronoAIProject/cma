@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react';
+import { act, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { refusal, STARTED_AT, VIEWER, type Answer } from '../agent/live/inputService.fixture';
 import { openStage, type Stage } from '../agent/live/inputSituations.fixture';
@@ -72,6 +72,44 @@ it('says that a message expired, also if the server writes that late', async () 
   stage.service.expire(stage.service.admitted[0]!);
   await stage.wait(120_000);
   expect(stage.screen().messages).toEqual(['Hello: Expired before starting']);
+});
+
+it('asks nothing about a message while the tab is hidden, and once when it is back', async () => {
+  stage = await openStage({ shared: true });
+  await stage.send('Hello');
+  const { requests } = stage.service;
+  const questions = () => requests.filter(({ request }) => request.includes('/commands/')).length;
+  const showTab = async (state: DocumentVisibilityState) => {
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue(state);
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
+    });
+    await stage.settle();
+  };
+  await showTab('hidden');
+  const before = questions();
+  await stage.start(0);
+  await stage.finish(0);
+  await stage.wait(120_000);
+  expect(questions()).toBe(before);
+  await showTab('visible');
+  expect(questions()).toBe(before + 1);
+  expect(stage.screen().messages).toEqual(['Hello']);
+});
+
+it('says from when on the status of a message can be asked for again', async () => {
+  stage = await openStage({ shared: true });
+  const { state } = stage.service;
+  state.status = async () => refusal(429, 'rate_limited', 30);
+  await stage.send('Hello');
+  const button = () => screen.getByRole('button', { name: 'Refresh status' });
+  const line = () => screen.getByRole('region', { name: 'Message status' }).textContent;
+  expect(button()).toBeDisabled();
+  expect(line()).toMatch(/Try again after .* UTC\./);
+  state.status = async () => refusal(503, 'response_unavailable');
+  await stage.wait(30_000);
+  expect(button()).toBeEnabled();
+  expect(line()).not.toContain('Try again after');
 });
 
 const records = () => Object.keys({ ...sessionStorage }).filter((key) => /:messages:/.test(key));

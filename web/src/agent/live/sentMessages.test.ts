@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { V2CommandStatus } from '@cma/client';
+import { ApiError, type V2CommandStatus } from '@cma/client';
+import { deferred } from '../../data/testing/deferred.test-support';
 import type { ConversationMessage } from '../model';
 import { noInput, savedInput, type InputMessage } from './input';
 import type { StatusServer } from './inputDelivery';
@@ -38,33 +39,39 @@ const command = (given: Partial<V2CommandStatus>) =>
     ...given,
   }) as V2CommandStatus;
 
-function open(
-  messages = [accepted],
-  endOf?: ConstructorParameters<typeof SentMessages>[2]['endOf'],
-) {
+function open(messages = [accepted]) {
   const store = new InputStore(
     { read: () => savedInput({ ...noInput, messages }), write: () => {} },
     () => 'sign-in-1',
     () => false,
   );
-  let answer = command({});
+  let answer = async () => command({});
   /** The seconds at which the status was asked for. */
   const asked: number[] = [];
+  const fails: { check?: Error; status?: Error; readable?: Error } = {};
   const questions: StatusServer = {
-    check: async () => {},
+    check: async () => {
+      if (fails.check) throw fails.check;
+    },
     status: async () => {
       asked.push((Date.now() - NOW) / 1000);
-      return answer;
+      if (fails.status) throw fails.status;
+      return answer();
     },
-    readable: async () => true,
+    readable: async () => {
+      if (fails.readable) throw fails.readable;
+      return true;
+    },
   };
   const perhaps = vi.fn();
-  const sent = new SentMessages(store, questions, { onPerhapsShown: perhaps, endOf });
+  const sent = new SentMessages(store, questions, perhaps);
+  sent.permit(true);
   return {
     sent,
     asked,
     perhaps,
-    says: (given: Partial<V2CommandStatus>) => void (answer = command(given)),
+    says: (given: Partial<V2CommandStatus>) => void (answer = async () => command(given)),
+    fails,
     messages: () => store.state().messages,
     conversation: () => store.state().conversation.map(({ text }) => text),
   };
@@ -111,7 +118,7 @@ describe('the status of a message', () => {
   it('is asked for again after its time to wait, with growing pauses, until it is final', async () => {
     const page = open();
     page.says({ queue_deadline: new Date(NOW + 60_000).toISOString() });
-    void page.sent.follow();
+    page.sent.follow();
     await settle(330_000);
     expect(page.asked).toEqual([0, 65, 70, 80, 100, 140, 200, 260, 320]);
     page.says({ status: 'failed', failure: 'queue_timeout' });
@@ -124,7 +131,7 @@ describe('the status of a message', () => {
   it('is asked for once a minute while a person has to review it', async () => {
     const page = open();
     page.says({ status: 'in_progress', review_required: true, turn_sequence: 12 });
-    void page.sent.follow();
+    page.sent.follow();
     await settle(3_600_000);
     expect(page.asked.length).toBeLessThan(66);
     expect(page.asked.at(-1)! - page.asked.at(-2)!).toBe(60);
@@ -145,18 +152,93 @@ describe('the status of a message', () => {
   it('is asked for by the person who pressed, also if the page asks already', async () => {
     const page = open();
     const status = vi.fn(async () => command({ status: 'completed', turn_sequence: 12 }));
-    const quiet = page.sent.follow();
-    await page.sent.follow({ check: async () => {}, status, readable: async () => true });
-    await quiet;
+    page.sent.follow();
+    await page.sent.ask({ check: async () => {}, status, readable: async () => true });
     expect(status).toHaveBeenCalledOnce();
+    expect(page.messages()).toEqual([]);
+  });
+
+  it('is not asked for while nobody can see the page, and once when it is back', async () => {
+    const page = open();
+    page.sent.permit(false);
+    page.sent.follow();
+    page.sent.showConversation({ messages: [row(11, 'One')], cursor: 11 });
+    await settle(600_000);
+    expect(page.asked).toEqual([]);
+    page.sent.permit(true);
+    await settle(1000);
+    expect(page.asked).toEqual([600]);
+
+    // It is not due yet when the page is back. A short look elsewhere asks nothing.
+    page.sent.permit(false);
+    await settle(1000);
+    page.sent.permit(true);
+    await settle(2999);
+    expect(page.asked).toEqual([600]);
+    await settle(1);
+    expect(page.asked).toEqual([600, 605]);
+  });
+
+  it('counts also if it comes when nobody can see the page any more', async () => {
+    const page = open();
+    const answer = deferred<V2CommandStatus>();
+    const status = vi.fn(() => answer.promise);
+    const pressed = page.sent.ask({ check: async () => {}, status, readable: async () => true });
+    await settle();
+    page.sent.permit(false);
+    answer.resolve(command({ status: 'failed', failure: 'queue_timeout' }));
+    await pressed;
+    expect(page.messages()).toMatchObject([{ delivery: { phase: 'ended', outcome: 'expired' } }]);
+    page.sent.permit(true);
+    await settle(600_000);
+    expect(page.asked).toEqual([]);
+  });
+
+  it('is asked for only after the time that the server named, for every message', async () => {
+    const second = { phase: 'accepted', commandId: 'cmd-2' } as const;
+    const page = open([accepted, { ...accepted, id: 'key-2', delivery: second }]);
+    page.fails.status = new ApiError(429, 'Busy', 'rate_limited', undefined, 30_000);
+    page.sent.follow();
+    await settle(29_999);
+    expect(page.asked).toEqual([0]);
+    page.fails.status = undefined;
+    await settle(1);
+    expect(page.asked).toEqual([0, 30, 30]);
+  });
+
+  it.each([
+    ['the check of the account', 'check', []],
+    ['the read of the Agent', 'readable', [0]],
+  ] as const)('waits also for a time that %s has named', async (_, request, before) => {
+    const page = open();
+    page.fails.status = new ApiError(404, 'Not found', 'response_not_found');
+    page.fails[request] = new ApiError(429, 'Busy', 'rate_limited', undefined, 30_000);
+    page.sent.follow();
+    await settle(29_999);
+    expect(page.asked).toEqual(before);
+    page.fails.status = undefined;
+    page.fails[request] = undefined;
+    await settle(1);
+    expect(page.asked).toEqual([...before, 30]);
   });
 
   it('is not asked for any more after the page has closed', async () => {
     const page = open();
-    await page.sent.follow();
+    page.sent.follow();
+    await settle();
     page.sent.close();
     await settle(600_000);
     expect(page.asked).toHaveLength(1);
+  });
+
+  it('lets nobody wait for an answer after the page has closed', async () => {
+    const page = open();
+    page.sent.permit(false);
+    const status = vi.fn(async () => command({}));
+    const pressed = page.sent.ask({ check: async () => {}, status, readable: async () => true });
+    page.sent.close();
+    await pressed;
+    expect(status).not.toHaveBeenCalled();
   });
 
   it('is not asked for either when the page closes between two messages', async () => {
@@ -166,21 +248,7 @@ describe('the status of a message', () => {
       page.sent.close();
       return command({});
     });
-    await page.sent.follow({ check: async () => {}, status, readable: async () => true });
+    await page.sent.ask({ check: async () => {}, status, readable: async () => true });
     expect(status).toHaveBeenCalledOnce();
-  });
-
-  it('means what the server says, or what the page says about it', async () => {
-    const removed = { status: 'cancelled' } as const;
-    const plain = open();
-    plain.says(removed);
-    await plain.sent.follow();
-    expect(plain.messages()).toEqual([]);
-    const page = open([accepted], (end, { turn_sequence: turn }) =>
-      end === 'removed' && turn === null ? 'cancelled' : end,
-    );
-    page.says(removed);
-    await page.sent.follow();
-    expect(page.messages()).toMatchObject([{ delivery: { phase: 'ended', outcome: 'cancelled' } }]);
   });
 });

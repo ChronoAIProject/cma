@@ -6,11 +6,13 @@ import {
 } from './earlierMessages';
 import type { InputMessage, SavedInput } from './input';
 
+type ProtocolRecord = NonNullable<ReturnType<typeof protocolRecord>>;
+
 /**
  * A version of this page without `savedMessages` cannot read its record. After a rollback it
  * would hide a message that may have arrived, and the person would send it a second time. So
- * the last such message is also saved in the form that those versions read. This version never
- * uses it. It is a copy, and without it everything goes on.
+ * the last such message is also saved in the form that those versions read. This version only
+ * looks whether the copy is still there (`copyIsGone`).
  *
  * Those versions have no place for an ordinary message on the older protocol, and none for a
  * second message of the same kind.
@@ -23,22 +25,44 @@ export function writeOlderRecords(place: RecordPlace, { messages }: SavedInput):
     forgetEarlierMessages(place);
     const record = protocolRecord(place);
     if (!record) return;
-    const { storage, key } = place;
-    const { interruption, suggestion } = earlierKeys(place);
-    const open = messages.filter(mayHaveArrived);
-    if (record.transport === 'agui') {
-      save(storage, suggestion, open.flatMap(answer).at(-1));
-      return;
-    }
-    save(storage, interruption, open.flatMap(interrupting).at(-1));
-    const input = open.flatMap((row) => [...answer(row), ...ordinary(row)]).at(-1);
-    save(storage, key, input && { ...record, input });
+    const { suggestion, interruption, input } = copies(record, messages);
+    const keys = earlierKeys(place);
+    save(place.storage, keys.suggestion, suggestion);
+    save(place.storage, keys.interruption, interruption);
+    save(place.storage, place.key, input && { ...record, input });
   } catch {
     // The record of `savedMessages` is complete without this copy.
   }
 }
 
-const mayHaveArrived = ({ delivery: { phase } }: InputMessage) =>
+/**
+ * Whether such a version may have been open since this one saved. It removes a copy when it learns
+ * what became of the message, and `found` is what is there now. The person may have sent the text
+ * again there. A copy that the browser refused looks the same.
+ */
+export function copyIsGone(
+  place: RecordPlace,
+  { messages }: SavedInput,
+  found: readonly InputMessage[],
+): boolean {
+  const record = protocolRecord(place);
+  if (!record) return false;
+  return Object.values(copies(record, messages)).some(
+    (copy) => copy && !found.some(({ id }) => id === copy.key),
+  );
+}
+
+/** The one message of each kind that such a version has a place for. */
+function copies({ transport }: ProtocolRecord, messages: readonly InputMessage[]) {
+  const open = messages.filter(mayHaveArrived);
+  if (transport === 'agui') return { suggestion: open.flatMap(answer).at(-1) };
+  return {
+    interruption: open.flatMap(interrupting).at(-1),
+    input: open.flatMap((row) => [...answer(row), ...ordinary(row)]).at(-1),
+  };
+}
+
+export const mayHaveArrived = ({ delivery: { phase } }: InputMessage) =>
   phase !== 'refused' && phase !== 'accepted' && phase !== 'ended';
 
 function save(storage: RecordPlace['storage'], key: string, value: object | undefined) {

@@ -1,7 +1,8 @@
-import type { V2CommandStatus } from '@cma/client';
+import { serverDelay, type V2CommandStatus } from '@cma/client';
 import type { ConversationState } from '../conversation';
 import type { ConversationMessage } from '../model';
-import { commandOf, perhapsShown, type InputEvent } from './input';
+import { DueRead } from './dueRead';
+import { commandOf, perhapsShown } from './input';
 import { askForEnd, type StatusServer } from './inputDelivery';
 import type { InputStore } from './InputStore';
 
@@ -12,14 +13,12 @@ import type { InputStore } from './InputStore';
 const FIRST_PAUSE_MS = 5000;
 const LONGEST_PAUSE_MS = 60_000;
 
-type End = Extract<InputEvent, { type: 'ended' }>['outcome'];
 type SeenConversation = Pick<ConversationState, 'messages' | 'cursor' | 'activeRunId'>;
 
-interface SentMessagesPage {
-  /** The conversation has a message that can be this one, which has no answer yet. */
-  readonly onPerhapsShown: (id: string) => void;
-  /** What an end means on this page. Without it, the end is the one that the server gave. */
-  readonly endOf?: (end: End, status: V2CommandStatus) => End;
+/** Whoever pressed waits for the answers. */
+interface Press {
+  readonly questions: StatusServer;
+  readonly answered: () => void;
 }
 
 /**
@@ -36,16 +35,15 @@ export class SentMessages {
   private readonly asked = new Map<string, number>();
   private last = 0;
   private running?: string;
-  private again?: StatusServer;
-  private asking?: Promise<void>;
-  private next?: ReturnType<typeof setTimeout>;
-  private open = true;
+  private readonly status = new DueRead((signal) => this.askAll(signal));
+  private readonly presses: Press[] = [];
 
   constructor(
     private readonly store: InputStore,
     /** For the questions that nobody asked for. A route that names no command has none. */
     private readonly questions: StatusServer | undefined,
-    private readonly page: SentMessagesPage,
+    /** The conversation has a message that can be this one, which has no answer yet. */
+    private readonly onPerhapsShown: (id: string) => void,
   ) {}
 
   /** The last event of the conversation that this tab has seen. */
@@ -53,9 +51,14 @@ export class SentMessages {
     return this.last;
   }
 
+  /** Before the first permission nothing is asked. What becomes due without one is asked later. */
+  permit(permitted: boolean) {
+    this.status.permit(permitted);
+  }
+
   close() {
-    this.open = false;
-    clearTimeout(this.next);
+    this.permit(false);
+    for (const { answered } of this.presses.splice(0)) answered();
   }
 
   /**
@@ -81,53 +84,54 @@ export class SentMessages {
     }
     if (!changed) return;
     this.report();
-    void this.follow();
+    this.follow();
   }
 
   /**
    * Asks what became of the accepted messages: now, when a turn starts or ends, and again later
-   * while the server has no end for one. Ends when everything is asked.
+   * while the server has no end for one.
    */
-  follow(questions = this.questions): Promise<void> {
-    if (!questions) return Promise.resolve();
-    // The question of a person counts more than one that nobody asked for.
-    if (!this.again || questions !== this.questions) this.again = questions;
-    return (this.asking ??= Promise.resolve().then(() => this.askAll()));
+  follow() {
+    if (this.questions) this.status.request();
   }
 
-  private async askAll() {
+  /** The same for a person. Ends with the answers. */
+  ask(questions: StatusServer): Promise<void> {
+    return new Promise((answered) => {
+      this.presses.push({ questions, answered });
+      this.status.request();
+    });
+  }
+
+  private async askAll(signal: AbortSignal): Promise<number | undefined> {
+    const presses = this.presses.splice(0);
+    const questions = presses.at(-1)?.questions ?? this.questions;
     let next = Infinity;
-    while (this.again && this.open) {
-      const questions = this.again;
-      this.again = undefined;
-      next = Infinity;
-      for (const { delivery } of this.store.state().messages)
-        if (this.open && delivery.phase === 'accepted')
-          next = Math.min(next, await this.ask(questions, delivery.commandId));
+    for (const { delivery } of this.store.state().messages) {
+      if (!questions || signal.aborted) break;
+      if (delivery.phase !== 'accepted') continue;
+      // The server has just named a time, and the other questions wait for it too.
+      const again = this.status.held ? 0 : await this.askAbout(questions, delivery.commandId);
+      next = Math.min(next, again);
     }
-    this.asking = undefined;
-    clearTimeout(this.next);
-    if (this.open && Number.isFinite(next))
-      this.next = setTimeout(() => void this.follow(), next - Date.now());
+    for (const { answered } of presses) answered();
+    return Number.isFinite(next) ? next - Date.now() : undefined;
   }
 
   /** Gives the time at which to ask again. A change of the conversation asks before that. */
-  private async ask(questions: StatusServer, commandId: string): Promise<number> {
+  private async askAbout(questions: StatusServer, commandId: string): Promise<number> {
     const { store } = this;
     let known: V2CommandStatus | undefined;
-    const status = async () => {
-      known = await questions.status(commandId);
-      if (this.open) this.learnTurn(known);
-      return known;
+    const timed: StatusServer = {
+      check: () => this.timed(() => questions.check()),
+      readable: () => this.timed(() => questions.readable()),
+      status: async () => {
+        known = await this.timed(() => questions.status(commandId));
+        this.learnTurn(known);
+        return known;
+      },
     };
-    const report: InputStore['report'] = (event) => {
-      const { endOf } = this.page;
-      if (event.type === 'ended' && known && endOf)
-        store.report({ ...event, outcome: endOf(event.outcome, known) });
-      else store.report(event);
-    };
-    const { accountChanged } = store;
-    await askForEnd({ report, accountChanged }, { ...questions, status }, commandId);
+    await askForEnd(store, timed, commandId);
     const message = store.state().messages.find((row) => commandOf(row) === commandId);
     const ended = message?.delivery.phase !== 'accepted';
     const turn = known?.turn_sequence ?? undefined;
@@ -143,6 +147,24 @@ export class SentMessages {
     const count = this.asked.get(commandId) ?? 0;
     this.asked.set(commandId, count + 1);
     return Date.now() + Math.min(FIRST_PAUSE_MS * 2 ** count, LONGEST_PAUSE_MS);
+  }
+
+  /**
+   * If the server names a time in any answer on the way to a status, all questions wait for it, and
+   * so does the button of a person.
+   */
+  private async timed<T>(request: () => Promise<T>): Promise<T> {
+    try {
+      return await request();
+    } catch (error) {
+      const delay = serverDelay(error);
+      if (delay !== undefined) {
+        const until = Date.now() + delay;
+        this.status.holdUntil(until);
+        this.store.report({ type: 'status-held', until });
+      }
+      throw error;
+    }
   }
 
   private learnTurn({ receipt, turn_sequence: turn }: V2CommandStatus) {
@@ -163,6 +185,6 @@ export class SentMessages {
           commandId: commandId ?? this.turns.get(runId),
         })),
     });
-    for (const id of perhapsShown(before, this.store.state())) this.page.onPerhapsShown(id);
+    for (const id of perhapsShown(before, this.store.state())) this.onPerhapsShown(id);
   }
 }

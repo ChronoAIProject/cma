@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '@cma/client';
-import { conversationFromTranscript } from '../agent/conversation';
+import { conversationFromTranscript, type ConversationState } from '../agent/conversation';
 import { attachmentMessage } from '../agent/attachments';
 import { messageView, onScreen } from '../agent/live/input';
 import {
@@ -29,7 +29,7 @@ function sharedService(protocol: 'v2' | 'v1' = 'v2') {
 }
 
 /** One page. Everything but the tab's storage is new in the next one. */
-async function openPage(service: InputService, viewerId = VIEWER, mayWrite = true) {
+async function openPage(service: InputService, viewerId = VIEWER, mayWrite = true, visible = true) {
   const web = service.connect();
   const access = { requireAccess: vi.fn(async () => {}), onAccessDoubt: vi.fn() };
   if (!mayWrite) access.requireAccess.mockRejectedValue(new Error('No right to write.'));
@@ -37,10 +37,16 @@ async function openPage(service: InputService, viewerId = VIEWER, mayWrite = tru
     { web, client: web.resourceViews!, agentId: 'agt_1', viewerId },
     access,
   );
-  const show = async (activeRunId?: string) => {
-    const conversation = conversationFromTranscript(await web.readAgentTranscript('agt_1'));
-    input.update({ mayWrite, conversation: { ...conversation, activeRunId } }, access);
+  let conversation: ConversationState | undefined;
+  const look = async (now: boolean) => {
+    visible = now;
+    input.update({ visible, mayWrite, conversation }, access);
     await settle();
+  };
+  const show = async (activeRunId?: string) => {
+    const transcript = conversationFromTranscript(await web.readAgentTranscript('agt_1'));
+    conversation = { ...transcript, activeRunId };
+    await look(visible);
   };
   await show();
   input.connect();
@@ -51,6 +57,7 @@ async function openPage(service: InputService, viewerId = VIEWER, mayWrite = tru
     input,
     access,
     show,
+    look,
     messages,
     box: () => input.snapshot().box,
     lines: () =>
@@ -145,6 +152,49 @@ it('still finds out that a message arrived when the person may only read by now'
   expect(posts(service)).toHaveLength(1);
 });
 
+it('looks for a lost answer when somebody sees the page, not before', async () => {
+  const service = sharedService();
+  const page = await openPage(service);
+  service.answers.push({ admitted: true, heard: 'nothing' });
+  await page.write('Hello');
+  page.input.close();
+
+  const before = service.requests.length;
+  const next = await openPage(service, VIEWER, true, false);
+  await settle(600_000);
+  const asked = () =>
+    service.requests
+      .slice(before)
+      .map(({ request }) => /receipt$|\/commands\//.exec(request)?.[0])
+      .filter(Boolean);
+  expect(asked()).toEqual([]);
+  expect(next.lines()[0]).toMatch(/^Hello: Awaiting confirmation/);
+  await next.look(true);
+  expect(asked()).toEqual(['receipt', '/commands/']);
+  expect(next.lines()).toEqual(['Hello: Sent']);
+  expect(posts(service)).toHaveLength(1);
+});
+
+it('looks for it again each time the page is back, until somebody knows', async () => {
+  const service = sharedService();
+  const page = await openPage(service);
+  service.answers.push({ admitted: true, heard: 'connection lost' });
+  // The network is back later than the page.
+  const noAnswer = () => Promise.resolve(refusal(503, 'response_unavailable'));
+  service.state.lookups.push(noAnswer, noAnswer);
+  await page.write('Hello');
+  await page.look(false);
+  await page.look(true);
+  expect(page.lines()[0]).toMatch(/^Hello: Awaiting confirmation/);
+  // Any other change of the page is no reason to ask.
+  await page.look(true);
+  expect(page.lines()[0]).toMatch(/^Hello: Awaiting confirmation/);
+  await page.look(false);
+  await page.look(true);
+  expect(page.lines()).toEqual(['Hello: Sent']);
+  expect(posts(service)).toHaveLength(1);
+});
+
 it('gives a refused text back without touching what is being written', async () => {
   const service = sharedService();
   const page = await openPage(service);
@@ -236,7 +286,7 @@ it('keeps a text in the box that the server never takes, and goes on with the ne
   expect(page.input.snapshot().error).toBe('This message is longer than 256 KB. Shorten it.');
   expect(posts(service)).toEqual([]);
   // The page takes files from this person.
-  page.input.update({ mayWrite: true, mayAttach: true }, page.access);
+  page.input.update({ visible: true, mayWrite: true, mayAttach: true }, page.access);
   await page.write(`${longest}.`);
   expect(page.input.snapshot().error).toBe(
     'This message is longer than 256 KB. Shorten it, or attach it as a file.',

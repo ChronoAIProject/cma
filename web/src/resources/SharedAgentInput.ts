@@ -7,15 +7,12 @@ import {
   MessageTooLongError,
   noInput,
   tooLongText,
+  type AgentMessages,
   type ConversationState,
   type DraftAttachment,
   type Input,
 } from '../agent';
-import {
-  openSharedAgentMessages,
-  type SharedAgentMessages,
-  type SharedAgentPage,
-} from './SharedAgentMessages';
+import { openSharedAgentMessages, type SharedAgentPage } from './openSharedAgentMessages';
 
 interface Box {
   readonly content: string;
@@ -43,13 +40,14 @@ export const isEmpty = ({ content, attachments }: Box) =>
  */
 export class SharedAgentInput {
   private held: SharedAgentInputSnapshot = { box: emptyBox, messages: noInput };
-  private sent?: SharedAgentMessages;
-  private opening?: { readonly result: Promise<SharedAgentMessages>; readonly cancel: () => void };
+  private sent?: AgentMessages;
+  private opening?: { readonly result: Promise<AgentMessages>; readonly cancel: () => void };
   private facts: {
+    readonly visible: boolean;
     readonly mayWrite?: boolean;
     readonly mayAttach?: boolean;
     readonly conversation?: ConversationState;
-  } = {};
+  } = { visible: false };
   private readonly listeners = new Set<() => void>();
 
   constructor(
@@ -98,7 +96,7 @@ export class SharedAgentInput {
   readonly send = (text: string, saved: () => void) =>
     this.press(async () => (await this.open()).send(text, saved), MESSAGE_NOT_SENT);
 
-  readonly act: SharedAgentMessages['act'] = (id, action) =>
+  readonly act: AgentMessages['act'] = (id, action) =>
     this.press(async () => this.sent?.act(id, action), NOTHING_REPEATED);
 
   /** It fails if the text is too long, or if the account or the record of the tab is out of reach. */
@@ -148,10 +146,11 @@ export class SharedAgentInput {
     return result;
   }
 
-  private report(messages: SharedAgentMessages) {
-    const { mayWrite, conversation } = this.facts;
+  private report(messages: AgentMessages) {
+    const { visible, mayWrite, conversation } = this.facts;
     messages.block(mayWrite ? undefined : mayWrite === false ? 'read-only' : 'checking-access');
     if (conversation) messages.showConversation(conversation);
+    messages.permit(visible);
   }
 
   private readonly restore = (text: string) => {

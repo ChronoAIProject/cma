@@ -1,7 +1,8 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { useCurrentInput, type ConversationState } from '../agent';
+import { usePageFocused } from '../data/pageFocus';
 import { isEmpty, SharedAgentInput } from './SharedAgentInput';
-import type { SharedAgentPage } from './SharedAgentMessages';
+import type { SharedAgentPage } from './openSharedAgentMessages';
 
 /** The message box of a shared Agent, and the messages that left it and are not settled yet. */
 export function useSharedAgentInput(
@@ -22,8 +23,9 @@ export function useSharedAgentInput(
   )
     setInput(create());
   useEffect(() => () => input.close(), [input]);
+  const visible = usePageFocused();
   const { mayWrite, mayAttach, proof } = { ...checked };
-  useEffect(() => input.update({ mayWrite, mayAttach, conversation }, access));
+  useEffect(() => input.update({ visible, mayWrite, mayAttach, conversation }, access));
   useEffect(() => {
     if (proof) input.connect();
   }, [input, proof]);

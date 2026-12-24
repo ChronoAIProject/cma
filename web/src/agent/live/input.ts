@@ -40,7 +40,7 @@ export type UnknownReason =
   | 'moved-on'
   /** The server has a request with this key and cannot say what became of it. */
   | 'key-taken'
-  /** A tab of an older version saved it without its position. */
+  /** An older version saved it or was open since then, or the browser refused to keep its copy. */
   | 'not-recorded';
 
 /** How a message can end that the server had and the conversation never shows. */
@@ -51,7 +51,7 @@ export type EndedInput =
   | 'uncertain'
   | 'access'
   | 'setup'
-  /** Another person took it out of the queue. */
+  /** Somebody took it out of the queue. If this tab did, nothing is left to say about it. */
   | 'cancelled';
 
 export interface AdmittedInput {
@@ -182,12 +182,16 @@ export interface Settled {
    * could say whether it still waits, so a list of the server shows it again.
    */
   readonly hidden?: 'for-good' | 'until-listed';
+  /** Somebody took it out of the queue. An answer can still say that this tab had sent it. */
+  readonly cancelled?: true;
 }
 
 export interface Input {
   readonly blocked?: InputBlock;
   /** The time the server named. No message is sent before it, whatever its kind. */
   readonly retryAt?: number;
+  /** The same for the questions about accepted messages. A new page has to ask to learn it. */
+  readonly statusRetryAt?: number;
   readonly messages: readonly InputMessage[];
   /** The message whose text is back in the message box. Sending the box settles it. */
   readonly inBox?: string;
@@ -251,6 +255,8 @@ export type InputEvent =
    * the server's list of reviews. Without a notice there is nothing special about it.
    */
   | { readonly type: 'observed'; readonly commandId: string; readonly notice?: Notice }
+  /** The server named a time in the answer to such a question. Of several the latest counts. */
+  | { readonly type: 'status-held'; readonly until: number }
   /**
    * The server's last word on an accepted message. On the older protocol nobody can ask for it.
    * There a message ends as `ran` when it starts, and a suggested answer when it is accepted.
@@ -258,7 +264,7 @@ export type InputEvent =
   | {
       readonly type: 'ended';
       readonly commandId: string;
-      readonly outcome: EndedInput | 'removed' | 'ran';
+      readonly outcome: EndedInput | 'ran';
     }
   | {
       readonly type: 'pressed';
@@ -319,14 +325,15 @@ const replaced = (input: Input, message: InputMessage, next: InputMessage): Inpu
 function without(
   input: Input,
   message: InputMessage,
-  { commandId = commandOf(message), hidden }: Partial<Settled> = {},
+  { commandId = commandOf(message), hidden, cancelled }: Partial<Settled> = {},
 ): Input {
   const messages = input.messages.filter((row) => row !== message);
   if (commandId === undefined) return { ...input, messages };
   const others = input.settled.filter((row) => row.commandId !== commandId);
   // The list can have named it again after it was put away. It is still from this tab then.
   const own = isOwn(message) || attributed(input, commandId);
-  return { ...input, messages, settled: [...others, { commandId, own, hidden }].slice(-200) };
+  const settled = [...others, { commandId, own, hidden, cancelled }].slice(-200);
+  return { ...input, messages, settled };
 }
 
 /**
@@ -352,6 +359,10 @@ function afterEvent(input: Input, event: InputEvent, now: number): Input {
       return afterList(input, event.rows);
     case 'observed':
       return afterStatus(input, event);
+    case 'status-held':
+      return event.until > (input.statusRetryAt ?? 0)
+        ? { ...input, statusRetryAt: event.until }
+        : input;
     case 'ended':
       return afterEnd(input, event);
     case 'pressed': {
@@ -495,10 +506,13 @@ function admitted(input: Input, message: OwnMessage, by: AdmittedInput): Input {
   const { commandId, controlId } = by;
   // It ended before this answer came, and nothing was left to say about it. If the person put it
   // away as one from elsewhere, this message still says what became of it, with its text.
-  if (input.settled.some((row) => row.commandId === commandId && !row.hidden))
+  const settled = input.settled.find((row) => row.commandId === commandId);
+  if (settled && !settled.hidden && !settled.cancelled)
     return without(input, message, { commandId });
   const listed = withCommand(input, commandId);
-  const known = listed?.delivery as Accepted | Ended | undefined;
+  const known = settled?.cancelled
+    ? ({ phase: 'ended', commandId, outcome: 'cancelled' } as const)
+    : (listed?.delivery as Accepted | Ended | undefined);
   const delivery: Accepted | Ended =
     known?.phase === 'ended' ? known : { ...known, phase: 'accepted', commandId, controlId };
   const next = replaced(input, message, {
@@ -607,14 +621,26 @@ function afterStatus(
   return replaced(input, message, { ...message, delivery: { ...delivery, notice, waiting } });
 }
 
+/** Whether this tab asked for its removal and was not refused. */
+const removedHere = ({ changes }: Input, removed: string) =>
+  changes.some(
+    ({ commandId, text, phase }) =>
+      commandId === removed && text === undefined && phase !== 'refused',
+  );
+
 function afterEnd(
   input: Input,
   { commandId, outcome }: Extract<InputEvent, { type: 'ended' }>,
 ): Input {
   const message = withCommand(input, commandId);
   if (message?.delivery.phase !== 'accepted') return input;
-  if (outcome === 'removed' || outcome === 'ran') return without(input, message);
+  if (outcome === 'ran') return without(input, message);
   if (message.delivery.started && outcome !== 'uncertain') return without(input, message);
+  if (outcome === 'cancelled') {
+    if (removedHere(input, commandId)) return without(input, message);
+    if (!isOwn(message) && !attributed(input, commandId))
+      return without(input, message, { cancelled: true });
+  }
   const delivery: Ended = { phase: 'ended', commandId, outcome };
   return replaced(input, message, { ...message, delivery });
 }
@@ -727,16 +753,17 @@ export interface Composer {
   readonly text?: string;
 }
 
-/**
- * Whether another message can be sent. One without a known answer never prevents it. A screen
- * gives no time, because `useCurrentInput` has already taken out what is over.
- */
-export function composer({ blocked, messages, retryAt }: Input, now = -Infinity): Composer {
+/** A screen gives no `now`, because `useCurrentInput` has already taken out what is over. */
+const isAhead = (time: number | undefined, now = -Infinity): time is number =>
+  time !== undefined && now < time;
+
+/** Whether another message can be sent. One without a known answer never prevents it. */
+export function composer({ blocked, messages, retryAt }: Input, now?: number): Composer {
   if (blocked) return { canSend: false, because: 'blocked' };
   if (messages.some(underWay)) return { canSend: false, because: 'under-way' };
-  return retryAt === undefined || now >= retryAt
-    ? { canSend: true }
-    : { canSend: false, because: 'wait', retryAt, text: retrySentence(retryAt) };
+  return isAhead(retryAt, now)
+    ? { canSend: false, because: 'wait', retryAt, text: retrySentence(retryAt) }
+    : { canSend: true };
 }
 
 /**
@@ -777,7 +804,7 @@ const unknownReasons: Record<UnknownReason, string> = {
   'signed-in-again': 'You signed in again after sending it.',
   'moved-on': 'The conversation has other messages since then.',
   'key-taken': 'The server may already have received it.',
-  'not-recorded': 'It was sent from an earlier version of this page.',
+  'not-recorded': 'This tab has no complete record of it.',
 };
 
 /** The other words are those of the list of waiting messages. */
@@ -837,14 +864,16 @@ function outcome(
         text: delivery.reason,
         actions: [],
       };
-    case 'accepted':
-      return delivery.notice
-        ? {
-            status: outcomeText[delivery.notice],
-            text: dismissal,
-            actions: [{ type: 'status', label: 'Refresh status', enabled: true }, discard],
-          }
-        : { status: delivery.waiting ? 'Queued' : 'Sent', actions: [] };
+    case 'accepted': {
+      if (!delivery.notice) return { status: delivery.waiting ? 'Queued' : 'Sent', actions: [] };
+      const { statusRetryAt } = input;
+      const held = isAhead(statusRetryAt, now);
+      return {
+        status: outcomeText[delivery.notice],
+        text: held ? `${retrySentence(statusRetryAt)} ${dismissal}` : dismissal,
+        actions: [{ type: 'status', label: 'Refresh status', enabled: !held }, discard],
+      };
+    }
     case 'unconfirmed': {
       const ask = {
         type: 'asked',
