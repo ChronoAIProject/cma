@@ -661,6 +661,9 @@ it('comes to the truth, whatever was lost on the way and in whatever order it is
       // Nobody can see yet which text the Agent got. "Retry edit" is what finds out.
       const unseen = state === 'parked' && !shown && text !== undefined;
       if (unseen && phase === 'unconfirmed') seen.add('an edit to ask about');
+      // The message stands there with "Needs review", so the removal says that it failed.
+      else if (text === undefined && state === 'parked' && !shown && phase === 'refused')
+        seen.add('a failed removal');
       else if (state !== 'waiting' && (text === undefined || phase === 'unconfirmed'))
         expect.fail(`${key} is ${phase}. ${story()}`);
       // Another tab can have changed the text once more, and then this edit is as good as refused.
@@ -669,6 +672,7 @@ it('comes to the truth, whatever was lost on the way and in whatever order it is
     }
   });
   expect([...seen].sort()).toEqual([
+    'a failed removal',
     'an edit to ask about',
     'dismissed as from elsewhere',
     'expired',

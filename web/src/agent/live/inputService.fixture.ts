@@ -333,8 +333,8 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
           : parked
             ? 'dispatch_fenced'
             : null,
-      // Only the owner learns this. A visitor cannot read the status at all.
-      review_required: parked,
+      // A visitor can read the status, but not this.
+      review_required: parked && state.viewer === state.owner,
       failure:
         command.state === 'expired'
           ? 'queue_timeout'

@@ -763,6 +763,8 @@ describe('a message that needs the attention of the person', () => {
 
   it('comes back with the list if it was only dismissed because nobody could read its status', () => {
     const unread = change(having(phases.accepted), observed('unknown'));
+    // Without a press it goes back to the others that wait, as soon as the list names it.
+    expect(screen(change(unread, listed(row('cmd-1', 'Hello'))))).toEqual(['queued: Hello (1)']);
     const dismissed = change(unread, { type: 'discarded', id: 'key-1' });
     expect(screen(dismissed)).toEqual([]);
     expect(screen(change(dismissed, listed(row('cmd-1', 'Hello'))))).toEqual(['queued: Hello (1)']);
@@ -839,11 +841,12 @@ describe('edits and removals of waiting messages', () => {
     expect(change(inReview, edit)).toBe(inReview);
   });
 
-  it('can still ask about an edit when the message needs a review, but not about a removal', () => {
-    const answer = (key: string, result: ChangeResult) =>
-      ({ type: 'change-answered', key, result }) as const;
-    const lost = { state: 'unconfirmed' } as const;
-    const inReview = change(waiting, edit, answer('edit-1', lost), observed('review'));
+  const answer = (key: string, result: ChangeResult) =>
+    ({ type: 'change-answered', key, result }) as const;
+  const noAnswer = { state: 'unconfirmed' } as const;
+
+  it('can still ask about an edit when the message needs a review', () => {
+    const inReview = change(waiting, edit, answer('edit-1', noAnswer), observed('review'));
     expect(inReview.changes).toMatchObject([{ key: 'edit-1', phase: 'unconfirmed' }]);
     const asked = change(inReview, { type: 'change-repeated', key: 'edit-1' });
     expect(screen(change(asked, answer('edit-1', { state: 'applied' })))).toEqual([
@@ -851,9 +854,26 @@ describe('edits and removals of waiting messages', () => {
     ]);
     const refused = change(asked, answer('edit-1', { state: 'refused' }));
     expect(screen(refused)).toEqual(['Needs review: Hello', 'edit “Better”: refused']);
-    const removing = change(waiting, remove, answer('remove-1', lost));
-    expect(change(removing, observed('review')).changes).toEqual([]);
-    expect(change(removing, observed('unknown')).changes).toHaveLength(1);
+  });
+
+  it('says that a removal failed once the server has handed the message to the Agent', () => {
+    const removing = change(waiting, remove, answer('remove-1', noAnswer));
+    expect(screen(change(removing, listed()))).toEqual(['Sent: Hello', 'removal: unconfirmed']);
+    for (const notice of ['review', 'uncertain'] as const) {
+      const failed = change(removing, observed(notice));
+      expect(failed.changes).toMatchObject([{ key: 'remove-1', phase: 'refused' }]);
+      expect(change(failed, { type: 'change-discarded', key: 'remove-1' }).changes).toEqual([]);
+      // Then the message stands in the conversation, and that says the same.
+      expect(change(failed, shown(11, 'Hello', 'cmd-1')).changes).toEqual([]);
+    }
+  });
+
+  it('keeps a refused removal, with its reason, when the message needs a review', () => {
+    const refused = answer('remove-1', { state: 'refused', reason: 'It was not removed.' });
+    const before = change(waiting, remove, refused);
+    const after = change(before, observed('review'));
+    expect(screen(after)).toEqual(['Needs review: Hello', 'removal: refused']);
+    expect(after.changes).toEqual(before.changes);
   });
 
   it('cannot be dismissed on its way, and is without an answer after a reload', () => {

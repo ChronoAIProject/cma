@@ -399,9 +399,11 @@ function stillOpen(input: Input, change: QueueChange): QueueChange[] {
   const message = withCommand(input, commandId);
   const shown = shownWith(input, commandId);
   // After a reload it can have started although the conversation is not there yet. An edit can have
-  // come before the server handed the message to the Agent, but no removal has.
+  // come before the server handed the message to the Agent. A removal has not, and says so.
   if (message?.delivery.phase === 'accepted' && !shown)
-    return text === undefined && handedOver(message.delivery) ? [] : [change];
+    return text === undefined && handedOver(message.delivery) && phase !== 'refused'
+      ? [{ ...change, phase: 'refused', reason: undefined, retryAt: undefined }]
+      : [change];
   // A removal has no use any more, and an edit that arrived is done.
   if (text === undefined || text === (shown ?? message)?.text) return [];
   // Only the conversation proves which text the message had.
