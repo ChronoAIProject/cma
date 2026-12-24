@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError, type TriggerDocument } from '@cma/client';
 import { CmaReadScope } from '../api/context';
 import { clearSignedOutTab, retainVerifiedTabOwner } from '../auth/tabRecovery';
+import { tabCleanup } from '../tabCleanup';
 import {
   needsNavigationConfirmation,
   registerNavigationGuard,
@@ -291,17 +292,17 @@ it('checks the live account before resending a restored draft', async () => {
 });
 
 it('keeps an Automation request for its owner across an account switch', async () => {
-  clearSignedOutTab();
+  clearSignedOutTab(tabCleanup);
   const owner = 'fixture-owner';
-  retainVerifiedTabOwner(owner);
+  retainVerifiedTabOwner(owner, tabCleanup);
   const key = crypto.randomUUID();
   const plan = { content: draft.draft, source: emptySourceDraft, action: 'save' as const, step: 2 };
   retainTriggerCreate(owner, key, plan);
-  retainVerifiedTabOwner('another-account');
+  retainVerifiedTabOwner('another-account', tabCleanup);
   expect(readTriggerCreate('another-account')).toBeUndefined();
-  retainVerifiedTabOwner(owner);
+  retainVerifiedTabOwner(owner, tabCleanup);
   expect(readTriggerCreate(owner)).toMatchObject({ key, plan });
-  clearSignedOutTab();
+  clearSignedOutTab(tabCleanup);
   expect(readTriggerCreate(owner)).toBeUndefined();
 });
 

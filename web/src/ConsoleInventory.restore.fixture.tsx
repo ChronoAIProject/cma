@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { ConsoleInventory } from './ConsoleInventory';
 import { CmaClientProvider } from './api/context';
 import { AuthContextProvider } from './auth/context';
+import { tabCleanup } from './tabCleanup';
 import type { AuthProvider } from './auth/types';
 import { useResourceAuthority, useResourceRefusals } from './data/resourceQuery';
 import { useSharedAgentList } from './data/resourceLists';
@@ -148,7 +149,7 @@ export function mount({ viewer = 'viewer-a', sidebar = false } = {}) {
   }
 
   const mounted = renderWithQueryClient(
-    <AuthContextProvider provider={auth}>
+    <AuthContextProvider tabCleanup={tabCleanup} provider={auth}>
       <CmaClientProvider client={web}>
         <Fixture />
       </CmaClientProvider>
