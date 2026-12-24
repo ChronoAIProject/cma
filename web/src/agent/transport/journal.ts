@@ -8,6 +8,7 @@ import { QueuedInputJournal } from './queuedInputJournal';
 import { InterruptionJournal } from './interruptionJournal';
 import { LegacySuggestionJournal } from './legacySuggestionJournal';
 import { inputRefusalJournal } from './inputRefusal';
+import { tabRecords, type TabStorage } from './tabRecords';
 import { bindDraftCommand, DraftBindingError } from '../draftDelivery';
 import { acceptDraftCommand, clearOwnerDrafts } from '../draftStorage';
 import {
@@ -18,7 +19,6 @@ import {
 
 const PREFIX = 'cma:agent-transport:v1:';
 const IDENTITY = `${PREFIX}identity`;
-type BrowserStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem' | 'key' | 'length'>;
 export type AgentTransport = 'agui' | 'responses_v2';
 
 function storageFailure(): Error {
@@ -27,7 +27,7 @@ function storageFailure(): Error {
   );
 }
 
-function readIdentity(storage: BrowserStorage): { user: string; epoch: string } | undefined {
+function readIdentity(storage: TabStorage): { user: string; epoch: string } | undefined {
   const source = storage.getItem(IDENTITY);
   if (source === null) return undefined;
   const value: unknown = JSON.parse(source);
@@ -45,7 +45,7 @@ function readIdentity(storage: BrowserStorage): { user: string; epoch: string } 
 }
 
 /** A speculative account read cannot replace an identity established while it waited. */
-export function guardAgentTransportIdentity(storage: BrowserStorage): () => void {
+export function guardAgentTransportIdentity(storage: TabStorage): () => void {
   const identity = readIdentity(storage);
   return () => {
     const current = readIdentity(storage);
@@ -55,7 +55,9 @@ export function guardAgentTransportIdentity(storage: BrowserStorage): () => void
 }
 
 /** Clear only this tab's Agent transport state after logout or an account change. */
-export function clearAgentTransport(storage: BrowserStorage): void {
+export function clearAgentTransport(storage: TabStorage): void {
+  // Memory first. A failed deletion must not leave the previous account's text on screen.
+  tabRecords(storage, PREFIX).forget();
   const keys: string[] = [];
   for (let index = 0; index < storage.length; index += 1) {
     const key = storage.key(index);
@@ -69,22 +71,24 @@ export function clearAgentTransport(storage: BrowserStorage): void {
 
 /** Bind retained requests to one authenticated account and local sign-in epoch. */
 export function agentTransportJournal(
-  storage: BrowserStorage,
+  storage: TabStorage,
   user: string,
   agent: string,
   makeKey: () => string = () => crypto.randomUUID(),
 ): AgentTransportJournal {
   if (!user || !agent) throw new Error('Sign in and select an Agent before sending.');
+  const records = tabRecords(storage, PREFIX);
   let identity = readIdentity(storage);
   if (identity?.user !== user) {
     clearAgentTransport(storage);
     identity = { user, epoch: makeKey() };
     storage.setItem(IDENTITY, JSON.stringify(identity));
   }
-  return new AgentTransportJournal(storage, identity, agent, makeKey);
+  records.load();
+  return new AgentTransportJournal(records.stored, identity, agent, makeKey, records.remembered);
 }
 
-export function readRetainedPromptIntent(storage: BrowserStorage, user: string, agent: string) {
+export function readRetainedPromptIntent(storage: TabStorage, user: string, agent: string) {
   const identity = readIdentity(storage);
   if (!user || !agent || identity?.user !== user) return undefined;
   return new AgentTransportJournal(storage, identity, agent, () => crypto.randomUUID())
@@ -108,7 +112,28 @@ type StopRecovery =
 
 const liveStopDispatches = new Set<string>();
 
-export class AgentTransportJournal {
+/** What this tab has saved for one Agent, from memory. Rendering reads only this. */
+export interface SavedCommands {
+  selected(): AgentTransport | undefined;
+  read(): InputRecord | null;
+  readControl(): ControlRecord | null;
+  readStopRecovery(control: ControlRecord): StopRecovery | undefined;
+  readonly inputRefusal: Pick<ReturnType<typeof inputRefusalJournal>, 'retryAt'>;
+  readonly interruption: Pick<InterruptionJournal, 'read'>;
+  readonly legacySuggestion: Pick<LegacySuggestionJournal, 'read'>;
+  readonly queuedCancellation: Pick<QueuedCancellationJournal, 'read'>;
+  readonly queuedInputs: Pick<
+    QueuedInputJournal,
+    | 'read'
+    | 'unappliedEdits'
+    | 'managedCommands'
+    | 'observations'
+    | 'confirmedEdits'
+    | 'dismissedExpiries'
+  >;
+}
+
+export class AgentTransportJournal implements SavedCommands {
   private readonly key: string;
   private invalidated = false;
   readonly queuedCancellation: QueuedCancellationJournal;
@@ -116,13 +141,19 @@ export class AgentTransportJournal {
   readonly interruption: InterruptionJournal;
   readonly legacySuggestion: LegacySuggestionJournal;
   readonly inputRefusal: ReturnType<typeof inputRefusalJournal>;
+  /** The same records from memory, including the account they belong to. */
+  readonly saved: SavedCommands;
 
   constructor(
-    private readonly storage: BrowserStorage,
+    private readonly storage: TabStorage,
     private readonly identity: { readonly user: string; readonly epoch: string },
     private readonly agent: string,
     private readonly makeKey: () => string,
+    remembered?: TabStorage,
   ) {
+    this.saved = remembered
+      ? new AgentTransportJournal(remembered, identity, agent, makeKey)
+      : this;
     this.key = `${PREFIX}${encodeURIComponent(identity.user)}:${encodeURIComponent(agent)}`;
     this.inputRefusal = inputRefusalJournal(
       storage,
@@ -265,9 +296,9 @@ export class AgentTransportJournal {
   /** Finish draft cleanup if a reload interrupted a previously confirmed receipt. */
   reconcileDraft(): void {
     try {
-      const input = this.read();
-      const control = this.readControl();
-      const interruption = this.interruption.read();
+      const input = this.saved.read();
+      const control = this.saved.readControl();
+      const interruption = this.saved.interruption.read();
       const accepted = [
         input?.state === 'accepted' ? input.key : undefined,
         control?.commandId != null ? control.key : undefined,

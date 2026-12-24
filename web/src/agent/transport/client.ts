@@ -227,9 +227,10 @@ export class AgentV2Session {
     readonly inputRetryAt?: number;
   } {
     try {
-      const input = this.journal.read();
-      const control = this.journal.readControl();
-      const interruption = this.journal.interruption.read();
+      const { saved } = this.journal;
+      const input = saved.read();
+      const control = saved.readControl();
+      const interruption = saved.interruption.read();
       return {
         accepted: input?.state === 'accepted' ? input.input : undefined,
         acceptedSteering:
@@ -239,7 +240,7 @@ export class AgentV2Session {
         input: input?.state === 'pending' ? input.input : undefined,
         acceptedInterruption: interruption?.receipt != null ? interruption.body.text : undefined,
         interrupting: interruption?.receipt === null,
-        inputRetryAt: inputRetryAt(this.journal),
+        inputRetryAt: inputRetryAt(saved),
         control: control?.commandId === null || interruption?.receipt === null,
       };
     } catch {
@@ -415,7 +416,7 @@ export function createAgentTransport(sdk: Cma, options: AgentTransportOptions) {
     const session = agent === undefined ? undefined : sessions.get(agent);
     if (session?.owner !== owner) return undefined;
     try {
-      return session?.journal.selected() === 'agui' ? session : undefined;
+      return session?.journal.saved.selected() === 'agui' ? session : undefined;
     } catch {
       return undefined;
     }
