@@ -1,5 +1,5 @@
 import { requireInputAvailability, startAction, type AgentActionOptions } from './actionOptions';
-import { savedStops, type StopEnd, type StopTarget } from './live';
+import { sameResponse, savedStops, type StopEnd, type StopTarget } from './live';
 import { serverRetryAt } from './transport/controls';
 import {
   pendingRecoveryKind,
@@ -27,7 +27,7 @@ type RecoveryOptions = Pick<
 > & {
   readonly resetInitialSend: () => void;
   readonly canSpend: () => boolean;
-  readonly reportFailure: (error: unknown, signal: AbortSignal) => void;
+  readonly reportFailure: (error: unknown, signal: AbortSignal, explained?: boolean) => void;
 };
 
 export async function recoverPendingAgentAction({
@@ -103,18 +103,20 @@ export async function recoverPendingAgentAction({
     const { control, input } = await recoverPendingV2Action(v2, controller.signal, canSpend);
     const retryAt = control.kind === 'waiting' ? control.retryAt : undefined;
     endStop({ retryAt });
+    const unanswered = pendingStop(v2);
     if (input === false)
       setActionError(
         'The original message is still awaiting confirmation. Check the pending request again.',
       );
-    else if (
-      (control.kind === 'waiting' || control.kind === 'unconfirmed') &&
-      live.snapshot().stop.phase !== 'needs_recovery'
-    )
+    // The Stop state speaks for the running response only.
+    else if (unanswered && !sameResponse(live.running, unanswered.target))
       setActionError(stopUnconfirmedNotice(retryAt));
   } catch (error) {
     endStop?.({ retryAt: serverRetryAt(error) });
-    reportFailure(error, controller.signal);
+    const { stop } = live.snapshot();
+    const explained =
+      stop.phase === 'needs_recovery' && !stop.withMessage && sameResponse(live.running, target);
+    reportFailure(error, controller.signal, explained);
   } finally {
     if (release()) setRequestRevision((value) => value + 1);
   }

@@ -384,6 +384,21 @@ describe.each(rows)('saved Stop %s, lookup %s, waiting %s', (phase, lookup, wait
   });
 });
 
+it('leaves a failed check to the Stop state of the running reply', async () => {
+  saveStop('pending');
+  const h = active();
+  h.controlLookup.mockRejectedValue(new TypeError('offline'));
+  const view = renderHook(() => useAgentController(h.client, 'agt_1'));
+  await waitFor(() => expect(view.result.current.stop.phase).toBe('needs_recovery'));
+  await waitFor(() => expect(h.streaming).toBe(true));
+  const lookups = h.controlLookup.mock.calls.length;
+  await act(() => view.result.current.recoverPending!());
+  expect(h.controlLookup).toHaveBeenCalledTimes(lookups + 1);
+  expect(view.result.current.stop).toMatchObject({ phase: 'needs_recovery', action: 'retry' });
+  expect(view.result.current.actionError).toBeUndefined();
+  view.unmount();
+});
+
 it.each([
   ['waiting', /^The server is busy, so the reply was not stopped\. Try again after /],
   ['unconfirmed', 'We couldn’t confirm the reply stopped. Please try again.'],
