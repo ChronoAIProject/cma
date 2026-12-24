@@ -43,7 +43,26 @@
   }
 }
 
-[data-active-conversation] > .inputStack {
+/* The messages above the box give way before the conversation does, and scroll. */
+.conversation:has(> .inputStack > .messagesPlacement) {
+  grid-template-rows: auto auto 1fr minmax(0, max-content) auto;
+}
+
+.inputStack:has(> .messagesPlacement) {
+  flex-direction: column-reverse;
+}
+
+.messagesPlacement {
+  min-block-size: var(--space-16);
+}
+
+.inputStack > .messagesPlacement ~ .composer {
+  order: -1;
+  flex: none;
+}
+
+[data-active-conversation] > .inputStack,
+.inputStack:has(> .messagesPlacement) {
   margin-block-start: calc(-1 * var(--space-1));
   padding-block-start: var(--space-1);
   overflow-y: auto;
@@ -126,6 +145,14 @@
 }
 
 @media (height > 440px) {
+  /*
+   * In a low window the box comes first, then one message above it with its buttons, then the
+   * conversation. On a phone the details, the box and that message need about 600px.
+   */
+  .viewport:has(> .activity):has(~ .inputStack > .messagesPlacement) {
+    min-height: clamp(80px, 100dvh - 600px, 144px);
+  }
+
   .composer .composerDraft {
     padding-block-end: var(--space-3);
     scroll-padding-block-end: var(--space-3);

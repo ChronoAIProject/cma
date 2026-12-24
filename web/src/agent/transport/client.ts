@@ -168,6 +168,11 @@ export class AgentV2Session {
     if (!authority.canRead()) throw new DOMException('Read unavailable', 'AbortError');
   }
 
+  /** A message must not wait for the check of a background read either. */
+  async authorizeInput(signal?: AbortSignal): Promise<void> {
+    return this.checkIdentity(this.inputUser, signal);
+  }
+
   /** Cancel must not wait for an unrelated projection's identity request. */
   async authorizeCancel(signal?: AbortSignal): Promise<void> {
     return this.checkIdentity((attempt) => this.cancelUser(attempt, { manual: true }), signal);

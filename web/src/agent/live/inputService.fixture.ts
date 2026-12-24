@@ -33,6 +33,7 @@ type CommandState =
 /** One message the service admitted. Within one sign-in a key names one of these. */
 interface Admitted {
   readonly number: number;
+  readonly at: number;
   readonly signIn: number;
   readonly agent: string;
   readonly key: string;
@@ -252,10 +253,16 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
     signIn: 1,
     owner: VIEWER,
     viewer: VIEWER as string | undefined,
+    /** Planned answers to the question who is signed in. Without one, `viewer` is. */
+    accountChecks: [] as (() => Promise<string | undefined>)[],
     sandbox: sandboxFixture() as SandboxDetail,
     detail: AGENT_DETAIL,
     /** Somebody else's Agent, opened through its own page. */
     shared: false,
+    /** Whether the owner still lets this person write to it. */
+    mayWrite: true,
+    /** When a message that still waits expires. */
+    queueDeadline: at,
     /** Answers to an edit or a removal of a queued message, before the ordinary one. */
     changes: [] as Answer[],
     /** Answers to the question about a command in place of the ordinary one, as long as it is set. */
@@ -290,6 +297,7 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
     if (known) return known;
     const command: Admitted = {
       number: admitted.length + 1,
+      at: Date.now(),
       signIn: state.signIn,
       agent,
       key,
@@ -324,6 +332,7 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
           : command.state === 'expired' || command.state === 'revoked' || lostRun
             ? 'failed'
             : command.state,
+      queue_deadline: state.queueDeadline,
       turn_sequence: command.turn ?? null,
       observed_cursor: observed ? 1 : null,
       delivery: lostRun
@@ -372,12 +381,16 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
     );
   };
   /**
-   * The page of a shared Agent. This route keeps a key per person and for a day, not per
-   * sign-in. It answers a known key with its first answer and never names the command.
+   * The page of a shared Agent. This route keeps a key within one sign-in, and for a day after a
+   * new one too. It answers a known key with its first answer and never names the command.
    */
   const sharedMessage = (key: string, body: { text: string }) => {
     const answer = answers.shift() ?? ordinary;
-    const known = admitted.find((command) => command.key === key);
+    const known = admitted.find(
+      (command) =>
+        command.key === key &&
+        (command.signIn === state.signIn || Date.now() < command.at + 24 * 60 * 60 * 1000),
+    );
     if (known && known.sent !== body.text) return problem(refusal(422, 'idempotency_key_reused'));
     if (answer.admitted && !known) admit('agt_1', key, body.text);
     const heard = answer.heard instanceof Response ? problem(answer.heard) : answer.heard;
@@ -469,7 +482,7 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
     if (url.pathname.startsWith('/api/v1/resource-access/'))
       return json({
         capabilities: state.shared
-          ? ['view_details', 'view_history', 'interact']
+          ? ['view_details', 'view_history', ...(state.mayWrite ? ['interact'] : [])]
           : ['operate_agent'],
         revalidate_at: null,
         policy_revision: 1,
@@ -597,7 +610,7 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
       taskExperience: taskExperience(VIEWER),
       agentTransport: createAgentTransport(sdk, {
         storage: tabStorage(),
-        currentUser: () => online(() => state.viewer),
+        currentUser: () => state.accountChecks.shift()?.() ?? online(() => state.viewer),
         recovery,
       }),
       readAgent: (agent) =>

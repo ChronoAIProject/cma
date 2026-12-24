@@ -80,7 +80,7 @@ const accepted = (to: 'gone') => ({
   'started, in review': to,
   'status unread': to,
 });
-const fromRequest = (to: Phase) => ({ sending: to, checking: to, 'checking by itself': to });
+const fromRequest = <T>(to: T) => ({ sending: to, checking: to, 'checking by itself': to });
 
 /** The phase after the event. A phase that is not listed stays exactly as it is. */
 const table: Record<string, { event: InputEvent; to: Partial<Record<Phase, Phase | 'gone'>> }> = {
@@ -105,6 +105,17 @@ const table: Record<string, { event: InputEvent; to: Partial<Record<Phase, Phase
       'unknown, in the box': 'accepted',
       refused: 'accepted',
       'refused, in the box': 'accepted',
+    },
+  },
+  'accepted without a name for its command': {
+    event: answered({ state: 'accepted' }),
+    to: {
+      ...fromRequest('gone'),
+      unconfirmed: 'gone',
+      unknown: 'gone',
+      'unknown, in the box': 'gone',
+      refused: 'gone',
+      'refused, in the box': 'gone',
     },
   },
   'no answer': { event: answered({ state: 'unconfirmed' }), to: fromRequest('unconfirmed') },
@@ -324,15 +335,14 @@ describe('sending another message', () => {
 describe('sending the same request again', () => {
   const asked = having(phases.checking);
   const seen = (...events: readonly InputEvent[]) =>
-    repeatable(change(asked, ...events), 'key-1', 'sign-in-1');
+    repeatable(change(asked, ...events), 'key-1', 'sign-in-1', NOW);
 
   it('needs the sign-in and the conversation of the press', () => {
     expect(seen()).toBe(true);
     expect(seen(shown(10, 'Earlier', 'cmd-0'))).toBe(true);
-    expect(repeatable(asked, 'key-1', 'sign-in-2')).toBe('signed-in-again');
-    expect(repeatable(having({ ...phases.checking, from: undefined }), 'key-1', 'sign-in-1')).toBe(
-      'not-recorded',
-    );
+    expect(repeatable(asked, 'key-1', 'sign-in-2', NOW)).toBe('signed-in-again');
+    const older = having({ ...phases.checking, from: undefined });
+    expect(repeatable(older, 'key-1', 'sign-in-1', NOW)).toBe('not-recorded');
   });
 
   it('stops at any later message that this tab cannot attribute', () => {
@@ -349,7 +359,7 @@ describe('sending the same request again', () => {
     const later = { ...phases.accepted, id: 'key-2', text: 'Second' };
     const both = having(phases.unconfirmed, later);
     const state = change(both, shown(11, 'Second', 'cmd-1'), { type: 'asked', id: 'key-1' });
-    expect(repeatable(state, 'key-1', 'sign-in-1')).toBe(true);
+    expect(repeatable(state, 'key-1', 'sign-in-1', NOW)).toBe(true);
     // Also not once they have run, and however many ran since then.
     const over = Array.from({ length: 5 }, (_, index) => `cmd-${String(index + 1)}`);
     const many = having(
@@ -367,7 +377,7 @@ describe('sending the same request again', () => {
       ...over.map((commandId): InputEvent => ({ type: 'ended', commandId, outcome: 'ran' })),
     );
     expect(ran.messages).toEqual([phases.checking]);
-    expect(repeatable(ran, 'key-1', 'sign-in-1')).toBe(true);
+    expect(repeatable(ran, 'key-1', 'sign-in-1', NOW)).toBe(true);
   });
 
   it('is stopped by a message from elsewhere, also once that one has run', () => {
@@ -381,7 +391,15 @@ describe('sending the same request again', () => {
     const both = having(phases.unconfirmed, { ...phases.checking, id: 'key-2' });
     const known = change(both, ...events, answered({ state: 'accepted', commandId: 'cmd-9' }));
     expect(known.messages.map(({ id }) => id)).toEqual(['key-2']);
-    expect(repeatable(known, 'key-2', 'sign-in-1')).toBe(true);
+    expect(repeatable(known, 'key-2', 'sign-in-1', NOW)).toBe(true);
+  });
+
+  it('needs neither while the server keeps the key for the person', () => {
+    const from = { ...phases.checking.from!, keptUntil: NOW + 10 };
+    const state = change(having({ ...phases.checking, from }), shown(11, 'From somebody else'));
+    expect(repeatable(state, 'key-1', 'sign-in-2', NOW + 9)).toBe(true);
+    expect(repeatable(state, 'key-1', 'sign-in-2', NOW + 10)).toBe('signed-in-again');
+    expect(repeatable(state, 'key-1', 'sign-in-1', NOW + 10)).toBe('moved-on');
   });
 });
 
@@ -546,7 +564,7 @@ describe('the messages that wait', () => {
 
   it('that lost their run say so until a person dismisses it', () => {
     const notice =
-      'Message execution could not be confirmed. Review the conversation before trying again.';
+      'We can’t tell what the Agent did with this message. Check the conversation before you send it again.';
     const start = shown(11, 'Hello', 'cmd-1');
     const shownThenLost = change(own, start, ends('uncertain'));
     expect(screen(shownThenLost)).toEqual([`${notice}: Hello`]);
@@ -602,7 +620,7 @@ describe('facts about one message give one result, whichever comes first', () =>
   const lostRun = ends('uncertain');
   const start = shown(11, 'Hello', 'cmd-1');
   const notice =
-    'Message execution could not be confirmed. Review the conversation before trying again.: Hello';
+    'We can’t tell what the Agent did with this message. Check the conversation before you send it again.: Hello';
   const taken = answered({ state: 'accepted', commandId: 'cmd-1' });
   const older = listed(row('cmd-1', 'Hello'));
   const elsewhere = change(having(phases.sending), older);
@@ -908,8 +926,8 @@ describe('what a screen shows', () => {
   const hides = '“Dismiss” hides it here and does not take it back.';
   it.each([
     ['sending', ['Sending…', undefined]],
-    ['checking', ['Checking your message receipt', undefined]],
-    ['checking by itself', ['Checking your message receipt', undefined]],
+    ['checking', ['Checking whether your message arrived…', undefined]],
+    ['checking by itself', ['Checking whether your message arrived…', undefined]],
     [
       'unconfirmed',
       [
@@ -943,6 +961,20 @@ describe('what a screen shows', () => {
     ],
   ] as const)('%s', (phase, expected) => {
     expect(view(phase)).toEqual(expected);
+  });
+
+  it('repeats no text that stands in the box or perhaps in the conversation', () => {
+    const showsText = (phase: Phase, ...events: readonly InputEvent[]) =>
+      messageView(change(inPhase(phase), ...events), phases[phase], NOW).showsText;
+    expect(showsText('accepted')).toBe(true);
+    expect(showsText('accepted', shown(10, 'Hello'))).toBe(true);
+    expect(showsText('accepted', shown(11, 'Something else'))).toBe(true);
+    expect(showsText('accepted', shown(11, 'Hello', 'cmd-9'))).toBe(true);
+    expect(showsText('accepted', shown(11, 'Hello'))).toBe(false);
+    const early = { ...phases.accepted, from: { ...hello.from!, after: 0 } };
+    expect(messageView(change(having(early), shown(11, 'Hello')), early).showsText).toBe(true);
+    expect(showsText('unconfirmed', shown(11, 'Hello'))).toBe(true);
+    expect(showsText('refused, in the box')).toBe(false);
   });
 
   it('holds the button exactly as long as the composer', () => {

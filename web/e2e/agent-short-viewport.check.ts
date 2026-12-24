@@ -1,5 +1,5 @@
 import type { AgentTranscript, EffectiveAccess } from '@cma/client';
-import { expect, test, type Locator } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { LocalAgentV2 } from './agent-v2.fixture';
 
 const draft = Array.from({ length: 12 }, (_, index) => `Draft line ${index + 1}`).join('\n');
@@ -115,64 +115,78 @@ for (const width of [390, 1600]) {
   }
 }
 
-test('shows the shared Agent working status once in a compact conversation', async ({
-  page,
-  baseURL,
-}) => {
+const title = 'Shared project review';
+
+/** Somebody else's Agent, which works on `prompt`. */
+async function sharedAgent(
+  page: Page,
+  baseURL: string,
+  prompt: string,
+  capabilities: EffectiveAccess['capabilities'],
+) {
   const fixture = new LocalAgentV2();
   const agent = fixture.boundary.agent;
-  const title = 'Shared project review';
   const started = new Date().toISOString();
   const turn = { type: 'turn_started', turn_sequence: 1 };
-  const prompt = 'Inspect the shared project.';
   fixture.boundary.events.push(
     { seq: 1, appended_at: started, kind: turn },
     { seq: 2, appended_at: started, kind: { type: 'owner_message', content: prompt } },
   );
   fixture.append(turn, null, started);
   fixture.append({ type: 'message', role: 'user', content: prompt }, null, started);
+  await fixture.route(page, baseURL);
+  await page.route('**/api/v1/sandboxes', (route) => route.fulfill({ json: { items: [] } }));
+  await page.route(`**/api/v1/agents/${agent.id}`, (route) =>
+    route.fulfill({ json: { ...agent, title, status: 'working', access: 'shared' } }),
+  );
+  await page.route(`**/api/v1/agents/${agent.id}/transcript`, (route) =>
+    route.fulfill({
+      json: {
+        agent_id: agent.id,
+        through_seq: 2,
+        turns: [
+          {
+            turn_sequence: 1,
+            started_at: started,
+            owner_message: prompt,
+            agent_messages: [],
+            messages: [{ sequence: 2, role: 'user', content: prompt, appended_at: started }],
+            outcome: { type: 'active' },
+          },
+        ],
+      } satisfies AgentTranscript,
+    }),
+  );
+  await page.route(`**/api/v1/resource-access/agent/${agent.id}`, (route) =>
+    route.fulfill({
+      json: {
+        capabilities,
+        owner: { kind: 'person', is_current_person: false },
+        revalidate_at: null,
+        policy_revision: 1,
+        shared_by: {
+          subject: 'another-owner',
+          display_name: 'Research collaborator',
+          avatar_url: null,
+        },
+      } satisfies EffectiveAccess,
+    }),
+  );
+  return fixture;
+}
+
+test('shows the shared Agent working status once in a compact conversation', async ({
+  page,
+  baseURL,
+}) => {
+  const fixture = await sharedAgent(page, baseURL!, 'Inspect the shared project.', [
+    'view_details',
+    'view_history',
+  ]);
+  const agent = fixture.boundary.agent;
   try {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.emulateMedia({ reducedMotion: 'reduce' });
-    await fixture.route(page, baseURL!);
-    await page.route('**/api/v1/sandboxes', (route) => route.fulfill({ json: { items: [] } }));
-    await page.route(`**/api/v1/agents/${agent.id}`, (route) =>
-      route.fulfill({ json: { ...agent, title, status: 'working', access: 'shared' } }),
-    );
-    await page.route(`**/api/v1/agents/${agent.id}/transcript`, (route) =>
-      route.fulfill({
-        json: {
-          agent_id: agent.id,
-          through_seq: 2,
-          turns: [
-            {
-              turn_sequence: 1,
-              started_at: started,
-              owner_message: prompt,
-              agent_messages: [],
-              messages: [{ sequence: 2, role: 'user', content: prompt, appended_at: started }],
-              outcome: { type: 'active' },
-            },
-          ],
-        } satisfies AgentTranscript,
-      }),
-    );
-    await page.route(`**/api/v1/resource-access/agent/${agent.id}`, (route) =>
-      route.fulfill({
-        json: {
-          capabilities: ['view_details', 'view_history'],
-          owner: { kind: 'person', is_current_person: false },
-          revalidate_at: null,
-          policy_revision: 1,
-          shared_by: {
-            subject: 'another-owner',
-            display_name: 'Research collaborator',
-            avatar_url: null,
-          },
-        } satisfies EffectiveAccess,
-      }),
-    );
-
     await page.goto(`/agents/${agent.id}`);
     await expect(page.getByRole('heading', { name: title })).toBeVisible();
     await expect(page.getByText(/View-only access/)).toBeVisible();
@@ -190,6 +204,38 @@ test('shows the shared Agent working status once in a compact conversation', asy
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(working).toHaveCount(2);
     expect(fixture.writes).toEqual([]);
+  } finally {
+    await fixture.close(page);
+  }
+});
+
+test('scrolls the shared conversation with the keys after its last message line is dismissed', async ({
+  page,
+  baseURL,
+}) => {
+  const prompt = Array.from({ length: 80 }, (_, line) => `Check line ${line + 1}.`).join('\n\n');
+  const fixture = await sharedAgent(page, baseURL!, prompt, [
+    'view_details',
+    'view_history',
+    'interact',
+  ]);
+  const agent = fixture.boundary.agent;
+  try {
+    await page.setViewportSize({ width: 1440, height: 844 });
+    await page.route(`**/api/v2/agents/${agent.id}/responses`, (route) =>
+      route.request().method() === 'POST' ? route.abort() : route.fallback(),
+    );
+    await page.goto(`/agents/${agent.id}`);
+    const box = page.getByRole('textbox', { name: 'Message', exact: true });
+    await box.fill('Then write a summary.');
+    await box.press('Enter');
+    // Safari does not give the focus to a button that is clicked, so this uses the keyboard.
+    await page.getByRole('button', { name: 'Dismiss', exact: true }).press('Enter');
+    const conversation = page.getByRole('group', { name: 'Conversation', exact: true });
+    await expect(conversation).toBeFocused();
+    await conversation.evaluate((element) => void (element.scrollTop = 0));
+    await page.keyboard.press('PageDown');
+    await expect.poll(() => scrolled(conversation)).toBeGreaterThan(100);
   } finally {
     await fixture.close(page);
   }

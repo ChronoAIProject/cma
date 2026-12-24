@@ -156,6 +156,33 @@ describe('what went wrong before', () => {
     expect(reopened.view().status).toBe('Sent');
   });
 
+  it.each([
+    [
+      422,
+      'invalid_response_input',
+      'Not sent',
+      /^The Agent can’t take this message\. .* Change it/,
+    ],
+    [
+      409,
+      'agent_command_not_admissible',
+      'Not sent',
+      /^The Agent didn’t take this message\. Check/,
+    ],
+    [404, 'response_not_found', 'Not sent', /^You can’t reach this Agent right now\. Check your/],
+    [409, 'agent_command_admission_conflict', 'Awaiting confirmation', /^The Agent changed while/],
+    // Without words for a person, the status has to be enough.
+    [422, 'a_code_that_nobody_knows', 'Not sent', undefined],
+    [409, 'a_code_that_nobody_knows', 'Awaiting confirmation', /^We can’t confirm this message/],
+  ])('never shows the server’s own words: %i %s', async (status, code, said, text) => {
+    const page = openPage();
+    const { server } = scripted(page, { submit: [problem(status, code)] });
+    await sendMessage(page.owner, server, pressed('key-1', 'Hello'));
+    expect(page.view().status).toBe(said);
+    if (text) expect(page.view().text).toMatch(text);
+    else expect(page.view().text).toBeUndefined();
+  });
+
   it('keeps a refused text while other text is in the box, also after a reload', async () => {
     const page = openPage();
     const { server } = scripted(page, { submit: [problem(422, 'invalid_response_input')] });
@@ -441,7 +468,7 @@ it.each([
 describe('what became of an accepted message', () => {
   const unread = 'Message status could not be confirmed. Refresh status.';
   const uncertain =
-    'Message execution could not be confirmed. Review the conversation before trying again.';
+    'We can’t tell what the Agent did with this message. Check the conversation before you send it again.';
   const unknown = () => problem(404, 'response_not_found');
   const review = statusOf({ ...working, review_required: true });
 
@@ -549,6 +576,29 @@ describe('what became of an accepted message', () => {
 });
 
 describe('what an answer proves', () => {
+  it('repeats a key that the server keeps for the person, whatever happened since', async () => {
+    let signIn = 'sign-in-1';
+    const page = openPage(undefined, () => signIn);
+    const { server, requests } = scripted(page, {
+      submit: [lost(), lost()],
+      conversation: [{ sequence: 1, text: 'From somebody else' }],
+    });
+    const older = { ...server, find: undefined, keepsKeyMs: 1000 };
+    await sendMessage(page.owner, older, pressed('key-1', 'Hello'));
+    signIn = 'sign-in-2';
+    vi.setSystemTime(START + 999);
+    await continueMessage(page.owner, older, 'key-1');
+    expect(requests).toEqual(['send key-1', 'read', 'send key-1']);
+    // The time counts from the press, not from the last attempt.
+    vi.setSystemTime(START + 1000);
+    await continueMessage(page.owner, older, 'key-1');
+    expect(requests.slice(3)).toEqual(['read']);
+    expect(page.view()).toMatchObject({
+      status: 'Not confirmed',
+      actions: [{ label: 'Restore to draft' }, { label: 'Dismiss' }],
+    });
+  });
+
   it.each([
     [401, 'session_renewal_required'],
     [403, 'response_forbidden'],
@@ -594,7 +644,7 @@ describe('what an answer proves', () => {
     });
     await sendMessage(page.owner, server, pressed('key-1', 'Hello'));
     for (const { view } of [page, openPage(page.owner.state())])
-      expect(view()).toEqual({ status: 'Not sent', text, actions: [] });
+      expect(view()).toEqual({ showsText: false, status: 'Not sent', text, actions: [] });
     expect(page.box()).toBe('Hello');
     expect(page.canSend()).toBe(seconds === 0);
     vi.setSystemTime(START + seconds * 1000);

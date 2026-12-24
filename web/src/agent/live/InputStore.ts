@@ -1,4 +1,4 @@
-import { isIdentityChanged } from '../transport/identity';
+import { IdentityChangedError, isIdentityChanged } from '../transport/identity';
 import {
   changeInput,
   noInput,
@@ -14,6 +14,7 @@ import type { SavedMessages } from './savedMessages';
 export class InputStore implements InputOwner {
   private input: Input;
   private open = true;
+  private otherAccount = false;
   private readonly listeners = new Set<() => void>();
 
   constructor(
@@ -33,6 +34,7 @@ export class InputStore implements InputOwner {
 
   /** If the browser cannot save, nothing changes. An unsaved message is never sent. */
   readonly request = (press: InputPress) => {
+    if (this.otherAccount) throw new IdentityChangedError();
     const next = this.after(press);
     if (next === this.input) return false;
     try {
@@ -64,6 +66,7 @@ export class InputStore implements InputOwner {
   }
 
   readonly accountChanged = () => {
+    this.otherAccount = true;
     this.close();
     this.publish(noInput);
   };

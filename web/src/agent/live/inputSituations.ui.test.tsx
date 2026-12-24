@@ -61,8 +61,6 @@ const change = {
   forgotten:
     'The server does not know the message any more, so asking again cannot help. The page says that it could not be confirmed, and the person decides what to do with the text.',
   notApplied: 'The server refused the removal, so the page says that the message was not removed.',
-  sharedPage:
-    'The page of a shared Agent keeps one key for each press and says what the server answered. It gets this in a change of its own.',
 } as const;
 type Change = (typeof change)[keyof typeof change];
 
@@ -148,6 +146,8 @@ const interrupted = (answer: () => Answer) => async (stage: Stage) => {
   stage.service.state.interruptions.push(answer());
   await stage.send('Do this first');
 };
+const tooLong =
+  'The Agent can’t take this message. It may be too long. Change it, then send it again.';
 const stopRefused = () => notAdmitted(refusal(409, 'response_control_not_admitted'));
 const stopped =
   (...answers: readonly (() => Answer)[]) =>
@@ -2552,37 +2552,32 @@ const situations: Record<string, Situation> = {
   'shared Agent: a message is accepted': {
     open: shared,
     arrange: (stage) => stage.send('Hello'),
-    sees: {},
-    sent: ['send (shared page) "Hello", key-1'],
+    sees: { messages: ['Hello: Sent'] },
+    sent: ['send "Hello", key-1'],
     received: ['Hello (queued)'],
     another: 'Send message',
-    reloaded: {},
-    next: change.sharedPage,
+    reloaded: { messages: ['Hello: Sent'] },
+    next: 'keep',
   },
   'shared Agent: a message is on its way': {
     open: shared,
     arrange: answered(() => noAnswerYet),
-    sees: {},
-    sent: ['send (shared page) "Hello", key-1'],
+    sees: { messages: ['Hello: Sending…'] },
+    sent: ['send "Hello", key-1'],
     received: ['Hello (queued)'],
     another: 'Send message (disabled)',
-    reloaded: {},
-    next: change.sharedPage,
+    reloaded: { messages: ['Hello: Sent'], sends: ['look up key-1'] },
+    next: 'keep',
   },
   'shared Agent: a message arrived but its answer was lost': {
     open: shared,
     arrange: answered(() => answerLost),
-    sees: {
-      box: 'Hello',
-      send: 'Send message',
-      status: ['The action didn’t complete. Refresh the conversation to check its status.'],
-    },
-    sent: ['send (shared page) "Hello", key-1'],
+    sees: { messages: ['Hello: Sent'] },
+    sent: ['send "Hello", key-1', 'look up key-1'],
     received: ['Hello (queued)'],
     another: 'Send message',
-    reloaded: {},
-    presses: { 'Send message': ['send (shared page) "Hello", key-1'] },
-    next: change.sharedPage,
+    reloaded: { messages: ['Hello: Sent'] },
+    next: 'keep',
   },
   'shared Agent: a message arrived, its answer was lost, and the text is corrected': {
     open: shared,
@@ -2590,12 +2585,12 @@ const situations: Record<string, Situation> = {
       await answered(() => answerLost)(stage);
       await stage.send('Hello!');
     },
-    sees: {},
-    sent: ['send (shared page) "Hello", key-1', 'send (shared page) "Hello!", key-2'],
+    sees: { messages: ['Hello: Sent', 'Hello!: Sent'] },
+    sent: ['send "Hello", key-1', 'look up key-1', 'send "Hello!", key-2'],
     received: ['Hello (queued)', 'Hello! (queued)'],
     another: 'Send message',
-    reloaded: {},
-    next: change.sharedPage,
+    reloaded: { messages: ['Hello: Sent', 'Hello!: Sent'] },
+    next: 'keep',
   },
   'shared Agent: a message arrived, its answer was lost, and it is written again after a reload': {
     open: shared,
@@ -2604,12 +2599,12 @@ const situations: Record<string, Situation> = {
       await stage.reload();
       await stage.send('Hello');
     },
-    sees: {},
-    sent: ['send (shared page) "Hello", key-1', 'send (shared page) "Hello", key-2'],
+    sees: { messages: ['Hello: Sent', 'Hello: Sent'] },
+    sent: ['send "Hello", key-1', 'look up key-1', 'send "Hello", key-2'],
     received: ['Hello (queued)', 'Hello (queued)'],
     another: 'Send message',
-    reloaded: {},
-    next: change.sharedPage,
+    reloaded: { messages: ['Hello: Sent', 'Hello: Sent'] },
+    next: 'keep',
   },
   'shared Agent: a message ran, its answer was lost, and the same text is meant once more': {
     open: shared,
@@ -2619,68 +2614,269 @@ const situations: Record<string, Situation> = {
       await stage.finish(0);
       await stage.send('Hello');
     },
-    sees: { messages: ['Participant'] },
-    sent: ['send (shared page) "Hello", key-1', 'send (shared page) "Hello", key-1'],
-    received: ['Hello (completed)'],
+    sees: { messages: ['Hello', 'Hello: Sent'] },
+    sent: ['send "Hello", key-1', 'look up key-1', 'send "Hello", key-2'],
+    received: ['Hello (completed)', 'Hello (queued)'],
     another: 'Send message',
-    reloaded: { messages: ['Participant'] },
-    next: change.sharedPage,
+    reloaded: { messages: ['Hello', 'Hello: Sent'] },
+    next: 'keep',
   },
   'shared Agent: a message never arrived': {
     open: shared,
     arrange: answered(() => neverArrived),
     sees: {
-      box: 'Hello',
-      send: 'Send message',
-      status: ['The action didn’t complete. Refresh the conversation to check its status.'],
+      messages: [
+        'Hello: Awaiting confirmation: We can’t confirm this message arrived. “Dismiss” hides it here and does not take it back.',
+      ],
+      actions: ['Try again', 'Copy message', 'Dismiss'],
     },
-    sent: ['send (shared page) "Hello", key-1'],
+    sent: ['send "Hello", key-1', 'look up key-1'],
     another: 'Send message',
-    reloaded: {},
-    presses: { 'Send message': ['send (shared page) "Hello", key-1'] },
-    next: change.sharedPage,
+    reloaded: {
+      messages: [
+        'Hello: Awaiting confirmation: We can’t confirm this message arrived. “Dismiss” hides it here and does not take it back.',
+      ],
+      actions: ['Try again', 'Copy message', 'Dismiss'],
+      sends: ['look up key-1'],
+    },
+    presses: { 'Try again': ['look up key-1', 'send "Hello", key-1'] },
+    next: 'keep',
   },
   'shared Agent: refused, invalid text': {
     open: shared,
-    arrange: refused(422, 'invalid_agent_request'),
-    sees: {
-      box: 'Hello',
-      send: 'Send message',
-      status: ['The action didn’t complete. Refresh the conversation to check its status.'],
-    },
-    sent: ['send (shared page) "Hello", key-1'],
+    arrange: refused(422, 'invalid_response_input'),
+    sees: { box: 'Hello', send: 'Send message', messages: [`Not sent: ${tooLong}`] },
+    sent: ['send "Hello", key-1'],
     another: 'Send message',
-    reloaded: {},
-    presses: { 'Send message': ['send (shared page) "Hello", key-1'] },
-    next: change.sharedPage,
+    reloaded: {
+      messages: [`Hello: Not sent: ${tooLong}`],
+      actions: ['Restore to draft', 'Copy message', 'Dismiss'],
+    },
+    presses: { 'Send message': ['send "Hello", key-2'] },
+    next: 'keep',
   },
   'shared Agent: too many requests, with a time': {
     open: shared,
     arrange: refused(429, 'rate_limited', 40),
     sees: {
       box: 'Hello',
-      send: 'Send message',
-      status: ['The action didn’t complete. Refresh the conversation to check its status.'],
+      messages: [
+        'Not sent: Too many requests in a short time. Try again after 16 Sept 2026, 00:00:40 UTC.',
+      ],
+      status: ['Try again after 16 Sept 2026, 00:00:40 UTC.'],
     },
-    sent: ['send (shared page) "Hello", key-1'],
-    another: 'Send message',
-    reloaded: {},
-    presses: { 'Send message': ['send (shared page) "Hello", key-1'] },
-    next: change.sharedPage,
+    sent: ['send "Hello", key-1'],
+    another: 'Send message (disabled)',
+    reloaded: {
+      messages: [
+        'Hello: Not sent: Too many requests in a short time. Try again after 16 Sept 2026, 00:00:40 UTC.',
+      ],
+      actions: ['Restore to draft', 'Copy message', 'Dismiss'],
+      status: ['Try again after 16 Sept 2026, 00:00:40 UTC.'],
+    },
+    next: 'keep',
   },
   'shared Agent: the server has paused new work': {
     open: shared,
     arrange: refused(503, 'admission_paused', 60),
     sees: {
       box: 'Hello',
+      messages: [
+        'Not sent: CMA has paused new work. Work that is already running continues. Try again after 16 Sept 2026, 00:01:00 UTC.',
+      ],
+      status: ['Try again after 16 Sept 2026, 00:01:00 UTC.'],
+    },
+    sent: ['send "Hello", key-1'],
+    another: 'Send message (disabled)',
+    reloaded: {
+      messages: [
+        'Hello: Not sent: CMA has paused new work. Work that is already running continues. Try again after 16 Sept 2026, 00:01:00 UTC.',
+      ],
+      actions: ['Restore to draft', 'Copy message', 'Dismiss'],
+      status: ['Try again after 16 Sept 2026, 00:01:00 UTC.'],
+    },
+    next: 'keep',
+  },
+  'shared Agent: refused while other text is written': {
+    open: shared,
+    arrange: async (stage) => {
+      const late = new Promise<Response>((resolve) =>
+        setTimeout(() => resolve(refusal(422, 'invalid_response_input')), 3000),
+      );
+      await answered(() => notAdmitted(late))(stage);
+      await stage.type('Another thought');
+      await stage.settle(3000);
+    },
+    sees: {
+      box: 'Another thought',
       send: 'Send message',
-      status: ['The action didn’t complete. Refresh the conversation to check its status.'],
+      messages: [`Hello: Not sent: ${tooLong}: To restore it, empty the message box first.`],
+      actions: ['Restore to draft (disabled)', 'Copy message', 'Dismiss'],
+    },
+    sent: ['send "Hello", key-1'],
+    another: 'Send message',
+    reloaded: {
+      messages: [`Hello: Not sent: ${tooLong}`],
+      actions: ['Restore to draft', 'Copy message', 'Dismiss'],
+    },
+    presses: { 'Send message': ['send "Another thought", key-2'] },
+    next: 'keep',
+  },
+  'shared Agent: offline before a message is sent': {
+    open: shared,
+    arrange: async (stage) => {
+      await stage.setOffline(true);
+      await stage.send('Hello');
+    },
+    sees: {
+      box: 'Hello',
+      send: 'Send message',
+      messages: ['Not sent: CMA could not be reached. Check your connection, then try again.'],
+    },
+    another: 'Send message',
+    reloaded: { box: 'absent', editable: false, send: 'absent' },
+    presses: { 'Send message': [] },
+    next: 'keep',
+  },
+  'shared Agent: writing is withdrawn after a lost answer': {
+    open: shared,
+    arrange: async (stage) => {
+      await answered(() => answerLost)(stage);
+      stage.service.state.mayWrite = false;
+      await stage.press('Refresh access');
+    },
+    sees: { box: 'absent', editable: false, send: 'absent', messages: ['Hello: Sent'] },
+    sent: ['send "Hello", key-1', 'look up key-1'],
+    received: ['Hello (queued)'],
+    another: '-',
+    reloaded: { box: 'absent', editable: false, send: 'absent', messages: ['Hello: Sent'] },
+    next: 'keep',
+  },
+  'shared Agent: a message waits behind the response': {
+    open: shared,
+    arrange: withQueued,
+    sees: { send: 'Stop response', messages: ['First', 'Second: Sent'] },
+    sent: ['send "First", key-1', 'send "Second", key-2'],
+    received: ['First (running)', 'Second (queued)'],
+    another: 'Queue message',
+    reloaded: { send: 'Stop response', messages: ['First', 'Second: Sent'] },
+    next: 'keep',
+  },
+  'shared Agent: a short text that was sent before waits again': {
+    open: shared,
+    arrange: async (stage) => {
+      await stage.send('Yes');
+      await stage.start(0);
+      await stage.finish(0);
+      await stage.send('Go on');
+      await stage.start(1);
+      await stage.send('Yes');
+    },
+    sees: { send: 'Stop response', messages: ['Yes', 'Go on', 'Yes: Sent'] },
+    sent: ['send "Yes", key-1', 'send "Go on", key-2', 'send "Yes", key-3'],
+    received: ['Yes (completed)', 'Go on (running)', 'Yes (queued)'],
+    another: 'Queue message',
+    reloaded: { send: 'Stop response', messages: ['Yes', 'Go on', 'Yes: Sent'] },
+    next: 'keep',
+  },
+  'shared Agent: a waiting message starts': {
+    open: shared,
+    arrange: async (stage) => {
+      await withQueued(stage);
+      await stage.finish(0);
+      await stage.start(1);
+    },
+    sees: { send: 'Stop response', messages: ['First', 'Second'] },
+    sent: ['send "First", key-1', 'send "Second", key-2'],
+    received: ['First (completed)', 'Second (running)'],
+    another: 'Queue message',
+    reloaded: { send: 'Stop response', messages: ['First', 'Second'] },
+    next: 'keep',
+  },
+  'shared Agent: a waiting message expires': {
+    open: shared,
+    arrange: async (stage) => {
+      await withQueued(stage);
+      stage.service.expire(stage.service.admitted[1]!);
+      await stage.finish(0);
+    },
+    sees: {
+      messages: ['First', 'Second: Expired before starting'],
+      actions: ['Restore to draft', 'Copy message', 'Dismiss'],
+    },
+    sent: ['send "First", key-1', 'send "Second", key-2'],
+    received: ['First (completed)', 'Second (expired)'],
+    another: 'Send message',
+    reloaded: {
+      messages: ['First', 'Second: Expired before starting'],
+      actions: ['Restore to draft', 'Copy message', 'Dismiss'],
+    },
+    presses: { 'Restore to draft': [] },
+    next: 'keep',
+  },
+  'shared Agent on the older protocol: a message is accepted': {
+    open: { shared: true, protocol: 'v1' },
+    arrange: (stage) => stage.send('Hello'),
+    sees: {},
+    sent: ['send (shared page) "Hello", key-1'],
+    received: ['Hello (queued)'],
+    another: 'Send message',
+    reloaded: {},
+    next: 'keep',
+  },
+  'shared Agent on the older protocol: a message arrived but its answer was lost': {
+    open: { shared: true, protocol: 'v1' },
+    arrange: answered(() => answerLost),
+    sees: {
+      messages: [
+        'Hello: Awaiting confirmation: We can’t confirm this message arrived. “Dismiss” hides it here and does not take it back.',
+      ],
+      actions: ['Try again', 'Copy message', 'Dismiss'],
+    },
+    sent: ['send (shared page) "Hello", key-1'],
+    received: ['Hello (queued)'],
+    another: 'Send message',
+    reloaded: {
+      messages: [
+        'Hello: Awaiting confirmation: We can’t confirm this message arrived. “Dismiss” hides it here and does not take it back.',
+      ],
+      actions: ['Try again', 'Copy message', 'Dismiss'],
+    },
+    presses: { 'Try again': ['send (shared page) "Hello", key-1'] },
+    next: 'keep',
+  },
+  'shared Agent on the older protocol: a message never arrived': {
+    open: { shared: true, protocol: 'v1' },
+    arrange: answered(() => neverArrived),
+    sees: {
+      messages: [
+        'Hello: Awaiting confirmation: We can’t confirm this message arrived. “Dismiss” hides it here and does not take it back.',
+      ],
+      actions: ['Try again', 'Copy message', 'Dismiss'],
     },
     sent: ['send (shared page) "Hello", key-1'],
     another: 'Send message',
-    reloaded: {},
-    presses: { 'Send message': ['send (shared page) "Hello", key-1'] },
-    next: change.sharedPage,
+    reloaded: {
+      messages: [
+        'Hello: Awaiting confirmation: We can’t confirm this message arrived. “Dismiss” hides it here and does not take it back.',
+      ],
+      actions: ['Try again', 'Copy message', 'Dismiss'],
+    },
+    presses: { 'Try again': ['send (shared page) "Hello", key-1'] },
+    next: 'keep',
+  },
+  'shared Agent on the older protocol: refused, invalid text': {
+    open: { shared: true, protocol: 'v1' },
+    arrange: refused(422, 'invalid_agent_request'),
+    sees: { box: 'Hello', send: 'Send message', messages: ['Not sent'] },
+    sent: ['send (shared page) "Hello", key-1'],
+    another: 'Send message',
+    reloaded: {
+      messages: ['Hello: Not sent'],
+      actions: ['Restore to draft', 'Copy message', 'Dismiss'],
+    },
+    presses: { 'Send message': ['send (shared page) "Hello", key-2'] },
+    next: 'keep',
   },
 };
 

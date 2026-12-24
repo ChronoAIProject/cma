@@ -3,7 +3,9 @@ import { vi, expect } from 'vitest';
 import { createClient } from '@cma/client';
 import { CmaClientProvider } from '../api/context';
 import type { AgentEvent } from '../api/types';
+import { createAgentTransport } from '../agent/transport/client';
 import { Console } from '../Console';
+import { tabStorage } from '../state/persisted';
 import { agentClient, AGENT_DETAIL, AGENT_TRANSCRIPT } from './agent';
 import { WIRE_AGENT } from './rest';
 
@@ -72,6 +74,11 @@ export function fixture(
   const readAgentResources = vi.fn();
   const web = agentClient({
     resourceViews: sdk,
+    // No answer about the protocol means the older one.
+    agentTransport: createAgentTransport(sdk, {
+      storage: tabStorage(),
+      currentUser: async () => 'reader',
+    }),
     listSandboxes: async () => ({ items: [] }),
     readAgent,
     readWorkspace,

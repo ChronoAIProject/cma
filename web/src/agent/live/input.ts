@@ -28,6 +28,8 @@ export interface SentFrom {
   readonly signIn: string;
   /** The last event of the conversation that this tab had. */
   readonly after: number;
+  /** Until then the server knows the key after a new sign-in too. Not every route does that. */
+  readonly keptUntil?: number;
 }
 
 /** Why nobody can find out any more whether a message arrived. */
@@ -42,7 +44,15 @@ export type UnknownReason =
   | 'not-recorded';
 
 /** How a message can end that the server had and the conversation never shows. */
-export type EndedInput = 'expired' | 'unsent' | 'failed' | 'uncertain' | 'access' | 'setup';
+export type EndedInput =
+  | 'expired'
+  | 'unsent'
+  | 'failed'
+  | 'uncertain'
+  | 'access'
+  | 'setup'
+  /** Another person took it out of the queue. */
+  | 'cancelled';
 
 export interface AdmittedInput {
   /** The older protocol names its turn instead of a command. */
@@ -195,7 +205,8 @@ export const noInput: Input = {
 
 /** How a request or a check ended. `retryAt` is the time the server named. */
 export type MessageResult =
-  | ({ readonly state: 'accepted' } & AdmittedInput)
+  /** A route that names no command leaves nothing to follow, so the message ends here. */
+  | ({ readonly state: 'accepted' } & (AdmittedInput | { readonly commandId?: undefined }))
   | { readonly state: 'unconfirmed'; readonly reason?: string; readonly retryAt?: number }
   | { readonly state: 'unknown'; readonly because: UnknownReason }
   | { readonly state: 'refused'; readonly reason?: string; readonly retryAt?: number };
@@ -460,8 +471,11 @@ const canReturn = (input: Input, message: InputMessage) =>
 
 function afterAnswer(input: Input, message: OwnMessage, result: MessageResult): Input {
   const { delivery } = message;
-  if (result.state === 'accepted')
-    return commandOf(message) === undefined ? admitted(input, message, result) : input;
+  if (result.state === 'accepted') {
+    if (commandOf(message) !== undefined) return input;
+    if (result.commandId === undefined) return without(input, message);
+    return admitted(input, message, result);
+  }
   // An answer that comes late cannot take back what is known.
   if (!onItsWay(delivery)) return input;
   if (result.state === 'unknown') {
@@ -660,16 +674,23 @@ function applied(
 
 /**
  * Whether the identical request may go out again after the server said it does not know the
- * key. The order is: ask the server, read the conversation, call this, send.
+ * key. The order is: ask the server, read the conversation, call this, send. A route that keeps
+ * the key for the person needs neither until its time is over.
  *
  * Within one sign-in the server admits a key once, so there it is always safe. The case behind
  * the conversation is a sign-in with another browser. It starts a new sign-in on the server, this
  * tab does not notice, and the server no longer finds the first copy. If that copy ran, the
  * conversation shows it. If it still waited, the server ended it together with its sign-in.
  */
-export function repeatable(input: Input, id: string, signIn: string): true | UnknownReason {
+export function repeatable(
+  input: Input,
+  id: string,
+  signIn: string,
+  now: number,
+): true | UnknownReason {
   const message = input.messages.filter(isOwn).find((row) => row.id === id);
   if (!message?.from) return 'not-recorded';
+  if (message.from.keptUntil !== undefined && now < message.from.keptUntil) return true;
   if (message.from.signIn !== signIn) return 'signed-in-again';
   const { after } = message.from;
   return input.conversation.some((row) => row.sequence > after && !attributed(input, row.commandId))
@@ -706,8 +727,11 @@ export interface Composer {
   readonly text?: string;
 }
 
-/** Whether another message can be sent. One without a known answer never prevents it. */
-export function composer({ blocked, messages, retryAt }: Input, now: number): Composer {
+/**
+ * Whether another message can be sent. One without a known answer never prevents it. A screen
+ * gives no time, because `useCurrentInput` has already taken out what is over.
+ */
+export function composer({ blocked, messages, retryAt }: Input, now = -Infinity): Composer {
   if (blocked) return { canSend: false, because: 'blocked' };
   if (messages.some(underWay)) return { canSend: false, because: 'under-way' };
   return retryAt === undefined || now >= retryAt
@@ -735,6 +759,8 @@ export function onScreen(input: Input) {
 }
 
 export interface MessageView {
+  /** Whether the text stands nowhere else on the page. */
+  readonly showsText: boolean;
   /** The word under the message. */
   readonly status: string;
   /** Stands at the message, so that nobody can take it for another one. */
@@ -754,11 +780,44 @@ const unknownReasons: Record<UnknownReason, string> = {
   'not-recorded': 'It was sent from an earlier version of this page.',
 };
 
+/** The other words are those of the list of waiting messages. */
+const outcomeText: Readonly<Record<EndedInput | Notice, string>> = {
+  ...queuedOutcomeText,
+  cancelled: 'Removed before it started',
+  uncertain:
+    'We can’t tell what the Agent did with this message. Check the conversation before you send it again.',
+};
+
 /** The message can still run, so this must not look like taking it back. */
 const dismissal = '“Dismiss” hides it here and does not take it back.';
 
 /** Everything a screen says and offers about one message. */
-export function messageView(input: Input, message: InputMessage, now: number): MessageView {
+export function messageView(input: Input, message: InputMessage, now?: number): MessageView {
+  return {
+    showsText: input.inBox !== message.id && !perhapsRepeated(input, message),
+    ...outcome(input, message, now),
+  };
+}
+
+/**
+ * Since the press, the text of an accepted message has come into the conversation, without the
+ * command it is from. Until that is known, a second copy would look like a message that was sent
+ * twice. If this tab had no conversation at the press, nobody knows what came later.
+ */
+function perhapsRepeated({ conversation }: Input, message: InputMessage) {
+  if (!isOwn(message) || message.delivery.phase !== 'accepted' || !message.from?.after)
+    return false;
+  const { text, from } = message;
+  return conversation.some(
+    (row) => row.text === text && row.commandId === undefined && row.sequence > from.after,
+  );
+}
+
+function outcome(
+  input: Input,
+  message: InputMessage,
+  now: number | undefined,
+): Omit<MessageView, 'showsText'> {
   const { delivery } = message;
   const discard = { type: 'discarded', label: 'Dismiss', enabled: true } as const;
   // A text that is back in the message box can be sent, changed or deleted there.
@@ -773,11 +832,15 @@ export function messageView(input: Input, message: InputMessage, now: number): M
     case 'sending':
       return { status: 'Sending…', actions: [] };
     case 'checking':
-      return { status: 'Checking your message receipt', text: delivery.reason, actions: [] };
+      return {
+        status: 'Checking whether your message arrived…',
+        text: delivery.reason,
+        actions: [],
+      };
     case 'accepted':
       return delivery.notice
         ? {
-            status: queuedOutcomeText[delivery.notice],
+            status: outcomeText[delivery.notice],
             text: dismissal,
             actions: [{ type: 'status', label: 'Refresh status', enabled: true }, discard],
           }
@@ -810,7 +873,7 @@ export function messageView(input: Input, message: InputMessage, now: number): M
         actions: decide,
       };
     case 'ended':
-      return { status: queuedOutcomeText[delivery.outcome], actions: decide };
+      return { status: outcomeText[delivery.outcome], actions: decide };
     default:
       return delivery satisfies never;
   }

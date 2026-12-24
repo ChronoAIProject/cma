@@ -71,13 +71,19 @@ export function inputScreen(agent = 'agt_1'): InputScreen {
     box: box?.value ?? 'absent',
     editable: box !== null && !box.disabled && !box.readOnly,
     send: submit ? name(submit) : 'absent',
-    messages: [...document.querySelectorAll<HTMLElement>('article.message--user')]
-      .filter(present)
-      .map((row) => {
-        const delivery = row.querySelector('.message__delivery')?.textContent;
-        const text = row.querySelector('.message__body')!.firstElementChild!.textContent;
-        return delivery ? `${text}: ${delivery}` : text;
-      }),
+    messages: [
+      ...[...document.querySelectorAll<HTMLElement>('article.message--user')]
+        .filter(present)
+        .map((row) => {
+          const delivery = row.querySelector('.message__delivery')?.textContent;
+          const text = row.querySelector('.message__body > :not(.message__role)')!.textContent;
+          return delivery ? `${text}: ${delivery}` : text;
+        }),
+      // A line of `InputMessages`: its text, what became of it, and why.
+      ...[...document.querySelectorAll('[data-message-key^="local:"]:not(.message--user)')].map(
+        (line) => [...line.querySelectorAll('p')].map((part) => part.textContent).join(': '),
+      ),
+    ],
     queue: [
       ...document.querySelectorAll<HTMLElement>(
         '.queued-message__content, .queued-input-outcomes li',

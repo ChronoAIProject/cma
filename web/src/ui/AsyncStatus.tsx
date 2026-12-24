@@ -4,6 +4,8 @@ import { announce } from '@react-aria/live-announcer';
 interface AsyncStatusProps {
   readonly kind: 'loading' | 'error' | 'empty' | 'refresh' | 'complete';
   readonly message: string;
+  /** What a screen reader hears instead, if the message needs its surroundings to be understood. */
+  readonly announcement?: string;
   /** A new completed result may have the same message as the previous one. */
   readonly revision?: number;
   readonly className?: string;
@@ -33,7 +35,13 @@ export function AsyncStatus(props: AsyncStatusProps | StatusRegionProps) {
   );
 }
 
-function StatusMessage({ kind, message, className, as: Element = 'p' }: AsyncStatusProps) {
+function StatusMessage({
+  kind,
+  message,
+  announcement = message,
+  className,
+  as: Element = 'p',
+}: AsyncStatusProps) {
   const source = useRef<HTMLElement>(null);
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -47,10 +55,10 @@ function StatusMessage({ kind, message, className, as: Element = 'p' }: AsyncSta
         return;
       }
       // The announcement can outlive the visible status during a transition.
-      announce(message, kind === 'error' ? 'assertive' : 'polite');
+      announce(announcement, kind === 'error' ? 'assertive' : 'polite');
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [kind, message]);
+  }, [kind, announcement]);
   return (
     <Element
       className={className}

@@ -58,6 +58,8 @@ interface MessageStreamProps {
   readonly user?: MessageUser;
   readonly unknownUserName?: string;
   readonly arrivalsEnabled?: boolean;
+  /** Names the part that scrolls, which can take the focus then. The keys scroll it. */
+  readonly scrollName?: string;
   readonly feedback?: MessageFeedbackControls;
   readonly media?: MessageMediaAccess;
   readonly deliverables?: AnswerDeliveryScope;
@@ -87,6 +89,7 @@ export function MessageStream({
   user,
   unknownUserName,
   arrivalsEnabled = true,
+  scrollName,
   feedback,
   media,
   deliverables,
@@ -201,7 +204,7 @@ export function MessageStream({
 
   return (
     <MessageResources media={mediaAccess} deliverables={deliveryAccess}>
-      <Transcript historyOnly={historyOnly} streamRef={streamRef}>
+      <Transcript historyOnly={historyOnly} scrollName={scrollName} streamRef={streamRef}>
         {!historyLoading &&
         items.length === 0 &&
         !optimisticMessages?.length &&
@@ -377,10 +380,12 @@ export function MessageStream({
 
 function Transcript({
   historyOnly,
+  scrollName,
   streamRef,
   children,
 }: {
   readonly historyOnly: boolean;
+  readonly scrollName?: string;
   readonly streamRef: Ref<HTMLDivElement>;
   readonly children: ReactNode;
 }) {
@@ -397,7 +402,17 @@ function Transcript({
   return historyOnly ? (
     messages
   ) : (
-    <div className={`agent-surface__conversation ${timeline.history}`}>{messages}</div>
+    <div
+      className={`agent-surface__conversation ${timeline.history}`}
+      {...(scrollName && {
+        role: 'group',
+        'aria-label': scrollName,
+        'data-conversation': true,
+        tabIndex: -1,
+      })}
+    >
+      {messages}
+    </div>
   );
 }
 
