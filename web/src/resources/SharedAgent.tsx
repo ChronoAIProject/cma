@@ -16,7 +16,7 @@ import {
 import { MessageStream } from '../agent/MessageStream';
 import timeline from '../agent/TurnLayout.module.css';
 import { Composer } from '../agent/Composer';
-import { readyStop, stopUnavailable, type StopState } from '../agent/live';
+import { readyStop, stopUnavailable, type StopState } from '../agent';
 import { ComposerUsage } from '../agent/ComposerUsage';
 import { composerUsage } from '../agent/usage';
 import { conversationFromTranscript, type ConversationState } from '../agent/conversation';

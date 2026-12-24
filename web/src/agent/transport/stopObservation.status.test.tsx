@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ApiError } from '@cma/client';
 import { AgentV2Session } from './client';
 import { useControlStatus } from './controlStatus';
-import { commandStatus } from './controls.fixture';
+import { commandStatus, queuedStatus } from './controls.fixture';
 import { harness, json } from './controller.fixture';
 import { agentTransportJournal } from './journal';
 import { deferred } from './load.test.fixture';
@@ -137,15 +137,7 @@ it.each([false, true])(
     h.command.mockImplementation(async () => {
       readAt.push(Date.now());
       return json(
-        progress && Date.now() === 0
-          ? {
-              ...commandStatus(null),
-              status: 'queued',
-              turn_sequence: null,
-              observed_cursor: null,
-              delivery: null,
-            }
-          : commandStatus(null, 1, Date.now() >= 700),
+        progress && Date.now() === 0 ? queuedStatus() : commandStatus(null, 1, Date.now() >= 700),
       );
     });
     const completed = vi.spyOn(h.stop, 'completed');
@@ -166,15 +158,7 @@ it.each([false, true])(
 it('preserves the ordinary progress baseline when the early probe changes status', async () => {
   vi.setSystemTime(0);
   const h = fixture();
-  h.command.mockImplementationOnce(async () =>
-    json({
-      ...commandStatus(null),
-      status: 'queued',
-      turn_sequence: null,
-      observed_cursor: null,
-      delivery: null,
-    }),
-  );
+  h.command.mockImplementationOnce(async () => json(queuedStatus()));
   renderHook(() => useControlStatus(h.session, target, ignoreIdentityChange, h.stop));
   await advance(1000);
   expect(h.command).toHaveBeenCalledTimes(3);

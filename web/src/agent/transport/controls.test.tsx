@@ -167,6 +167,7 @@ it.each(['unmatched Stop', 'settled Stop', 'approval'] as const)(
       return;
     }
     expect(second.result.current.pendingControl).toBe(true);
+    await waitFor(() => expect(second.result.current.inputAvailability.allowed).toBe(true));
     await act(() => second.result.current.recoverPending!());
     expect(h.control).toHaveBeenCalledTimes(2);
     const [originalTarget, original] = h.control.mock.calls[0]!;
@@ -192,11 +193,14 @@ it.each(['unmatched Stop', 'settled Stop', 'approval'] as const)(
   },
 );
 
-it.each(['ended', 'running', 'failed'] as const)(
+it.each(['ended', 'running', 'failed', 'failed and followed'] as const)(
   'checks the exact %s Stop target across a multi-turn snapshot',
   async (state) => {
     const h = state === 'running' ? activeHarness(3, 'resp_other') : activeHarness();
     const failure = { class: 'runtime', detail: 'Synthetic failure' };
+    const failed = state.startsWith('failed');
+    // The last reply of the snapshot is then another one than the one of the Stop.
+    const followed = state === 'ended' || state === 'failed and followed';
     h.control.mockRejectedValueOnce(new TypeError('lost receipt'));
     const first = renderHook(() => useAgentController(h.client, 'agt_1'));
     await waitFor(() => expect(first.result.current.inputAvailability.allowed).toBe(true));
@@ -210,7 +214,7 @@ it.each(['ended', 'running', 'failed'] as const)(
             item(1, { type: 'turn_started', turn_sequence: 1 }, binding),
             item(
               2,
-              state === 'failed'
+              failed
                 ? { type: 'turn_failed', turn_sequence: 1, failure }
                 : { type: 'turn_cancelled', turn_sequence: 1 },
             ),
@@ -219,9 +223,9 @@ it.each(['ended', 'running', 'failed'] as const)(
               { type: 'turn_started', turn_sequence: 3 },
               { ...binding, response_id: 'resp_other', turn_sequence: 3 },
             ),
-            ...(state === 'ended' ? [item(4, { type: 'turn_completed', turn_sequence: 3 })] : []),
+            ...(followed ? [item(4, { type: 'turn_completed', turn_sequence: 3 })] : []),
           ],
-          state === 'ended' ? 4 : 3,
+          followed ? 4 : 3,
         ),
       ),
     );
@@ -230,7 +234,7 @@ it.each(['ended', 'running', 'failed'] as const)(
       expect(opened.result.current.state).toMatchObject({
         historyLoading: false,
         historyUnavailable: false,
-        conversation: { turnOutcomes: { '1': state === 'failed' ? 'failed' : 'interrupted' } },
+        conversation: { turnOutcomes: { '1': failed ? 'failed' : 'interrupted' } },
       }),
     );
     expect(opened.result.current.pendingControl).toBe(state === 'running');
@@ -250,7 +254,10 @@ it.each([401, 403])('preserves an access error (%i) when a Stop target closes', 
     ),
   );
   const view = renderHook(() => useAgentController(h.client, 'agt_1'));
-  await waitFor(() => expect(h.streaming).toBe(true));
+  await waitFor(() => {
+    expect(h.streaming).toBe(true);
+    expect(view.result.current.inputAvailability.allowed).toBe(true);
+  });
   await act(() => view.result.current.interrupt());
   const error = view.result.current.actionError;
   expect(error).toMatch(/sign-in has expired|do not have access/);
@@ -497,6 +504,7 @@ it('retains an unknown control when a fresh observation conflict prevents receip
       historyUnavailable: false,
     }),
   );
+  await waitFor(() => expect(second.result.current.inputAvailability.allowed).toBe(true));
   await act(() => second.result.current.recoverPending!());
   expect(second.result.current.pendingControl).toBe(true);
   await act(() => second.result.current.recoverPending!());
@@ -568,6 +576,7 @@ it('deduplicates pending Stop and drops availability when access is suspended', 
     initialProps: { suspended: false },
   });
   await waitFor(() => expect(view.result.current.stop).toEqual({ phase: 'ready' }));
+  await waitFor(() => expect(view.result.current.inputAvailability.allowed).toBe(true));
   let request!: Promise<void>;
   act(() => {
     request = view.result.current.interrupt();

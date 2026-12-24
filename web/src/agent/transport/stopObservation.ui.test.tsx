@@ -11,7 +11,7 @@ import { useAgentController } from '../controller';
 import { stopUnavailable } from '../live';
 import { CmaClientProvider } from '../../api/context';
 import { binding, harness, item, json, page } from './controller.fixture';
-import { commandStatus, controlReceipt, observation } from './controls.fixture';
+import { commandStatus, controlReceipt, observation, queuedStatus } from './controls.fixture';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -46,15 +46,7 @@ it.each([1, 3])(
     );
     h.observe.mockImplementation(async (responseId) => json(observation(responseId, turn)));
     h.command
-      .mockImplementationOnce(async () =>
-        json({
-          ...commandStatus(null, turn),
-          status: 'queued',
-          turn_sequence: null,
-          delivery: null,
-          observed_cursor: null,
-        }),
-      )
+      .mockImplementationOnce(async () => json(queuedStatus(commandStatus(null, turn))))
       .mockImplementation(async () =>
         json({ ...commandStatus(null, turn, true), delivery: 'write_confirmed' }),
       );
@@ -121,17 +113,10 @@ it('checks the full durable history once and leaves a previously selected action
   const h = harness();
   const start = item(1, { type: 'turn_started', turn_sequence: 1 }, binding);
   h.snapshot.mockImplementation(async () => json(page([start], 1)));
-  h.command.mockImplementation(async () =>
-    json({
-      ...commandStatus(null),
-      status: 'queued',
-      turn_sequence: null,
-      observed_cursor: null,
-      delivery: null,
-    }),
-  );
+  h.command.mockImplementation(async () => json(queuedStatus()));
   const view = renderHook(() => useAgentController(h.client, 'agt_1'));
   await waitFor(() => expect(h.streaming).toBe(true));
+  await waitFor(() => expect(view.result.current.inputAvailability.allowed).toBe(true));
   vi.useFakeTimers();
   await act(() => view.result.current.interrupt());
   await act(() => vi.advanceTimersByTimeAsync(30_000));
@@ -182,6 +167,7 @@ it('offers a read-only check after delivery failure and drops it when the sign-i
   );
   const view = renderHook(() => useAgentController(h.client, 'agt_1'));
   await waitFor(() => expect(h.streaming).toBe(true));
+  await waitFor(() => expect(view.result.current.inputAvailability.allowed).toBe(true));
   await act(() => view.result.current.interrupt());
   await waitFor(() => expect(view.result.current.stop).toEqual({ phase: 'failed' }));
   const { continueStop } = view.result.current;
@@ -213,6 +199,7 @@ it('retains the deadline through a reload and gives a successor Stop its own win
   );
   const view = renderHook(() => useAgentController(h.client, 'agt_1'));
   await waitFor(() => expect(h.streaming).toBe(true));
+  await waitFor(() => expect(view.result.current.inputAvailability.allowed).toBe(true));
   vi.useFakeTimers();
   await act(() => view.result.current.interrupt());
   await act(() => vi.advanceTimersByTimeAsync(15_000));
@@ -263,6 +250,7 @@ it('honors Retry-After when an explicit Stop history check is throttled', async 
   );
   const view = renderHook(() => useAgentController(h.client, 'agt_1'));
   await waitFor(() => expect(h.streaming).toBe(true));
+  await waitFor(() => expect(view.result.current.inputAvailability.allowed).toBe(true));
   vi.useFakeTimers();
   vi.spyOn(Math, 'random').mockReturnValue(0);
   await act(() => view.result.current.interrupt());

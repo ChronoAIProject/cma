@@ -175,6 +175,7 @@ it('keeps controls usable after a history-page failure while surfacing server re
   await waitFor(() =>
     expect(view.result.current.state).toMatchObject({ historyUnavailable: true }),
   );
+  await waitFor(() => expect(view.result.current.inputAvailability.allowed).toBe(true));
   await act(() => view.result.current.interrupt());
   expect(h.control).toHaveBeenCalledTimes(2);
   expect(h.controlLookup).toHaveBeenCalledOnce();

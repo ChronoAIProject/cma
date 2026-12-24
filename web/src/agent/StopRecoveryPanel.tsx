@@ -1,4 +1,4 @@
-import { useProvisioningClock } from '../create/useProvisioningClock';
+import { useClock } from '../ui/useClock';
 import { Button } from '../ui/Button';
 import { useRetryCooldown } from '../ui/useRetryCooldown';
 import { AgentRequestCooldownNotice } from './agentRequestCooldown';
@@ -18,7 +18,7 @@ export function StopRecoveryPanel({
 }) {
   const next = stop.phase === 'needs_recovery' ? stopView(stop).next : undefined;
   const waiting = useRetryCooldown(next?.retryAt);
-  const now = useProvisioningClock(waiting);
+  const now = useClock(waiting);
   if (!next) return null;
   const { action, label, retryAt } = next;
   return (
