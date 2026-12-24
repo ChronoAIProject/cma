@@ -41,7 +41,7 @@ export interface LoadedPart {
   readonly change?: Change;
   /** Why the history has a gap, if a request was refused. */
   readonly failure?: unknown;
-  /** The recorded events of the new protocol, for a Stop that this tab has saved. Until C2. */
+  /** The recorded events of the new protocol. They say what became of a Stop that this tab saved. */
   readonly items?: readonly V2AgentEventItem[];
 }
 
@@ -86,7 +86,7 @@ export interface Connection {
     from: ConversationState,
     report: (fact: StreamFact) => void,
   ) => (event: AgentLiveEvent) => void;
-  /** For the places that still send with it. Part D removes it. */
+  /** For everything that is sent. This connection only reads. */
   readonly session?: AgentV2Session;
 }
 
