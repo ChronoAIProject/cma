@@ -7,6 +7,7 @@ mod authority;
 mod binding;
 mod context;
 pub mod execution;
+mod guild_launch;
 mod identity;
 mod inventory;
 mod inventory_memberships;

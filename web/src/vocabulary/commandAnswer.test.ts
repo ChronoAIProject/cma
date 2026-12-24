@@ -1,5 +1,6 @@
 import {
   ApiError,
+  CmaError,
   CredentialError,
   ProtocolError,
   TransportError,
@@ -9,6 +10,13 @@ import { expect, it } from 'vitest';
 import { FundingDispatchDenied } from '../data/fundingDispatchDenied';
 import { fundingRefusal } from '../test/sandboxFunding';
 import { commandAnswer, endedWithError, type CommandAnswer } from './commandAnswer';
+
+/** The check of the account names its errors like this. It runs before the request. */
+class AccountCheckFailed extends CmaError {
+  constructor(name: 'AccountChanged' | 'AccountUnconfirmed') {
+    super(name, 'The account check failed');
+  }
+}
 
 const problem = (status: number, code?: string) => new ApiError(status, 'Problem', code);
 
@@ -59,6 +67,8 @@ const rows: readonly Row[] = [
     problem(422, 'model_mismatch'),
     problem(429, 'rate_limited'),
     // The browser never sent it.
+    new AccountCheckFailed('AccountChanged'),
+    new AccountCheckFailed('AccountUnconfirmed'),
     new CredentialError('missing'),
     new FundingDispatchDenied(),
     new ValidationError('invalid'),

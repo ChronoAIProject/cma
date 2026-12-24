@@ -26,6 +26,7 @@ impl MongoSandboxStore {
             source_keys_index_verified: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             global_sandbox_limit: 0,
             public_owner_sandbox_limit: None,
+            guild_launch: Default::default(),
             #[cfg(test)]
             request_budget_clock: None,
             bounded_admission_agents: Default::default(),

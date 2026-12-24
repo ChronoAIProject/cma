@@ -2,9 +2,10 @@
 use super::{
     activity_audit_index, activity_indexes, activity_page_index, agent_log_active_proofs,
     agent_log_segments, agent_log_source_keys, agent_owner_index, binding_collections,
-    binding_indexes, collection_indexes, command_cohort_index, command_review_index,
-    legacy_answer_proofs, measured_batches, measured_custody, measured_index, opening_index,
-    runtime_switches, sandbox_usage_capture, turn_policy_index, usage_projections, Result,
+    binding_indexes, collection_indexes, command_cohort_index, command_review_index, guild_launch,
+    guild_shares, legacy_answer_proofs, measured_batches, measured_custody, measured_index,
+    opening_index, runtime_switches, sandbox_usage_capture, turn_policy_index, usage_projections,
+    Result,
 };
 use mongodb::bson::{doc, Document};
 
@@ -23,6 +24,8 @@ pub(super) enum Step {
     AgentLogSourceKeys,
     AgentLogActiveProofs,
     LegacyAnswerProofs,
+    GuildShares,
+    GuildLaunch,
     BindingCollections,
     BindingIndexes,
     CommandCohort,
@@ -37,9 +40,11 @@ pub(super) enum Step {
 }
 
 impl Step {
-    pub(super) const ALL: [Self; 22] = [
+    pub(super) const ALL: [Self; 24] = [
         Self::AgentLogActiveProofs,
         Self::LegacyAnswerProofs,
+        Self::GuildShares,
+        Self::GuildLaunch,
         Self::MeasuredIndex,
         Self::MeasuredBatches,
         Self::MeasuredCustody,
@@ -91,6 +96,8 @@ impl Step {
             Self::AgentLogSourceKeys => agent_log_source_keys::ID,
             Self::AgentLogActiveProofs => agent_log_active_proofs::ID,
             Self::LegacyAnswerProofs => legacy_answer_proofs::ID,
+            Self::GuildShares => guild_shares::ID,
+            Self::GuildLaunch => guild_launch::ID,
         }
     }
     pub(super) fn checksum(self) -> String {
@@ -117,11 +124,24 @@ impl Step {
             Self::AgentLogSourceKeys => agent_log_source_keys::checksum(),
             Self::AgentLogActiveProofs => agent_log_active_proofs::checksum(),
             Self::LegacyAnswerProofs => legacy_answer_proofs::checksum(),
+            Self::GuildShares => guild_shares::checksum(),
+            Self::GuildLaunch => guild_launch::checksum(),
         }
     }
     pub(super) fn manifest(self) -> String {
         format!("manifest:{}", self.id())
     }
+    pub(super) fn effects(self) -> &'static str {
+        match self {
+            Self::UsageProjections => "add a projection collection and indexes",
+            Self::GuildShares => "add the Guild share collection, one unique and one query index",
+            Self::GuildLaunch => {
+                "add three Guild launch collections with unique, query and expiry indexes"
+            }
+            _ => "add nonunique query indexes only",
+        }
+    }
+
     pub(super) fn max_changes(self) -> i64 {
         match self {
             Self::StartupFloorIndexes => 5,
@@ -132,6 +152,8 @@ impl Step {
             | Self::LegacyAnswerProofs => 1,
             Self::MeasuredIndex => 5,
             Self::UsageProjections => usage_projections::INDEX_COUNT,
+            Self::GuildShares => guild_shares::INDEX_COUNT,
+            Self::GuildLaunch => guild_launch::INDEX_COUNT,
             Self::SandboxUsageCapture => crate::store::sandbox_usage_export::schema::MAX_STEPS,
             Self::PlatformRuntimeSwitches => runtime_switches::MAX_STEPS,
             Self::BindingCollections => self.collections().len() as i64,
@@ -159,6 +181,8 @@ impl Step {
             ],
             Self::AgentLogActiveProofs => &[agent_log_active_proofs::COLLECTION],
             Self::LegacyAnswerProofs => &[legacy_answer_proofs::COLLECTION],
+            Self::GuildShares => &[guild_shares::COLLECTION],
+            Self::GuildLaunch => &guild_launch::COLLECTIONS,
             Self::SandboxUsageCapture => crate::store::sandbox_usage_export::COLLECTIONS,
             Self::PlatformRuntimeSwitches => crate::store::runtime_switches::schema::COLLECTIONS,
             Self::BindingCollections | Self::BindingIndexes => {
@@ -195,6 +219,8 @@ impl Step {
             | Self::MeasuredIndex
             | Self::AgentLogActiveProofs
             | Self::LegacyAnswerProofs
+            | Self::GuildShares
+            | Self::GuildLaunch
             | Self::StartupFloorIndexes
             | Self::BindingIndexes => "created_indexes",
         }
@@ -221,6 +247,8 @@ impl Step {
             Self::MeasuredIndex => measured_index::inspect(database).await,
             Self::AgentLogActiveProofs => agent_log_active_proofs::inspect(database).await,
             Self::LegacyAnswerProofs => legacy_answer_proofs::inspect(database).await,
+            Self::GuildShares => guild_shares::inspect(database).await,
+            Self::GuildLaunch => guild_launch::inspect(database).await,
             Self::BindingCollections
             | Self::SandboxUsageCapture
             | Self::PlatformRuntimeSwitches => Err("migration requires schema-unit inspection"),
@@ -284,6 +312,10 @@ impl Step {
             Self::LegacyAnswerProofs if collection == legacy_answer_proofs::COLLECTION => {
                 legacy_answer_proofs::create(database, index).await
             }
+            Self::GuildShares if collection == guild_shares::COLLECTION => {
+                guild_shares::create(database, index).await
+            }
+            Self::GuildLaunch => guild_launch::create(database, collection, index).await,
             Self::MeasuredCustody if collection == measured_custody::COLLECTION => {
                 measured_custody::create(database, index).await
             }

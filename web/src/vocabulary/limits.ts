@@ -86,8 +86,9 @@ export function limitMessage(
     return `The Agent request queue is full. ${retrySentence(retryAt)}`;
   if (status === 503 && code === 'sandbox_capacity_unavailable')
     return `Sandbox capacity is temporarily full. ${retrySentence(retryAt)}`;
+  // The server counts for the whole platform or for one owner, and does not say which.
   if (status === 503 && code === 'session_capacity_unavailable')
-    return `The number of active Sandboxes is temporarily at its limit. ${retrySentence(retryAt)}`;
+    return `Too many Agents are working at the same time. ${retrySentence(retryAt)}`;
   if (status === 503 && code === 'admission_paused')
     return `CMA has paused new work. Work that is already running continues. ${retrySentence(retryAt)}`;
   if (status !== 402 || code === undefined) return undefined;

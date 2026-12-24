@@ -929,6 +929,36 @@ Errors:400 invalid_document_request/missing_idempotency_key/invalid_idempotency_
 
 SDK surfaces: TypeScript `client.documents`; Rust `client.documents()`. Both expose list/create/read/update/source/revisions/shares/grant/revoke/links/createLink(create_link)/revokeLink(revoke_link)/comments/comment/removeComment(remove_comment). TypeScript also exposes `quota`. Read/comment options accept an explicit share token only in the header. Create and update refusals may include `limit_reasons` alongside their existing status and code.
 
+### Guild shares
+
+A Guild share keeps one of the caller's Agents under a lasting `share_id` for one Guild workspace. These operations manage that record only: they give Guild no access and start no Agent.
+
+Every operation requires a verified personal sign-in. Agent keys, delegated tokens, service accounts and binding keys get 403 `guild_share_owner_session_required`. Another person's share answers 404 `guild_share_not_found`, exactly like a missing one. A change names the `mapping_version` it was based on as `expected_version`; a stale value gets 409 `guild_share_version_conflict`. While the deployment has Guild shares switched off, creating, restoring and replacing the Agent answer 503 `guild_shares_disabled`; reading and cancelling stay available.
+
+| Operation | Behavior |
+|---|---|
+| `GET /api/v1/guild-shares` | Page the caller's shares in every state, in share id order. `limit` is 1 to 100 (50 when omitted). Pass `next` back as `cursor`; it is null once a page is not full. |
+| `POST /api/v1/guild-shares` | Share one of the caller's Agents with a Guild workspace. 201 when the share is created; 200 with the existing share when the Agent is already shared there. A cancelled share is returned as it stands and is not restored. |
+| `GET /api/v1/guild-shares/{id}` | Read one share. A share whose Agent has been deleted reads as `closed`, which is final. |
+| `POST /api/v1/guild-shares/{id}/cancel` | Stop sharing. The share keeps its id and can be restored. |
+| `POST /api/v1/guild-shares/{id}/restore` | Share the same Agent with the same workspace again under the same id. |
+| `POST /api/v1/guild-shares/{id}/replace-agent` | Declare that another of the caller's Agents continues the shared one. Refused with 409 `guild_share_handover_pending` while the Agent replaced last still has a turn running or input waiting. |
+
+A launch grant is the owner's decision to let Guild start the shared Agent. It is bound to the share as it stood when the owner decided: the same Agent and the same `mapping_version`. Any change to the share (cancel, restore, another Agent, closure) ends the grant, and so do revocation and expiry. An ended grant never becomes active again; the owner gives a new one. A share holds one active grant. The only `access` is `owner`: Guild acts under the Agent's own settings and gets no further permission. Guild launches are off unless a deployment switches them on, and giving a grant then answers 503 `guild_launch_disabled`; listing, reading runs and revoking stay available.
+
+A grant also ends with reason `exhausted` once every start it allowed has been taken and the last of them has finished. While `end.phase` is `stopping`, work the grant started may still be running; `done` means none is left.
+
+A grant reads back `daily_limit`, `total_limit`, `used_today`, `used_total`, `usage_day` and `resets_at`. The daily count returns to zero at 00:00 UTC, not at midnight in the owner's or Guild's time zone: `usage_day` is the current UTC date and `resets_at` the next 00:00 UTC. A limit that is not configured reads as null, and nothing can start.
+
+| Operation | Behavior |
+|---|---|
+| `GET /api/v1/guild-shares/{id}/launch-grants` | Page every grant of one share, newest first, ended ones included. `limit` and `cursor` work as for shares; an invalid page request gets 400 `guild_share_invalid`. |
+| `POST /api/v1/guild-shares/{id}/launch-grants` | Give a grant until `expires_at`, at most 30 days ahead. Requires `Idempotency-Key` and the share's `mapping_version` as `expected_version`. 201 when the grant is given; 200 with the grant that key already created, as it stands. 422 `guild_launch_grant_invalid` for another `access` or an `expires_at` that is past or too far ahead; 409 `guild_launch_grant_active` while the share has an active grant; 503 `guild_launch_limits_unconfigured` while either limit is not configured. |
+| `POST /api/v1/guild-shares/{id}/launch-grants/{grant_id}/revoke` | End a grant now. It needs no version and no switch, and repeating it returns the grant as it stands. A grant of another share answers 404 `guild_launch_grant_not_found`. |
+| `GET /api/v1/guild-shares/{id}/launch-grants/{grant_id}/uses` | Page the runs Guild asked for under one grant, in use id order: Guild's own key for the run, its state (`admitted`, `started`, `ended`, `stopped`, `refused`), the refusal code and its times. The task Guild sent is not returned. `limit` and `cursor` work as for shares. A grant of another share answers 404 `guild_launch_grant_not_found`. |
+
+SDK surface: TypeScript `client.guildShares` exposes list/create/read/cancel/restore/replaceAgent/launchGrants/grantLaunch/revokeLaunchGrant/launchUses.
+
 
 
 | `GET /api/v1/agents/{id}/preferences` | - | - | 200 AgentPreferencesView |

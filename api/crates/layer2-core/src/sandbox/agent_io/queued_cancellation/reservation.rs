@@ -15,8 +15,10 @@ pub struct QueuedCancellationReservation {
 
 /// A live lease alone is not runtime dispatch. The transaction invalidates the
 /// exact matching claim before the worker can bind any runtime input.
+/// Input admitted for Guild is withdrawn by ending its launch grant, never here.
 pub fn queued_cancellation_eligible(response: &AdmittedAgentCommand) -> bool {
-    response.work.dispatch.is_none()
+    !response.receipt.envelope.has_guild_launch_authority()
+        && response.work.dispatch.is_none()
         && response.work.observation.is_none()
         && response.work.failure.is_none()
         && response.target_turn.is_none()

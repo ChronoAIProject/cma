@@ -263,10 +263,23 @@ impl ControlPlaneComposition {
             adapter.clone(),
         )?;
         let cancel_wake = media::cancel_wake(config, ownership.is_some());
+        let guild_launches = guild_shares::launches(
+            config,
+            &stores,
+            standing.clone(),
+            layer2_core::sandbox::agent_io::AgentCommandService::new(
+                stores.sandbox_model.clone(),
+                resource_access.clone(),
+                auth.clone(),
+            )
+            .with_model_credit_required(config.features.model_credit_required)
+            .with_model_funding(adapters.model_funding.clone()),
+        );
+        let guild_launch_ending = guild_shares::ending(config, &stores, guild_launches.clone());
         let command_scheduler = media::commands(
             crate::commands::ProductionCommandDependencies {
                 source_guard: media::guard(&media),
-                authority: auth.clone(),
+                authority: guild_shares::command_authorizer(guild_launches, auth.clone()),
                 access: resource_access.clone(),
                 store: stores.sandbox_model.clone(),
                 operations: projections.operations(),
@@ -331,6 +344,7 @@ impl ControlPlaneComposition {
         )?;
         let event_workers = bots::event_worker_profiles(config, &stores, &settings);
         let metadata = routes::agent_metadata(&stores, resource_access.clone(), config);
+        let guild_shares = guild_shares::router(config, &stores, standing.clone());
         let accounts = routes::accounts(
             config,
             &stores,
@@ -342,6 +356,7 @@ impl ControlPlaneComposition {
         let resource_routes = rest::profiles_router(profiles)
             .merge(runtime_canary_routes)
             .merge(accounts)
+            .merge(guild_shares)
             .merge(rest::answer_deliverables_router(deliverables))
             .merge(media::router(media))
             .merge(rest::documents_router(documents.clone()))
@@ -444,6 +459,7 @@ impl ControlPlaneComposition {
             workers,
             document_reclaimer,
             account_erasure,
+            guild_launch_ending,
             worker_observations: runtime::worker_observations(config, &stores),
             router: agent_manager::internal_router(&relay, &agent_manager, router),
             agent_manager,

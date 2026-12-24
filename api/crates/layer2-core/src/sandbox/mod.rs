@@ -454,7 +454,7 @@ mod lifecycle_execution_tests;
 #[cfg(test)]
 mod lifecycle_service_tests;
 #[cfg(test)]
-mod lifecycle_test_support;
+pub(crate) mod lifecycle_test_support;
 #[cfg(test)]
 mod lifecycle_tests;
 #[cfg(test)]
