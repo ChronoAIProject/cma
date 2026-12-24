@@ -120,8 +120,7 @@ for (const theme of ['light', 'dark'] as const) {
           nodes
             // Keep the shared shell's mobile title finding in the audit attachment.
             .filter(
-              ({ target }) =>
-                !(id === 'region' && target.length === 1 && target[0] === '.frame__title'),
+              ({ html }) => !(id === 'region' && /^<span[^>]*>Event Gateway<\/span>$/.test(html)),
             )
             .map(({ target, failureSummary }) => ({ id, target, failureSummary })),
         );

@@ -55,7 +55,7 @@ for (const theme of ['light', 'dark'] as const) {
         expect(await close.evaluate((element) => getComputedStyle(element).boxShadow)).not.toBe(
           'none',
         );
-        const title = dialog.locator('.modal__title');
+        const title = dialog.getByRole('heading', { level: 2 }).first();
         expect(await title.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
           true,
         );
@@ -99,7 +99,7 @@ for (const theme of ['light', 'dark'] as const) {
         await expect(opener).toBeFocused();
         await longTitleOpener.click();
         const longDialog = page.getByRole('dialog', { name, exact: true });
-        const longTitle = longDialog.locator('.modal__title');
+        const longTitle = longDialog.getByRole('heading', { name, exact: true });
         const longClose = longDialog.getByRole('button', { name: 'Close', exact: true });
         await expect(longDialog).toBeVisible();
         expect(
@@ -199,10 +199,9 @@ async function conciseRow(row: Locator, label: string, date: string) {
   await expect(row).toHaveAccessibleDescription(`Created ${date}`);
   await expect(row.getByRole('button')).toHaveAccessibleName(`${label} ${date}`);
   await expect(row.getByRole('button')).toHaveAccessibleDescription(`Created ${date}`);
-  const age = row.locator('.tree-row__age');
+  const age = row.getByTitle(`Created ${date}`);
   await expect(age).toHaveText(date);
   await expect(age).not.toHaveAttribute('aria-hidden', 'true');
-  await expect(age).toHaveAttribute('title', `Created ${date}`);
   if (date === 'Not reported') await expect(row.locator('time')).toHaveCount(0);
   else {
     await expect(row.locator('time')).toHaveText(date);

@@ -91,7 +91,9 @@ export function registerUncertainPartitionResetCase() {
       .getByRole('region', { name: 'Response and delivery for CMA Agent' })
       .getByRole('button', { name: 'Inspect partition' })
       .press('Enter');
-    const recovery = view.locator('.channel-partition-recovery');
+    const recovery = view
+      .getByRole('group')
+      .filter({ has: page.getByText('Partition recovery', { exact: true }) });
     await recovery.getByRole('textbox', { name: 'Exact partition key' }).fill('demo');
     await recovery.getByRole('button', { name: 'Inspect partition' }).press('Enter');
     await recovery.getByRole('button', { name: 'Reset deleted partition' }).press('Enter');
@@ -181,7 +183,8 @@ export function registerChannelPartitionRecoveryCases() {
         await expect(view.getByRole('button', { name: 'Reset deleted partition' })).toHaveCount(0);
         await view.getByRole('textbox', { name: 'Exact partition key' }).fill('demo');
         const inspect = view
-          .locator('.channel-partition-recovery')
+          .getByRole('group')
+          .filter({ has: page.getByText('Partition recovery', { exact: true }) })
           .getByRole('button', { name: 'Inspect partition' });
         await inspect.press('Enter');
         await expect(view.getByText(/assigned to a different profile revision/)).toBeVisible();
