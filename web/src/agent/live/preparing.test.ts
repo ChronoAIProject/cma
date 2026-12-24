@@ -1,3 +1,4 @@
+import { TransportError } from '@cma/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { deferred } from '../../data/testing/deferred.test-support';
 import { AGENT_DETAIL, AGENT_TRANSCRIPT } from '../../test/agent';
@@ -153,6 +154,18 @@ it('asks less often while nothing changes, not at all while hidden, and never af
   h.readAgent.mockClear();
   await advance(30_000);
   expect(h.readAgent).not.toHaveBeenCalled();
+  h.close();
+});
+
+it('takes a failure back once the server has answered again', async () => {
+  const h = await preparing();
+  const failure = () => h.live.snapshot().preparation.failure;
+  h.readAgent.mockRejectedValueOnce(new TransportError('connection lost'));
+  await advance(1000);
+  expect(failure()).toBeInstanceOf(TransportError);
+  await advance(10_000);
+  expect(h.ready().detail).toEqual(starting);
+  expect(failure()).toBeUndefined();
   h.close();
 });
 

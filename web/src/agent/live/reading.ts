@@ -52,8 +52,8 @@ export interface ReadingOwner {
   readonly renewed: () => void;
   /** The paused Sandbox runs again, and the details do not know it yet. */
   readonly resumed: (at: string) => void;
-  /** The server answered at this time how the preparation goes. */
-  readonly preparationRead: (startedAt: number, epoch: number) => void;
+  /** The server answered at this time how the preparation goes, and whether that is new. */
+  readonly preparationRead: (startedAt: number, epoch: number, news: boolean) => void;
   /** One step of the preparation was read completely, and this is what the Agent does now. */
   readonly preparationStep: (status: AgentDetail['status']) => void;
   readonly preparationFailed: (failure: unknown) => void;
@@ -441,7 +441,7 @@ export class Reading {
     if (!isReady(state)) return;
     try {
       const connection = this.connected?.connection ?? (await this.join(signal));
-      let news: AgentDetail | undefined;
+      let changed: AgentDetail | undefined;
       // The older stream does not say what becomes of a first message, so it is always loaded.
       if (state.detail.status === 'starting' || !connection.answer) {
         const startedAt = performance.now();
@@ -449,15 +449,16 @@ export class Reading {
         if (!sameLocation(detail, state.detail))
           throw new Error('Agent projections changed identity.');
         this.preparationFailures = 0;
-        this.owner.preparationRead(startedAt, this.visit!.epoch);
-        if (samePreparation(detail, state.detail)) {
+        const news = !samePreparation(detail, state.detail);
+        this.owner.preparationRead(startedAt, this.visit!.epoch, news);
+        if (!news) {
           const wait = preparationBackoff(this.unchanged++);
           this.preparation.holdUntil(Date.now() + Math.min(wait, PREPARATION_PAUSE_MS));
           return wait;
         }
-        news = detail;
+        changed = detail;
       }
-      await this.loadPrepared(signal, placeOf(state), news);
+      await this.loadPrepared(signal, placeOf(state), changed);
       this.preparationFailures = 0;
       this.unchanged = 0;
       this.owner.preparationStep((this.owner.state() as Ready).detail.status);

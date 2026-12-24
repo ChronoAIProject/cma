@@ -108,8 +108,13 @@ export class LiveAgent {
       reconnected: () => this.publish({ reconnects: this.held.reconnects + 1 }),
       renewed: () => this.publish({ renewals: this.held.renewals + 1 }),
       resumed: (resumedAt) => this.publish({ resumedAt }),
-      preparationRead: (startedAt, epoch) =>
-        this.publish({ preparation: { ...this.held.preparation, read: { startedAt, epoch } } }),
+      preparationRead: (startedAt, epoch, news) => {
+        const { failure, ...preparation } = this.held.preparation;
+        // What is new is read completely now, and only that takes the failure back.
+        this.publish({
+          preparation: { ...preparation, read: { startedAt, epoch }, ...(news && { failure }) },
+        });
+      },
       preparationStep: (status) =>
         this.publish({
           preparation: { ...this.held.preparation, step: { status }, failure: undefined },
