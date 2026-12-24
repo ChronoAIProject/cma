@@ -1562,8 +1562,8 @@ async fn an_owners_steer_is_decided_without_reading_any_command_back() {
     world.admit("run-1").await.unwrap();
 
     // Only a Steer at a running turn asks whether Guild began that turn,
-    // and it asks the database, once, for no more than whether such a
-    // command is there.
+    // and it asks the database, once, for no more than the authority of
+    // such a command if one is there. No command is read back.
     let watched = Watched::open(&world).await;
     let created = |result: Result<CommandReservationResult, CommandLedgerError>| {
         assert!(
@@ -1605,7 +1605,7 @@ async fn an_owners_steer_is_decided_without_reading_any_command_back() {
     );
     assert_eq!(
         asked[0].get_document("projection").unwrap(),
-        &doc! {"_id": 1}
+        &doc! {"_id": 0, AUTHORITY: 1}
     );
     assert_eq!(
         asked[0]
