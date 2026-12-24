@@ -118,9 +118,9 @@ export function PressButton({
           size={size}
           placement={className}
           title={title}
-          held={held}
-          // React Aria gives no press event now, but the button has to stay in reach.
-          {...(held && { disabled: isDisabled })}
+          // React Aria refuses the press. It has to see the click to end that press, or it takes
+          // the next one for a part of it. The button itself only has to stay in reach.
+          {...(held && { disabled: isDisabled, 'aria-disabled': true })}
           aria-busy={busy}
         />
       )}
