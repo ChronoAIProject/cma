@@ -50,7 +50,8 @@ export const polledList = defineRead({ ...all, name: 'test.polledList', every: (
 const signedIn = () => ({
   cache: createQueryClient(),
   epoch: 0,
-  session: new AbortController(),
+  /** A test that interrupts the sign-in sets a signal that it can abort. */
+  session: undefined as AbortSignal | undefined,
   verified: true,
   client: unavailableClient,
 });
@@ -59,7 +60,7 @@ export const app = signedIn();
 
 export function App({ children }: { readonly children: ReactNode }) {
   const { cache, epoch, session, verified, client } = app;
-  const authority = useQueryIdentity(cache, epoch, session.signal, verified);
+  const authority = useQueryIdentity(cache, epoch, session, verified);
   return (
     <QueryClientProvider client={cache}>
       <QueryIdentity value={authority}>
@@ -76,7 +77,7 @@ export const tick = (ms = 0) => act(() => vi.advanceTimersByTimeAsync(ms + 1));
 
 /** The first act commits the emptied cache. Only then can the new account start to read. */
 export async function switchAccount(rerender: () => void) {
-  Object.assign(app, { epoch: app.epoch + 1, session: new AbortController() });
+  app.epoch += 1;
   rerender();
   await tick();
   await tick();

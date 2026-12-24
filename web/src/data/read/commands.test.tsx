@@ -71,14 +71,16 @@ it('refreshes every input of a spec, including a first read still on the wire', 
 });
 
 it('reaches the page although the sign-in was checked again in the meantime', async () => {
+  const session = new AbortController();
+  app.session = session.signal;
   const { result, rerender } = open(usePage);
   await tick();
   const { accept, refresh } = result.current.reads; // As a click handler holds them.
-  act(() => app.session.abort());
+  act(() => session.abort());
   app.verified = false;
   rerender();
   await tick();
-  Object.assign(app, { session: new AbortController(), verified: true });
+  Object.assign(app, { session: undefined, verified: true });
   rerender();
   await tick(); // This answer comes from before the command has finished.
   expect(result.current.detail).toMatchObject({ value: idle, fresh: true });
@@ -97,9 +99,11 @@ it('reaches the page although the sign-in was checked again in the meantime', as
 });
 
 it('keeps a command result that arrives while the sign-in is being checked', async () => {
+  const session = new AbortController();
+  app.session = session.signal;
   const { result, rerender } = open(usePage);
   await tick();
-  act(() => app.session.abort());
+  act(() => session.abort());
   app.verified = false;
   rerender();
   act(() => result.current.reads.accept(detail, 'b1', busy));
@@ -107,7 +111,7 @@ it('keeps a command result that arrives while the sign-in is being checked', asy
   expect(result.current.detail.state).toBe('loading');
   expect(get).toHaveBeenCalledOnce();
   get.mockImplementation(() => new Promise(() => undefined));
-  Object.assign(app, { session: new AbortController(), verified: true });
+  Object.assign(app, { session: undefined, verified: true });
   rerender();
   await tick();
   expect(result.current.detail).toMatchObject({ state: 'ready', value: busy, fresh: false });
@@ -131,7 +135,7 @@ it('never gives the result of one account to the next one', async () => {
   await tick();
   const { accept } = result.current.reads;
   const secret = { id: 'secret', busy: true };
-  Object.assign(app, { epoch: 1, session: new AbortController() });
+  app.epoch = 1;
   rerender();
   act(() => accept(detail, 'b1', secret));
   await tick();

@@ -194,10 +194,12 @@ it('never shows one account what another account read', async () => {
 });
 
 it('hides reads while the sign-in is being checked, then reads again', async () => {
+  const session = new AbortController();
+  app.session = session.signal;
   get.mockResolvedValue(busy);
   const { result, rerender } = open(useDetail);
   await tick();
-  act(() => app.session.abort());
+  act(() => session.abort());
   app.verified = false;
   rerender();
   expect(result.current.state).toBe('loading');
@@ -205,7 +207,7 @@ it('hides reads while the sign-in is being checked, then reads again', async () 
   await expect(result.current.refresh()).resolves.toBe(false);
   expect(get).toHaveBeenCalledOnce();
 
-  Object.assign(app, { session: new AbortController(), verified: true });
+  Object.assign(app, { session: undefined, verified: true });
   rerender();
   await tick();
   expect(get).toHaveBeenCalledTimes(2);
@@ -219,6 +221,8 @@ it.each([
   ],
   ['a refusal', (late: ReturnType<typeof deferred<Bot>>) => late.reject(failure(403))],
 ])('ignores %s that arrives after the sign-in became uncertain', async (_kind, settle) => {
+  const session = new AbortController();
+  app.session = session.signal;
   const { result, rerender } = open(useDetailAndList);
   await tick();
   const late = deferred<Bot>();
@@ -226,7 +230,7 @@ it.each([
   act(() => void result.current.detail.refresh());
   await tick();
 
-  act(() => app.session.abort());
+  act(() => session.abort());
   expect(get.mock.calls[1]?.[1].aborted).toBe(true);
   settle(late);
   app.verified = false;
@@ -239,7 +243,7 @@ it.each([
 
   get.mockImplementation(() => new Promise(() => undefined));
   list.mockImplementation(() => new Promise(() => undefined));
-  Object.assign(app, { session: new AbortController(), verified: true });
+  Object.assign(app, { session: undefined, verified: true });
   rerender();
   await tick();
   expect(result.current.detail).toMatchObject({ state: 'ready', value: idle, fresh: false });
