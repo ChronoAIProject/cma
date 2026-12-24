@@ -140,13 +140,19 @@ describe('the text of a message that was not sent', () => {
     const writeText = vi.fn<(text: string) => Promise<void>>().mockResolvedValue();
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
     const { rerender } = render(page('in-use'));
-    const copy = () => act(async () => void fireEvent.click(button('Copy message')!));
+    // The same words are on the screen and, a moment later, in the announcement for screen readers.
+    const announced = () => new Promise<void>((done) => setTimeout(done));
+    const shown = (text: string | RegExp) => screen.getByText(text, { selector: 'p' });
+    const copy = async () => {
+      await act(async () => void fireEvent.click(button('Copy message')!));
+      await act(announced);
+    };
     await copy();
     expect(writeText.mock.calls).toEqual([['Text of 1']]);
-    expect(screen.getByText('Message text copied.')).toBeInTheDocument();
+    expect(shown('Message text copied.')).toBeInTheDocument();
     writeText.mockRejectedValueOnce(new Error('Not allowed'));
     await copy();
-    expect(screen.getByText(/^Could not copy\. Select the message text/)).toBeInTheDocument();
+    expect(shown(/^Could not copy\. Select the message text/)).toBeInTheDocument();
     rerender(page('none'));
     expect(button('Copy message')).toBeEnabled();
     expect(button('Restore to draft')).toBeNull();
