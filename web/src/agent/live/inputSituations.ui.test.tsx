@@ -139,6 +139,7 @@ const newAgent = {
   },
 };
 const older = { protocol: 'v1' } as const;
+const shared = { shared: true } as const;
 
 const situations: Record<string, Situation> = {
   'nothing is written': {},
@@ -537,6 +538,51 @@ const situations: Record<string, Situation> = {
   'older protocol: an answer never arrived': {
     open: { ...older, ...comparison },
     arrange: suggested(() => neverArrived),
+  },
+
+  // The page of an Agent that somebody shared.
+  'shared Agent: a message is accepted': { open: shared, arrange: (stage) => stage.send('Hello') },
+  'shared Agent: a message is on its way': { open: shared, arrange: answered(() => noAnswerYet) },
+  'shared Agent: a message arrived but its answer was lost': {
+    open: shared,
+    arrange: answered(() => answerLost),
+  },
+  'shared Agent: a message arrived, its answer was lost, and the text is corrected': {
+    open: shared,
+    arrange: async (stage) => {
+      await answered(() => answerLost)(stage);
+      await stage.send('Hello!');
+    },
+  },
+  'shared Agent: a message arrived, its answer was lost, and it is written again after a reload': {
+    open: shared,
+    arrange: async (stage) => {
+      await answered(() => answerLost)(stage);
+      await stage.reload();
+      await stage.send('Hello');
+    },
+  },
+  'shared Agent: a message ran, its answer was lost, and the same text is meant once more': {
+    open: shared,
+    arrange: async (stage) => {
+      await answered(() => answerLost)(stage);
+      await stage.start(0);
+      await stage.finish(0);
+      await stage.send('Hello');
+    },
+  },
+  'shared Agent: a message never arrived': { open: shared, arrange: answered(() => neverArrived) },
+  'shared Agent: refused, invalid text': {
+    open: shared,
+    arrange: refused(422, 'invalid_agent_request'),
+  },
+  'shared Agent: too many requests, with a time': {
+    open: shared,
+    arrange: refused(429, 'rate_limited', 40),
+  },
+  'shared Agent: the server has paused new work': {
+    open: shared,
+    arrange: refused(503, 'admission_paused', 60),
   },
 };
 

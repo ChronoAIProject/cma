@@ -9,6 +9,7 @@ import { AgentSurface } from '../AgentSurface';
 import { useAgentController } from '../controller';
 import { useAgentDraft } from '../draft';
 import { readAgentDraft } from '../draftStorage';
+import { SharedAgent } from '../../resources/SharedAgent';
 import type { RecoveryPolicy } from '../transport/requestRecovery';
 import {
   inputService,
@@ -17,6 +18,15 @@ import {
   type InputService,
   type Sent,
 } from './inputService.fixture';
+
+const SHARED_AGENT = {
+  access: 'shared',
+  id: 'agt_1',
+  title: 'Shared investigation',
+  status: 'ready',
+  created_at: '2026-09-01T00:00:00Z',
+  updated_at: '2026-09-01T00:00:00Z',
+} as const;
 
 /** What a person sees of their messages, read from the rendered page only. */
 export interface InputScreen {
@@ -76,6 +86,7 @@ export function inputScreen(agent = 'agt_1'): InputScreen {
     actions: screen
       .queryAllByRole('button')
       .filter((button) => present(button) && messageActions.test(name(button)))
+      .filter((button) => name(button) !== 'Refresh access')
       .map(name),
     status: [...document.querySelectorAll<HTMLElement>('[role="status"], [role="alert"]')]
       .filter((row) => present(row) && !inside(row, 'header, article.message--user'))
@@ -118,6 +129,8 @@ function inWords({ request, key, body }: Sent): string[] {
       return [`change message ${target} to "${String(body!.text)}", ${key}`];
     case 'POST responses/{response}/queued-cancellation':
       return [`remove message ${target}, ${key}`];
+    case 'POST /api/v1/agents/agt_1/input':
+      return [`send (shared page) "${String(body!.text)}", ${key}`];
     case 'older protocol: send':
       return [`send (older protocol) "${String(body!.input)}", ${key}`];
     default:
@@ -133,6 +146,8 @@ export type Access = 'granted' | 'checking' | 'rechecking' | 'withdrawn';
 
 export interface StageOptions {
   readonly protocol?: 'v2' | 'v1';
+  /** The page that opens for an Agent somebody shared. */
+  readonly shared?: true;
   readonly recovery?: RecoveryPolicy;
   /** What the service already knows when the page opens. */
   readonly before?: (service: InputService) => void;
@@ -146,6 +161,7 @@ export async function openStage(options: StageOptions = {}) {
   // Polls and retries add jitter. Without it two runs send at the same times.
   vi.spyOn(Math, 'random').mockReturnValue(0);
   const service = inputService(options.protocol);
+  service.state.shared = options.shared === true;
   options.before?.(service);
 
   function View({
@@ -195,7 +211,20 @@ export async function openStage(options: StageOptions = {}) {
   let client = service.connect(options.recovery);
   let agent = 'agt_1';
   let access: Access = 'granted';
-  const page = () => <View client={client} agent={agent} access={access} />;
+  const page = () =>
+    options.shared ? (
+      <CmaClientProvider client={client}>
+        <SharedAgent
+          viewerId={VIEWER}
+          client={client.resourceViews!}
+          web={client}
+          detail={SHARED_AGENT}
+          onAccessChanged={() => {}}
+        />
+      </CmaClientProvider>
+    ) : (
+      <View client={client} agent={agent} access={access} />
+    );
   let view = render(page());
   await settle();
   const update = async () => {

@@ -54,6 +54,14 @@ export function refusal(status: number, code: string, retryAfter?: number) {
   return response;
 }
 
+/** The same refusal in the words of the first version of the API. */
+async function problem(refused: Response) {
+  const { error } = (await refused.json()) as { error: { code: string; message: string } };
+  const { status, headers } = refused;
+  const body = { type: 'about:blank', title: 'Refused', status, code: error.code };
+  return new Response(JSON.stringify({ ...body, detail: error.message }), { status, headers });
+}
+
 const never = () => new Promise<Response>(() => {});
 const lost = () => Promise.reject(new TypeError('connection closed'));
 
@@ -171,6 +179,8 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
     viewer: VIEWER as string | undefined,
     sandbox: sandboxFixture() as SandboxDetail,
     detail: AGENT_DETAIL,
+    /** Somebody else's Agent, opened through its own page. */
+    shared: false,
     /** Answers to an edit or a removal of a queued message, before the ordinary one. */
     changes: [] as Answer[],
     /** Answers to "was this key admitted?", before the ordinary one. */
@@ -266,6 +276,18 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
         }),
     );
   };
+  /**
+   * The page of a shared Agent. This route keeps a key per person and for a day, not per
+   * sign-in. It answers a known key with its first answer and never names the command.
+   */
+  const sharedMessage = (key: string, body: { text: string }) => {
+    const answer = answers.shift() ?? ordinary;
+    const known = admitted.find((command) => command.key === key);
+    if (known && known.text !== body.text) return problem(refusal(422, 'idempotency_key_reused'));
+    if (answer.admitted && !known) admit('agt_1', key, body.text);
+    const heard = answer.heard instanceof Response ? problem(answer.heard) : answer.heard;
+    return hear({ ...answer, heard }, () => json({ queued: true }, 202));
+  };
   const interrupt = (
     agent: string,
     target: string,
@@ -349,7 +371,24 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
             command_status: '/api/v2/commands/{command_id}',
           });
     if (url.pathname.startsWith('/api/v1/resource-access/'))
-      return json({ capabilities: ['operate_agent'], revalidate_at: null, policy_revision: 1 });
+      return json({
+        capabilities: state.shared
+          ? ['view_details', 'view_history', 'interact']
+          : ['operate_agent'],
+        revalidate_at: null,
+        policy_revision: 1,
+      });
+    if (url.pathname.endsWith('/channel-usage'))
+      return json({
+        agent_id: 'agt_1',
+        channel_usage: {
+          active: false,
+          has_history: false,
+          first_used_at: null,
+          last_used_at: null,
+        },
+      });
+    if (url.pathname.endsWith('/input')) return sharedMessage(key, body);
     const command = /^\/api\/v2\/commands\/cmd_(\w+)$/.exec(url.pathname)?.[1];
     if (command !== undefined) {
       const known = admitted.find(({ number }) => String(number) === command);
@@ -421,6 +460,16 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
     const sdk = createClient({ fetch });
     const online = async <T>(value: () => T) => (state.offline ? lost() : value()) as Promise<T>;
     return agentClient({
+      ...(state.shared
+        ? {
+            resourceViews: sdk,
+            readAgentProvenance: async (id) => ({
+              agent_id: id,
+              created_at: at,
+              creation_origin: 'manual',
+            }),
+          }
+        : {}),
       taskExperience: taskExperience(VIEWER),
       agentTransport: createAgentTransport(sdk, {
         storage: sessionStorage,
@@ -483,6 +532,21 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
     });
   };
 
+  /** The page of a shared Agent follows the older kind of live events. */
+  const toSharedPage = (command: Admitted, role: 'user' | 'assistant', delta: string) => {
+    const run = { threadId: command.agent, runId: String(command.turn) };
+    const row = command.turn! + (role === 'user' ? 1 : 2);
+    const messageId = `msg_${row}`;
+    const events = [
+      ...(role === 'user' ? [{ type: 'RUN_STARTED', ...run, cursor: command.turn! }] : []),
+      { type: 'TEXT_MESSAGE_START', ...run, cursor: row, messageId, role },
+      { type: 'TEXT_MESSAGE_CONTENT', ...run, messageId, delta },
+      { type: 'TEXT_MESSAGE_END', ...run, messageId },
+      ...(role === 'user' ? [] : [{ type: 'RUN_FINISHED', ...run, cursor: row + 1 }]),
+    ] as AgentLiveEvent[];
+    for (const event of events) for (const listener of [...legacyListeners]) listener(event);
+  };
+
   return {
     fetch,
     state,
@@ -513,6 +577,7 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
         null,
         id('cmd', command),
       );
+      if (state.shared) toSharedPage(command, 'user', command.text);
     },
     finish(command: Admitted, type: 'turn_completed' | 'turn_cancelled' = 'turn_completed') {
       command.state = 'completed';
@@ -520,6 +585,7 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
       if (type === 'turn_completed')
         events.add({ type: 'message', role: 'assistant', content: answerTo(command) });
       events.add({ type, turn_sequence: command.turn });
+      if (state.shared) toSharedPage(command, 'assistant', answerTo(command));
     },
     expire(command: Admitted) {
       command.state = 'expired';
