@@ -1,20 +1,18 @@
 import {
   cloneElement,
-  createContext,
-  useContext,
   useEffect,
   useState,
   useSyncExternalStore,
   type HTMLAttributes,
   type ReactElement,
 } from 'react';
+import { PresenceExitingContext, usePresenceExiting } from '../vocabulary/presence';
 import './Presence.css';
 
-const motionQuery = '(prefers-reduced-motion: reduce)';
-export const PresenceExitingContext = createContext(false);
-
 /** A conditionally mounted dialog must also release its portalled contents. */
-export const usePresenceExiting = () => useContext(PresenceExitingContext);
+export { PresenceExitingContext, usePresenceExiting };
+
+const motionQuery = '(prefers-reduced-motion: reduce)';
 const reducedMotion = () => window.matchMedia(motionQuery).matches;
 const subscribeMotion = (notify: () => void) => {
   const query = window.matchMedia(motionQuery);
