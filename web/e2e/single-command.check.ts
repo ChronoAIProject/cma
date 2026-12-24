@@ -34,16 +34,19 @@ for (const action of ['send', 'cancel'] as const) {
         const key = action === 'send' ? 'Enter' : 'Escape';
         if (action === 'send') await input(page).fill('Exactly one message');
         await expect(button).toBeEnabled();
+        // Both presses arrive before the page can redraw.
         if (second === 'click')
-          // Both presses arrive before the page can redraw the button.
           await button.evaluate((element: HTMLButtonElement) => {
             element.click();
             element.click();
           });
-        else {
-          await input(page).press(key);
-          await input(page).press(key);
-        }
+        else
+          await input(page).evaluate((element, pressed) => {
+            for (let press = 0; press < 2; press++)
+              element.dispatchEvent(
+                new KeyboardEvent('keydown', { key: pressed, bubbles: true, cancelable: true }),
+              );
+          }, key);
         await expect.poll(() => fixture.effects.size).toBe(1);
         // The answer is still awaited. Press once more where the button is.
         if (action === 'send') await input(page).press(key);
