@@ -54,15 +54,19 @@ it('calls a repeated request by another name than a look, and keeps the focus', 
   expect(check).not.toHaveBeenCalled();
 });
 
-it('keeps the focus when only a person can end the question, and after that', () => {
+it('gives "Start again" a button of its own, and the message takes the focus', () => {
   const restart = vi.fn(nothing);
   const { rerender } = render(<CommandFeedback command={{ ...uncertain, repeat: nothing }} />);
-  const button = screen.getByRole('button', { name: 'Try again: New Workspace' });
-  act(() => button.focus());
+  const repeat = screen.getByRole('button', { name: 'Try again: New Workspace' });
+  act(() => repeat.focus());
   rerender(<CommandFeedback command={{ ...uncertain, restart }} />);
-  expect(screen.getAllByRole('button')).toEqual([button]);
-  expect(button).toHaveAccessibleName('Start again: New Workspace');
-  expect(button).toHaveFocus();
+  // A second press or a held key that was meant for the earlier button reaches nothing.
+  expect(repeat).not.toBeInTheDocument();
+  fireEvent.click(repeat);
+  expect(restart).not.toHaveBeenCalled();
+  expect(screen.getByRole('alert')).toHaveFocus();
+  const button = screen.getByRole('button', { name: 'Start again: New Workspace' });
+  act(() => button.focus());
   fireEvent.click(button);
   expect(restart).toHaveBeenCalledOnce();
 
@@ -114,4 +118,25 @@ it('leaves the focus on a button that can still be used', () => {
   act(() => button.focus());
   rerender(page({ subject, state: 'refused', message: 'It is full.' }));
   expect(button).toHaveFocus();
+});
+
+it('lets a person take a result away, but not an open question', async () => {
+  vi.useFakeTimers({ now: 0 });
+  const onDismiss = vi.fn();
+  const show = (command: Parameters<typeof CommandFeedback>[0]['command']) => (
+    <CommandFeedback command={command} onDismiss={onDismiss} />
+  );
+  const name = 'Dismiss: New Workspace';
+  const { rerender } = render(show({ subject, state: 'done', message: 'It was created.' }));
+  fireEvent.click(screen.getByRole('button', { name }));
+  expect(onDismiss).toHaveBeenCalledOnce();
+
+  rerender(show({ ...uncertain, check: nothing }));
+  expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
+  // Until the time that the server stated, the page keeps its button back for this reason.
+  rerender(show({ subject, state: 'refused', message: 'It is full.', retryAt: 1_000 }));
+  expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
+  await act(() => vi.advanceTimersByTimeAsync(1_000));
+  expect(screen.getByRole('button', { name })).toBeEnabled();
+  vi.useRealTimers();
 });

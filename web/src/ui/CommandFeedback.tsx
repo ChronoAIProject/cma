@@ -1,6 +1,9 @@
 import { useState } from 'react';
+import { useRetryCooldown } from '../vocabulary/useRetryCooldown';
 import { Alert } from './Alert';
+import { Button } from './Button';
 import { focusLostToDocument } from './focus';
+import { IconCloseOutline16 } from './icons';
 import { isFocusAvailable, recoverFocus } from './plate';
 import { RetryButton } from './RetryButton';
 
@@ -18,7 +21,7 @@ type Feedback = { readonly subject: string } & (
   | { readonly state: 'idle'; readonly message?: string }
   | { readonly state: 'sending' }
   | { readonly state: 'done'; readonly message?: string }
-  | { readonly state: 'refused'; readonly message: string }
+  | { readonly state: 'refused'; readonly message: string; readonly retryAt?: number }
   | ({
       readonly state: 'uncertain';
       readonly message: string;
@@ -46,6 +49,13 @@ function takeLostFocus(message: HTMLElement | null) {
 }
 
 /**
+ * "Start again" gives up the protection of the key. It gets a message and a button of its own, so
+ * that a second press or a held key that was meant for the earlier button cannot reach it.
+ */
+const kindOf = (command: Feedback) =>
+  command.state === 'uncertain' && command.restart ? 'restart' : command.state;
+
+/**
  * The one way to say what became of a command. It keeps two failures apart. After a refusal
  * nothing happened, so the page's own button can give the command again. Without an answer it may
  * have happened. Then "Check status" only looks, and "Try again" repeats the same request. If
@@ -54,20 +64,28 @@ function takeLostFocus(message: HTMLElement | null) {
 export function CommandFeedback({
   command,
   placement,
+  onDismiss,
 }: {
   readonly command: Feedback;
   readonly placement?: string;
+  /**
+   * Lets a person take a result away, on a page that would show it until it closes. An open
+   * question stays, and so does a refusal until the time that the server stated.
+   */
+  readonly onDismiss?: () => void;
 }) {
+  const kind = kindOf(command);
   // An old question must not take the focus when a page opens. Every other state is news.
-  const [old] = useState(command.state === 'uncertain');
+  const [old] = useState(command.state === 'uncertain' ? kind : undefined);
+  const waiting = useRetryCooldown(command.state === 'refused' ? command.retryAt : undefined);
   if (command.state === 'sending' || !command.message) return null;
   const tones = { idle: 'info', done: 'success', refused: 'error', uncertain: 'warning' } as const;
   const button = command.state === 'uncertain' ? buttonOf(command) : undefined;
   return (
     <Alert
-      // Each state is a new announcement.
-      key={command.state}
-      ref={old && command.state === 'uncertain' ? undefined : takeLostFocus}
+      // Each kind is a new announcement.
+      key={kind}
+      ref={old === kind ? undefined : takeLostFocus}
       tabIndex={-1}
       tone={tones[command.state]}
       placement={placement}
@@ -80,6 +98,14 @@ export function CommandFeedback({
             working={command.working ?? false}
             held={command.held}
             retryAt={command.retryAt}
+          />
+        ) : onDismiss && !waiting ? (
+          <Button
+            size="sm"
+            variant="ghost"
+            icon={<IconCloseOutline16 />}
+            aria-label={`Dismiss: ${command.subject}`}
+            onClick={onDismiss}
           />
         ) : null
       }
