@@ -148,6 +148,7 @@ fn only_public_discovery_previews_and_bounded_diagnostics_are_anonymous() {
             "post /api/v1/triggers/public/{public_id}/entry-intent".to_owned(),
             "get /auth/signup-options".to_owned(),
             "post /api/v1/telemetry/browser".to_owned(),
+            "post /api/v1/identity-events".to_owned(),
         ])
     );
     assert_eq!(

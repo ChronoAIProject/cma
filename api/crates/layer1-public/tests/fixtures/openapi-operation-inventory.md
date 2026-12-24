@@ -965,6 +965,7 @@ SDK surface: TypeScript `client.guildShares` exposes list/create/read/cancel/res
 | `PATCH /api/v1/agents/{id}/preferences` | UpdateAgentPreferencesRequest; key | - | 200 AgentPreferencesView |
 
 | `POST /api/v1/telemetry/browser` | Anonymous, bounded browser diagnostic category; no durable receipt. |
+| `POST /api/v1/identity-events` | The identity source's signed account events, one per request, at most 16 KiB. No sign-in; the signature over the timestamp and the body as sent is the only proof, and it counts for five minutes. 204 once the event is recorded, was recorded before, or is of a kind this service does not use; 401 unsigned or wrongly signed; 400 signed but unreadable; 503 not recorded, send again; 404 where the deployment takes no identity events. Answers carry no body. |
 | `POST /api/v1/usage/metrics/initial/reports` | UsageInitialCreate | - | 200 complete initial data / 202 descriptor only |
 | `POST /api/v1/usage/metrics/initial/view` | UsageInitialViewInput | - | 200 complete initial data / 202 descriptor only |
 | `POST /api/v1/usage/metrics/initial/reports/{report}` | UsageInitialProjection | - | 200 complete initial data / 202 descriptor only |

@@ -1,0 +1,207 @@
+//! Identity events from NyxID: signed deliveries saying that an account,
+//! a session, a token or a key no longer holds. One kind is acted on here,
+//! the notice that a person was disabled or deleted. Every other kind is
+//! acknowledged and dropped without being stored.
+//!
+//! A receiver is sent the events of every NyxID user, so nothing is read
+//! from a delivery, and nothing touches storage, before its signature has
+//! been checked.
+use async_trait::async_trait;
+use layer2_core::account_presence::{
+    AccountDisableNotice, AccountNoticeDelivery, AccountNoticeIntake, AccountNoticeOutcome,
+    AccountNoticeStore,
+};
+use layer2_core::SubjectId;
+use ring::hmac;
+use serde::Deserialize;
+use std::{
+    sync::Arc,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+use tokio::sync::Notify;
+use zeroize::Zeroizing;
+
+const DELIVERY_ID: &str = "x-nyxid-delivery-id";
+const TIMESTAMP: &str = "x-nyxid-timestamp";
+const SIGNATURE: &str = "x-nyxid-signature";
+const SIGNATURE_PREFIX: &str = "sha256=";
+/// A delivery counts this long before and after the time it was signed.
+const TOLERANCE_SECONDS: u64 = 300;
+const DISABLED: &str = "user.disabled";
+const MAX_SUBJECT_BYTES: usize = 128;
+
+#[derive(Deserialize)]
+struct Envelope {
+    event_id: String,
+    occurred_at: String,
+    event_type: String,
+    #[serde(default)]
+    data: serde_json::Value,
+}
+
+type Secret = dyn Fn() -> Option<String> + Send + Sync;
+type Clock = dyn Fn() -> SystemTime + Send + Sync;
+
+/// Takes identity events in. The signing secret is read each time one
+/// arrives and is never kept.
+pub struct IdentityEventIntake {
+    secret: Box<Secret>,
+    notices: Arc<dyn AccountNoticeStore>,
+    recorded: Arc<Notify>,
+    clock: Box<Clock>,
+}
+
+impl IdentityEventIntake {
+    /// `secret` yields the secret NyxID issued for this receiver, or
+    /// nothing while it cannot be read. `recorded` is notified whenever a
+    /// new notice has been stored.
+    pub fn new(
+        secret: impl Fn() -> Option<String> + Send + Sync + 'static,
+        notices: Arc<dyn AccountNoticeStore>,
+        recorded: Arc<Notify>,
+    ) -> Self {
+        Self {
+            secret: Box::new(secret),
+            notices,
+            recorded,
+            clock: Box::new(SystemTime::now),
+        }
+    }
+
+    #[cfg(test)]
+    fn at(mut self, clock: impl Fn() -> SystemTime + Send + Sync + 'static) -> Self {
+        self.clock = Box::new(clock);
+        self
+    }
+
+    async fn judge(
+        &self,
+        delivery: AccountNoticeDelivery<'_>,
+    ) -> (AccountNoticeOutcome, &'static str) {
+        use AccountNoticeOutcome::{Accepted, Malformed, Unauthentic, Unavailable};
+        let headers = (
+            delivery.header(DELIVERY_ID),
+            delivery.header(TIMESTAMP),
+            delivery.header(SIGNATURE),
+        );
+        let (Some(delivery_id), Some(timestamp), Some(signature)) = headers else {
+            return (Unauthentic, "unsigned");
+        };
+        let Some(secret) = (self.secret)().map(Zeroizing::new) else {
+            return (Unavailable, "secret_unavailable");
+        };
+        if secret.is_empty() {
+            return (Unavailable, "secret_unavailable");
+        }
+        if !signed(&secret, timestamp, delivery.body, signature) {
+            return (Unauthentic, "bad_signature");
+        }
+        drop(secret);
+        // From here on the delivery is NyxID's own.
+        let signed_at = timestamp
+            .parse::<u64>()
+            .ok()
+            .filter(|_| timestamp.bytes().all(|byte| byte.is_ascii_digit()));
+        let Some(signed_at) = signed_at else {
+            return (Malformed, "malformed");
+        };
+        let now = (self.clock)()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        if now.abs_diff(signed_at) > TOLERANCE_SECONDS {
+            return (Unauthentic, "stale");
+        }
+        let Ok(envelope) = serde_json::from_slice::<Envelope>(delivery.body) else {
+            return (Malformed, "malformed");
+        };
+        let canonical =
+            |id: &str| uuid::Uuid::parse_str(id).is_ok_and(|uuid| uuid.to_string() == id);
+        if envelope.event_id != delivery_id || !canonical(&envelope.event_id) {
+            return (Malformed, "malformed");
+        }
+        if envelope.event_type != DISABLED {
+            return (Accepted, "ignored");
+        }
+        let subject = envelope.data.get("user_id").and_then(|id| id.as_str());
+        let subject = subject.filter(|id| !id.is_empty() && id.len() <= MAX_SUBJECT_BYTES);
+        let (Some(subject), Some(disabled_at)) = (subject, whole_seconds(&envelope.occurred_at))
+        else {
+            return (Malformed, "malformed");
+        };
+        let notice = AccountDisableNotice {
+            notice_id: envelope.event_id,
+            subject: SubjectId::new(subject),
+            disabled_at,
+        };
+        match self.notices.record(&notice).await {
+            Ok(true) => {
+                self.recorded.notify_one();
+                (Accepted, "recorded")
+            }
+            Ok(false) => (Accepted, "repeated"),
+            Err(_) => (Unavailable, "store_unavailable"),
+        }
+    }
+}
+
+/// Whether `signature` is the HMAC-SHA256 of the timestamp, a period and
+/// the body exactly as it arrived, keyed with the secret's UTF-8 bytes and
+/// written as `sha256=` and hex. The comparison takes the same time
+/// whatever the signature.
+fn signed(secret: &str, timestamp: &str, body: &[u8], signature: &str) -> bool {
+    let Some(hex) = signature.strip_prefix(SIGNATURE_PREFIX) else {
+        return false;
+    };
+    let Some(tag) = unhex(hex) else {
+        return false;
+    };
+    let key = hmac::Key::new(hmac::HMAC_SHA256, secret.as_bytes());
+    let mut message = Vec::with_capacity(timestamp.len() + 1 + body.len());
+    message.extend_from_slice(timestamp.as_bytes());
+    message.push(b'.');
+    message.extend_from_slice(body);
+    hmac::verify(&key, &message, &tag).is_ok()
+}
+
+fn unhex(hex: &str) -> Option<[u8; 32]> {
+    let bytes = hex.as_bytes();
+    if bytes.len() != 64 {
+        return None;
+    }
+    let digit = |byte: u8| match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        _ => None,
+    };
+    let mut tag = [0; 32];
+    for (index, pair) in bytes.chunks_exact(2).enumerate() {
+        tag[index] = digit(pair[0])? << 4 | digit(pair[1])?;
+    }
+    Some(tag)
+}
+
+/// An RFC 3339 time, with any offset or fraction, in the model's format:
+/// UTC to the whole second.
+fn whole_seconds(stamp: &str) -> Option<String> {
+    let millis = bson::DateTime::parse_rfc3339_str(stamp)
+        .ok()?
+        .timestamp_millis();
+    let seconds = u64::try_from(millis.div_euclid(1000)).ok()?;
+    Some(layer2_core::rfc3339_at(
+        UNIX_EPOCH + Duration::from_secs(seconds),
+    ))
+}
+
+#[async_trait]
+impl AccountNoticeIntake for IdentityEventIntake {
+    async fn deliver(&self, delivery: AccountNoticeDelivery<'_>) -> AccountNoticeOutcome {
+        let (outcome, reason) = self.judge(delivery).await;
+        metrics::counter!("cma_identity_event_deliveries_total", "outcome" => reason).increment(1);
+        outcome
+    }
+}
+
+#[cfg(test)]
+#[path = "account_notices_tests.rs"]
+mod tests;

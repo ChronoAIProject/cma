@@ -9,6 +9,7 @@ use axum::http::HeaderMap;
 use layer2_core::{Authorization, Capability, StoreError, SubjectId};
 use tokio::sync::RwLock;
 
+pub mod account_notices;
 pub mod account_standing;
 pub mod actor_links;
 mod agent_keys;
