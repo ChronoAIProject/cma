@@ -1,0 +1,107 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { composer, messageView, noInput, type SavedInput } from './input';
+import { sendMessage, type InputServer } from './inputDelivery';
+import { InputStore } from './InputStore';
+
+const full = () => new DOMException('Full', 'QuotaExceededError');
+const press = {
+  id: 'key-1',
+  text: 'Hello',
+  request: { kind: 'message' },
+  from: { signIn: 'sign-in-1', after: 0 },
+  box: true,
+} as const;
+
+beforeEach(() => void vi.spyOn(console, 'error').mockImplementation(() => undefined));
+afterEach(() => void vi.restoreAllMocks());
+
+function openStore(first: SavedInput = noInput) {
+  const written: SavedInput[] = [];
+  const write = vi.fn((input: SavedInput) => void written.push(input));
+  const store = new InputStore(
+    { read: () => first, write },
+    () => 'sign-in-1',
+    () => true,
+  );
+  const status = () =>
+    store.state().messages.map((message) => messageView(store.state(), message, 0).status);
+  return { store, write, written, status, canSend: () => composer(store.state(), 0).canSend };
+}
+
+/** Admits the message, and does something right before its answer comes. */
+const server = (before: () => void): InputServer => ({
+  check: async () => undefined,
+  refresh: async () => undefined,
+  submit: async () => {
+    before();
+    return { commandId: 'cmd-1' };
+  },
+});
+
+it('saves every change before the screen shows it', () => {
+  const { store, written } = openStore();
+  const seen: unknown[] = [];
+  const stop = store.subscribe(() => seen.push(written.at(-1)?.messages));
+  store.request({ type: 'pressed', ...press });
+  expect(seen).toEqual([store.state().messages]);
+  store.report({ type: 'emptied' });
+  expect(written).toHaveLength(1);
+  stop();
+  store.report({ type: 'answered', id: 'key-1', result: { state: 'refused' } });
+  expect(written).toHaveLength(2);
+  expect(seen).toHaveLength(1);
+});
+
+it('sends nothing that the browser cannot save', () => {
+  const { store, write } = openStore();
+  const submit = vi.fn();
+  write.mockImplementation(() => {
+    throw full();
+  });
+  expect(() => sendMessage(store, { ...server(() => undefined), submit }, press)).toThrow('Full');
+  expect(submit).not.toHaveBeenCalled();
+  expect(store.state()).toEqual(noInput);
+});
+
+it('takes the answer although the browser cannot save it', async () => {
+  const { store, write, status, canSend } = openStore();
+  const nothingSaved = () =>
+    write.mockImplementation(() => {
+      throw full();
+    });
+  await sendMessage(store, server(nothingSaved), press);
+  expect(status()).toEqual(['Sent']);
+  expect(canSend()).toBe(true);
+});
+
+it('takes the answer although a listener fails, and tells the others', async () => {
+  const { store, status, canSend } = openStore();
+  let told = 0;
+  const failing = () =>
+    void store.subscribe(() => {
+      throw new Error('A broken screen');
+    });
+  await sendMessage(
+    store,
+    server(() => {
+      failing();
+      store.subscribe(() => void (told += 1));
+    }),
+    press,
+  );
+  expect(status()).toEqual(['Sent']);
+  expect(canSend()).toBe(true);
+  expect(told).toBe(1);
+  expect(console.error).toHaveBeenCalledTimes(1);
+});
+
+it('changes nothing any more once it is closed', () => {
+  const { store, write } = openStore();
+  store.request({ type: 'pressed', ...press });
+  const before = store.state();
+  store.close();
+  store.report({ type: 'answered', id: 'key-1', result: { state: 'refused' } });
+  expect(store.request({ type: 'pressed', ...press, id: 'key-2' })).toBe(false);
+  expect(store.state()).toBe(before);
+  expect(write).toHaveBeenCalledTimes(1);
+});
