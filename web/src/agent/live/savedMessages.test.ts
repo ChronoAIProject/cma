@@ -1,0 +1,507 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { IdentityChangedError } from '../transport/identity';
+import {
+  agentTransportJournal,
+  clearAgentTransport,
+  guardAgentTransportIdentity,
+} from '../transport/journal';
+import type { ManagedQueuedCommand } from '../transport/queuedInputJournal';
+import type { RecordPlace } from './earlierMessages';
+import { readAgentDraft, saveAgentDraft, type DraftValue } from '../draftStorage';
+import {
+  changeInput,
+  composer,
+  messageView,
+  onScreen,
+  restoredInput,
+  type Input,
+  type InputEvent,
+  type OwnMessage,
+  type SavedInput,
+} from './input';
+import { checkMessage, continueMessage } from './inputDelivery';
+import { savedMessages } from './savedMessages';
+
+const text = 'Check the invoices';
+const queued = { responseId: 'response-2', commandId: 'command-2', revision: 3, original: 'Old' };
+const message: OwnMessage = {
+  id: 'new-1',
+  text,
+  request: { kind: 'message', afterTurn: 4 },
+  from: { signIn: 'sign-in-1', after: 10 },
+  delivery: { phase: 'unconfirmed', reason: 'CMA did not answer.' },
+};
+const saved: SavedInput = {
+  retryAt: 5000,
+  messages: [message, { ...message, id: 'new-2', delivery: { phase: 'refused' } }],
+  inBox: 'new-2',
+  changes: [{ key: 'change-1', commandId: 'c', responseId: 'r', revision: 2, phase: 'refused' }],
+  settled: [{ commandId: 'command-1', own: true }],
+};
+const empty: SavedInput = { messages: [], changes: [], settled: [] };
+
+beforeEach(() => sessionStorage.clear());
+afterEach(() => {
+  vi.restoreAllMocks();
+  sessionStorage.clear();
+});
+
+/** What a version before `savedMessages` does, with that version's own code. */
+function earlierVersion(newProtocol = true) {
+  const journal = agentTransportJournal(sessionStorage, 'person-1', 'agent-1', () => 'old-key');
+  journal.select(newProtocol);
+  return journal;
+}
+
+function place(): RecordPlace {
+  const { epoch } = JSON.parse(sessionStorage.getItem('cma:agent-transport:v1:identity')!) as {
+    epoch: string;
+  };
+  return {
+    storage: sessionStorage,
+    key: 'cma:agent-transport:v1:person-1:agent-1',
+    user: 'person-1',
+    agent: 'agent-1',
+    epoch,
+  };
+}
+
+const open = () => savedMessages(place(), guardAgentTransportIdentity(sessionStorage));
+
+it('keeps everything over a reload', () => {
+  earlierVersion();
+  open().write(saved);
+  expect(open().read()).toEqual(saved);
+});
+
+it('starts empty', () => {
+  earlierVersion();
+  expect(open().read()).toEqual(empty);
+});
+
+it('is cleared by the sign-out of an earlier version', () => {
+  earlierVersion();
+  const records = open();
+  records.write(saved);
+  clearAgentTransport(sessionStorage);
+  expect(records.read()).toEqual(empty);
+  expect(JSON.stringify({ ...sessionStorage })).not.toContain(text);
+});
+
+it('is not brought back by an answer that comes after the sign-out', () => {
+  earlierVersion();
+  const records = open();
+  records.write(saved);
+  clearAgentTransport(sessionStorage);
+  expect(() => records.write(saved)).toThrow(IdentityChangedError);
+  expect(JSON.stringify({ ...sessionStorage })).not.toContain(text);
+  // Not while somebody else is signed in, either.
+  agentTransportJournal(sessionStorage, 'person-2', 'agent-1', () => 'other-key').select(true);
+  expect(() => records.write(saved)).toThrow(IdentityChangedError);
+  expect(JSON.stringify({ ...sessionStorage })).not.toContain(text);
+});
+
+it('refuses to go on when the browser does not save the message', () => {
+  earlierVersion();
+  vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    throw new DOMException('Full', 'QuotaExceededError');
+  });
+  expect(() => open().write(saved)).toThrow('Full');
+});
+
+it('starts empty when the record is damaged or of another version', () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  earlierVersion();
+  const later = JSON.stringify({ ...saved, version: 2 });
+  for (const damaged of ['{', 'null', '{"messages":1}', later]) {
+    sessionStorage.setItem(`${place().key}:messages:${place().epoch}`, damaged);
+    expect(open().read()).toEqual(empty);
+  }
+  expect(warn).toHaveBeenCalledTimes(4);
+});
+
+const cancel = { turn_sequence: 7, expected_agent_revision: 2 };
+const answer = { turn_sequence: 3, answer_sequence: 5 };
+type Journal = ReturnType<typeof earlierVersion>;
+const lost: readonly [string, boolean, (journal: Journal) => void, OwnMessage['request']][] = [
+  [
+    'message',
+    true,
+    (journal) => void journal.retain(text, undefined, 4),
+    { kind: 'message', afterTurn: 4 },
+  ],
+  ['answer', true, (journal) => void journal.retain(text, answer), { kind: 'answer', answer }],
+  [
+    'message that interrupts',
+    true,
+    (journal) =>
+      void journal.interruption.retain({
+        key: 'old-key',
+        responseId: 'response-1',
+        body: { ...cancel, text },
+        receipt: null,
+      }),
+    { kind: 'interrupt', responseId: 'response-1', turn: 7, revision: 2 },
+  ],
+  [
+    'message that steers',
+    true,
+    (journal) =>
+      void journal.retainControl({
+        key: 'old-key',
+        responseId: 'response-1',
+        body: { ...cancel, command: { type: 'steer', text } },
+        commandId: null,
+      }),
+    { kind: 'steer', responseId: 'response-1', turn: 7, revision: 2 },
+  ],
+  [
+    'answer on the older protocol',
+    false,
+    (journal) => void journal.legacySuggestion.retain(text, answer),
+    { kind: 'answer', answer },
+  ],
+];
+
+it.each(lost)('takes over an unanswered %s from before the update, once', (...given) => {
+  const [, newProtocol, send, request] = given;
+  send(earlierVersion(newProtocol));
+  expect(open().read().messages).toEqual([
+    { id: 'old-key', text, request, delivery: { phase: 'unconfirmed' } },
+  ]);
+  open().write(empty);
+  expect(open().read()).toEqual(empty);
+});
+
+it.each(lost)(
+  'unlocks a tab that an earlier version locked with an unanswered %s, and never sends it',
+  async (...given) => {
+    const [, newProtocol, send] = given;
+    send(earlierVersion(newProtocol));
+    let input: Input = restoredInput(open().read());
+    const requests: string[] = [];
+    const report = (event: InputEvent) => void (input = changeInput(input, event, 0));
+    const owner = {
+      state: () => input,
+      report,
+      request: (press: InputEvent) => {
+        const before = input;
+        report(press);
+        return input !== before;
+      },
+      signIn: () => 'sign-in-1',
+      restore: () => true,
+      accountChanged: () => undefined,
+    };
+    const server = {
+      check: async () => undefined,
+      find: async () => void requests.push('look up'),
+      refresh: async () => void requests.push('read'),
+      submit: async () => {
+        requests.push('send');
+        return { commandId: 'command-1' };
+      },
+    };
+    const view = () => messageView(input, input.messages[0]!, 0);
+    expect(composer(input, 0)).toEqual({ canSend: true });
+
+    await checkMessage(owner, server, 'old-key');
+    expect(requests).toEqual(['look up']);
+    expect(composer(input, 0)).toEqual({ canSend: true });
+    expect(view()).toMatchObject({
+      status: 'Awaiting confirmation',
+      actions: [{ label: 'Try again', enabled: true }, { label: 'Dismiss' }],
+    });
+
+    // Nobody knows where that version stood, so not even a press sends it a second time.
+    await continueMessage(owner, server, 'old-key');
+    expect(requests).toEqual(['look up', 'look up', 'read']);
+    expect(composer(input, 0)).toEqual({ canSend: true });
+    expect(input.messages[0]!.text).toBe(text);
+    expect(view()).toMatchObject({
+      status: 'Not confirmed',
+      actions: [{ label: 'Restore to draft', enabled: true }, { label: 'Dismiss' }],
+    });
+    expect(view().text).toContain('It was sent from an earlier version of this page.');
+  },
+);
+
+describe('the message box that an earlier version left', () => {
+  const box = { revision: 'draft-1', content: text, attachments: [], commandKey: 'old-key' };
+  const inBox = () => readAgentDraft('person-1', 'agent-1', sessionStorage).content;
+  const leave = (draft: Partial<DraftValue> = {}) => {
+    earlierVersion().retain(text);
+    saveAgentDraft('person-1', 'agent-1', { ...box, ...draft }, sessionStorage);
+  };
+
+  it('no longer has the text of a message that is shown with this text', () => {
+    leave();
+    expect(open().read().messages).toMatchObject([
+      { id: 'old-key', text, delivery: { phase: 'unconfirmed' } },
+    ]);
+    expect(inBox()).toBe('');
+  });
+
+  it.each<[string, Partial<DraftValue>]>([
+    ['another text', { content: 'Another thought', commandKey: undefined }],
+    ['a text that differs from the message', { content: `${text}, please` }],
+    ['the text of another message', { commandKey: 'another-key' }],
+  ])('keeps %s', (_, draft) => {
+    leave(draft);
+    expect(open().read().messages).toHaveLength(1);
+    expect(inBox()).toBe(draft.content ?? text);
+  });
+
+  it('keeps the text when the message cannot be saved here', () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    leave();
+    const { setItem } = Storage.prototype;
+    const full = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('Full', 'QuotaExceededError');
+    });
+    expect(open().read().messages).toHaveLength(1);
+    expect(inBox()).toBe(text);
+    // Nothing can be sent before the browser saves again, and then the text is taken out first.
+    const records = open();
+    const input = records.read();
+    expect(() => records.write(input)).toThrow('Full');
+    full.mockImplementation(function (this: Storage, key, value) {
+      setItem.call(this, key, value);
+    });
+    records.write(input);
+    expect(inBox()).toBe('');
+  });
+});
+
+describe('an accepted message from before the update', () => {
+  type Known = Omit<ManagedQueuedCommand, 'commandId' | 'responseId'>;
+  /** What that version saves about a message in the queue, whoever sent it. */
+  const seen = (journal: Journal, number: number, queuedText: string, known: Known = {}) => {
+    const ids = {
+      commandId: `command-${String(number)}`,
+      responseId: `response-${String(number)}`,
+    };
+    const edit = { ...ids, revision: 1, text: queuedText };
+    journal.queuedInputs.remember([{ ...ids, ...known }], [], new Map([[ids.commandId, edit]]));
+    return ids;
+  };
+  /** Sends the text of this tab, which the server admits as the first command. */
+  const send = (journal: Journal) => {
+    const { key } = journal.retain(text);
+    journal.accepted(key, { responseId: 'response-1', commandId: 'command-1' });
+  };
+  const after = (...events: readonly InputEvent[]) => {
+    const input = events.reduce(
+      (state, event) => changeInput(state, event, 0),
+      restoredInput(open().read()),
+    );
+    open().write(input);
+    // A new page reads the conversation again.
+    const reloaded = events
+      .filter(({ type }) => type === 'conversation')
+      .reduce((state, event) => changeInput(state, event, 0), restoredInput(open().read()));
+    return onScreen(reloaded).others.map((row) => {
+      const { status, actions } = messageView(reloaded, row, 0);
+      return [row.text, status, ...actions.map(({ label }) => label)];
+    });
+  };
+  const ended = (number: number, outcome: 'expired' | 'ran' | 'uncertain'): InputEvent => ({
+    type: 'ended',
+    commandId: `command-${String(number)}`,
+    outcome,
+  });
+  const starts: InputEvent = {
+    type: 'conversation',
+    messages: [{ sequence: 9, text, commandId: 'command-1' }],
+  };
+
+  it('says with its text that it has expired, also if another tab sent it', () => {
+    const journal = earlierVersion();
+    send(journal);
+    seen(journal, 1, text);
+    seen(journal, 2, 'From another tab');
+    expect(after(ended(1, 'expired'), ended(2, 'expired'))).toEqual([
+      [text, 'Expired before starting', 'Restore to draft', 'Dismiss'],
+      ['From another tab', 'Expired before starting', 'Restore to draft', 'Dismiss'],
+    ]);
+  });
+
+  it('has the text of its last edit', () => {
+    const journal = earlierVersion();
+    send(journal);
+    seen(journal, 1, 'Edited');
+    expect(after(ended(1, 'expired'))[0]).toContain('Edited');
+  });
+
+  it('says nothing if it ran in the meantime', () => {
+    const journal = earlierVersion();
+    send(journal);
+    seen(journal, 2, 'From another tab');
+    expect(after(starts, ended(1, 'ran'), ended(2, 'ran'))).toEqual([]);
+    expect(open().read().messages).toEqual([]);
+  });
+
+  it('says that its run was lost, if that version did not know it yet', () => {
+    const journal = earlierVersion();
+    send(journal);
+    seen(journal, 1, text, { delivered: true, outcome: { kind: 'running', terminal: false } });
+    expect(after()).toEqual([]);
+    expect(after(starts, ended(1, 'uncertain'))).toEqual([
+      [text, expect.stringContaining('could not be confirmed'), 'Restore to draft', 'Dismiss'],
+    ]);
+  });
+
+  it.each<[string, Known]>([
+    ['ran', { delivered: true, outcome: { kind: 'completed', terminal: true } }],
+    ['was removed', { outcome: { kind: 'cancelled', terminal: true } }],
+    ['lost its run', { delivered: true, outcome: { kind: 'uncertain', terminal: true } }],
+  ])('is over if that version saw that it %s', (_, known) => {
+    const journal = earlierVersion();
+    send(journal);
+    seen(journal, 1, text, known);
+    expect(open().read()).toEqual(empty);
+  });
+
+  it('does not come back if its end was dismissed, before the update or after it', () => {
+    const journal = earlierVersion();
+    send(journal);
+    const { commandId, responseId } = seen(journal, 1, text, {
+      outcome: { kind: 'expired', terminal: true },
+    });
+    expect(open().read().messages).toHaveLength(1);
+    expect(
+      after(ended(1, 'expired'), { type: 'discarded', id: open().read().messages[0]!.id }),
+    ).toEqual([]);
+
+    sessionStorage.clear();
+    const other = earlierVersion();
+    send(other);
+    seen(other, 1, text, { outcome: { kind: 'expired', terminal: true } });
+    other.queuedInputs.dismissExpiries([JSON.stringify([commandId, responseId])]);
+    expect(after(ended(1, 'expired'))).toEqual([]);
+  });
+
+  it('does not come back after its end, although that version still has it', () => {
+    const journal = earlierVersion();
+    send(journal);
+    expect(after(ended(1, 'ran'))).toEqual([]);
+    send(journal);
+    seen(journal, 1, text);
+    expect(open().read().messages).toEqual([]);
+  });
+
+  it('is taken over once, although that version goes on saving what it sees', () => {
+    const journal = earlierVersion();
+    send(journal);
+    seen(journal, 1, text);
+    expect(after(ended(1, 'expired'))).toHaveLength(1);
+    seen(journal, 1, text);
+    expect(open().read().messages).toHaveLength(1);
+  });
+});
+
+const accepted = (id: string, request: OwnMessage['request'], commandId: string, more = {}) => [
+  { id, text, request, delivery: { phase: 'accepted', commandId, ...more } },
+];
+it('takes over an accepted interruption with the command that stops the response', () => {
+  const journal = earlierVersion();
+  journal.interruption.retain({
+    key: 'old-key',
+    responseId: 'response-1',
+    body: { ...cancel, text },
+    receipt: null,
+  });
+  const receipt = { controlId: 'command-2', commandId: 'command-3', responseId: 'response-3' };
+  journal.interruption.accepted('old-key', receipt);
+  const request = { kind: 'interrupt', responseId: 'response-1', turn: 7, revision: 2 } as const;
+  expect(open().read().messages).toEqual(
+    accepted('old-key', request, 'command-3', { controlId: 'command-2' }),
+  );
+});
+
+it('takes over an accepted steering message', () => {
+  const journal = earlierVersion();
+  journal.retainControl({
+    key: 'old-key',
+    responseId: 'response-1',
+    body: { ...cancel, command: { type: 'steer', text } },
+    commandId: null,
+  });
+  journal.acceptedControl('old-key', 'command-4');
+  const request = { kind: 'steer', responseId: 'response-1', turn: 7, revision: 2 } as const;
+  expect(open().read().messages).toEqual(accepted('old-key', request, 'command-4'));
+});
+
+it('leaves out an accepted answer on the older protocol, because nobody can ask for its end', () => {
+  const journal = earlierVersion(false);
+  const { key } = journal.legacySuggestion.retain(text, answer);
+  journal.legacySuggestion.accepted(key, '7');
+  expect(open().read()).toEqual(empty);
+});
+
+it('takes over edits and removals of waiting messages', () => {
+  const journal = earlierVersion();
+  const removal = { ...queued, key: 'removal', action: 'remove' } as const;
+  const edit = {
+    ...queued,
+    key: 'edit',
+    responseId: 'response-3',
+    commandId: 'command-3',
+    action: 'edit',
+    text: 'New',
+  } as const;
+  journal.queuedInputs.retain(removal);
+  journal.queuedInputs.retain(edit);
+  journal.queuedInputs.settle(edit, true);
+  const row = ({ key, commandId, responseId, revision }: typeof removal | typeof edit) => ({
+    key,
+    commandId,
+    responseId,
+    revision,
+  });
+  const { changes, messages } = open().read();
+  // Each belongs to a message, so that its end is noticed.
+  expect(messages).toMatchObject([
+    { id: 'command-2', text: 'Old' },
+    { id: 'command-3', text: 'Old' },
+  ]);
+  expect(changes).toEqual([
+    { ...row(removal), text: undefined, phase: 'unconfirmed' },
+    { ...row(edit), text: 'New', phase: 'refused' },
+  ]);
+  expect(open().read().changes).toHaveLength(2);
+  open().write(empty);
+  expect(open().read()).toEqual(empty);
+});
+
+it('also finds what an earlier version sent after a rollback', () => {
+  earlierVersion();
+  open().write({ ...saved, messages: [] });
+  earlierVersion().retain('Sent after the rollback');
+  const { messages, settled } = open().read();
+  expect(messages.map((row) => row.text)).toEqual(['Sent after the rollback']);
+  expect(settled).toEqual(saved.settled);
+});
+
+it('keeps the first of two edits of one message, one from before and one after a rollback', () => {
+  earlierVersion();
+  const change = { ...saved.changes[0]!, commandId: 'command-2' };
+  open().write({ ...empty, changes: [change] });
+  earlierVersion().queuedInputs.retain({ ...queued, key: 'removal', action: 'remove' });
+  expect(open().read().changes).toEqual([change]);
+});
+
+it('leaves a Stop of an earlier version alone', () => {
+  const journal = earlierVersion();
+  const stop = {
+    key: 'stop',
+    responseId: 'response-1',
+    body: { ...cancel, command: { type: 'cancel' } },
+    commandId: null,
+  } as const;
+  journal.retain(text);
+  journal.retainControl(stop);
+  open().read();
+  open().write(empty);
+  expect(earlierVersion().readControl()).toEqual(stop);
+});

@@ -1,0 +1,829 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { ApiError, TransportError, type V2CommandStatus } from '@cma/client';
+import {
+  changeInput,
+  commandOf,
+  composer,
+  messageView,
+  nextKey,
+  noInput,
+  onScreen,
+  perhapsShown,
+  restoredInput,
+  savedInput,
+  textOf,
+  type Input,
+  type InputEvent,
+  type InputMessage,
+  type MessageRequest,
+  type OwnMessage,
+  type QueueChange,
+  type ShownMessage,
+} from './input';
+import {
+  askForEnd,
+  checkMessage,
+  continueMessage,
+  sendMessage,
+  statusEvent,
+  type InputServer,
+  type StatusServer,
+} from './inputDelivery';
+
+/** A small seeded generator keeps a failing sequence repeatable. */
+function random(seed: number) {
+  let state = seed;
+  return (count: number) => {
+    state = (state * 1_103_515_245 + 12_345) % 2_147_483_648;
+    return Math.floor((state / 2_147_483_648) * count);
+  };
+}
+
+const failed = (failure: string) => ({ status: 'failed', failure });
+/** What the server says about a command. */
+const statuses: Record<Command['state'], object> = {
+  waiting: { status: 'queued' },
+  running: { status: 'in_progress', delivery: 'execution_observed' },
+  parked: { status: 'in_progress', delivery: 'dispatch_fenced', review_required: true },
+  ran: { status: 'completed', delivery: 'execution_observed' },
+  lost: failed('runtime_lost'),
+  removed: { status: 'cancelled' },
+  expired: failed('queue_timeout'),
+  revoked: failed('authority_revoked'),
+};
+const statusOf = ({ state }: Command) =>
+  ({ failure: null, delivery: null, ...statuses[state] }) as unknown as V2CommandStatus;
+
+const START = Date.parse('2026-09-16T00:00:00Z');
+beforeEach(() => void vi.useFakeTimers({ toFake: ['Date'], now: START }));
+afterEach(() => void vi.useRealTimers());
+
+interface Command {
+  readonly id: string;
+  readonly key: string;
+  readonly signIn: number;
+  /** An interrupting message runs before all others that wait. */
+  readonly interrupts: boolean;
+  text: string;
+  /** Every text it has had. The server does not say which one a tab has not seen. */
+  readonly texts: string[];
+  revision: number;
+  /**
+   * `parked`: the Agent has it, and the server stopped there until somebody looks at it. The
+   * conversation does not have to show it by then. `lost`: nobody knows what it did.
+   */
+  state: 'waiting' | 'running' | 'parked' | 'ran' | 'lost' | 'removed' | 'expired' | 'revoked';
+}
+/** A request of a page that has no answer yet. It is answered by a later step or never. */
+interface Pending {
+  readonly page: number;
+  readonly answer: () => void;
+}
+
+/**
+ * A tab, the server behind it, and other tabs and browsers of the same person. Requests can
+ * be answered late, never, or arrive after the page gave up. The server keeps its keys per
+ * sign-in, as the real one does.
+ */
+function world(seed: number) {
+  const pick = random(seed);
+  const signIn = { server: 1, browser: 1 };
+  const commands: Command[] = [];
+  const conversation: ShownMessage[] = [];
+  const submissions: { readonly key: string; readonly text: string; readonly page: number }[] = [];
+  const late: { readonly key: string; readonly arrive: () => void }[] = [];
+  const asked = new Set<string>();
+  /** Messages by their key or, if they came from elsewhere, by their command. */
+  const takenBack = new Set<string>();
+  /** Dismissed because nobody could read what became of them. The server can name them again. */
+  const hidden = new Set<string>();
+  /** The answers of the server to edits and removals, by key. */
+  const changes = new Map<string, 'applied' | 'refused'>();
+  /** Every command that this tab has known, because it follows those to their end. */
+  const known = new Set<string>();
+  /** The new key of a press whose first key was refused, by that first key. */
+  const rekeyed = new Map<string, string>();
+  let pending: Pending[] = [];
+  let page = 0;
+  let presses = 0;
+  let box = '';
+  /** Whether this person may read the Agent now, and how many questions about messages are open. */
+  let access = true;
+  let questions = 0;
+  let input: Input = noInput;
+  const violations: string[] = [];
+  /** Messages that left the page although nobody said what became of them. */
+  const vanished: string[] = [];
+  /** Commands whose end the server has told this tab while it knew them. */
+  const over = new Set<string>();
+
+  const byKey = (key: string) =>
+    commands.find((command) => command.key === key && command.signIn === signIn.server);
+  /** `after` is the response that the message interrupts. It has to be the running one still. */
+  const admit = (key: string, text: string, sentUnder = signIn.server, after?: number) => {
+    // A request of an old sign-in is not admitted any more.
+    if (sentUnder !== signIn.server) return undefined;
+    const existing = byKey(key);
+    if (existing) return existing;
+    const interrupts = after !== undefined;
+    if (interrupts && after !== conversation.length)
+      throw new ApiError(409, 'Ended', 'response_interrupt_not_admitted');
+    const id = `cmd-${commands.length + 1}`;
+    const base = { id, key, signIn: sentUnder, interrupts, text, texts: [text] };
+    const command: Command = { ...base, revision: 1, state: 'waiting' };
+    commands.push(command);
+    return command;
+  };
+  const rewrite = (command: Command, text: string) => {
+    command.text = text;
+    command.texts.push(text);
+    command.revision += 1;
+  };
+  const waits = (matches: (command: Command) => boolean) =>
+    commands.find((command) => command.state === 'waiting' && matches(command));
+
+  const removedBy = (event: InputEvent, before: Input) =>
+    event.type === 'change-answered' && event.result.state === 'applied'
+      ? before.changes.find(({ key, text }) => key === event.key && text === undefined)?.commandId
+      : undefined;
+  /** A message leaves the page with an end that the server told, or with a press on its row. */
+  const mayLeave = (message: InputMessage, event: InputEvent, before: Input) => {
+    const { id, text, request, from } = message as OwnMessage;
+    const command = commandOf(message);
+    if (event.type === 'ended') return event.commandId === command;
+    if (event.type === 'change-answered')
+      return command !== undefined && removedBy(event, before) === command;
+    if (event.type === 'discarded') return event.id === id;
+    if (event.type === 'pressed') return before.inBox === id;
+    if (event.type === 'answered' && event.result.state === 'accepted')
+      return event.id === id && over.has(event.result.commandId);
+    if (event.type === 'conversation' && message.delivery.phase === 'ended')
+      return event.messages.some(({ commandId }) => commandId === command);
+    // The one guess: the very next message with the same text is taken for the interruption.
+    const next = input.conversation.find(({ sequence }) => sequence > (from?.after ?? Infinity));
+    return request?.kind === 'interrupt' && next?.text === text;
+  };
+  const isHere = (message: InputMessage) =>
+    input.messages.some(
+      (row) =>
+        [message.id, nextKey(message.id)].includes(row.id) ||
+        (commandOf(row) !== undefined && commandOf(row) === commandOf(message)),
+    );
+
+  const report = (event: InputEvent, from = page) => {
+    if (from !== page) return;
+    const before = input;
+    input = changeInput(input, event, Date.now());
+    const ended = event.type === 'ended' ? event.commandId : removedBy(event, before);
+    if (before.messages.some((message) => ended !== undefined && commandOf(message) === ended))
+      over.add(ended!);
+    for (const message of before.messages)
+      if (!isHere(message) && !mayLeave(message, event, before))
+        vanished.push(`${event.type} took ${message.id} (${message.delivery.phase})`);
+    // Named again by the server, a dismissed message is followed to its end again.
+    for (const { id } of input.messages)
+      if (!before.messages.some((row) => row.id === id)) hidden.delete(id);
+    for (const message of input.messages) known.add(commandOf(message) ?? '');
+    for (const id of perhapsShown(before, input)) {
+      const { request } = input.messages.find((message) => message.id === id)!;
+      void checkMessage(tab.owner, serverFor(request), id);
+    }
+    // An answer can name the command of a message that the list has shown before.
+    const about =
+      'id' in event
+        ? [
+            event.id,
+            nextKey(event.id),
+            ...(event.type === 'answered' && event.result.state === 'accepted'
+              ? [event.result.commandId]
+              : []),
+          ]
+        : undefined;
+    if ('commandId' in event && (event.type === 'ended' || event.type === 'observed'))
+      for (const message of before.messages)
+        if (commandOf(message) !== event.commandId && !input.messages.includes(message))
+          violations.push(`${event.type} of ${event.commandId} changed ${message.id}`);
+    if (about === undefined || event.type === 'pressed') return;
+    for (const message of before.messages)
+      if (!about.includes(message.id) && !input.messages.includes(message))
+        violations.push(`${event.type} of ${about.join()} changed ${message.id}`);
+  };
+  const readConversation = (from = page) =>
+    report({ type: 'conversation', messages: [...conversation] }, from);
+  const waitingRows = () =>
+    commands
+      .filter(({ state }) => state === 'waiting')
+      .map(({ id, revision, text }) => {
+        return { commandId: id, responseId: `resp-${id}`, revision, text };
+      });
+  const accepted = () =>
+    input.messages.flatMap(({ delivery }) =>
+      delivery.phase === 'accepted' ? [delivery.commandId] : [],
+    );
+  const commandWith = (wanted: string) => commands.find(({ id }) => id === wanted)!;
+  /** What the server says about every accepted message, in any order. */
+  const readStatuses = () => {
+    const asked = accepted();
+    while (asked.length) {
+      const [commandId] = asked.splice(pick(asked.length), 1);
+      report(statusEvent(commandId!, statusOf(commandWith(commandId!))));
+    }
+  };
+  /** The same as a page does it. An answer can come late or never, and access can be gone. */
+  const askAbout = (commandId: string) => {
+    questions += 1;
+    void askForEnd(tab.owner, tab.statuses, commandId).then(() => (questions -= 1));
+  };
+  const reviews = () => commands.filter(({ state }) => state === 'parked').map(({ id }) => id);
+  const reportReviews = (ids = reviews(), from = page) => {
+    for (const commandId of ids) report({ type: 'observed', commandId, notice: 'review' }, from);
+  };
+  const wait = <T>(answer: () => T) => {
+    const from = page;
+    return new Promise<T>((resolve, reject) => {
+      pending.push({
+        page: from,
+        answer: () => {
+          try {
+            resolve(answer());
+          } catch (error) {
+            reject(error as Error);
+          }
+        },
+      });
+    });
+  };
+  const failure = (key: string) => {
+    const refusals = [
+      new TransportError('The connection was closed'),
+      new ApiError(503, 'Unavailable', 'response_unavailable'),
+      new ApiError(403, 'Forbidden', 'response_forbidden'),
+      new ApiError(429, 'Busy', 'rate_limited', undefined, 5000),
+      new ApiError(429, 'Busy', 'rate_limited'),
+      // Only a key that has no message, and cannot get one any more, is refused for certain.
+      ...(byKey(key) || late.some((request) => request.key === key)
+        ? []
+        : [
+            new ApiError(422, 'Invalid', 'invalid_response_input'),
+            new ApiError(503, 'Paused', 'admission_paused', undefined, 3000),
+          ]),
+    ];
+    return refusals[pick(refusals.length)]!;
+  };
+
+  const openPage = () => {
+    const own = page;
+    const owner = {
+      state: () => input,
+      request: (press: InputEvent) => {
+        const before = input;
+        report(press, own);
+        return input !== before;
+      },
+      report: (event: InputEvent) => report(event, own),
+      signIn: () => `sign-in-${signIn.browser}`,
+      restore: (text: string) => {
+        if (own !== page || box) return false;
+        box = text;
+        return true;
+      },
+      accountChanged: () => violations.push('The account never changes here'),
+    };
+    const statuses: StatusServer = {
+      check: () =>
+        wait(() => {
+          if (!pick(8)) throw new TypeError('Failed to fetch');
+        }),
+      status: (id) =>
+        wait(() => {
+          if (!pick(6)) throw new ApiError(503, 'Unavailable', 'response_unavailable');
+          if (!access) throw new ApiError(404, 'Not found', 'response_not_found');
+          return statusOf(commandWith(id));
+        }),
+      readable: () => wait(() => access),
+    };
+    const server: InputServer = {
+      check: () =>
+        wait(() => {
+          if (!pick(8)) throw new TypeError('Failed to fetch');
+        }),
+      find: ({ id }) =>
+        wait(() => {
+          if (!pick(4)) throw failure(id);
+          return byKey(id)?.id;
+        }),
+      refresh: () =>
+        wait(() => {
+          if (!pick(5)) throw new TransportError('The connection was closed');
+          readConversation(own);
+        }),
+      submit: async ({ id, text, request }, rekey) => {
+        if (request.kind !== 'interrupt') return submit(id, text);
+        try {
+          return await submit(id, text, request.turn);
+        } catch (error) {
+          const code = error instanceof ApiError ? error.code : undefined;
+          if (code !== 'response_interrupt_not_admitted') throw error;
+        }
+        // The response ended first, so the same press goes on as an ordinary message.
+        const to = rekey({ kind: 'message' });
+        rekeyed.set(id, to);
+        return submit(to, text);
+      },
+    };
+    const submit = (id: string, text: string, after?: number) => {
+      submissions.push({ key: id, text, page: own });
+      const sentUnder = signIn.server;
+      return wait(() => {
+        const what = pick(5);
+        if (what === 0) {
+          // The page gives up, but the request is still on its way.
+          late.push({ key: id, arrive: () => admit(id, text, sentUnder, after) });
+          throw new TransportError('The connection was closed');
+        }
+        if (what === 1) throw failure(id);
+        const command = admit(id, text, sentUnder, after);
+        if (what === 2 || !command) throw new TransportError('The connection was closed');
+        return { commandId: command.id };
+      });
+    };
+    return { owner, server, statuses };
+  };
+  let tab = openPage();
+  const reopen = () => {
+    const saved = JSON.stringify(savedInput(input));
+    page += 1;
+    pending = [];
+    questions = 0;
+    const { messages } = input;
+    input = restoredInput(JSON.parse(saved));
+    for (const message of messages)
+      if (!isHere(message)) vanished.push(`a reload took ${message.id}`);
+    queueRead = false;
+    tab = openPage();
+    readConversation();
+    for (const { id, request, delivery } of input.messages)
+      if (delivery.phase === 'unconfirmed') void checkMessage(tab.owner, serverFor(request), id);
+  };
+  /** The server has no question for an interruption. */
+  const serverFor = (request?: MessageRequest): InputServer =>
+    request?.kind === 'interrupt' ? { ...tab.server, find: undefined } : tab.server;
+  const signInAgain = () => {
+    signIn.server += 1;
+    for (const command of commands) if (command.state === 'waiting') command.state = 'revoked';
+  };
+  /** Only one list is read at a time, so a later one never comes first. */
+  let queueRead = false;
+  const readQueue = () => {
+    if (queueRead) return;
+    queueRead = true;
+    const from = page;
+    const rows = waitingRows();
+    void wait(() => {
+      queueRead = false;
+      report({ type: 'queue', rows }, from);
+    });
+  };
+  /** An edit or a removal. The answer can be lost, whether the server has done it or not. */
+  const sendChange = ({ key, commandId, revision, text }: QueueChange) => {
+    const from = page;
+    const answered = (result: Extract<InputEvent, { type: 'change-answered' }>['result']) =>
+      report({ type: 'change-answered', key, result }, from);
+    const change = () => {
+      const command = commands.find(({ id }) => id === commandId)!;
+      const applies = command.state === 'waiting' && command.revision === revision;
+      const result = changes.get(key) ?? (applies ? 'applied' : 'refused');
+      if (!changes.has(key) && applies) {
+        if (text === undefined) command.state = 'removed';
+        else rewrite(command, text);
+      }
+      changes.set(key, result);
+      return result;
+    };
+    const what = pick(4);
+    if (what === 0) change();
+    void wait(() => {
+      if (what < 2) answered({ state: 'unconfirmed' });
+      else answered({ state: change() });
+    });
+  };
+  const oneOf = <T>(rows: readonly T[]) => (rows.length ? rows[pick(rows.length)] : undefined);
+
+  const dismissed = (id: string) => {
+    takenBack.add(id);
+    takenBack.add(commandOf(input.messages.find((message) => message.id === id)!) ?? id);
+  };
+  const startChange = (text?: string) => {
+    const row = oneOf(onScreen(input).waiting);
+    if (!row) return;
+    const key = `change-${String((changeCount += 1))}`;
+    report({ type: 'changed', key, commandId: commandOf(row)!, text });
+    const change = input.changes.find((next) => next.key === key);
+    if (change) sendChange(change);
+  };
+  let changeCount = 0;
+  const finish = (command = commands.find(({ state }) => state === 'running')) => {
+    if (command) command.state = pick(3) ? 'ran' : 'lost';
+  };
+  const isShown = ({ id }: Command) => conversation.some(({ commandId }) => commandId === id);
+  const show = ({ id, text }: Command) =>
+    void conversation.push({ sequence: conversation.length + 1, text, commandId: id });
+
+  const steps: Record<string, () => void> = {
+    send: () => {
+      // Equal texts are ordinary: "yes", "continue".
+      const text = box || (pick(3) ? `text-${presses + 1}` : 'continue');
+      if (!composer(input, Date.now()).canSend) return;
+      presses += 1;
+      const id = `key-${presses}`;
+      asked.add(id);
+      if (input.inBox !== undefined) dismissed(input.inBox);
+      const after = input.conversation.at(-1)?.sequence ?? 0;
+      box = '';
+      const interrupt = {
+        kind: 'interrupt',
+        responseId: 'resp',
+        turn: after,
+        revision: 1,
+      } as const;
+      const request: MessageRequest = pick(3) ? { kind: 'message' } : interrupt;
+      void sendMessage(tab.owner, serverFor(request), {
+        id,
+        text,
+        box: true,
+        request,
+        from: { signIn: tab.owner.signIn(), after },
+      });
+    },
+    press: () => {
+      const message = oneOf(input.messages);
+      if (!message) return;
+      const { type } =
+        oneOf(messageView(input, message, Date.now()).actions.filter(({ enabled }) => enabled)) ??
+        {};
+      if (type === 'asked') {
+        asked.add(message.id);
+        void continueMessage(tab.owner, serverFor(message.request), message.id);
+      } else if (type === 'returned' && !box) {
+        box = textOf(input, message);
+        report({ type, id: message.id });
+      } else if (type === 'discarded') {
+        const { delivery } = message;
+        if (delivery.phase === 'accepted' && delivery.notice === 'unknown') {
+          hidden.add(message.id);
+          known.delete(delivery.commandId);
+        } else dismissed(message.id);
+        report({ type, id: message.id });
+      } else if (type === 'status') askAbout(commandOf(message)!);
+    },
+    empty: () => {
+      box = '';
+      report({ type: 'emptied' });
+    },
+    edit: () => startChange(pick(3) ? `edited-${String(changeCount)}` : 'continue'),
+    remove: () => startChange(),
+    pressChange: () => {
+      const change = oneOf(input.changes);
+      if (!change) return;
+      const before = input;
+      if (pick(2)) report({ type: 'change-discarded', key: change.key });
+      else report({ type: 'change-repeated', key: change.key });
+      if (input !== before && input.changes.some(({ key }) => key === change.key))
+        sendChange(change);
+    },
+    changeElsewhere: () => {
+      const command = waits(() => true);
+      if (!command) return;
+      if (!pick(3)) command.state = 'removed';
+      else rewrite(command, 'elsewhere');
+    },
+    elsewhere: () =>
+      void admit(`elsewhere-${commands.length}`, pick(2) ? 'continue' : `other-${commands.length}`),
+    run: () => {
+      finish();
+      const command = waits(({ interrupts }) => interrupts) ?? waits(() => true);
+      if (!command) return;
+      command.state = 'running';
+      show(command);
+    },
+    finish: () => finish(),
+    park: () => {
+      const command = oneOf(commands.filter(({ state }) => /^(waiting|running)$/.test(state)));
+      if (command) command.state = 'parked';
+    },
+    settleReview: () => {
+      const command = oneOf(commands.filter(({ state }) => state === 'parked'));
+      if (!command) return;
+      if (!isShown(command)) show(command);
+      finish(command);
+    },
+    readReviews: () => {
+      const from = page;
+      const rows = reviews();
+      void wait(() => reportReviews(rows, from));
+    },
+    /** Not in the middle of a question, because then the server would contradict itself. */
+    access: () => {
+      if (!access || questions === 0) access = !access;
+    },
+    expire: () => {
+      const command = waits(() => true);
+      if (command) command.state = 'expired';
+    },
+    readConversation: () => readConversation(),
+    readQueue,
+    askStatuses: () => accepted().forEach(askAbout),
+    lateArrival: () => {
+      try {
+        late.shift()?.arrive();
+      } catch {
+        // It came after the response had ended. Nobody hears this answer any more.
+      }
+    },
+    reopen,
+    signInHere: () => {
+      signInAgain();
+      signIn.browser += 1;
+      reopen();
+    },
+    signInElsewhere: signInAgain,
+    time: () => void vi.setSystemTime(Date.now() + 2000),
+  };
+  const answer = () => {
+    const next = oneOf(pending);
+    pending = pending.filter((row) => row !== next);
+    next?.answer();
+  };
+  // Answers are as frequent as everything else together.
+  const rare = ['expire', 'signInHere', 'signInElsewhere', 'reopen'];
+  const names = Object.keys(steps);
+  return {
+    step: async () => {
+      let name = pick(2) ? 'answer' : names[pick(names.length)]!;
+      if (rare.includes(name) && pick(2)) name = 'answer';
+      if (name === 'answer') answer();
+      else steps[name]!();
+      for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+      return name;
+    },
+    look: () => ({
+      input,
+      page,
+      commands,
+      submissions,
+      asked,
+      takenBack,
+      hidden,
+      rekeyed,
+      changes,
+      known,
+      violations,
+      vanished,
+      waiting: pending.length,
+      now: Date.now(),
+    }),
+    /** Everything there is to know, in any order. */
+    readAll: () => {
+      const reads = [
+        readConversation,
+        readStatuses,
+        reportReviews,
+        () => report({ type: 'queue', rows: waitingRows() }),
+      ];
+      while (reads.length) reads.splice(pick(reads.length), 1)[0]!();
+      // Messages that a list has just named.
+      readStatuses();
+    },
+  };
+}
+
+type Look = ReturnType<ReturnType<typeof world>['look']>;
+const seeds = Array.from({ length: 300 }, (_, index) => index + 1);
+
+/** Runs every sequence and gives what was before and after each step. */
+async function everyStep(
+  check: (before: Look, after: Look, story: () => string) => void,
+  atTheEnd?: (last: Look, story: () => string) => void,
+) {
+  for (const seed of seeds) {
+    vi.setSystemTime(START);
+    const { step, look, readAll } = world(seed);
+    const path: string[] = [];
+    for (let index = 0; index < 160; index += 1) {
+      const before = look();
+      path.push(await step());
+      check(before, look(), () => `seed ${String(seed)}: ${path.join(', ')}`);
+    }
+    readAll();
+    atTheEnd?.(look(), () => `seed ${String(seed)}: ${path.join(', ')}, the end`);
+  }
+}
+const nothing = () => undefined;
+const started = ({ state }: Command) => ['running', 'parked', 'ran', 'lost'].includes(state);
+
+it('runs no message twice, whoever signs in and whatever arrives late', async () => {
+  let ran = 0;
+  let repeated = 0;
+  await everyStep((_before, { commands, submissions }, story) => {
+    const keys = commands.filter(started).map(({ key }) => key);
+    if (new Set(keys).size !== keys.length) expect.fail(story());
+    ran = Math.max(ran, keys.length);
+    repeated += submissions.length - new Set(submissions.map(({ key }) => key)).size;
+  });
+  // Otherwise the sequences would not have tried it.
+  expect(ran).toBeGreaterThan(3);
+  expect(repeated).toBeGreaterThan(100);
+});
+
+it('sends one message under one key and only after a press', async () => {
+  let replaced = 0;
+  await everyStep((_before, { submissions, asked, rekeyed, commands }, story) => {
+    const texts = new Map<string, string>();
+    for (const { key, text } of submissions) {
+      const first = [...rekeyed].find(([, to]) => to === key)?.[0] ?? key;
+      if (!asked.has(first) || (texts.get(key) ?? text) !== text) expect.fail(story());
+      texts.set(key, text);
+    }
+    // Another key only if nothing was admitted, and nothing will be, under the first one.
+    for (const command of commands)
+      if (rekeyed.has(command.key) && (started(command) || command.state === 'waiting'))
+        expect.fail(`${command.key}. ${story()}`);
+    replaced = Math.max(replaced, rekeyed.size);
+  });
+  expect(replaced).toBeGreaterThan(0);
+});
+
+it('loses no message', async () => {
+  await everyStep((before, { input, commands, takenBack, hidden, rekeyed }, story) => {
+    for (const message of before.input.messages) {
+      const id = rekeyed.get(message.id) ?? message.id;
+      if (input.messages.some((row) => row.id === id)) continue;
+      if (takenBack.has(message.id) || hidden.has(message.id)) continue;
+      const own = commands.filter((row) => row.key === id || row.id === commandOf(message));
+      if (own.some(({ state }) => state === 'ran' || state === 'removed')) continue;
+      if (input.messages.some((row) => own.some((command) => command.id === commandOf(row))))
+        continue;
+      expect.fail(`${id} is gone. ${story()}`);
+    }
+  });
+});
+
+it('lets a message go only with an end that the server told, or with a press on its row', async () => {
+  await everyStep((_before, { vanished }, story) => {
+    if (vanished.length) expect.fail(`${vanished.join('; ')}. ${story()}`);
+  });
+});
+
+it('gives a text back only if it did not run, or if the message says that nobody knows', async () => {
+  let unclear = 0;
+  await everyStep((_before, { input, commands, now }, story) => {
+    for (const message of input.messages) {
+      const { actions } = messageView(input, message, now);
+      const action = actions.find(({ type }) => type === 'returned');
+      if (!action) continue;
+      const { id, delivery, text } = message;
+      // The record has it by itself: the conversation does not always name the command.
+      if (action.enabled && text !== textOf(input, message)) expect.fail(`${id}. ${story()}`);
+      const command = commandOf(message);
+      if (!commands.some((row) => (row.key === id || row.id === command) && started(row))) continue;
+      const nobodyKnows =
+        delivery.phase === 'unknown' ||
+        (delivery.phase === 'ended' && delivery.outcome === 'uncertain');
+      if (!nobodyKnows) expect.fail(`${id} is ${delivery.phase}. ${story()}`);
+      unclear += 1;
+    }
+  });
+  expect(unclear).toBeGreaterThan(0);
+});
+
+it('comes to the truth, whatever was lost on the way and in whatever order it is read', async () => {
+  const seen = new Set<string>();
+  await everyStep(nothing, ({ input, commands, known, takenBack, changes }, story) => {
+    const { waiting, others } = onScreen(input);
+    const queue = commands.filter(({ state }) => state === 'waiting');
+    expect(
+      waiting.map((row) => [commandOf(row), row.text, row.waiting.revision]),
+      story(),
+    ).toEqual(queue.map(({ id, text, revision }) => [id, text, revision]));
+    for (const { id, text, texts, state } of commands) {
+      const records = input.messages.filter((message) => commandOf(message) === id);
+      const notice = others.filter((message) => commandOf(message) === id);
+      if (records.length > 1) expect.fail(`${id} is there twice. ${story()}`);
+      if (!known.has(id) || state === 'waiting') continue;
+      // One that the person dismissed as from elsewhere can turn out to be of this tab.
+      const own = records.some(({ id: key, request }) => request && !takenBack.has(key));
+      const hasNotice =
+        ['lost', 'expired', 'revoked', 'parked'].includes(state) && (own || !takenBack.has(id));
+      if (own && takenBack.has(id)) seen.add('dismissed as from elsewhere');
+      if (notice.length !== Number(hasNotice)) expect.fail(`${id} is ${state}. ${story()}`);
+      // The conversation shows the last text. Without it, the tab has the last one that it read.
+      const shown = input.conversation.some(({ commandId }) => commandId === id);
+      for (const message of records) {
+        const said = textOf(input, message);
+        // The list of reviews has no texts.
+        const nameless = !message.request && said === '' && state === 'parked';
+        if (!nameless && !(shown ? [text] : texts).includes(said))
+          expect.fail(`${id} has another text. ${story()}`);
+        // Not every conversation says which command a row is from, so an end keeps the text.
+        const kept = message.delivery.phase === 'ended' ? text : '';
+        if (shown && message.text !== kept)
+          expect.fail(`${id} keeps “${message.text}”. ${story()}`);
+      }
+      if (hasNotice) seen.add(state);
+    }
+    // An edit or a removal is only open while its message is.
+    for (const { key, commandId, text, phase } of input.changes) {
+      if (phase === 'sending') continue;
+      const { state, text: last } = commands.find(({ id }) => id === commandId)!;
+      const shown = input.conversation.some((row) => row.commandId === commandId);
+      // Nobody can see yet which text the Agent got. "Retry edit" is what finds out.
+      const unseen = state === 'parked' && !shown && text !== undefined;
+      if (unseen && phase === 'unconfirmed') seen.add('an edit to ask about');
+      // The message stands there with "Needs review", so the removal says that it failed.
+      else if (text === undefined && state === 'parked' && !shown && phase === 'refused')
+        seen.add('a failed removal');
+      else if (state !== 'waiting' && (text === undefined || phase === 'unconfirmed'))
+        expect.fail(`${key} is ${phase}. ${story()}`);
+      // Another tab can have changed the text once more, and then this edit is as good as refused.
+      if (phase === 'refused' && changes.get(key) === 'applied' && text === last)
+        expect.fail(`${key}. ${story()}`);
+    }
+  });
+  expect([...seen].sort()).toEqual([
+    'a failed removal',
+    'an edit to ask about',
+    'dismissed as from elsewhere',
+    'expired',
+    'lost',
+    'parked',
+    'revoked',
+  ]);
+});
+
+it('says "Not sent" only about a message that the server never had', async () => {
+  let refused = 0;
+  await everyStep((_before, { input, commands }, story) => {
+    for (const { id, delivery } of input.messages) {
+      if (delivery.phase !== 'refused') continue;
+      refused += 1;
+      if (commands.some(({ key }) => key === id)) expect.fail(`${id}. ${story()}`);
+    }
+  });
+  expect(refused).toBeGreaterThan(100);
+});
+
+it('never ends in a state without a way out', async () => {
+  const noticed = new Set<string>();
+  await everyStep((_before, { input, waiting, now }, story) => {
+    const { canSend, because, retryAt, text } = composer(input, now);
+    if (because === 'under-way' && !waiting) expect.fail(story());
+    if (because === 'wait' && !(text && retryAt! > now)) expect.fail(story());
+    if (!canSend && !because) expect.fail(story());
+    for (const message of input.messages) {
+      const { status, actions } = messageView(input, message, now);
+      const { delivery } = message;
+      const notice = delivery.phase === 'accepted' ? delivery.notice : undefined;
+      if (notice) noticed.add(notice);
+      const settledByServer =
+        ['sending', 'checking', 'accepted'].includes(delivery.phase) && !notice;
+      const free =
+        message.id === input.inBox ||
+        actions.some(({ type, enabled }) => type === 'discarded' && enabled);
+      if (!status || (!settledByServer && !free)) expect.fail(`${message.id}. ${story()}`);
+      if (delivery.phase === 'checking' && !waiting) expect.fail(story());
+    }
+  });
+  expect([...noticed].sort()).toEqual(['review', 'unknown']);
+});
+
+it('is changed by a reload only where a request lost its page', async () => {
+  const underWay = ['sending', 'checking'];
+  await everyStep((_before, { input }, story) => {
+    const reloaded = restoredInput(JSON.parse(JSON.stringify(savedInput(input))));
+    const expected = input.messages.map((message) =>
+      underWay.includes(message.delivery.phase)
+        ? { ...message, delivery: { ...message.delivery, phase: 'unconfirmed' } }
+        : message,
+    );
+    expect(reloaded.messages, story()).toMatchObject(
+      expected.map(({ delivery: { phase }, ...message }) => ({ ...message, delivery: { phase } })),
+    );
+    expect(onScreen(reloaded).waiting).toEqual(onScreen(input).waiting);
+    expect(reloaded.changes.filter(({ key }) => !isSending(input, key))).toEqual(
+      input.changes.filter(({ phase }) => phase !== 'sending'),
+    );
+    for (const { key, text } of input.changes)
+      if (text !== undefined && !reloaded.changes.some((change) => change.key === key))
+        if (!input.messages.some((message) => message.text === text)) expect.fail(story());
+    for (const field of ['retryAt', 'inBox', 'settled'] as const)
+      expect(reloaded[field]).toEqual(input[field]);
+  });
+});
+const isSending = ({ changes }: Input, key: string) =>
+  changes.some((change) => change.key === key && change.phase === 'sending');
+
+it('changes no other message with an event about one', async () => {
+  await everyStep((_before, { violations }, story) => {
+    if (violations.length) expect.fail(`${violations.join('; ')}. ${story()}`);
+  });
+});

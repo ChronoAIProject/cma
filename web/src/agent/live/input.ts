@@ -1,0 +1,817 @@
+/**
+ * The messages to one Agent, from the press until nothing can happen to them any more. A
+ * message has one record. What became of it follows from that record and its command, never
+ * from a row that is missing in a list, and never from the order in which facts arrive.
+ *
+ * Every change is an event below. An event about one message names it and changes no other.
+ * No other file keeps input state.
+ */
+import type { AnswerContext } from '@cma/client';
+import { retrySentence } from '../../vocabulary/limits';
+import { queuedOutcomeText } from '../transport/queuedCommandOutcomes';
+
+/** What a message needs besides its text to be sent again as the identical request. */
+export type MessageRequest =
+  | { readonly kind: 'message'; readonly afterTurn?: number }
+  | { readonly kind: 'answer'; readonly answer: AnswerContext }
+  /** Only a tab of an older version steers. The message it saved still needs an end. */
+  | {
+      readonly kind: 'interrupt' | 'steer';
+      readonly responseId: string;
+      readonly turn: number;
+      readonly revision: number;
+    };
+
+/** Where the tab stood at the press. The key alone does not prove that a message is new. */
+export interface SentFrom {
+  /** The sign-in, as far as this browser knows it. The server keeps keys per sign-in. */
+  readonly signIn: string;
+  /** The last event of the conversation that this tab had. */
+  readonly after: number;
+}
+
+/** Why nobody can find out any more whether a message arrived. */
+export type UnknownReason =
+  /** The server looks for the key among the messages of the new sign-in only. */
+  | 'signed-in-again'
+  /** The conversation has a message since then that may be this one. */
+  | 'moved-on'
+  /** The server has a request with this key and cannot say what became of it. */
+  | 'key-taken'
+  /** A tab of an older version saved it without its position. */
+  | 'not-recorded';
+
+/** How a message can end that the server had and the conversation never shows. */
+export type EndedInput = 'expired' | 'unsent' | 'failed' | 'uncertain' | 'access' | 'setup';
+
+export interface AdmittedInput {
+  /** The older protocol names its turn instead of a command. */
+  readonly commandId: string;
+  /** The command that stops the response, if the message interrupts one. */
+  readonly controlId?: string;
+}
+
+/** What the server lists about a message that waits. */
+export interface Waiting {
+  readonly responseId: string;
+  readonly revision: number;
+  /** Its position in the list. */
+  readonly place: number;
+}
+
+/** Why a message that has not ended needs the attention of the person. */
+export type Notice =
+  /** The server handed it to the Agent and stopped there, until somebody has looked at it. */
+  | 'review'
+  /** The runtime went away while it worked on the message. The server still looks into it. */
+  | 'uncertain'
+  /** Its status could not be read. */
+  | 'unknown';
+
+/** The server has it. The record stays until the server has said how it ended. */
+export interface Accepted extends AdmittedInput {
+  readonly phase: 'accepted';
+  /** Never together with `notice`: the server lists only what it has not handed to the Agent. */
+  readonly waiting?: Waiting;
+  readonly notice?: Notice;
+  /** The conversation shows it, so that it no longer stands among the messages here. */
+  readonly started?: true;
+}
+
+export interface Ended {
+  readonly phase: 'ended';
+  readonly commandId: string;
+  readonly outcome: EndedInput;
+}
+
+export type Delivery =
+  /** The request is on its way. */
+  | { readonly phase: 'sending' }
+  /** Asking what became of it. An automatic check never sends and holds nothing up. */
+  | { readonly phase: 'checking'; readonly automatic?: true; readonly reason?: string }
+  /** It may have arrived. A person can ask again. `reason` says what went wrong. */
+  | { readonly phase: 'unconfirmed'; readonly reason?: string }
+  /** It may have arrived and asking no longer helps. The person decides. */
+  | { readonly phase: 'unknown'; readonly because: UnknownReason }
+  /** It certainly did not arrive. */
+  | { readonly phase: 'refused'; readonly reason?: string }
+  | Accepted
+  | Ended;
+
+/** A message that this tab sent. */
+export interface OwnMessage {
+  /** The key of the request. It never changes while the message may have arrived. */
+  readonly id: string;
+  /**
+   * What the server has, as far as this tab knows. An edit changes it. It is empty while the
+   * conversation shows the message and the message has no end: see `textOf`.
+   */
+  readonly text: string;
+  readonly request: MessageRequest;
+  readonly from?: SentFrom;
+  readonly delivery: Delivery;
+}
+
+/** A message from another tab or device. This tab knows it from the server's lists only. */
+export interface OtherMessage {
+  /** Its command. */
+  readonly id: string;
+  /** Empty if only the list of reviews named it, because that list has no texts. */
+  readonly text: string;
+  readonly request?: undefined;
+  readonly delivery: Accepted | Ended;
+}
+
+export type InputMessage = OwnMessage | OtherMessage;
+
+/** A row of the server's list of messages that wait. */
+export interface QueueRow extends Omit<Waiting, 'place'> {
+  readonly commandId: string;
+  readonly text: string;
+}
+
+/** An edit or a removal of a waiting message. It is a request with a key of its own. */
+export interface QueueChange {
+  readonly key: string;
+  readonly commandId: string;
+  readonly responseId: string;
+  readonly revision: number;
+  /** The new text, or nothing for a removal. */
+  readonly text?: string;
+  /** `unknown`: it may have been applied and the same request cannot tell. */
+  readonly phase: 'sending' | 'unconfirmed' | 'unknown' | 'refused';
+  readonly reason?: string;
+  readonly retryAt?: number;
+}
+
+/** A message of a person in the recorded conversation. */
+export interface ShownMessage {
+  readonly sequence: number;
+  readonly text: string;
+  readonly commandId?: string;
+}
+
+/** `stopping`: the first request of a Stop has not ended yet. What follows it holds nothing. */
+export type InputBlock =
+  | 'loading'
+  | 'checking-access'
+  | 'denied'
+  | 'read-only'
+  | 'sandbox'
+  | 'connections'
+  | 'funding'
+  | 'stopping';
+
+/** A command whose message is gone from here. A list that was read earlier still has it. */
+export interface Settled {
+  readonly commandId: string;
+  /** Whether this tab sent the message. */
+  readonly own: boolean;
+  /**
+   * The person put it away here. That says nothing about what became of it. `until-listed`: nobody
+   * could say whether it still waits, so a list of the server shows it again.
+   */
+  readonly hidden?: 'for-good' | 'until-listed';
+}
+
+export interface Input {
+  readonly blocked?: InputBlock;
+  /** The time the server named. No message is sent before it, whatever its kind. */
+  readonly retryAt?: number;
+  readonly messages: readonly InputMessage[];
+  /** The message whose text is back in the message box. Sending the box settles it. */
+  readonly inBox?: string;
+  readonly changes: readonly QueueChange[];
+  readonly conversation: readonly ShownMessage[];
+  readonly settled: readonly Settled[];
+}
+
+export const noInput: Input = {
+  messages: [],
+  changes: [],
+  conversation: [],
+  settled: [],
+};
+
+/** How a request or a check ended. `retryAt` is the time the server named. */
+export type MessageResult =
+  | ({ readonly state: 'accepted' } & AdmittedInput)
+  | { readonly state: 'unconfirmed'; readonly reason?: string; readonly retryAt?: number }
+  | { readonly state: 'unknown'; readonly because: UnknownReason }
+  | { readonly state: 'refused'; readonly reason?: string; readonly retryAt?: number };
+
+export type ChangeResult =
+  | { readonly state: 'applied'; readonly revision?: number }
+  | { readonly state: 'unconfirmed'; readonly reason?: string; readonly retryAt?: number }
+  | { readonly state: 'unknown' | 'refused'; readonly reason?: string };
+
+type MessageEvent =
+  /** Find out what became of it, for a person or because the page opened. */
+  | { readonly type: 'asked'; readonly id: string; readonly automatic?: true }
+  /** The server does not know it, `repeatable` agreed, and the same request goes out again. */
+  | { readonly type: 'repeated'; readonly id: string }
+  /** Nothing was admitted under this key. The press goes on as another request under `nextKey`. */
+  | { readonly type: 'rekeyed'; readonly id: string; readonly request: MessageRequest }
+  | { readonly type: 'answered'; readonly id: string; readonly result: MessageResult }
+  /** The text went back into the empty message box. */
+  | { readonly type: 'returned'; readonly id: string }
+  | { readonly type: 'discarded'; readonly id: string };
+
+type ChangeEvent =
+  | {
+      readonly type: 'changed';
+      readonly key: string;
+      readonly commandId: string;
+      readonly text?: string;
+    }
+  | { readonly type: 'change-repeated'; readonly key: string }
+  | { readonly type: 'change-answered'; readonly key: string; readonly result: ChangeResult }
+  | { readonly type: 'change-discarded'; readonly key: string };
+
+export type InputEvent =
+  /** Access, ownership and the Sandbox decide this, independent of any message. */
+  | { readonly type: 'availability'; readonly blocked?: InputBlock }
+  /** Everything that people have in the recorded conversation now. */
+  | { readonly type: 'conversation'; readonly messages: readonly ShownMessage[] }
+  /** Everything that waits on the server now. */
+  | { readonly type: 'queue'; readonly rows: readonly QueueRow[] }
+  /**
+   * What the server says about a message that has not ended. `askForEnd` reports it, and so does
+   * the server's list of reviews. Without a notice there is nothing special about it.
+   */
+  | { readonly type: 'observed'; readonly commandId: string; readonly notice?: Notice }
+  /**
+   * The server's last word on an accepted message. On the older protocol nobody can ask for it.
+   * There a message ends as `ran` when it starts, and a suggested answer when it is accepted.
+   */
+  | {
+      readonly type: 'ended';
+      readonly commandId: string;
+      readonly outcome: EndedInput | 'removed' | 'ran';
+    }
+  | {
+      readonly type: 'pressed';
+      readonly id: string;
+      readonly text: string;
+      readonly request: MessageRequest;
+      readonly from: SentFrom;
+      /** A suggested answer does not use the message box. */
+      readonly box: boolean;
+    }
+  /** The person emptied the message box without sending it. */
+  | { readonly type: 'emptied' }
+  | MessageEvent
+  | ChangeEvent;
+
+const onItsWay = ({ phase }: Delivery) => phase === 'sending' || phase === 'checking';
+const uncertain = ({ phase }: Delivery) => phase === 'unconfirmed' || phase === 'unknown';
+/** The person decides what to do with the text, because nothing else can happen to it. */
+const leftToThePerson = ({ phase }: Delivery) =>
+  phase === 'refused' || phase === 'unknown' || phase === 'ended';
+/** One request at a time. An automatic check only reads, so it holds nobody up. */
+const underWay = ({ delivery }: InputMessage) =>
+  delivery.phase === 'sending' || (delivery.phase === 'checking' && !delivery.automatic);
+/** The server names these two only for a message that the Agent already has. */
+const handedOver = ({ notice }: Accepted) => notice === 'review' || notice === 'uncertain';
+const isOwn = (message: InputMessage): message is OwnMessage => message.request !== undefined;
+export const commandOf = ({ delivery }: InputMessage) =>
+  delivery.phase === 'accepted' || delivery.phase === 'ended' ? delivery.commandId : undefined;
+const withCommand = ({ messages }: Input, command: string) =>
+  messages.find((message) => commandOf(message) === command);
+const shownWith = ({ conversation }: Input, command: string) =>
+  conversation.find(({ commandId }) => commandId === command);
+/**
+ * What a message says. From its start on, the conversation has the text and the record has none. A
+ * message that ended has it again, because not every conversation says which command a row is from.
+ */
+export const textOf = (input: Input, message: InputMessage) => {
+  const commandId = commandOf(message);
+  const shown = commandId === undefined ? undefined : shownWith(input, commandId);
+  return shown?.text ?? message.text;
+};
+/** Whether a list that names the command says nothing new. */
+const isSettled = ({ settled }: Input, command: string) =>
+  settled.some(({ commandId, hidden }) => commandId === command && hidden !== 'until-listed');
+
+const same = (left: object | undefined, right: object | undefined) =>
+  left === right || JSON.stringify(left) === JSON.stringify(right);
+/** Both lists are reported whole and often. The same list again is no change. */
+const sameRows = (left: readonly object[], right: readonly object[]) =>
+  left.length === right.length && left.every((row, index) => same(row, right[index]));
+
+const replaced = (input: Input, message: InputMessage, next: InputMessage): Input => ({
+  ...input,
+  messages: input.messages.map((row) => (row === message ? next : row)),
+});
+
+/** The record stays small: only a very recent command can still be in an earlier list. */
+function without(
+  input: Input,
+  message: InputMessage,
+  { commandId = commandOf(message), hidden }: Partial<Settled> = {},
+): Input {
+  const messages = input.messages.filter((row) => row !== message);
+  if (commandId === undefined) return { ...input, messages };
+  const others = input.settled.filter((row) => row.commandId !== commandId);
+  // The list can have named it again after it was put away. It is still from this tab then.
+  const own = isOwn(message) || attributed(input, commandId);
+  return { ...input, messages, settled: [...others, { commandId, own, hidden }].slice(-200) };
+}
+
+/**
+ * The key of a press that goes on as another request. It follows from the first one, so a page
+ * that was closed before it could save the new key comes to the same key again.
+ */
+export const nextKey = (id: string) => `${id}-next`;
+
+export function changeInput(input: Input, event: InputEvent, now: number): Input {
+  const next = afterEvent(input, event, now);
+  return next === input ? input : consistent(next);
+}
+
+function afterEvent(input: Input, event: InputEvent, now: number): Input {
+  switch (event.type) {
+    case 'availability':
+      return input.blocked === event.blocked ? input : { ...input, blocked: event.blocked };
+    case 'conversation':
+      return sameRows(input.conversation, event.messages)
+        ? input
+        : { ...input, conversation: event.messages };
+    case 'queue':
+      return afterList(input, event.rows);
+    case 'observed':
+      return afterStatus(input, event);
+    case 'ended':
+      return afterEnd(input, event);
+    case 'pressed': {
+      const { id, text, request, from, box } = event;
+      if (!composer(input, now).canSend || input.messages.some((row) => row.id === id))
+        return input;
+      const sent = box ? input.messages.find((row) => row.id === input.inBox) : undefined;
+      const kept = sent ? without(input, sent, { hidden: 'for-good' }) : input;
+      const message: OwnMessage = { id, text, request, from, delivery: { phase: 'sending' } };
+      return { ...kept, retryAt: undefined, messages: [...kept.messages, message] };
+    }
+    case 'emptied':
+      return input.inBox === undefined ? input : { ...input, inBox: undefined };
+    case 'changed':
+    case 'change-repeated':
+    case 'change-answered':
+    case 'change-discarded':
+      return afterChange(input, event, now);
+    default:
+      return afterMessage(input, event, now);
+  }
+}
+
+/** Brings the facts about each message together, whichever of them came last. */
+function consistent(input: Input): Input {
+  const next = input.messages.reduce((state, { id }) => withConversation(state, id), input);
+  const boxed = next.messages.find(({ id }) => id === next.inBox);
+  const inBox = boxed && leftToThePerson(boxed.delivery) ? next.inBox : undefined;
+  return { ...next, inBox, changes: next.changes.flatMap((change) => stillOpen(next, change)) };
+}
+
+function withConversation(input: Input, id: string): Input {
+  const message = input.messages.find((row) => row.id === id);
+  if (!message) return input;
+  const { delivery } = message;
+  if (delivery.phase !== 'accepted' && delivery.phase !== 'ended') {
+    const shown = isOwn(message) && shownInterruption(input, message);
+    if (!shown) return input;
+    const { commandId } = shown;
+    if (commandId === undefined) return without(input, message);
+    return withConversation(admitted(input, message, { commandId }), id);
+  }
+  const shown = shownWith(input, delivery.commandId);
+  if (!shown) return input;
+  if (delivery.phase === 'ended') {
+    // Only this end says something about a message that has started: nobody knows what it did.
+    if (delivery.outcome !== 'uncertain') return without(input, message);
+    const { text } = shown;
+    return text === message.text ? input : replaced(input, message, { ...message, text });
+  }
+  if (delivery.started && message.text === '') return input;
+  const { commandId, controlId } = delivery;
+  const notice = delivery.notice === 'unknown' ? undefined : delivery.notice;
+  const started: Accepted = { phase: 'accepted', commandId, controlId, notice, started: true };
+  return replaced(input, message, { ...message, text: '', delivery: started });
+}
+
+/** An edit or a removal can only succeed while its message waits. */
+function stillOpen(input: Input, change: QueueChange): QueueChange[] {
+  const { commandId, text, phase } = change;
+  const message = withCommand(input, commandId);
+  const shown = shownWith(input, commandId);
+  // After a reload it can have started although the conversation is not there yet. An edit can have
+  // come before the server handed the message to the Agent. A removal has not, and says so.
+  if (message?.delivery.phase === 'accepted' && !shown)
+    return text === undefined && handedOver(message.delivery) && phase !== 'refused'
+      ? [{ ...change, phase: 'refused', reason: undefined, retryAt: undefined }]
+      : [change];
+  // A removal has no use any more, and an edit that arrived is done.
+  if (text === undefined || text === (shown ?? message)?.text) return [];
+  // Only the conversation proves which text the message had.
+  const next = shown ? 'refused' : phase === 'unconfirmed' ? 'unknown' : phase;
+  return next === phase ? [change] : [{ ...change, phase: next, retryAt: undefined }];
+}
+
+function afterMessage(input: Input, event: MessageEvent, now: number): Input {
+  const message = input.messages.find(({ id }) => id === event.id);
+  if (!message) return input;
+  const { delivery } = message;
+  if (event.type === 'returned')
+    return canReturn(input, message) ? { ...input, inBox: message.id } : input;
+  if (event.type === 'discarded') {
+    if (delivery.phase !== 'accepted')
+      return onItsWay(delivery) ? input : without(input, message, { hidden: 'for-good' });
+    if (!delivery.notice) return input;
+    // If it still waits, the list has to show it again, or it could not be removed any more.
+    return without(input, message, {
+      hidden: delivery.notice === 'unknown' ? 'until-listed' : 'for-good',
+    });
+  }
+  if (!isOwn(message)) return input;
+  const replace = (next: Partial<OwnMessage>) => replaced(input, message, { ...message, ...next });
+  switch (event.type) {
+    case 'asked':
+      if (delivery.phase !== 'unconfirmed') return input;
+      if (event.automatic)
+        return replace({ delivery: { ...delivery, phase: 'checking', automatic: true } });
+      return composer(input, now).canSend ? replace({ delivery: { phase: 'checking' } }) : input;
+    case 'repeated':
+      return delivery.phase === 'checking' && !delivery.automatic
+        ? replace({ delivery: { phase: 'sending' } })
+        : input;
+    case 'rekeyed':
+      return delivery.phase === 'sending'
+        ? replace({ id: nextKey(message.id), request: event.request })
+        : input;
+    case 'answered':
+      return afterAnswer(input, message, event.result);
+  }
+}
+
+/** While it may have arrived and the server can still tell, its text cannot go out anew. */
+const canReturn = (input: Input, message: InputMessage) =>
+  input.inBox === undefined &&
+  leftToThePerson(message.delivery) &&
+  textOf(input, message).trim() !== '';
+
+function afterAnswer(input: Input, message: OwnMessage, result: MessageResult): Input {
+  const { delivery } = message;
+  if (result.state === 'accepted')
+    return commandOf(message) === undefined ? admitted(input, message, result) : input;
+  // An answer that comes late cannot take back what is known.
+  if (!onItsWay(delivery)) return input;
+  if (result.state === 'unknown') {
+    const unknown = { phase: 'unknown', because: result.because } as const;
+    return replaced(input, message, { ...message, delivery: unknown });
+  }
+  const { state, retryAt } = result;
+  // An automatic check that finds nothing out leaves the reason that was there before.
+  const known = delivery.phase === 'checking' ? delivery.reason : undefined;
+  const reason = result.reason ?? known;
+  const next = replaced(input, message, { ...message, delivery: { phase: state, reason } });
+  return retryAt === undefined ? next : { ...next, retryAt: Math.max(retryAt, input.retryAt ?? 0) };
+}
+
+/** The command of a message of this tab. The server's list may have named it before. */
+function admitted(input: Input, message: OwnMessage, by: AdmittedInput): Input {
+  const { commandId, controlId } = by;
+  // It ended before this answer came, and nothing was left to say about it. If the person put it
+  // away as one from elsewhere, this message still says what became of it, with its text.
+  if (input.settled.some((row) => row.commandId === commandId && !row.hidden))
+    return without(input, message, { commandId });
+  const listed = withCommand(input, commandId);
+  const known = listed?.delivery as Accepted | Ended | undefined;
+  const delivery: Accepted | Ended =
+    known?.phase === 'ended' ? known : { ...known, phase: 'accepted', commandId, controlId };
+  const next = replaced(input, message, {
+    ...message,
+    text: listed?.text || message.text,
+    delivery,
+  });
+  return {
+    ...next,
+    messages: next.messages.filter((row) => row !== listed),
+    inBox: listed && input.inBox === listed.id ? message.id : input.inBox,
+  };
+}
+
+/**
+ * Two people or two tabs can send the same text, so only a command proves which message it is.
+ * An interruption is the one exception, because the server has no way to look it up without
+ * sending it again. It runs right after the response that it stopped, so it is the very next
+ * message or it is not there. The same text from elsewhere in that place is taken for it.
+ */
+function shownInterruption(input: Input, { text, request, from, delivery }: OwnMessage) {
+  if (!uncertain(delivery) || request.kind !== 'interrupt' || !from) return undefined;
+  const next = input.conversation.find(({ sequence }) => sequence > from.after);
+  return next?.text === text && !attributed(input, next.commandId) ? next : undefined;
+}
+
+/**
+ * Unconfirmed messages whose text just came into the conversation. Asking the server about them
+ * gives the command, which settles the right one.
+ */
+export function perhapsShown(before: Input, after: Input): readonly string[] {
+  if (before.conversation === after.conversation) return [];
+  const known = new Set(before.conversation.map(({ sequence }) => sequence));
+  const added = after.conversation.filter(
+    (row) => !known.has(row.sequence) && !attributed(after, row.commandId),
+  );
+  return after.messages
+    .filter(({ delivery, text }) => {
+      return delivery.phase === 'unconfirmed' && added.some((row) => row.text === text);
+    })
+    .map(({ id }) => id);
+}
+
+/** Whether this tab knows which of its own messages the command is. */
+function attributed({ messages, settled }: Input, commandId: string | undefined) {
+  return (
+    commandId !== undefined &&
+    (settled.some((row) => row.own && row.commandId === commandId) ||
+      messages.some((message) => isOwn(message) && commandOf(message) === commandId))
+  );
+}
+
+function afterList(input: Input, rows: readonly QueueRow[]): Input {
+  const listed = new Map(
+    rows.map(({ commandId, text, ...row }, place) => [
+      commandId,
+      { text, waiting: { ...row, place } },
+    ]),
+  );
+  const known = input.messages.map((message): InputMessage => {
+    const { delivery } = message;
+    if (delivery.phase !== 'accepted' || delivery.started) return message;
+    const row = listed.get(delivery.commandId);
+    if (!row)
+      return delivery.waiting
+        ? { ...message, delivery: { ...delivery, waiting: undefined } }
+        : message;
+    // A list that was read before an edit was confirmed must not bring the old text back.
+    if (delivery.waiting && delivery.waiting.revision > row.waiting.revision) return message;
+    // Nor one that was read before the server handed the message to the Agent.
+    if (handedOver(delivery)) return message;
+    const { text, waiting } = row;
+    return text === message.text && same(delivery.waiting, waiting)
+      ? message
+      : { ...message, text, delivery: { ...delivery, notice: undefined, waiting } };
+  });
+  const isNew = (commandId: string) =>
+    !withCommand(input, commandId) && !isSettled(input, commandId);
+  const added = [...listed].flatMap(([commandId, { text, waiting }]): OtherMessage[] =>
+    isNew(commandId)
+      ? [{ id: commandId, text, delivery: { phase: 'accepted', commandId, waiting } }]
+      : [],
+  );
+  return added.length === 0 && known.every((message, index) => message === input.messages[index])
+    ? input
+    : { ...input, messages: [...known, ...added] };
+}
+
+function afterStatus(
+  input: Input,
+  { commandId, notice }: Extract<InputEvent, { type: 'observed' }>,
+): Input {
+  const message = withCommand(input, commandId);
+  if (!message) {
+    // The list of reviews also names messages that this tab has never seen.
+    if (notice !== 'review' || isSettled(input, commandId)) return input;
+    const delivery: Accepted = { phase: 'accepted', commandId, notice };
+    return { ...input, messages: [...input.messages, { id: commandId, text: '', delivery }] };
+  }
+  const { delivery } = message;
+  if (delivery.phase !== 'accepted' || delivery.notice === notice) return input;
+  // A question without an answer takes back nothing that is known.
+  if (notice === 'unknown' && (delivery.waiting || delivery.notice || delivery.started))
+    return input;
+  const waiting = notice ? undefined : delivery.waiting;
+  return replaced(input, message, { ...message, delivery: { ...delivery, notice, waiting } });
+}
+
+function afterEnd(
+  input: Input,
+  { commandId, outcome }: Extract<InputEvent, { type: 'ended' }>,
+): Input {
+  const message = withCommand(input, commandId);
+  if (message?.delivery.phase !== 'accepted') return input;
+  if (outcome === 'removed' || outcome === 'ran') return without(input, message);
+  if (message.delivery.started && outcome !== 'uncertain') return without(input, message);
+  const delivery: Ended = { phase: 'ended', commandId, outcome };
+  return replaced(input, message, { ...message, delivery });
+}
+
+function afterChange(input: Input, event: ChangeEvent, now: number): Input {
+  if (event.type === 'changed') {
+    const { key, commandId, text } = event;
+    const delivery = withCommand(input, commandId)?.delivery;
+    const waiting = delivery?.phase === 'accepted' ? delivery.waiting : undefined;
+    if (!waiting || input.changes.some((row) => row.commandId === commandId)) return input;
+    const { responseId, revision } = waiting;
+    const change = { key, commandId, responseId, revision, text, phase: 'sending' } as const;
+    return { ...input, changes: [...input.changes, change] };
+  }
+  const change = input.changes.find(({ key }) => key === event.key);
+  if (!change) return input;
+  const replace = (...next: QueueChange[]): Input => ({
+    ...input,
+    changes: input.changes.flatMap((row) => (row === change ? next : [row])),
+  });
+  switch (event.type) {
+    case 'change-repeated':
+      return change.phase === 'unconfirmed' && now >= (change.retryAt ?? now)
+        ? replace({ ...change, phase: 'sending', reason: undefined, retryAt: undefined })
+        : input;
+    case 'change-discarded':
+      return change.phase === 'sending' ? input : replace();
+    case 'change-answered': {
+      if (change.phase !== 'sending') return input;
+      const { result } = event;
+      if (result.state === 'applied') return applied(replace(), change, result.revision);
+      const retryAt = result.state === 'unconfirmed' ? result.retryAt : undefined;
+      return replace({ ...change, phase: result.state, reason: result.reason, retryAt });
+    }
+  }
+}
+
+function applied(
+  input: Input,
+  { commandId, revision, text }: QueueChange,
+  next = revision + 1,
+): Input {
+  const message = withCommand(input, commandId);
+  if (!message) return input;
+  if (text === undefined) return without(input, message);
+  const { delivery } = message;
+  if (delivery.phase !== 'accepted') return replaced(input, message, { ...message, text });
+  const { waiting, started } = delivery;
+  // The conversation, or a list that was read later, knows the text better.
+  if (started || (waiting && waiting.revision >= next)) return input;
+  return replaced(input, message, {
+    ...message,
+    text,
+    delivery: { ...delivery, waiting: waiting && { ...waiting, revision: next } },
+  });
+}
+
+/**
+ * Whether the identical request may go out again after the server said it does not know the
+ * key. The order is: ask the server, read the conversation, call this, send.
+ *
+ * Within one sign-in the server admits a key once, so there it is always safe. The case behind
+ * the conversation is a sign-in with another browser. It starts a new sign-in on the server, this
+ * tab does not notice, and the server no longer finds the first copy. If that copy ran, the
+ * conversation shows it. If it still waited, the server ended it together with its sign-in.
+ */
+export function repeatable(input: Input, id: string, signIn: string): true | UnknownReason {
+  const message = input.messages.filter(isOwn).find((row) => row.id === id);
+  if (!message?.from) return 'not-recorded';
+  if (message.from.signIn !== signIn) return 'signed-in-again';
+  const { after } = message.from;
+  return input.conversation.some((row) => row.sequence > after && !attributed(input, row.commandId))
+    ? 'moved-on'
+    : true;
+}
+
+/** What a reload keeps. The rest is read from the server again. */
+export type SavedInput = Pick<Input, 'retryAt' | 'messages' | 'inBox' | 'changes' | 'settled'>;
+
+/** To be written after every change, because a page can go away at any moment. */
+export function savedInput({ retryAt, messages, inBox, changes, settled }: Input): SavedInput {
+  return { retryAt, messages, inBox, changes, settled };
+}
+
+/** A new page. It never gets the answers to the requests of the page before it. */
+export function restoredInput(saved: SavedInput): Input {
+  const result = { state: 'unconfirmed' } as const;
+  const lost: InputEvent[] = [
+    ...saved.messages.map(({ id }) => ({ type: 'answered', id, result }) as const),
+    ...saved.changes.map(({ key }) => ({ type: 'change-answered', key, result }) as const),
+  ];
+  return lost.reduce(
+    (input, event) => changeInput(input, event, 0),
+    consistent({ ...noInput, ...saved }),
+  );
+}
+
+export interface Composer {
+  readonly canSend: boolean;
+  readonly because?: 'blocked' | 'under-way' | 'wait';
+  /** The one time that the text names and that the button waits for. */
+  readonly retryAt?: number;
+  readonly text?: string;
+}
+
+/** Whether another message can be sent. One without a known answer never prevents it. */
+export function composer({ blocked, messages, retryAt }: Input, now: number): Composer {
+  if (blocked) return { canSend: false, because: 'blocked' };
+  if (messages.some(underWay)) return { canSend: false, because: 'under-way' };
+  return retryAt === undefined || now >= retryAt
+    ? { canSend: true }
+    : { canSend: false, because: 'wait', retryAt, text: retrySentence(retryAt) };
+}
+
+/**
+ * Every message at most once: those that wait, in the order in which they will run, and the
+ * others about which there is something to say.
+ */
+export function onScreen(input: Input) {
+  const waiting: (InputMessage & { readonly waiting: Waiting })[] = [];
+  const others: InputMessage[] = [];
+  for (const row of input.messages) {
+    const message = { ...row, text: textOf(input, row) };
+    const { delivery } = message;
+    if (delivery.phase !== 'accepted' || delivery.notice) others.push(message);
+    else if (delivery.waiting) waiting.push({ ...message, waiting: delivery.waiting });
+    // One from elsewhere is in no list for a moment, until the server says why.
+    else if (!delivery.started && isOwn(message)) others.push(message);
+  }
+  waiting.sort((left, right) => left.waiting.place - right.waiting.place);
+  return { waiting, others };
+}
+
+export interface MessageView {
+  /** The word under the message. */
+  readonly status: string;
+  /** Stands at the message, so that nobody can take it for another one. */
+  readonly text?: string;
+  readonly actions: readonly {
+    /** The event that a press reports, except for `status`. That one is `askForEnd`. */
+    readonly type: 'asked' | 'returned' | 'discarded' | 'status';
+    readonly label: string;
+    readonly enabled: boolean;
+  }[];
+}
+
+const unknownReasons: Record<UnknownReason, string> = {
+  'signed-in-again': 'You signed in again after sending it.',
+  'moved-on': 'The conversation has other messages since then.',
+  'key-taken': 'The server may already have received it.',
+  'not-recorded': 'It was sent from an earlier version of this page.',
+};
+
+/** The message can still run, so this must not look like taking it back. */
+const dismissal = '“Dismiss” hides it here and does not take it back.';
+
+/** Everything a screen says and offers about one message. */
+export function messageView(input: Input, message: InputMessage, now: number): MessageView {
+  const { delivery } = message;
+  const discard = { type: 'discarded', label: 'Dismiss', enabled: true } as const;
+  // A text that is back in the message box can be sent, changed or deleted there.
+  const inBox = input.inBox === message.id;
+  const decide: MessageView['actions'] = inBox
+    ? []
+    : [
+        { type: 'returned', label: 'Restore to draft', enabled: canReturn(input, message) },
+        discard,
+      ];
+  switch (delivery.phase) {
+    case 'sending':
+      return { status: 'Sending…', actions: [] };
+    case 'checking':
+      return { status: 'Checking your message receipt', text: delivery.reason, actions: [] };
+    case 'accepted':
+      return delivery.notice
+        ? {
+            status: queuedOutcomeText[delivery.notice],
+            text: dismissal,
+            actions: [{ type: 'status', label: 'Refresh status', enabled: true }, discard],
+          }
+        : { status: delivery.waiting ? 'Queued' : 'Sent', actions: [] };
+    case 'unconfirmed': {
+      const ask = {
+        type: 'asked',
+        label: 'Try again',
+        enabled: composer(input, now).canSend,
+      } as const;
+      return {
+        status: 'Awaiting confirmation',
+        text: `${delivery.reason ?? 'We can’t confirm this message arrived.'} ${dismissal}`,
+        actions: [ask, discard],
+      };
+    }
+    case 'unknown':
+      return {
+        status: 'Not confirmed',
+        text: [
+          `We can’t find out whether this message arrived. ${unknownReasons[delivery.because]} Check the conversation before you send it again.`,
+          ...(inBox ? [] : [dismissal]),
+        ].join(' '),
+        actions: decide,
+      };
+    case 'refused':
+      return {
+        status: 'Not sent',
+        text: delivery.reason,
+        actions: decide,
+      };
+    case 'ended':
+      return { status: queuedOutcomeText[delivery.outcome], actions: decide };
+    default:
+      return delivery satisfies never;
+  }
+}
