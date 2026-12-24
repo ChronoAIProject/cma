@@ -2,11 +2,8 @@ import { usePresenceExiting } from './ui/Presence';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CmaWebClient } from './api/client';
 import { detailReadSource } from './api/detailReads';
-import {
-  deletionWasSettled,
-  targetId,
-  type DeletionSettlements,
-} from './useDeletionNoticeReconciliation';
+import { targetId } from './deletionEvidence';
+import { deletionWasSettled, type DeletionSettlements } from './useDeletionNoticeReconciliation';
 import {
   DeletionBlocked,
   stopDeletionBlock,
