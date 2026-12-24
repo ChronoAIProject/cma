@@ -1,13 +1,13 @@
-"""Verify reports from the four native shards and the critical coverage job."""
+"""Verify reports from the Web unit shards and the critical coverage job."""
 
 import json
 from collections import Counter
 from pathlib import Path
 
-SHARDS = (1, 2, 3, 4)
+SHARDS = range(1, 9)
 CRITICAL_SOURCES = {"src/auth/context.tsx", "src/agent/transport/projection.ts"}
 METRICS = ("lines", "branches", "functions", "statements")
-REPORT_JOBS = {f"Web units ({number}/4)": f"shard-{number}" for number in SHARDS}
+REPORT_JOBS = {f"Web units ({number}/{len(SHARDS)})": f"shard-{number}" for number in SHARDS}
 REPORT_JOBS["Web critical coverage"] = "coverage"
 WORK_STEPS = {
     name: ("Measure critical Web coverage" if receipt == "coverage" else "Run complete Web unit shard",)

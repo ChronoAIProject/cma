@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 from gate import evaluate
 from test_gates import needs as gate_needs
+import web_image_result
 import web_qualification
 import web_result
 from web_job_evidence import successful_attempts
@@ -46,7 +47,7 @@ class WebResultTests(unittest.TestCase):
         self.required = needs(web_result.JOBS)
         self.jobs = [execution(name, steps) for name, steps in WORK_STEPS.items()]
         self.jobs.append(execution("Web lint and types", ("Lint", "Type check")))
-        self.files = [self.root / f"file{i}.test.ts" for i in range(1, 5)]
+        self.files = [self.root / f"file{i}.test.ts" for i in range(1, 9)]
         self.coverage = self.write_receipt("coverage", self.files[0])
         self.write(self.coverage / "coverage-selection.json", [self.files[0].name])
         self.discovery = self.coverage / "discovery.json"
@@ -106,7 +107,7 @@ class WebResultTests(unittest.TestCase):
         self.assertEqual(web_result.JOBS, ("web-units", "web-critical-coverage", "web-quality"))
         status, output = self.run_result()
         self.assertEqual(status, 0)
-        self.assertIn("PASS required Web lint, typecheck, units and critical coverage: 4 discovered files", output)
+        self.assertIn("PASS required Web lint, typecheck, units and critical coverage: 8 discovered files", output)
         for name in self.required:
             for result in ("failure", "cancelled", "skipped", "timed_out", None):
                 with self.subTest(job=name, outcome=result):
@@ -176,8 +177,8 @@ class WebResultTests(unittest.TestCase):
                 rerun = execution(name, WORK_STEPS[name], attempt=2)
                 self.rejects(f"web-unit-report-2-{receipt}", attempt=2, jobs=[rerun, *self.jobs])
         self.assertEqual(self.run_result(attempt=2)[0], 0)
-        self.write_receipt("shard-4", self.files[3], attempt=2)
-        jobs = [execution("Web units (4/4)", WORK_STEPS["Web units (4/4)"], attempt=2), *self.jobs]
+        self.write_receipt("shard-8", self.files[7], attempt=2)
+        jobs = [execution("Web units (8/8)", WORK_STEPS["Web units (8/8)"], attempt=2), *self.jobs]
         self.assertEqual(self.run_result(attempt=2, jobs=jobs)[0], 0)
 
     def test_discovery_rejects_overlap_and_omitted_files_in_each_shard(self):
@@ -295,12 +296,41 @@ class WebResultTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "Missing Web execution"):
                     successful_attempts([{"jobs": incomplete}], RUN_ID, 1, {**web_result.REQUIRED_STEPS, **promoted})
         self.assertEqual(len(successful_attempts([{"jobs": required_stage1}], RUN_ID, 1,
-                                                 {**web_result.REQUIRED_STEPS, **promoted})), 9)
+                                                 {**web_result.REQUIRED_STEPS, **promoted})), 13)
         failed = dict(jobs[1], conclusion="failure")
         stage1_jobs = [*self.jobs, jobs[0], failed, jobs[2]]
         self.assertEqual(self.run_result(jobs=stage1_jobs)[0], 0)
         with self.assertRaisesRegex(ValueError, "html-chromium.*did not succeed"):
             successful_attempts([{"jobs": stage1_jobs}], RUN_ID, 1, {**web_result.REQUIRED_STEPS, **promoted})
+
+
+class WebImageResultTests(unittest.TestCase):
+    def run_result(self, jobs):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "jobs.json"
+            path.write_text(json.dumps([{"jobs": jobs}]), encoding="utf-8")
+            output = StringIO()
+            with (patch.dict(os.environ, {"GITHUB_RUN_ID": str(RUN_ID), "GITHUB_RUN_ATTEMPT": "1"}),
+                  patch("sys.argv", ["web_image_result.py", str(path)]), redirect_stdout(output)):
+                status = web_image_result.main()
+        return status, output.getvalue()
+
+    def test_requires_a_successful_build_for_each_architecture(self):
+        names = ("Image (web)", "Image (web, ARM64)")
+        jobs = [execution(name, ("Build image for target platform",)) for name in names]
+        self.assertEqual(self.run_result(jobs)[0], 0)
+        for index, name in enumerate(names):
+            with self.subTest(architecture=name):
+                other = jobs[1 - index]
+                status, output = self.run_result([other])
+                self.assertEqual(status, 1)
+                self.assertIn(f"Missing Web execution: {name}", output)
+                skipped_build = {**jobs[index], "steps": [
+                    {"name": "Build image for target platform", "conclusion": "skipped"},
+                ]}
+                status, output = self.run_result([other, skipped_build])
+                self.assertEqual(status, 1)
+                self.assertIn(f"Required work did not succeed in {name}", output)
 
 
 class OuterWebGateTests(unittest.TestCase):
