@@ -102,16 +102,6 @@
   min-height: 144px;
 }
 
-/*
- * In a low window the box comes first, then one message above it with its buttons, then the
- * conversation. On a phone the details, the box and that message need about 600px.
- */
-@media (height > 440px) {
-  .viewport:has(> .activity):has(~ .inputStack > .messagesPlacement) {
-    min-height: clamp(80px, 100dvh - 600px, 144px);
-  }
-}
-
 .history {
   flex: 1;
   scrollbar-gutter: stable;
@@ -155,6 +145,14 @@
 }
 
 @media (height > 440px) {
+  /*
+   * In a low window the box comes first, then one message above it with its buttons, then the
+   * conversation. On a phone the details, the box and that message need about 600px.
+   */
+  .viewport:has(> .activity):has(~ .inputStack > .messagesPlacement) {
+    min-height: clamp(80px, 100dvh - 600px, 144px);
+  }
+
   .composer .composerDraft {
     padding-block-end: var(--space-3);
     scroll-padding-block-end: var(--space-3);
