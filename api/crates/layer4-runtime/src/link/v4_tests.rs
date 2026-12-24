@@ -20,6 +20,76 @@ const WORKSPACE: &str = "workspace-1";
 const HOME: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const PURGE: &str = "/runtime/agents/agent-1/purge";
 
+#[tokio::test]
+async fn v4_posts_reach_the_router_at_literal_paths() {
+    let fixture = Fixture::new().await;
+    // An empty object reaches JSON extraction without dispatching a mutation.
+    for path in [
+        "/runtime/bootstrap",
+        "/runtime/bootstrap/prepared",
+        "/runtime/workspaces/initialize",
+        "/runtime/workspaces/remove",
+        "/runtime/agents/open-complete",
+        "/runtime/agents/open-notice",
+        "/runtime/agents/agent-1/purge",
+        "/runtime/restore-reopen-batch",
+        "/runtime/agents/agent-1/stale-turn/decline",
+        "/runtime/agents/agent-1/stale-turn/stop",
+        "/runtime/agents/agent-1/stale-turn/observe",
+        "/runtime/agents/agent-1/manager-ownership/challenge",
+        "/runtime/agents/agent-1/manager-ownership/confirm",
+        "/runtime/agents/agent-1/manager-ownership/revoke",
+        "/runtime/agents/agent-1/capacity-recovery",
+        "/runtime/desktop/ownership/challenge",
+        "/runtime/desktop/ownership/confirm",
+        "/runtime/desktop/ownership/revoke",
+        "/runtime/manager-ownership/challenge",
+        "/runtime/manager-ownership/confirm",
+        "/runtime/manager-ownership/watermark",
+        "/runtime/manager-ownership/revoke",
+    ] {
+        let response = fixture.post(path, &json!({}), None).await;
+        assert_eq!(
+            response.status(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "POST {path}"
+        );
+    }
+    // Control parses the tag itself instead of using the Json extractor.
+    let response = fixture.post("/runtime/control", &json!({}), None).await;
+    assert_eq!(
+        response.status(),
+        StatusCode::BAD_REQUEST,
+        "POST /runtime/control"
+    );
+}
+
+#[tokio::test]
+async fn v4_gets_reach_the_router_at_literal_paths() {
+    let fixture = Fixture::new().await;
+    for (path, expected) in [
+        ("/livez", StatusCode::OK),
+        ("/ready", StatusCode::OK),
+        ("/readyz", StatusCode::OK),
+        ("/runtime/agents/agent-1/history", StatusCode::OK),
+        // A plain GET reaches the WebSocket extractor without opening a stream.
+        (
+            "/runtime/agents/agent-1/conversation",
+            StatusCode::BAD_REQUEST,
+        ),
+        ("/runtime/desktop", StatusCode::BAD_REQUEST),
+    ] {
+        let response = fixture
+            .client
+            .get(format!("http://{}{path}", fixture.address))
+            .header("x-cma-runtime-token", &fixture.token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), expected, "GET {path}");
+    }
+}
+
 pub(super) struct Fixture {
     root: PathBuf,
     pub(super) address: SocketAddr,

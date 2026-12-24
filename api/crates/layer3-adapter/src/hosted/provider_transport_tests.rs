@@ -135,6 +135,24 @@ pub(super) fn request_text(request: Vec<u8>) -> String {
 }
 
 #[tokio::test]
+async fn v4_sandbox_watermark_uses_literal_proxy_path() {
+    // An older supervisor can lack this endpoint. Capture the actual POST
+    // before the client maps that response to an unsupported capability.
+    let response = http_response("404 Not Found", &[("Content-Length", "0".into())], &[]);
+    let (transport, provider, runtime) = transport_fixture(response).await;
+    let result = transport
+        .read_sandbox_owner_watermark(
+            &RuntimeHandle::new("runtime-1"),
+            &restore::retained_provenance().runtime,
+        )
+        .await;
+    assert!(matches!(result, Err(AdapterError::Unsupported(_))));
+    provider.await.unwrap();
+    let request = request_text(runtime.await.unwrap());
+    assert!(request.starts_with("POST /proxy/3001/runtime/manager-ownership/watermark "));
+}
+
+#[tokio::test]
 async fn fenced_stop_uses_provider_proxy_prefix_and_header_authentication() {
     let stop = FencedRequest::new_v4(
         7,

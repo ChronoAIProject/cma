@@ -3,6 +3,74 @@ use crate::hosted::HostedMutation;
 use crate::wire::v4::{MutationProvenance, PurgeAgentSlotPayload, RuntimeIdentity};
 use crate::wire::FencedRequest;
 
+#[test]
+fn v4_open_notice_client_path_matches_literal_and_constant() {
+    let endpoint = RuntimeEndpoint::parse("https://provider.example", "runtime.example").unwrap();
+    let url = endpoint.open_notice().unwrap();
+    assert_eq!(url.path(), "/runtime/agents/open-notice");
+    assert_eq!(url.path(), crate::wire::v4::OPEN_AGENT_NOTICE_PATH);
+}
+
+#[test]
+fn v4_segment_paths_match_literals() {
+    use crate::owner_protocol::OwnershipPhase;
+
+    let endpoint = RuntimeEndpoint::parse("https://provider.example", "runtime.example").unwrap();
+    let agent = "agent-1";
+    for (url, literal) in [
+        (endpoint.control(), "/runtime/control"),
+        (endpoint.readiness(), "/readyz"),
+        (endpoint.desktop(), "/runtime/desktop"),
+        (
+            endpoint.conversation(agent),
+            "/runtime/agents/agent-1/conversation",
+        ),
+        (endpoint.history(agent), "/runtime/agents/agent-1/history"),
+        (
+            endpoint.capacity_recovery(agent),
+            "/runtime/agents/agent-1/capacity-recovery",
+        ),
+        (
+            endpoint.stale_turn(agent, "decline"),
+            "/runtime/agents/agent-1/stale-turn/decline",
+        ),
+        (
+            endpoint.stale_turn(agent, "stop"),
+            "/runtime/agents/agent-1/stale-turn/stop",
+        ),
+        (
+            endpoint.stale_turn(agent, "observe"),
+            "/runtime/agents/agent-1/stale-turn/observe",
+        ),
+        (
+            endpoint.ownership(agent, OwnershipPhase::Challenge.as_str()),
+            "/runtime/agents/agent-1/manager-ownership/challenge",
+        ),
+        (
+            endpoint.ownership(agent, OwnershipPhase::Confirm.as_str()),
+            "/runtime/agents/agent-1/manager-ownership/confirm",
+        ),
+        (
+            endpoint.ownership(agent, OwnershipPhase::Revoke.as_str()),
+            "/runtime/agents/agent-1/manager-ownership/revoke",
+        ),
+        (
+            endpoint.desktop_ownership("challenge"),
+            "/runtime/desktop/ownership/challenge",
+        ),
+        (
+            endpoint.desktop_ownership("confirm"),
+            "/runtime/desktop/ownership/confirm",
+        ),
+        (
+            endpoint.desktop_ownership("revoke"),
+            "/runtime/desktop/ownership/revoke",
+        ),
+    ] {
+        assert_eq!(url.unwrap().path(), literal);
+    }
+}
+
 fn purge_mutation(slot: &str) -> HostedMutation {
     HostedMutation::PurgeSlot(FencedRequest::new_v4(
         3,
