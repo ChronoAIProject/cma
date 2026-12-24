@@ -394,6 +394,37 @@ for (const authenticated of [false, true]) {
   });
 }
 
+test('LOCAL New agent fills the navigation and becomes an icon when it collapses', async ({
+  page,
+  baseURL,
+}) => {
+  const boundary = new LocalStartup();
+  await boundary.route(page, baseURL!);
+  await routePolicy(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  const newAgent = page
+    .getByRole('complementary', { name: 'Application navigation' })
+    .getByRole('button', { name: 'New agent', exact: true });
+  const shape = () =>
+    newAgent.evaluate((node) => {
+      const { width, height } = node.getBoundingClientRect();
+      const { justifyContent } = getComputedStyle(node);
+      return { fills: width === node.parentElement!.clientWidth, width, height, justifyContent };
+    });
+
+  await settleShell(page, 1440, 320);
+  const open = await shape();
+  expect(open).toMatchObject({ fills: true, height: 36, justifyContent: 'flex-start' });
+  expect(open.width).toBeGreaterThan(200);
+
+  await page.getByRole('button', { name: 'Hide navigation', exact: true }).click();
+  await settleShell(page, 1440, rail(1440));
+  // Wider than the control's own square, because the navigation asks for its whole width.
+  expect(await shape()).toEqual({ fills: true, width: 44, height: 36, justifyContent: 'center' });
+  expect(boundary.writes).toEqual([]);
+});
+
 test('LOCAL system text scales user and Agent content together without changing message geometry', async ({
   page,
   baseURL,
