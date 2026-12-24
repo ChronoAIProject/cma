@@ -13,7 +13,6 @@ pub mod paging;
 pub mod pressure;
 pub mod pressure_service;
 pub mod resource_access;
-pub mod rest;
 
 pub use activity::{
     ActivityAction, ActivityChannel, ActivityId, ActivityOutcome, ActivityQuery, ActivityResult,
