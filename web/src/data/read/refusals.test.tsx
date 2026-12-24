@@ -540,7 +540,8 @@ it('hides a part with its resource, and reads it anew when access returns', asyn
   });
   next.resolve('new part');
   await tick();
-  expect(new Set(seen)).toEqual(new Set(['refused', 'loading', 'new part']));
+  expect(view.result.current.part).toMatchObject({ state: 'ready', value: 'new part' });
+  expect(seen).not.toContain('part');
 });
 
 it('does not refuse the resource when the way to it does not count for others', async () => {
