@@ -101,6 +101,8 @@ describe('opening, new protocol', () => {
     stage.close();
   });
 
+  // The stream starts as soon as its place is known. The next page of the history can start at the
+  // same moment and shares the account check after that one.
   it('O3: loads several pages', async () => {
     const stage = await openStage({ before: longHistory });
     expect(await stage.during(500)).toMatchInlineSnapshot(`
@@ -118,17 +120,18 @@ describe('opening, new protocol', () => {
         "60 ms: account",
         "60 ms:   shows | title: Agent 1 | status: Loading activity | person: First question | agent: First answer | person: Second question | agent: Second answer | notice: Loading conversation activity. (quiet)",
         "70 ms: account",
-        "80 ms: account + events after 2",
-        "90 ms: queue + stream after 10 + account",
+        "80 ms: account + stream after 10",
+        "90 ms: queue + events after 2 + account",
         "100 ms: account",
-        "110 ms: events after 4",
-        "120 ms: account",
-        "130 ms: events after 6",
-        "140 ms: account",
-        "150 ms: events after 8",
-        "160 ms: account",
-        "170 ms:   no longer | status: Loading activity | notice: Loading conversation activity. (quiet)",
-        "170 ms:   shows | status: Ready",
+        "110 ms: account",
+        "120 ms: events after 4",
+        "130 ms: account",
+        "140 ms: events after 6",
+        "150 ms: account",
+        "160 ms: events after 8",
+        "170 ms: account",
+        "180 ms:   no longer | status: Loading activity | notice: Loading conversation activity. (quiet)",
+        "180 ms:   shows | status: Ready",
       ]
     `);
     stage.close();
@@ -201,6 +204,7 @@ describe('opening, new protocol', () => {
     stage.close();
   });
 
+  // The stream asks for the account first, as in O3.
   it('O5: reads the first page again if the transcript is newer', async () => {
     const stage = await openStage({
       before: (service) => {
@@ -225,11 +229,12 @@ describe('opening, new protocol', () => {
         "60 ms: account",
         "60 ms:   shows | title: Agent 1 | status: Loading activity | person: First question | agent: First answer | person: Second question | agent: Second answer | notice: Loading conversation activity. (quiet)",
         "70 ms: account",
-        "80 ms: account + events",
-        "90 ms: queue + stream after 8 + account",
+        "80 ms: account + stream after 8",
+        "90 ms: queue + events + account",
         "100 ms: account",
-        "110 ms:   no longer | status: Loading activity | notice: Loading conversation activity. (quiet)",
-        "110 ms:   shows | status: Ready",
+        "110 ms: account",
+        "120 ms:   no longer | status: Loading activity | notice: Loading conversation activity. (quiet)",
+        "120 ms:   shows | status: Ready",
       ]
     `);
     stage.close();
@@ -267,6 +272,7 @@ describe('opening, new protocol', () => {
     stage.close();
   });
 
+  // The stream asks for the account first, as in O3.
   it('O7: repairs history after a later page failed', async () => {
     const stage = await openStage({
       before: (service) => {
@@ -290,40 +296,41 @@ describe('opening, new protocol', () => {
         "60 ms: account",
         "60 ms:   shows | title: Agent 1 | status: Loading activity | person: First question | agent: First answer | person: Second question | agent: Second answer | notice: Loading conversation activity. (quiet)",
         "70 ms: account",
-        "80 ms: account + events after 2",
-        "90 ms: queue + stream after 10 + account",
+        "80 ms: account + stream after 10",
+        "90 ms: queue + events after 2 + account",
         "100 ms: account",
-        "110 ms:   no longer | status: Loading activity | notice: Loading conversation activity. (quiet)",
-        "110 ms:   shows | status: Status unavailable | notice: Earlier activity could not be loaded. Retrying…",
+        "110 ms: account",
+        "120 ms:   no longer | status: Loading activity | notice: Loading conversation activity. (quiet)",
+        "120 ms:   shows | status: Status unavailable | notice: Earlier activity could not be loaded. Retrying…",
       ]
     `);
     expect(await stage.canSend()).toBe(true);
     stage.service.next('events', ...Array.from({ length: 3 }, () => refuse(503, 'unavailable')));
     expect(await stage.during(80_000)).toMatchInlineSnapshot(`
       [
-        "4110 ms: account",
-        "4120 ms: agent + workspace + transcript + usage + events",
-        "14130 ms: account",
-        "14140 ms: agent + workspace + transcript + usage + events",
+        "4120 ms: account",
+        "4130 ms: agent + workspace + transcript + usage + events",
+        "14140 ms: account",
+        "14150 ms: agent + workspace + transcript + usage + events",
         "29010 ms: account",
         "29020 ms: permissions",
-        "34150 ms: account",
-        "34160 ms: agent + workspace + transcript + usage + events",
+        "34160 ms: account",
+        "34170 ms: agent + workspace + transcript + usage + events",
         "59020 ms: account",
         "59030 ms: permissions",
-        "64170 ms: account",
-        "64180 ms: agent + workspace + transcript + usage + events",
-        "64190 ms: account",
-        "64200 ms: events after 2",
-        "64210 ms: account",
-        "64220 ms: events after 4",
-        "64230 ms: account",
-        "64240 ms: events after 6",
-        "64250 ms: account",
-        "64260 ms: events after 8",
-        "64270 ms: account",
-        "64280 ms:   no longer | status: Status unavailable | notice: Earlier activity could not be loaded. Retrying…",
-        "64280 ms:   shows | status: Ready",
+        "64180 ms: account",
+        "64190 ms: agent + workspace + transcript + usage + events",
+        "64200 ms: account",
+        "64210 ms: events after 2",
+        "64220 ms: account",
+        "64230 ms: events after 4",
+        "64240 ms: account",
+        "64250 ms: events after 6",
+        "64260 ms: account",
+        "64270 ms: events after 8",
+        "64280 ms: account",
+        "64290 ms:   no longer | status: Status unavailable | notice: Earlier activity could not be loaded. Retrying…",
+        "64290 ms:   shows | status: Ready",
       ]
     `);
     stage.close();
@@ -418,6 +425,8 @@ describe('opening, new protocol', () => {
     stage.close();
   });
 
+  // The refusal of the page is known one account check later, because the stream asks first (O3).
+  // The waiting time counts from there.
   it('O9: repairs the history at the time that the server named', async () => {
     const stage = await openStage({ before: busyHistory });
     expect(await stage.during(30_000)).toMatchInlineSnapshot(`
@@ -435,16 +444,16 @@ describe('opening, new protocol', () => {
         "60 ms: account",
         "60 ms:   shows | title: Agent 1 | status: Loading activity | person: First question | agent: First answer | notice: Loading conversation activity. (quiet)",
         "70 ms: account",
-        "80 ms: account",
-        "80 ms:   no longer | status: Loading activity | notice: Loading conversation activity. (quiet)",
-        "80 ms:   shows | status: Status unavailable | notice: Earlier activity could not be loaded. Retrying…",
-        "90 ms: queue + stream after 4 + account",
+        "80 ms: account + stream after 4",
+        "90 ms: queue + account",
+        "90 ms:   no longer | status: Loading activity | notice: Loading conversation activity. (quiet)",
+        "90 ms:   shows | status: Status unavailable | notice: Earlier activity could not be loaded. Retrying…",
         "100 ms: account",
-        "20080 ms: account",
-        "20090 ms: agent + workspace + transcript + usage + events",
-        "20100 ms: account",
-        "20110 ms:   no longer | status: Status unavailable | notice: Earlier activity could not be loaded. Retrying…",
-        "20110 ms:   shows | status: Ready",
+        "20090 ms: account",
+        "20100 ms: agent + workspace + transcript + usage + events",
+        "20110 ms: account",
+        "20120 ms:   no longer | status: Status unavailable | notice: Earlier activity could not be loaded. Retrying…",
+        "20120 ms:   shows | status: Ready",
       ]
     `);
     stage.close();
@@ -495,6 +504,7 @@ describe('opening, new protocol', () => {
     stage.close();
   });
 
+  // The stream asks for the account first, as in O3.
   it('O10: ends if the conversation is another one on the next page', async () => {
     const stage = await openStage({ before: longHistory });
     const log = stage.service.log('agt_1');
@@ -517,10 +527,11 @@ describe('opening, new protocol', () => {
         "60 ms: account",
         "60 ms:   shows | title: Agent 1 | status: Loading activity | person: First question | agent: First answer | person: Second question | agent: Second answer | notice: Loading conversation activity. (quiet)",
         "70 ms: account",
-        "80 ms: account + events after 2",
-        "90 ms: queue + stream after 10 + account + cancelled: stream after 10 + cancelled: stream after 10 + cancelled: account + cancelled: queue",
-        "90 ms:   no longer | title: Agent 1 | status: Loading activity | person: First question | agent: First answer | person: Second question | agent: Second answer | notice: Loading conversation activity. (quiet)",
-        "90 ms:   shows | notice: Agent unavailable",
+        "80 ms: account + stream after 10",
+        "90 ms: queue + events after 2 + account",
+        "100 ms: account + cancelled: stream after 10 + cancelled: account",
+        "100 ms:   no longer | title: Agent 1 | status: Loading activity | person: First question | agent: First answer | person: Second question | agent: Second answer | notice: Loading conversation activity. (quiet)",
+        "100 ms:   shows | notice: Agent unavailable",
       ]
     `);
     stage.close();
@@ -579,7 +590,7 @@ describe('opening, older protocol', () => {
         "50 ms: account",
         "60 ms: account",
         "70 ms: agent + workspace + transcript + usage",
-        "80 ms: old events after 0 + old stream after 10",
+        "80 ms: old stream after 10 + old events after 0",
         "80 ms:   shows | title: Agent 1 | status: Loading activity | person: First question | agent: First answer | person: Second question | agent: Second answer | notice: Loading conversation activity. (quiet)",
         "90 ms: old events after 2",
         "100 ms: old events after 4",
@@ -616,7 +627,7 @@ describe('opening, older protocol', () => {
         "50 ms: account",
         "60 ms: account",
         "70 ms: agent + workspace + transcript + usage",
-        "80 ms: old events after 0 + old stream after 10",
+        "80 ms: old stream after 10 + old events after 0",
         "80 ms:   shows | title: Agent 1 | status: Loading activity | person: First question | agent: First answer | person: Second question | agent: Second answer | notice: Loading conversation activity. (quiet)",
         "90 ms: old events after 2",
         "100 ms: cancelled: old stream after 10",
@@ -653,7 +664,7 @@ describe('opening, older protocol', () => {
         "10 ms: refresh the sidebar + cancelled: old stream after 6 + account",
         "10 ms:   shows | notice: Loading conversation activity. (quiet)",
         "20 ms: agent + workspace + transcript + usage",
-        "30 ms: old events after 0 + old stream after 6",
+        "30 ms: old stream after 6 + old events after 0",
         "40 ms:   no longer | notice: Loading conversation activity. (quiet)",
       ]
     `);
@@ -713,6 +724,8 @@ describe('return and change of Agent', () => {
     stage.close();
   });
 
+  // The refusal of the page is known one account check later, because the stream asks first (O3).
+  // The waiting time counts from there.
   it('A2: repairs an incomplete history after its waiting time', async () => {
     const stage = await openStage({
       before: (service) => {
@@ -739,19 +752,19 @@ describe('return and change of Agent', () => {
     `);
     expect(await stage.during(10_000)).toMatchInlineSnapshot(`
       [
-        "3610 ms: account",
-        "3620 ms: agent + workspace + transcript + usage + events",
-        "3630 ms: account",
-        "3640 ms: events after 2",
-        "3650 ms: account",
-        "3660 ms: events after 4",
-        "3670 ms: account",
-        "3680 ms: events after 6",
-        "3690 ms: account",
-        "3700 ms: events after 8",
-        "3710 ms: account",
-        "3720 ms:   no longer | status: Status unavailable | notice: Earlier activity could not be loaded. Retrying…",
-        "3720 ms:   shows | status: Ready",
+        "3620 ms: account",
+        "3630 ms: agent + workspace + transcript + usage + events",
+        "3640 ms: account",
+        "3650 ms: events after 2",
+        "3660 ms: account",
+        "3670 ms: events after 4",
+        "3680 ms: account",
+        "3690 ms: events after 6",
+        "3700 ms: account",
+        "3710 ms: events after 8",
+        "3720 ms: account",
+        "3730 ms:   no longer | status: Status unavailable | notice: Earlier activity could not be loaded. Retrying…",
+        "3730 ms:   shows | status: Ready",
       ]
     `);
     stage.close();
@@ -1006,7 +1019,7 @@ describe('a conversation that is loaded again', () => {
         "30 ms: refresh the sidebar + cancelled: stream after 10 + account",
         "30 ms:   shows | notice: Loading conversation activity. (quiet)",
         "40 ms: agent + workspace + transcript + usage + events + head",
-        "50 ms: cancelled: workspace + cancelled: transcript + cancelled: usage + cancelled: events + cancelled: head + account",
+        "50 ms: account + cancelled: workspace + cancelled: transcript + cancelled: usage + cancelled: events + cancelled: head",
         "50 ms:   no longer | notice: Loading conversation activity. (quiet)",
         "50 ms:   shows | notice: Earlier activity could not be loaded. Retrying…",
         "60 ms: stream after 10",
@@ -1982,6 +1995,7 @@ describe('details and preparation', () => {
     stage.close();
   });
 
+  // The history was refused as in O9, so its waiting time ends as late as there.
   it('D5: says why nothing is shown when the details are refused while a repair waits', async () => {
     const stage = await openStage({ before: busyHistory });
     await stage.during(500);
@@ -1994,18 +2008,18 @@ describe('details and preparation', () => {
         "20 ms: cancelled: workspace + cancelled: stream after 4",
         "20 ms:   no longer | title: Agent 1 | status: Status unavailable | person: First question | agent: First answer | notice: Earlier activity could not be loaded. Retrying…",
         "20 ms:   shows | notice: Opening Agent | notice: Busy, retrying in some seconds…",
-        "19580 ms: account",
-        "19590 ms: agent + workspace + transcript + usage + events + head",
-        "19600 ms: account",
+        "19590 ms: account",
+        "19600 ms: agent + workspace + transcript + usage + events + head",
         "19610 ms: account",
-        "19610 ms:   no longer | notice: Opening Agent | notice: Busy, retrying in some seconds…",
-        "19610 ms:   shows | title: Agent 1 | status: Loading activity | person: First question | agent: First answer | notice: Loading conversation activity. (quiet)",
         "19620 ms: account",
-        "19620 ms:   no longer | status: Loading activity | notice: Loading conversation activity. (quiet)",
-        "19620 ms:   shows | status: Ready",
-        "19630 ms: account + stream after 4",
-        "19640 ms: queue + account",
-        "19650 ms: account",
+        "19620 ms:   no longer | notice: Opening Agent | notice: Busy, retrying in some seconds…",
+        "19620 ms:   shows | title: Agent 1 | status: Loading activity | person: First question | agent: First answer | notice: Loading conversation activity. (quiet)",
+        "19630 ms: account",
+        "19630 ms:   no longer | status: Loading activity | notice: Loading conversation activity. (quiet)",
+        "19630 ms:   shows | status: Ready",
+        "19640 ms: account + stream after 4",
+        "19650 ms: queue + account",
+        "19660 ms: account",
       ]
     `);
     stage.close();
