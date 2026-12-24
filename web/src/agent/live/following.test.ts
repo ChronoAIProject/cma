@@ -2,7 +2,8 @@ import { ApiError, TransportError } from '@cma/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { conversationFromTranscript } from '../conversation';
 import type { Connection, FollowRequest, StreamFact } from './connection';
-import { Following, SETTLED_MS, type StreamState } from './following';
+import { Following, type StreamState } from './following';
+import { SETTLED_MS } from './limits';
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -27,6 +28,7 @@ function start() {
   let conversation = conversationFromTranscript({ agentId: 'agt_1', turns: [], throughSeq: 0 });
   const attempts: Attempt[] = [];
   const shown: string[] = [];
+  const reconnected = vi.fn();
   const began = performance.now();
   const now = () => performance.now() - began;
   const follow = ({ signal, from }: FollowRequest, report: (fact: StreamFact) => void) =>
@@ -49,6 +51,7 @@ function start() {
     conversation: () => conversation,
     report: (fact) => (conversation = fact.change?.(conversation, 'complete') ?? conversation),
     changed: (stream: StreamState) => shown.push(`${now()} ${stream}`),
+    reconnected,
   });
   const visit = new AbortController();
   const result: { end?: unknown } = {};
@@ -60,6 +63,7 @@ function start() {
     attempts,
     shown,
     following,
+    reconnected,
     visit,
     result,
     wait: (ms: number) => vi.advanceTimersByTimeAsync(ms),
@@ -191,4 +195,63 @@ it('stops everything with its signal', async () => {
   expect(h.attempts).toHaveLength(1);
   expect(h.shown).toEqual([]);
   expect(vi.getTimerCount()).toBe(0);
+});
+
+it('keeps the time the server named while nobody follows', async () => {
+  const h = start();
+  h.last().fail(new ApiError(429, 'Busy', undefined, undefined, 20_000));
+  await h.wait(5000);
+  h.visit.abort();
+  await h.wait(5000);
+  const next = new AbortController();
+  void h.following.run(next.signal);
+  await h.wait(SETTLED_MS);
+  expect(h.shown).toEqual(['2500 lost', '12500 lost']);
+  await h.wait(10_000 - SETTLED_MS - 1);
+  expect(h.times()).toEqual([0]);
+  await h.wait(1);
+  expect(h.times()).toEqual([0, 20_000]);
+  next.abort();
+});
+
+it('connects at once after a pause in which nothing was lost', async () => {
+  const h = start();
+  h.last().accept();
+  await h.wait(1000);
+  h.visit.abort();
+  await h.wait(1000);
+  const next = new AbortController();
+  void h.following.run(next.signal);
+  expect(h.times()).toEqual([0, 2000]);
+  next.abort();
+});
+
+it('reports a new connection only after a loss, and only once it is accepted', async () => {
+  const h = start();
+  h.last().accept();
+  h.last().close();
+  await h.wait(250);
+  h.last().fail(refused);
+  await h.wait(500);
+  expect(h.attempts).toHaveLength(3);
+  expect(h.reconnected).not.toHaveBeenCalled();
+  h.last().accept();
+  expect(h.reconnected).toHaveBeenCalledOnce();
+  h.visit.abort();
+});
+
+it.each([
+  ['shortest', 0, [250, 500, 1000, 2000, 4000, 8000, 8000]],
+  ['longest', 0.999, [313, 625, 1250, 2500, 4999, 8999, 8999]],
+])('waits at the %s end of each interval', async (_, random, waits) => {
+  vi.mocked(Math.random).mockReturnValue(random);
+  const h = start();
+  for (const wait of waits) {
+    h.last().close();
+    await h.wait(wait - 1);
+    const before = h.attempts.length;
+    await h.wait(1);
+    expect(h.attempts).toHaveLength(before + 1);
+  }
+  h.visit.abort();
 });
