@@ -31,8 +31,10 @@ export async function connect(
   // The older protocol reads everything itself.
   opening?.dispose();
   const older = transport?.legacySession(agentId, user);
+  // The account was checked just now, so the first load does not ask again.
+  older?.retainEntryHandoff();
   return {
-    connection: aguiConnection(client, agentId),
+    connection: aguiConnection(client, agentId, older),
     account: older && checkedAccount(client, older),
   };
 }

@@ -366,6 +366,16 @@ describe('the new protocol', () => {
     expect(holder.conversation.activeRunId).toBe('5');
   });
 
+  it('checks the account again before a second load of the older protocol', async () => {
+    const h = await open('v1');
+    await h.load();
+    h.service.state.identity = {
+      status: 'authenticated',
+      user: { id: 'bob', handle: 'Bob', visitor: false, capabilities: [] },
+    };
+    expect(isIdentityChanged(await h.load())).toBe(true);
+  });
+
   it('shows the parts of a message as they come, and completes it after a new connection', async () => {
     const { connection, holder, load } = await open('v1');
     await load();

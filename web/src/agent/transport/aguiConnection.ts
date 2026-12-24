@@ -5,11 +5,16 @@ import type { ReadyAgent } from '../loadAgent';
 import { HydrationEvents, type StreamPosition } from '../mergeHydration';
 import type { ConversationState } from '../model';
 import { refreshConversation } from '../reopenAgent';
+import type { AgentV2Session } from './client';
 import { loadAguiAgent } from './loadAgui';
 import { readAgentDetails } from './projections';
 
 /** The older protocol of a tab that has kept it. The answer to a message carries its events. */
-export function aguiConnection(client: CmaWebClient, agentId: string): Connection {
+export function aguiConnection(
+  client: CmaWebClient,
+  agentId: string,
+  account?: Pick<AgentV2Session, 'authorizeLoad'>,
+): Connection {
   const hydration = new HydrationEvents();
   /** The reader whose events of an unfinished entry are already shown. */
   let writer: StreamPosition | undefined;
@@ -55,6 +60,7 @@ export function aguiConnection(client: CmaWebClient, agentId: string): Connectio
     answer: events,
     async load({ signal, place, parts, onChecked }, show) {
       if (parts) hydration.reset();
+      await account?.authorizeLoad(signal);
       onChecked?.();
       const part = (
         ready: ReadyAgent & Partial<Awaited<ReturnType<typeof loadAguiAgent>>>,
