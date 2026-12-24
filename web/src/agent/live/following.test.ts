@@ -226,6 +226,22 @@ it('connects at once after a pause in which nothing was lost', async () => {
   next.abort();
 });
 
+it('does not let a run that has ended change the next one', async () => {
+  const h = start();
+  h.last().accept();
+  h.visit.abort();
+  // The next run begins before the first one has noticed its end.
+  const next = new AbortController();
+  void h.following.run(next.signal);
+  await h.wait(1000);
+  h.last().close();
+  await h.wait(100);
+  h.following.hurry();
+  await h.wait(0);
+  expect(h.times()).toEqual([0, 0, 1100]);
+  next.abort();
+});
+
 it('reports a new connection only after a loss, and only once it is accepted', async () => {
   const h = start();
   h.last().accept();
