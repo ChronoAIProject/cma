@@ -47,9 +47,9 @@ it('retains rows after a temporary outage but clears them after access denial', 
   const list = vi
     .fn()
     .mockResolvedValueOnce({ items: [bot], next_after: null })
-    .mockRejectedValueOnce(new ApiError(503, 'The Bot store is unavailable.'))
+    .mockRejectedValueOnce(new ApiError(503, 'store: connection refused'))
     .mockRejectedValueOnce(new ApiError(403, 'Reconnect your CMA account.'))
-    .mockRejectedValueOnce(new ApiError(503, 'The Bot store is unavailable again.'))
+    .mockRejectedValueOnce(new ApiError(503, 'store: connection refused'))
     .mockResolvedValue({ items: [bot], next_after: null });
   render(
     <BotReads client={botClient({ list })}>
@@ -59,17 +59,20 @@ it('retains rows after a temporary outage but clears them after access denial', 
   await screen.findByRole('link', { name: 'Research assistant' });
   const user = userEvent.setup();
   await user.click(screen.getByRole('button', { name: 'Refresh consumers' }));
-  await screen.findByText('The Bot store is unavailable.');
+  await screen.findByText(/^The consumers could not be refreshed/);
   expect(screen.getByRole('link', { name: 'Research assistant' })).toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'Refresh consumers' }));
   await screen.findByText('Reconnect your CMA account.');
   expect(screen.queryByRole('link', { name: 'Research assistant' })).not.toBeInTheDocument();
   expect(screen.getByRole('alert')).toHaveTextContent('Reconnect your CMA account.');
+  expect(screen.queryByRole('table')).not.toBeInTheDocument();
   // A denial is not an empty list: it must not claim there are no consumers.
   expect(screen.queryByText('No consumers yet')).not.toBeInTheDocument();
   expect(screen.queryByRole('status', { name: /Loading/ })).not.toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'Refresh consumers' }));
-  await screen.findByText('The Bot store is unavailable again.');
+  await waitFor(() => expect(list).toHaveBeenCalledTimes(4));
+  // An outage after a refusal proves nothing about access, so the refusal stays.
+  expect(screen.getByRole('alert')).toHaveTextContent('Reconnect your CMA account.');
   expect(screen.queryByRole('link', { name: 'Research assistant' })).not.toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'Refresh consumers' }));
   await screen.findByRole('link', { name: 'Research assistant' });
@@ -125,7 +128,7 @@ it('reserves rows while loading, then says when there are no consumers yet', asy
       <BotsList onNavigate={vi.fn()} />
     </BotReads>,
   );
-  expect(screen.getByRole('status')).toHaveTextContent('Loading consumers');
+  expect(screen.getByRole('status', { name: 'Loading consumers' })).toBeInTheDocument();
   await waitFor(() => expect(list).toHaveBeenCalledOnce());
   finish({ items: [], next_after: null });
   expect(await screen.findByRole('cell', { name: 'No consumers yet' })).toBeVisible();

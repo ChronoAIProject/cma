@@ -133,12 +133,9 @@ it('announces a manual connection refresh and settles on the first result', asyn
   expect(refresh).toHaveFocus();
   await user.keyboard('{Enter}');
   expect(connections).toHaveBeenCalledTimes(2);
-  await act(async () =>
-    failed.reject(new ApiError(503, 'Connection list unavailable. Try again.')),
-  );
-  expect(await form.findByRole('alert')).toHaveTextContent(
-    'Connection list unavailable. Try again.',
-  );
+  await act(async () => failed.reject(new ApiError(503, 'store: connection refused')));
+  const notRefreshed = /The Event Gateway connections could not be refreshed/;
+  expect(await form.findByText(notRefreshed)).toHaveRole('status');
   expect(refresh).not.toHaveAttribute('aria-disabled', 'true');
   expect(picker).toBeDisabled();
   expect(connections).toHaveBeenCalledTimes(2);
@@ -146,8 +143,8 @@ it('announces a manual connection refresh and settles on the first result', asyn
 
   await user.keyboard('{Enter}');
   expect(await form.findByText('Refreshing Event Gateway connections…')).toHaveRole('status');
-  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   await act(async () => recovered.resolve(ready));
+  expect(form.queryByText(notRefreshed)).not.toBeInTheDocument();
   expect(await form.findByText('Event Gateway connections refreshed.')).toBeInTheDocument();
   expect(picker).toBeEnabled();
   expect(form.getByRole('button', { name: 'Event Gateway connection' })).toHaveTextContent(

@@ -16,11 +16,12 @@ import { IconRefreshOutline16 } from '../ui/icons';
 import { Form } from '../ui/Form';
 import { Input } from '../ui/Input';
 import { Picker } from '../ui/Picker';
+import { ReadView } from '../ui/ReadView';
 import { FormField } from '../ui/forms/FormField';
 import { fieldState } from '../ui/forms/fieldBinding';
 import { triggerFormStep } from '../ui/forms/structuredResolver';
 import { useUnsavedFormNavigation } from '../ui/forms/useUnsavedFormNavigation';
-import { definiteRefusal, problem, readProblem, type BotClient } from './model';
+import { definiteRefusal, problem, type BotClient } from './model';
 import { BotPolicy } from './BotPolicy';
 import {
   consumerConnectionStep,
@@ -116,16 +117,18 @@ export function BotCreate({
   const heading = useRef<HTMLHeadingElement>(null);
   const authority = useContext(QueryIdentity);
   const connections = useRead(botConnections, null);
-  const connectionProblem = readProblem(connections);
-  const choices = connections.state === 'ready' ? connections.value : undefined;
-  const choosable = connections.state === 'ready' && connections.fresh;
   // Polling is silent. Only a refresh by the user is announced, until the sign-in is checked again.
   const manualRefresh = useLocalActionMutation<boolean>([resourceScopeId(authority.sessionSignal)]);
   const refreshing = authority.ready && manualRefresh.isPending;
   const refreshed =
-    authority.ready && manualRefresh.data === true && connectionProblem === undefined;
+    authority.ready &&
+    manualRefresh.data === true &&
+    connections.state === 'ready' &&
+    connections.problem === undefined;
   const connectionFor = (id: string) =>
-    choosable ? choices?.find((connection) => connection.connection_ref === id) : undefined;
+    connections.state === 'ready' && connections.fresh
+      ? connections.value.find((connection) => connection.connection_ref === id)
+      : undefined;
   const selected = connectionFor(botId);
   const historicalRevision =
     intent?.body.event_worker_profile?.revision ?? intent?.body.profile?.revision;
@@ -269,25 +272,28 @@ export function BotCreate({
               </FormField>
               <div className="bots__field">
                 <span>Event Gateway connection</span>
-                <Picker
-                  label="Event Gateway connection"
-                  value={botId}
-                  options={[
-                    {
-                      value: '',
-                      label:
-                        choices === undefined
-                          ? 'Loading Event Gateway connections'
-                          : 'Choose an Event Gateway connection',
-                    },
-                    ...(choices ?? []).map((connection) => ({
-                      value: connection.connection_ref,
-                      label: connection.label,
-                    })),
-                  ]}
-                  onChange={(value) => setValue('botId', value)}
-                  disabled={!choosable}
-                />
+                <ReadView reading={connections} what="Event Gateway connections">
+                  {(choices, fresh) => (
+                    <>
+                      <Picker
+                        label="Event Gateway connection"
+                        value={botId}
+                        options={[
+                          { value: '', label: 'Choose an Event Gateway connection' },
+                          ...choices.map((connection) => ({
+                            value: connection.connection_ref,
+                            label: connection.label,
+                          })),
+                        ]}
+                        onChange={(value) => setValue('botId', value)}
+                        disabled={!fresh}
+                      />
+                      {choices.length === 0 ? (
+                        <p>No ready connections. Complete channel setup in Event Gateway first.</p>
+                      ) : null}
+                    </>
+                  )}
+                </ReadView>
               </div>
               <p className="bots__hint">
                 Complete a channel connection in Event Gateway, then refresh this list.
@@ -320,14 +326,6 @@ export function BotCreate({
                       : null}
                 </AsyncStatus>
               </div>
-              {connectionProblem === undefined || refreshing ? null : (
-                <AsyncStatus as="p" live="assertive">
-                  {connectionProblem}
-                </AsyncStatus>
-              )}
-              {choices?.length === 0 ? (
-                <p>No ready connections. Complete channel setup in Event Gateway first.</p>
-              ) : null}
             </>
           )}
           {step !== 1 ? null : (
