@@ -112,7 +112,8 @@ function workspaceWithBothAgents() {
 /** One Agent's recorded events. A page that opens later reads the same history. */
 class History {
   readonly items: ReturnType<typeof item>[] = [];
-  readonly listeners = new Set<ReadableStreamDefaultController<Uint8Array>>();
+  /** Each open stream with the position after which it was asked to start. */
+  readonly listeners = new Map<ReadableStreamDefaultController<Uint8Array>, number>();
 
   constructor(private readonly agent: string) {}
 
@@ -122,7 +123,12 @@ class History {
       ...(messageCommandId ? { message_command_id: messageCommandId } : {}),
     };
     this.items.push(row);
-    for (const listener of this.listeners) this.write(listener, row);
+    for (const [listener, after] of this.listeners) {
+      // The server never sends what came before that position.
+      if (row.sequence <= after)
+        throw new Error(`The stream starts after ${after}, so it cannot bring ${row.sequence}.`);
+      this.write(listener, row);
+    }
   }
 
   /** The server closes a stream that does not follow at the recorded end. */
@@ -133,7 +139,7 @@ class History {
         start: (controller) => {
           own = controller;
           for (const row of this.items) if (row.sequence > after) this.write(controller, row);
-          if (follow) this.listeners.add(controller);
+          if (follow) this.listeners.set(controller, after);
           else controller.close();
         },
         cancel: () => void this.listeners.delete(own),
@@ -143,7 +149,8 @@ class History {
   }
 
   heartbeat() {
-    for (const listener of this.listeners) listener.enqueue(new TextEncoder().encode(':\n\n'));
+    for (const listener of this.listeners.keys())
+      listener.enqueue(new TextEncoder().encode(':\n\n'));
   }
 
   page() {

@@ -74,6 +74,22 @@ it.each([true, false])(
   },
 );
 
+it('keeps navigation reads for a conversation that is open already when the pointer leaves', async () => {
+  const h = harness();
+  const transport = h.client.agentTransport!;
+  const navigation = transport.prepareNavigation('agt_1', 'alice');
+  const lease = prepareOpeningReads(h.client, 'agt_1', navigation, lineage);
+  const { signal } = new AbortController();
+  const taken = takeOpeningReads(h.client, 'agt_1', signal, lineage, true);
+  lease.release();
+  navigation.release();
+  const prepared = await taken!.read();
+  expect(() => prepared.assertCurrent()).not.toThrow();
+  await expect(prepared.replay!.firstPage).resolves.toBeDefined();
+  expect(h.snapshot).toHaveBeenCalledOnce();
+  taken!.dispose();
+});
+
 it.each(['workspaceId', 'sandboxId'] as const)(
   'skips opening reads after unchanged access revalidation and restarts on a changed %s',
   async (key) => {

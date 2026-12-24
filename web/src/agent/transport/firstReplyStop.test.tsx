@@ -166,7 +166,11 @@ it('enables Stop for a turn in the event snapshot while usage is pending', async
     await waitFor(() => expect(readUsage).toHaveBeenCalledOnce());
     await waitFor(() => expect(stop()).toBeEnabled());
     await waitFor(() => expect(transport.streaming).toBe(true));
-    await act(async () => transport.durable(2, { type: 'turn_completed', turn_sequence: 1 }));
+    await act(async () => {
+      // A stream that starts at the head also brings the start of the turn.
+      transport.durable(1, firstTurn, binding);
+      transport.durable(2, { type: 'turn_completed', turn_sequence: 1 });
+    });
     expect(screen.queryByRole('button', { name: 'Stop response' })).not.toBeInTheDocument();
 
     await act(async () => usage.resolve(AGENT_USAGE));

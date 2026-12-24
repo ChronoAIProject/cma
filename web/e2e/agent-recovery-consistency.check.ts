@@ -39,6 +39,20 @@ const headerStatus = (page: Page, label: string) =>
   page.locator('.agent-toolbar__status').getByText(label, { exact: true });
 const conversationStatus = (page: Page, label: string) =>
   page.locator('.agent-surface').getByText(label, { exact: true });
+const reconnecting = (page: Page) =>
+  conversationStatus(page, 'Live updates are reconnecting. Recorded activity is retained.');
+
+/** The server ends the stream and accepts the next one at once, which then stays silent. */
+async function loseStreamBriefly(page: Page, fixture: LocalAgentV2) {
+  // The page reads the queue again as soon as a new stream is accepted.
+  const accepted = page.waitForRequest('**/api/v2/agents/agt_contract/queued-inputs');
+  fixture.endTails();
+  await accepted;
+  await expect.poll(() => fixture.streams.size).toBe(1);
+  // A stream that is still away 2.5 s after the loss would be named.
+  await page.clock.runFor(3_000);
+  await expect(reconnecting(page)).toHaveCount(0);
+}
 
 test('LOCAL completed-turn recovery agrees across task, header and tools after reload and reopen', async ({
   page,
@@ -164,7 +178,8 @@ test('LOCAL running reload shows loading until activity is known, then agrees wi
 });
 
 for (const failure of ['503', 'stream close']) {
-  test(`LOCAL idle ${failure} recovery clears the connection error without reviving a completed reply`, async ({
+  const result = failure === '503' ? 'clears' : 'shows no';
+  test(`LOCAL idle ${failure} recovery ${result} connection error without reviving a completed reply`, async ({
     page,
     baseURL,
   }) => {
@@ -172,6 +187,7 @@ for (const failure of ['503', 'stream close']) {
     complete(fixture);
     let unavailable = false;
     try {
+      await page.clock.install();
       await fixture.route(page, baseURL!);
       await page.route('**/api/v2/agents/agt_contract/events?**', (route) =>
         unavailable
@@ -192,10 +208,10 @@ for (const failure of ['503', 'stream close']) {
       await expect(page.getByText('Synthetic final answer', { exact: true })).toBeVisible();
       await expect.poll(() => fixture.streams.size).toBe(1);
       unavailable = failure === '503';
-      fixture.endTails();
-      await expect(
-        conversationStatus(page, 'Live updates are reconnecting. Recorded activity is retained.'),
-      ).toBeVisible();
+      if (unavailable) {
+        fixture.endTails();
+        await expect(reconnecting(page)).toBeVisible();
+      } else await loseStreamBriefly(page, fixture);
       await expect(
         conversationStatus(page, 'Live reply may be incomplete. Waiting for recorded output.'),
       ).toHaveCount(0);
@@ -203,9 +219,7 @@ for (const failure of ['503', 'stream close']) {
       unavailable = false;
       await expect.poll(() => fixture.streams.size).toBe(1);
       fixture.gap(null, 'reconnected');
-      await expect(
-        conversationStatus(page, 'Live updates are reconnecting. Recorded activity is retained.'),
-      ).toHaveCount(0);
+      await expect(reconnecting(page)).toHaveCount(0);
       await expect(page.getByText('Synthetic final answer', { exact: true })).toBeVisible();
       await expect(
         conversationStatus(page, 'Live reply may be incomplete. Waiting for recorded output.'),
@@ -236,6 +250,7 @@ for (const reportedStatus of ['pending', 'blocked']) {
         ? 'Turn ended · Check unfinished plan steps and output.'
         : 'Turn ended · Check plan progress and output.';
     try {
+      await page.clock.install();
       await fixture.route(page, baseURL!);
       await page.goto('/agents/agt_contract');
       const plans = page.getByRole('region', { name: 'Plan', exact: true });
@@ -252,11 +267,7 @@ for (const reportedStatus of ['pending', 'blocked']) {
       };
       await checkEnded();
       await expect.poll(() => fixture.streams.size).toBe(1);
-      fixture.endTails();
-      await expect(
-        conversationStatus(page, 'Live updates are reconnecting. Recorded activity is retained.'),
-      ).toBeVisible();
-      await expect.poll(() => fixture.streams.size).toBe(1);
+      await loseStreamBriefly(page, fixture);
       fixture.gap(null, 'reconnected');
       await checkEnded();
       await page.reload();

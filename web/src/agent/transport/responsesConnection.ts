@@ -16,8 +16,8 @@ import {
 } from './externalApprovalProjection';
 import { ConversationHydration } from './hydration';
 import { loadV2Agent } from './load';
-import type { takeOpeningReads } from './openingReads';
 import { messageQueue } from './messageQueue';
+import { discardOpeningReads, takeOpeningReads } from './openingReads';
 import { readWithIdentity } from './privateRead';
 import { readAgentDetails } from './projections';
 import { noteTerminalProjection, terminalFrameTiming } from './terminalTiming';
@@ -74,8 +74,11 @@ export function responsesConnection(
           await checkStop(session, control, { signal, timeoutMs: STOP_CHECK_MS, automatic: true });
       },
     },
-    async load({ signal, place, anew, onChecked }, show) {
-      const reads = opening;
+    async load({ signal, place, anew, arriving, onChecked }, show) {
+      const lineage = place && { agentId, ...place };
+      const reads =
+        opening ??
+        (arriving ? takeOpeningReads(client, agentId, signal, lineage, true) : undefined);
       opening = undefined;
       if (anew) hydration.reset();
       const refusedBefore = refusedReviews;
@@ -108,7 +111,7 @@ export function responsesConnection(
           signal,
           session,
           anew,
-          place && { agentId, ...place },
+          lineage,
           anew ? (partial) => show(part(partial, 'loading')) : undefined,
           onChecked,
           reads?.read,
@@ -119,6 +122,7 @@ export function responsesConnection(
       }
     },
     async readDetails(place, signal) {
+      discardOpeningReads(client, agentId);
       await session.authorize(signal);
       const details = await readAgentDetails(client, agentId, place, signal);
       await session.authorize(signal);

@@ -57,6 +57,8 @@ export interface ReadingOwner {
 export class Reading {
   private access?: Access;
   private visit?: Access;
+  /** Nothing has been read in this visit yet. A read that was cut off does not count. */
+  private arriving = false;
   private connected?: Connected;
   private following?: Following;
   private stream?: AbortController;
@@ -77,7 +79,6 @@ export class Reading {
   private detailsFailed = false;
   /** The server named this time for the details. A failed refresh changes nothing that is shown. */
   private detailsRetryAt = 0;
-  private starts: (() => void)[] = [];
 
   private readonly opening = new DueRead((signal) => this.open(signal));
   private readonly details = new DueRead((signal) => this.readDetails(signal));
@@ -96,7 +97,6 @@ export class Reading {
         show: owner.preparation,
         connection: () => this.connected?.connection,
         epoch: () => this.visit!.epoch,
-        soon: (start) => this.soon(start),
         complete: (signal, onChecked) => this.complete(signal, onChecked),
         identityChanged: (error) => this.identityChanged(error),
         failed: (error) => {
@@ -114,6 +114,7 @@ export class Reading {
       // What was started with other rights, or for another place, ends first.
       this.allow(undefined);
       this.visit = access;
+      this.arriving = true;
       // An incomplete history already has its own waiting time.
       if (!(isReady(state) && state.historyUnavailable && this.opening.owed))
         this.opening.request(this.retryAt);
@@ -138,8 +139,6 @@ export class Reading {
     for (const read of [this.opening, this.details, this.preparation])
       read.permit(access !== undefined && !access.checking);
     this.changed();
-    // Nothing has asked for the account yet, so everything that starts now shares one check.
-    this.startAll();
   }
 
   /** Another Agent is open now. The next visit begins with a look at the details. */
@@ -150,7 +149,11 @@ export class Reading {
     this.visit = undefined;
   }
 
-  /** Looks at the state again. The owner calls it after every change. */
+  /**
+   * Looks at the state again. The owner calls it after every change. What may start begins at once.
+   * Everything that begins in one call shares one check of the account, which follows a check that
+   * is going on.
+   */
   changed() {
     const state = this.owner.state();
     const ready = isReady(state) ? state : undefined;
@@ -178,20 +181,6 @@ export class Reading {
   private canFollow(state: Ready) {
     const { connection } = this.connected ?? {};
     return connection?.canFollow(state.conversation, historyOf(state)) ?? false;
-  }
-
-  /**
-   * A read that is going on asks for the account first. What starts here together shares the
-   * check after that one.
-   */
-  private soon(start: () => void) {
-    this.starts.push(start);
-    if (this.starts.length > 1) return;
-    setTimeout(() => this.startAll());
-  }
-
-  private startAll() {
-    for (const start of this.starts.splice(0)) start();
   }
 
   /**
@@ -295,6 +284,7 @@ export class Reading {
     this.detailsRetryAt = 0;
     this.awaitingText = false;
     this.requested = this.unfinished = requested;
+    this.arriving = false;
     this.owner.update(() => state);
   }
 
@@ -330,7 +320,8 @@ export class Reading {
     let gap: LoadedPart | undefined;
     let over = false;
     this.awaitingText = !complete && !repairing;
-    this.changed();
+    // The stream of the older conversation ends.
+    if (this.awaitingText) this.changed();
     try {
       const connection = await this.join(signal);
       const place = this.access?.place ?? (held && placeOf(held));
@@ -340,7 +331,8 @@ export class Reading {
         signal.throwIfAborted();
         this.showDetails(details, read);
       } else {
-        await connection.load({ signal, place, anew: !repairing }, (part) => {
+        const { arriving } = this;
+        await connection.load({ signal, place, anew: !repairing, arriving }, (part) => {
           signal.throwIfAborted();
           // Another part can still arrive after the load has failed. It must not hide the failure.
           if (over) return;
@@ -353,6 +345,8 @@ export class Reading {
     } catch (error) {
       over = true;
       if (!signal.aborted) return this.openingFailed(error, repairing);
+    } finally {
+      if (!signal.aborted) this.arriving = false;
     }
   }
 
@@ -502,13 +496,10 @@ export class Reading {
   private startStream() {
     const stream = new AbortController();
     this.stream = stream;
-    this.soon(() => {
-      if (stream.signal.aborted) return;
-      this.following!.run(stream.signal).catch((error: unknown) => {
-        if (stream.signal.aborted || this.identityChanged(error)) return;
-        this.refused = true;
-        this.owner.stream('ended', error);
-      });
+    this.following!.run(stream.signal).catch((error: unknown) => {
+      if (stream.signal.aborted || this.identityChanged(error)) return;
+      this.refused = true;
+      this.owner.stream('ended', error);
     });
   }
 

@@ -36,6 +36,20 @@ async function preparing(detail: typeof AGENT_DETAIL = starting) {
   return { ...h, ...opened, readAgent };
 }
 
+it('opens the stream and asks about the preparation although no timer ever fires', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+  const h = harness();
+  const readAgent = vi.spyOn(h.client, 'readAgent').mockResolvedValue(starting);
+  const { ready, close } = openLive(h.client, 'alice');
+  for (let turn = 0; turn < 50; turn += 1) await new Promise((next) => setImmediate(next));
+  expect(ready()).toMatchObject({ detail: starting, historyLoading: false });
+  const paths = h.fetch.mock.calls.map(([url]) => String(url));
+  expect(paths.filter((path) => path.startsWith('/api/v2/agents/agt_1/events?'))).toHaveLength(1);
+  // The first time belongs to the opening.
+  expect(readAgent).toHaveBeenCalledTimes(2);
+  close();
+});
+
 it('names the begin of a read that the server answered, and refuses another Agent', async () => {
   const h = await preparing();
   const read = () => h.live.snapshot().preparation.read;

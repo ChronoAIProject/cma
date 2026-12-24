@@ -7,6 +7,7 @@ import type { ConversationState } from '../model';
 import { refreshConversation } from '../refreshConversation';
 import type { AgentV2Session } from './client';
 import { loadAguiAgent } from './loadAgui';
+import { discardOpeningReads } from './openingReads';
 import { readAgentDetails } from './projections';
 
 /** The older protocol of a tab that has kept it. The answer to a message carries its events. */
@@ -59,6 +60,7 @@ export function aguiConnection(
   return {
     answer: events,
     async load({ signal, place, anew, onChecked }, show) {
+      discardOpeningReads(client, agentId);
       if (anew) hydration.reset();
       await account?.authorizeLoad(signal);
       onChecked?.();
@@ -87,7 +89,10 @@ export function aguiConnection(
       );
       show(part(ready, ready.historyUnavailable ? 'unavailable' : 'complete'));
     },
-    readDetails: (place, signal) => readAgentDetails(client, agentId, place, signal),
+    readDetails(place, signal) {
+      discardOpeningReads(client, agentId);
+      return readAgentDetails(client, agentId, place, signal);
+    },
     async readDetail(signal) {
       const detail = await client.readAgent(agentId, { signal });
       signal.throwIfAborted();
