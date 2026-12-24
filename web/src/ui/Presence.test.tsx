@@ -60,7 +60,7 @@ describe('notification presence', () => {
         <Details />
       </Presence>,
     );
-    const modal = document.querySelector('.react-aria-ModalOverlay')!;
+    const modal = screen.getByTestId('modal-overlay');
     const finish = holdOverlayExit(modal);
     rerender(<Presence>{null}</Presence>);
     await waitFor(() => expect(opener).toHaveFocus());
@@ -139,7 +139,7 @@ describe('notification presence', () => {
       </Modal>,
     );
     expect(screen.getByRole('button', { name: 'Close' })).toHaveFocus();
-    const overlay = document.querySelector('.react-aria-ModalOverlay')!;
+    const overlay = screen.getByTestId('modal-overlay');
     const finish = holdOverlayExit(overlay);
     rerender(
       <Modal open={false} title="Details" onClose={closed}>
