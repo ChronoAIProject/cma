@@ -10,7 +10,7 @@ import {
 } from '@cma/client';
 import { AgentLifecycleCreateError } from './client';
 import type { AgentLifecycleConnectionRequired, CmaWebClient, ReadOptions } from './client';
-import type { ConnectionTarget } from '../connections/client';
+import { isConnectionTarget } from '../connections/client';
 import type { CreateInlineWorkspaceInput, ProfileReference } from './types';
 import {
   agentDetail,
@@ -276,32 +276,4 @@ export function createRestWebClient(sdk: Cma, transport?: AgentTransportOptions)
     },
     deleteAgent: (id, options) => sdk.agents.delete(id, options),
   };
-}
-
-function isConnectionTarget(value: unknown): value is ConnectionTarget {
-  if (typeof value !== 'object' || value === null) return false;
-  const candidate = value as { type?: unknown; id?: unknown; profile?: unknown };
-  if (
-    (candidate.type === 'sandbox' ||
-      candidate.type === 'workspace' ||
-      candidate.type === 'agent' ||
-      candidate.type === 'launch') &&
-    typeof candidate.id === 'string' &&
-    candidate.id.length > 0
-  )
-    return true;
-  if (
-    candidate.type !== 'sandbox_profile' ||
-    typeof candidate.profile !== 'object' ||
-    candidate.profile === null
-  )
-    return false;
-  const profile = candidate.profile as { id?: unknown; revision?: unknown };
-  return (
-    typeof profile.id === 'string' &&
-    profile.id.length > 0 &&
-    typeof profile.revision === 'number' &&
-    Number.isSafeInteger(profile.revision) &&
-    profile.revision > 0
-  );
 }
