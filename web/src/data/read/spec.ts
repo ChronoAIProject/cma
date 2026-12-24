@@ -52,8 +52,7 @@ export interface ShowsResource<Input, Shown = Resource> {
 }
 
 type Belonging<Name, Input> = { readonly name: Name } & (
-  | ShowsResource<Input, ShownIn<Name>>
-  | PartOf<Input>
+  ShowsResource<Input, ShownIn<Name>> | PartOf<Input>
 );
 
 /** Whether the resource was refused and not found again since then. */
