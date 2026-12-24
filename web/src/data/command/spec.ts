@@ -101,8 +101,9 @@ type Copies<Input, T, Only> = Only extends true
       /**
        * Nobody can read the value again, because it contains, for example, a secret that the
        * browser made. Every component then has to say in `onLate` how it shows a value that comes
-       * late. The page keeps input and value in its memory until a person has seen the result and
-       * dismissed it, gives the next command, or loads the page again. A sign-out loads it again.
+       * late. The page keeps input and value in its memory until a person dismisses the result or
+       * gives the next command, until the last component that shows it closes, or until the page
+       * loads again, which a sign-out also does. After that the value is gone.
        * `keep` does not exist here, because it would write the secret into the browser's storage.
        */
       readonly onlyCopy: true;

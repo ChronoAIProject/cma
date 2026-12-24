@@ -14,19 +14,15 @@ interface Entry {
   readonly working?: true;
   readonly result?: {
     /**
-     * The component that asked was gone when the result arrived. So it belongs to nobody, and
-     * every component that names the command shows it. It waits if there is none.
+     * Every component that names the command shows the result and says it in a sentence, because
+     * it was in doubt, or because the component that asked is gone. It waits if there is none.
+     * In every other case only that component shows it, and the page itself shows what changed.
      */
-    readonly late: boolean;
+    readonly shared: boolean;
     /** The components that show it. The result ends with the last of them. */
     readonly shownBy: Set<string>;
     readonly input: unknown;
     readonly answer: Exclude<Answer<unknown>, Uncertain> | Restarted;
-    /**
-     * A success needs a sentence, because it was in doubt or because it is late. In every other
-     * case the page itself shows what changed.
-     */
-    readonly news: boolean;
   };
 }
 
@@ -95,7 +91,7 @@ class OpenCommands {
     for (const listener of [...this.listeners]) listener();
   }
 
-  /** The component shows the late result from now on. */
+  /** The component shows the shared result from now on. */
   show(id: string, by: string) {
     this.entries.get(id)?.result?.shownBy.add(by);
   }
@@ -125,11 +121,11 @@ class OpenCommands {
 
   /**
    * Open questions stay, and so does a success that nobody has seen. Their ids name the account
-   * that they belong to. After a refusal nothing happened, so it can go.
+   * that they belong to. A refusal that nobody has seen can go, because nothing happened.
    */
   changeAccount() {
     for (const [id, { result }] of [...this.entries])
-      if (result?.late && result.answer.state === 'refused') this.entries.delete(id);
+      if (result?.answer.state === 'refused' && result.shownBy.size === 0) this.entries.delete(id);
     this.account.controller.abort(new DOMException('The account changed.', 'AbortError'));
     this.account = commandRequest();
     this.release();

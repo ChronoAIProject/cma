@@ -82,16 +82,18 @@ function Notes({ by }: { readonly by: 'lookup' | 'repeat' }) {
 interface Shown {
   readonly by?: 'lookup' | 'repeat';
   readonly open?: boolean;
+  /** Counts how often the rights of the account have changed. */
+  readonly rights?: number;
 }
 /** Counts the accounts in the same way as `App`. */
-function Account({ by = 'lookup', open = true }: Shown) {
+function Account({ by = 'lookup', open = true, rights = 0 }: Shown) {
   const { state } = useAuth();
   const known = state.status === 'authenticated' ? state.user.id : undefined;
   const id = state.status === 'anonymous' ? 'anonymous' : known;
   const [scope, setScope] = useState({ id, epoch: 0 });
   if (id !== undefined && scope.id !== id) setScope({ id, epoch: scope.epoch + 1 });
   return (
-    <QueryIdentityProvider epoch={scope.epoch}>
+    <QueryIdentityProvider epoch={scope.epoch + rights}>
       {open ? <Notes by={by} /> : null}
     </QueryIdentityProvider>
   );
@@ -275,6 +277,23 @@ it('stops the request of a person who signs in with another account', async () =
   await changeTo('second');
   expect(state()).toBe('idle');
   expect(send).toHaveBeenCalledTimes(2);
+});
+
+it('leaves a refusal on the screen when the rights of the account change', async () => {
+  const answer = deferred<Note>();
+  send.mockReturnValueOnce(answer.promise);
+  const page = await signedIn();
+  await press('Add');
+  page.show({ open: false });
+  await act(async () => answer.reject(new ApiError(422, 'Server detail', 'note_too_long')));
+  page.show({ open: true });
+  expect(state()).toBe('refused');
+
+  page.show({ open: true, rights: 1 });
+  await act(() => new Promise<void>((resolve) => setTimeout(resolve)));
+  expect(button('Add')).not.toHaveAttribute('aria-disabled');
+  expect(state()).toBe('refused');
+  expect(screen.getByRole('alert')).toBeVisible();
 });
 
 it('keeps a success that nobody has seen for the account that asked', async () => {

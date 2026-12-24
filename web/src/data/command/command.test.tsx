@@ -692,14 +692,18 @@ it('keeps an open question after its dialog closed, for every component on the p
   expect(list.now).toMatchObject({ state: 'uncertain', input: 'Hello' });
   expect(open('doc-2').now.state).toBe('idle');
 
-  const reopened = open('doc-1');
+  const [done, onLate] = [vi.fn(), vi.fn()];
+  const reopened = open('doc-1', done, addNote, undefined, onLate);
   expect(reopened.now).toMatchObject({ state: 'uncertain', input: 'Hello' });
   expect(reopened.now.run).toBeUndefined();
   find.mockResolvedValueOnce({ id: 'note-1' });
   await list.check();
-  expect(list.now).toMatchObject({ state: 'done', message: 'The note was added.' });
-  expect(reopened.now.state).toBe('idle');
+  // Both showed the question, so both say what became of it.
+  const added = { state: 'done', message: 'The note was added.' };
+  expect([list.now, reopened.now]).toEqual(Array(2).fill(expect.objectContaining(added)));
   expect(listed).toHaveBeenCalledOnce();
+  expect(onLate).toHaveBeenCalledExactlyOnceWith({ id: 'note-1' });
+  expect(done).not.toHaveBeenCalled();
   expect(closed).not.toHaveBeenCalled();
   expect(send).toHaveBeenCalledOnce();
 });
@@ -853,8 +857,9 @@ it('shows a late refusal everywhere, until all that showed it are gone', async (
 
 it('looks once, and says so everywhere, when two components show the question', async () => {
   send.mockRejectedValueOnce(lost());
-  const one = open('doc-1', undefined, loudNote);
-  const two = open('doc-1', undefined, loudNote);
+  const [onDone, onLate] = [vi.fn(), vi.fn()];
+  const one = open('doc-1', onDone, loudNote, undefined, onLate);
+  const two = open('doc-1', onDone, loudNote, undefined, onLate);
   await one.run('Hello');
   const looks = [deferred<Note>(), deferred<Note | undefined>()];
   find.mockReturnValueOnce(looks[0]!.promise).mockReturnValueOnce(looks[1]!.promise);
@@ -874,8 +879,11 @@ it('looks once, and says so everywhere, when two components show the question', 
   one.restart();
   expect(one.now).toMatchObject({ state: 'uncertain', working: true });
   await act(async () => looks[1]!.resolve({ id: 'note-1' }));
-  expect(one.now.state).toBe('done');
-  expect(two.now.state).toBe('idle');
+  const added = { state: 'done', message: 'The note was added.' };
+  expect([one.now, two.now]).toEqual(Array(2).fill(expect.objectContaining(added)));
+  // The one that asked is done, and the other one hears of it.
+  expect(onDone).toHaveBeenCalledOnce();
+  expect(onLate).toHaveBeenCalledOnce();
 });
 
 function openPaid(funding: ReturnType<typeof fundingState>) {

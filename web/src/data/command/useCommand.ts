@@ -97,18 +97,18 @@ export interface OnResult<Input, T> {
   /** For a form that marks the field that the server did not accept. */
   readonly onRefused?: (refusal: Refused, input: Input) => void;
   /**
-   * The component that asked is gone. Every open component that names the command shows the
-   * sentence by itself and runs this once. `onDone` does not run, because it could clear or close
-   * a form that contains something else by now. The value can be older than what the page has read
-   * since.
+   * Another component settled the open question, or the one that asked is gone. Every open
+   * component that names the command shows the sentence by itself and runs this once. `onDone` does
+   * not run, because it could clear or close a form that contains something else by now. The value
+   * can be older than what the page has read since.
    */
   readonly onLate?: (value: T) => void;
 }
 
 /**
  * The only way for a component to change something on the server. Every component that names the
- * same command and target sees the same open question. A result reaches a person even if the
- * component that asked is gone: all the others show it, and it waits if there is none.
+ * same command and target sees the same open question, and what became of it. A result reaches a
+ * person even if the component that asked is gone: the others show it, and it waits if there is none.
  *
  * Nothing is sent while the account is checked or nobody is signed in. Such a press is dropped. A
  * request that is already on its way goes on, and its answer waits for the same account.
@@ -167,17 +167,17 @@ export function useCommand<Input, T>(
     }
   };
   const entry = useSyncExternalStore(commands.subscribe, () => commands.get(id, restore));
-  const late = entry?.result?.late && !leaving ? entry.result : undefined;
+  const shared = entry?.result?.shared && !leaving ? entry.result : undefined;
   const heard = useRef<object>(undefined);
   useLayoutEffect(() => {
-    if (!late) return;
+    if (!shared) return;
     commands.show(id, self);
     // React can run this twice for the same result.
-    if (heard.current === late) return;
-    heard.current = late;
-    if (late.answer.state === 'done') mounted.current?.onLate?.(late.answer.value as T);
-  }, [commands, id, late, self]);
-  const result = late ?? (entry?.result?.shownBy.has(self) ? entry.result : undefined);
+    if (heard.current === shared) return;
+    heard.current = shared;
+    if (shared.answer.state === 'done') mounted.current?.onLate?.(shared.answer.value as T);
+  }, [commands, id, self, shared]);
+  const result = shared ?? (entry?.result?.shownBy.has(self) ? entry.result : undefined);
   // `RetryButton` waits by itself. This holds back `run` and `clear`, for a form with its own button.
   const waiting = useRetryCooldown(
     result?.answer.state === 'refused' ? result.answer.retryAt : undefined,
@@ -225,8 +225,10 @@ export function useCommand<Input, T>(
     const here = mounted.current?.id === id ? mounted.current : undefined;
     const doubted = question !== undefined;
     const shownBy = new Set(here ? [self] : []);
-    const news = doubted || !here;
-    commands.set(id, { result: { late: !here, shownBy, input: sent.input, answer, news } });
+    const result = { shared: doubted || !here, shownBy, input: sent.input, answer };
+    // This component runs `onDone` instead of `onLate`.
+    if (here) heard.current = result;
+    commands.set(id, { result });
     if (answer.state === 'done') here?.onDone?.(answer.value, sent.input, doubted);
     else here?.onRefused?.(answer, sent.input);
   };
@@ -235,9 +237,7 @@ export function useCommand<Input, T>(
   const mayAct = () => mounted.current?.id === id && commands.mayAct();
 
   const showHere = (input: Input, answer: Refused | Restarted) =>
-    commands.set(id, {
-      result: { late: false, shownBy: new Set([self]), input, answer, news: false },
-    });
+    commands.set(id, { result: { shared: false, shownBy: new Set([self]), input, answer } });
 
   const run = (input: Input) => {
     // Without an account nobody could find the record of this command again.
@@ -308,7 +308,7 @@ export function useCommand<Input, T>(
   }
   const offered = ready && !waiting ? run : undefined;
   if (!result) return { subject, state: 'idle', run: offered, clear };
-  const { answer, news } = result;
+  const { answer } = result;
   if (answer.state === 'idle') return { subject, ...answer, run: offered, clear };
   if (answer.state === 'refused') {
     const { state, code, field, details, retryAt } = answer;
@@ -316,7 +316,7 @@ export function useCommand<Input, T>(
     const input = result.input as Input;
     return { subject, ...refusal, input, run: offered, clear };
   }
-  const message = news
+  const message = result.shared
     ? `${spec.outcome.charAt(0).toUpperCase()}${spec.outcome.slice(1)}.`
     : undefined;
   return { subject, state: 'done', value: answer.value as T, message, run: offered, clear };

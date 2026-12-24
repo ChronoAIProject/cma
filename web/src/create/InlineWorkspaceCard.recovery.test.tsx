@@ -394,28 +394,44 @@ it.each(['the request', 'the look'])(
   },
 );
 
-it('says it in the dialog and on the page if the dialog is open again when the answer comes', async () => {
-  const user = userEvent.setup();
-  const transport = restTransport();
-  let answer!: (response: Response) => void;
-  transport.fetch.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
-  const onCreated = vi.fn();
-  show(<DialogOnPage onCreated={onCreated} />, transport);
-  await user.click(button('Create workspace'));
-  await waitFor(() => expect(writes(transport)).toHaveLength(1));
-  const dialog = () => within(screen.getByRole('dialog'));
-  await user.click(dialog().getByText('Close', { selector: 'button' }));
-  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-  await user.click(button('Open again'));
-  expect(screen.getByLabelText('Workspace name')).toBeDisabled();
+it.each(['the request', 'the look'])(
+  'says it in the dialog and on the page if the dialog opens again during %s',
+  async (during) => {
+    const user = userEvent.setup();
+    const transport = restTransport();
+    let answer!: (response: Response) => void;
+    const slow = new Promise<Response>((resolve) => (answer = resolve));
+    if (during === 'the look') transport.fetch.mockRejectedValueOnce(new TypeError('lost'));
+    transport.fetch.mockReturnValueOnce(slow);
+    const onCreated = vi.fn();
+    show(<DialogOnPage onCreated={onCreated} />, transport);
+    await user.click(button('Create workspace'));
+    await waitFor(() => expect(writes(transport)).toHaveLength(1));
+    const dialog = () => within(screen.getByRole('dialog'));
+    if (during === 'the look') await dialog().findByRole('alert');
+    await user.click(dialog().getByText('Close', { selector: 'button' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    // The page asks, and the dialog opens in front of it.
+    if (during === 'the look') await user.click(button('Check status: New Workspace'));
+    await user.click(button('Open again'));
+    expect(screen.getByLabelText('Workspace name')).toBeDisabled();
 
-  await act(async () => answer(new Response(JSON.stringify(WIRE_WORKSPACE), { status: 201 })));
-  // The form can be used again, so it has to say why.
-  expect(dialog().getByText('The Workspace was created.')).toBeVisible();
-  expect(screen.getAllByText('The Workspace was created.')).toHaveLength(2);
-  expect(screen.getByLabelText('Workspace name')).toBeEnabled();
-  expect(onCreated).toHaveBeenCalledOnce();
-});
+    const found = { name: 'workspace', created_at: justNow(), source: EMPTY };
+    if (during === 'the look') transport.reply({ ...WIRE_WORKSPACE_DETAIL, ...found });
+    const listed = [{ ...WIRE_WORKSPACE_SUMMARY, name: 'workspace' }];
+    const [body, status] =
+      during === 'the look'
+        ? [{ ...WIRE_SANDBOX_DETAIL, workspaces: listed }, 200]
+        : [WIRE_WORKSPACE, 201];
+    await act(async () => answer(new Response(JSON.stringify(body), { status })));
+    // The form can be used again, so it has to say why.
+    expect(await dialog().findByText('The Workspace was created.')).toBeVisible();
+    expect(screen.getAllByText('The Workspace was created.')).toHaveLength(2);
+    expect(screen.getByLabelText('Workspace name')).toBeEnabled();
+    expect(onCreated).toHaveBeenCalledOnce();
+    expect(writes(transport)).toHaveLength(1);
+  },
+);
 
 it('stays open for the next Workspace if it shows that an earlier one was created', async () => {
   const user = userEvent.setup();
