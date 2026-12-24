@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join, posix } from 'node:path';
 import tailwind from 'eslint-plugin-better-tailwindcss';
+// Tailwind does not promise to keep this function. package.json pins the exact version, and
+// tailwind.test.mjs fails if an update changes what it returns.
 import { __unstable__loadDesignSystem as loadDesignSystem } from 'tailwindcss';
 import classNameSource from './class-name-source.mjs';
 import placementDefaults from './placement-defaults.mjs';
