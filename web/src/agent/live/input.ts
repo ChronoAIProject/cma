@@ -167,8 +167,11 @@ export interface Settled {
   readonly commandId: string;
   /** Whether this tab sent the message. */
   readonly own: boolean;
-  /** The person put it away here. That says nothing about what became of it. */
-  readonly hidden?: true;
+  /**
+   * The person put it away here. That says nothing about what became of it. `until-listed`: nobody
+   * could say whether it still waits, so a list of the server shows it again.
+   */
+  readonly hidden?: 'for-good' | 'until-listed';
 }
 
 export interface Input {
@@ -286,8 +289,9 @@ export const textOf = (input: Input, message: InputMessage) => {
   const shown = commandId === undefined ? undefined : shownWith(input, commandId);
   return shown?.text ?? message.text;
 };
+/** Whether a list that names the command says nothing new. */
 const isSettled = ({ settled }: Input, command: string) =>
-  settled.some(({ commandId }) => commandId === command);
+  settled.some(({ commandId, hidden }) => commandId === command && hidden !== 'until-listed');
 
 const same = (left: object | undefined, right: object | undefined) =>
   left === right || JSON.stringify(left) === JSON.stringify(right);
@@ -300,22 +304,18 @@ const replaced = (input: Input, message: InputMessage, next: InputMessage): Inpu
   messages: input.messages.map((row) => (row === message ? next : row)),
 });
 
-const dropped = (input: Input, message: InputMessage): Input => ({
-  ...input,
-  messages: input.messages.filter((row) => row !== message),
-});
-
 /** The record stays small: only a very recent command can still be in an earlier list. */
 function without(
   input: Input,
   message: InputMessage,
   { commandId = commandOf(message), hidden }: Partial<Settled> = {},
 ): Input {
-  const next = dropped(input, message);
-  if (commandId === undefined) return next;
+  const messages = input.messages.filter((row) => row !== message);
+  if (commandId === undefined) return { ...input, messages };
   const others = input.settled.filter((row) => row.commandId !== commandId);
-  const settled = [...others, { commandId, own: isOwn(message), hidden }].slice(-200);
-  return { ...next, settled };
+  // The list can have named it again after it was put away. It is still from this tab then.
+  const own = isOwn(message) || attributed(input, commandId);
+  return { ...input, messages, settled: [...others, { commandId, own, hidden }].slice(-200) };
 }
 
 /**
@@ -348,7 +348,7 @@ function afterEvent(input: Input, event: InputEvent, now: number): Input {
       if (!composer(input, now).canSend || input.messages.some((row) => row.id === id))
         return input;
       const sent = box ? input.messages.find((row) => row.id === input.inBox) : undefined;
-      const kept = sent ? without(input, sent, { hidden: true }) : input;
+      const kept = sent ? without(input, sent, { hidden: 'for-good' }) : input;
       const message: OwnMessage = { id, text, request, from, delivery: { phase: 'sending' } };
       return { ...kept, retryAt: undefined, messages: [...kept.messages, message] };
     }
@@ -424,10 +424,12 @@ function afterMessage(input: Input, event: MessageEvent, now: number): Input {
     return canReturn(input, message) ? { ...input, inBox: message.id } : input;
   if (event.type === 'discarded') {
     if (delivery.phase !== 'accepted')
-      return onItsWay(delivery) ? input : without(input, message, { hidden: true });
-    // If it still waits, the list may show it again. Hidden, it could not be removed any more.
-    if (delivery.notice === 'unknown') return dropped(input, message);
-    return delivery.notice ? without(input, message, { hidden: true }) : input;
+      return onItsWay(delivery) ? input : without(input, message, { hidden: 'for-good' });
+    if (!delivery.notice) return input;
+    // If it still waits, the list has to show it again, or it could not be removed any more.
+    return without(input, message, {
+      hidden: delivery.notice === 'unknown' ? 'until-listed' : 'for-good',
+    });
   }
   if (!isOwn(message)) return input;
   const replace = (next: Partial<OwnMessage>) => replaced(input, message, { ...message, ...next });

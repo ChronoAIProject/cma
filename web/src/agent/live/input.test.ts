@@ -436,6 +436,18 @@ describe('a message whose command is not known', () => {
     expect(change(having(interruption), ...events).messages).toEqual(left);
   });
 
+  it('that interrupts is not a message of this tab with the same text that was dismissed', () => {
+    const dismissed = change(having(phases['status unread'], { ...interruption, id: 'key-2' }), {
+      type: 'discarded',
+      id: 'key-1',
+    });
+    // The list can name it once more before it starts. It is still one of this tab.
+    for (const events of [[], [listed(row('cmd-1', 'Hello'))]]) {
+      const after = change(dismissed, ...events, shown(11, 'Hello', 'cmd-1'), ends('ran'));
+      expect(after.messages).toEqual([{ ...interruption, id: 'key-2' }]);
+    }
+  });
+
   it('that interrupts is one of two equal ones, so the other stays', () => {
     const twins = having(interruption, { ...interruption, id: 'key-2' });
     expect(change(twins, shown(11, 'Hello', 'cmd-9')).messages).toMatchObject([
