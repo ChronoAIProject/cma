@@ -3,6 +3,9 @@ use crate::hosted::HostedMutation;
 use crate::wire::v4::{MutationProvenance, PurgeAgentSlotPayload, RuntimeIdentity};
 use crate::wire::FencedRequest;
 
+#[path = "v4_wire_tests.rs"]
+mod v4_wire;
+
 #[test]
 fn v4_open_notice_client_path_matches_literal_and_constant() {
     let endpoint = RuntimeEndpoint::parse("https://provider.example", "runtime.example").unwrap();
