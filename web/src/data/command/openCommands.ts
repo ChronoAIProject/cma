@@ -2,15 +2,25 @@ import type { QueryClient } from '@tanstack/react-query';
 import { commandRequest } from '../command';
 import type { Answer, Sent, Uncertain } from './attempt';
 
+/** A person ended an open question. The message confirms it. */
+export interface Restarted {
+  readonly state: 'idle';
+  readonly message: string;
+}
+
 interface Entry {
   readonly open?: Sent<unknown>;
   /** A person asked what became of the open command, and the answer is on its way. */
   readonly working?: true;
-  /** The result, for the component that asked for it. */
+  /** The result, for one component. */
   readonly result?: {
-    readonly by: string;
+    /**
+     * The component that shows the result. It is missing if the component that asked is gone.
+     * Then a refusal waits for the next one, because nothing else would show it.
+     */
+    readonly by?: string;
     readonly input: unknown;
-    readonly answer: Exclude<Answer<unknown>, Uncertain>;
+    readonly answer: Exclude<Answer<unknown>, Uncertain> | Restarted;
     /** The result was in doubt before. */
     readonly doubted: boolean;
   };
@@ -54,6 +64,13 @@ class OpenCommands {
     for (const listener of [...this.listeners]) listener();
   }
 
+  /** The first component that shows a waiting refusal keeps it to itself. */
+  claimResult(id: string, by: string) {
+    const entry = this.entries.get(id);
+    if (entry?.result && entry.result.by === undefined)
+      this.set(id, { result: { ...entry.result, by } });
+  }
+
   /** A closed dialog starts afresh when it opens again, unless a question is still open. */
   forgetResult(id: string, by: string) {
     if (this.entries.get(id)?.result?.by === by) this.set(id, undefined);
@@ -61,6 +78,8 @@ class OpenCommands {
 
   /** Open questions stay. Their ids name the account that they belong to. */
   changeAccount() {
+    for (const [id, { result }] of [...this.entries])
+      if (result && result.by === undefined) this.entries.delete(id);
     this.account.controller.abort(new DOMException('The account changed.', 'AbortError'));
     this.account = commandRequest();
   }

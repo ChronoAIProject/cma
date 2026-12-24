@@ -54,9 +54,21 @@ it('calls a repeated request by another name than a look, and keeps the focus', 
   expect(check).not.toHaveBeenCalled();
 });
 
-it('has no button if neither can tell', () => {
-  render(<CommandFeedback command={uncertain} />);
-  expect(screen.getByRole('alert')).toHaveTextContent('It is not clear.');
+it('keeps the focus when only a person can end the question, and after that', () => {
+  const restart = vi.fn(nothing);
+  const { rerender } = render(<CommandFeedback command={{ ...uncertain, repeat: nothing }} />);
+  const button = screen.getByRole('button', { name: 'Try again: New Workspace' });
+  act(() => button.focus());
+  rerender(<CommandFeedback command={{ ...uncertain, restart }} />);
+  expect(screen.getAllByRole('button')).toEqual([button]);
+  expect(button).toHaveAccessibleName('Start again: New Workspace');
+  expect(button).toHaveFocus();
+  fireEvent.click(button);
+  expect(restart).toHaveBeenCalledOnce();
+
+  rerender(<CommandFeedback command={{ subject, state: 'idle', message: 'You can start.' }} />);
+  expect(screen.getByRole('status')).toHaveTextContent('You can start.');
+  expect(screen.getByRole('status')).toHaveFocus();
   expect(screen.queryByRole('button')).not.toBeInTheDocument();
 });
 

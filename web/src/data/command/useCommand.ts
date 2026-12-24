@@ -4,11 +4,12 @@ import { useRetryCooldown } from '../../vocabulary/useRetryCooldown';
 import { useQuerySession } from '../queryIdentity';
 import { useResourceQueryClient } from '../resourceQuery';
 import { useSandboxFunding } from '../sandboxStanding';
+import { fundingSentence } from '../fundingActionMessage';
 import {
-  fundingSentence,
   interrupted,
   lookUp,
   send,
+  unreadable,
   type Refused,
   type Sent,
   type Uncertain,
@@ -16,8 +17,10 @@ import {
 import { openCommands } from './openCommands';
 import type { CommandSpec } from './spec';
 
+const NOT_SENT = 'This was not sent, and nothing changed. Try again.';
+const RESTARTED = 'You can start again now.';
+
 type Question<Input> = Pick<Uncertain, 'state' | 'message' | 'retryAt'> & {
-  readonly input: Input;
   /** Somebody pressed the button of this question, here or in another component. */
   readonly working?: true;
 } & (
@@ -25,16 +28,26 @@ type Question<Input> = Pick<Uncertain, 'state' | 'message' | 'retryAt'> & {
         /** Looks what became of the command. It never sends it. */
         readonly check: () => Promise<void>;
         readonly repeat?: undefined;
+        readonly restart?: undefined;
+        readonly input: Input;
       }
     | {
         /** Sends the same request with the same key, so the server cannot do it twice. */
         readonly repeat: () => Promise<void>;
         readonly check?: undefined;
+        readonly restart?: undefined;
+        readonly input: Input;
       }
     | {
-        /** Neither can tell. The message says what a person can do. */
+        /**
+         * Neither can tell any more. A person looks for the result, as the message says, and then
+         * ends the question with this. Only then is there a new command, with a new key.
+         */
+        readonly restart: () => void;
         readonly check?: undefined;
         readonly repeat?: undefined;
+        /** Missing if the browser cannot read its record of the command. */
+        readonly input?: Input;
       }
   );
 
@@ -51,7 +64,11 @@ export type Command<Input, T> = {
    */
   readonly clear: () => void;
 } & (
-  | { readonly state: 'idle' }
+  | {
+      readonly state: 'idle';
+      /** Says that the person ended an open question. */
+      readonly message?: string;
+    }
   | { readonly state: 'sending'; readonly input: Input }
   | {
       readonly state: 'done';
@@ -59,7 +76,7 @@ export type Command<Input, T> = {
       /** Says that it happened, if that was in doubt. */
       readonly message?: string;
     }
-  | (Refused & { readonly input: Input })
+  | (Omit<Refused, 'billing'> & { readonly input: Input })
   | Question<Input>
 );
 
@@ -68,7 +85,8 @@ export type Command<Input, T> = {
  * same command and target sees the same open question. `onDone` runs only in the component that
  * sent or settled the command, and only while that component is on the page. `doubted` says that a
  * person first had to find out what happened. The same component gets `onRefused`, for a form that
- * marks the field that the server did not accept.
+ * marks the field that the server did not accept. If it is gone, the next component that names the
+ * command shows the refusal, but its form contains something else, so `onRefused` does not run.
  */
 export function useCommand<Input, T>(
   spec: CommandSpec<Input, T>,
@@ -103,11 +121,15 @@ export function useCommand<Input, T>(
       return kept && { open: { ...kept, question: interrupted(spec) } };
     } catch {
       console.warn(`Could not read the kept command ${spec.name}.`);
-      return undefined;
+      return { open: { input: undefined, key: '', sentAt: 0, question: unreadable(spec) } };
     }
   };
   const entry = useSyncExternalStore(commands.subscribe, () => commands.get(id, restore));
-  const result = entry?.result?.by === self ? entry.result : undefined;
+  const waits = entry?.result !== undefined && entry.result.by === undefined;
+  useLayoutEffect(() => {
+    if (waits) commands.claimResult(id, self);
+  }, [commands, id, self, waits]);
+  const result = waits || entry?.result?.by === self ? entry?.result : undefined;
   // `RetryButton` waits by itself. This holds back `run` and `clear`, for a form with its own button.
   const waiting = useRetryCooldown(
     result?.answer.state === 'refused' ? result.answer.retryAt : undefined,
@@ -119,14 +141,14 @@ export function useCommand<Input, T>(
     if (current?.open !== sent || current.working) return;
     const { question } = sent;
     if (question) commands.set(id, { open: sent, working: true });
-    const place = { spec, client, target, signal: commands.signal };
+    const billing = funding?.scope;
+    const place = { spec, client, target, signal: commands.signal, billing };
     const { answer, error } =
       question?.next === 'check'
         ? { answer: await lookUp(place, sent, question.otherwise) }
         : await send(place, sent);
     if (error !== undefined) funding?.reportRefusal(error);
-    // An answer without a next step tells the person to load the page again to start afresh.
-    if (answer.state !== 'uncertain' || !answer.next) {
+    if (answer.state !== 'uncertain') {
       try {
         keep?.settle(target, sent, answer.state === 'done' ? answer.value : undefined);
       } catch {
@@ -140,8 +162,9 @@ export function useCommand<Input, T>(
     }
     const here = mounted.current?.id === id ? mounted.current : undefined;
     const doubted = question !== undefined;
-    const result = { by: self, input: sent.input, answer, doubted };
-    commands.set(id, here && { result });
+    const result = { by: here && self, input: sent.input, answer, doubted };
+    // A page shows the resource that was created, but only this says that it was refused.
+    commands.set(id, here || answer.state === 'refused' ? { result } : undefined);
     if (answer.state === 'done') here?.onDone?.(answer.value, sent.input, doubted);
     else here?.onRefused?.(answer, sent.input);
   };
@@ -149,13 +172,14 @@ export function useCommand<Input, T>(
   const run = (input: Input) => {
     // A handler from before a change of account or resource must not act for the new one.
     if (mounted.current?.id !== id || commands.get(id)?.open) return;
-    const refuse = (message: string) => {
-      const answer = { state: 'refused', message } as const;
+    const refuse = (message: string, billing?: string) => {
+      const about = billing === undefined ? undefined : { scope: funding?.scope, message: billing };
+      const answer = { state: 'refused', message, billing: about } as const;
       commands.set(id, { result: { by: self, input, answer, doubted: false } });
     };
     if (spec.spends && funding && !funding.canSpend()) {
       const restricted = funding.blocked && !funding.unavailable;
-      refuse(fundingSentence(restricted ? 402 : 503));
+      refuse(NOT_SENT, fundingSentence(restricted ? 402 : 503));
       return;
     }
     const sent = { input, key: spec.key?.(input) ?? crypto.randomUUID(), sentAt: Date.now() };
@@ -171,30 +195,47 @@ export function useCommand<Input, T>(
     void settle(sent);
   };
 
+  /** A person looked for the result and decided. This is the only end without an answer. */
+  const restart = (sent: Sent<Input>) => {
+    if (mounted.current?.id !== id || commands.get(id)?.open !== sent) return;
+    try {
+      keep?.forget(target);
+    } catch {
+      // A reload then asks once more. That sends nothing by itself.
+      console.warn(`Could not remove the kept command ${spec.name}.`);
+    }
+    const answer = { state: 'idle', message: RESTARTED } as const;
+    commands.set(id, { result: { by: self, input: sent.input, answer, doubted: false } });
+  };
+
   const { subject } = spec;
   const clear = () => {
     if (!waiting) commands.forgetResult(id, self);
   };
+  // What billing refused is about billing only while the page still has the same billing state.
+  const textOf = ({ message, billing }: Pick<Refused, 'message' | 'billing'>) =>
+    billing && funding?.enabled && billing.scope === funding.scope ? billing.message : message;
+
   if (entry?.open) {
     const sent = entry.open as Sent<Input>;
     const { input, question } = sent;
     if (!question) return { subject, state: 'sending', input, clear };
-    const { state, message, retryAt, next } = question;
+    const { state, retryAt, next } = question;
+    const message = textOf(question);
+    const shown = { subject, state, message, retryAt, working: entry.working, input, clear };
+    if (next === 'restart') return { ...shown, restart: () => restart(sent) };
     const act = () => settle(sent);
-    const action = next === 'check' ? { check: act } : next === 'repeat' ? { repeat: act } : {};
-    const { working } = entry;
-    return { subject, state, message, retryAt, working, input, clear, ...action };
+    return next === 'check' ? { ...shown, check: act } : { ...shown, repeat: act };
   }
   if (!result) return { subject, state: 'idle', run, clear };
   const { answer, doubted } = result;
-  if (answer.state === 'refused')
-    return {
-      subject,
-      ...answer,
-      input: result.input as Input,
-      run: waiting ? undefined : run,
-      clear,
-    };
+  if (answer.state === 'idle') return { subject, ...answer, run, clear };
+  if (answer.state === 'refused') {
+    const { state, code, field, details, retryAt } = answer;
+    const refusal = { state, code, field, details, retryAt, message: textOf(answer) };
+    const input = result.input as Input;
+    return { subject, ...refusal, input, run: waiting ? undefined : run, clear };
+  }
   const message = doubted
     ? `${spec.outcome.charAt(0).toUpperCase()}${spec.outcome.slice(1)}.`
     : undefined;

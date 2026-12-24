@@ -1,15 +1,16 @@
 import { ApiError, TransportError } from '@cma/client';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, renderHook, screen } from '@testing-library/react';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { unavailableClient } from '../../api/client';
+import { unavailableClient, type CmaWebClient } from '../../api/client';
 import { CmaReadScope } from '../../api/context';
-import { AuthContextProvider } from '../../auth/context';
+import { AuthContextProvider, useAuth } from '../../auth/context';
 import type { AuthProvider } from '../../auth/types';
 import { PUBLIC_USER } from '../../test/public';
 import { fundingRefusal, fundingState } from '../../test/sandboxFunding';
 import { CommandFeedback } from '../../ui/CommandFeedback';
+import { QueryIdentityProvider } from '../QueryIdentityProvider';
 import { createQueryClient } from '../queryClient';
 import { SandboxFundingContext } from '../sandboxStanding';
 import { deferred } from '../testing/deferred.test-support';
@@ -23,25 +24,42 @@ interface Note {
 }
 const send = vi.fn<(target: string, text: string, attempt: Attempt) => Promise<Note>>();
 const find = vi.fn<(target: string, text: string, since: number) => Promise<Note | undefined>>();
-/** Its result can be read. */
-const addNote = defineCommand({
-  name: 'test.add-note',
+const definition = {
   subject: 'Note',
   outcome: 'the note was added',
-  send: (_client, target, text: string, attempt) => send(target, text, attempt),
-  settle: { by: 'lookup', find: (_client, target, text, { since }) => find(target, text, since) },
-  refusals: { note_too_long: 'Shorten the note.' },
-});
+  shownIn: 'the notes of this document',
+  send: (_client: CmaWebClient, target: string, text: string, attempt: Attempt) =>
+    send(target, text, attempt),
+  codes: { final: ['notes_exhausted'], early: ['readers_unknown'] },
+  refusals: { note_too_long: 'Shorten the note.', notes_exhausted: 'There is no room.' },
+};
+const look = {
+  by: 'lookup' as const,
+  find: (_client: CmaWebClient, target: string, text: string, { since }: { since: number }) =>
+    find(target, text, since),
+};
+/** Its result can be read. */
+const addNote = defineCommand({ ...definition, name: 'test.add-note', settle: look });
 /** Nothing shows its result, but the server honours its key. */
 const mailNote = defineCommand({
-  ...addNote,
+  ...definition,
   name: 'test.mail-note',
   outcome: 'the note was mailed',
   settle: { by: 'repeat' },
 });
-/** The server repeats an error for the same key. */
-const storedNote = defineCommand({ ...addNote, name: 'test.stored-note', keepsErrors: true });
-const paidNote = defineCommand({ ...addNote, name: 'test.paid-note', spends: true });
+/** The server repeats every answer for the same key, for 24 hours. */
+const storedNote = defineCommand({
+  ...definition,
+  name: 'test.stored-note',
+  keepsErrors: true,
+  settle: look,
+});
+const paidNote = defineCommand({
+  ...definition,
+  name: 'test.paid-note',
+  settle: look,
+  spends: true,
+});
 
 const SAFE = 'Trying again repeats the same request, so this cannot happen twice.';
 const lost = () => new TransportError('No answer');
@@ -81,6 +99,13 @@ function open(
     run: (text: string) => act(async () => result.current.run?.(text)),
     check: () => press('check'),
     repeat: () => press('repeat'),
+    restart: () =>
+      act(() => {
+        const { current } = result;
+        if (current.state !== 'uncertain' || !current.restart)
+          throw new Error(`The state ${current.state} does not offer restart.`);
+        current.restart();
+      }),
     close: unmount,
   };
 }
@@ -272,6 +297,7 @@ function Notes({ command }: { readonly command: typeof addNote }) {
   return (
     <>
       <button onClick={() => note.run?.('Hello')}>Add</button>
+      <span data-testid="state">{note.state}</span>
       <CommandFeedback command={note} />
     </>
   );
@@ -375,40 +401,118 @@ it('keeps the key after an error that the server did not store', async () => {
   expect(new Set(keys()).size).toBe(1);
 });
 
-it('neither repeats nor releases a key that can tell nothing more', async () => {
-  const taken = () => problem(409, 'idempotency_recovery_required');
-  const unsettled = (outcome: string) =>
-    `It is not clear whether ${outcome}, and repeating the request cannot tell. To start again, look whether it happened, then reload the page.`;
-  const note = open();
-  send.mockRejectedValueOnce(taken());
-  await note.run('Hello');
-  for (const looks of [1, 2]) {
-    expect(find).toHaveBeenCalledTimes(looks);
-    expect(note.now).toEqual({
-      subject: 'Note',
-      state: 'uncertain',
-      input: 'Hello',
-      message: unsettled('the note was added'),
-      check: expect.any(Function),
-      clear: expect.any(Function),
-    });
-    if (looks === 1) await note.check();
-  }
-  find.mockResolvedValueOnce({ id: 'note-1' });
-  await note.check();
-  expect(note.now).toMatchObject({ state: 'done', message: 'The note was added.' });
+const undecided = (cause: string, outcome = 'the note was added') =>
+  `${cause}, so it is not clear whether ${outcome}. Look at the notes of this document before you start again.`;
+const KEY_TAKEN = 'CMA can no longer tell what became of this request';
 
-  const mail = open('doc-1', undefined, mailNote);
-  send.mockRejectedValueOnce(taken());
-  await mail.run('Hello');
-  expect(mail.now).toEqual({
+it.each([
+  ['a look finds nothing', addNote, 'the note was added', 1],
+  ['nothing shows the result', mailNote, 'the note was mailed', 0],
+])('leaves it to a person if the key is taken and %s', async (_case, command, outcome, looks) => {
+  const note = open('doc-1', undefined, command);
+  send.mockRejectedValueOnce(problem(409, 'idempotency_recovery_required'));
+  await note.run('Hello');
+  expect(find).toHaveBeenCalledTimes(looks);
+  expect(note.now).toEqual({
     subject: 'Note',
     state: 'uncertain',
     input: 'Hello',
-    message: unsettled('the note was mailed'),
+    message: undecided(KEY_TAKEN, outcome),
+    restart: expect.any(Function),
     clear: expect.any(Function),
   });
+  // Another component offers the same way out, and none of them gives a new command before it.
+  const other = open('doc-1', undefined, command);
+  act(() => other.now.clear());
+  expect(other.now.run).toBeUndefined();
+  other.restart();
+  expect(other.now).toMatchObject({ state: 'idle', message: 'You can start again now.' });
+  expect(note.now.state).toBe('idle');
+  expect(note.now).not.toHaveProperty('message');
+  await note.run('Hello');
+  expect(note.now.state).toBe('done');
+  expect(new Set(keys()).size).toBe(2);
+});
+
+it('finds the result of a key that is taken', async () => {
+  const note = open();
+  send.mockRejectedValueOnce(problem(409, 'idempotency_recovery_required'));
+  find.mockRejectedValueOnce(lost()).mockResolvedValueOnce({ id: 'note-1' });
+  await note.run('Hello');
+  expect(note.now).toMatchObject({ state: 'uncertain', check: expect.any(Function) });
+  await note.check();
+  expect(note.now).toMatchObject({ state: 'done', message: 'The note was added.' });
+  expect(send).toHaveBeenCalledOnce();
+});
+
+it('does not repeat a request that the server has forgotten', async () => {
+  const day = 24 * 60 * 60_000;
+  vi.useFakeTimers({ now: 5 * day });
+  const forgotten = undecided('CMA forgets a request after 24 hours');
+  const note = open('doc-1', undefined, storedNote);
+  send.mockRejectedValueOnce(lost());
+  await note.run('Hello');
+  await note.check();
+  vi.setSystemTime(6 * day - 2 * 60_000);
+  send.mockRejectedValueOnce(lost());
+  await note.repeat();
+  await note.check();
+  expect(note.now).toMatchObject({ repeat: expect.any(Function) });
+  // The page stayed open. For the server, the same key is now a new command.
+  vi.setSystemTime(6 * day);
+  await note.repeat();
+  expect(note.now).toMatchObject({ message: forgotten, restart: expect.any(Function) });
   expect(send).toHaveBeenCalledTimes(2);
+
+  // A look still finds an old result, and it ends the same way if there is none.
+  note.restart();
+  send.mockRejectedValueOnce(lost());
+  await note.run('Hello');
+  vi.setSystemTime(8 * day);
+  await note.check();
+  expect(note.now).toMatchObject({ message: forgotten, restart: expect.any(Function) });
+  expect(send).toHaveBeenCalledTimes(3);
+
+  // A key that the server never forgets stays good.
+  const mail = open('doc-1', undefined, mailNote);
+  send.mockRejectedValueOnce(lost());
+  await mail.run('Hello');
+  vi.setSystemTime(20 * day);
+  await mail.repeat();
+  expect(mail.now.state).toBe('done');
+  expect(keys()[3]).toBe(keys()[4]);
+});
+
+it('starts a new command after a stored refusal has lost its reason', async () => {
+  const note = open('doc-1', undefined, storedNote);
+  send.mockRejectedValueOnce(lost());
+  await note.run('Hello');
+  await note.check();
+  // The server repeats this for the old key, even after there is room again.
+  send.mockRejectedValueOnce(problem(402, 'notes_exhausted'));
+  await note.repeat();
+  expect(note.now).toMatchObject({ state: 'refused', message: 'There is no room.' });
+  await note.run('Hello');
+  expect(note.now.state).toBe('done');
+  expect(keys()[1]).toBe(keys()[0]);
+  expect(keys()[2]).not.toBe(keys()[0]);
+});
+
+it('takes a refusal from before the look for the key for this attempt only', async () => {
+  const note = open('doc-1', undefined, mailNote);
+  const refusal = () => problem(400, 'readers_unknown');
+  send
+    .mockRejectedValueOnce(refusal())
+    .mockRejectedValueOnce(lost())
+    .mockRejectedValueOnce(refusal());
+  await note.run('Hello');
+  expect(note.now.state).toBe('refused');
+  await note.run('Hello');
+  await note.repeat();
+  expect(note.now).toMatchObject({ state: 'uncertain', repeat: expect.any(Function) });
+  await note.repeat();
+  expect(note.now.state).toBe('done');
+  expect(new Set(keys()).size).toBe(2);
 });
 
 it('does not take an error of a gateway for the end of the command', async () => {
@@ -462,6 +566,40 @@ it('records the result of a command whose dialog closed before the answer', asyn
   await act(async () => answer.resolve({ id: 'note-1' }));
   expect(reopened.now.state).toBe('idle');
   expect(onDone).not.toHaveBeenCalled();
+});
+
+it('shows a refusal once if its dialog closed before the answer', async () => {
+  const onRefused = vi.fn();
+  const refuseLate = async (text: string) => {
+    const answer = deferred<Note>();
+    send.mockReturnValueOnce(answer.promise);
+    const dialog = open('doc-1', undefined, addNote, onRefused);
+    await dialog.run(text);
+    dialog.close();
+    return () => act(async () => answer.reject(problem(422, 'note_too_long')));
+  };
+  const refused = { state: 'refused', input: 'Too long', message: 'Shorten the note.' };
+
+  // Nobody shows the command when the answer comes.
+  await (
+    await refuseLate('Too long')
+  )();
+  const [first, second] = [open(), open()];
+  expect(first.now).toMatchObject(refused);
+  expect(second.now.state).toBe('idle');
+  expect(open('doc-2').now.state).toBe('idle');
+  first.close();
+  expect(second.now.state).toBe('idle');
+  expect(open().now.state).toBe('idle');
+
+  // A component that is still there shows it at once. The next command ends it.
+  await (
+    await refuseLate('Too long')
+  )();
+  expect(second.now).toMatchObject(refused);
+  await second.run('Short');
+  expect(second.now.state).toBe('done');
+  expect(onRefused).not.toHaveBeenCalled();
 });
 
 it('looks once, and says so everywhere, when two components show the question', async () => {
@@ -528,6 +666,70 @@ it('keeps a question for its own account and stops the request of an account tha
   expect(returned.result.current).toMatchObject({ state: 'uncertain', input: 'Hello' });
 });
 
+it('stops the request of a person who signs in with another account', async () => {
+  let user = { ...PUBLIC_USER, id: 'first' };
+  const provider: AuthProvider = {
+    current: async () => ({ status: 'authenticated', user }),
+    signIn: vi.fn(),
+    signOut: vi.fn(),
+  };
+  function Account({ children }: { readonly children: ReactNode }) {
+    const { state } = useAuth();
+    const id = state.status === 'authenticated' ? state.user.id : undefined;
+    // `App` counts the accounts in the same way.
+    const [scope, setScope] = useState({ id, epoch: 0 });
+    if (id !== undefined && scope.id !== id) setScope({ id, epoch: scope.epoch + 1 });
+    return (
+      <QueryIdentityProvider epoch={scope.epoch}>
+        {children}
+      </QueryIdentityProvider>
+    );
+  }
+  const page = (withNotes: boolean) => (
+    <Page>
+      <AuthContextProvider provider={provider}>
+        <Account>{withNotes ? <Notes command={addNote} /> : null}</Account>
+      </AuthContextProvider>
+    </Page>
+  );
+  const view = render(page(true));
+  const press = (name: string) =>
+    act(async () => fireEvent.click(screen.getByRole('button', { name })));
+  const signIn = async (id: string) => {
+    user = { ...PUBLIC_USER, id };
+    // The page reads the account again whenever somebody returns to it.
+    await act(async () => fireEvent.focus(window));
+  };
+  const state = () => screen.getByTestId('state').textContent;
+  await act(async () => undefined);
+
+  send.mockImplementationOnce(
+    (_target, _text, { signal }) =>
+      new Promise((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason as Error));
+      }),
+  );
+  await press('Add');
+  expect(state()).toBe('sending');
+  await signIn('second');
+  expect(state()).toBe('idle');
+  expect(send.mock.calls[0]![2].signal.aborted).toBe(true);
+
+  // The second account is refused after its page closed, and leaves before anything shows that.
+  const answer = deferred<Note>();
+  send.mockReturnValueOnce(answer.promise);
+  await press('Add');
+  view.rerender(page(false));
+  await act(async () => answer.reject(problem(422, 'note_too_long')));
+  await signIn('first');
+  view.rerender(page(true));
+  expect(state()).toBe('uncertain');
+  expect(screen.getByRole('button', { name: 'Check status: Note' })).toBeEnabled();
+  await signIn('second');
+  expect(state()).toBe('idle');
+  expect(send).toHaveBeenCalledTimes(2);
+});
+
 function openPaid(funding: ReturnType<typeof fundingState>) {
   return renderHook(() => useCommand(paidNote, 'doc-1'), {
     wrapper: ({ children }) => (
@@ -557,6 +759,60 @@ it('reports a billing refusal, so that the page can explain it', async () => {
   expect(funding.reportRefusal).toHaveBeenCalledExactlyOnceWith(refusal);
   expect(note.current).toMatchObject({ state: 'refused', run: expect.any(Function) });
 });
+
+it.each([
+  ['the server refuses', () => fundingState('eligible'), 1, /^Your account is restricted\./],
+  ['the page knows it first', () => fundingState('restricted'), 0, /^Your account is restricted\./],
+  [
+    'the page cannot check it',
+    () => ({ ...fundingState('restricted'), unavailable: true }),
+    0,
+    /billing/i,
+  ],
+])(
+  'explains a refusal by billing only while billing is on, if %s',
+  async (_case, on, sent, why) => {
+    send.mockRejectedValue(fundingRefusal(402));
+    let funding = on();
+    const view = renderHook(() => useCommand(paidNote, 'doc-1'), {
+      wrapper: ({ children }) => (
+        <SandboxFundingContext value={funding}>
+          <Page>{children}</Page>
+        </SandboxFundingContext>
+      ),
+    });
+    await act(async () => view.result.current.run?.('Hello'));
+    expect(send).toHaveBeenCalledTimes(sent);
+    expect(view.result.current).toMatchObject({
+      state: 'refused',
+      message: expect.stringMatching(why),
+    });
+    funding = fundingState('off');
+    view.rerender();
+    const plain = expect.not.stringMatching(/billing|restricted/i);
+    expect(view.result.current).toMatchObject({ state: 'refused', message: plain });
+    await act(async () => view.result.current.run?.('Hello'));
+    expect(view.result.current).toMatchObject({ state: 'refused', message: plain });
+
+    // After a lost answer, the same refusal says nothing about the first request.
+    const press = (name: 'check' | 'repeat') =>
+      act(async () => {
+        const { current } = view.result;
+        if (current.state === 'uncertain') await current[name]?.();
+      });
+    send.mockRejectedValueOnce(lost());
+    await act(async () => view.result.current.run?.('Hello'));
+    await press('check');
+    await press('repeat');
+    expect(view.result.current).toMatchObject({ state: 'uncertain', message: plain });
+    funding = fundingState('eligible');
+    view.rerender();
+    expect(view.result.current).toHaveProperty(
+      'message',
+      expect.stringMatching(/^Your account is restricted.* It is still not clear whether/),
+    );
+  },
+);
 
 it('tells the page what the server refused, and takes the message away on request', async () => {
   const onRefused = vi.fn();
@@ -596,12 +852,10 @@ function keeping() {
   const kept = new Map<string, Kept<string>>();
   const write = vi.fn((target: string, sent: Kept<string>) => void kept.set(target, sent));
   const settle = vi.fn((target: string) => void kept.delete(target));
-  const command = defineCommand({
-    ...addNote,
-    name: 'test.kept-note',
-    keep: { read: (target) => kept.get(target), write, settle },
-  });
-  return { kept, write, settle, command };
+  const read = vi.fn((target: string) => kept.get(target));
+  const keep = { read, write, settle, forget: (target: string) => void kept.delete(target) };
+  const command = defineCommand({ ...definition, name: 'test.kept-note', settle: look, keep });
+  return { kept, read, write, settle, keep, command };
 }
 
 it('asks after a reload about a command that was given before it', async () => {
@@ -672,7 +926,12 @@ it('settles a kept command even if its page is gone', async () => {
 });
 
 it('uses the key that the input already has', async () => {
-  const draft = defineCommand({ ...mailNote, key: (text: string) => `draft-${text}` });
+  const draft = defineCommand({
+    ...definition,
+    name: 'test.draft-note',
+    settle: { by: 'repeat' },
+    key: (text: string) => `draft-${text}`,
+  });
   const note = open('doc-1', undefined, draft);
   send.mockRejectedValueOnce(lost());
   await note.run('one');
@@ -680,17 +939,47 @@ it('uses the key that the input already has', async () => {
   expect(keys()).toEqual(['draft-one', 'draft-one']);
 });
 
-it('forgets a kept command that only a new page can start again', async () => {
-  const { kept, command } = keeping();
-  const mail = defineCommand({ ...command, settle: { by: 'repeat' } });
-  const note = open('doc-1', undefined, mail);
+it('forgets a kept command only when a person starts again', async () => {
+  const { kept, settle, command } = keeping();
+  const note = open('doc-1', undefined, command);
   send.mockRejectedValueOnce(problem(422, 'idempotency_key_reused'));
   await note.run('Hello');
-  expect(note.now).toMatchObject({
-    state: 'uncertain',
-    message: expect.stringContaining('then reload the page'),
-  });
+  expect(note.now).toMatchObject({ state: 'uncertain', message: undecided(KEY_TAKEN) });
+  // A page that loads now still asks.
+  expect(kept.size).toBe(1);
+  note.restart();
   expect(kept.size).toBe(0);
+  expect(settle).not.toHaveBeenCalled();
+});
+
+it('does not take a record that it cannot read for a command that was never sent', async () => {
+  const { kept, read, command } = keeping();
+  kept.set('doc-1', { input: 'Lost', key: 'sent-before', sentAt: 0 });
+  read.mockImplementationOnce(() => {
+    throw new SyntaxError('Unreadable');
+  });
+  const note = open('doc-1', undefined, command);
+  expect(note.now).toEqual({
+    subject: 'Note',
+    state: 'uncertain',
+    message: undecided('This browser cannot read its record of an earlier request'),
+    restart: expect.any(Function),
+    clear: expect.any(Function),
+  });
+  note.restart();
+  expect(kept.size).toBe(0);
+  await note.run('Hello');
+  expect(note.now.state).toBe('done');
+  expect(keys()).not.toContain('sent-before');
+});
+
+it('does not compile a definition that would repeat a stored refusal or an unknown command', () => {
+  const stored = { ...definition, name: 'test.wrong-note', keepsErrors: true } as const;
+  // @ts-expect-error The server repeats an error for this key, so a repeat cannot settle it.
+  defineCommand({ ...stored, settle: { by: 'repeat' } });
+  // @ts-expect-error The next attempt after a stored refusal needs a new key.
+  defineCommand({ ...stored, settle: look, key: (text: string) => text });
+  expect(defineCommand({ ...stored, settle: look }).name).toBe('test.wrong-note');
 });
 
 it('passes on what the server said beside the code', async () => {

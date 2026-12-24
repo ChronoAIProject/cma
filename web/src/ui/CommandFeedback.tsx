@@ -4,20 +4,34 @@ import { focusLostToDocument } from './focus';
 import { recoverFocus } from './plate';
 import { RetryButton } from './RetryButton';
 
+/** An open question has exactly one button. */
+type Question =
+  | {
+      readonly check: () => void;
+      readonly repeat?: undefined;
+      readonly restart?: undefined;
+    }
+  | { readonly repeat: () => void; readonly check?: undefined; readonly restart?: undefined }
+  | { readonly restart: () => void; readonly check?: undefined; readonly repeat?: undefined };
+
 type Feedback = { readonly subject: string } & (
-  | { readonly state: 'idle' }
+  | { readonly state: 'idle'; readonly message?: string }
   | { readonly state: 'sending' }
   | { readonly state: 'done'; readonly message?: string }
   | { readonly state: 'refused'; readonly message: string }
-  | {
+  | ({
       readonly state: 'uncertain';
       readonly message: string;
       readonly retryAt?: number;
       readonly working?: boolean;
-      readonly check?: () => void;
-      readonly repeat?: () => void;
-    }
+    } & Question)
 );
+
+function buttonOf(question: Question) {
+  if (question.check) return { label: 'Check status', press: question.check };
+  if (question.repeat) return { label: 'Try again', press: question.repeat };
+  return { label: 'Start again', press: question.restart };
+}
 
 /** The message takes the focus if the button that led to it is gone. */
 function takeLostFocus(message: HTMLElement | null) {
@@ -27,7 +41,8 @@ function takeLostFocus(message: HTMLElement | null) {
 /**
  * The one way to say what became of a command. It keeps two failures apart. After a refusal
  * nothing happened, so the page's own button can give the command again. Without an answer it may
- * have happened. Then "Check status" only looks, and "Try again" repeats the same request.
+ * have happened. Then "Check status" only looks, and "Try again" repeats the same request. If
+ * neither can tell any more, "Start again" ends the question after the person has looked.
  */
 export function CommandFeedback({
   command,
@@ -36,11 +51,11 @@ export function CommandFeedback({
   readonly command: Feedback;
   readonly placement?: string;
 }) {
-  // Only an old question can be there when a page opens. Every other state follows a press.
+  // An old question must not take the focus when a page opens. Every other state is news.
   const [old] = useState(command.state === 'uncertain');
-  if (command.state === 'idle' || command.state === 'sending' || !command.message) return null;
-  const settle = command.state === 'uncertain' ? (command.check ?? command.repeat) : undefined;
-  const tones = { done: 'success', refused: 'error', uncertain: 'warning' } as const;
+  if (command.state === 'sending' || !command.message) return null;
+  const tones = { idle: 'info', done: 'success', refused: 'error', uncertain: 'warning' } as const;
+  const button = command.state === 'uncertain' ? buttonOf(command) : undefined;
   return (
     <Alert
       // Each state is a new announcement.
@@ -50,11 +65,11 @@ export function CommandFeedback({
       tone={tones[command.state]}
       placement={placement}
       actions={
-        command.state === 'uncertain' && settle ? (
+        command.state === 'uncertain' && button ? (
           <RetryButton
             subject={command.subject}
-            label={command.check ? 'Check status' : 'Try again'}
-            onRetry={settle}
+            label={button.label}
+            onRetry={button.press}
             working={command.working ?? false}
             retryAt={command.retryAt}
           />

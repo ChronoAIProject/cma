@@ -212,6 +212,17 @@ function CommandFeedbackExample() {
           }}
         />
       </Sample>
+      <Sample state="Nothing can tell any more, so a person has to look">
+        <CommandFeedback
+          command={{
+            subject: 'sample record',
+            state: 'uncertain',
+            message:
+              'CMA forgets a request after 24 hours, so it is not clear whether the sample was created. Look at the list of samples before you start again.',
+            restart: () => undefined,
+          }}
+        />
+      </Sample>
       <Sample state="Confirmed by a check">
         <div inert>
           <CommandFeedback
