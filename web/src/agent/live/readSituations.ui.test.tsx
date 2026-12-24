@@ -31,6 +31,10 @@ const longRunning = (service: ReadService) => {
   longHistory(service);
   service.startTurn('agt_1', 'Third question');
 };
+const busyHistory = (service: ReadService) => {
+  oneTurn(service);
+  service.next('events', refuse(429, 'rate_limited', 20));
+};
 const lost = (times: number) => Array.from({ length: times }, () => 'lost' as const);
 
 /** Opens a conversation and waits until it is complete. */
@@ -412,16 +416,8 @@ describe('opening, new protocol', () => {
     stage.close();
   });
 
-  const historyRefused = () =>
-    openStage({
-      before: (service) => {
-        oneTurn(service);
-        service.next('events', refuse(429, 'rate_limited', 20));
-      },
-    });
-
   it('O9: repairs the history at the time that the server named', async () => {
-    const stage = await historyRefused();
+    const stage = await openStage({ before: busyHistory });
     expect(await stage.during(30_000)).toMatchInlineSnapshot(`
       [
         "0 ms: account",
@@ -453,7 +449,7 @@ describe('opening, new protocol', () => {
   });
 
   it('O9: waits for that time also on request', async () => {
-    const stage = await historyRefused();
+    const stage = await openStage({ before: busyHistory });
     await stage.during(500);
     await stage.press('Load again');
     expect(await stage.during(500)).toMatchInlineSnapshot(`[]`);
@@ -888,13 +884,150 @@ describe('a conversation that is loaded again', () => {
     stage.close();
   });
 
+  it('A5: keeps the old text while only the position of the new one is there', async () => {
+    const stage = await opened({ before: longRunning });
+    const { service } = stage;
+    const text = service.hold('transcript');
+    const history = service.hold('events');
+    await stage.press('Load again');
+    expect(await stage.during(500)).toMatchInlineSnapshot(`
+      [
+        "0 ms: cancelled: stream after 12 + account",
+        "0 ms:   no longer | status: Working | notice: Working",
+        "0 ms:   shows | status: Loading activity | notice: Loading conversation activity. (quiet)",
+        "10 ms: agent + workspace + transcript + usage + events + head",
+        "20 ms: account",
+        "30 ms: account",
+      ]
+    `);
+    await stage.does(() => service.finishTurn('agt_1', 'Third answer'));
+    text(json(service.log('agt_1').transcript()));
+    expect(await stage.during(500)).toMatchInlineSnapshot(`
+      [
+        "10 ms: account",
+        "20 ms: account",
+        "30 ms: account + stream after 12",
+        "40 ms: queue + account",
+        "40 ms:   no longer | stop: possible",
+        "40 ms:   shows | agent: Third answer",
+        "50 ms: account",
+        "60 ms: account",
+        "70 ms: account",
+        "80 ms: queue",
+        "90 ms: account",
+      ]
+    `);
+    history(json(service.log('agt_1').page(2)));
+    expect(await stage.during(500)).toMatchInlineSnapshot(`
+      [
+        "10 ms: account",
+        "20 ms: events after 2",
+        "30 ms: account",
+        "40 ms: events after 4",
+        "50 ms: account",
+        "60 ms: events after 6",
+        "70 ms: account",
+        "80 ms: events after 8",
+        "90 ms: account",
+        "100 ms: events after 10",
+        "110 ms: account",
+        "120 ms: events after 12",
+        "130 ms: account",
+        "140 ms:   no longer | status: Loading activity | notice: Loading conversation activity. (quiet)",
+        "140 ms:   shows | status: Ready",
+      ]
+    `);
+    stage.close();
+  });
+
+  it('A7: keeps the text and its stream if nothing of the new one could be read', async () => {
+    const stage = await opened({ before: running });
+    const { service } = stage;
+    service.next('transcript', refuse(503, 'unavailable'));
+    service.next('events', refuse(503, 'unavailable'));
+    await stage.press('Load again');
+    expect(await stage.during(500)).toMatchInlineSnapshot(`
+      [
+        "0 ms: cancelled: stream after 6 + account",
+        "0 ms:   no longer | status: Working | notice: Working",
+        "0 ms:   shows | status: Loading activity | notice: Loading conversation activity. (quiet)",
+        "10 ms: agent + workspace + transcript + usage + events + head",
+        "20 ms: account",
+        "30 ms: account",
+        "40 ms: account",
+        "50 ms: account",
+        "50 ms:   no longer | status: Loading activity | notice: Loading conversation activity. (quiet)",
+        "50 ms:   shows | status: Status unavailable | notice: Earlier activity could not be loaded. Retrying…",
+        "60 ms: stream after 6",
+      ]
+    `);
+    await stage.does(() => service.finishTurn('agt_1', 'Second answer'));
+    expect(await stage.during(10_000)).toMatchInlineSnapshot(`
+      [
+        "0 ms: account",
+        "0 ms:   no longer | stop: possible",
+        "0 ms:   shows | agent: Second answer",
+        "10 ms: queue + account",
+        "20 ms: account",
+        "4550 ms: account",
+        "4560 ms: agent + workspace + transcript + usage + events",
+        "4570 ms: account",
+        "4580 ms: account",
+        "4580 ms:   no longer | status: Status unavailable | notice: Earlier activity could not be loaded. Retrying…",
+        "4580 ms:   shows | status: Ready",
+        "4590 ms: queue",
+        "4600 ms: account",
+      ]
+    `);
+    stage.close();
+  });
+
+  const stopped = (service: ReadService) => {
+    longHistory(service);
+    service.state.details.agt_1 = { status: 'stopped', restart_available: true };
+  };
+
+  it('A6: shows that a restarted Agent runs while its history cannot be read', async () => {
+    const stage = await opened({ before: stopped });
+    const { service } = stage;
+    service.state.details.agt_1 = { status: 'ready' };
+    service.next('agent', refuse(503, 'unavailable'), refuse(503, 'unavailable'));
+    service.next('events', ...Array.from({ length: 5 }, () => refuse(503, 'unavailable')));
+    await stage.press('Restart Agent');
+    expect(await stage.during(30_000)).toMatchInlineSnapshot(`
+      [
+        "0 ms: account",
+        "0 ms:   no longer | restart: possible",
+        "0 ms:   shows | restart: not possible",
+        "10 ms: restart",
+        "20 ms: account",
+        "30 ms: refresh the sidebar + cancelled: stream after 10 + account",
+        "30 ms:   shows | notice: Loading conversation activity. (quiet)",
+        "40 ms: agent + workspace + transcript + usage + events + head",
+        "50 ms: cancelled: workspace + cancelled: transcript + cancelled: usage + cancelled: events + cancelled: head + account",
+        "50 ms:   no longer | notice: Loading conversation activity. (quiet)",
+        "50 ms:   shows | notice: Earlier activity could not be loaded. Retrying…",
+        "60 ms: stream after 10",
+        "1050 ms: account",
+        "1060 ms: account + agent + workspace",
+        "1070 ms: agent + workspace + transcript + usage + events",
+        "6070 ms: account",
+        "6080 ms: agent + workspace",
+        "6090 ms: account",
+        "6100 ms:   no longer | status: Agent stopped | restart: not possible",
+        "6100 ms:   shows | status: Status unavailable",
+        "21080 ms: account",
+        "21090 ms: agent + workspace + transcript + usage + events",
+        "29510 ms: account",
+        "29520 ms: permissions",
+      ]
+    `);
+    expect(await stage.canSend()).toBe(true);
+    stage.close();
+  });
+
   it('A6: shows the new details of a restarted Agent before its history', async () => {
-    const stage = await opened({
-      before: (service) => {
-        longHistory(service);
-        service.state.details.agt_1 = { status: 'stopped', restart_available: true };
-      },
-    });
+    const stage = await opened({ before: stopped });
     const { service } = stage;
     service.state.details.agt_1 = { status: 'ready' };
     const history = service.hold('events');
@@ -1842,6 +1975,35 @@ describe('details and preparation', () => {
         "18020 ms: account",
         "18030 ms: agent + workspace",
         "18040 ms: account",
+      ]
+    `);
+    stage.close();
+  });
+
+  it('D5: says why nothing is shown when the details are refused while a repair waits', async () => {
+    const stage = await openStage({ before: busyHistory });
+    await stage.during(500);
+    stage.service.next('agent', refuse(403, 'forbidden'));
+    await stage.press('Refresh the details');
+    expect(await stage.during(25_000)).toMatchInlineSnapshot(`
+      [
+        "0 ms: account",
+        "10 ms: agent + workspace",
+        "20 ms: cancelled: workspace + cancelled: stream after 4",
+        "20 ms:   no longer | title: Agent 1 | status: Status unavailable | person: First question | agent: First answer | notice: Earlier activity could not be loaded. Retrying…",
+        "20 ms:   shows | notice: Opening Agent | notice: Busy, retrying in some seconds…",
+        "19580 ms: account",
+        "19590 ms: agent + workspace + transcript + usage + events + head",
+        "19600 ms: account",
+        "19610 ms: account",
+        "19610 ms:   no longer | notice: Opening Agent | notice: Busy, retrying in some seconds…",
+        "19610 ms:   shows | title: Agent 1 | status: Loading activity | person: First question | agent: First answer | notice: Loading conversation activity. (quiet)",
+        "19620 ms: account",
+        "19620 ms:   no longer | status: Loading activity | notice: Loading conversation activity. (quiet)",
+        "19620 ms:   shows | status: Ready",
+        "19630 ms: account + stream after 4",
+        "19640 ms: queue + account",
+        "19650 ms: account",
       ]
     `);
     stage.close();
