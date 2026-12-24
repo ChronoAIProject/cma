@@ -84,6 +84,9 @@ async function main() {
     CMA_PROVENANCE_PREVIEW_URL: origin,
     CMA_OPEN_URL: origin,
     CMA_UI_PERF_URL: origin,
+    CMA_STOP_URL: origin,
+    CMA_RECOVERY_URL: origin,
+    CMA_RECOVERY_SOURCE: process.env.GITHUB_SHA,
     CMA_OPEN_CHROMIUM: process.env.CMA_E2E_BROWSER_PATH,
   };
   const args = [
