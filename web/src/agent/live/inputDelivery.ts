@@ -5,9 +5,8 @@
 import { ApiError, type V2CommandStatus } from '@cma/client';
 import { commandAnswer } from '../../vocabulary/commandAnswer';
 import { limitMessage } from '../../vocabulary/limits';
-import { messageError } from '../controllerError';
+import { MESSAGE_NOT_SENT, messageError } from '../controllerError';
 import { isIdentityChanged } from '../transport/identity';
-import { InterruptionNotSubmittedError } from '../transport/interruption';
 import { commandOutcome, type QueuedInputOutcome } from '../transport/queuedCommandOutcomes';
 import {
   nextKey,
@@ -17,16 +16,31 @@ import {
   type InputEvent,
   type MessageRequest,
   type MessageResult,
+  type OrdinaryRequest,
   type OwnMessage,
 } from './input';
 import { requireLength } from './messageLength';
 
+type OrdinaryMessage = OwnMessage & { readonly request: OrdinaryRequest };
+
+/**
+ * An interruption has no question for what became of it. Its repeated request is answered with its
+ * receipt, and that needs a person.
+ */
+const canBeFound = (message: OwnMessage): message is OrdinaryMessage =>
+  message.request.kind === 'message' || message.request.kind === 'answer';
+
+/** Nothing was admitted, and the request that had to follow never left this page. */
+export class FollowingRequestNotSentError extends Error {
+  constructor(cause: unknown) {
+    super(MESSAGE_NOT_SENT, { cause });
+    this.name = 'FollowingRequestNotSentError';
+  }
+}
+
 export interface InputServer {
-  /**
-   * The command that the key created, or nothing if the server does not know the key. An
-   * interruption has no such question. Its repeated request is answered with its receipt.
-   */
-  readonly find?: (message: OwnMessage) => Promise<string | undefined>;
+  /** The command that the key created, or nothing if the server does not know the key. */
+  readonly find?: (message: OrdinaryMessage) => Promise<string | undefined>;
   /**
    * How long the server answers a repeated key with its first answer after a new sign-in too.
    * Within one sign-in there is no limit.
@@ -96,7 +110,7 @@ export async function continueMessage(owner: InputOwner, server: InputServer, id
   if (!message) return;
   try {
     await server.check();
-    const commandId = await server.find?.(message);
+    const commandId = canBeFound(message) ? await server.find?.(message) : undefined;
     if (commandId !== undefined) {
       owner.report({ type: 'answered', id, result: { state: 'accepted', commandId } });
       return;
@@ -118,10 +132,9 @@ export async function continueMessage(owner: InputOwner, server: InputServer, id
 
 /** Without a person. It only asks, so that opening a page never sends anything. */
 export async function checkMessage(owner: InputOwner, server: InputServer, id: string) {
-  if (!server.find) return;
+  const message = inPhase(owner, id, 'unconfirmed');
+  if (!server.find || !message || !canBeFound(message)) return;
   if (!owner.request({ type: 'asked', id, automatic: true })) return;
-  const message = inPhase(owner, id, 'checking');
-  if (!message) return;
   let result: MessageResult;
   try {
     await server.check();
@@ -185,9 +198,8 @@ async function unanswered(error: unknown, server: InputServer): Promise<MessageR
 }
 
 function refused(error: unknown, earlier: Earlier, sent: boolean): MessageResult | undefined {
-  // An interruption can also stop before its request leaves the page.
   const certain =
-    !sent || error instanceof InterruptionNotSubmittedError
+    !sent || error instanceof FollowingRequestNotSentError
       ? earlier === 'none'
       : commandAnswer(error, earlier) === 'refused';
   if (!certain) return;

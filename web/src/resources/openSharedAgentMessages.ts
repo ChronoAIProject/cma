@@ -52,7 +52,7 @@ export async function openSharedAgentMessages(page: SharedAgentPage, signal: Abo
   const records = savedMessages(place, requireIdentity);
   const store = new InputStore(records, currentSignIn, page.restore);
   const requests: Pick<InputServer, 'find' | 'submit' | 'keepsKeyMs'> = newer
-    ? messageServer(newer.responses, agentId)
+    ? messageServer(newer.responses, agentId, () => session.authorizeInput())
     : {
         // This route finds nothing by its key and names no command. It goes with the older protocol.
         keepsKeyMs: OLDER_ROUTE_KEEPS_KEY_MS,

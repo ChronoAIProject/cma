@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, createClient, TransportError, type V2CommandStatus } from '@cma/client';
 import { retrySentence } from '../../vocabulary/limits';
 import { IdentityChangedError } from '../transport/identity';
-import { InterruptionNotSubmittedError } from '../transport/interruption';
 import {
   changeInput,
   composer,
@@ -22,11 +21,13 @@ import {
   askForEnd,
   checkMessage,
   continueMessage,
+  FollowingRequestNotSentError,
   sendMessage,
   statusEvent,
   type InputServer,
 } from './inputDelivery';
 import { inputService, refusal } from './inputService.fixture';
+import { messageServer } from './messageServer';
 
 const START = Date.parse('2026-09-16T00:00:00Z');
 beforeEach(() => void vi.useFakeTimers({ toFake: ['Date'], now: START }));
@@ -337,7 +338,7 @@ describe('before the request leaves the page', () => {
     ['the check of the account fails', { check: [true, true, offline()] }],
     [
       'the interruption stops by itself',
-      { submit: [lost(), new InterruptionNotSubmittedError(lost())] },
+      { submit: [lost(), new FollowingRequestNotSentError(lost())] },
     ],
   ] as const)('an earlier attempt can still arrive when %s', async (_, answers) => {
     const page = openPage();
@@ -715,16 +716,10 @@ function connectedPage(signIn: () => string, network = (send: typeof fetch): typ
   const service = inputService();
   const sdk = createClient({ fetch: network(service.fetch) });
   const page = openPage(undefined, signIn);
-  const server: InputServer = {
-    check: async () => undefined,
-    find: async ({ id, text }) =>
-      (
-        await sdk.responsesV2.findAgentInputReceipt(
-          agent,
-          { input: text, stream: true },
-          { idempotencyKey: id },
-        )
-      )?.receipt?.command_id,
+  const check = async () => undefined;
+  const server = {
+    ...messageServer(sdk.responsesV2, agent, check),
+    check,
     refresh: async () => {
       const messages = service.history(agent).items.flatMap((row): ShownMessage[] => {
         const { type, role, content } = row.kind as Record<string, string>;
@@ -734,27 +729,6 @@ function connectedPage(signIn: () => string, network = (send: typeof fetch): typ
           : [];
       });
       page.owner.report({ type: 'conversation', messages });
-    },
-    submit: async ({ id, text, request }) => {
-      if (request.kind === 'interrupt') {
-        const { responseId, turn: turn_sequence, revision: expected_agent_revision } = request;
-        const { response, control } = await sdk.responsesV2.interruptWithInput(
-          agent,
-          responseId,
-          { turn_sequence, expected_agent_revision, text },
-          { idempotencyKey: id },
-        );
-        return {
-          commandId: response.receipt.command_id,
-          controlId: control.receipt.command_id,
-        };
-      }
-      const { commandId } = await sdk.responsesV2.submitAgentInput(
-        agent,
-        { input: text, stream: true },
-        { idempotencyKey: id },
-      );
-      return { commandId };
     },
   };
   return { service, page, server };
@@ -859,12 +833,12 @@ describe('a message that waits after its answer was lost', () => {
       ...pressed('key-1', 'Do this first', request),
       from: { signIn: 'sign-in-1', after: 100 },
     };
-    // An interruption cannot be looked up. Its repeated request is answered with its receipt.
-    const server = { ...tab.server, find: undefined };
-    await sendMessage(tab.page.owner, server, press);
+    await sendMessage(tab.page.owner, tab.server, press);
     list(tab);
     expect(tab.page.owner.state().messages).toHaveLength(2);
-    await continueMessage(tab.page.owner, server, 'key-1');
+    await continueMessage(tab.page.owner, tab.server, 'key-1');
+    // Its repeated request was answered with its receipt. Nobody could look for it before.
+    expect(tab.service.requests.some(({ request }) => /receipt$/.test(request))).toBe(false);
     expect(tab.service.received()).toEqual(['First (running)', 'Do this first (queued)']);
     expect(tab.page.owner.state().messages).toHaveLength(1);
     expect(tab.page.view().status).toBe('Queued');
@@ -928,7 +902,8 @@ describe('a new sign-in between two attempts', () => {
     const tab = connectedPage(() => 'sign-in-1');
     await runWithoutAnswer(tab);
     const message = tab.page.only();
-    expect(await tab.server.find!(message)).toBeUndefined();
+    const request = { kind: 'message' } as const;
+    expect(await tab.server.find({ ...message, request })).toBeUndefined();
     await tab.server.submit(message, () => nextKey(message.id));
     expect(tab.service.received()).toEqual(['Hello (running)', 'Hello (queued)']);
   });

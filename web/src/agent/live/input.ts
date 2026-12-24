@@ -10,17 +10,26 @@ import type { AnswerContext } from '@cma/client';
 import { retrySentence } from '../../vocabulary/limits';
 import { queuedOutcomeText } from '../transport/queuedCommandOutcomes';
 
+/** A message that asks for nothing else. The server can look for it by its key. */
+export type OrdinaryRequest =
+  /** `afterTurn`: the server takes it only if this is still the last turn. */
+  | { readonly kind: 'message'; readonly afterTurn?: number }
+  | { readonly kind: 'answer'; readonly answer: AnswerContext };
+
+/** A message that stops a response, as long as the Agent is still at this revision. */
+export interface InterruptRequest {
+  readonly kind: 'interrupt';
+  readonly responseId: string;
+  readonly turn: number;
+  readonly revision: number;
+}
+
 /** What a message needs besides its text to be sent again as the identical request. */
 export type MessageRequest =
-  | { readonly kind: 'message'; readonly afterTurn?: number }
-  | { readonly kind: 'answer'; readonly answer: AnswerContext }
+  | OrdinaryRequest
+  | InterruptRequest
   /** Only a tab of an older version steers. The message it saved still needs an end. */
-  | {
-      readonly kind: 'interrupt' | 'steer';
-      readonly responseId: string;
-      readonly turn: number;
-      readonly revision: number;
-    };
+  | (Omit<InterruptRequest, 'kind'> & { readonly kind: 'steer' });
 
 /** Where the tab stood at the press. The key alone does not prove that a message is new. */
 export interface SentFrom {

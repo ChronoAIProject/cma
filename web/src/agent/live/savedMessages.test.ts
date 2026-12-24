@@ -179,9 +179,11 @@ it.each(lost)('takes over an unanswered %s from before the update, once', (...gi
 it.each(lost)(
   'unlocks a tab that an earlier version locked with an unanswered %s, and never sends it',
   async (...given) => {
-    const [, newProtocol, send] = given;
+    const [, newProtocol, send, { kind }] = given;
     send(earlierVersion(newProtocol));
     let input: Input = restoredInput(open().read());
+    // The server has no question about the other two.
+    const lookUp = kind === 'message' || kind === 'answer' ? ['look up'] : [];
     const requests: string[] = [];
     const report = (event: InputEvent) => void (input = changeInput(input, event, 0));
     const owner = {
@@ -209,7 +211,7 @@ it.each(lost)(
     expect(composer(input, 0)).toEqual({ canSend: true });
 
     await checkMessage(owner, server, 'old-key');
-    expect(requests).toEqual(['look up']);
+    expect(requests).toEqual(lookUp);
     expect(composer(input, 0)).toEqual({ canSend: true });
     expect(view()).toMatchObject({
       status: 'Awaiting confirmation',
@@ -218,7 +220,7 @@ it.each(lost)(
 
     // Nobody knows where that version stood, so not even a press sends it a second time.
     await continueMessage(owner, server, 'old-key');
-    expect(requests).toEqual(['look up', 'look up', 'read']);
+    expect(requests).toEqual([...lookUp, ...lookUp, 'read']);
     expect(composer(input, 0)).toEqual({ canSend: true });
     expect(input.messages[0]!.text).toBe(text);
     expect(view()).toMatchObject({
