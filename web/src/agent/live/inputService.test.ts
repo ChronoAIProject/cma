@@ -1,3 +1,4 @@
+import { createClient } from '@cma/client';
 import { expect, it } from 'vitest';
 import { inputService } from './inputService.fixture';
 
@@ -51,4 +52,56 @@ it('the transcript has no message without a turn', async () => {
   service.admitElsewhere('Waiting');
   const read = await service.connect().readAgentTranscript('agt_1');
   expect(read).toEqual({ agentId: 'agt_1', throughSeq: 0, turns: [] });
+});
+
+const agent = 'agt_1';
+const responses = (service: Service) => createClient({ fetch: service.fetch }).responsesV2;
+
+it('gives a list in pages of four, in the order in which the messages were admitted', async () => {
+  const service = inputService();
+  const names = ['1', '2', '3', '4', '5', '6', '7', '8', '9'];
+  const commands = names.map((text) => service.admitElsewhere(text));
+  const reads = (path: string) =>
+    service.requests.filter(({ request }) => request.endsWith(path)).length;
+  const { data } = await responses(service).listQueuedInputs(agent);
+  expect([data.map(({ text }) => text), reads('/queued-inputs')]).toEqual([names, 3]);
+
+  for (const command of commands.slice(1, 6)) service.park(command);
+  const first = await responses(service).listCommandReviews(agent);
+  const rows = first!.data.map((row) => [row.command_id, row.status, row.delivery]);
+  expect(rows).toEqual([2, 3, 4, 5].map((n) => [`cmd_${n}`, 'in_progress', 'dispatch_fenced']));
+  const second = await responses(service).listCommandReviews(agent, { after: first!.next_after! });
+  expect(second).toMatchObject({ data: [{ command_id: 'cmd_6' }], next_after: null });
+  expect(await responses(service).readCommand('cmd_6')).toMatchObject({ review_required: true });
+});
+
+it('says for certain that a change came too late only if its message has changed since', async () => {
+  const service = inputService();
+  const command = service.admitElsewhere('Hello');
+  const change = (key: string, revision: number, text = 'Better') =>
+    responses(service).editQueuedInput(
+      agent,
+      'resp_1',
+      { source_command_id: 'cmd_1', expected_command_revision: revision, text },
+      { idempotencyKey: key },
+    );
+  const remove = (key: string, revision: number) =>
+    responses(service).cancelQueuedResponse(
+      agent,
+      'resp_1',
+      { source_command_id: 'cmd_1', expected_command_revision: revision },
+      { idempotencyKey: key },
+    );
+  const read = command.revision;
+  service.start(command);
+  await expect(change('edit-1', read)).rejects.toMatchObject({ code: 'queued_input_not_admitted' });
+  await expect(remove('removal-1', read)).rejects.toMatchObject({
+    code: 'queued_response_cancellation_not_admitted',
+  });
+  await expect(change('edit-2', command.revision)).rejects.toMatchObject({
+    code: 'queued_input_conflict',
+  });
+  await expect(remove('removal-2', command.revision)).rejects.toMatchObject({
+    code: 'queued_response_cancellation_conflict',
+  });
 });

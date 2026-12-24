@@ -58,6 +58,8 @@ const change = {
     'A removed message leaves the conversation at once. Today it stays there as "Queued" until a reload if another message waits.',
   editOver:
     'The message has ended, so its edit cannot be sent any more. The page says what became of the message and keeps the text of the edit.',
+  forgotten:
+    'The server does not know the message any more, so asking again cannot help. The page says that it could not be confirmed, and the person decides what to do with the text.',
   notApplied: 'The server refused the removal, so the page says that the message was not removed.',
   sharedPage:
     'The page of a shared Agent keeps one key for each press and says what the server answered. It gets this in a change of its own.',
@@ -132,6 +134,13 @@ const removed = (answer: () => Answer) => async (stage: Stage) => {
   await withQueued(stage);
   stage.service.state.changes.push(answer());
   await stage.press('Remove queued message 1');
+};
+/** The second message leaves the queue, and every question about it gets this answer. */
+const withoutStatus = (answer: () => Response) => async (stage: Stage) => {
+  await withQueued(stage);
+  stage.service.expire(stage.service.admitted[1]!);
+  stage.service.state.status = () => Promise.resolve(answer());
+  await stage.wait(60_000);
 };
 const interrupted = (answer: () => Answer) => async (stage: Stage) => {
   await whileRunning(stage);
@@ -1328,6 +1337,102 @@ const situations: Record<string, Situation> = {
       ],
     },
     next: 'keep',
+  },
+
+  // The server stopped with a message that it had handed to the Agent, until somebody looks at it.
+  'a message that runs needs a review': {
+    arrange: async (stage) => {
+      await whileRunning(stage);
+      stage.service.park(stage.service.admitted[0]!);
+      await stage.wait(60_000);
+    },
+    sees: {
+      send: 'Stop response',
+      messages: ['First'],
+      queue: ['FirstNeeds review'],
+      actions: ['Refresh status'],
+    },
+    sent: ['send "First", key-1'],
+    received: ['First (parked)'],
+    another: 'Queue message',
+    reloaded: {
+      send: 'Stop response',
+      messages: ['First'],
+      queue: ['FirstNeeds review'],
+      actions: ['Refresh status'],
+    },
+    presses: { 'Refresh status': [] },
+    next: 'keep',
+  },
+  'a message needs a review before the conversation shows it': {
+    arrange: async (stage) => {
+      await stage.send('Hello');
+      stage.service.park(stage.service.admitted[0]!);
+      await stage.wait(60_000);
+    },
+    sees: { queue: ['HelloNeeds review'], actions: ['Refresh status'] },
+    sent: ['send "Hello", key-1'],
+    received: ['Hello (parked)'],
+    another: 'Send message',
+    reloaded: { queue: ['HelloNeeds review'], actions: ['Refresh status'] },
+    presses: { 'Refresh status': [] },
+    next: 'keep',
+  },
+  'a message from another tab needs a review': {
+    open: {
+      before: (service) => service.park(service.admitElsewhere('From another tab')),
+    },
+    sees: { queue: ['Previously submitted messageNeeds review'], actions: ['Refresh status'] },
+    received: ['From another tab (parked)'],
+    another: 'Send message',
+    reloaded: {
+      queue: ['Previously submitted messageNeeds review'],
+      actions: ['Refresh status'],
+    },
+    presses: { 'Refresh status': [] },
+    next: 'keep',
+  },
+
+  // The status of a message that waits no longer cannot be read.
+  'the status of a message cannot be read': {
+    arrange: withoutStatus(() => refusal(503, 'response_unavailable')),
+    sees: {
+      send: 'Stop response',
+      messages: ['First'],
+      queue: ['SecondMessage status could not be confirmed. Refresh status.'],
+      actions: ['Refresh status'],
+    },
+    sent: ['send "First", key-1', 'send "Second", key-2'],
+    received: ['First (running)', 'Second (expired)'],
+    another: 'Queue message',
+    reloaded: {
+      send: 'Stop response',
+      messages: ['First'],
+      queue: ['SecondMessage status could not be confirmed. Refresh status.'],
+      actions: ['Refresh status'],
+    },
+    presses: { 'Refresh status': [] },
+    next: 'keep',
+  },
+  'the server does not know a message any more': {
+    arrange: withoutStatus(() => refusal(404, 'response_not_found')),
+    sees: {
+      send: 'Stop response',
+      messages: ['First'],
+      queue: ['SecondMessage status could not be confirmed. Refresh status.'],
+      actions: ['Refresh status'],
+    },
+    sent: ['send "First", key-1', 'send "Second", key-2'],
+    received: ['First (running)', 'Second (expired)'],
+    another: 'Queue message',
+    reloaded: {
+      send: 'Stop response',
+      messages: ['First'],
+      queue: ['SecondMessage status could not be confirmed. Refresh status.'],
+      actions: ['Refresh status'],
+    },
+    presses: { 'Refresh status': [] },
+    next: change.forgotten,
   },
 
   // Interrupt and send.

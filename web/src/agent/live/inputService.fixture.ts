@@ -20,7 +20,15 @@ export const VIEWER = 'alice';
 export const STARTED_AT = Date.parse(at);
 
 type CommandState =
-  'queued' | 'running' | 'completed' | 'cancelled' | 'expired' | 'revoked' | 'lost';
+  | 'queued'
+  | 'running'
+  /** It was handed to the Agent, and the server stopped with it until somebody has looked at it. */
+  | 'parked'
+  | 'completed'
+  | 'cancelled'
+  | 'expired'
+  | 'revoked'
+  | 'lost';
 
 /** One message the service admitted. Within one sign-in a key names one of these. */
 interface Admitted {
@@ -28,8 +36,11 @@ interface Admitted {
   readonly signIn: number;
   readonly agent: string;
   readonly key: string;
+  /** Its request had this text. An edit changes `text` only. */
+  readonly sent: string;
   text: string;
   state: CommandState;
+  /** Raised by every change, also by a start or an end. */
   revision: number;
   turn?: number;
 }
@@ -66,6 +77,17 @@ async function problem(refused: Response) {
 
 const never = () => new Promise<Response>(() => {});
 const lost = () => Promise.reject(new TypeError('connection closed'));
+
+/** Both lists of the server have at most this many rows on a page, and by default as many. */
+const PAGE = 4;
+
+/** The rows after the given admission order, and the order of the last one if there are more. */
+function page(rows: readonly Admitted[], url: URL) {
+  const after = Number(url.searchParams.get('after') ?? 0);
+  const left = rows.filter(({ number }) => number > after);
+  const data = left.slice(0, Number(url.searchParams.get('limit') ?? PAGE));
+  return { data, next: left.length > data.length ? data.at(-1)!.number : null };
+}
 
 const answerTo = ({ text }: Admitted) => `Answer to ${text}`;
 
@@ -236,6 +258,8 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
     shared: false,
     /** Answers to an edit or a removal of a queued message, before the ordinary one. */
     changes: [] as Answer[],
+    /** Answers to the question about a command in place of the ordinary one, as long as it is set. */
+    status: undefined as (() => Promise<Response>) | undefined,
     /** Answers to "was this key admitted?", before the ordinary one. */
     lookups: [] as (() => Promise<Response>)[],
     interruptions: [] as Answer[],
@@ -269,6 +293,7 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
       signIn: state.signIn,
       agent,
       key,
+      sent: text,
       text,
       state: 'queued',
       revision: 1,
@@ -276,9 +301,14 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
     admitted.push(command);
     return command;
   };
+  const become = (command: Admitted, next: CommandState) => {
+    command.state = next;
+    command.revision += 1;
+  };
   const status = (command: Admitted) => {
     const observed = ['running', 'completed', 'lost'].includes(command.state);
     const lostRun = command.state === 'lost';
+    const parked = command.state === 'parked';
     const base = commandStatus(id('resp', command), command.turn ?? 1);
     return {
       ...base,
@@ -289,14 +319,22 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
         agent_order: command.number,
       },
       status:
-        command.state === 'running'
+        command.state === 'running' || parked
           ? 'in_progress'
           : command.state === 'expired' || command.state === 'revoked' || lostRun
             ? 'failed'
             : command.state,
-      turn_sequence: observed ? command.turn! : null,
+      turn_sequence: command.turn ?? null,
       observed_cursor: observed ? 1 : null,
-      delivery: lostRun ? 'runtime_lost' : observed ? 'execution_observed' : null,
+      delivery: lostRun
+        ? 'runtime_lost'
+        : observed
+          ? 'execution_observed'
+          : parked
+            ? 'dispatch_fenced'
+            : null,
+      // Only the owner learns this. A visitor cannot read the status at all.
+      review_required: parked,
       failure:
         command.state === 'expired'
           ? 'queue_timeout'
@@ -318,7 +356,7 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
   const message = (agent: string, key: string, body: { input: string }) => {
     const answer = answers.shift() ?? ordinary;
     const known = byKey(key);
-    if (known && known.text !== body.input && known.revision === 1)
+    if (known && known.sent !== body.input)
       return Promise.resolve(refusal(422, 'agent_command_key_conflict'));
     const command = answer.admitted ? admit(agent, key, body.input) : known;
     return hear(
@@ -340,7 +378,7 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
   const sharedMessage = (key: string, body: { text: string }) => {
     const answer = answers.shift() ?? ordinary;
     const known = admitted.find((command) => command.key === key);
-    if (known && known.text !== body.text) return problem(refusal(422, 'idempotency_key_reused'));
+    if (known && known.sent !== body.text) return problem(refusal(422, 'idempotency_key_reused'));
     if (answer.admitted && !known) admit('agt_1', key, body.text);
     const heard = answer.heard instanceof Response ? problem(answer.heard) : answer.heard;
     return hear({ ...answer, heard }, () => json({ queued: true }, 202));
@@ -375,22 +413,15 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
   ) => {
     const answer = state.changes.shift() ?? ordinary;
     const command = admitted.find((row) => id('resp', row) === target)!;
-    const applicable =
-      command.state === 'queued' && command.revision === body.expected_command_revision;
     if (answer.admitted && !controls.has(key)) {
-      if (!applicable)
-        return Promise.resolve(
-          refusal(
-            409,
-            kind === 'edit'
-              ? 'queued_input_not_admitted'
-              : 'queued_response_cancellation_not_admitted',
-          ),
-        );
-      if (kind === 'edit') {
-        command.text = body.text!;
-        command.revision += 1;
-      } else command.state = 'cancelled';
+      const names = kind === 'edit' ? 'queued_input' : 'queued_response_cancellation';
+      // The message has changed since, so this request can never be admitted any more.
+      if (body.expected_command_revision < command.revision)
+        return Promise.resolve(refusal(409, `${names}_not_admitted`));
+      // It waits no longer. This answer leaves open what became of an earlier attempt.
+      if (command.state !== 'queued') return Promise.resolve(refusal(409, `${names}_conflict`));
+      if (kind === 'edit') command.text = body.text!;
+      become(command, kind === 'edit' ? 'queued' : 'cancelled');
       const receipt = queuedReceipt(target, body);
       controls.set(
         key,
@@ -468,6 +499,7 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
     }
     const command = /^\/api\/v2\/commands\/cmd_(\w+)$/.exec(url.pathname)?.[1];
     if (command !== undefined) {
+      if (state.status) return state.status();
       const known = admitted.find(({ number }) => String(number) === command);
       return json(known ? status(known) : { ...commandStatus(null, 1, true), ...state.control });
     }
@@ -479,27 +511,38 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
     if (path === 'events/head') return refusal(503, 'agent_read_unavailable');
     if (path === 'events')
       return history(agent).open(Number(url.searchParams.get('after_cursor')?.split('.').at(-1)));
-    if (path === 'command-reviews')
+    const ofAgent = (wanted: CommandState) =>
+      admitted.filter((row) => row.agent === agent && row.state === wanted);
+    if (path === 'command-reviews') {
+      if (state.viewer !== state.owner) return refusal(404, 'response_not_found');
+      const { data, next } = page(ofAgent('parked'), url);
       return json({
         object: 'cma.agent.command_reviews',
         agent_id: agent,
-        data: [],
-        next_after: null,
+        data: data.map((row) => ({
+          command_id: id('cmd', row),
+          response_id: id('resp', row),
+          status: status(row).status,
+          delivery: status(row).delivery,
+          review_required: true,
+        })),
+        next_after: next === null ? null : String(next),
       });
-    if (path === 'queued-inputs')
+    }
+    if (path === 'queued-inputs') {
+      const { data, next } = page(ofAgent('queued'), url);
       return json({
         object: 'cma.agent.queued_inputs',
         agent_id: agent,
-        next_after: null,
-        data: admitted
-          .filter((row) => row.agent === agent && row.state === 'queued')
-          .map((row) => ({
-            response: status(row),
-            command_revision: row.revision,
-            text: row.text,
-            editable: true,
-          })),
+        next_after: next,
+        data: data.map((row) => ({
+          response: status(row),
+          command_revision: row.revision,
+          text: row.text,
+          editable: true,
+        })),
       });
+    }
     if (path === 'responses' && post) return message(agent, key, body);
     if (path === 'responses/receipt') {
       const planned = state.lookups.shift();
@@ -644,7 +687,8 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
       const events = history(command.agent);
       // A turn is numbered by its own row in the log.
       const turn = events.items.length + 1;
-      Object.assign(command, { state: 'running', turn });
+      become(command, 'running');
+      command.turn = turn;
       events.add(
         { type: 'turn_started', turn_sequence: turn },
         {
@@ -661,19 +705,26 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
       if (state.shared) toSharedPage(command, 'user', command.text);
     },
     finish(command: Admitted, type: 'turn_completed' | 'turn_cancelled' = 'turn_completed') {
-      command.state = 'completed';
+      become(command, 'completed');
       const events = history(command.agent);
       if (type === 'turn_completed')
         events.add({ type: 'message', role: 'assistant', content: answerTo(command) });
       events.add({ type, turn_sequence: command.turn });
       if (state.shared) toSharedPage(command, 'assistant', answerTo(command));
     },
-    expire(command: Admitted) {
-      command.state = 'expired';
+    expire: (command: Admitted) => become(command, 'expired'),
+    /** Before its turn is in the conversation, or during its turn. Nothing says so there. */
+    park(command: Admitted) {
+      become(command, 'parked');
+      // The turn gets its number when the message is handed over.
+      command.turn ??= history(command.agent).items.length + 1;
     },
-    /** The runtime went away during the answer. Nobody knows what the message did. */
+    /**
+     * The runtime went away after the message was handed to it. The conversation says only that
+     * the turn was interrupted. Nobody knows how far the Agent came with it.
+     */
     lose(command: Admitted) {
-      command.state = 'lost';
+      become(command, 'lost');
       history(command.agent).add({ type: 'turn_cancelled', turn_sequence: command.turn });
     },
     /**
@@ -682,7 +733,7 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
      */
     signInAgain() {
       state.signIn += 1;
-      for (const command of admitted) if (command.state === 'queued') command.state = 'revoked';
+      for (const command of admitted) if (command.state === 'queued') become(command, 'revoked');
     },
     /** What reached the Agent, in order. */
     received: () => admitted.map(({ text, state: current }) => `${text} (${current})`),
