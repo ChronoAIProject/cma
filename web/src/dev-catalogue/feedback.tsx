@@ -201,14 +201,15 @@ function CommandFeedbackExample() {
           }}
         />
       </Sample>
-      <Sample state="Not found, so the same request can be sent again">
+      <Sample state="One look found nothing, so a person can also start again">
         <CommandFeedback
           command={{
             subject: 'sample request',
             state: 'uncertain',
             message:
-              'There is no sign yet that the sample was created. Trying again repeats the same request, so this cannot happen twice.',
+              'There is no sign yet that the sample was created. Trying again repeats the same request, so this cannot happen twice. Look at the list of samples before you start again. The result can take a few minutes to appear.',
             repeat: () => undefined,
+            restart: () => undefined,
           }}
         />
       </Sample>
@@ -218,7 +219,7 @@ function CommandFeedbackExample() {
             subject: 'sample record',
             state: 'uncertain',
             message:
-              'CMA forgets a request after 24 hours, so it is not clear whether the sample was created. Look at the list of samples before you start again.',
+              'CMA can no longer tell what became of this request, so it is not clear whether the sample was created. Look at the list of samples before you start again. The result can take a few minutes to appear.',
             restart: () => undefined,
           }}
         />

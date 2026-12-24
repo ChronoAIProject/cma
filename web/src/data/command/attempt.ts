@@ -15,7 +15,7 @@ import {
   retrySentence,
 } from '../../vocabulary/limits';
 import { fundingSentence } from '../fundingActionMessage';
-import { cannotLook, commandAnswer, endedWithError, settlesNothing } from './commandAnswer';
+import { commandAnswer, endedWithError } from './commandAnswer';
 import type { CommandSpec, Kept } from './spec';
 
 /** The refusal was about billing. Its text holds only while the page has the same billing state. */
@@ -45,12 +45,21 @@ export interface Uncertain {
   readonly billing?: Billing;
   readonly retryAt?: number;
   /**
-   * `check` only looks. `repeat` sends the same request with the same key. If neither can tell
-   * any more, a person looks for the result and then decides to `restart`.
+   * This cannot do the work twice. `check` only looks. `repeat` sends the same request with the
+   * same key. It is missing if neither can tell anything any more.
    */
-  readonly next: 'check' | 'repeat' | 'restart';
-  /** Another request cannot bring more. This is the answer if a lookup finds no result. */
-  readonly otherwise?: Refused | Uncertain;
+  readonly safe?: 'check' | 'repeat';
+  /**
+   * A person can also give up the question. That is possible as soon as one attempt to settle it
+   * brought no result, whatever the reason was. The page cannot know which answers pass by
+   * themselves, so it does not guess, and the safe action stays beside it.
+   */
+  readonly restart: boolean;
+  /**
+   * The same request can bring nothing more: the server knows its key from another request, or
+   * has stored this error for it. The error is the result if a look finds nothing.
+   */
+  readonly ended?: 'taken' | Refused;
 }
 
 export type Answer<T> = { readonly state: 'done'; readonly value: T } | Refused | Uncertain;
@@ -81,12 +90,13 @@ const KEY_LIFETIME_MS = 24 * 60 * 60_000;
 const NOTHING_CHANGED =
   'CMA did not accept this, and nothing changed. Review your choices and try again.';
 const FIELD_REFUSED = 'CMA did not accept this value. Change it and try again.';
+const KEY_TAKEN = 'CMA can no longer tell what became of this request';
 const SAFE_REPEAT = 'Trying again repeats the same request, so this cannot happen twice.';
 
 /** A button that waits always has a visible sentence that names the time. */
-function withTime(text: string, retryAt: number | undefined, next?: Uncertain['next']): string {
+function withTime(text: string, retryAt: number | undefined, safe?: Uncertain['safe']): string {
   if (retryAt === undefined) return text;
-  const time = next === 'check' ? recheckSentence(retryAt) : retrySentence(retryAt);
+  const time = safe === 'check' ? recheckSentence(retryAt) : retrySentence(retryAt);
   return text.includes(time) ? text : `${text} ${time}`;
 }
 
@@ -110,7 +120,7 @@ export async function send<Input, T>(
 ): Promise<{ readonly answer: Answer<T>; readonly error?: unknown }> {
   const { spec, client, target, signal } = place;
   const repeated = sent.question !== undefined;
-  if (repeated && forgotten(spec, sent)) return { answer: undecided(spec, FORGOTTEN) };
+  if (repeated && forgotten(spec, sent)) return { answer: await lookUp(place, sent) };
   let error: unknown;
   try {
     const value = await spec.send(client, target, sent.input, { key: sent.key, signal });
@@ -138,35 +148,21 @@ export async function send<Input, T>(
   };
   const proof = commandAnswer(error, repeated ? 'unanswered' : 'none', spec.codes);
   if (proof === 'refused') return { answer: refusal, error };
-  const stored = spec.keyLasts === '24 hours';
-  // The same request cannot bring more than this answer. Only a look can.
-  let last: Refused | Uncertain | undefined;
-  if (proof === 'key-taken') last = undecided(spec, KEY_TAKEN);
-  else if (stored && endedWithError(error, spec.codes)) last = refusal;
-  else if (repeated && retryAt === undefined && settlesNothing(error, stored))
-    last = stillOpen(spec, error.status < 500 ? (why ?? REFUSED) : FAILED);
-  if (last)
-    return {
-      answer: spec.settle.by === 'lookup' ? await lookUp(place, sent, last) : last,
-      error,
-    };
+  const isStored = spec.keyLasts === '24 hours' && endedWithError(error, spec.codes);
+  const ended = proof === 'key-taken' ? 'taken' : isStored ? refusal : undefined;
+  if (ended && spec.settle.by === 'lookup')
+    return { answer: await lookUp(place, sent, ended), error };
 
-  // This request was refused before the server looked for the first one, which may have succeeded.
-  if (repeated && commandAnswer(error, 'none', spec.codes) === 'refused') {
-    const open = ` It is still not clear whether ${spec.outcome}. ${SAFE_REPEAT}`;
-    const message = withTime(`${why ?? REFUSED}${open}`, retryAt, 'repeat');
-    const answer = { state: 'uncertain', message, retryAt, next: 'repeat' } as const;
-    return { answer: { ...answer, billing: billing(open) }, error };
-  }
-  return { answer: unanswered(spec, causeOf(error), retryAt), error };
+  const working = code === 'idempotency_in_flight';
+  // CMA says why it refused this request. That says nothing about the first one.
+  const isExplained =
+    repeated && !ended && !working && error instanceof ApiError && code && error.status < 500;
+  const still = ` It is still not clear whether ${spec.outcome}.`;
+  const known = isExplained
+    ? { known: `${why ?? 'CMA did not accept this request.'}${still}`, billing: billing(still) }
+    : { known: unclear(spec, ended ? KEY_TAKEN : causeOf(error)) };
+  return { answer: ask(spec, sent, { ...known, retryAt, ended, working }), error };
 }
-
-const REFUSED = 'CMA did not accept this request.';
-const FAILED = 'CMA answered with an error.';
-const KEY_TAKEN = 'CMA can no longer tell what became of this request';
-const FORGOTTEN = 'CMA forgets a request after 24 hours';
-const UNREADABLE = 'This browser cannot read its record of an earlier request';
-const NO_STATUS = 'The status cannot be read';
 
 function causeOf(error: unknown): string {
   if (error instanceof ApiError) {
@@ -181,74 +177,99 @@ function causeOf(error: unknown): string {
   return 'No answer arrived';
 }
 
-type Outcome = Pick<AnyCommand<never, unknown>, 'outcome' | 'settle' | 'shownIn'>;
+type Outcome = Pick<AnyCommand<never, unknown>, 'outcome' | 'settle' | 'shownIn' | 'keyLasts'>;
 
-function unanswered({ outcome, settle }: Outcome, cause: string, retryAt?: number): Uncertain {
-  const next = settle.by === 'lookup' ? 'check' : 'repeat';
-  const advice = next === 'check' ? 'Check the status before you try again.' : SAFE_REPEAT;
-  const text = `${cause}, so it is not clear whether ${outcome}. ${advice}`;
-  return { state: 'uncertain', message: withTime(text, retryAt, next), retryAt, next };
+const unclear = ({ outcome }: Outcome, cause: string) =>
+  `${cause}, so it is not clear whether ${outcome}.`;
+const lookFirst = ({ shownIn }: Outcome) =>
+  `Look at ${shownIn} before you start again. The result can take a few minutes to appear.`;
+
+interface Known {
+  /** What the page knows, in one sentence or two. */
+  readonly known: string;
+  readonly billing?: Billing;
+  readonly retryAt?: number;
+  readonly ended?: Uncertain['ended'];
+  /** The page has just looked. */
+  readonly looked?: boolean;
+  /**
+   * The server says that it is still working on the command, so the only button repeats the
+   * request. This ends by itself, even if the server's process has died: `EXECUTION_LEASE` in
+   * `rest/idempotency.rs` is two minutes, and nothing extends it. From then on `reserve_with_expiry`
+   * in `store/operation.rs` answers `idempotency_recovery_required`.
+   */
+  readonly working?: boolean;
 }
 
-/** Neither a look nor the same request can tell any more. Only a person can end this question. */
-function undecided(spec: Outcome, cause: string): Uncertain {
-  return forPerson(spec, `${cause}, so it is not clear whether ${spec.outcome}.`);
-}
-
-/** CMA answered the repeated request, but that says nothing about the first one. */
-function stillOpen(spec: Outcome, why: string): Uncertain {
-  return forPerson(spec, `${why} It is still not clear whether ${spec.outcome}.`);
-}
-
-function forPerson({ shownIn }: Outcome, text: string): Uncertain {
-  const message = `${text} Look at ${shownIn} before you start again.`;
-  return { state: 'uncertain', message, next: 'restart' };
+/** The only place that decides what a person can do about an open question. */
+function ask(
+  spec: Outcome,
+  sent: Sent<unknown>,
+  { known, billing, retryAt, ended, looked = false, working = false }: Known,
+): Uncertain {
+  const canLook = spec.settle.by === 'lookup';
+  const canRepeat = spec.keyLasts !== 'never' && !ended && !forgotten(spec, sent);
+  // After a look, the same request can tell more. After a request, a look can.
+  const repeats = canRepeat && (looked || working || !canLook);
+  const safe = repeats ? 'repeat' : canLook ? 'check' : undefined;
+  const restart = !safe || looked || (sent.question !== undefined && !working);
+  const advice = [
+    safe === 'repeat' ? SAFE_REPEAT : '',
+    restart ? lookFirst(spec) : safe === 'check' ? 'Check the status before you try again.' : '',
+  ];
+  const time = safe && retryAt;
+  const say = (text: string) => withTime([text, ...advice].filter(Boolean).join(' '), time, safe);
+  return {
+    state: 'uncertain',
+    message: say(known),
+    billing: billing && { ...billing, message: say(billing.message) },
+    retryAt: time,
+    safe,
+    restart,
+    ended,
+  };
 }
 
 /** The same key would now be a new command. */
-function forgotten<Input, T>({ keyLasts }: AnyCommand<Input, T>, { sentAt }: Kept<Input>) {
+function forgotten({ keyLasts }: Outcome, { sentAt }: Kept<unknown>) {
   return keyLasts === '24 hours' && Date.now() - sentAt >= KEY_LIFETIME_MS - CLOCK_DIFFERENCE_MS;
 }
 
 /** A page that loaded again knows that the command was given, but not whether an answer came. */
-export function interrupted(spec: Outcome): Uncertain {
-  return unanswered(spec, 'The page was closed before the result was known');
+export function interrupted(spec: Outcome, kept: Kept<unknown>): Uncertain {
+  const known = unclear(spec, 'The page was closed before the result was known');
+  return ask(spec, kept, { known });
 }
 
-/** An answer came, but the account that asked for it is no longer there to receive it. */
-export function unreceived(spec: Outcome): Uncertain {
-  return unanswered(spec, 'The account changed before the answer could be shown');
+/** An answer came, but the account that asked for it, or its rights, are no longer the same. */
+export function unreceived(spec: Outcome, sent: Sent<unknown>): Uncertain {
+  const known = unclear(spec, 'Your access changed before the answer could be shown');
+  return ask(spec, sent, { known });
 }
 
-/** There is a record of a command, but nothing can be learned from it. */
+/** There is a record of a command, but it does not say which one. Only a person can look. */
 export function unreadable(spec: Outcome): Uncertain {
-  return undecided(spec, UNREADABLE);
+  const known = unclear(spec, 'This browser cannot read its record of an earlier request');
+  return { state: 'uncertain', message: `${known} ${lookFirst(spec)}`, restart: true };
 }
 
 /** Reads what became of the command. This never sends it. */
 export async function lookUp<Input, T>(
   { spec, client, target, signal }: Place<Input, T>,
   sent: Sent<Input>,
-  otherwise?: Refused | Uncertain,
+  ended?: Uncertain['ended'],
 ): Promise<Answer<T>> {
-  const { settle, outcome, keyLasts } = spec;
+  const { settle, outcome } = spec;
   if (settle.by !== 'lookup') throw new Error(`${spec.name} has no lookup.`);
   try {
     const since = sent.sentAt - CLOCK_DIFFERENCE_MS;
     const found = await settle.find(client, target, sent.input, { since, signal });
     if (found) return { state: 'done', value: found.value };
   } catch (error) {
-    if (cannotLook(error)) return undecided(spec, NO_STATUS);
-    if (forgotten(spec, sent)) return undecided(spec, FORGOTTEN);
+    const known = unclear(spec, 'The status could not be read');
     const retryAt = retryDeadline(serverDelay(error));
-    const text = `The status could not be read, so it is not clear whether ${outcome}.`;
-    const message = withTime(text, retryAt, 'check');
-    return { state: 'uncertain', message, retryAt, next: 'check', otherwise };
+    return ask(spec, sent, { known, retryAt, ended, looked: true });
   }
-  if (otherwise) return otherwise;
-  if (forgotten(spec, sent)) return undecided(spec, FORGOTTEN);
-  const none = `There is no sign yet that ${outcome}.`;
-  // The first request can still arrive. Without a key, another one would be a second command.
-  if (keyLasts === 'never') return forPerson(spec, none);
-  return { state: 'uncertain', message: `${none} ${SAFE_REPEAT}`, next: 'repeat' };
+  if (ended && ended !== 'taken') return ended;
+  return ask(spec, sent, { known: `There is no sign yet that ${outcome}.`, ended, looked: true });
 }

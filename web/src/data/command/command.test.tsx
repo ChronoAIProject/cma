@@ -81,6 +81,9 @@ const paidNote = defineCommand({
 });
 
 const SAFE = 'Trying again repeats the same request, so this cannot happen twice.';
+const LOOK_FIRST =
+  'Look at the notes of this document before you start again. The result can take a few minutes to appear.';
+const anyButton = expect.any(Function) as unknown;
 const lost = () => new TransportError('No answer');
 const problem = (status: number, code?: string, retryAfterMs?: number) =>
   new ApiError(status, 'Server detail', code, undefined, retryAfterMs);
@@ -179,22 +182,13 @@ it('looks for a lost result without sending anything', async () => {
   expect(note.now.run).toBeUndefined();
 
   await act(() => vi.advanceTimersByTimeAsync(500_000));
-  find.mockRejectedValueOnce(lost()).mockResolvedValueOnce({ id: 'note-1' });
-  await note.check();
-  expect(note.now).toMatchObject({
-    state: 'uncertain',
-    message: 'The status could not be read, so it is not clear whether the note was added.',
-    check: expect.any(Function),
-  });
+  find.mockResolvedValueOnce({ id: 'note-1' });
   await note.check();
   expect(note.now).toMatchObject({ state: 'done', message: 'The note was added.' });
   expect(onDone).toHaveBeenCalledExactlyOnceWith({ id: 'note-1' }, 'Hello', true);
   expect(send).toHaveBeenCalledOnce();
   // The time is that of the command, less the difference between two clocks.
-  expect(find.mock.calls).toEqual([
-    ['doc-1', 'Hello', 940_000],
-    ['doc-1', 'Hello', 940_000],
-  ]);
+  expect(find.mock.calls).toEqual([['doc-1', 'Hello', 940_000]]);
 });
 
 it('offers the same request again after a look found nothing', async () => {
@@ -206,8 +200,9 @@ it('offers the same request again after a look found nothing', async () => {
     subject: 'Note',
     state: 'uncertain',
     input: 'Hello',
-    message: `There is no sign yet that the note was added. ${SAFE}`,
+    message: `There is no sign yet that the note was added. ${SAFE} ${LOOK_FIRST}`,
     repeat: expect.any(Function),
+    restart: expect.any(Function),
     clear: expect.any(Function),
   });
   expect(send).toHaveBeenCalledOnce();
@@ -217,11 +212,12 @@ it('offers the same request again after a look found nothing', async () => {
   await note.repeat();
   expect(note.now).toMatchObject({
     state: 'uncertain',
-    message: `CMA had a problem on its side. Try again in a moment. It is still not clear whether the note was added. ${SAFE}`,
-    repeat: expect.any(Function),
+    message: `CMA answered with an error, so it is not clear whether the note was added. ${LOOK_FIRST}`,
+    check: expect.any(Function),
+    restart: expect.any(Function),
   });
   expect(find).toHaveBeenCalledOnce();
-  // The next answer gets lost too, so a look comes first again.
+  await note.check();
   send.mockRejectedValueOnce(lost());
   await note.repeat();
   expect(note.now).toMatchObject({ state: 'uncertain', check: expect.any(Function) });
@@ -252,6 +248,7 @@ it('repeats the same request at once if nothing shows its result', async () => {
   expect(note.now).toMatchObject({
     state: 'uncertain',
     message: `CMA is still working on this, so it is not clear whether the note was mailed. ${SAFE}`,
+    restart: undefined,
   });
   await note.repeat();
   expect(note.now).toMatchObject({ state: 'done', message: 'The note was mailed.' });
@@ -332,7 +329,7 @@ it.each([
   const busy = () => problem(503, 'temporarily_unavailable', 60_000);
   send.mockRejectedValueOnce(busy());
   // The look can be told to wait, too.
-  find.mockRejectedValueOnce(busy()).mockResolvedValueOnce({ id: 'note-1' });
+  find.mockRejectedValueOnce(busy());
   const calls = () => send.mock.calls.length + find.mock.calls.length;
   const press = (button: string) =>
     act(async () => fireEvent.click(screen.getByRole('button', { name: button })));
@@ -347,11 +344,14 @@ it.each([
   await press(name);
   expect(calls()).toBe(2);
   if (command === addNote) {
-    expect(screen.getByRole('alert')).toHaveTextContent(/Check again after .*12:02:00.*UTC\.$/);
-    await press(name);
+    expect(screen.getByRole('alert')).toHaveTextContent(/Try again after .*12:02:00.*UTC\.$/);
+    // This sends nothing, so it does not have to wait.
+    const restart = screen.getByRole('button', { name: 'Start again: Note' });
+    expect(restart).not.toHaveAttribute('aria-disabled');
+    await press('Try again: Note');
     expect(calls()).toBe(2);
     await act(() => vi.advanceTimersByTimeAsync(60_000));
-    await press(name);
+    await press('Try again: Note');
   }
   expect(screen.getByRole('status')).toHaveTextContent(/^The note was (added|mailed)\.$/);
 });
@@ -423,13 +423,15 @@ it('keeps the key after an error that the server did not store', async () => {
 });
 
 const undecided = (cause: string, outcome = 'the note was added') =>
-  `${cause}, so it is not clear whether ${outcome}. Look at the notes of this document before you start again.`;
+  `${cause}, so it is not clear whether ${outcome}. ${LOOK_FIRST}`;
 const KEY_TAKEN = 'CMA can no longer tell what became of this request';
 
+const NO_SIGN = `There is no sign yet that the note was added. ${LOOK_FIRST}`;
+
 it.each([
-  ['a look finds nothing', addNote, 'the note was added', 1],
-  ['nothing shows the result', mailNote, 'the note was mailed', 0],
-])('leaves it to a person if the key is taken and %s', async (_case, command, outcome, looks) => {
+  ['a look finds nothing', addNote, NO_SIGN, anyButton, 1],
+  ['nothing shows it', mailNote, undecided(KEY_TAKEN, 'the note was mailed'), undefined, 0],
+])('repeats nothing if the key is taken and %s', async (_case, command, message, check, looks) => {
   const note = open('doc-1', undefined, command);
   send.mockRejectedValueOnce(problem(409, 'idempotency_recovery_required'));
   await note.run('Hello');
@@ -438,7 +440,8 @@ it.each([
     subject: 'Note',
     state: 'uncertain',
     input: 'Hello',
-    message: undecided(KEY_TAKEN, outcome),
+    message,
+    check,
     restart: expect.any(Function),
     clear: expect.any(Function),
   });
@@ -469,7 +472,7 @@ it('finds the result of a key that is taken', async () => {
 it('does not repeat a request that the server has forgotten', async () => {
   const day = 24 * 60 * 60_000;
   vi.useFakeTimers({ now: 5 * day });
-  const forgotten = undecided('CMA forgets a request after 24 hours');
+  const onlyLooks = { check: anyButton, repeat: undefined, restart: anyButton };
   const note = open('doc-1', undefined, storedNote);
   send.mockRejectedValueOnce(lost());
   await note.run('Hello');
@@ -482,16 +485,20 @@ it('does not repeat a request that the server has forgotten', async () => {
   // The page stayed open. For the server, the same key is now a new command.
   vi.setSystemTime(6 * day);
   await note.repeat();
-  expect(note.now).toMatchObject({ message: forgotten, restart: expect.any(Function) });
+  expect(note.now).toMatchObject({ message: NO_SIGN, ...onlyLooks });
   expect(send).toHaveBeenCalledTimes(2);
 
-  // A look still finds an old result, and it ends the same way if there is none.
+  // A look can still find an old result, so this button stays even if one look fails.
   note.restart();
   send.mockRejectedValueOnce(lost());
   await note.run('Hello');
   vi.setSystemTime(8 * day);
+  find.mockRejectedValueOnce(lost());
   await note.check();
-  expect(note.now).toMatchObject({ message: forgotten, restart: expect.any(Function) });
+  expect(note.now).toMatchObject({
+    message: undecided('The status could not be read'),
+    ...onlyLooks,
+  });
   expect(send).toHaveBeenCalledTimes(3);
 
   // A key that the server never forgets stays good.
@@ -532,8 +539,7 @@ it('takes a refusal from before the look for the key for this attempt only', asy
   await note.repeat();
   expect(note.now).toMatchObject({
     state: 'uncertain',
-    message:
-      'CMA did not accept this request. It is still not clear whether the note was mailed. Look at the notes of this document before you start again.',
+    message: `CMA did not accept this request. It is still not clear whether the note was mailed. ${SAFE} ${LOOK_FIRST}`,
   });
   note.restart();
   await note.run('Hello');
@@ -545,15 +551,15 @@ it.each([
   ['no list names its code', () => problem(409, 'notes_locked')],
   ['it can come from before and after the look for the key', () => problem(403, 'forbidden')],
   ['the server gives no reason', () => problem(500, 'internal_error')],
-])('leaves it to a person if a repeated request is refused and %s', async (_case, refusal) => {
+])('keeps both ways open if a repeated request is refused and %s', async (_case, refusal) => {
   send.mockRejectedValueOnce(lost()).mockRejectedValueOnce(refusal());
   const note = open();
   await note.run('Hello');
   await note.check();
-  // Without a sign of the note, the same request would only bring the same answer.
   await note.repeat();
-  expect(find).toHaveBeenCalledTimes(2);
-  expect(note.now).toMatchObject({ state: 'uncertain', restart: expect.any(Function) });
+  expect(find).toHaveBeenCalledOnce();
+  const both = { check: anyButton, restart: anyButton };
+  expect(note.now).toMatchObject({ state: 'uncertain', ...both });
   expect(note.now.run).toBeUndefined();
   note.restart();
   await note.run('Hello');
@@ -569,6 +575,7 @@ it('finds the note although the repeated request is refused', async () => {
   await note.run('Hello');
   await note.check();
   await note.repeat();
+  await note.check();
   expect(note.now).toMatchObject({ state: 'done', message: 'The note was added.' });
 });
 
@@ -584,8 +591,9 @@ it.each([
   await note.run('Hello');
   await note.check();
   await note.repeat();
-  expect(note.now).toMatchObject({ state: 'uncertain', repeat: expect.any(Function) });
+  expect(note.now).toMatchObject({ state: 'uncertain', check: expect.any(Function) });
   expect(note.now.run).toBeUndefined();
+  await note.check();
   await note.repeat();
   expect(note.now.state).toBe('done');
   expect(new Set(keys()).size).toBe(1);
@@ -596,7 +604,8 @@ it.each([
   ['closed to this account', () => problem(403, 'forbidden')],
   ['deleted', () => problem(410)],
   ['unreadable', () => new ProtocolError('Not a list')],
-])('leaves it to a person if the place to look is %s', async (_case, failure) => {
+  ['out of reach', lost],
+])('offers the same request again if the place to look is %s', async (_case, failure) => {
   send.mockRejectedValueOnce(lost());
   find.mockRejectedValueOnce(failure());
   const note = open();
@@ -604,26 +613,12 @@ it.each([
   await note.check();
   expect(note.now).toMatchObject({
     state: 'uncertain',
-    message: undecided('The status cannot be read'),
+    message: `The status could not be read, so it is not clear whether the note was added. ${SAFE} ${LOOK_FIRST}`,
     restart: expect.any(Function),
   });
-});
-
-it('ends a look that keeps failing when the server has forgotten the key', async () => {
-  const day = 24 * 60 * 60_000;
-  vi.useFakeTimers({ now: day });
-  send.mockRejectedValueOnce(lost());
-  find.mockRejectedValue(problem(503, 'store_failed'));
-  const note = open('doc-1', undefined, storedNote);
-  await note.run('Hello');
-  await note.check();
-  expect(note.now).toMatchObject({ state: 'uncertain', check: expect.any(Function) });
-  vi.setSystemTime(2 * day);
-  await note.check();
-  expect(note.now).toMatchObject({
-    message: undecided('CMA forgets a request after 24 hours'),
-    restart: expect.any(Function),
-  });
+  await note.repeat();
+  expect(note.now.state).toBe('done');
+  expect(new Set(keys()).size).toBe(1);
 });
 
 it('never sends a request twice if the server ignores its key', async () => {
@@ -635,8 +630,9 @@ it('never sends a request twice if the server ignores its key', async () => {
   await note.check();
   expect(note.now).toMatchObject({
     state: 'uncertain',
-    message:
-      'There is no sign yet that the note was added. Look at the notes of this document before you start again.',
+    message: NO_SIGN,
+    check: expect.any(Function),
+    repeat: undefined,
     restart: expect.any(Function),
   });
   expect(send).toHaveBeenCalledOnce();
@@ -857,8 +853,8 @@ it('shows a late refusal everywhere, until all that showed it are gone', async (
 
 it('looks once, and says so everywhere, when two components show the question', async () => {
   send.mockRejectedValueOnce(lost());
-  const one = open();
-  const two = open();
+  const one = open('doc-1', undefined, loudNote);
+  const two = open('doc-1', undefined, loudNote);
   await one.run('Hello');
   const looks = [deferred<Note>(), deferred<Note | undefined>()];
   find.mockReturnValueOnce(looks[0]!.promise).mockReturnValueOnce(looks[1]!.promise);
@@ -874,6 +870,9 @@ it('looks once, and says so everywhere, when two components show the question', 
 
   await look();
   expect(find).toHaveBeenCalledTimes(2);
+  // Nobody can give the question up while its answer is on its way.
+  one.restart();
+  expect(one.now).toMatchObject({ state: 'uncertain', working: true });
   await act(async () => looks[1]!.resolve({ id: 'note-1' }));
   expect(one.now.state).toBe('done');
   expect(two.now.state).toBe('idle');
@@ -1141,7 +1140,7 @@ it('forgets a kept command only when a person starts again', async () => {
   const note = open('doc-1', undefined, command);
   send.mockRejectedValueOnce(problem(422, 'idempotency_key_reused'));
   await note.run('Hello');
-  expect(note.now).toMatchObject({ state: 'uncertain', message: undecided(KEY_TAKEN) });
+  expect(note.now).toMatchObject({ state: 'uncertain', message: NO_SIGN });
   // A page that loads now still asks.
   expect(kept.size).toBe(1);
   note.restart();

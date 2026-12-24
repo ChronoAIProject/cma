@@ -76,11 +76,38 @@ it('gives "Start again" a button of its own, and the message takes the focus', (
   expect(screen.queryByRole('button')).not.toBeInTheDocument();
 });
 
-it('holds the button until the time that the server stated', () => {
-  render(
-    <CommandFeedback command={{ ...uncertain, check: nothing, retryAt: Date.now() + 60_000 }} />,
-  );
-  expect(screen.getByRole('button')).toHaveAttribute('aria-disabled', 'true');
+it('shows "Start again" beside the safe answer, which stands first', () => {
+  const [check, restart] = [vi.fn(nothing), vi.fn(nothing)];
+  const { rerender } = render(<CommandFeedback command={{ ...uncertain, check }} />);
+  const safe = screen.getByRole('button', { name: 'Check status: New Workspace' });
+  act(() => safe.focus());
+  rerender(<CommandFeedback command={{ ...uncertain, check, restart }} />);
+  const quiet = screen.getByRole('button', { name: 'Start again: New Workspace' });
+  expect(screen.getAllByRole('button')).toEqual([safe, quiet]);
+  expect(safe).toHaveFocus();
+  fireEvent.click(quiet);
+  expect(restart).toHaveBeenCalledOnce();
+  expect(check).not.toHaveBeenCalled();
+
+  for (const reason of [{ working: true }, { held: true }]) {
+    rerender(<CommandFeedback command={{ ...uncertain, check, restart, ...reason }} />);
+    for (const button of [safe, quiet]) {
+      expect(button).toHaveAttribute('aria-disabled', 'true');
+      fireEvent.click(button);
+    }
+  }
+  expect(restart).toHaveBeenCalledOnce();
+  expect(check).not.toHaveBeenCalled();
+});
+
+it('holds only the safe answer until the time that the server stated', () => {
+  const retryAt = Date.now() + 60_000;
+  const command = { ...uncertain, check: nothing, restart: nothing, retryAt };
+  render(<CommandFeedback command={command} />);
+  const button = (name: string) => screen.getByRole('button', { name: `${name}: New Workspace` });
+  expect(button('Check status')).toHaveAttribute('aria-disabled', 'true');
+  // It sends nothing, so it has nothing to wait for.
+  expect(button('Start again')).not.toHaveAttribute('aria-disabled');
 });
 
 it('does not take the focus when a page opens on an old question', () => {

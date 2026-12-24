@@ -155,12 +155,15 @@ it('repeats the same request if the server does not have it', async () => {
   await user.click(button('Try again: New Workspace'));
   await waitFor(() =>
     expect(screen.getByRole('alert')).toHaveTextContent(
-      'CMA had a problem on its side. Try again in a moment. It is still not clear whether the Workspace was created.',
+      'CMA answered with an error, so it is not clear whether the Workspace was created.',
     ),
   );
   isLocked();
   expect(onCreated).not.toHaveBeenCalled();
 
+  look(transport);
+  await user.click(button('Check status: New Workspace'));
+  await screen.findByRole('button', { name: 'Try again: New Workspace' });
   transport.reply(WIRE_WORKSPACE, 201);
   await user.click(button('Try again: New Workspace'));
   await waitFor(() => expect(onCreated).toHaveBeenCalledOnce());
@@ -275,7 +278,6 @@ async function refuseRepeated(
   transport: Transport,
   status: number,
   code: string,
-  looksAgain = false,
 ) {
   transport.fetch.mockRejectedValueOnce(new TypeError('response lost'));
   await user.click(button('Create workspace'));
@@ -284,7 +286,6 @@ async function refuseRepeated(
   await user.click(button('Check status: New Workspace'));
   const repeat = await screen.findByRole('button', { name: 'Try again: New Workspace' });
   transport.reply({ status, code, detail: 'Refused' }, status);
-  if (looksAgain) look(transport);
   await user.click(repeat);
 }
 
@@ -313,14 +314,16 @@ it('leaves it to a person if a repeated request is forbidden', async () => {
   const transport = restTransport();
   const onCreated = vi.fn();
   open(transport, onCreated);
-  // The server checks this before and after it looks for the key, so the page looks once more.
-  await refuseRepeated(user, transport, 403, 'forbidden', true);
-  const restart = await screen.findByRole('button', { name: 'Start again: New Workspace' });
-  expect(screen.getByRole('alert')).toHaveTextContent(
-    'You do not have permission to add a Workspace to this Sandbox. It is still not clear whether the Workspace was created. Look at the Workspaces of this Sandbox, under Machine, before you start again.',
+  // The server checks this before and after it looks for the key, so it proves nothing.
+  await refuseRepeated(user, transport, 403, 'forbidden');
+  await waitFor(() =>
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'You do not have permission to add a Workspace to this Sandbox. It is still not clear whether the Workspace was created. Look at the Workspaces of this Sandbox, under Machine, before you start again. The result can take a few minutes to appear.',
+    ),
   );
+  expect(button('Check status: New Workspace')).not.toHaveAttribute('aria-disabled');
   expect(button('Create workspace')).toHaveAttribute('aria-disabled', 'true');
-  await user.click(restart);
+  await user.click(button('Start again: New Workspace'));
   transport.reply(WIRE_WORKSPACE, 201);
   await user.click(button('Create workspace'));
   await waitFor(() => expect(onCreated).toHaveBeenCalledOnce());

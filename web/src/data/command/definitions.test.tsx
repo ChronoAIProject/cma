@@ -153,7 +153,8 @@ it('does not take an Agent for deleted because this account can no longer read i
   expect(command).toMatchObject({
     state: 'uncertain',
     message:
-      'The status cannot be read, so it is not clear whether the deletion of the Agent was started. Look at the Agents of this Workspace before you start again.',
+      'The status could not be read, so it is not clear whether the deletion of the Agent was started. Trying again repeats the same request, so this cannot happen twice. Look at the Agents of this Workspace before you start again. The result can take a few minutes to appear.',
+    repeat: expect.any(Function),
     restart: expect.any(Function),
   });
   expect(onDone).not.toHaveBeenCalled();

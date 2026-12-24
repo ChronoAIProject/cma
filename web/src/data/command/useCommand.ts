@@ -26,30 +26,29 @@ const RESTARTED = 'You can start again now.';
 const UNREADABLE_KEY = '';
 
 type Question<Input> = Pick<Uncertain, 'state' | 'message' | 'retryAt'> & {
-  /** Somebody pressed the button of this question, here or in another component. */
+  /** Somebody pressed a button of this question, here or in another component. */
   readonly working?: true;
   /** The account is being checked, so a press does nothing. Hold the button, but keep its focus. */
   readonly held?: boolean;
+  /**
+   * A person looks for the result, as the message says, and then gives up the question with this.
+   * Only then is there a new command, with a new key.
+   */
+  readonly restart?: () => void;
 } & (
     | {
         /** Looks what became of the command. It never sends it. */
         readonly check: () => Promise<void>;
         readonly repeat?: undefined;
-        readonly restart?: undefined;
         readonly input: Input;
       }
     | {
         /** Sends the same request with the same key, so the server cannot do it twice. */
         readonly repeat: () => Promise<void>;
         readonly check?: undefined;
-        readonly restart?: undefined;
         readonly input: Input;
       }
     | {
-        /**
-         * Neither can tell any more. A person looks for the result, as the message says, and then
-         * ends the question with this. Only then is there a new command, with a new key.
-         */
         readonly restart: () => void;
         readonly check?: undefined;
         readonly repeat?: undefined;
@@ -160,7 +159,7 @@ export function useCommand<Input, T>(
   const restore = () => {
     try {
       const kept = owner && keep?.read(owner);
-      return kept && { open: { ...kept, question: interrupted(spec) } };
+      return kept && { open: { ...kept, question: interrupted(spec, kept) } };
     } catch {
       console.warn(`Could not read the kept command ${spec.name}.`);
       const unknown = { input: undefined, key: UNREADABLE_KEY, sentAt: 0 };
@@ -203,13 +202,13 @@ export function useCommand<Input, T>(
     const { signal } = commands;
     const place = { spec, client, target, signal, billing };
     const given =
-      question?.next === 'check'
-        ? { answer: await lookUp(place, sent, question.otherwise) }
+      question?.safe === 'check'
+        ? { answer: await lookUp(place, sent, question.ended) }
         : await send(place, sent);
     if (!commands.mayAct()) await commands.confirmed(signal);
     // Another account must not see the answer. The one that asked can still look for it later.
     const answer =
-      signal.aborted && given.answer.state !== 'uncertain' ? unreceived(spec) : given.answer;
+      signal.aborted && given.answer.state !== 'uncertain' ? unreceived(spec, sent) : given.answer;
     if (given.error !== undefined && !signal.aborted) funding?.reportRefusal(given.error);
     if (answer.state !== 'uncertain' && keep && owner && isKept(sent)) {
       try {
@@ -270,7 +269,8 @@ export function useCommand<Input, T>(
 
   /** A person looked for the result and decided. This is the only end without an answer. */
   const restart = (sent: Sent<Input>) => {
-    if (!mayAct() || commands.get(id)?.open !== sent) return;
+    const current = commands.get(id);
+    if (!mayAct() || current?.open !== sent || current.working) return;
     try {
       if (keep && owner && isKept(sent)) keep.forget(owner);
     } catch {
@@ -293,16 +293,18 @@ export function useCommand<Input, T>(
     const sent = entry.open as Sent<Input>;
     const { input, question } = sent;
     if (!question) return { subject, state: 'sending', input, clear };
-    const { state, retryAt, next } = question;
+    const { state, retryAt, safe } = question;
     const message = textOf(question);
     const { working } = entry;
     const held = ready ? undefined : true;
+    const end = () => restart(sent);
     const shown = { subject, state, message, retryAt, working, held, input, clear };
-    if (next === 'restart') return { ...shown, restart: () => restart(sent) };
+    if (!safe) return { ...shown, restart: end };
     const act = async () => {
       if (mayAct()) await settle(sent);
     };
-    return next === 'check' ? { ...shown, check: act } : { ...shown, repeat: act };
+    const both = { ...shown, restart: question.restart ? end : undefined };
+    return safe === 'check' ? { ...both, check: act } : { ...both, repeat: act };
   }
   const offered = ready && !waiting ? run : undefined;
   if (!result) return { subject, state: 'idle', run: offered, clear };

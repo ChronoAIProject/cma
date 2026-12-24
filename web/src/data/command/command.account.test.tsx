@@ -238,6 +238,9 @@ it('shows another account neither the answer nor the open question', async () =>
 
   await changeTo('first');
   expect(state()).toBe('uncertain');
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    'Your access changed before the answer could be shown, so it is not clear whether the note was added.',
+  );
   find.mockResolvedValueOnce(NOTE);
   await press('Check status: Note');
   expect(onDone).toHaveBeenCalledExactlyOnceWith(NOTE, 'Hello', true);
