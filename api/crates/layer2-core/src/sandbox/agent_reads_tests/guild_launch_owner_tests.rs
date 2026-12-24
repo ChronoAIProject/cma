@@ -4,8 +4,8 @@
 //! grant is the ending rounds' work and is tested with them.
 use super::*;
 use crate::account_presence::{
-    AccountDisableNotice, AccountNoticeStore, AccountPresence, AccountPresenceUnknown,
-    InMemoryAccountNoticeStore,
+    AccountAnswer, AccountDisableNotice, AccountNoticeStore, AccountPresence,
+    AccountPresenceUnknown, InMemoryAccountNoticeStore,
 };
 use crate::guild_shares::launch::{
     GuildLaunchEndPhase, GuildLaunchNoticeRound, GuildLaunchOwnerPass, GuildLaunchOwners,
@@ -148,8 +148,11 @@ async fn without_an_answer_a_run_waits_and_nothing_is_ended_or_recorded() {
     struct Garbled(usize);
     #[async_trait]
     impl AccountPresence for Garbled {
-        async fn present(&self, _: &[SubjectId]) -> Result<Vec<bool>, AccountPresenceUnknown> {
-            Ok(vec![false; self.0])
+        async fn present(
+            &self,
+            _: &[SubjectId],
+        ) -> Result<Vec<AccountAnswer>, AccountPresenceUnknown> {
+            Ok(vec![AccountAnswer::ABSENT; self.0])
         }
     }
     for answers in [0, 2] {
@@ -217,7 +220,7 @@ struct LetBackIn {
 
 #[async_trait]
 impl AccountPresence for LetBackIn {
-    async fn present(&self, _: &[SubjectId]) -> Result<Vec<bool>, AccountPresenceUnknown> {
+    async fn present(&self, _: &[SubjectId]) -> Result<Vec<AccountAnswer>, AccountPresenceUnknown> {
         let revoked = GuildLaunchEndReason::Revoked;
         self.grants.end(&self.old.grant_id, revoked).await.unwrap();
         self.grants.set_now(LATER);
@@ -228,7 +231,7 @@ impl AccountPresence for LetBackIn {
             ..self.old.clone()
         };
         self.grants.insert(&renewed).await.unwrap();
-        Ok(vec![false])
+        Ok(vec![AccountAnswer::ABSENT])
     }
 }
 

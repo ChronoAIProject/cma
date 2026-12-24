@@ -4,7 +4,9 @@
 //! Neither is a record of this service's own. A notice says what was true
 //! at one moment. Nothing here remembers that a person was disabled: the
 //! source does not say when they are let back in, so such a record could
-//! never be cleared.
+//! never be cleared. What the source does say of a person who is back is
+//! when they were last disabled, and that is kept only beside something
+//! they authorized, to tell whether it was authorized before or after.
 use crate::SubjectId;
 use async_trait::async_trait;
 use std::time::{Duration, UNIX_EPOCH};
@@ -23,12 +25,47 @@ pub const NOTICE_GRACE_SECONDS: u64 = 300;
 #[error("account presence is unknown")]
 pub struct AccountPresenceUnknown;
 
+/// What the source says of one person when it is asked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AccountAnswer {
+    /// Whether the person can sign in.
+    pub present: bool,
+    /// When their account was last disabled, in milliseconds since the Unix
+    /// epoch. The source names it only for a person who can sign in again
+    /// after having been disabled. A source that names none says nothing
+    /// by that: an earlier version of it may not have known the time.
+    pub last_disabled_ms: Option<i64>,
+}
+
+impl AccountAnswer {
+    /// Can sign in, and no time of an earlier disabling was named.
+    pub const PRESENT: Self = Self {
+        present: true,
+        last_disabled_ms: None,
+    };
+    pub const ABSENT: Self = Self {
+        present: false,
+        last_disabled_ms: None,
+    };
+
+    /// Can sign in again after having been disabled at `last_disabled_ms`.
+    pub const fn back_since(last_disabled_ms: i64) -> Self {
+        Self {
+            present: true,
+            last_disabled_ms: Some(last_disabled_ms),
+        }
+    }
+}
+
 #[async_trait]
 pub trait AccountPresence: Send + Sync {
-    /// Whether each of `subjects` can sign in now, in their order. Every
-    /// one of them is answered or none is. At most `MAX_PRESENCE_SUBJECTS`
-    /// may be named.
-    async fn present(&self, subjects: &[SubjectId]) -> Result<Vec<bool>, AccountPresenceUnknown>;
+    /// What the source says of each of `subjects` now, in their order.
+    /// Every one of them is answered or none is. At most
+    /// `MAX_PRESENCE_SUBJECTS` may be named.
+    async fn present(
+        &self,
+        subjects: &[SubjectId],
+    ) -> Result<Vec<AccountAnswer>, AccountPresenceUnknown>;
 }
 
 /// A source nobody can be asked through. Every question goes unanswered,
@@ -37,7 +74,7 @@ pub struct UnaskedAccounts;
 
 #[async_trait]
 impl AccountPresence for UnaskedAccounts {
-    async fn present(&self, _: &[SubjectId]) -> Result<Vec<bool>, AccountPresenceUnknown> {
+    async fn present(&self, _: &[SubjectId]) -> Result<Vec<AccountAnswer>, AccountPresenceUnknown> {
         Err(AccountPresenceUnknown)
     }
 }
@@ -271,11 +308,12 @@ mod memory {
         }
     }
 
-    /// A source whose answers a test sets. Everyone can sign in until
-    /// named otherwise.
+    /// A source whose answers a test sets. Everyone can sign in, and was
+    /// never disabled, until named otherwise.
     #[derive(Default)]
     pub struct KnownAccounts {
         absent: Mutex<Vec<SubjectId>>,
+        disabled: Mutex<Vec<(SubjectId, i64)>>,
         silent: Mutex<bool>,
         asked: Mutex<Vec<Vec<SubjectId>>>,
     }
@@ -288,6 +326,15 @@ mod memory {
             if !present {
                 absent.push(subject.clone());
             }
+        }
+
+        /// From now on the source names `at` as when `subject` was last
+        /// disabled, in milliseconds since the Unix epoch, or names no
+        /// such time. It is named only while they can sign in.
+        pub fn set_last_disabled(&self, subject: &SubjectId, at: Option<i64>) {
+            let mut disabled = self.disabled.lock().unwrap();
+            disabled.retain(|(known, _)| known != subject);
+            disabled.extend(at.map(|at| (subject.clone(), at)));
         }
 
         /// While set, no question is answered.
@@ -306,16 +353,22 @@ mod memory {
         async fn present(
             &self,
             subjects: &[SubjectId],
-        ) -> Result<Vec<bool>, AccountPresenceUnknown> {
+        ) -> Result<Vec<AccountAnswer>, AccountPresenceUnknown> {
             self.asked.lock().unwrap().push(subjects.to_vec());
             if *self.silent.lock().unwrap() {
                 return Err(AccountPresenceUnknown);
             }
             let absent = self.absent.lock().unwrap();
-            Ok(subjects
-                .iter()
-                .map(|subject| !absent.contains(subject))
-                .collect())
+            let disabled = self.disabled.lock().unwrap();
+            let answer = |subject: &SubjectId| {
+                let present = !absent.contains(subject);
+                let last = disabled.iter().find(|(known, _)| known == subject);
+                AccountAnswer {
+                    present,
+                    last_disabled_ms: last.map(|(_, at)| *at).filter(|_| present),
+                }
+            };
+            Ok(subjects.iter().map(answer).collect())
         }
     }
 }

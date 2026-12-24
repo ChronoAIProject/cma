@@ -91,11 +91,11 @@ impl GuildLaunchService {
         let door = GuildLaunchWithdrawal::Door;
         let answers = self.presence.present(std::slice::from_ref(owner)).await;
         match answers.as_deref() {
-            Ok([true]) => {
+            Ok([seen]) if seen.present => {
                 answered(door, "present", 1);
                 Ok(true)
             }
-            Ok([false]) => {
+            Ok([_]) => {
                 answered(door, "absent", 1);
                 self.withdraw(owner, asked_at, door).await?;
                 Ok(false)
@@ -313,7 +313,7 @@ impl GuildLaunchOwners {
                 };
                 pass.asked += owners.len();
                 let mut absent = 0;
-                for (owner, _) in owners.iter().zip(answers).filter(|(_, present)| !present) {
+                for (owner, _) in owners.iter().zip(answers).filter(|(_, seen)| !seen.present) {
                     absent += 1;
                     let withdrawn = self.launches.withdraw(owner, &asked_at, learned_by);
                     match withdrawn.await {

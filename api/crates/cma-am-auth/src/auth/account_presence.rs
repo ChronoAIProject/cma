@@ -5,11 +5,16 @@
 //! in the order asked, each naming the person it is for. Anything else, a
 //! refusal by a version that does not know the question included, is no
 //! answer, and is never read as "cannot sign in".
+//!
+//! NyxID names when a person was last disabled once they can sign in
+//! again. That time is read as an instant, to the millisecond, whatever
+//! notation it is written in. One that cannot be read makes the whole
+//! answer no answer: it is neither dropped nor guessed at.
 use super::{AuthMode, AuthState};
 use crate::provider::provider_http;
 use async_trait::async_trait;
 use layer2_core::account_presence::{
-    AccountPresence, AccountPresenceUnknown, MAX_PRESENCE_SUBJECTS,
+    AccountAnswer, AccountPresence, AccountPresenceUnknown, MAX_PRESENCE_SUBJECTS,
 };
 use layer2_core::SubjectId;
 use serde::Deserialize;
@@ -32,6 +37,33 @@ struct Answer {
 struct Person {
     subject: String,
     active: bool,
+    /// Present only for a person who is active again after being disabled.
+    #[serde(default)]
+    last_disabled_at: Option<serde_json::Value>,
+}
+
+impl Person {
+    /// `None` when the time named cannot be read.
+    fn answer(&self) -> Option<AccountAnswer> {
+        if !self.active {
+            // NyxID names no such time for a person who is not active.
+            // Whatever is there, they cannot sign in, and that is all.
+            return Some(AccountAnswer::ABSENT);
+        }
+        let last_disabled_ms = match &self.last_disabled_at {
+            None => None,
+            Some(serde_json::Value::String(stamp)) => Some(
+                bson::DateTime::parse_rfc3339_str(stamp)
+                    .ok()?
+                    .timestamp_millis(),
+            ),
+            Some(_) => return None,
+        };
+        Some(AccountAnswer {
+            present: true,
+            last_disabled_ms,
+        })
+    }
 }
 
 /// Asks NyxID about people as one OAuth client.
@@ -56,7 +88,7 @@ impl IdentityPresence {
         }
     }
 
-    async fn ask(&self, subjects: &[SubjectId]) -> Result<Vec<bool>, &'static str> {
+    async fn ask(&self, subjects: &[SubjectId]) -> Result<Vec<AccountAnswer>, &'static str> {
         let askable = |subject: &&SubjectId| {
             let id = subject.as_str();
             !id.trim().is_empty() && id.len() <= MAX_SUBJECT_BYTES
@@ -94,13 +126,18 @@ impl IdentityPresence {
         if !matched {
             return Err("mismatched");
         }
-        Ok(answer.people.iter().map(|person| person.active).collect())
+        let answers: Option<Vec<AccountAnswer>> =
+            answer.people.iter().map(Person::answer).collect();
+        answers.ok_or("unreadable")
     }
 }
 
 #[async_trait]
 impl AccountPresence for IdentityPresence {
-    async fn present(&self, subjects: &[SubjectId]) -> Result<Vec<bool>, AccountPresenceUnknown> {
+    async fn present(
+        &self,
+        subjects: &[SubjectId],
+    ) -> Result<Vec<AccountAnswer>, AccountPresenceUnknown> {
         let answer = self.ask(subjects).await;
         let outcome = answer
             .as_ref()

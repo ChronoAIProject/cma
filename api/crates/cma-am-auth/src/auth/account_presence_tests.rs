@@ -11,6 +11,11 @@ use std::sync::{Arc, Mutex};
 
 type Seen = Arc<Mutex<Vec<(Option<String>, Value)>>>;
 
+const PRESENT: AccountAnswer = AccountAnswer::PRESENT;
+const ABSENT: AccountAnswer = AccountAnswer::ABSENT;
+/// 2026-12-24T16:00:00Z in milliseconds since the Unix epoch.
+const DISABLED_MS: i64 = 1_798_128_000_000;
+
 /// A stand-in for the identity source on a local address. It answers every
 /// question with `status` and `body` and keeps what it was sent.
 struct Source {
@@ -60,7 +65,7 @@ impl Source {
         IdentityPresence::new(http(), &self.origin, "cma-test", "synthetic-client-value")
     }
 
-    async fn asked(&self, people: &[&str]) -> Result<Vec<bool>, AccountPresenceUnknown> {
+    async fn asked(&self, people: &[&str]) -> Result<Vec<AccountAnswer>, AccountPresenceUnknown> {
         let subjects: Vec<_> = people.iter().map(|id| SubjectId::new(*id)).collect();
         self.client().present(&subjects).await
     }
@@ -83,7 +88,7 @@ async fn one_question_names_everyone_and_is_answered_in_the_order_asked() {
     let answer = people(&[("person-a", true), ("person-b", false), ("person-a", true)]);
     let source = source(200, answer).await;
     let answered = source.asked(&["person-a", "person-b", "person-a"]).await;
-    assert_eq!(answered, Ok(vec![true, false, true]));
+    assert_eq!(answered, Ok(vec![PRESENT, ABSENT, PRESENT]));
 
     let seen = source.seen.lock().unwrap();
     assert_eq!(seen.len(), 1);
@@ -101,7 +106,86 @@ async fn an_answer_may_carry_more_than_this_service_reads() {
     let body = json!({"memberships": [], "people": [
         {"subject": "person-a", "active": false, "kind": "person"}], "as_of": 7});
     let source = source(200, body.to_string()).await;
-    assert_eq!(source.asked(&["person-a"]).await, Ok(vec![false]));
+    assert_eq!(source.asked(&["person-a"]).await, Ok(vec![ABSENT]));
+}
+
+/// One person, active, with `last_disabled_at` as given.
+fn back(last_disabled_at: Value) -> String {
+    json!({"memberships": [], "people": [
+        {"subject": "person-a", "active": true, "last_disabled_at": last_disabled_at}]})
+    .to_string()
+}
+
+#[tokio::test]
+async fn when_a_person_was_last_disabled_is_read_as_an_instant() {
+    // One instant, however it is written, to the millisecond.
+    for written in [
+        "2026-12-24T16:00:00Z",
+        "2026-12-24T16:00:00.000Z",
+        "2026-12-24T16:00:00.000000000Z",
+        "2026-12-24T16:00:00+00:00",
+        "2026-12-25T00:00:00+08:00",
+        "2026-12-24T08:00:00.000-08:00",
+        // The date and the time may be parted by a space.
+        "2026-12-24 16:00:00Z",
+        // Anything finer than a millisecond is dropped, never rounded up.
+        "2026-12-24T16:00:00.000999Z",
+    ] {
+        let source = source(200, back(json!(written))).await;
+        let answered = source.asked(&["person-a"]).await;
+        let expected = AccountAnswer::back_since(DISABLED_MS);
+        assert_eq!(answered, Ok(vec![expected]), "{written}");
+    }
+    // Another millisecond is another instant.
+    for (written, ms) in [
+        ("2026-12-24T16:00:00.001Z", DISABLED_MS + 1),
+        ("2026-12-24T16:00:00.123456Z", DISABLED_MS + 123),
+        ("2026-12-24T15:59:59.999Z", DISABLED_MS - 1),
+    ] {
+        let source = source(200, back(json!(written))).await;
+        let answered = source.asked(&["person-a"]).await;
+        assert_eq!(answered, Ok(vec![AccountAnswer::back_since(ms)]));
+    }
+
+    // No time named, in either way of saying so, is none.
+    let source = self::source(200, back(Value::Null)).await;
+    assert_eq!(source.asked(&["person-a"]).await, Ok(vec![PRESENT]));
+    let source = self::source(200, people(&[("person-a", true)])).await;
+    assert_eq!(source.asked(&["person-a"]).await, Ok(vec![PRESENT]));
+
+    // The source names none for a person who cannot sign in. Whatever is
+    // there is not looked at: they cannot sign in, and that is all.
+    for written in [json!("2026-12-24T16:00:00Z"), json!("soon"), json!(7)] {
+        let gone = json!({"people": [
+            {"subject": "person-a", "active": false, "last_disabled_at": written}]});
+        let source = self::source(200, gone.to_string()).await;
+        assert_eq!(source.asked(&["person-a"]).await, Ok(vec![ABSENT]));
+    }
+}
+
+#[tokio::test]
+async fn a_time_that_cannot_be_read_leaves_the_whole_question_unanswered() {
+    for written in [
+        json!(""),
+        json!("yesterday"),
+        json!("2026-12-24"),
+        json!("2026-12-24T16:00:00"),
+        json!("2026-12-24 16:00"),
+        json!("2026-13-24T16:00:00Z"),
+        json!("1798128000"),
+        json!(1_798_128_000_i64),
+        json!(true),
+        json!({"$date": "2026-12-24T16:00:00Z"}),
+    ] {
+        // Not for the person it was named for, and not for the one asked
+        // about beside them. It is not read as "never disabled".
+        let body = json!({"people": [
+            {"subject": "person-a", "active": true, "last_disabled_at": written},
+            {"subject": "person-b", "active": false}]});
+        let source = source(200, body.to_string()).await;
+        let answered = source.asked(&["person-a", "person-b"]).await;
+        assert_eq!(answered, Err(AccountPresenceUnknown), "{written}");
+    }
 }
 
 #[tokio::test]
@@ -203,7 +287,7 @@ async fn a_question_the_source_would_refuse_is_not_sent() {
     let source = self::source(200, people(&full)).await;
     let asked = vec![widest.as_str(); MAX_PRESENCE_SUBJECTS];
     let answered = source.asked(&asked).await;
-    assert_eq!(answered, Ok(vec![true; MAX_PRESENCE_SUBJECTS]));
+    assert_eq!(answered, Ok(vec![PRESENT; MAX_PRESENCE_SUBJECTS]));
 }
 
 #[tokio::test]
@@ -220,13 +304,13 @@ async fn the_check_goes_to_wherever_this_process_reaches_its_identity_source() {
     // The configured address, which may be a local one.
     let auth = AuthState::in_memory(provider(&format!("{}/", source.origin)), None);
     let client = auth.account_presence().unwrap();
-    assert_eq!(client.present(&subject).await, Ok(vec![true]));
+    assert_eq!(client.present(&subject).await, Ok(vec![PRESENT]));
 
     // The in-cluster address when one is set.
     let auth = AuthState::in_memory(provider("https://identity.example"), None)
         .with_internal_base_url(Some(&source.origin));
     let client = auth.account_presence().unwrap();
-    assert_eq!(client.present(&subject).await, Ok(vec![true]));
+    assert_eq!(client.present(&subject).await, Ok(vec![PRESENT]));
     assert_eq!(source.questions(), 2);
 
     // Signing people in without an identity source, there is nobody to ask.
