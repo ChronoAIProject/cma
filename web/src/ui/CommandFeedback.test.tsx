@@ -73,3 +73,8 @@ it('does not take the focus when a page opens on an old question', () => {
   render(<CommandFeedback command={{ ...uncertain, check: nothing }} />);
   expect(document.body).toHaveFocus();
 });
+
+it('takes the focus if the refused form had to come back first', () => {
+  render(<CommandFeedback command={{ subject, state: 'refused', message: 'It is full.' }} />);
+  expect(screen.getByRole('alert')).toHaveFocus();
+});

@@ -28,7 +28,8 @@ export function CommandFeedback({
   readonly command: Feedback;
   readonly placement?: string;
 }) {
-  const [initial] = useState(command.state);
+  // Only an old question can be there when a page opens. Every other state follows a press.
+  const [old] = useState(command.state === 'uncertain');
   if (command.state === 'idle' || command.state === 'sending' || !command.message) return null;
   const settle = command.state === 'uncertain' ? (command.check ?? command.repeat) : undefined;
   const tones = { done: 'success', refused: 'error', uncertain: 'warning' } as const;
@@ -36,7 +37,7 @@ export function CommandFeedback({
     <Alert
       // Each state is a new announcement. It takes the focus if the button that led to it is gone.
       key={command.state}
-      ref={command.state === initial ? undefined : focusWhenUnclaimed}
+      ref={old && command.state === 'uncertain' ? undefined : focusWhenUnclaimed}
       tabIndex={-1}
       tone={tones[command.state]}
       placement={placement}
