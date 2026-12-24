@@ -2,6 +2,20 @@ use super::*;
 use crate::{AdapterError, ResourceReading, RuntimeCredential};
 use serde_json::json;
 
+#[path = "wire/frame_literal_tests.rs"]
+mod frame_literals;
+#[path = "wire/receiver_literal_tests.rs"]
+mod receiver_literals;
+
+#[track_caller]
+fn assert_json<T: Serialize + serde::de::DeserializeOwned + std::fmt::Debug + Eq>(
+    value: T,
+    literal: &str,
+) {
+    assert_eq!(serde_json::to_string(&value).unwrap(), literal);
+    assert_eq!(serde_json::from_str::<T>(literal).unwrap(), value);
+}
+
 #[test]
 fn legacy_lifecycle_tags_are_absent_from_the_control_protocol() {
     for tag in [
