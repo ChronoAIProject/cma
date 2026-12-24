@@ -140,7 +140,7 @@ for (const width of [390, 1600]) {
               // A queued document transaction can replace a heading's DOM
               // after the outline has focused it.
               await heading.evaluate((node) => {
-                const root = node.closest('.document-rich-text') as HTMLElement & {
+                const root = node.closest('[aria-label="Document content"]') as HTMLElement & {
                   editor: Editor;
                 };
                 const { view } = root.editor;

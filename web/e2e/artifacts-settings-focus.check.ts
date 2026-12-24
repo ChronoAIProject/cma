@@ -25,7 +25,7 @@ test('LOCAL account Usage restores the retained Artifact title', async ({ page, 
   await page.getByRole('link', { name: /Product brief/ }).click();
   const title = 'Product brief · CMA';
   const content = page.getByRole('textbox', { name: 'Document content', exact: true });
-  const canvas = page.locator('.document-workspace__canvas');
+  const canvas = page.getByTestId('document-canvas');
   await expect(page).toHaveTitle(title);
   await page.getByRole('button', { name: 'Preview', exact: true }).click();
   const usage = page.getByRole('dialog', { name: 'Your usage' });
@@ -73,10 +73,10 @@ test('LOCAL account Usage restores the retained Artifact title', async ({ page, 
   await page.getByRole('button', { name: /Account menu for/ }).press('Enter');
   const menu = page.getByRole('menu', { name: 'Account' });
   await expect(
-    menu.getByRole('menuitemradio', { checked: true }).locator('.menu__check'),
+    menu.getByRole('menuitemradio', { checked: true }).locator('> svg:last-child'),
   ).toHaveCount(2);
   for (const choice of await menu.getByRole('menuitemradio').all()) {
-    const label = choice.locator('.menu__itemlabel');
+    const label = choice.locator('[slot="label"]').locator('..');
     expect(await label.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
   }
   await expect

@@ -34,7 +34,7 @@ export function registerDocumentCommentDraftCases() {
             await close.click();
           }
           await expect(toggle).toBeFocused();
-          await expect(page.locator('.document-comments')).toHaveCount(0);
+          await expect(page.getByRole('region', { name: 'Document comments' })).toHaveCount(0);
           await page.keyboard.press('Enter');
           await expect(composer).toHaveValue(draft);
         }

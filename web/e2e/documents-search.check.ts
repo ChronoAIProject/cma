@@ -66,8 +66,12 @@ test('LOCAL Artifact ownership has separate selection and focus and an attached 
   await expect(yours).toBeFocused();
 
   await page.getByRole('searchbox', { name: 'Search artifacts' }).fill('missing');
-  const well = page.locator('.documents-page__empty');
-  await expect(well).toContainText('No matching documents');
+  const title = page.getByText('No matching documents', { exact: true });
+  await expect(title).toBeVisible();
+  // The count is only spoken; the empty well says it on the page.
+  const spoken = page.getByRole('status').filter({ hasText: '0 documents found' });
+  expect(await spoken.boundingBox()).toMatchObject({ width: 1, height: 1 });
+  const well = title.locator('..');
   await expect(well).toHaveCSS('border-radius', '14px');
   const heading = page.getByRole('heading', { name: 'Search results' });
   const headingBounds = (await heading.boundingBox())!;
@@ -162,7 +166,7 @@ const reads = (fixture: LocalDocuments) =>
   fixture.reads.filter((read) => read.path === '/api/v1/documents');
 const lastQuery = (fixture: LocalDocuments) => new URLSearchParams(reads(fixture).at(-1)?.query);
 const settled = async (page: Page) => {
-  await expect(page.locator('.document-gallery')).toHaveAttribute('aria-busy', 'false');
+  await expect(page.getByTestId('document-gallery')).toHaveAttribute('aria-busy', 'false');
 };
 const safe = (fixture: LocalDocuments) => {
   expect(fixture.writes).toEqual([]);

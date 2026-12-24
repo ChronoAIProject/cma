@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test, expect, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
-import { LocalDocuments, documentId } from './documents.fixture';
+import { LocalDocuments, documentId, saveStatus } from './documents.fixture';
 import {
   deleteSpareDocument,
   documentCapacityAppearance,
@@ -25,7 +25,7 @@ test('LOCAL unsaved title uses native refresh and tab-close confirmation after u
   await page.goto(`/artifacts/${documentId}`);
   const title = page.getByRole('textbox', { name: 'Document title' });
   await title.fill('Unsaved title');
-  await expect(page.locator('.document-workspace__save-status')).toHaveText('Unsaved changes');
+  await expect(saveStatus(page)).toHaveText('Unsaved changes');
   const refreshDialog = page.waitForEvent('dialog');
   const refresh = page.reload({ timeout: 2_000 }).catch(() => undefined);
   const dialog = await refreshDialog;
@@ -80,7 +80,7 @@ for (const width of [390, 1600]) {
       await page.goto(`/artifacts/${documentId}`);
       const editor = editorOf(page);
       const save = page.getByRole('button', { name: 'Save', exact: true });
-      const saveStatus = page.locator('.document-workspace__save-status');
+      const saveStatus = saveStatus(page);
       await editor.fill('First');
       await save.click();
       await expect(saveStatus).toHaveText('Saved');
@@ -262,7 +262,7 @@ test('LOCAL unsaved pending save survives Stay and clears protection only after 
   await stay(page);
   await expect(titleOf(page)).toHaveValue('Acknowledged title');
   finish();
-  await expect(page.locator('.document-workspace__save-status')).toHaveText('Saved');
+  await expect(saveStatus(page)).toHaveText('Saved');
   await page.getByRole('button', { name: 'Back to artifacts' }).click();
   await expect(page).toHaveURL(/\/artifacts$/);
   expect(fixture.writes).toHaveLength(1);
@@ -306,7 +306,7 @@ test('LOCAL unsaved document survives Usage and same-owner session renewal witho
   await editorOf(page).press('ControlOrMeta+a');
   await page.keyboard.insertText('Draft body');
   await expect(editorOf(page)).toHaveText('Draft body');
-  await expect(page.locator('.document-workspace__save-status')).toHaveText('Unsaved changes');
+  await expect(saveStatus(page)).toHaveText('Unsaved changes');
   const editor = await editorOf(page).elementHandle();
   assert.ok(editor);
   let allowRecheck!: () => void;
