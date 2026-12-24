@@ -1,5 +1,6 @@
 import {
   ApiError,
+  jitteredRetryDelay,
   ProtocolError,
   type UsageInitialData,
   type UsageInitialProjection,
@@ -7,7 +8,6 @@ import {
   type UsageMetricReport,
 } from '@cma/client';
 import type { LatestUsageMetricView } from '../usage/metrics/latest';
-import { jitteredRetryDelay } from '../usage/metrics/request';
 import { notify, type ReportEntry } from './reportCache';
 
 export function validateReport(

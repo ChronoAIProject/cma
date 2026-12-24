@@ -3,7 +3,10 @@ import { ApiError } from '@cma/client';
 import { metricsFailure } from './failure';
 import { UsageBackoff, usageRequest } from './request';
 
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 it('shares Retry-After across reads without extending it or sharing account data', async () => {
   vi.useFakeTimers();
@@ -70,4 +73,39 @@ it('does not send an aborted read or let its late response impose a cooldown', a
   });
   expect(load).not.toHaveBeenCalled();
   await expect(usageRequest(scope, new AbortController().signal, load)).resolves.toBe('ready');
+});
+
+const throttled = (retryAfterMs?: number) =>
+  new ApiError(429, 'Busy', undefined, undefined, retryAfterMs);
+
+it.each([
+  [undefined, 60_000, 66_000],
+  [500, 1000, 1100],
+  [30_000, 30_000, 33_000],
+])('holds a client back for a 429 with Retry-After %s', async (server, shortest, longest) => {
+  vi.useFakeTimers();
+  const random = vi.spyOn(Math, 'random');
+  for (const [sample, wait] of [
+    [0, shortest],
+    [1, longest],
+  ] as const) {
+    random.mockReturnValue(sample);
+    await expect(
+      usageRequest({}, new AbortController().signal, () => Promise.reject(throttled(server))),
+    ).rejects.toMatchObject({ retryAt: Date.now() + wait });
+  }
+});
+
+it('keeps the later deadline when overlapping reads are both refused', async () => {
+  vi.useFakeTimers();
+  vi.spyOn(Math, 'random').mockReturnValue(0);
+  const scope = {};
+  const signal = new AbortController().signal;
+  const started = Date.now();
+  const refused = [90_000, 5000, 120_000].map((server) =>
+    usageRequest(scope, signal, () => Promise.reject(throttled(server))).catch(
+      (error: UsageBackoff) => error.retryAt - started,
+    ),
+  );
+  await expect(Promise.all(refused)).resolves.toEqual([90_000, 90_000, 120_000]);
 });

@@ -1,5 +1,6 @@
 import { AsyncStatus } from '../ui/AsyncStatus';
 import type { SandboxResourceAvailability } from './sandboxInput';
+import type { StopRequestOutcome } from './transport/stopOutcome';
 import type { PrepareComputerReview } from './environment/ComputerRecoveryActions';
 import { ComputerScreen } from './environment/ComputerScreen';
 import { ComputerLifecycleNotice } from './environment/ComputerLifecycleNotice';
@@ -66,7 +67,7 @@ export function AgentSidePanel({
   onPrepareComputerReview,
 }: {
   readonly canManageSandbox?: boolean;
-  readonly onStopForControl?: () => Promise<void>;
+  readonly onStopForControl?: () => Promise<StopRequestOutcome>;
   readonly onRefreshDesktopDetail?: () => void;
   readonly resourceAvailability?: SandboxResourceAvailability;
   readonly agentId: string;

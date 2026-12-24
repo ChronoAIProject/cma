@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { browserShardCases, browserShards } from './ci-browser-inventory.mjs';
 import suites from './ci-browser-inventory.json' with { type: 'json' };
-import { verifyBrowserReport } from './ui-contracts/browser-report.mjs';
+import { describeFailedRun, verifyBrowserReport } from './ui-contracts/browser-report.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 
@@ -24,7 +24,7 @@ test('the required shards partition every registered browser coordinate once', (
     'A browser case belongs to multiple shards',
   );
   assert.deepEqual(assigned.sort(), mandatory.sort());
-  assert.equal(assigned.length, 323);
+  assert.equal(assigned.length, 647);
 });
 
 test('opening shards match Playwright discovery in all three engines', () => {
@@ -72,6 +72,28 @@ function passedReport(config, required) {
     suites: [...files.values()],
   };
 }
+
+test('a run that ends early says which registered cases are open', () => {
+  const { config, required } = browserShardCases('lifecycle-status');
+  const report = passedReport(config, required);
+  const describe = () => describeFailedRun(report, { root, config, expected: required });
+  assert.equal(describe(), '0 of 74 registered cases did not run to the end');
+  const [stopped, failed] = [report.suites.at(-1), report.suites[0]];
+  assert.equal(stopped.file, 'resource-lifecycle-progress.check.ts');
+  // The time limit interrupts the running case and leaves the later ones without a result.
+  stopped.specs.forEach((spec, index) => {
+    spec.tests[0].results = index ? [] : [{ status: 'interrupted' }];
+  });
+  failed.specs[0].tests[0].results = [{ status: 'failed' }];
+  assert.equal(
+    describe(),
+    [
+      '5 of 74 registered cases did not run to the end',
+      '  not run: e2e/resource-lifecycle-progress.check.ts (5)',
+      `  failed: ${failed.specs[0].title}`,
+    ].join('\n'),
+  );
+});
 
 test('shard evidence rejects narrowed, extra, duplicate and incomplete results', () => {
   const { config, required } = browserShardCases('html-chromium');

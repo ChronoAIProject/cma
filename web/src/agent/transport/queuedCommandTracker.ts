@@ -1,10 +1,10 @@
-import { ApiError, type V2CommandStatus } from '@cma/client';
+import { ApiError, retryDelay, type V2CommandStatus } from '@cma/client';
 import type { ConversationMessage, ConversationState } from '../model';
 import type { AgentV2Session } from './client';
 import { createIdentityHandoff } from './identityGate';
 import type { QueuedInputRow } from './queuedInputsStatus';
 import { commandOutcome } from './queuedCommandOutcomes';
-import { rateLimitDelay, readRetryDelay } from './readRetry';
+import { rateLimitDelay } from './readRetry';
 import { pendingRemovals, type PendingRemoval } from './queuedRemoval';
 import {
   applyConfirmedQueueEdits,
@@ -473,7 +473,7 @@ export class QueuedCommandTracker {
           if (entry.revision !== revision || entry.mutating) continue;
           if (!entry.delivered && !entry.outcome.terminal && !queueAttention(entry.outcome.kind))
             entry.outcome = { kind: 'unknown', terminal: false };
-          const delay = readRetryDelay(error, ++entry.failures, 2000);
+          const delay = retryDelay(error, ++entry.failures, 'read', 2000);
           entry.due = Date.now() + delay;
           this.throttle(error, delay);
         } finally {
