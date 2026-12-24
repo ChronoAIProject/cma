@@ -55,8 +55,12 @@ describe('measured usage selection', () => {
       sort: 'cpu_mean_cores' as const,
       order: 'asc' as const,
     };
-    expect(readSearch(operationsRoute, writeSearch(operationsRoute, selection))).toMatchObject(selection);
+    expect(readSearch(operationsRoute, writeSearch(operationsRoute, selection))).toMatchObject(
+      selection,
+    );
     const foreign = { search: '?owner=foreign&sort=owner&range=wrong&status=wrong', hash: '' };
-    expect({ ...readSearch(usageRoute, foreign), owner: '' }).toEqual(defaultSelection);
+    const own = readSearch(usageRoute, foreign);
+    expect(own).not.toHaveProperty('owner');
+    expect({ ...own, owner: '' }).toEqual({ ...defaultSelection, hash: '' });
   });
 });

@@ -1,8 +1,7 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { registerNavigationGuard, type NavigationConfirmation } from './navigationGuard';
-import { clearShareToken } from './history';
-import { onArrival, openAddress } from './navigation';
+import { changeSearch, onArrival, openAddress } from './navigation';
 import { RouterRoot } from './RouterRoot';
 import { routePath, sandboxRoute, type AppRoute } from './routes';
 import { useAppRouter, usePageSearch } from './useRouter';
@@ -113,14 +112,15 @@ it('shows the tab each visit to one Sandbox has in its address', async () => {
 it('opens a page with its search once leaving is confirmed', async () => {
   const { result } = mounted();
   let confirmation: NavigationConfirmation | undefined;
-  const remove = act(() =>
-    registerNavigationGuard({
+  let remove = () => {};
+  act(() => {
+    remove = registerNavigationGuard({
       leaves: () => true,
       showConfirmation: (next) => {
         confirmation = next;
       },
-    }),
-  );
+    });
+  });
   act(() =>
     result.current.navigate(
       { kind: 'sandbox', sandboxId: 'sbx_2' },
@@ -189,34 +189,37 @@ it('reports each arrival once, and neither a change in place nor a Back that is 
   expect(arrived).toHaveBeenCalledTimes(1);
 
   let confirmation: NavigationConfirmation | undefined;
-  const unguard = act(() =>
-    registerNavigationGuard({
+  let unguard = () => {};
+  act(() => {
+    unguard = registerNavigationGuard({
       leaves: () => true,
       showConfirmation: (next) => {
         confirmation = next;
       },
-    }),
-  );
+    });
+  });
   window.history.back();
   await vi.waitFor(() => expect(confirmation).toBeDefined());
-  confirmation?.stay();
-  await vi.waitFor(() => expect(address()).toBe('/event-gateway'));
+  await act(async () => confirmation?.stay());
+  expect(address()).toBe('/event-gateway');
   expect(arrived).toHaveBeenCalledTimes(1);
   act(() => unguard());
 
   // The page may take the part out of the address before the browser reports the change again.
-  const remove = onArrival(() => clearShareToken());
+  act(() => result.current.navigate(sandbox));
+  expect(arrived).toHaveBeenCalledTimes(2);
+  const remove = onArrival(() => changeSearch(sandboxRoute, { hash: '' }, '/sandboxes/sbx_1'));
   act(() => {
     window.location.hash = '#part';
   });
-  await vi.waitFor(() => expect(arrived).toHaveBeenCalledTimes(2));
-  expect(address()).toBe('/event-gateway');
+  await vi.waitFor(() => expect(arrived).toHaveBeenCalledTimes(3));
+  expect(address()).toBe('/sandboxes/sbx_1');
   await new Promise((resolve) => setTimeout(resolve, 20));
-  expect(arrived).toHaveBeenCalledTimes(2);
+  expect(arrived).toHaveBeenCalledTimes(3);
   remove();
   stop();
-  act(() => result.current.navigate(sandbox));
-  expect(arrived).toHaveBeenCalledTimes(2);
+  act(() => result.current.navigate(gateway));
+  expect(arrived).toHaveBeenCalledTimes(3);
 });
 
 it('opens an address with its fragment in the application, and without one by the browser', () => {

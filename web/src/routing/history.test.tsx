@@ -4,10 +4,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { DocumentNavigationGuard } from '../documents/DocumentNavigationGuard';
 import { useSandboxPageNavigation } from '../sandbox/useSandboxPageNavigation';
 import { claimDocumentShareToken } from '../state/documentShare';
-import {
-  resetVerifiedHandoffOwner,
-  retainVerifiedHandoffOwner,
-} from '../state/verifiedHandoff';
+import { isRetainableHistoryState } from '../state/historyHandoff';
+import { resetVerifiedHandoffOwner, retainVerifiedHandoffOwner } from '../state/verifiedHandoff';
 import { openAddress } from './navigation';
 import { router as library } from './router';
 import { RouterRoot } from './RouterRoot';
@@ -98,6 +96,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   vi.useRealTimers();
 });
 
@@ -172,6 +171,31 @@ it('keeps the state of an entry from the release before, and its place in the hi
   expect(address()).toBe('/docs');
 });
 
+it('finds its way among entries that an earlier load of the page wrote', async () => {
+  // As in a tab that was reloaded, restored or duplicated.
+  const own = (place: number) => ({ visit: `visit-${place}`, __TSR_index: place });
+  window.history.pushState(own(7), '', '/docs');
+  window.history.pushState(own(8), '', '/agents/agt_1');
+  open(`/artifacts/${id}`, own(9));
+  const draft = screen.getByLabelText('Draft');
+  await traverse(-2);
+  fireEvent.click(await screen.findByRole('button', { name: 'Stay' }));
+  await waitFor(() => expect(address()).toBe(`/artifacts/${id}`));
+  expect(screen.getByLabelText('Draft')).toBe(draft);
+  await traverse(-2);
+  fireEvent.click(await screen.findByRole('button', { name: 'Leave without saving' }));
+  await waitFor(() => expect([address(), page()]).toEqual(['/docs', 'docs']));
+});
+
+it('keeps the state of an old entry that the page is loaded on', async () => {
+  const kept = { artifactLibrary: { viewer: 'viewer-a', scope: 'owned', query: 'plan' }, other: 1 };
+  window.history.replaceState(oldEntry(4, kept), '', '/artifacts');
+  vi.resetModules();
+  const loaded = await import('./history');
+  loaded.listen()();
+  expect(window.history.state).toMatchObject({ ...kept, __TSR_index: 4 });
+});
+
 it('opens Your usage from the release before over the page that was behind it', async () => {
   const saved = { viewer: 'viewer-a', scope: 'owned', query: 'plan' };
   window.history.pushState(oldEntry(0, { artifactLibrary: saved }), '', '/artifacts?other=1');
@@ -185,6 +209,31 @@ it('opens Your usage from the release before over the page that was behind it', 
   act(() => router.closeUsage?.());
   await waitFor(() => expect(address()).toBe('/artifacts?other=1'));
   expect(page()).toBe('artifacts');
+});
+
+it('leaves out the share token that the release before saved with the page behind Your usage', () => {
+  open('/usage', oldEntry(1, { usageBackground: `/artifacts/${id}#token=${token}` }), false);
+  expect(router.backgroundRoute).toEqual(document);
+  expect(traces([])).not.toContain(token);
+});
+
+it('writes only entries that the release before can open after a rollback', async () => {
+  const saved = { viewer: 'viewer-a', scope: 'owned', query: 'plan' };
+  open('/artifacts', oldEntry(1, { artifactLibrary: saved }), false);
+  const entries: unknown[] = [window.history.state];
+  for (const route of [{ kind: 'usage' }, document, gateway] as const) {
+    await navigate(route);
+    entries.push(window.history.state);
+  }
+  // That release does not start on an entry that it cannot save.
+  expect(entries.map((entry) => isRetainableHistoryState(entry))).toEqual(entries.map(() => true));
+  expect(entries[0]).toMatchObject({ artifactLibrary: saved });
+  // With this field it knows the place of an entry, and asks about unsaved work itself.
+  expect(entries).toMatchObject(
+    entries.map((_, step) => ({
+      cmaNavigation: { session: 'router', index: 1 + step, documentBoundary: true },
+    })),
+  );
 });
 
 it('holds the browser when Back is pressed again while an editor asks', async () => {
@@ -214,6 +263,149 @@ it('holds the browser when Back is pressed again while an editor asks', async ()
   expect(window.history.length).toBe(entries + 1);
   await traverse(-1);
   await waitFor(() => expect([address(), page()]).toEqual([`/artifacts/${id}`, 'document']));
+});
+
+/** A document with unsaved work and three entries on each side, where a wrong move shows. */
+async function openDraft() {
+  window.history.pushState(null, '', '/docs');
+  const view = open('/artifacts', null, false);
+  await navigate({ kind: 'agent', agentId: 'agt_1' });
+  await navigate(document);
+  for (const route of [gateway, { kind: 'docs' }, gateway] as const) await navigate(route);
+  await traverse(-3);
+  view.rerender(
+    <RouterRoot>
+      <Portals />
+    </RouterRoot>,
+  );
+  return screen.getByLabelText('Draft');
+}
+
+const pause = (time = 200) => act(() => new Promise<void>((resolve) => setTimeout(resolve, time)));
+
+it.each([2, 3])('keeps the page when Back is pressed %i times before it asks', async (presses) => {
+  const draft = await openDraft();
+  for (let press = 0; press < presses; press += 1) window.history.back();
+  await screen.findByRole('dialog');
+  expect(address()).toBe(`/artifacts/${id}`);
+  fireEvent.click(button('Stay'));
+  await pause();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect([address(), page()]).toEqual([`/artifacts/${id}`, 'document']);
+  expect(screen.getByLabelText('Draft')).toBe(draft);
+});
+
+it.each([1, 2])('leaves once when the answer follows %i more Back at once', async (presses) => {
+  await openDraft();
+  await traverse(-1);
+  await screen.findByRole('dialog');
+  let left = presses;
+  const answer = () => {
+    left -= 1;
+    if (left) return;
+    window.removeEventListener('popstate', answer);
+    // The browser has been told to return, and is not back yet.
+    fireEvent.click(button('Leave without saving'));
+  };
+  window.addEventListener('popstate', answer);
+  for (let press = 0; press < presses; press += 1) window.history.back();
+  await pause();
+  await pause();
+  expect([address(), page()]).toEqual(['/agents/agt_1', 'agent']);
+  expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+/** Back as a person presses it, also while the browser ignores `history.go`. */
+const pressBack = () =>
+  act(async () => {
+    const moved = new Promise((resolve) =>
+      window.addEventListener('popstate', resolve, { once: true }),
+    );
+    window.history.back();
+    await moved;
+  });
+const ignoreMoves = () => vi.spyOn(window.history, 'go').mockImplementation(() => undefined);
+const leave = async () =>
+  fireEvent.click(await screen.findByRole('button', { name: 'Leave without saving' }));
+
+it('ends a waiting return when the reader follows a link instead', async () => {
+  await openDraft();
+  await navigate({ kind: 'inventory' });
+  await screen.findByRole('dialog');
+  let moves = 2;
+  const answer = () => {
+    moves -= 1;
+    if (moves) return;
+    window.removeEventListener('popstate', answer);
+    fireEvent.click(button('Leave without saving'));
+  };
+  window.addEventListener('popstate', answer);
+  // The second move ends elsewhere, so the return waits until the browser rests.
+  window.history.back();
+  window.history.go(-2);
+  await pause(100);
+  expect([address(), page()]).toEqual(['/agents', 'inventory']);
+  await navigate({ kind: 'docs' });
+  expect([address(), page()]).toEqual(['/docs', 'docs']);
+});
+
+it('asks when the browser reports the same place for every entry', async () => {
+  // Playwright's WebKit does.
+  vi.stubGlobal('navigation', { currentEntry: { index: 0 } });
+  const draft = await openDraft();
+  for (const answer of ['Stay', 'Leave without saving']) {
+    await pressBack();
+    fireEvent.click(await screen.findByRole('button', { name: answer }));
+    await pause();
+    if (answer === 'Stay') expect(screen.getByLabelText('Draft')).toBe(draft);
+  }
+  expect([address(), page()]).toEqual(['/agents/agt_1', 'agent']);
+});
+
+it('asks at the next Back when the browser could not return for the question', async () => {
+  const draft = await openDraft();
+  ignoreMoves();
+  await pressBack();
+  await pause(400);
+  await pressBack();
+  fireEvent.click(await screen.findByRole('button', { name: 'Stay' }));
+  await pause(400);
+  expect(screen.getByLabelText('Draft')).toBe(draft);
+  await pressBack();
+  await leave();
+  await waitFor(() => expect([address(), page()]).toEqual(['/docs', 'docs']));
+  expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+it('follows the next link when the browser could not return for the question', async () => {
+  await openDraft();
+  ignoreMoves();
+  await pressBack();
+  await pause(400);
+  await navigate({ kind: 'inventory' });
+  await leave();
+  await waitFor(() => expect([address(), page()]).toEqual(['/agents', 'inventory']));
+  vi.restoreAllMocks();
+  await pressBack();
+  await pause();
+  expect([address(), page()]).toEqual(['/agents/agt_1', 'agent']);
+});
+
+it.each(['Back', 'a link'])('goes on with %s when leaving moved nothing', async (next) => {
+  await openDraft();
+  await pressBack();
+  await screen.findByRole('dialog');
+  ignoreMoves();
+  await leave();
+  await pause(400);
+  expect([address(), page()]).toEqual([`/artifacts/${id}`, 'document']);
+  if (next === 'Back') await pressBack();
+  else {
+    await navigate({ kind: 'inventory' });
+    await leave();
+  }
+  const reached = next === 'Back' ? ['/agents/agt_1', 'agent'] : ['/agents', 'inventory'];
+  await waitFor(() => expect([address(), page()]).toEqual(reached));
 });
 
 /** Whatever the library, the history entry and the console can show. */

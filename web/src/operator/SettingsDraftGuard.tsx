@@ -1,7 +1,8 @@
 import { useContext, useEffectEvent, useLayoutEffect, useState } from 'react';
 import { registerNavigationGuard, type NavigationConfirmation } from '../routing/navigationGuard';
+import { readSearch } from '../routing/addressSearch';
+import { operationsRoute } from '../routing/routes';
 import { ServiceBodyVisibility } from '../routing/serviceBodyVisibility';
-import { useDraftReloadWarning } from '../routing/useDraftReloadWarning';
 import { settingsSection } from './settingsSections';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
@@ -19,18 +20,20 @@ export function SettingsDraftGuard({
   const shouldWarn = visible && protectedChanges;
   const [confirmation, setConfirmation] = useState<NavigationConfirmation>();
   const discardDraft = useEffectEvent(discard);
-  useDraftReloadWarning(shouldWarn);
   useLayoutEffect(() => {
     if (!shouldWarn) return;
     const from = new URL(window.location.href);
+    const fromSearch = readSearch(operationsRoute, from);
     return registerNavigationGuard({
       leaves: ({ url }) => {
         const next = new URL(url, from);
+        const nextSearch = readSearch(operationsRoute, next);
         return (
           next.origin !== from.origin ||
           next.pathname !== from.pathname ||
-          next.searchParams.get('tab') !== from.searchParams.get('tab') ||
-          (settingsSection(next) === 'warm-pools' && settingsSection(from) !== 'warm-pools')
+          nextSearch.tab !== fromSearch.tab ||
+          (settingsSection(nextSearch) === 'warm-pools' &&
+            settingsSection(fromSearch) !== 'warm-pools')
         );
       },
       showConfirmation: setConfirmation,

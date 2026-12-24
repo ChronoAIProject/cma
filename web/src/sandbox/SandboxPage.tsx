@@ -180,7 +180,6 @@ export function SandboxPage({
     selectTab,
     viewProgress,
   } = useSandboxPageNavigation(
-    sandboxId,
     state.status,
     state.status === 'ready'
       ? { ...state.sandbox, name: environmentName(state.sandbox.name, sandboxId) }

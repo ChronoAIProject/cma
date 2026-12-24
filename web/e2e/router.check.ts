@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { LocalDocuments, documentId } from './documents.fixture';
-import { openInApp } from './navigation.fixture';
+import { openInApp, reload } from './navigation.fixture';
 import { LocalUsageMetrics } from './usage-metrics.fixture';
 
 const path = `/artifacts/${documentId}`;
@@ -11,8 +11,12 @@ const answer = (page: Page, name: 'Stay' | 'Leave without saving') =>
   question(page).getByRole('button', { name, exact: true }).click();
 const address = (page: Page) =>
   page.evaluate(() => location.pathname + location.search + location.hash);
-const back = (page: Page, entries = 1) =>
-  page.evaluate((entries) => history.go(-entries), entries);
+/** Firefox asks about leaving a page only after the person has used it. */
+async function write(page: Page, text: string) {
+  await title(page).click();
+  await title(page).fill(text);
+}
+const back = (page: Page, entries = 1) => page.evaluate((entries) => history.go(-entries), entries);
 
 async function open(page: Page, baseURL: string, at: string) {
   const fixture = new LocalDocuments();
@@ -22,28 +26,24 @@ async function open(page: Page, baseURL: string, at: string) {
   return fixture;
 }
 
-/** Playwright's own reload hides the state of the entry from Firefox. */
-const reload = (page: Page) =>
-  Promise.all([page.waitForEvent('load'), page.evaluate(() => setTimeout(() => location.reload()))]);
-
 test('LOCAL router keeps a document behind Event Gateway and asks where it would be lost', async ({
   page,
   baseURL,
 }) => {
   await open(page, baseURL!, path);
-  await title(page).fill('Unsaved title');
+  await write(page, 'Unsaved title');
   const editor = await title(page).elementHandle();
   await openInApp(page, '/event-gateway');
   await expect(title(page)).toBeHidden();
   await expect(question(page)).toHaveCount(0);
   await expect.poll(() => address(page)).toBe('/event-gateway');
 
-  const warning = page.waitForEvent('dialog');
-  const refused = page.reload({ timeout: 2000 }).catch(() => undefined);
+  // Playwright's own reload does not make Firefox ask.
+  const warning = page.waitForEvent('dialog', { timeout: 5000 });
+  await page.evaluate(() => setTimeout(() => location.reload()));
   const dialog = await warning;
   expect(dialog.type()).toBe('beforeunload');
   await dialog.dismiss();
-  await refused;
 
   await openInApp(page, '/agents');
   await expect(question(page)).toBeVisible();
@@ -65,10 +65,19 @@ test('LOCAL router holds its place when Back is pressed again while it asks', as
   await open(page, baseURL!, '/docs');
   await openInApp(page, '/artifacts');
   await openInApp(page, path);
-  await title(page).fill('Unsaved title');
+  await write(page, 'Unsaved title');
   await back(page);
   await expect(question(page)).toBeVisible();
   await back(page);
+  await expect.poll(() => address(page)).toBe(path);
+  await answer(page, 'Stay');
+  await expect(title(page)).toHaveValue('Unsaved title');
+  // Twice at once, before the browser is back from the first.
+  await page.evaluate(() => {
+    history.back();
+    history.back();
+  });
+  await expect(question(page)).toBeVisible();
   await expect.poll(() => address(page)).toBe(path);
   await answer(page, 'Stay');
   await expect(title(page)).toHaveValue('Unsaved title');
@@ -161,11 +170,8 @@ test('LOCAL router goes on when the browser limits changes of its history', asyn
   expect(await address(page)).toBe('/artifacts');
 });
 
-test('LOCAL router shows our own page with a reload when a page cannot load', async ({
-  page,
-  baseURL,
-}) => {
-  await open(page, baseURL!, '/docs');
+async function openMissingPage(page: Page, baseURL: string) {
+  await open(page, baseURL, '/docs');
   await expect(page.getByRole('heading', { level: 1 }).first()).toBeVisible();
   const loaded = await page.evaluate(() =>
     performance.getEntriesByType('resource').map(({ name }) => new URL(name).pathname),
@@ -177,6 +183,19 @@ test('LOCAL router shows our own page with a reload when a page cannot load', as
   const retry = page.getByRole('button', { name: 'Reload page' });
   await expect(retry).toBeVisible();
   expect(await address(page)).toBe(path);
+  return retry;
+}
+
+test('LOCAL router shows our own page with a reload when a page cannot load', async ({
+  page,
+  baseURL,
+}) => {
+  await openMissingPage(page, baseURL!);
+});
+
+test('LOCAL router opens the page after that reload', async ({ page, baseURL, browserName }) => {
+  test.fail(browserName === 'webkit', 'A file that was missing once stays missing after a reload.');
+  const retry = await openMissingPage(page, baseURL!);
   await page.unroute('**/assets/*.js');
   await retry.click();
   await expect(title(page)).toHaveValue('Product brief');

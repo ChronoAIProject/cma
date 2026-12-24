@@ -1,12 +1,17 @@
 import { test, expect, type Dialog } from '@playwright/test';
 import { LocalDocuments, documentId } from './documents.fixture';
 import { routeHistoryBot } from './bot-history.fixture';
-import { openInApp } from './navigation.fixture';
+import { openInApp, reload } from './navigation.fixture';
+
+const firefoxLosesCount =
+  'After a refused move, Firefox counts from the entry that it did not reach.';
 
 test('LOCAL legacy history without a native index preserves Stay, Back, Forward and every entry', async ({
   page,
   baseURL,
+  browserName,
 }) => {
+  test.fail(browserName === 'firefox', firefoxLosesCount);
   const fixture = new LocalDocuments();
   await fixture.route(page, baseURL!);
   await page.addInitScript(() => Object.defineProperty(window, 'navigation', { value: undefined }));
@@ -23,8 +28,9 @@ test('LOCAL legacy history without a native index preserves Stay, Back, Forward 
     history.pushState({ legacy: 'middle' }, '', '/artifacts');
     history.pushState(null, '', path);
   }, path);
-  await page.reload();
+  await reload(page);
   const title = page.getByRole('textbox', { name: 'Document title' });
+  await title.click();
   await title.fill('Preserve the real cursor');
   const original = await title.elementHandle();
   const initial = await page.evaluate(() => ({ state: history.state, length: history.length }));
@@ -71,7 +77,9 @@ test('LOCAL legacy history without a native index preserves Stay, Back, Forward 
 test('LOCAL a missing-index tab started between legacy entries cancels in both directions', async ({
   page,
   baseURL,
+  browserName,
 }) => {
+  test.fail(browserName === 'firefox', firefoxLosesCount);
   const fixture = new LocalDocuments();
   await fixture.route(page, baseURL!);
   await page.addInitScript(() => Object.defineProperty(window, 'navigation', { value: undefined }));
@@ -90,15 +98,16 @@ test('LOCAL a missing-index tab started between legacy entries cancels in both d
   }, path);
   await page.waitForURL(new RegExp(`${path}$`));
   const length = await page.evaluate(() => history.length);
-  await page.reload();
+  await reload(page);
   const title = page.getByRole('textbox', { name: 'Document title' });
+  await title.click();
   await title.fill('Keep the middle entry');
   const original = await title.elementHandle();
   const state = await page.evaluate(() => history.state);
   expect(state.legacy).toBe('document');
   expect(await page.evaluate(() => history.length)).toBe(length);
   for (const direction of [-1, 1, -1, 1]) {
-    const confirmation = page.waitForEvent('dialog');
+    const confirmation = page.waitForEvent('dialog', { timeout: 5000 });
     await page.evaluate((delta) => history.go(delta), direction);
     const dialog = await confirmation;
     expect(dialog.type()).toBe('beforeunload');

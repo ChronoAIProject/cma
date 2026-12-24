@@ -9,8 +9,8 @@ import {
 } from 'react';
 import { useProfileViewsClient } from '../api/context';
 import { connectionUrl } from '../connections/client';
-import type { AppRoute, ProfileKind } from '../routing/routes';
-import { routePath } from '../routing/routes';
+import type { ProfileKind } from '@cma/client';
+import { routePath, type AppRoute } from '../routing/routes';
 import { ServiceBrandIcon } from '../ui/icons/brands/ServiceBrandIcon';
 import type { ServiceCatalogEntry } from './client';
 import './ReferenceLink.css';
@@ -20,7 +20,6 @@ type Resolved = {
   readonly id?: string;
   readonly name: string;
   readonly detailUrl?: string;
-  readonly publicProfile?: boolean;
 };
 type Resolve = (kind: ReferenceKind, id: string) => Promise<Resolved | undefined>;
 const References = createContext<
@@ -75,9 +74,7 @@ export function ReferenceProvider({
           return profile.id === id ? { name: profile.name } : undefined;
         } catch {
           const profile = await profiles.marketplace.readMarketplace(kind, id);
-          return profile.summary.id === id
-            ? { name: profile.summary.name, publicProfile: true }
-            : undefined;
+          return profile.summary.id === id ? { name: profile.summary.name } : undefined;
         }
       };
       const pending = read()
@@ -151,11 +148,7 @@ export function ReferenceLink({
   const route: AppRoute | undefined =
     kind === 'service' || kind === 'skill'
       ? undefined
-      : {
-          kind: value?.publicProfile ? 'marketplace_profile' : 'profile',
-          profileKind: kind,
-          profileId: id,
-        };
+      : { kind: 'retired_profile', pathname: '/profiles' };
   const catalogUrl = detailUrl ?? value?.detailUrl;
   const href =
     route !== undefined

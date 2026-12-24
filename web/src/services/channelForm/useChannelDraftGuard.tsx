@@ -3,7 +3,6 @@ import {
   registerNavigationGuard,
   type NavigationConfirmation,
 } from '../../routing/navigationGuard';
-import { useDraftReloadWarning } from '../../routing/useDraftReloadWarning';
 import { Button } from '../../ui/Button';
 import { Modal } from '../../ui/Modal';
 
@@ -22,7 +21,6 @@ export function useChannelDraftGuard(retained: boolean, pending: boolean, editin
     );
   const protectedDraft = retained && !warning.departureAccepted;
   const [confirmation, setConfirmation] = useState<NavigationConfirmation>();
-  useDraftReloadWarning(protectedDraft);
   useLayoutEffect(() => {
     if (!protectedDraft) return;
     const current = new URL(window.location.href);

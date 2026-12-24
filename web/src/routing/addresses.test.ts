@@ -75,6 +75,12 @@ const ADDRESSES: readonly (readonly [address: string, route: AppRoute, link?: st
     { kind: 'not_found', pathname: '/event-gateway/legacy%2Dconsole' },
   ],
 
+  // A slash at the end changes nothing.
+  ['/agents/', { kind: 'inventory' }, '/agents'],
+  ['/agents//', { kind: 'inventory' }, '/agents'],
+  ['/agents/agt_1/', { kind: 'agent', agentId: 'agt_1' }, '/agents/agt_1'],
+  ['/profiles/', { kind: 'retired_profile', pathname: '/profiles/' }],
+
   // Retired pages keep the address they were opened with.
   ...[
     '/profiles',
@@ -97,11 +103,7 @@ const ADDRESSES: readonly (readonly [address: string, route: AppRoute, link?: st
     '//',
     '//agents',
     '//outside.example',
-    '/agents/',
-    '/agents//',
     '/agents//agt_1',
-    '/agents/agt_1/',
-    '/profiles/',
     '/console/',
     '/agents/.',
     '/agents/..',

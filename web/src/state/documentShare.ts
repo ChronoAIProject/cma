@@ -1,5 +1,6 @@
-import { parseRoute } from '../routing/routes';
+import { clearShareToken, refresh } from '../routing/history';
 import { documentShareHandoffPrefix } from './persisted';
+import { heldShareToken, releaseShareToken } from './shareLink';
 import {
   handoffGeneration,
   isVerifiedHandoffOwner,
@@ -10,37 +11,30 @@ import {
 
 export { validDocumentShareToken };
 
-function fragmentToken(id: string): string | undefined {
-  const route = parseRoute(window.location.pathname);
-  if (route.kind !== 'document' || route.documentId !== id) return undefined;
-  const value = new URLSearchParams(window.location.hash.slice(1)).get('token');
-  return validDocumentShareToken(value) ? value : undefined;
-}
-
-function clearFragment() {
-  const { pathname, search } = window.location;
-  window.history.replaceState(window.history.state, '', pathname + search);
-}
-
 /** Put fresh link authority in tab storage before leaving for sign-in. */
 export function retainDocumentShareForSignIn(id: string, generation = handoffGeneration()) {
   if (generation !== handoffGeneration()) return;
-  const token = fragmentToken(id);
+  refresh();
+  const key = documentShareHandoffPrefix + id;
+  const token = heldShareToken(key);
   if (!token) return;
   try {
-    stageVerifiedHandoff(documentShareHandoffPrefix + id, token, generation);
-    clearFragment();
+    stageVerifiedHandoff(key, token, generation);
+    if (!clearShareToken()) throw new Error('The browser kept the share token in the address.');
   } catch {
     throw new Error('Allow session storage, then reopen the document link to sign in.');
   }
+  releaseShareToken(key);
 }
 
 export function claimDocumentShareToken(id: string, viewer: string): string | undefined {
   if (!isVerifiedHandoffOwner(viewer)) return undefined;
+  refresh();
   const key = documentShareHandoffPrefix + id;
-  const token = fragmentToken(id);
+  const token = heldShareToken(key);
   if (token) {
-    clearFragment();
+    releaseShareToken(key);
+    clearShareToken();
     try {
       stageVerifiedHandoff(key, token, handoffGeneration());
     } catch {

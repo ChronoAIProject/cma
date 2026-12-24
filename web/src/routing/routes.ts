@@ -1,50 +1,339 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { browserHistory } from './browserHistory';
-import { inventoryEntry, recordInventoryArrival, retireInventoryArrival } from './inventoryVisit';
-import { DOCS_PATHS, docsView, type DocsView } from './docsRoutes';
+import { createRootRoute, createRoute, type AnyRoute } from '@tanstack/react-router';
+import type { SearchPatch } from './addressSearch';
+import { choice, pageSearch, text, type OldTabs } from './search';
+import { accountUsageFilters, operationsUsageFilters } from './usageFilters';
 
-export type ProfileKind = 'agent' | 'workspace' | 'sandbox';
+/*
+ * Every address, declared once and without its component, so that any feature may use it.
+ * The order does not matter: a fixed part of a path wins over a parameter.
+ */
+
+declare module '@tanstack/react-router' {
+  interface StaticDataRouteOption {
+    readonly kind: AppRoute['kind'];
+    /** The page title until the page has a name of its own. */
+    readonly title: string;
+    /** Fields the page has besides the parameters in its path. */
+    readonly fields?: Readonly<Record<string, string | boolean>>;
+    /** The page gets the address it was opened with instead of parameters. */
+    readonly keepsAddress?: true;
+    /** The address changes once the page shows, because sign-in cannot return to a fragment. */
+    readonly oldTabs?: OldTabs;
+  }
+}
+
+type Params = Readonly<Record<string, string>>;
+
+/** An address with a value the page does not know is not that page: `parse` gives false. */
+function accept<Accepted extends Params>(allowed: { readonly [Name in keyof Accepted]?: RegExp }) {
+  const accepts = ([name, value]: [string, string]) =>
+    !['.', '..'].includes(value) && !value.includes('/') && (allowed[name] ?? /^/).test(value);
+  return {
+    params: {
+      // The patterns are the check of every value the page accepts.
+      parse: (params: Readonly<Record<keyof Accepted, string>>): Accepted | false =>
+        Object.entries<string>(params).every(accepts) && (params as Accepted),
+    },
+  };
+}
+
+const root = createRootRoute({ staticData: { kind: 'not_found', title: 'Page not found' } });
+const getParentRoute = () => root;
+
+const sandboxTabs: OldTabs = {
+  activity: { tab: 'overview', hash: 'progress' },
+  access: { tab: 'tools', hash: '' },
+  workspaces: { tab: 'machine', hash: 'workspaces' },
+};
+const operationsTabs: OldTabs = {
+  usage: { tab: 'sandboxes', section: '', item: '', hash: '' },
+  warm_pools: { tab: 'settings', section: 'warm-pools', item: '', hash: '' },
+  effective_config: { tab: 'settings', section: 'service-configuration', item: '', hash: '' },
+};
+
+export const homeRoute = createRoute({
+  getParentRoute,
+  path: '/',
+  staticData: { kind: 'home', title: 'CMA' },
+});
+export const agentManagerRoute = createRoute({
+  getParentRoute,
+  path: '/agent-manager',
+  staticData: { kind: 'agent_manager', title: 'Agent Manager' },
+});
+export const agentShareRoute = createRoute({
+  getParentRoute,
+  path: '/agent-manager/share/$shareId',
+  ...accept<{ shareId: string }>({}),
+  staticData: { kind: 'agent_share', title: 'Shared Agent' },
+});
+export const agentsRoute = createRoute({
+  getParentRoute,
+  path: '/agents',
+  staticData: { kind: 'inventory', title: 'Agents' },
+});
+export const sharedAgentsRoute = createRoute({
+  getParentRoute,
+  path: '/shared/agents',
+  staticData: { kind: 'inventory', title: 'Agents', fields: { shared: true } },
+});
+export const organizationAgentsRoute = createRoute({
+  getParentRoute,
+  path: '/organizations/$organization/agents',
+  ...accept<{ organization: string }>({}),
+  staticData: { kind: 'inventory', title: 'Agents' },
+});
+export const agentRoute = createRoute({
+  getParentRoute,
+  path: '/agents/$agentId',
+  ...accept<{ agentId: string }>({}),
+  staticData: { kind: 'agent', title: 'Agent' },
+});
+export const sandboxRoute = createRoute({
+  getParentRoute,
+  path: '/sandboxes/$sandboxId',
+  ...accept<{ sandboxId: string }>({}),
+  ...pageSearch({ tab: choice('overview', 'tools', 'machine') }, sandboxTabs),
+  staticData: { kind: 'sandbox', title: 'Sandbox', oldTabs: sandboxTabs },
+});
+export const workspaceRoute = createRoute({
+  getParentRoute,
+  path: '/workspaces/$workspaceId',
+  ...accept<{ workspaceId: string }>({}),
+  staticData: { kind: 'workspace', title: 'Workspace' },
+});
+export const artifactsRoute = createRoute({
+  getParentRoute,
+  path: '/artifacts',
+  staticData: { kind: 'artifacts', title: 'Artifacts' },
+});
+export const documentRoute = createRoute({
+  getParentRoute,
+  path: '/artifacts/$documentId',
+  ...accept<{ documentId: string }>({ documentId: /^doc_[a-f0-9]{32}$/ }),
+  staticData: { kind: 'document', title: 'Artifact' },
+});
+export const eventGatewayRoute = createRoute({
+  getParentRoute,
+  path: '/event-gateway',
+  staticData: { kind: 'event_gateway', title: 'Event Gateway' },
+});
+export const botsRoute = createRoute({
+  getParentRoute,
+  path: '/bots',
+  staticData: { kind: 'bots', title: 'Consumers' },
+});
+export const newBotRoute = createRoute({
+  getParentRoute,
+  path: '/bots/new',
+  // The draft of a setup link. The form takes it out of the address.
+  ...pageSearch({ setup: text() }),
+  staticData: { kind: 'bot_new', title: 'New consumer' },
+});
+export const botRoute = createRoute({
+  getParentRoute,
+  path: '/bots/$botId',
+  ...accept<{ botId: string }>({}),
+  staticData: { kind: 'bot', title: 'Consumer' },
+});
+export const triggersRoute = createRoute({
+  getParentRoute,
+  path: '/triggers/manage',
+  staticData: { kind: 'triggers', title: 'CMA Trigger' },
+});
+export const triggerRoute = createRoute({
+  getParentRoute,
+  path: '/triggers/manage/$triggerId',
+  ...accept<{ triggerId: string }>({}),
+  staticData: { kind: 'trigger', title: 'CMA Trigger' },
+});
+export const triggerEmbedRoute = createRoute({
+  getParentRoute,
+  path: '/triggers/manage/$triggerId/embed',
+  ...accept<{ triggerId: string }>({}),
+  staticData: { kind: 'trigger_embed', title: 'CMA Trigger embed' },
+});
+export const publicTriggerRoute = createRoute({
+  getParentRoute,
+  path: '/t/$publicId',
+  ...accept<{ publicId: string }>({}),
+  staticData: { kind: 'public_trigger', title: 'CMA Trigger' },
+});
+export const placedTriggerRoute = createRoute({
+  getParentRoute,
+  path: '/t/$publicId/$placementId',
+  ...accept<{ publicId: string; placementId: string }>({}),
+  staticData: { kind: 'public_trigger', title: 'CMA Trigger' },
+});
+export const launchRoute = createRoute({
+  getParentRoute,
+  path: '/launches/$launchId',
+  ...accept<{ launchId: string }>({}),
+  staticData: { kind: 'launch', title: 'Launch' },
+});
+export const operationsRoute = createRoute({
+  getParentRoute,
+  path: '/operations',
+  ...pageSearch(
+    {
+      tab: choice('sandboxes', 'settings', 'activity'),
+      // Platform settings know their sections, items and `setting-` anchors.
+      section: text(),
+      item: text(),
+      ...operationsUsageFilters,
+    },
+    operationsTabs,
+  ),
+  staticData: { kind: 'operations', title: 'Operations', oldTabs: operationsTabs },
+});
+export const usageRoute = createRoute({
+  getParentRoute,
+  path: '/usage',
+  ...pageSearch(accountUsageFilters),
+  staticData: { kind: 'usage', title: 'Your usage' },
+});
+export const accountDeletionRoute = createRoute({
+  getParentRoute,
+  path: '/account/deletion',
+  staticData: { kind: 'account_deletion', title: 'Account deletion' },
+});
+export const connectionReturnRoute = createRoute({
+  getParentRoute,
+  path: '/connection-return',
+  staticData: { kind: 'connection_return', title: 'Returning to CMA' },
+});
+export const docsRoute = createRoute({
+  getParentRoute,
+  path: '/docs',
+  staticData: { kind: 'docs', title: 'Documentation' },
+});
+export const docsTopicRoute = createRoute({
+  getParentRoute,
+  path: '/docs/$view',
+  ...accept<{ view: HelpTopic }>({
+    view: /^(start-a-task|environments-and-capacity|recover-and-continue|find-your-outputs)$/,
+  }),
+  staticData: { kind: 'docs', title: 'Documentation' },
+});
+export const protocolRoute = createRoute({
+  getParentRoute,
+  path: '/docs/event-gateway',
+  staticData: {
+    kind: 'docs',
+    title: 'Documentation',
+    fields: { view: 'event_gateway_protocol' },
+  },
+});
+
+/*
+ * Every address of the retired Profile and Marketplace pages opens one notice.
+ * Sign-in returns to only some of them, so the page keeps the address.
+ */
+const retired = {
+  staticData: { kind: 'retired_profile', title: 'Profiles', keepsAddress: true },
+} as const;
+const retiredRoutes = [
+  createRoute({ getParentRoute, path: '/profiles', ...retired }),
+  createRoute({ getParentRoute, path: '/profiles/event-workers', ...retired }),
+  createRoute({
+    getParentRoute,
+    path: '/profiles/event-workers/$profileId',
+    ...accept<{ profileId: string }>({}),
+    ...retired,
+  }),
+  createRoute({
+    getParentRoute,
+    path: '/profiles/$family/$profileId',
+    ...accept<{ family: string; profileId: string }>({
+      family: /^(agent|workspace|sandbox)-profiles$/,
+    }),
+    ...retired,
+  }),
+  createRoute({ getParentRoute, path: '/marketplace', ...retired }),
+  createRoute({
+    getParentRoute,
+    path: '/marketplace/$family/$profileId',
+    ...accept<{ family: string; profileId: string }>({ family: /^(agent|workspace|sandbox)$/ }),
+    ...retired,
+  }),
+] as const;
+
+const pages = [
+  homeRoute,
+  agentManagerRoute,
+  agentShareRoute,
+  agentsRoute,
+  sharedAgentsRoute,
+  organizationAgentsRoute,
+  agentRoute,
+  sandboxRoute,
+  workspaceRoute,
+  artifactsRoute,
+  documentRoute,
+  eventGatewayRoute,
+  botsRoute,
+  newBotRoute,
+  botRoute,
+  triggersRoute,
+  triggerRoute,
+  triggerEmbedRoute,
+  publicTriggerRoute,
+  placedTriggerRoute,
+  launchRoute,
+  operationsRoute,
+  usageRoute,
+  accountDeletionRoute,
+  connectionReturnRoute,
+  docsRoute,
+  // Before the topics: `routePath` takes the first page that has the fields.
+  protocolRoute,
+  docsTopicRoute,
+  ...retiredRoutes,
+] as const;
+
+export const routeTree = root.addChildren(pages);
+
+/*
+ * The rest of this file goes with the pages that still get a route as a prop. Links name an
+ * address with `to` and `params` instead, and pages read their own parameters.
+ */
+
+export type HelpTopic =
+  'start-a-task' | 'environments-and-capacity' | 'recover-and-continue' | 'find-your-outputs';
+export type DocsView = HelpTopic | 'event_gateway_protocol';
+
+/** One route for each of the kinds, so that a kind alone tells which fields a route has. */
+type Page<Kind extends string, Fields = unknown> = Kind extends string
+  ? { readonly kind: Kind } & Fields
+  : never;
 
 export type AppRoute =
-  | { readonly kind: 'home' }
-  | { readonly kind: 'agent_manager' }
-  | { readonly kind: 'artifacts' }
-  | { readonly kind: 'document'; readonly documentId: string }
-  | { readonly kind: 'event_gateway' }
-  | { readonly kind: 'docs'; readonly view?: DocsView }
+  | Page<
+      | 'home'
+      | 'agent_manager'
+      | 'artifacts'
+      | 'event_gateway'
+      | 'bots'
+      | 'bot_new'
+      | 'triggers'
+      | 'operations'
+      | 'usage'
+      | 'account_deletion'
+      | 'connection_return'
+    >
+  | { readonly kind: 'agent_share'; readonly shareId: string }
+  | { readonly kind: 'inventory'; readonly shared?: undefined; readonly organization?: string }
+  | { readonly kind: 'inventory'; readonly shared: true; readonly organization?: undefined }
+  | { readonly kind: 'agent'; readonly agentId: string }
   | { readonly kind: 'sandbox'; readonly sandboxId: string }
   | { readonly kind: 'workspace'; readonly workspaceId: string }
-  | { readonly kind: 'agent'; readonly agentId: string }
-  | { readonly kind: 'agent_share'; readonly shareId: string }
-  | {
-      readonly kind: 'inventory';
-      readonly organization?: string;
-      readonly shared?: boolean;
-    }
-  | { readonly kind: 'bots' }
-  | { readonly kind: 'bot_new' }
+  | { readonly kind: 'document'; readonly documentId: string }
   | { readonly kind: 'bot'; readonly botId: string }
-  | { readonly kind: 'profiles' }
-  | { readonly kind: 'event_worker_profiles' }
-  | { readonly kind: 'event_worker_profile'; readonly profileId: string }
-  | { readonly kind: 'profile'; readonly profileKind: ProfileKind; readonly profileId: string }
-  | { readonly kind: 'marketplace' }
-  | {
-      readonly kind: 'marketplace_profile';
-      readonly profileKind: ProfileKind;
-      readonly profileId: string;
-    }
-  | { readonly kind: 'triggers' }
-  | { readonly kind: 'trigger'; readonly triggerId: string }
-  | { readonly kind: 'trigger_embed'; readonly triggerId: string }
+  | Page<'trigger' | 'trigger_embed', { readonly triggerId: string }>
   | { readonly kind: 'public_trigger'; readonly publicId: string; readonly placementId?: string }
   | { readonly kind: 'launch'; readonly launchId: string }
-  | { readonly kind: 'operations' }
-  | { readonly kind: 'usage' }
-  | { readonly kind: 'account_deletion' }
-  | { readonly kind: 'not_found'; readonly pathname: string };
-
-const PROFILE_KINDS: readonly ProfileKind[] = ['agent', 'workspace', 'sandbox'];
+  | { readonly kind: 'docs'; readonly view?: DocsView }
+  | Page<'retired_profile' | 'not_found', { readonly pathname: string }>;
 
 export type BotRoute = Extract<AppRoute, { kind: 'bots' | 'bot_new' | 'bot' }>;
 
@@ -52,194 +341,46 @@ export function isBotRoute(route: AppRoute): route is BotRoute {
   return route.kind === 'bots' || route.kind === 'bot_new' || route.kind === 'bot';
 }
 
-function isProfileKind(value: string): value is ProfileKind {
-  return (PROFILE_KINDS as readonly string[]).includes(value);
+const details = (page: AnyRoute) =>
+  page.options.staticData as AnyRoute['options']['staticData'] & {};
+
+/** `route.path` loses its first slash once a router has the route. */
+const declaredPath = ({ options }: AnyRoute) => (options as { readonly path: string }).path;
+
+export function pageTitle(kind: AppRoute['kind']): string {
+  return details(pages.find((page) => details(page).kind === kind) ?? root).title;
 }
 
-function decodeSegment(value: string): string | null {
-  if (value === '') return null;
-  try {
-    const decoded = decodeURIComponent(value);
-    return decoded !== '' && decoded !== '.' && decoded !== '..' && !decoded.includes('/')
-      ? decoded
-      : null;
-  } catch {
-    return null;
-  }
-}
-
-export function parseRoute(pathname: string): AppRoute {
-  if (pathname === '/' || pathname === '') return { kind: 'home' };
-  if (!pathname.startsWith('/') || pathname.endsWith('/')) {
-    return { kind: 'not_found', pathname };
-  }
-
-  // The documented compatibility entry redirects to /console. Accept both
-  // paths when the Web app serves that destination.
-  if (pathname === '/console' || pathname === '/event-gateway/legacy-console') {
-    return { kind: 'event_gateway' };
-  }
-
-  const raw = pathname.slice(1).split('/');
-  const segments = raw.map(decodeSegment);
-  if (segments.some((pathSegment) => pathSegment === null)) {
-    return { kind: 'not_found', pathname };
-  }
-  const path = segments as string[];
-
-  if (path.length === 1) {
-    switch (path[0]) {
-      case 'event-gateway':
-        return { kind: 'event_gateway' };
-      case 'artifacts':
-        return { kind: 'artifacts' };
-      case 'docs':
-        return { kind: 'docs' };
-      case 'agent-manager':
-        return { kind: 'agent_manager' };
-      case 'agents':
-        return { kind: 'inventory' };
-      case 'bots':
-        return { kind: 'bots' };
-      case 'profiles':
-        return { kind: 'profiles' };
-      case 'marketplace':
-        return { kind: 'marketplace' };
-      case 'operations':
-        return { kind: 'operations' };
-      case 'usage':
-      case 'settings':
-        return { kind: 'usage' };
-      case 'developer':
-        // Retired: the SDK reader it named no longer exists. Old links land on
-        // the documentation that replaced it, and the address is rewritten.
-        return { kind: 'docs' };
-      default:
-        return { kind: 'not_found', pathname };
-    }
-  }
-
-  if (path.length === 2) {
-    const [resource = '', id = ''] = path;
-    if (resource === 'account' && id === 'deletion') return { kind: 'account_deletion' };
-    if (resource === 'settings' && (id === 'general' || id === 'usage')) return { kind: 'usage' };
-    if (resource === 'docs') {
-      const view = docsView(`/docs/${id}`);
-      if (view) return { kind: 'docs', view };
-    }
-    if (resource === 'shared' && id === 'agents') return { kind: 'inventory', shared: true };
-    if (resource === 'artifacts' && /^doc_[a-f0-9]{32}$/.test(id))
-      return { kind: 'document', documentId: id };
-    if (resource === 'sandboxes') return { kind: 'sandbox', sandboxId: id };
-    if (resource === 'workspaces') return { kind: 'workspace', workspaceId: id };
-    if (resource === 'agents') return { kind: 'agent', agentId: id };
-    if (resource === 'bots') return id === 'new' ? { kind: 'bot_new' } : { kind: 'bot', botId: id };
-    if (resource === 'profiles' && id === 'event-workers') return { kind: 'event_worker_profiles' };
-    if (resource === 'launches') return { kind: 'launch', launchId: id };
-    if (resource === 't') return { kind: 'public_trigger', publicId: id };
-    if (resource === 'triggers' && id === 'manage') return { kind: 'triggers' };
-  }
-
-  if (path.length === 3) {
-    const [resource = '', qualifier = '', id = ''] = path;
-    if (resource === 'agent-manager' && qualifier === 'share')
-      return { kind: 'agent_share', shareId: id };
-    if (resource === 'organizations' && id === 'agents')
-      return { kind: 'inventory', organization: qualifier };
-    if (resource === 'profiles' && qualifier === 'event-workers')
-      return { kind: 'event_worker_profile', profileId: id };
-    if (resource === 'profiles') {
-      const profileKind = PROFILE_KINDS.find((kind) => `${kind}-profiles` === qualifier);
-      if (profileKind !== undefined) return { kind: 'profile', profileKind, profileId: id };
-    }
-    if (resource === 'marketplace' && isProfileKind(qualifier)) {
-      return { kind: 'marketplace_profile', profileKind: qualifier, profileId: id };
-    }
-    if (resource === 'triggers' && qualifier === 'manage') {
-      return { kind: 'trigger', triggerId: id };
-    }
-    if (resource === 't') {
-      return { kind: 'public_trigger', publicId: qualifier, placementId: id };
-    }
-  }
-
-  if (path.length === 4 && path[0] === 'triggers' && path[1] === 'manage' && path[3] === 'embed') {
-    return { kind: 'trigger_embed', triggerId: path[2] ?? '' };
-  }
-
-  return { kind: 'not_found', pathname };
-}
-
-function segment(value: string): string {
-  return encodeURIComponent(value);
-}
-
+/** The address of a page. Of several, it is the one with all the fields the route has. */
 export function routePath(route: AppRoute): string {
-  switch (route.kind) {
-    case 'home':
-      return '/';
-    case 'agent_manager':
-      return '/agent-manager';
-    case 'event_gateway':
-      return '/event-gateway';
-    case 'artifacts':
-      return '/artifacts';
-    case 'document':
-      return `/artifacts/${segment(route.documentId)}`;
-    case 'docs':
-      return route.view ? DOCS_PATHS[route.view] : '/docs';
-    case 'sandbox':
-      return `/sandboxes/${segment(route.sandboxId)}`;
-    case 'workspace':
-      return `/workspaces/${segment(route.workspaceId)}`;
-    case 'agent':
-      return `/agents/${segment(route.agentId)}`;
-    case 'agent_share':
-      return `/agent-manager/share/${segment(route.shareId)}`;
-    case 'inventory':
-      if (route.shared === true) return '/shared/agents';
-      return route.organization === undefined
-        ? '/agents'
-        : `/organizations/${segment(route.organization)}/agents`;
-    case 'bots':
-      return '/bots';
-    case 'bot_new':
-      return '/bots/new';
-    case 'bot':
-      return `/bots/${segment(route.botId)}`;
-    case 'profiles':
-      return '/profiles';
-    case 'event_worker_profiles':
-      return '/profiles/event-workers';
-    case 'event_worker_profile':
-      return `/profiles/event-workers/${segment(route.profileId)}`;
-    case 'profile':
-      return `/profiles/${route.profileKind}-profiles/${segment(route.profileId)}`;
-    case 'marketplace':
-      return '/marketplace';
-    case 'marketplace_profile':
-      return `/marketplace/${route.profileKind}/${segment(route.profileId)}`;
-    case 'triggers':
-      return '/triggers/manage';
-    case 'trigger':
-      return `/triggers/manage/${segment(route.triggerId)}`;
-    case 'trigger_embed':
-      return `/triggers/manage/${segment(route.triggerId)}/embed`;
-    case 'public_trigger': {
-      const base = `/t/${segment(route.publicId)}`;
-      return route.placementId === undefined ? base : `${base}/${segment(route.placementId)}`;
-    }
-    case 'launch':
-      return `/launches/${segment(route.launchId)}`;
-    case 'operations':
-      return '/operations';
-    case 'usage':
-      return '/usage';
-    case 'account_deletion':
-      return '/account/deletion';
-    case 'not_found':
-      return route.pathname;
-  }
+  if ('pathname' in route) return route.pathname;
+  const { kind, ...given } = route;
+  const fields: Readonly<Record<string, unknown>> = given;
+  const names = Object.keys(fields).filter((name) => fields[name] !== undefined);
+  const page = pages.find((candidate) => {
+    const { kind: candidateKind, fields: fixed = {} } = details(candidate);
+    const params = [...declaredPath(candidate).matchAll(/\$(\w+)/g)].map(([, name]) => name);
+    const own = [...params, ...Object.keys(fixed)];
+    return (
+      candidateKind === kind &&
+      own.length === names.length &&
+      names.every((name) => own.includes(name) && (fixed[name] ?? fields[name]) === fields[name])
+    );
+  });
+  if (!page) throw new Error('The route has no address.');
+  return declaredPath(page).replace(/\$(\w+)/g, (_, name: string) =>
+    encodeURIComponent(String(fields[name])),
+  );
+}
+
+export interface NavigateOptions {
+  readonly replace?: boolean;
+  /** What the page opens with. */
+  readonly search?: SearchPatch;
+  /** Open the page of an earlier visit with the search it was left with. */
+  readonly restore?: boolean;
+  /** Runs once the address has changed, before the page does. */
+  readonly onCommit?: () => void;
 }
 
 export interface AppRouter {
@@ -248,122 +389,5 @@ export interface AppRouter {
   readonly usageAppearanceNotice?: boolean;
   readonly billingReturn?: boolean;
   readonly closeUsage?: () => void;
-  readonly navigate: (
-    route: AppRoute,
-    options?: { readonly replace?: boolean; readonly onCommit?: () => void },
-  ) => void;
-}
-
-interface RouteState {
-  readonly billingReturn?: boolean;
-  readonly route: AppRoute;
-  readonly backgroundRoute?: AppRoute;
-  readonly usageAppearanceNotice?: boolean;
-}
-const SAFE_USAGE_BACKGROUND: AppRoute = { kind: 'agent_manager' };
-
-function savedBackground(): AppRoute | undefined {
-  const value: unknown = window.history.state?.usageBackground;
-  if (typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//')) return;
-  const route = parseRoute(new URL(value, window.location.origin).pathname);
-  return route.kind === 'usage' || route.kind === 'not_found' ? undefined : route;
-}
-
-/** Retired URLs replace their entry; Back never repeats the redirect. */
-function currentRoute(): RouteState {
-  const path = window.location.pathname;
-  const route = parseRoute(path);
-  if (route.kind === 'inventory') recordInventoryArrival(route, routePath(route));
-  const usageAppearanceNotice = path === '/settings' || path === '/settings/general';
-  if (
-    path === '/console' ||
-    path === '/event-gateway/legacy-console' ||
-    path === '/developer' ||
-    path === '/settings' ||
-    (path.startsWith('/settings/') && route.kind === 'usage')
-  ) {
-    window.history.replaceState(
-      window.history.state,
-      '',
-      routePath(route) + window.location.search + window.location.hash,
-    );
-  }
-  return {
-    route,
-    usageAppearanceNotice,
-    billingReturn:
-      path === '/usage' && window.location.search === '?billing_return=1' && !window.location.hash,
-    backgroundRoute:
-      route.kind === 'usage' ? (savedBackground() ?? SAFE_USAGE_BACKGROUND) : undefined,
-  };
-}
-
-export function useAppRouter(): AppRouter {
-  const [state, setState] = useState<RouteState>(currentRoute);
-  const committedRoute = useRef(state.route);
-  const history = useRef<ReturnType<typeof browserHistory> | undefined>(undefined);
-  const controller = useCallback(() => {
-    if (history.current) return history.current;
-    const path = window.location.pathname;
-    const initial = parseRoute(path);
-    const needsInventoryMarker =
-      initial.kind === 'inventory' && routePath(initial) === path && !inventoryEntry(path);
-    const publish = () => {
-      retireInventoryArrival(committedRoute.current);
-      const next = currentRoute();
-      committedRoute.current = next.route;
-      setState((previous) => {
-        if (next.backgroundRoute && routePath(next.backgroundRoute) === routePath(previous.route))
-          return { ...next, backgroundRoute: previous.route };
-        return next;
-      });
-    };
-    history.current = browserHistory(publish);
-    if (needsInventoryMarker) publish();
-    return history.current;
-  }, []);
-  useEffect(() => {
-    controller();
-    return () => {
-      history.current?.dispose();
-      history.current = undefined;
-    };
-  }, [controller]);
-
-  const navigate = useCallback<AppRouter['navigate']>(
-    (next, options) => {
-      const current = parseRoute(window.location.pathname);
-      const opening = next.kind === 'usage' && current.kind !== 'usage';
-      const background = opening
-        ? window.location.pathname + window.location.search + window.location.hash
-        : undefined;
-      const path = routePath(next);
-      const historyState =
-        next.kind === 'usage'
-          ? opening
-            ? {
-                usageBackground: background,
-                ...(current.kind === 'artifacts' && {
-                  artifactLibrary: window.history.state?.artifactLibrary,
-                }),
-              }
-            : window.history.state
-          : null;
-      if (current.kind === 'usage' && next.kind === 'usage' && !options?.replace) return;
-      controller().navigate(
-        path,
-        historyState,
-        options?.replace,
-        options?.onCommit,
-        next.kind === 'inventory' || current.kind === 'inventory',
-      );
-    },
-    [controller],
-  );
-
-  const closeUsage = useCallback(() => {
-    if (savedBackground() && window.history.length > 1) window.history.back();
-    else navigate(SAFE_USAGE_BACKGROUND, { replace: true });
-  }, [navigate]);
-  return { ...state, navigate, closeUsage };
+  readonly navigate: (route: AppRoute, options?: NavigateOptions) => void;
 }

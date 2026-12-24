@@ -91,6 +91,8 @@ it.each(['inventory', 'artifacts'] as const)(
     expect(Object.keys(window.history.state).sort()).toEqual([
       '__TSR_index',
       '__TSR_key',
+      // For the release before. It goes together with `forOldRelease` in `history.ts`.
+      'cmaNavigation',
       'key',
       'other',
       'visit',

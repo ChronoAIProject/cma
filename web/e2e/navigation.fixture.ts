@@ -7,3 +7,10 @@ export function openInApp(page: Page, path: string) {
     window.dispatchEvent(new PopStateEvent('popstate'));
   }, path);
 }
+
+/** Playwright's own reload hides the state of the entry from Firefox. */
+export const reload = (page: Page) =>
+  Promise.all([
+    page.waitForEvent('load'),
+    page.evaluate(() => setTimeout(() => location.reload())),
+  ]);

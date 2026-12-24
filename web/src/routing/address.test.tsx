@@ -100,8 +100,8 @@ function Pages({ viewer = 'viewer-a', editing = false }) {
     <>
       {page.kind === 'sandbox' && <Sandbox key={page.sandboxId} />}
       {page.kind === 'operations' && <Operations />}
-      {page.kind === 'artifacts' && <Library key={viewer} viewer={viewer} />}
-      {current.route.kind === 'usage' && <Usage key={viewer} viewer={viewer} />}
+      {page.kind === 'artifacts' && <Library key={`library ${viewer}`} viewer={viewer} />}
+      {current.route.kind === 'usage' && <Usage key={`usage ${viewer}`} viewer={viewer} />}
       {editing && <Editor />}
     </>
   );

@@ -1,5 +1,6 @@
 import type { AuthState } from '../auth/types';
 import { createContext, useLayoutEffect } from 'react';
+import { onArrival } from './navigation';
 
 export const TASK_PREFILL_PATH = '/agent-manager';
 const parameter = 'prefill';
@@ -55,7 +56,7 @@ type Visit =
   | { readonly kind: 'owner'; readonly id: string; readonly prefill: TaskPrefill };
 
 let visit: Visit | undefined;
-const discardEvents = ['pagehide', 'popstate', 'hashchange', 'cma:navigate'];
+let stopWatching: (() => void) | undefined;
 export const TaskPrefillReady = createContext(true);
 
 export function taskPrefillPending() {
@@ -64,12 +65,19 @@ export function taskPrefillPending() {
 
 export function discardTaskPrefill() {
   visit = undefined;
-  for (const event of discardEvents) window.removeEventListener(event, discardTaskPrefill, true);
+  stopWatching?.();
+  stopWatching = undefined;
 }
 
 export function retainTaskPrefill(prefill: TaskPrefill) {
+  discardTaskPrefill();
   visit = { kind: 'initial', prefill };
-  for (const event of discardEvents) window.addEventListener(event, discardTaskPrefill, true);
+  const stop = onArrival(discardTaskPrefill);
+  window.addEventListener('pagehide', discardTaskPrefill, true);
+  stopWatching = () => {
+    stop();
+    window.removeEventListener('pagehide', discardTaskPrefill, true);
+  };
 }
 
 function atTaskHome() {

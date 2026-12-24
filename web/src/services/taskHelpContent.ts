@@ -1,4 +1,4 @@
-import type { HelpTopic } from '../routing/docsRoutes';
+import type { HelpTopic } from '../routing/routes';
 import { statusLabel } from '../vocabulary/status';
 
 interface HelpScenario {

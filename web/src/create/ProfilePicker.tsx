@@ -1,6 +1,6 @@
 import { Presence } from '../ui/Presence';
 import { useEffect, useRef, useState } from 'react';
-import type { ProfileKind } from '../routing/routes';
+import type { ProfileKind } from '@cma/client';
 import { ChoiceGroup } from '../profiles/ChoiceGroup';
 import { Button } from '../ui/Button';
 import { IconCheckOutline16, IconPlusOutline16 } from '../ui/icons';

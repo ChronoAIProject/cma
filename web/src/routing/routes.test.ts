@@ -50,7 +50,6 @@ describe('application routes', () => {
 
   it.each([
     'agents/agt_1',
-    '/agents/',
     '/agents/a/b',
     '/agents/%',
     '/agents/%2F',
