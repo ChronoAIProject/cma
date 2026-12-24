@@ -37,20 +37,24 @@ const pressClass = 'active:scale-press motion-reduce:active:scale-none';
 /** Forced colors do not paint a shadow, so the second utility draws an outline there. */
 const ringClass = 'focus-visible:shadow-focus focus-visible:outline-hidden';
 
-/** An icon-only button is square at every size. */
+/** An icon-only button is square at every size, unless its caller gives it another width. */
 const sizeClasses = {
   md: {
     shape: `h-10 rounded-10 text-14 ${pressClass} ${ringClass}`,
     label: 'px-3.5',
-    icon: 'w-10',
+    icon: 'base:w-10',
   },
-  sm: { shape: `h-8 rounded-6 text-12 ${pressClass} ${ringClass}`, label: 'px-2.5', icon: 'w-8' },
+  sm: {
+    shape: `h-8 rounded-6 text-12 ${pressClass} ${ringClass}`,
+    label: 'px-2.5',
+    icon: 'base:w-8',
+  },
   /** For rebuilt surfaces. Existing rows retain their sizes. */
   responsive: {
     shape:
       'min-h-9 rounded-10 text-14 focus-visible:shadow-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand max-sidebar:min-h-11',
     label: 'px-3.5',
-    icon: 'size-9 max-sidebar:size-11',
+    icon: 'h-9 max-sidebar:h-11 base:w-9 max-sidebar:base:w-11',
   },
 } as const;
 
@@ -111,7 +115,7 @@ export function Button({
   const iconOnly = icon != null && children == null;
 
   return (
-    <button type={type} className={buttonClassName(variant, size, iconOnly, placement)} {...rest}>
+    <button {...rest} type={type} className={buttonClassName(variant, size, iconOnly, placement)}>
       {icon == null ? null : (
         <span
           className={variant === 'quiet' ? `${iconClass} ${busyIconClass}` : iconClass}

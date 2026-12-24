@@ -49,6 +49,17 @@ it('names every screen width in the same unit', () => {
   expect(widths.filter((width) => !/^\d+px$/.test(width))).toEqual([]);
 });
 
+it('gives a default no strength, also with a state or a screen width before it', async () => {
+  const { build } = await compileTheme();
+  const sheet = build(['base:w-10', 'hover:base:w-9', 'max-sidebar:base:w-11', 'w-full']);
+  const selectors = sheet.split('\n').filter((line) => /^\s*[.:].*\{$/.test(line));
+  const defaults = selectors.filter((line) => line.includes('base'));
+  expect(defaults).toHaveLength(3);
+  // Everything stands inside :where(), so nothing after it adds strength.
+  for (const line of defaults) expect(line.trim()).toMatch(/^:where\(\..*\) \{$/);
+  expect(selectors.map((line) => line.trim())).toContain('.w-full {');
+});
+
 /*
  * Tailwind reads the whole text of a file. A word in a comment or a name in code that is also a
  * utility becomes a global class, and an unconverted page may use that name for its own class.

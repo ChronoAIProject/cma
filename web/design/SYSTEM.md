@@ -38,6 +38,8 @@ Write class strings in the attribute, or in a constant whose name ends in `Class
 
 Pass layout utilities to `placement`: margins, grid positioning, alignment, flex, order, insets, and inline sizes. An unconverted caller passes a module-local `styles.<name>Placement` class with the same limits. The shared component owns colors, borders, fonts, and focus treatments, and takes no `className`.
 
+A shared component that needs a value of its own for one of these properties writes `base:` directly before the utility, as in `base:w-10` or `max-sidebar:base:w-11`. Such a class has no strength, so every caller wins. An old rule on a bare element, such as `nav button`, wins too. Margins have no such default, because the reset in `base.css` would win.
+
 For React Aria overlays, use variants of React Aria's state attributes such as `data-entering:`, `data-focused:`, and `data-placement`. Portals preserve the classes. Use the shared layer tokens and variants for overlay presentation.
 
 ## Use soft hairlines with honest contrast

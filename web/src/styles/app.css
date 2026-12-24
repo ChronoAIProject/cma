@@ -167,6 +167,13 @@
 @custom-variant active (&:active:not(:disabled, [aria-disabled='true']));
 @custom-variant disabled (&:is(:disabled, [aria-disabled='true']));
 
+/*
+ * What a shared control is before its caller places it. Such a class has no strength, so the
+ * caller's class wins in any order. A margin cannot be given this way: the reset in base.css has
+ * no strength either and comes later.
+ */
+@custom-variant base (:where(&));
+
 /* The one transition of a control: color changes at the base speed, movement at the fast one. */
 @utility transition-control {
   transition:
