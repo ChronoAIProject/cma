@@ -337,8 +337,12 @@ it('asks again while open only when told to, if the answer counts for as long', 
   act(() => void second.result.current.reading.refresh());
   await tick();
   expect(second.result.current.reading).toMatchObject({ value: 'me', fresh: true });
+  const confirmation = deferred<string>();
+  owner.mockImplementationOnce(() => confirmation.promise);
   act(() => second.result.current.reads.accept(opened, 'b1', 'you'));
-  expect(second.result.current.reading).toMatchObject({ fresh: false });
+  await tick();
+  expect(second.result.current.reading).toMatchObject({ value: 'you', fresh: false });
+  confirmation.resolve('me');
   await tick();
   expect(second.result.current.reading).toMatchObject({ value: 'me', fresh: true });
   expect(owner).toHaveBeenCalledTimes(4);
