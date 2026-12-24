@@ -9,6 +9,7 @@ import { AgentRequestCooldownNotice } from './agentRequestCooldown';
 import { useProvisioningClock } from '../create/useProvisioningClock';
 import { useRetryCooldown } from '../ui/useRetryCooldown';
 import './AgentStatusPanel.css';
+import styles from './PendingRequestPanel.module.css';
 
 const stopActionLabels: Record<StopStep['action'], string> = {
   check: 'Check status',
@@ -79,7 +80,9 @@ export function PendingRequestPanel({
     );
   if (stop)
     return (
-      <div className="agent-pending-panel__actions">
+      <div className={`agent-pending-panel__actions ${styles.stop}`}>
+        {/* The button comes first so that it stays in place when the text changes. */}
+        {recover}
         {stop.retryAt === undefined ? null : (
           <AgentRequestCooldownNotice
             message={
@@ -92,7 +95,6 @@ export function PendingRequestPanel({
             }
           />
         )}
-        {recover}
       </div>
     );
   return (
