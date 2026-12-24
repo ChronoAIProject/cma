@@ -34,7 +34,7 @@ export interface InputScreen {
   readonly box: string;
   /** Whether the text can be changed. */
   readonly editable: boolean;
-  /** The composer's submit button, or `absent` when the Stop button takes its place. */
+  /** The composer's submit button, or the Stop button in its place. */
   readonly send: string;
   /** Every message in the conversation, with its delivery line. */
   readonly messages: readonly string[];
@@ -53,6 +53,7 @@ function name(button: HTMLElement) {
   return (button as HTMLButtonElement).disabled ? `${label} (disabled)` : label;
 }
 
+const stopButton = () => screen.queryByRole('button', { name: /^Stop(ping)? response/ });
 const inside = (element: Element, selector: string) => element.closest(selector) !== null;
 /** Rows that are leaving stay for a short animation, without meaning anything any more. */
 const present = (element: Element) => !inside(element, '[data-presence="exiting"]');
@@ -63,7 +64,8 @@ const unrelated = /^(Checking Sandbox status|Working$|Thinking|Stopping)/;
 
 export function inputScreen(agent = 'agt_1'): InputScreen {
   const box = screen.queryByRole<HTMLTextAreaElement>('textbox', { name: 'Message' });
-  const submit = document.querySelector<HTMLElement>('.agent-composer button[type="submit"]');
+  const submit =
+    document.querySelector<HTMLElement>('.agent-composer button[type="submit"]') ?? stopButton();
   const queue = document.querySelector('.queued-messages');
   return {
     box: box?.value ?? 'absent',
@@ -121,10 +123,13 @@ function inWords({ request, key, body }: Sent): string[] {
       return [`look up ${key}`];
     case 'POST responses/{response}/interrupt':
       return [`stop response ${target} and send "${String(body!.text)}", ${key}`];
-    case 'POST responses/{response}/controls':
-      return [
-        `steer response ${target} with "${String((body!.command as { text?: string }).text)}", ${key}`,
-      ];
+    case 'POST responses/{response}/controls': {
+      const { type, text } = body!.command as { type: string; text?: string };
+      if (type === 'cancel') return [`stop response ${target}, ${key}`];
+      return [`steer response ${target} with "${String(text)}", ${key}`];
+    }
+    case 'POST responses/{response}/controls/lookup':
+      return [`look up ${key}`];
     case 'POST responses/{response}/queued-input':
       return [`change message ${target} to "${String(body!.text)}", ${key}`];
     case 'POST responses/{response}/queued-cancellation':
@@ -263,6 +268,7 @@ export async function openStage(options: StageOptions = {}) {
       await this.submit();
     },
     press: (label: string | RegExp) => press(screen.getByRole('button', { name: label })),
+    stop: () => press(stopButton()!),
     async chooseInterrupt() {
       fireEvent.click(screen.getByRole('button', { name: 'Steering mode: Queue' }));
       fireEvent.click(screen.getByRole('menuitemradio', { name: /Interrupt/ }));

@@ -115,6 +115,14 @@ const interrupted = (answer: () => Answer) => async (stage: Stage) => {
   stage.service.state.interruptions.push(answer());
   await stage.send('Do this first');
 };
+const stopRefused = () => notAdmitted(refusal(409, 'response_control_not_admitted'));
+const stopped =
+  (...answers: readonly (() => Answer)[]) =>
+  async (stage: Stage) => {
+    await whileRunning(stage);
+    stage.service.state.stops.push(...answers.map((answer) => answer()));
+    await stage.stop();
+  };
 const comparison = {
   before: (service: InputService) => {
     const question = service.admitElsewhere('Compare PostgreSQL and SQLite.');
@@ -162,6 +170,14 @@ const situations: Record<string, Situation> = {
   'the first message of a new Agent has no answer yet': {
     open: newAgent,
     arrange: answered(() => noAnswerYet),
+  },
+
+  'a message follows a finished response': {
+    arrange: async (stage) => {
+      await whileRunning(stage);
+      await stage.finish(0);
+      await stage.send('Second');
+    },
   },
 
   // The answer to a message is lost.
@@ -355,6 +371,35 @@ const situations: Record<string, Situation> = {
     arrange: interrupted(() => notAdmitted(refusal(429, 'rate_limited', 40))),
   },
 
+  // Stop and an interrupting message for the same response.
+  'Stop was refused, then interrupt and send is accepted': {
+    arrange: async (stage) => {
+      await stopped(stopRefused, stopRefused)(stage);
+      await stage.chooseInterrupt();
+      await stage.send('Do this first');
+    },
+  },
+  'Stop has no answer yet, then interrupt and send': {
+    arrange: async (stage) => {
+      await stopped(() => noAnswerYet)(stage);
+      await stage.chooseInterrupt();
+      await stage.send('Do this first');
+    },
+  },
+  'interrupt and send never arrived, then Stop': {
+    arrange: async (stage) => {
+      await interrupted(() => neverArrived)(stage);
+      await stage.stop();
+    },
+  },
+  'interrupt and send is refused, then Stop': {
+    arrange: async (stage) => {
+      await interrupted(() => notAdmitted(refusal(422, 'invalid_interrupt_request')))(stage);
+      await stage.type('');
+      await stage.stop();
+    },
+  },
+
   // Saved by a tab of an older version. The page itself no longer steers.
   'a steering message without an answer is saved in the tab': {
     open: {
@@ -409,6 +454,21 @@ const situations: Record<string, Situation> = {
     arrange: async (stage) => {
       stage.service.admitElsewhere('From another tab');
       await answered(() => noAnswerYet)(stage);
+      await stage.start(0);
+    },
+  },
+
+  'two tabs send the same text and the first message starts': {
+    arrange: async (stage) => {
+      await stage.send('Hello');
+      stage.service.admitElsewhere('Hello');
+      await stage.start(0);
+    },
+  },
+  'two tabs send the same text and the one of this tab never arrived': {
+    arrange: async (stage) => {
+      stage.service.admitElsewhere('Hello');
+      await answered(() => neverArrived)(stage);
       await stage.start(0);
     },
   },
@@ -588,7 +648,7 @@ const situations: Record<string, Situation> = {
 
 /** Buttons that act on a message. Copying, dismissing and opening an editor send nothing. */
 const acts = (label: string) =>
-  label !== 'absent' && !/\(disabled\)$|^(Copy|Dismiss|Edit queued)/.test(label);
+  label !== 'absent' && !/\(disabled\)$|^(Copy|Dismiss|Edit queued|Stop)/.test(label);
 
 describe.each(Object.entries(situations))('%s', (_, situation) => {
   const { open, arrange, sees, sent = [], received = [], another, presses = {} } = situation;

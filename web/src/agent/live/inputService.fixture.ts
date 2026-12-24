@@ -186,6 +186,8 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
     /** Answers to "was this key admitted?", before the ordinary one. */
     lookups: [] as (() => Promise<Response>)[],
     interruptions: [] as Answer[],
+    /** Answers to Stop, before the ordinary one. */
+    stops: [] as Answer[],
     /** What became of the request that stops a response in favour of a message. */
     control: {} as Partial<ReturnType<typeof commandStatus>>,
   };
@@ -301,6 +303,11 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
       const receipt = interruptionReceipt(target, body);
       return json({ ...receipt, response: status(command!) }, 202);
     });
+  };
+  const stop = (target: string, key: string, body: Parameters<typeof controlReceipt>[1]) => {
+    const answer = state.stops.shift() ?? ordinary;
+    if (answer.admitted) controls.set(key, controlReceipt(target, body));
+    return hear(answer, () => json(controls.get(key), 202));
   };
   const change = (
     target: string,
@@ -437,7 +444,11 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
         target_active: running.state === 'running',
       });
     }
-    if (target?.[2] === 'controls') return json(controlReceipt(target[1]!, body), 202);
+    if (target?.[2] === 'controls') return stop(target[1]!, key, body);
+    if (target?.[2] === 'controls/lookup') {
+      const control = controls.get(key);
+      return json(control ? { state: 'admitted', control } : { state: 'unknown' });
+    }
     if (target?.[2] === 'interrupt') return interrupt(agent, target[1]!, key, body);
     if (target?.[2] === 'queued-input') return change(target[1]!, 'edit', key, body);
     if (target?.[2] === 'queued-cancellation') return change(target[1]!, 'remove', key, body);
