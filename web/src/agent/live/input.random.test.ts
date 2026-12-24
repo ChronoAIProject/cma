@@ -14,7 +14,9 @@ import {
   textOf,
   type Input,
   type InputEvent,
+  type InputMessage,
   type MessageRequest,
+  type OwnMessage,
   type QueueChange,
   type ShownMessage,
 } from './input';
@@ -110,6 +112,10 @@ function world(seed: number) {
   let questions = 0;
   let input: Input = noInput;
   const violations: string[] = [];
+  /** Messages that left the page although nobody said what became of them. */
+  const vanished: string[] = [];
+  /** Commands whose end the server has told this tab while it knew them. */
+  const over = new Set<string>();
 
   const byKey = (key: string) =>
     commands.find((command) => command.key === key && command.signIn === signIn.server);
@@ -136,10 +142,47 @@ function world(seed: number) {
   const waits = (matches: (command: Command) => boolean) =>
     commands.find((command) => command.state === 'waiting' && matches(command));
 
+  const removedBy = (event: InputEvent, before: Input) =>
+    event.type === 'change-answered' && event.result.state === 'applied'
+      ? before.changes.find(({ key, text }) => key === event.key && text === undefined)?.commandId
+      : undefined;
+  /** A message leaves the page with an end that the server told, or with a press on its row. */
+  const mayLeave = (message: InputMessage, event: InputEvent, before: Input) => {
+    const { id, text, request, from } = message as OwnMessage;
+    const command = commandOf(message);
+    if (event.type === 'ended') return event.commandId === command;
+    if (event.type === 'change-answered')
+      return command !== undefined && removedBy(event, before) === command;
+    if (event.type === 'discarded') return event.id === id;
+    if (event.type === 'pressed') return before.inBox === id;
+    if (event.type === 'answered' && event.result.state === 'accepted')
+      return event.id === id && over.has(event.result.commandId);
+    if (event.type === 'conversation' && message.delivery.phase === 'ended')
+      return event.messages.some(({ commandId }) => commandId === command);
+    // The one guess: the very next message with the same text is taken for the interruption.
+    const next = input.conversation.find(({ sequence }) => sequence > (from?.after ?? Infinity));
+    return request?.kind === 'interrupt' && next?.text === text;
+  };
+  const isHere = (message: InputMessage) =>
+    input.messages.some(
+      (row) =>
+        [message.id, nextKey(message.id)].includes(row.id) ||
+        (commandOf(row) !== undefined && commandOf(row) === commandOf(message)),
+    );
+
   const report = (event: InputEvent, from = page) => {
     if (from !== page) return;
     const before = input;
     input = changeInput(input, event, Date.now());
+    const ended = event.type === 'ended' ? event.commandId : removedBy(event, before);
+    if (before.messages.some((message) => ended !== undefined && commandOf(message) === ended))
+      over.add(ended!);
+    for (const message of before.messages)
+      if (!isHere(message) && !mayLeave(message, event, before))
+        vanished.push(`${event.type} took ${message.id} (${message.delivery.phase})`);
+    // Named again by the server, a dismissed message is followed to its end again.
+    for (const { id } of input.messages)
+      if (!before.messages.some((row) => row.id === id)) hidden.delete(id);
     for (const message of input.messages) known.add(commandOf(message) ?? '');
     for (const id of perhapsShown(before, input)) {
       const { request } = input.messages.find((message) => message.id === id)!;
@@ -312,7 +355,10 @@ function world(seed: number) {
     page += 1;
     pending = [];
     questions = 0;
+    const { messages } = input;
     input = restoredInput(JSON.parse(saved));
+    for (const message of messages)
+      if (!isHere(message)) vanished.push(`a reload took ${message.id}`);
     queueRead = false;
     tab = openPage();
     readConversation();
@@ -419,7 +465,7 @@ function world(seed: number) {
         asked.add(message.id);
         void continueMessage(tab.owner, serverFor(message.request), message.id);
       } else if (type === 'returned' && !box) {
-        box = message.text;
+        box = textOf(input, message);
         report({ type, id: message.id });
       } else if (type === 'discarded') {
         const { delivery } = message;
@@ -532,6 +578,7 @@ function world(seed: number) {
       changes,
       known,
       violations,
+      vanished,
       waiting: pending.length,
       now: Date.now(),
     }),
@@ -621,6 +668,34 @@ it('loses no message', async () => {
   });
 });
 
+it('lets a message go only with an end that the server told, or with a press on its row', async () => {
+  await everyStep((_before, { vanished }, story) => {
+    if (vanished.length) expect.fail(`${vanished.join('; ')}. ${story()}`);
+  });
+});
+
+it('gives a text back only if it did not run, or if the message says that nobody knows', async () => {
+  let unclear = 0;
+  await everyStep((_before, { input, commands, now }, story) => {
+    for (const message of input.messages) {
+      const { actions } = messageView(input, message, now);
+      const action = actions.find(({ type }) => type === 'returned');
+      if (!action) continue;
+      const { id, delivery, text } = message;
+      // The record has it by itself: the conversation does not always name the command.
+      if (action.enabled && text !== textOf(input, message)) expect.fail(`${id}. ${story()}`);
+      const command = commandOf(message);
+      if (!commands.some((row) => (row.key === id || row.id === command) && started(row))) continue;
+      const nobodyKnows =
+        delivery.phase === 'unknown' ||
+        (delivery.phase === 'ended' && delivery.outcome === 'uncertain');
+      if (!nobodyKnows) expect.fail(`${id} is ${delivery.phase}. ${story()}`);
+      unclear += 1;
+    }
+  });
+  expect(unclear).toBeGreaterThan(0);
+});
+
 it('comes to the truth, whatever was lost on the way and in whatever order it is read', async () => {
   const seen = new Set<string>();
   await everyStep(nothing, ({ input, commands, known, takenBack, changes }, story) => {
@@ -636,7 +711,7 @@ it('comes to the truth, whatever was lost on the way and in whatever order it is
       if (records.length > 1) expect.fail(`${id} is there twice. ${story()}`);
       if (!known.has(id) || state === 'waiting') continue;
       // One that the person dismissed as from elsewhere can turn out to be of this tab.
-      const own = records.some(({ request }) => request);
+      const own = records.some(({ id: key, request }) => request && !takenBack.has(key));
       const hasNotice =
         ['lost', 'expired', 'revoked', 'parked'].includes(state) && (own || !takenBack.has(id));
       if (own && takenBack.has(id)) seen.add('dismissed as from elsewhere');
