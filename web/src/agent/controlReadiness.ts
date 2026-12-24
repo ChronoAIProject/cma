@@ -8,7 +8,8 @@ export function agentRestartReady(state: AgentResourceState, agentId: string | u
     state.status === 'ready' &&
     state.detail.id === agentId &&
     state.detail.status === 'stopped' &&
-    state.detail.restartAvailable === true
+    state.detail.restartAvailable === true &&
+    !state.restarting
   );
 }
 

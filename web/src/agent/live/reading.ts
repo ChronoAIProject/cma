@@ -170,16 +170,26 @@ export class Reading {
 
   /**
    * Reads the conversation again as if nothing were known of it. What is on the screen stays there
-   * until something new can take its place.
+   * until something new can take its place. Does nothing while the server wants to be left alone.
    */
-  reload() {
+  reload(): boolean {
     const state = this.owner.state();
-    if (agentReadRetryAt(state) > Date.now()) return;
+    if (agentReadRetryAt(state) > Date.now()) return false;
     if (isReady(state))
       this.startOver({ ...state, historyLoading: true, historyUnavailable: false });
     else this.startOver({ status: 'loading' });
     this.requested = true;
     this.opening.request();
+    return true;
+  }
+
+  /** The Agent was restarted. What is known of its details is out of date until they are read. */
+  restarted() {
+    this.owner.update((current) => (isReady(current) ? { ...current, restarting: true } : current));
+    if (this.reload()) return;
+    // The history has to wait, but the details do not. An answer that began before is too old.
+    this.details.clear();
+    this.details.request();
   }
 
   /** A hint is dropped while the server wants to be left alone. The next one asks again. */
@@ -409,7 +419,9 @@ export class Reading {
     if (read < this.shownRead) return;
     this.shownRead = read;
     this.owner.update((current) =>
-      isReady(current) ? { ...current, detail, workspace, workspaceUnavailable: false } : current,
+      isReady(current)
+        ? { ...current, detail, workspace, workspaceUnavailable: false, restarting: false }
+        : current,
     );
   }
 

@@ -490,7 +490,7 @@ export function useAgentActions({
       await session?.authorize(signal);
       keys.settle(scope);
       options.onHierarchyChange?.();
-      reload();
+      live.restarted();
     } catch (error: unknown) {
       reportFailure(error, signal);
     } finally {

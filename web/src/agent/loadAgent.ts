@@ -17,6 +17,8 @@ export interface ReadyAgent {
   readonly historyUnavailable?: boolean;
   readonly workspaceUnavailable?: boolean;
   readonly historyRetryAt?: number;
+  /** A restart was accepted, and the details here are older than that. */
+  readonly restarting?: boolean;
 }
 
 /** IDs from the current exact personal access read; projections are still read afresh. */
