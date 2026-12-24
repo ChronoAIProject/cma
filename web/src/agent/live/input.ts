@@ -190,6 +190,8 @@ export interface Input {
   readonly blocked?: InputBlock;
   /** The time the server named. No message is sent before it, whatever its kind. */
   readonly retryAt?: number;
+  /** The same for the questions about accepted messages. A new page has to ask to learn it. */
+  readonly statusRetryAt?: number;
   readonly messages: readonly InputMessage[];
   /** The message whose text is back in the message box. Sending the box settles it. */
   readonly inBox?: string;
@@ -253,6 +255,8 @@ export type InputEvent =
    * the server's list of reviews. Without a notice there is nothing special about it.
    */
   | { readonly type: 'observed'; readonly commandId: string; readonly notice?: Notice }
+  /** The server named a time in the answer to such a question. Of several the latest counts. */
+  | { readonly type: 'status-held'; readonly until: number }
   /**
    * The server's last word on an accepted message. On the older protocol nobody can ask for it.
    * There a message ends as `ran` when it starts, and a suggested answer when it is accepted.
@@ -355,6 +359,10 @@ function afterEvent(input: Input, event: InputEvent, now: number): Input {
       return afterList(input, event.rows);
     case 'observed':
       return afterStatus(input, event);
+    case 'status-held':
+      return event.until > (input.statusRetryAt ?? 0)
+        ? { ...input, statusRetryAt: event.until }
+        : input;
     case 'ended':
       return afterEnd(input, event);
     case 'pressed': {
@@ -745,16 +753,17 @@ export interface Composer {
   readonly text?: string;
 }
 
-/**
- * Whether another message can be sent. One without a known answer never prevents it. A screen
- * gives no time, because `useCurrentInput` has already taken out what is over.
- */
-export function composer({ blocked, messages, retryAt }: Input, now = -Infinity): Composer {
+/** A screen gives no `now`, because `useCurrentInput` has already taken out what is over. */
+const isAhead = (time: number | undefined, now = -Infinity): time is number =>
+  time !== undefined && now < time;
+
+/** Whether another message can be sent. One without a known answer never prevents it. */
+export function composer({ blocked, messages, retryAt }: Input, now?: number): Composer {
   if (blocked) return { canSend: false, because: 'blocked' };
   if (messages.some(underWay)) return { canSend: false, because: 'under-way' };
-  return retryAt === undefined || now >= retryAt
-    ? { canSend: true }
-    : { canSend: false, because: 'wait', retryAt, text: retrySentence(retryAt) };
+  return isAhead(retryAt, now)
+    ? { canSend: false, because: 'wait', retryAt, text: retrySentence(retryAt) }
+    : { canSend: true };
 }
 
 /**
@@ -855,14 +864,16 @@ function outcome(
         text: delivery.reason,
         actions: [],
       };
-    case 'accepted':
-      return delivery.notice
-        ? {
-            status: outcomeText[delivery.notice],
-            text: dismissal,
-            actions: [{ type: 'status', label: 'Refresh status', enabled: true }, discard],
-          }
-        : { status: delivery.waiting ? 'Queued' : 'Sent', actions: [] };
+    case 'accepted': {
+      if (!delivery.notice) return { status: delivery.waiting ? 'Queued' : 'Sent', actions: [] };
+      const { statusRetryAt } = input;
+      const held = isAhead(statusRetryAt, now);
+      return {
+        status: outcomeText[delivery.notice],
+        text: held ? `${retrySentence(statusRetryAt)} ${dismissal}` : dismissal,
+        actions: [{ type: 'status', label: 'Refresh status', enabled: !held }, discard],
+      };
+    }
     case 'unconfirmed': {
       const ask = {
         type: 'asked',

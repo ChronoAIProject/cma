@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { retrySentence } from '../../vocabulary/limits';
 import {
   changeInput,
   commandOf,
@@ -987,6 +988,23 @@ describe('what a screen shows', () => {
     ],
   ] as const)('%s', (phase, expected) => {
     expect(view(phase)).toEqual(expected);
+  });
+
+  it('names the time from which a status can be asked for again', () => {
+    const until = NOW + 30_000;
+    for (const phase of ['in review', 'status unread'] as const) {
+      const held = change(inPhase(phase), { type: 'status-held', until });
+      const [status] = view(phase);
+      const text = `${retrySentence(until)} ${hides}`;
+      expect(view(phase, held)).toEqual([status, text, '(Refresh status)', 'Dismiss']);
+      expect(change(held, { type: 'status-held', until: NOW + 1000 })).toBe(held);
+      expect(messageView(held, phases[phase], until)).toEqual(
+        messageView(inPhase(phase), phases[phase], NOW),
+      );
+      // It holds no message, and a new page asks at once.
+      expect(composer(held, NOW).canSend).toBe(true);
+      expect(savedInput(held)).toEqual(savedInput(inPhase(phase)));
+    }
   });
 
   it('repeats no text that stands in the box or perhaps in the conversation', () => {

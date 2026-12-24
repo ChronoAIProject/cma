@@ -97,6 +97,21 @@ it('asks nothing about a message while the tab is hidden, and once when it is ba
   expect(stage.screen().messages).toEqual(['Hello']);
 });
 
+it('says from when on the status of a message can be asked for again', async () => {
+  stage = await openStage({ shared: true });
+  const { state } = stage.service;
+  state.status = async () => refusal(429, 'rate_limited', 30);
+  await stage.send('Hello');
+  const button = () => screen.getByRole('button', { name: 'Refresh status' });
+  const line = () => screen.getByRole('region', { name: 'Message status' }).textContent;
+  expect(button()).toBeDisabled();
+  expect(line()).toMatch(/Try again after .* UTC\./);
+  state.status = async () => refusal(503, 'response_unavailable');
+  await stage.wait(30_000);
+  expect(button()).toBeEnabled();
+  expect(line()).not.toContain('Try again after');
+});
+
 const records = () => Object.keys({ ...sessionStorage }).filter((key) => /:messages:/.test(key));
 
 it('forgets the messages of an account when another one has signed in', async () => {

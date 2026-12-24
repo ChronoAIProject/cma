@@ -149,13 +149,20 @@ export class SentMessages {
     return Date.now() + Math.min(FIRST_PAUSE_MS * 2 ** count, LONGEST_PAUSE_MS);
   }
 
-  /** If the server names a time in any answer on the way to a status, all questions wait for it. */
+  /**
+   * If the server names a time in any answer on the way to a status, all questions wait for it, and
+   * so does the button of a person.
+   */
   private async timed<T>(request: () => Promise<T>): Promise<T> {
     try {
       return await request();
     } catch (error) {
       const delay = serverDelay(error);
-      if (delay !== undefined) this.status.holdUntil(Date.now() + delay);
+      if (delay !== undefined) {
+        const until = Date.now() + delay;
+        this.status.holdUntil(until);
+        this.store.report({ type: 'status-held', until });
+      }
       throw error;
     }
   }
