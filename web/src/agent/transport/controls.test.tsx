@@ -253,7 +253,10 @@ it.each([401, 403])('preserves an access error (%i) when a Stop target closes', 
     ),
   );
   const view = renderHook(() => useAgentController(h.client, 'agt_1'));
-  await waitFor(() => expect(h.streaming).toBe(true));
+  await waitFor(() => {
+    expect(h.streaming).toBe(true);
+    expect(view.result.current.inputAvailability.allowed).toBe(true);
+  });
   await act(() => view.result.current.interrupt());
   const error = view.result.current.actionError;
   expect(error).toMatch(/sign-in has expired|do not have access/);

@@ -138,7 +138,7 @@ describe('a press while the server asked to wait', () => {
     const h = active();
     h.control.mockResolvedValueOnce(busy('60'));
     const view = renderHook(() => useAgentController(h.client, 'agt_1'));
-    await waitFor(() => expect(h.streaming).toBe(true));
+    await waitFor(() => expect(view.result.current.inputAvailability.allowed).toBe(true));
     const stop = async () => {
       await act(async () => {
         await view.result.current.interruptForControl!();
@@ -427,7 +427,7 @@ it.each([
   saveStop('pending', kind === 'waiting' ? Date.now() + 60_000 : undefined, 'resp_earlier');
   const h = active();
   const view = renderHook(() => useAgentController(h.client, 'agt_1'));
-  await waitFor(() => expect(h.streaming).toBe(true));
+  await waitFor(() => expect(view.result.current.inputAvailability.allowed).toBe(true));
   await waitFor(() => expect(h.controlLookup).toHaveBeenCalledOnce());
   await act(async () => {});
   expect(view.result.current.stop).toEqual({ phase: 'ready' });
