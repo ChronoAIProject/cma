@@ -360,9 +360,16 @@ export class Reading {
   }
 
   private show(part: LoadedPart, read: number) {
-    const { change } = part;
-    const kept = isReady(this.owner.state());
-    if (change) {
+    const before = this.owner.state();
+    const kept = isReady(before) ? before.conversation : undefined;
+    const old = kept ?? conversationFromTranscript({ agentId: this.id, turns: [], throughSeq: 0 });
+    const text = part.change?.(old, isReady(before) ? historyOf(before) : 'loading');
+    // An empty part replaces nothing, unless it says that the whole history is empty.
+    const next =
+      part.history === 'complete' || text?.messages.length || !old.messages.length
+        ? text
+        : undefined;
+    if (next || part.history === 'unavailable') {
       this.awaitingText = false;
       // What was refused may be allowed for the conversation as it is now.
       if (this.refused) this.endStream();
@@ -372,24 +379,21 @@ export class Reading {
     this.owner.update((current) => {
       const held = isReady(current) ? current : undefined;
       const { detail, workspace } = held && newer ? held : part.details;
-      const conversation =
-        held?.conversation ??
-        conversationFromTranscript({ agentId: this.id, turns: [], throughSeq: 0 });
       return {
         status: 'ready',
         detail,
         workspace,
         workspaceUnavailable: newer && held?.workspaceUnavailable,
         sandboxEvents: held?.sandboxEvents,
-        conversation: change?.(conversation, held ? historyOf(held) : 'loading') ?? conversation,
+        conversation: next ?? old,
         v2: this.connected?.connection.session,
-        v2Items: change ? part.items : held?.v2Items,
+        v2Items: next ? part.items : held?.v2Items,
         historyLoading: part.history === 'loading',
         historyUnavailable: part.history === 'unavailable',
       };
     });
     // Whoever asked still has the old conversation until the text of the new one is there.
-    if (!this.requested || (kept && !change)) return;
+    if (!this.requested || (kept && !next)) return;
     this.requested = false;
     if (kept) this.owner.reconnected();
     this.owner.renewed();
