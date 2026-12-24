@@ -25,11 +25,10 @@ export interface LoadRequest {
   /** Workspace and Sandbox, if the check of access has named them. */
   readonly place?: Place;
   /**
-   * Whether to show what is there before the history is, and to end with `unavailable` if the
-   * history has a gap. Without it a load ends complete or fails.
+   * Whether to forget what streams have brought. Such a load shows what is there before the
+   * history is, and ends with `unavailable` if the history has a gap. Otherwise it completes what
+   * is held, and ends complete or fails.
    */
-  readonly parts: boolean;
-  /** Whether to forget what streams have brought. Otherwise the load completes what is held. */
   readonly anew: boolean;
   /** The account was just checked. What was read right before may be shown. */
   readonly onChecked?: () => void;
@@ -38,7 +37,8 @@ export interface LoadRequest {
 export interface LoadedPart {
   readonly details: Details;
   readonly history: History;
-  readonly change: Change;
+  /** Absent while nothing of the conversation is there yet. */
+  readonly change?: Change;
   /** Why the history has a gap, if a request was refused. */
   readonly failure?: unknown;
   /** The recorded events of the new protocol, for a Stop that this tab has saved. Until C2. */

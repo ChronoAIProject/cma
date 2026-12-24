@@ -46,7 +46,7 @@ export function responsesConnection(
 
   return {
     session,
-    async load({ signal, place, parts, anew, onChecked }, show) {
+    async load({ signal, place, anew, onChecked }, show) {
       const reads = opening;
       opening = undefined;
       if (anew) hydration.reset();
@@ -59,16 +59,19 @@ export function responsesConnection(
         history,
         failure: ready.historyFailure,
         items: ready.v2Items,
-        change(current, held) {
-          const next =
-            held === 'complete'
-              ? refreshConversation(current, { ...ready, durableEvents: [] })
-              : history === 'loading' && isBlank(ready)
-                ? current
-                : hydration.merge(ready.conversation, agentId, history === 'complete');
-          // This answer is older than the refusal, so it cannot bring reviews back.
-          return refusedReviews === refusedBefore ? next : withApprovalProjection(next, noReviews);
-        },
+        change:
+          history === 'loading' && isBlank(ready)
+            ? undefined
+            : (current, held) => {
+                const next =
+                  held === 'complete'
+                    ? refreshConversation(current, { ...ready, durableEvents: [] })
+                    : hydration.merge(ready.conversation, agentId, history === 'complete');
+                // This answer is older than the refusal, so it cannot bring reviews back.
+                return refusedReviews === refusedBefore
+                  ? next
+                  : withApprovalProjection(next, noReviews);
+              },
       });
       try {
         const ready = await loadV2Agent(
@@ -76,10 +79,10 @@ export function responsesConnection(
           agentId,
           signal,
           session,
-          parts,
+          anew,
           undefined,
           place && { agentId, ...place },
-          parts ? (partial) => show(part(partial, 'loading')) : undefined,
+          anew ? (partial) => show(part(partial, 'loading')) : undefined,
           onChecked,
           reads?.read,
         );

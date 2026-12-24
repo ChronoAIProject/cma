@@ -58,7 +58,7 @@ export function aguiConnection(
   };
   return {
     answer: events,
-    async load({ signal, place, parts, anew, onChecked }, show) {
+    async load({ signal, place, anew, onChecked }, show) {
       if (anew) hydration.reset();
       await account?.authorizeLoad(signal);
       onChecked?.();
@@ -69,22 +69,21 @@ export function aguiConnection(
         details: { detail: ready.detail, workspace: ready.workspace },
         history,
         failure: ready.historyFailure,
-        change(current, held) {
-          if (held === 'complete')
-            return refreshConversation(current, { durableEvents: [], ...ready });
-          const { conversation } = ready;
-          if (history === 'loading' && conversation.cursor === 0 && !conversation.messages.length)
-            return current;
-          return hydration.merge(conversation, agentId, history === 'complete');
-        },
+        change:
+          history === 'loading' && isBlank(ready)
+            ? undefined
+            : (current, held) =>
+                held === 'complete'
+                  ? refreshConversation(current, { durableEvents: [], ...ready })
+                  : hydration.merge(ready.conversation, agentId, history === 'complete'),
       });
       const ready = await loadAguiAgent(
         client,
         agentId,
         signal,
-        parts,
+        anew,
         place && { agentId, ...place },
-        parts ? (partial) => show(part(partial, 'loading')) : undefined,
+        anew ? (partial) => show(part(partial, 'loading')) : undefined,
       );
       show(part(ready, ready.historyUnavailable ? 'unavailable' : 'complete'));
     },
@@ -114,4 +113,8 @@ export function aguiConnection(
       });
     },
   };
+}
+
+function isBlank({ conversation }: ReadyAgent) {
+  return conversation.cursor === 0 && conversation.messages.length === 0;
 }

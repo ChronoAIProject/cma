@@ -143,7 +143,7 @@ export class LiveAgent {
     if (this.open) this.reading?.permit(access);
   }
 
-  /** Reads the conversation from nothing. What is on the screen stays until that is complete. */
+  /** Reads the conversation from nothing. What is on the screen stays until there is new text. */
   readonly reload = () => this.reading?.reload();
 
   readonly refreshDetails = () => this.reading?.refreshDetails();

@@ -44,6 +44,11 @@ const early = (text: string, cursor: number): LoadedPart =>
     history: 'loading',
     change: () => conversation(text, cursor, false),
   });
+/** The first part of a load. Nothing of the conversation is there yet. */
+const titled = (title: string): LoadedPart => ({
+  details: { ...details, detail: { ...details.detail, title } },
+  history: 'loading',
+});
 const busy = (seconds: number) =>
   new ApiError(429, 'Busy', 'rate_limited', undefined, seconds * 1000);
 
@@ -123,7 +128,7 @@ it('keeps the conversation on the screen while it is read again', async () => {
   expect(h.texts()).toEqual(['First']);
   expect(h.state()).toMatchObject({ historyLoading: true });
   expect(h.streams[0]!.request.signal.aborted).toBe(true);
-  expect(h.loads[1]!.request).toMatchObject({ parts: false, anew: true });
+  expect(h.loads[1]!.request).toMatchObject({ anew: true });
   h.loads[1]!.answer.resolve(loaded('Second', 7));
   await advance();
   expect(h.texts()).toEqual(['Second']);
@@ -131,6 +136,34 @@ it('keeps the conversation on the screen while it is read again', async () => {
   expect(h.streams[1]!.request.from.cursor).toBe(7);
   // The queue reads itself again.
   expect(h.live.snapshot().reconnects).toBe(1);
+  h.close();
+});
+
+it('shows what is read again part by part, and the old text until there is new one', async () => {
+  const h = await opened();
+  h.live.reload();
+  await advance();
+  h.loads[1]!.show(titled('A new title'));
+  await advance();
+  expect(h.state()).toMatchObject({ detail: { title: 'A new title' }, historyLoading: true });
+  expect(h.texts()).toEqual(['First']);
+  expect(h.following()).toHaveLength(0);
+  expect(h.live.snapshot().renewals).toBe(0);
+  h.loads[1]!.show(early('Second', 6));
+  await advance();
+  expect(h.texts()).toEqual(['Second']);
+  expect(h.live.snapshot()).toMatchObject({ renewals: 1, reconnects: 1 });
+  expect(h.following()).toHaveLength(0);
+  h.loads[1]!.show(loaded('Second', 7, { history: 'loading' }));
+  await advance();
+  expect(h.following().map(({ request }) => request.from.cursor)).toEqual([7]);
+  h.streams[1]!.report({ type: 'event', change: () => conversation('Second, then more', 8) });
+  expect(h.texts()).toEqual(['Second, then more']);
+  h.loads[1]!.answer.resolve(loaded('Everything', 8));
+  await advance();
+  expect(h.state()).toMatchObject({ historyLoading: false });
+  expect(h.streams).toHaveLength(2);
+  expect(h.live.snapshot()).toMatchObject({ renewals: 1, reconnects: 1 });
   h.close();
 });
 
@@ -238,7 +271,7 @@ it('waits as long as the server named before it repairs the history, also for a 
   expect(h.load).toHaveBeenCalledOnce();
   await advance(1);
   expect(h.load).toHaveBeenCalledTimes(2);
-  expect(h.loads[1]!.request).toMatchObject({ parts: false, anew: false });
+  expect(h.loads[1]!.request).toMatchObject({ anew: false });
   h.loads[1]!.answer.resolve(loaded('First'));
   await advance();
   expect(h.state()).toMatchObject({ historyUnavailable: false });

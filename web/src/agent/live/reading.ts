@@ -74,8 +74,8 @@ export class Reading {
   /** Answers that carry their own events and are still being read. */
   private answers = 0;
   private failures = 0;
-  /** The conversation is read again from nothing, while the old one stays on the screen. */
-  private renewing = false;
+  /** A load from nothing goes on and has brought no text yet. What is on the screen is older. */
+  private awaitingText = false;
   /** Someone asked for a new conversation and waits for it, also while attempts fail. */
   private requested = false;
   /** Reads of the details in the order of their begin. An older one does not replace a newer one. */
@@ -134,7 +134,7 @@ export class Reading {
     const streaming =
       ready !== undefined &&
       this.access !== undefined &&
-      !this.renewing &&
+      !this.awaitingText &&
       this.answers === 0 &&
       this.canFollow(ready);
     if (streaming && !this.stream) this.startStream();
@@ -170,13 +170,13 @@ export class Reading {
 
   /**
    * Reads the conversation again as if nothing were known of it. What is on the screen stays there
-   * until the new conversation is complete.
+   * until something new can take its place.
    */
   reload() {
     const state = this.owner.state();
     if (agentReadRetryAt(state) > Date.now()) return;
     if (isReady(state))
-      this.startOver({ ...state, historyLoading: true, historyUnavailable: false }, true);
+      this.startOver({ ...state, historyLoading: true, historyUnavailable: false });
     else this.startOver({ status: 'loading' });
     this.requested = true;
     this.opening.request();
@@ -236,12 +236,12 @@ export class Reading {
     return true;
   }
 
-  private startOver(state: AgentResourceState, renewing = false) {
+  private startOver(state: AgentResourceState) {
     this.opening.clear();
     this.details.clear();
     this.failures = 0;
     this.detailsFailed = false;
-    this.renewing = renewing;
+    this.awaitingText = false;
     this.requested = false;
     this.owner.update(() => state);
   }
@@ -271,20 +271,22 @@ export class Reading {
     const read = ++this.reads;
     const state = this.owner.state();
     const held = isReady(state) ? state : undefined;
+    const complete = held !== undefined && historyOf(held) === 'complete';
     const repairing = held?.historyUnavailable === true;
     let gap: LoadedPart | undefined;
     let over = false;
+    this.awaitingText = !complete && !repairing;
+    this.changed();
     try {
       const connection = await this.join(signal);
       const place = this.access?.place ?? (held && placeOf(held));
-      if (place && held && historyOf(held) === 'complete') {
+      if (place && complete) {
         // The stream brings everything else.
         const details = await connection.readDetails(place, signal);
         signal.throwIfAborted();
         this.showDetails(details, read);
       } else {
-        const parts = !repairing && !this.renewing;
-        await connection.load({ signal, place, parts, anew: !repairing }, (part) => {
+        await connection.load({ signal, place, anew: !repairing }, (part) => {
           signal.throwIfAborted();
           // Another part can still arrive after the load has failed. It must not hide the failure.
           if (over) return;
@@ -325,7 +327,7 @@ export class Reading {
         : retrySchedule(error, this.failures).next;
     const retryAt = wait === undefined ? undefined : Date.now() + wait;
     // What was on the screen before a new load stays, and its stream goes on.
-    this.renewing = false;
+    this.awaitingText = false;
     if (isIdentityChanged(error)) this.disconnect();
     this.owner.update(() =>
       retained && isReady(retained)
@@ -336,33 +338,36 @@ export class Reading {
   }
 
   private show(part: LoadedPart, read: number) {
-    // What was refused may be allowed for the conversation as it is now.
-    if (this.refused) this.endStream();
-    this.renewing = false;
+    const { change } = part;
     const kept = isReady(this.owner.state());
+    if (change) {
+      this.awaitingText = false;
+      // What was refused may be allowed for the conversation as it is now.
+      if (this.refused) this.endStream();
+    }
     const newer = this.shownRead > read;
     this.shownRead = Math.max(this.shownRead, read);
     this.owner.update((current) => {
       const held = isReady(current) ? current : undefined;
       const { detail, workspace } = held && newer ? held : part.details;
+      const conversation =
+        held?.conversation ??
+        conversationFromTranscript({ agentId: this.id, turns: [], throughSeq: 0 });
       return {
         status: 'ready',
         detail,
         workspace,
         workspaceUnavailable: newer && held?.workspaceUnavailable,
         sandboxEvents: held?.sandboxEvents,
-        conversation: part.change(
-          held?.conversation ??
-            conversationFromTranscript({ agentId: this.id, turns: [], throughSeq: 0 }),
-          held ? historyOf(held) : 'loading',
-        ),
+        conversation: change?.(conversation, held ? historyOf(held) : 'loading') ?? conversation,
         v2: this.connected?.connection.session,
-        v2Items: part.items,
+        v2Items: change ? part.items : held?.v2Items,
         historyLoading: part.history === 'loading',
         historyUnavailable: part.history === 'unavailable',
       };
     });
-    if (!this.requested) return;
+    // Whoever asked still has the old conversation until the text of the new one is there.
+    if (!this.requested || (kept && !change)) return;
     this.requested = false;
     if (kept) this.owner.reconnected();
     this.owner.renewed();
@@ -453,7 +458,6 @@ export class Reading {
       {
         signal,
         place,
-        parts: false,
         anew: false,
         onChecked: () => {
           // The new step is shown while the conversation is still being read.

@@ -36,10 +36,12 @@ class Holder {
   constructor(private readonly connection: Connection) {}
 
   show = (part: LoadedPart) => {
-    this.conversation = part.change(this.conversation, this.history);
+    this.conversation = part.change?.(this.conversation, this.history) ?? this.conversation;
     this.history = part.history;
     const streamable = this.connection.canFollow(this.conversation, this.history);
-    this.seen.push(`${part.history}${streamable ? ', streamable' : ''}: ${this.texts().join(' | ')}`);
+    this.seen.push(
+      `${part.history}${streamable ? ', streamable' : ''}: ${this.texts().join(' | ')}`,
+    );
   };
   report = (fact: StreamFact) => {
     if (fact.change) this.conversation = fact.change(this.conversation, this.history);
@@ -73,10 +75,10 @@ async function open(protocol: 'v2' | 'v1', prepare?: (service: ReadService) => v
   await settle(100);
   const { connection, account } = await connecting;
   const holder = new Holder(connection);
-  const begin = (parts = true) =>
-    outcome(connection.load({ signal: visit.signal, place, parts, anew: parts }, holder.show));
-  const load = async (parts = true) => {
-    const loading = begin(parts);
+  const begin = (anew = true) =>
+    outcome(connection.load({ signal: visit.signal, place, anew }, holder.show));
+  const load = async (anew = true) => {
+    const loading = begin(anew);
     await settle(500);
     return loading.end;
   };
@@ -108,7 +110,7 @@ describe.each(['v2', 'v1'] as const)('a connection, protocol %s', (protocol) => 
     expect(h.holder.seen.at(-1)).toBe('complete, streamable: First question | First answer');
   });
 
-  it('shows nothing before the end without parts, and fails if the history has a gap', async () => {
+  it('shows only the end if it completes what is held, and fails if the history has a gap', async () => {
     const h = await open(protocol);
     h.service.next(events, refuse(503, 'unavailable'));
     expect(await h.load(false)).toMatchObject({ status: 503 });
