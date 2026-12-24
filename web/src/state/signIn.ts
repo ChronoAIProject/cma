@@ -1,3 +1,5 @@
+// This file can go when the server names the sign-in: `GET /auth/session` has no value that is new
+// for each one.
 import {
   isSignOutNotice,
   openSignOutChannel,

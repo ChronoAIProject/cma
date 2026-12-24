@@ -1,9 +1,8 @@
-import type { MouseEvent } from 'react';
 import { accountGrant } from '../auth/serviceAuthorization';
 import { useProfileRead } from '../data/profileReads';
 import { signInPath } from '../auth/nyxid';
 import { classifyReturnTarget } from '../auth/returnTarget';
-import { beginSignIn, changeSignIn } from '../state/signIn';
+import { changeSignIn } from '../state/signIn';
 import { Modal } from '../ui/Modal';
 import { AsyncStatus } from '../ui/AsyncStatus';
 
@@ -20,26 +19,6 @@ const STATUS = {
   sign_in_required:
     'Your sign-in is no longer valid. Sign in again with the same account to continue.',
 } as const;
-
-/** Opens the tab in place of the link, so that the tab knows that a sign-in started there. */
-function openSignIn(event: MouseEvent<HTMLAnchorElement>) {
-  const opened = window.open('about:blank', '_blank');
-  if (!opened) {
-    // Blocked: the link itself opens the tab.
-    changeSignIn();
-    return;
-  }
-  event.preventDefault();
-  opened.opener = null;
-  try {
-    // Unlike a tab opened by the link, this one starts with a copy of what this tab has saved.
-    opened.sessionStorage.clear();
-  } catch {
-    // A browser that refuses storage has copied nothing.
-  }
-  beginSignIn(opened);
-  opened.location.href = event.currentTarget.href;
-}
 
 export function ServiceAuthorizationDialog({
   owner,
@@ -78,7 +57,7 @@ export function ServiceAuthorizationDialog({
             href={signInPath(destination.kind === 'reject' ? undefined : destination.target)}
             target="_blank"
             rel="noreferrer"
-            onClick={openSignIn}
+            onClick={() => changeSignIn()}
           >
             Sign in again
           </a>

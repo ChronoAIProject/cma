@@ -14,12 +14,11 @@ import type { AuthProvider } from './types';
 
 const STARTED_KEY = 'cma.auth.sign-in-started';
 
-function memory(): Pick<Storage, 'getItem' | 'setItem' | 'clear'> {
-  const records = new Map([['cma:draft', 'copied from the tab that opened the window']]);
+function memory(): Pick<Storage, 'getItem' | 'setItem'> {
+  const records = new Map<string, string>();
   return {
     getItem: (key) => records.get(key) ?? null,
     setItem: (key, value) => void records.set(key, value),
-    clear: () => records.clear(),
   };
 }
 
@@ -95,38 +94,9 @@ it.each([
   expect(sessionStorage.getItem(STARTED_KEY)).toBe('1');
 });
 
-it('opens a tab for the service authorization that knows of the sign-in and has no other record', async () => {
+it('leaves the sign-in of the service authorization to its link, and marks the start', async () => {
   answer(401);
-  const opened = openedWindow();
-  render(<ServiceAuthorizationDialog owner="viewer-a" onClose={vi.fn()} />);
-  const link = await screen.findByRole<HTMLAnchorElement>('link', { name: 'Sign in again' });
-  const signIn = currentSignIn();
-  await userEvent.click(link);
-  expect(opened.location.href).toBe(link.href);
-  expect(opened.opener).toBeNull();
-  expect(opened.sessionStorage.getItem(STARTED_KEY)).toBe('1');
-  expect(opened.sessionStorage.getItem('cma:draft')).toBeNull();
-  expect(sessionStorage.getItem(STARTED_KEY)).toBeNull();
-  expect(currentSignIn()).not.toBe(signIn);
-});
-
-it('opens the sign-in also when the browser refuses storage', async () => {
-  answer(401);
-  const opened = openedWindow();
-  Object.defineProperty(opened, 'sessionStorage', {
-    get: () => {
-      throw new DOMException('Storage is not available', 'SecurityError');
-    },
-  });
-  render(<ServiceAuthorizationDialog owner="viewer-a" onClose={vi.fn()} />);
-  const link = await screen.findByRole<HTMLAnchorElement>('link', { name: 'Sign in again' });
-  await userEvent.click(link);
-  expect(opened.location.href).toBe(link.href);
-});
-
-it('leaves the tab to the link when the browser blocks the window', async () => {
-  answer(401);
-  vi.spyOn(window, 'open').mockReturnValue(null);
+  const open = vi.spyOn(window, 'open');
   document.removeEventListener('click', stay);
   const followed = vi.fn((event: Event) => {
     expect(event.defaultPrevented).toBe(false);
@@ -139,7 +109,10 @@ it('leaves the tab to the link when the browser blocks the window', async () => 
     const signIn = currentSignIn();
     await userEvent.click(link);
     expect(followed).toHaveBeenCalledOnce();
+    expect(open).not.toHaveBeenCalled();
     expect(currentSignIn()).not.toBe(signIn);
+    // The sign-in goes on in the new tab, so this one does not wait for its return.
+    expect(sessionStorage.getItem(STARTED_KEY)).toBeNull();
   } finally {
     document.removeEventListener('click', followed);
   }
