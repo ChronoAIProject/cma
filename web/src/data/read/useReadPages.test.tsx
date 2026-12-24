@@ -320,25 +320,83 @@ it('does not let the next page confirm a list whose refresh failed', async () =>
   await tick();
   expect(result.current).toMatchObject({ fresh: false, problem: { error: { status: 503 } } });
 
-  list.mockRejectedValueOnce(failure(503));
+  // The list is read again first. The rows stay, and what happens is shown at the button.
+  const again = deferred<Page<Bot>>();
+  list.mockImplementationOnce(() => again.promise);
   let came: Promise<boolean> | undefined;
   act(() => void (came = result.current.more?.load()));
   await tick();
-  await expect(came).resolves.toBe(false);
+  expect(ids(result.current)).toEqual(['b1', 'b2']);
   expect(result.current).toMatchObject({
     fresh: false,
-    problem: { error: { status: 503 } },
-    more: { problem: undefined },
+    refreshing: false,
+    problem: undefined,
+    more: { loading: true },
+  });
+  const outage = failure(502);
+  again.reject(outage);
+  await tick();
+  await expect(came).resolves.toBe(false);
+  expect(ids(result.current)).toEqual(['b1', 'b2']);
+  expect(result.current).toMatchObject({
+    fresh: false,
+    refreshing: false,
+    problem: undefined,
+    more: { loading: false, problem: { error: outage } },
   });
   expect(cursors()).toEqual([undefined, undefined, undefined]);
 
-  // The list is read again first. Only then does the next page follow.
+  // Only a list that was read again gets its next page.
   act(() => void result.current.more?.load());
   await tick();
   expect(cursors()).toEqual([undefined, undefined, undefined, undefined, 'second']);
   expect(ids(result.current)).toEqual(['b1', 'b2', 'b3']);
   expect(result.current).toMatchObject({ fresh: true, problem: undefined });
   expect(seen).not.toContain(false);
+});
+
+it('blames a refresh for its own failure after the next page had asked for one', async () => {
+  const { result } = open(useList);
+  await tick();
+  list.mockRejectedValue(failure(503));
+  act(() => void result.current.refresh());
+  await tick();
+  act(() => void result.current.more?.load());
+  await tick();
+  act(() => void result.current.refresh());
+  await tick();
+  expect(result.current).toMatchObject({
+    fresh: false,
+    problem: { error: { status: 503 } },
+    more: { loading: false, problem: undefined },
+  });
+});
+
+it.each([
+  ['the list is confirmed', false, [undefined, 'second']],
+  ['its refresh had failed', true, [undefined, undefined, undefined, 'second']],
+])('asks once for a page on a double click when %s', async (_name, failed, requests) => {
+  const { result } = open(useList);
+  await tick();
+  if (failed) {
+    list.mockRejectedValueOnce(failure(503));
+    act(() => void result.current.refresh());
+    await tick();
+  }
+  list.mockImplementation(async (cursor) => {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    return cursor === undefined ? page('second', 'b1', 'b2') : page('third', 'b3');
+  });
+  const { more } = result.current;
+  act(() => {
+    void more?.load();
+    void more?.load();
+  });
+  await tick(50);
+  // The answer is still on its way.
+  act(() => void result.current.more?.load());
+  await tick(1_000);
+  expect(cursors()).toEqual(requests);
 });
 
 it('keeps the loaded rows fresh when only the next page fails', async () => {

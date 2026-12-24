@@ -71,12 +71,16 @@ export function useReadPages<Input extends ReadInput, P extends Page<unknown>>(
       void cache.cancelQueries({ queryKey: open.queryKey, exact: true });
   }, [cache, queryHash, skipped]);
 
-  // TanStack Query keeps one failure for the list and its next page.
-  const isNextPage = asksNextPage(cache.getQueryCache().get(queryHash));
-  const [pageError, setPageError] = useState<Error>();
-  if (isNextPage && error && error !== pageError) setPageError(error);
+  // TanStack Query keeps one failure for the list and its next page. It is shown where the
+  // user pressed, also if `load` first had to read the list again.
+  const latestRequest = cache.getQueryCache().get(queryHash);
+  const [firstRead, setFirstRead] = useState<Promise<unknown>>();
+  const isForMore =
+    asksNextPage(latestRequest) || (!!firstRead && latestRequest?.promise === firstRead);
+  const [moreError, setMoreError] = useState<Error>();
+  if (isForMore && error && error !== moreError) setMoreError(error);
   const problem = useProblem(account, read, query);
-  const pageProblem = isNextPage || problem?.error === pageError ? problem : undefined;
+  const pageProblem = isForMore || problem?.error === moreError ? problem : undefined;
   const listProblem = pageProblem ? undefined : problem;
 
   const { id, itemAbout } = spec;
@@ -94,6 +98,7 @@ export function useReadPages<Input extends ReadInput, P extends Page<unknown>>(
 
   const refusedHash = elsewhere?.queryHash;
   const refresh = useCallback(async () => {
+    setFirstRead(undefined);
     const open = cache.getQueryCache().get(queryHash);
     // A page on its way belongs to the list from before.
     if (open?.state.fetchStatus !== 'idle' && asksNextPage(open))
@@ -107,8 +112,11 @@ export function useReadPages<Input extends ReadInput, P extends Page<unknown>>(
     const { errorUpdateCount, fetchStatus: status, isInvalidated } = open.state;
     const joins = status !== 'idle' && asksNextPage(open);
     // The next page starts where the loaded ones end, so those have to be confirmed first.
-    const confirmed = joins || (status === 'idle' && !isInvalidated);
-    if (!confirmed && !(await askAgain(account, queryHash))) return false;
+    if (!joins && (status !== 'idle' || isInvalidated)) {
+      const confirmed = askAgain(account, queryHash);
+      if (status === 'idle') setFirstRead(open.promise);
+      if (!(await confirmed)) return false;
+    }
     const { isSuccess } = await fetchNextPage({ cancelRefetch: false });
     if (!authority.canRead()) return false;
     // TanStack Query also marks the loaded pages, but the failure says nothing about those.
@@ -117,8 +125,8 @@ export function useReadPages<Input extends ReadInput, P extends Page<unknown>>(
   }, [account, authority, cache, queryHash, fetchNextPage]);
 
   const busy = fetchStatus !== 'idle';
-  const loading = busy && isNextPage;
-  const refreshing = busy && !isNextPage;
+  const loading = busy && isForMore;
+  const refreshing = busy && !isForMore;
   const { hasNextPage } = query;
   const more = useMemo(
     () => (hasNextPage ? { load, loading, problem: pageProblem } : undefined),
