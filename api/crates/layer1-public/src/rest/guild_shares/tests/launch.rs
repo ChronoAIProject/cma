@@ -4,7 +4,9 @@ use crate::rest::guild_shares::launch_grants::GuildLaunchProblem;
 use layer2_core::guild_shares::launch::{
     GuildLaunchAccess, GuildLaunchEnd, GuildLaunchEndPhase, GuildLaunchEndReason, GuildLaunchError,
     GuildLaunchGrant, GuildLaunchGrantId, GuildLaunchGrantInsert, GuildLaunchGrantState,
+    GuildLaunchUse, GuildLaunchUseId, GuildLaunchUseState,
 };
+use layer2_core::ids::{AgentCommandId, AgentResponseId};
 
 pub(super) const GRANT: &str = "ggr_11111111111111111111111111111111";
 const OLDER: &str = "ggr_22222222222222222222222222222222";
@@ -55,6 +57,50 @@ fn history() -> Vec<GuildLaunchGrant> {
     ]
 }
 
+const RUN_ENDED: &str = "glu_11111111111111111111111111111111";
+const RUN_REFUSED: &str = "glu_22222222222222222222222222222222";
+const RUN_STARTED: &str = "glu_33333333333333333333333333333333";
+
+/// One run under the seeded grant: its message, and the turn if one began.
+fn run(id: &str, key: &str, state: GuildLaunchUseState, turn: Option<u64>) -> GuildLaunchUse {
+    let started = turn.map(|_| "2026-12-10T07:01:00Z".to_owned());
+    GuildLaunchUse {
+        use_id: GuildLaunchUseId(id.into()),
+        owner: SubjectId::new(OWNER),
+        grant_id: Some(GuildLaunchGrantId(GRANT.into())),
+        share_id: GuildShareId(SHARE.into()),
+        agent_id: AgentId("agt_one".into()),
+        use_key: key.into(),
+        command_id: Some(AgentCommandId(format!("cmd_{key}"))),
+        response_id: Some(AgentResponseId(format!("resp_{key}"))),
+        turn_sequence: turn,
+        state,
+        refusal: (state == GuildLaunchUseState::Refused).then(|| "queue_timeout".into()),
+        admitted_at: "2026-12-10T07:00:00Z".into(),
+        started_at: started,
+        settled_at: (!state.open()).then(|| "2026-12-10T07:30:00Z".into()),
+    }
+}
+
+/// What Guild did under the seeded grant: one run finished, one never
+/// started, one is running.
+fn runs() -> Vec<GuildLaunchUse> {
+    vec![
+        run(RUN_ENDED, "run-1", GuildLaunchUseState::Ended, Some(4)),
+        run(RUN_REFUSED, "run-2", GuildLaunchUseState::Refused, None),
+        run(RUN_STARTED, "run-3", GuildLaunchUseState::Started, Some(9)),
+    ]
+}
+
+fn used(rows: Vec<GuildLaunchUse>) -> Arc<dyn GuildLaunchUseStore> {
+    let store = InMemoryGuildLaunchUseStore::default();
+    for row in rows {
+        row.validate().unwrap();
+        store.put(row);
+    }
+    Arc::new(store)
+}
+
 async fn records(grants: Vec<GuildLaunchGrant>) -> Arc<dyn GuildLaunchGrantStore> {
     let store = InMemoryGuildLaunchGrantStore::default();
     store.set_now(CLOCK);
@@ -70,10 +116,14 @@ async fn records(grants: Vec<GuildLaunchGrant>) -> Arc<dyn GuildLaunchGrantStore
 /// The grants and settings a contract scenario of this mode runs against.
 pub(super) async fn contract_records(
     mode: &str,
-) -> (Arc<dyn GuildLaunchGrantStore>, GuildLaunchPolicy) {
-    let grants = match mode {
-        "owner_granted" | "foreign" | "launchoff" => history(),
-        _ => Vec::new(),
+) -> (
+    Arc<dyn GuildLaunchGrantStore>,
+    Arc<dyn GuildLaunchUseStore>,
+    GuildLaunchPolicy,
+) {
+    let (grants, uses) = match mode {
+        "owner_granted" | "foreign" | "launchoff" => (history(), runs()),
+        _ => (Vec::new(), Vec::new()),
     };
     let policy = match mode {
         "launchoff" => GuildLaunchPolicy::default(),
@@ -83,7 +133,7 @@ pub(super) async fn contract_records(
         },
         _ => launch_policy(),
     };
-    (records(grants).await, policy)
+    (records(grants).await, used(uses), policy)
 }
 
 /// An active share and a cancelled one, with `grants` on the active share.
@@ -100,6 +150,7 @@ async fn fixture(
     signed_in(launch_router(
         shares,
         records(grants).await,
+        used(runs()),
         policy,
         true,
         erasing,
@@ -347,6 +398,65 @@ async fn changing_the_share_ends_its_grant() {
     let (_, page, _) = call(&router, Some(OWNER), "GET", &grants_of(SHARE), None).await;
     assert_eq!(page["items"][0], fresh);
     assert_eq!(page["items"][1]["state"], "ended");
+}
+
+#[tokio::test]
+async fn the_runs_of_a_grant_are_paged_for_its_owner_alone() {
+    let uses = |grant: &str, query: &str| format!("{}/{grant}/uses{query}", grants_of(SHARE));
+    // Reading needs no switch: what was done stays readable.
+    for policy in [launch_policy(), GuildLaunchPolicy::default()] {
+        let router = fixture(history(), policy, false).await;
+        let (status, page, cache) = call(&router, Some(OWNER), "GET", &uses(GRANT, ""), None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(cache.as_deref(), Some("private, no-store"));
+        assert_eq!(page["next"], Value::Null);
+        // The whole record: no owner, Agent, command or turn is shown.
+        assert_eq!(
+            page["items"],
+            json!([
+                {"use_id": RUN_ENDED, "grant_id": GRANT, "use_key": "run-1", "state": "ended",
+                 "refusal": null, "admitted_at": "2026-12-10T07:00:00Z",
+                 "started_at": "2026-12-10T07:01:00Z", "settled_at": "2026-12-10T07:30:00Z"},
+                {"use_id": RUN_REFUSED, "grant_id": GRANT, "use_key": "run-2", "state": "refused",
+                 "refusal": "queue_timeout", "admitted_at": "2026-12-10T07:00:00Z",
+                 "started_at": null, "settled_at": "2026-12-10T07:30:00Z"},
+                {"use_id": RUN_STARTED, "grant_id": GRANT, "use_key": "run-3", "state": "started",
+                 "refusal": null, "admitted_at": "2026-12-10T07:00:00Z",
+                 "started_at": "2026-12-10T07:01:00Z", "settled_at": null},
+            ])
+        );
+    }
+    let router = fixture(history(), launch_policy(), false).await;
+    let (_, first, _) = call(&router, Some(OWNER), "GET", &uses(GRANT, "?limit=2"), None).await;
+    assert_eq!(first["items"].as_array().unwrap().len(), 2);
+    assert_eq!(first["next"], RUN_REFUSED);
+    let next = uses(GRANT, &format!("?limit=2&cursor={RUN_REFUSED}"));
+    let (_, last, _) = call(&router, Some(OWNER), "GET", &next, None).await;
+    assert_eq!(last["items"].as_array().unwrap().len(), 1);
+    assert_eq!(last["items"][0]["use_id"], RUN_STARTED);
+    assert_eq!(last["next"], Value::Null);
+    // A grant with no runs has an empty page, not an error.
+    let (status, none, _) = call(&router, Some(OWNER), "GET", &uses(OLDER, ""), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(none, json!({"items": [], "next": null}));
+
+    // Another person's share and a share that does not exist read alike.
+    let absent = format!("/api/v1/guild-shares/gsh_absent/launch-grants/{GRANT}/uses");
+    let foreign = call(&router, Some(STRANGER), "GET", &uses(GRANT, ""), None).await;
+    let missing = call(&router, Some(STRANGER), "GET", &absent, None).await;
+    assert_eq!(foreign.0, StatusCode::NOT_FOUND);
+    assert_eq!(foreign.1["code"], "guild_share_not_found");
+    assert_eq!((foreign.0, &foreign.1), (missing.0, &missing.1));
+    let (status, problem, _) =
+        call(&router, Some(OWNER), "GET", &uses("ggr_absent", ""), None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(problem["code"], "guild_launch_grant_not_found");
+    for query in ["?limit=0", "?limit=101", "?limit=many", "?page=2"] {
+        let (status, problem, _) =
+            call(&router, Some(OWNER), "GET", &uses(GRANT, query), None).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{query}");
+        assert_eq!(problem["code"], "guild_share_invalid", "{query}");
+    }
 }
 
 #[test]

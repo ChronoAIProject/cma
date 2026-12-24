@@ -282,6 +282,7 @@ impl World {
         let grants = GuildLaunchGrantService::new(
             shares.clone(),
             Arc::new(process.store.guild_launch_grants()),
+            Arc::new(process.store.guild_launch_uses()),
             Arc::new(AvailableAccounts),
             policy,
         );

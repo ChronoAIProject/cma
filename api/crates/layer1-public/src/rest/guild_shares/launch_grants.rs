@@ -21,6 +21,7 @@ pub(super) fn routes(service: Arc<GuildLaunchGrantService>) -> Router {
     Router::new()
         .route(GRANTS, get(list).post(grant))
         .route(REVOKE, post(revoke))
+        .route(super::launch_uses::USES, get(super::launch_uses::list))
         .with_state(service)
 }
 

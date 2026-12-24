@@ -228,6 +228,14 @@ pub trait GuildLaunchUseStore: Send + Sync {
     async fn refuse(&self, refused: &GuildLaunchUse) -> Result<GuildLaunchUse, GuildShareError>;
     /// Replaces an open use with its settled form, if it is still open.
     async fn settle(&self, settled: &GuildLaunchUse) -> Result<(), GuildShareError>;
+    /// The uses recorded under `grant`, in the order of their ids, after
+    /// the use `after`.
+    async fn list(
+        &self,
+        grant: &GuildLaunchGrantId,
+        after: Option<&GuildLaunchUseId>,
+        limit: usize,
+    ) -> Result<Vec<GuildLaunchUse>, GuildShareError>;
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -318,6 +326,26 @@ mod memory {
                 *row = settled.clone();
             }
             Ok(())
+        }
+
+        async fn list(
+            &self,
+            grant: &GuildLaunchGrantId,
+            after: Option<&GuildLaunchUseId>,
+            limit: usize,
+        ) -> Result<Vec<GuildLaunchUse>, GuildShareError> {
+            let rows = self.0.lock().map_err(|_| GuildShareError::Unavailable)?;
+            let mut rows: Vec<_> = rows
+                .iter()
+                .filter(|row| {
+                    row.grant_id.as_ref() == Some(grant)
+                        && after.is_none_or(|after| row.use_id.as_str() > after.as_str())
+                })
+                .cloned()
+                .collect();
+            rows.sort_by(|a, b| a.use_id.as_str().cmp(b.use_id.as_str()));
+            rows.truncate(limit);
+            Ok(rows)
         }
     }
 }

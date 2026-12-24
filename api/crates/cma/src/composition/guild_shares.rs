@@ -58,6 +58,7 @@ pub(super) fn router(
     let grants = Arc::new(GuildLaunchGrantService::new(
         shares.clone(),
         Arc::new(stores.sandbox_model.guild_launch_grants()),
+        Arc::new(stores.sandbox_model.guild_launch_uses()),
         standing,
         config.guild_launch,
     ));

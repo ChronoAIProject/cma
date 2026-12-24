@@ -1,6 +1,7 @@
 //! Majority-durable records of the run keys Guild has presented. A key has
 //! one record for a share, and a share one that has not settled; the unique
 //! indexes hold both whatever the writers believe.
+use futures_util::TryStreamExt;
 use layer2_core::{
     guild_shares::{
         launch::{
@@ -202,5 +203,29 @@ impl GuildLaunchUseStore for MongoGuildLaunchUseStore {
             .await
             .map_err(unavailable)?;
         Ok(())
+    }
+
+    async fn list(
+        &self,
+        grant: &GuildLaunchGrantId,
+        after: Option<&GuildLaunchUseId>,
+        limit: usize,
+    ) -> Result<Vec<GuildLaunchUse>, GuildShareError> {
+        let mut filter = doc! {"grant_id":grant.as_str()};
+        if let Some(after) = after {
+            filter.insert("_id", doc! {"$gt":after.as_str()});
+        }
+        let mut cursor = self
+            .records
+            .find(filter)
+            .sort(doc! {"_id":1})
+            .limit(i64::try_from(limit).map_err(|_| GuildShareError::Unavailable)?)
+            .await
+            .map_err(unavailable)?;
+        let mut uses = Vec::new();
+        while let Some(record) = cursor.try_next().await.map_err(unavailable)? {
+            uses.push(record.decode()?);
+        }
+        Ok(uses)
     }
 }

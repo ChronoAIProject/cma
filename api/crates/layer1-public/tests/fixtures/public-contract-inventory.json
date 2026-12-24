@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "openapi_operations": 369,
+  "openapi_operations": 370,
   "operations": {
     "GET /api/v2/agents/{agent_id}/command-reviews": {
       "classification": "openapi",
@@ -3747,6 +3747,19 @@
       "classification": "openapi",
       "source": "api/crates/layer1-public/src/rest/guild_shares/launch_grants.rs# The verified owner gives, lists and revokes the launch grants of their own Guild shares; another person's share is concealed as absent.",
       "required_problems": [
+        "guild_share_forbidden",
+        "guild_share_invalid",
+        "guild_share_not_found",
+        "guild_share_owner_session_required",
+        "guild_share_unavailable",
+        "not_authenticated"
+      ]
+    },
+    "GET /api/v1/guild-shares/{id}/launch-grants/{grant_id}/uses": {
+      "classification": "openapi",
+      "source": "api/crates/layer1-public/src/rest/guild_shares/launch_uses.rs# The verified owner reads what Guild did under a launch grant of their own share; another person's share is concealed as absent.",
+      "required_problems": [
+        "guild_launch_grant_not_found",
         "guild_share_forbidden",
         "guild_share_invalid",
         "guild_share_not_found",

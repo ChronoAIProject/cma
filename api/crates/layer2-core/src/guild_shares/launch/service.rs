@@ -1,7 +1,7 @@
 use super::{
     model::Instant, GuildLaunchAccess, GuildLaunchEndReason, GuildLaunchError, GuildLaunchGrant,
     GuildLaunchGrantId, GuildLaunchGrantInsert, GuildLaunchGrantState, GuildLaunchGrantStore,
-    GuildLaunchUsage,
+    GuildLaunchUsage, GuildLaunchUse, GuildLaunchUseId, GuildLaunchUseStore,
 };
 use crate::{
     account_deletion::AccountStanding,
@@ -43,6 +43,7 @@ pub struct GuildLaunchGrantView {
 pub struct GuildLaunchGrantService {
     shares: Arc<GuildShareService>,
     store: Arc<dyn GuildLaunchGrantStore>,
+    uses: Arc<dyn GuildLaunchUseStore>,
     standing: Arc<dyn AccountStanding>,
     policy: GuildLaunchPolicy,
 }
@@ -51,12 +52,14 @@ impl GuildLaunchGrantService {
     pub fn new(
         shares: Arc<GuildShareService>,
         store: Arc<dyn GuildLaunchGrantStore>,
+        uses: Arc<dyn GuildLaunchUseStore>,
         standing: Arc<dyn AccountStanding>,
         policy: GuildLaunchPolicy,
     ) -> Self {
         Self {
             shares,
             store,
+            uses,
             standing,
             policy,
         }
@@ -182,6 +185,25 @@ impl GuildLaunchGrantService {
             grants.push(self.read(caller, &share, grant, &now).await?);
         }
         Ok(grants)
+    }
+
+    /// The run keys Guild presented under one grant, in the order of their
+    /// ids, with what became of each. They are read as recorded: a use
+    /// whose turn has just finished shows it once the ending rounds settle it.
+    pub async fn uses(
+        &self,
+        caller: &Caller,
+        share_id: &GuildShareId,
+        grant_id: &GuildLaunchGrantId,
+        after: Option<&GuildLaunchUseId>,
+        limit: usize,
+    ) -> Result<Vec<GuildLaunchUse>, GuildLaunchError> {
+        let share = self.shares.get(caller, share_id).await?;
+        if !(1..=MAX_PAGE).contains(&limit) {
+            return Err(GuildShareError::Invalid("limit must be between 1 and 100").into());
+        }
+        let grant = self.owned(&share, grant_id).await?;
+        Ok(self.uses.list(&grant.grant_id, after, limit).await?)
     }
 
     async fn now(&self) -> Result<Instant, GuildLaunchError> {

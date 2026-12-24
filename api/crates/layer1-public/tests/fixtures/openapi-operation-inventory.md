@@ -953,8 +953,9 @@ A grant reads back `daily_limit`, `total_limit`, `used_today`, `used_total`, `us
 | `GET /api/v1/guild-shares/{id}/launch-grants` | Page every grant of one share, newest first, ended ones included. `limit` and `cursor` work as for shares; an invalid page request gets 400 `guild_share_invalid`. |
 | `POST /api/v1/guild-shares/{id}/launch-grants` | Give a grant until `expires_at`, at most 30 days ahead. Requires `Idempotency-Key` and the share's `mapping_version` as `expected_version`. 201 when the grant is given; 200 with the grant that key already created, as it stands. 422 `guild_launch_grant_invalid` for another `access` or an `expires_at` that is past or too far ahead; 409 `guild_launch_grant_active` while the share has an active grant; 503 `guild_launch_limits_unconfigured` while either limit is not configured. |
 | `POST /api/v1/guild-shares/{id}/launch-grants/{grant_id}/revoke` | End a grant now. It needs no version and no switch, and repeating it returns the grant as it stands. A grant of another share answers 404 `guild_launch_grant_not_found`. |
+| `GET /api/v1/guild-shares/{id}/launch-grants/{grant_id}/uses` | Page the runs Guild asked for under one grant, in use id order: Guild's own key for the run, its state (`admitted`, `started`, `ended`, `stopped`, `refused`), the refusal code and its times. The task Guild sent is not returned. `limit` and `cursor` work as for shares. A grant of another share answers 404 `guild_launch_grant_not_found`. |
 
-SDK surface: TypeScript `client.guildShares` exposes list/create/read/cancel/restore/replaceAgent/launchGrants/grantLaunch/revokeLaunchGrant.
+SDK surface: TypeScript `client.guildShares` exposes list/create/read/cancel/restore/replaceAgent/launchGrants/grantLaunch/revokeLaunchGrant/launchUses.
 
 
 
