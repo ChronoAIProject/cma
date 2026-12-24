@@ -766,15 +766,19 @@ export function composer({ blocked, messages, retryAt }: Input, now?: number): C
     : { canSend: true };
 }
 
+type WaitingMessage = InputMessage & { readonly waiting: Waiting };
+
 /**
  * Every message at most once: those that wait, in the order in which they will run, and the
- * others about which there is something to say.
+ * others about which there is something to say. With `startsNext` the first one is among the
+ * others, as a message that was sent: see `nextMessage.ts`.
  */
-export function onScreen(input: Input) {
-  const waiting: (InputMessage & { readonly waiting: Waiting })[] = [];
+export function onScreen(input: Input, startsNext = false) {
+  const waiting: WaitingMessage[] = [];
   const others: InputMessage[] = [];
+  const next = startsNext ? nextToRun(input) : undefined;
   for (const row of input.messages) {
-    const message = { ...row, text: textOf(input, row) };
+    const message = { ...(row === next ? withoutPlace(row) : row), text: textOf(input, row) };
     const { delivery } = message;
     if (delivery.phase !== 'accepted' || delivery.notice) others.push(message);
     else if (delivery.waiting) waiting.push({ ...message, waiting: delivery.waiting });
@@ -783,6 +787,25 @@ export function onScreen(input: Input) {
   }
   waiting.sort((left, right) => left.waiting.place - right.waiting.place);
   return { waiting, others };
+}
+
+/** An open edit or removal is shown at its row in the list, so that message stays there. */
+function nextToRun({ messages, changes }: Input): OwnMessage | undefined {
+  const [first] = messages
+    .filter((message) => placeOf(message) !== undefined)
+    .sort((left, right) => placeOf(left)! - placeOf(right)!);
+  if (!first || !isOwn(first)) return undefined;
+  return changes.some(({ commandId }) => commandId === commandOf(first)) ? undefined : first;
+}
+
+const placeOf = ({ delivery }: InputMessage) =>
+  delivery.phase === 'accepted' ? delivery.waiting?.place : undefined;
+
+function withoutPlace(message: OwnMessage): OwnMessage {
+  const { delivery } = message;
+  return delivery.phase === 'accepted'
+    ? { ...message, delivery: { ...delivery, waiting: undefined } }
+    : message;
 }
 
 export interface MessageView {

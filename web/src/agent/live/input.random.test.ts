@@ -719,6 +719,15 @@ it('comes to the truth, whatever was lost on the way and in whatever order it is
     };
     const { waiting, others } = onScreen(input);
     const queue = commands.filter(({ state }) => state === 'waiting');
+    // The first one can move from the list into the conversation, and nothing else changes.
+    const moved = onScreen(input, true);
+    const ids = (rows: readonly InputMessage[]) => rows.map(({ id }) => id);
+    expect(ids([...moved.waiting, ...moved.others]).sort(), story()).toEqual(
+      ids([...waiting, ...others]).sort(),
+    );
+    const left = ids(waiting).filter((id) => !ids(moved.waiting).includes(id));
+    expect([[], ids(waiting).slice(0, 1)], story()).toContainEqual(left);
+    if (left.length > 0) seen.add('runs next');
     expect(
       waiting.map((row) => [commandOf(row), row.text, row.waiting.revision]),
       story(),
@@ -782,6 +791,7 @@ it('comes to the truth, whatever was lost on the way and in whatever order it is
     'parked',
     'removed',
     'revoked',
+    'runs next',
   ]);
 });
 

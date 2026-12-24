@@ -491,6 +491,37 @@ const screen = (input: Input) => {
 describe('the messages that wait', () => {
   const own = having(phases.accepted);
 
+  it('stand in the conversation as soon as nothing but their turn is missing', () => {
+    const later = change(
+      own,
+      press('key-2', 'Later'),
+      { type: 'answered', id: 'key-2', result: { state: 'accepted', commandId: 'cmd-2' } },
+      listed(row('cmd-1', 'Hello'), row('cmd-2', 'Later')),
+    );
+    const places = (input: Input) => {
+      const { waiting, others } = onScreen(input, true);
+      return {
+        waiting: waiting.map(({ text }) => text),
+        others: others.map(
+          (message) => `${messageView(input, message, NOW).status}: ${message.text}`,
+        ),
+      };
+    };
+    expect(places(later)).toEqual({ waiting: ['Later'], others: ['Sent: Hello'] });
+    expect(places(restoredInput(savedInput(later)))).toEqual(places(later));
+    // Another tab has sent the first one, and this one has to wait for it.
+    const behind = change(own, listed(row('cmd-9', 'From another tab'), row('cmd-1', 'Hello')));
+    expect(places(behind)).toEqual({ waiting: ['From another tab', 'Hello'], others: [] });
+    // Its row says what became of the edit.
+    const changed = change(later, {
+      type: 'changed',
+      key: 'change',
+      commandId: 'cmd-1',
+      text: 'New',
+    });
+    expect(places(changed)).toEqual({ waiting: ['Hello', 'Later'], others: [] });
+  });
+
   it('are there once each, in the order of the server', () => {
     const input = change(own, listed(row('cmd-9', 'From another tab'), row('cmd-1', 'Hello')));
     expect(screen(input)).toEqual(['queued: From another tab (1)', 'queued: Hello (1)']);
