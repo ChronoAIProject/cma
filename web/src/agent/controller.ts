@@ -12,7 +12,7 @@ import { CommandKeys, type CmaWebClient } from '../api/client';
 import type { AgentDetail, AgentLiveEvent } from '../api/types';
 import { accessCheckedInputAvailability, useSandboxInput } from './sandboxInput';
 import { ConversationHydration } from './transport/hydration';
-import { useRetainedAgentState } from './retainedState';
+import { useSelectedAgent, type LiveAgent } from './live';
 import {
   observeApprovalProjection,
   approvalProjectionView,
@@ -38,7 +38,7 @@ export function useAgentController(
   client: CmaWebClient,
   agentId: string | undefined,
   options: AgentControllerOptions = {},
-): AgentController {
+): AgentController & { readonly live: LiveAgent } {
   const { suspended, lineage, retained } = useControllerMode(client, agentId, options);
   const runtime = useReadRuntime();
   const [revision, setRevision] = useState(0);
@@ -63,12 +63,12 @@ export function useAgentController(
     },
     [setActionError],
   );
-  const [state, setState, stateRef] = useRetainedAgentState(
-    client,
-    options.viewerId,
-    agentId,
-    settleStop,
-  );
+  const {
+    agent: live,
+    state,
+    stateRef,
+  } = useSelectedAgent(client, options.viewerId, agentId, settleStop);
+  const setState = live.update;
   const {
     inputAvailability,
     resourceAvailability,
@@ -391,6 +391,7 @@ export function useAgentController(
   );
   const lifecycle = lifecycleCommands(client, command);
   return {
+    live,
     retained,
     ...retainedInputs,
     queuedInputs: v2 === undefined ? undefined : queuedInputs,

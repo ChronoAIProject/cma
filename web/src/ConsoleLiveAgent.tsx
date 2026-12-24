@@ -1,5 +1,6 @@
 import { useEffect, type ComponentProps } from 'react';
-import { useLiveAgent } from './agent/AgentControllerProvider';
+import { useOpenController } from './agent/AgentControllerProvider';
+import { useLiveAgent } from './agent/live';
 import { AgentSidePanel } from './agent/AgentSidePanel';
 import { desktopResumeRefresh } from './agent/DesktopWorkspace';
 import { computerAvailability } from './ConsoleComputer';
@@ -10,7 +11,7 @@ type Access = ReturnType<typeof useConsoleAgentAccess>;
 
 /** The open conversation. It renders with each streamed update. */
 export function LiveAgentSurface(props: Omit<ComponentProps<typeof AgentSurface>, 'controller'>) {
-  return <AgentSurface {...props} controller={useLiveAgent()} />;
+  return <AgentSurface {...props} controller={useOpenController()} />;
 }
 
 /** The files and Computer panel for the open conversation. */
@@ -27,7 +28,7 @@ export function LiveAgentPanel({
   | 'onStopForControl'
   | 'resourceAvailability'
 > & { readonly access: Access; readonly viewerId: string }) {
-  const agent = useLiveAgent();
+  const agent = useOpenController();
   const ready = agent.state.status === 'ready' ? agent.state : undefined;
   return (
     <AgentSidePanel
@@ -56,7 +57,7 @@ export function AgentDraftReconciliation({
   readonly accessUncertain: boolean;
   readonly recoveryBlocked?: boolean;
 }) {
-  const { state } = useLiveAgent();
+  const state = useLiveAgent((live) => live.state);
   useEffect(() => {
     if (!accessUncertain && state.status === 'ready') state.v2?.journal.reconcileDraft();
   }, [accessUncertain, state, recoveryBlocked]);

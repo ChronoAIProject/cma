@@ -8,6 +8,7 @@ import type {
   AgentControllerOptions,
   AgentResourceState,
 } from './controllerTypes';
+import { LiveAgentContext } from './live';
 
 /** The Agent facts page layout depends on. It keeps its identity while a response streams. */
 export interface AgentShell {
@@ -21,7 +22,7 @@ export interface AgentShell {
   readonly refreshDetail: () => void;
 }
 
-const LiveAgentContext = createContext<AgentController | undefined>(undefined);
+const OpenControllerContext = createContext<AgentController | undefined>(undefined);
 const AgentShellContext = createContext<AgentShell | undefined>(undefined);
 
 function required<T>(value: T | undefined): T {
@@ -30,7 +31,7 @@ function required<T>(value: T | undefined): T {
 }
 
 /** Everything about the selected Agent. Readers render on every streamed update. */
-export const useLiveAgent = () => required(use(LiveAgentContext));
+export const useOpenController = () => required(use(OpenControllerContext));
 /** What the surrounding page needs. Readers do not render for streamed text. */
 export const useAgentShell = () => required(use(AgentShellContext));
 
@@ -65,7 +66,9 @@ export function AgentControllerProvider({
   const controller = useAgentController(client, agentId, options);
   return (
     <AgentShellContext value={useShell(controller)}>
-      <LiveAgentContext value={controller}>{children}</LiveAgentContext>
+      <LiveAgentContext value={controller.live}>
+        <OpenControllerContext value={controller}>{children}</OpenControllerContext>
+      </LiveAgentContext>
     </AgentShellContext>
   );
 }

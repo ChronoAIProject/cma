@@ -7,8 +7,8 @@ import { CmaClientProvider } from './api/context';
 import { connectionClient } from './connections/client';
 import { Console } from './Console';
 
-const renders = vi.hoisted(() => ({ layout: 0, sidebar: 0 }));
-const counted = vi.hoisted(() => (name: 'layout' | 'sidebar', Component: unknown) => {
+const renders = vi.hoisted(() => ({ layout: 0, sidebar: 0, conversation: 0 }));
+const counted = vi.hoisted(() => (name: keyof typeof renders, Component: unknown) => {
   const Inner = Component as ComponentType<Record<string, unknown>>;
   return function Counted(props: Record<string, unknown>) {
     renders[name] += 1;
@@ -23,11 +23,16 @@ vi.mock('./shell/Sidebar', async (load) => {
   const module = await load<typeof import('./shell/Sidebar')>();
   return { ...module, Sidebar: counted('sidebar', module.Sidebar) };
 });
+vi.mock('./agent/MessageStream', async (load) => {
+  const module = await load<typeof import('./agent/MessageStream')>();
+  return { ...module, MessageStream: counted('conversation', module.MessageStream) };
+});
 afterEach(() => vi.restoreAllMocks());
 
 const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
 
-it('streams a response without rendering the page layout or sidebar', async () => {
+/** A response that has streamed its first word. */
+async function openStreaming() {
   vi.spyOn(connectionClient, 'check').mockResolvedValue({
     owner: 'alice',
     ready: true,
@@ -60,16 +65,31 @@ it('streams a response without rendering the page layout or sidebar', async () =
   agent.live('text_delta', 'first ', 1);
   await screen.findByText(/first/);
   await settle();
+  return agent;
+}
 
-  const baseline = { ...renders };
+it('streams a response without rendering the page layout or sidebar', async () => {
+  const agent = await openStreaming();
+  const { layout, sidebar } = renders;
   for (let frame = 0; frame < 50; frame += 1) {
     agent.live('text_delta', `word${frame} `, 1);
     await settle();
   }
   expect(await screen.findByText(/word0 .*word49/)).toBeVisible();
-  expect(renders).toEqual(baseline);
+  expect(renders).toMatchObject({ layout, sidebar });
 
   // The sidebar still follows the turn itself.
   act(() => agent.durable(2, { type: 'turn_completed', turn_sequence: 1 }));
   expect(await screen.findByRole('treeitem', { name: /Turn ended/ })).toBeVisible();
+});
+
+it('renders frames that arrive together once', async () => {
+  const agent = await openStreaming();
+  const before = renders.conversation;
+  for (let frame = 0; frame < 10; frame += 1) agent.live('text_delta', `word${frame} `, 1);
+  // React must schedule these updates itself, as it does outside a test.
+  await new Promise<void>((resolve) => setTimeout(resolve, 20));
+  await settle();
+  expect(await screen.findByText(/word0 .*word9/)).toBeVisible();
+  expect(renders.conversation).toBe(before + 1);
 });
