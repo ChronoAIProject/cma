@@ -1,7 +1,7 @@
 import { QueryClientProvider } from '@tanstack/react-query';
 import { ApiError } from '@cma/client';
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { useMemo, useState } from 'react';
+import { useLayoutEffect, useMemo, useState } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { unavailableClient } from '../../api/client';
 import { CmaReadScope } from '../../api/context';
@@ -55,7 +55,9 @@ let latest: ReturnType<typeof useCommand<string, Note>>;
 function Notes({ owner, by }: { readonly owner: string; readonly by: 'lookup' | 'repeat' }) {
   const command = useMemo(() => noteOf(owner, by), [owner, by]);
   const note = useCommand(command, 'doc-1', onDone);
-  latest = note;
+  useLayoutEffect(() => {
+    latest = note;
+  });
   return (
     <>
       <Button held={!note.run} onClick={() => note.run?.('Hello')}>
@@ -165,10 +167,10 @@ it('sends nothing while nobody is signed in', async () => {
 });
 
 it.each([
-  ['Check status', 'lookup', () => find],
-  ['Try again', 'repeat', () => send],
-  ['Start again', 'lookup', () => undefined],
-] as const)('holds "%s" while the account is checked', async (label, by, request) => {
+  ['Check status', 'lookup', 1, 0],
+  ['Try again', 'repeat', 0, 1],
+  ['Start again', 'lookup', 0, 0],
+] as const)('holds "%s" while the account is checked', async (label, by, looks, sends) => {
   const record = { input: 'Hello', key: 'sent-before', sentAt: Date.now() };
   kept.set('first', label === 'Start again' ? 'unreadable' : record);
   await signedIn({ by });
@@ -189,8 +191,9 @@ it.each([
   expect(kept.size).toBe(1);
 
   await press(name);
-  if (request()) expect(request()).toHaveBeenCalledOnce();
-  else expect(kept.size).toBe(0);
+  expect(find).toHaveBeenCalledTimes(looks);
+  expect(send).toHaveBeenCalledTimes(sends);
+  if (label !== 'Check status') expect(kept.size).toBe(0);
 });
 
 it('shows an answer from the time of the check after the same account is confirmed', async () => {

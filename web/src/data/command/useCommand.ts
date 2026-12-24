@@ -25,7 +25,7 @@ type Question<Input> = Pick<Uncertain, 'state' | 'message' | 'retryAt'> & {
   /** Somebody pressed the button of this question, here or in another component. */
   readonly working?: true;
   /** The account is being checked, so a press does nothing. Hold the button, but keep its focus. */
-  readonly held?: true;
+  readonly held?: boolean;
 } & (
     | {
         /** Looks what became of the command. It never sends it. */
