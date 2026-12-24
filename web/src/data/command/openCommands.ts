@@ -3,6 +3,8 @@ import type { Answer, Sent, Uncertain } from './attempt';
 
 interface Entry {
   readonly open?: Sent<unknown>;
+  /** A person asked what became of the open command, and the answer is on its way. */
+  readonly working?: true;
   /** The result, for the component that asked for it. */
   readonly result?: {
     readonly by: string;

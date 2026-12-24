@@ -18,6 +18,8 @@ import type { CommandSpec } from './spec';
 
 type Question<Input> = Pick<Uncertain, 'state' | 'message' | 'retryAt'> & {
   readonly input: Input;
+  /** Somebody pressed the button of this question, here or in another component. */
+  readonly working?: true;
 } & (
     | {
         /** Looks what became of the command. It never sends it. */
@@ -111,15 +113,17 @@ export function useCommand<Input, T>(
   );
 
   const settle = async (sent: Sent<Input>) => {
+    // Each component that shows the question has a button for it. The first press counts for all.
+    const current = commands.get(id);
+    if (current?.open !== sent || current.working) return;
     const { question } = sent;
+    if (question) commands.set(id, { open: sent, working: true });
     const place = { spec, client, target, signal: commands.signal };
     const { answer, error } =
       question?.next === 'check'
         ? { answer: await lookUp(place, sent, question.otherwise) }
         : await send(place, sent);
     if (error !== undefined) funding?.reportRefusal(error);
-    // Two components can settle one command at once. The first result counts for both.
-    if (commands.get(id)?.open?.key !== sent.key) return;
     // An answer without a next step tells the person to load the page again to start afresh.
     if (answer.state !== 'uncertain' || !answer.next) {
       try {
@@ -177,7 +181,8 @@ export function useCommand<Input, T>(
     const { state, message, retryAt, next } = question;
     const act = () => settle(sent);
     const action = next === 'check' ? { check: act } : next === 'repeat' ? { repeat: act } : {};
-    return { subject, state, message, retryAt, input, clear, ...action };
+    const { working } = entry;
+    return { subject, state, message, retryAt, working, input, clear, ...action };
   }
   if (!result) return { subject, state: 'idle', run, clear };
   const { answer, doubted } = result;

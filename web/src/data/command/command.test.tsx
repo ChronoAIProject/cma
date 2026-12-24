@@ -162,6 +162,7 @@ it('offers the same request again after a look found nothing', async () => {
     input: 'Hello',
     message: `There is no sign yet that the note was added. ${SAFE}`,
     repeat: expect.any(Function),
+    clear: expect.any(Function),
   });
   expect(send).toHaveBeenCalledOnce();
 
@@ -198,6 +199,7 @@ it('repeats the same request at once if nothing shows its result', async () => {
     input: 'Hello',
     message: `No answer arrived, so it is not clear whether the note was mailed. ${SAFE}`,
     repeat: expect.any(Function),
+    clear: expect.any(Function),
   });
   await note.repeat();
   expect(note.now).toMatchObject({
@@ -224,6 +226,7 @@ it('gives a new command after a refusal', async () => {
     input: 'Too long',
     message: 'Shorten the note.',
     run: expect.any(Function),
+    clear: expect.any(Function),
   });
   await note.run('Short');
   expect(note.now.state).toBe('done');
@@ -386,6 +389,7 @@ it('neither repeats nor releases a key that can tell nothing more', async () => 
       input: 'Hello',
       message: unsettled('the note was added'),
       check: expect.any(Function),
+      clear: expect.any(Function),
     });
     if (looks === 1) await note.check();
   }
@@ -401,6 +405,7 @@ it('neither repeats nor releases a key that can tell nothing more', async () => 
     state: 'uncertain',
     input: 'Hello',
     message: unsettled('the note was mailed'),
+    clear: expect.any(Function),
   });
   expect(send).toHaveBeenCalledTimes(2);
 });
@@ -458,19 +463,26 @@ it('records the result of a command whose dialog closed before the answer', asyn
   expect(onDone).not.toHaveBeenCalled();
 });
 
-it('lets the first of two simultaneous looks close the question', async () => {
+it('looks once, and says so everywhere, when two components show the question', async () => {
   send.mockRejectedValueOnce(lost());
   const one = open();
   const two = open();
   await one.run('Hello');
-  const [first, second] = [deferred<Note>(), deferred<Note>()];
-  find.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
-  const looks = [one.now, two.now].map((command) =>
-    command.state === 'uncertain' ? command.check?.() : undefined,
-  );
-  await act(async () => first.resolve({ id: 'note-1' }));
-  await act(async () => second.reject(lost()));
-  await act(async () => void (await Promise.all(looks)));
+  const looks = [deferred<Note>(), deferred<Note | undefined>()];
+  find.mockReturnValueOnce(looks[0]!.promise).mockReturnValueOnce(looks[1]!.promise);
+  const look = () =>
+    act(async () => {
+      for (const { now } of [one, two]) if (now.state === 'uncertain') void now.check?.();
+    });
+  await look();
+  expect(find).toHaveBeenCalledOnce();
+  expect([one.now, two.now]).toEqual(Array(2).fill(expect.objectContaining({ working: true })));
+  await act(async () => looks[0]!.reject(lost()));
+  expect(one.now).toMatchObject({ state: 'uncertain', working: undefined });
+
+  await look();
+  expect(find).toHaveBeenCalledTimes(2);
+  await act(async () => looks[1]!.resolve({ id: 'note-1' }));
   expect(one.now.state).toBe('done');
   expect(two.now.state).toBe('idle');
 });

@@ -163,7 +163,7 @@ function RetryButtonExample() {
         <RetryButton subject="sample list" onRetry={() => undefined} retryAt={retryAt} />
       </Sample>
       <Sample state="Working after a press">
-        <RetryButton subject="slow sample" onRetry={() => new Promise(() => undefined)} />
+        <RetryButton subject="slow sample" onRetry={() => undefined} working />
       </Sample>
     </>
   );
@@ -184,7 +184,7 @@ function CommandFeedbackExample() {
             subject,
             state: 'uncertain',
             message: 'No answer arrived, so it is not clear whether the sample was created.',
-            check: async () => undefined,
+            check: () => undefined,
           }}
         />
       </Sample>
@@ -195,7 +195,7 @@ function CommandFeedbackExample() {
             state: 'uncertain',
             message:
               'There is no sign yet that the sample was created. Trying again repeats the same request, so this cannot happen twice.',
-            repeat: async () => undefined,
+            repeat: () => undefined,
           }}
         />
       </Sample>

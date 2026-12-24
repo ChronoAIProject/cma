@@ -1,6 +1,5 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { deferred } from '../data/testing/deferred.test-support';
 import { RetryButton } from './RetryButton';
 
 const button = () => screen.getByRole('button', { name: 'Try again: Sandbox' });
@@ -46,19 +45,18 @@ it('waits again when a new refusal states a later time', async () => {
   expect(button()).toHaveAttribute('aria-disabled', 'true');
 });
 
-it('runs one attempt at a time and announces only an attempt by the user', async () => {
-  const attempt = deferred<boolean>();
-  const onRetry = vi.fn(() => attempt.promise);
-  render(<RetryButton subject="Sandbox" onRetry={onRetry} />);
+it('starts nothing while an attempt is on its way, says so, and keeps focus', () => {
+  const props = { subject: 'Sandbox', onRetry: vi.fn() };
+  const { rerender } = render(<RetryButton {...props} />);
   expect(screen.getByRole('status')).toBeEmptyDOMElement();
   act(() => button().focus());
+  rerender(<RetryButton {...props} working />);
   fireEvent.click(button());
-  fireEvent.click(button());
-  expect(onRetry).toHaveBeenCalledOnce();
+  expect(props.onRetry).not.toHaveBeenCalled();
   expect(button()).toHaveAttribute('aria-disabled', 'true');
   expect(screen.getByRole('status')).toHaveTextContent('In progress…');
 
-  await act(async () => attempt.resolve(false));
+  rerender(<RetryButton {...props} />);
   expect(button()).not.toHaveAttribute('aria-disabled');
   expect(button()).toHaveFocus();
   expect(screen.getByRole('status')).toBeEmptyDOMElement();

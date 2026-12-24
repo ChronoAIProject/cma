@@ -4,15 +4,17 @@ import { focusWhenUnclaimed } from './focusWhenUnclaimed';
 import { RetryButton } from './RetryButton';
 
 type Feedback = { readonly subject: string } & (
-  | { readonly state: 'idle' | 'sending' }
+  | { readonly state: 'idle' }
+  | { readonly state: 'sending' }
   | { readonly state: 'done'; readonly message?: string }
   | { readonly state: 'refused'; readonly message: string }
   | {
       readonly state: 'uncertain';
       readonly message: string;
       readonly retryAt?: number;
-      readonly check?: () => Promise<void>;
-      readonly repeat?: () => Promise<void>;
+      readonly working?: boolean;
+      readonly check?: () => void;
+      readonly repeat?: () => void;
     }
 );
 
@@ -47,6 +49,7 @@ export function CommandFeedback({
             subject={command.subject}
             label={command.check ? 'Check status' : 'Try again'}
             onRetry={settle}
+            working={command.working}
             retryAt={command.retryAt}
           />
         ) : null

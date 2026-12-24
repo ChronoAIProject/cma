@@ -1,11 +1,10 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
-import { deferred } from '../data/testing/deferred.test-support';
 import { CommandFeedback } from './CommandFeedback';
 
 const subject = 'New Workspace';
 const uncertain = { subject, state: 'uncertain', message: 'It is not clear.' } as const;
-const nothing = async () => {};
+const nothing = () => {};
 
 it('shows nothing before there is a result', () => {
   const { container, rerender } = render(<CommandFeedback command={{ subject, state: 'idle' }} />);
@@ -22,18 +21,17 @@ it('explains a refusal and leaves the next command to the page', () => {
   expect(screen.queryByRole('button')).not.toBeInTheDocument();
 });
 
-it('offers to look, and only that, while the result is unknown', async () => {
-  const answer = deferred<void>();
-  const check = vi.fn(() => answer.promise);
+it('offers to look, and only that, while the result is unknown', () => {
+  const check = vi.fn();
   const { rerender } = render(<CommandFeedback command={{ ...uncertain, check }} />);
   const button = screen.getByRole('button', { name: 'Check status: New Workspace' });
   expect(screen.getAllByRole('button')).toEqual([button]);
   act(() => button.focus());
   fireEvent.click(button);
+  rerender(<CommandFeedback command={{ ...uncertain, check, working: true }} />);
   fireEvent.click(button);
   expect(check).toHaveBeenCalledOnce();
   expect(button).toHaveFocus();
-  await act(async () => answer.resolve());
 
   rerender(
     <CommandFeedback command={{ subject, state: 'done', message: 'The Workspace was created.' }} />,

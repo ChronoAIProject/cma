@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useId } from 'react';
 import { utcTime } from '../vocabulary/limits';
 import { AsyncStatus } from './AsyncStatus';
 import { Button } from './Button';
@@ -11,29 +11,21 @@ import { useRetryCooldown } from './useRetryCooldown';
 export function RetryButton({
   subject,
   onRetry,
+  working = false,
   retryAt,
   label = 'Try again',
 }: {
   /** What the attempt is about. A page can hold several of these buttons. */
   readonly subject: string;
-  /** The button is busy until the promise settles. */
-  readonly onRetry: () => void | Promise<unknown>;
+  readonly onRetry: () => void;
+  /** The attempt that a person asked for is on its way. The owner of the attempt knows this. */
+  readonly working?: boolean;
   readonly retryAt?: number;
   readonly label?: string;
 }) {
   const waitId = useId();
   const waiting = useRetryCooldown(retryAt);
-  const [busy, setBusy] = useState(false);
-
-  const retry = async () => {
-    if (waiting || busy) return;
-    setBusy(true);
-    try {
-      await onRetry();
-    } finally {
-      setBusy(false);
-    }
-  };
+  const held = waiting || working;
 
   return (
     <>
@@ -42,8 +34,10 @@ export function RetryButton({
         variant="outline"
         aria-label={`${label}: ${subject}`}
         aria-describedby={waiting ? waitId : undefined}
-        aria-disabled={waiting || busy || undefined}
-        onClick={() => void retry()}
+        aria-disabled={held || undefined}
+        onClick={() => {
+          if (!held) onRetry();
+        }}
       >
         {label}
       </Button>
@@ -53,7 +47,7 @@ export function RetryButton({
         </span>
       ) : null}
       <AsyncStatus as="span" live="polite" className="sr-only">
-        {busy ? 'In progress…' : null}
+        {working ? 'In progress…' : null}
       </AsyncStatus>
     </>
   );
