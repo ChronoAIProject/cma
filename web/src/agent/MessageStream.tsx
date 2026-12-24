@@ -30,7 +30,7 @@ import { acceptanceForTurn } from './taskAcceptance';
 import { currentExternalApproval } from './externalApproval';
 import { TurnRetryAction } from './TurnRetryAction';
 import { turnStatus, type TurnAvailability } from './turnPresentation';
-import type { StopDisplay } from './transport/stopPresentation';
+import { stopView, type StopState } from './live';
 import { AccessConversation, AccessNotifications } from './AgentAccessRequests';
 import { AccessOutcome } from './AccessRequestPresentation';
 import { AccessReceipt, AccessSuccessNotice } from './AccessConversationNotice';
@@ -61,9 +61,8 @@ interface MessageStreamProps {
   readonly feedback?: MessageFeedbackControls;
   readonly media?: MessageMediaAccess;
   readonly deliverables?: AnswerDeliveryScope;
-  /** Local interrupt admission is pending; terminal state still comes from the event stream. */
-  readonly stopping?: boolean;
-  readonly stopPresentation?: StopDisplay;
+  readonly stop?: StopState;
+  readonly onReload?: () => void;
   readonly turnAvailability?: TurnAvailability;
 }
 
@@ -91,8 +90,8 @@ export function MessageStream({
   feedback,
   media,
   deliverables,
-  stopping = false,
-  stopPresentation,
+  stop,
+  onReload,
   turnAvailability,
 }: MessageStreamProps) {
   const activeRunId = historyOnly ? undefined : conversation.activeRunId;
@@ -153,7 +152,8 @@ export function MessageStream({
     showLiveCommands && !historyOnly,
     historyOnly ? undefined : optimisticMessages,
   );
-  const pendingStopRun = stopping || stopPresentation !== undefined ? activeRunId : undefined;
+  const stopAtReply = stop !== undefined && stopView(stop).atReply;
+  const pendingStopRun = stopAtReply ? activeRunId : undefined;
   const interruptedReplies = new Map<string, string>();
   for (const entry of items) {
     if (entry.kind !== 'message') continue;
@@ -363,12 +363,9 @@ export function MessageStream({
       {historyOnly ? null : (
         <ActiveThinking
           conversation={conversation}
-          status={turnStatus(
-            conversation,
-            turnAvailability,
-            stopping || stopPresentation !== undefined,
-          )}
-          stopPresentation={stopPresentation}
+          status={turnStatus(conversation, turnAvailability, stopAtReply)}
+          stop={stop}
+          onReload={onReload}
         />
       )}
       {!historyOnly && turnCompleted ? (

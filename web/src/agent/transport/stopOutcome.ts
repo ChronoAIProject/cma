@@ -19,30 +19,9 @@ export type StopOutcome =
   /** No acceptance is known. The request stays saved for the next press. */
   | { readonly kind: 'unconfirmed' };
 
-/** A Stop through the older transport is accepted without a receipt. */
-export type StopRequestOutcome =
-  Exclude<StopOutcome, { kind: 'accepted' }> | { readonly kind: 'accepted' };
-
-/** What a press on a saved Stop does. `check` never submits. */
-export type StopAction = 'check' | 'send';
-
-/** The button's label, its wait and the request it makes all come from this value. */
-export interface StopStep {
-  readonly action: StopAction;
-  readonly retryAt?: number;
-}
-
-/** Text for an action whose saved Stop has no panel of its own on this page. */
-export function stopOutcomeNotice(outcome: StopRequestOutcome): string | undefined {
-  switch (outcome.kind) {
-    case 'accepted':
-    case 'over':
-      return undefined;
-    case 'waiting':
-      return `The server is busy, so the reply was not stopped. ${retrySentence(outcome.retryAt)}`;
-    case 'unconfirmed':
-      return 'We couldn’t confirm the reply stopped. Please try again.';
-    default:
-      return outcome satisfies never;
-  }
+/** For a place that has no Stop panel of its own. */
+export function stopUnconfirmedNotice(retryAt: number | undefined): string {
+  return retryAt !== undefined && retryAt > Date.now()
+    ? `The server is busy, so the reply was not stopped. ${retrySentence(retryAt)}`
+    : 'We couldn’t confirm the reply stopped. Please try again.';
 }

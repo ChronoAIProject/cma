@@ -7,7 +7,6 @@ import { CmaClientProvider } from '../../api/context';
 import { binding, harness, item, json, page } from './controller.fixture';
 import { commandStatus, controlReceipt, observation } from './controls.fixture';
 import { deferred } from './load.test.fixture';
-import { stopStatusText } from './stopPresentation';
 import { agentTransportJournal } from './journal';
 
 const ended = 'The reply is still running.';
@@ -725,10 +724,4 @@ it('releases the next message when the old reply ends during manual Stop recover
   expect(h.post).toHaveBeenCalledOnce();
   expect(screen.queryByRole('alert')).toBeNull();
   view.unmount();
-});
-
-it('qualifies the outcome when the current reply observation cannot be confirmed', () => {
-  expect(stopStatusText({ phase: 'needs-recovery', action: 'send' }, false)).toBe(
-    'We couldn’t confirm the reply stopped.',
-  );
 });

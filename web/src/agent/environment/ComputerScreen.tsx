@@ -5,7 +5,8 @@ import { detailReadSource } from '../../api/detailReads';
 import { useTaskExperience } from '../../taskExperience';
 import { Button } from '../../ui/Button';
 import { DesktopPanel } from '../DesktopPanel';
-import type { StopRequestOutcome } from '../transport/stopOutcome';
+import type { StopState } from '../live';
+import type { StopRequestResult } from '../useStopCommands';
 import { desktopRuntimeReady } from '../DesktopWorkspace';
 import { BrowserPanel } from './BrowserPanel';
 import { ComputerRecoveryActions, type PrepareComputerReview } from './ComputerRecoveryActions';
@@ -31,6 +32,7 @@ export function ComputerScreen({
   controlsReady,
   mayViewHistory,
   onStopForControl,
+  stop,
   onClose,
   onReturnToConversation,
   onPrepareComputerReview,
@@ -53,7 +55,8 @@ export function ComputerScreen({
   readonly runId?: string;
   readonly controlsReady: boolean;
   readonly mayViewHistory: boolean;
-  readonly onStopForControl?: () => Promise<StopRequestOutcome>;
+  readonly onStopForControl?: () => Promise<StopRequestResult>;
+  readonly stop?: StopState;
   readonly onClose: () => void;
 }) {
   const client = useCmaClient();
@@ -99,6 +102,7 @@ export function ComputerScreen({
               running={running}
               runId={runId}
               onStop={onStopForControl}
+              stop={stop}
               controlUnavailable={!controlsReady}
               preparation={{ context: detailReadSource(client), owner: subject }}
               onClose={onClose}

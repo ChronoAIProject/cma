@@ -47,9 +47,13 @@ it.each(['accepted input', 'no input', 'denied identity'] as const)(
       expect(h.interrupt).not.toHaveBeenCalled();
       expect(view.result.current.pendingControl).toBe(scenario === 'denied identity');
       expect(view.result.current.state).toMatchObject({ conversation: { activeRunId: '1' } });
-      if (scenario === 'denied identity')
-        expect(view.result.current.actionError).toContain('identity unavailable');
-      else {
+      if (scenario === 'denied identity') {
+        expect(view.result.current.stop).toMatchObject({
+          phase: 'needs_recovery',
+          action: 'retry',
+        });
+        expect(view.result.current.actionError).toBeUndefined();
+      } else {
         const first = h.control.mock.calls[0]![1]!;
         const second = h.control.mock.calls[1]![1]!;
         expect(second.body).toBe(first.body);

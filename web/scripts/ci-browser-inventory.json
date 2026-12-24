@@ -245,5 +245,72 @@
       "operations shell, content and filters",
       "usage shell, content and filters"
     ]
+  },
+  {
+    "config": "e2e/replica-recovery.config.ts",
+    "spec": "e2e/auth-recovery.check.ts",
+    "projects": ["manual", "automatic"],
+    "titles": [
+      "LOCAL auth HTTP 401 cannot authorize mutation despite retry metadata",
+      "LOCAL auth HTTP 403 cannot authorize mutation despite retry metadata",
+      "LOCAL protected sandbox access recheck recovers without writes",
+      "LOCAL protected workspace access recheck recovers without writes",
+      "LOCAL typed auth outage cancel before-submit",
+      "LOCAL typed auth outage cancel confirmation",
+      "LOCAL typed auth outage send before-submit",
+      "LOCAL typed auth outage send confirmation"
+    ]
+  },
+  {
+    "config": "e2e/replica-recovery.config.ts",
+    "spec": "e2e/recovery-healthy.check.ts",
+    "projects": ["manual", "automatic"],
+    "titles": ["LOCAL healthy cancel critical path", "LOCAL healthy send critical path"]
+  },
+  {
+    "config": "e2e/replica-recovery.config.ts",
+    "spec": "e2e/replica-recovery.check.ts",
+    "projects": ["manual", "automatic"],
+    "titles": [
+      "LOCAL lost cancel with receipt lookup admission receipt",
+      "LOCAL lost cancel without receipt lookup admission receipt",
+      "LOCAL lost send admission receipt",
+      "LOCAL stream mid-comment loss refusal none",
+      "LOCAL stream mid-frame loss refusal 429",
+      "LOCAL stream mid-frame loss refusal 503",
+      "LOCAL stream mid-frame loss refusal none",
+      "serving artifact binds activation to immutable build input"
+    ]
+  },
+  {
+    "config": "e2e/replica-recovery.config.ts",
+    "spec": "e2e/single-command.check.ts",
+    "projects": ["manual", "automatic"],
+    "titles": [
+      "LOCAL cancel lost before admission waits for a press after a reload",
+      "LOCAL cancel reaches the next replica when the first is lost before admission",
+      "LOCAL cancel survives a reload while its answer is awaited",
+      "LOCAL second cancel press by click while sending",
+      "LOCAL second cancel press by keyboard while sending",
+      "LOCAL second send press by click while sending",
+      "LOCAL second send press by keyboard while sending",
+      "LOCAL send survives a reload while its answer is awaited",
+      "LOCAL send with a lost answer blocks another message until it is recovered"
+    ]
+  },
+  {
+    "config": "e2e/stop-latency.config.ts",
+    "spec": "e2e/stop-dispatch.check.ts",
+    "projects": [""],
+    "titles": [
+      "LOCAL Stop first dispatch with 100 ms boundary latency",
+      "LOCAL Stop recovery dispatch with 100 ms boundary latency"
+    ]
+  },
+  {
+    "config": "e2e/stop-latency.config.ts",
+    "spec": "e2e/stop-latency.check.ts",
+    "projects": [""],
+    "titles": ["LOCAL Stop passes fresh identity barriers while a background identity read is held"]
   }
 ]

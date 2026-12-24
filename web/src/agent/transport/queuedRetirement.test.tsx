@@ -218,6 +218,8 @@ it('settles only the current exact removal and preserves recovery for replaced r
       },
     }),
   );
+  // The page reads the storage once, when it opens the Agent.
+  agentTransportJournal(sessionStorage, 'alice', 'agt_1');
   const pending = deferred<Response>();
   h.command.mockImplementation(async (id) => (id === 1 ? pending.promise : unavailable(503)));
   const hook = renderHook(

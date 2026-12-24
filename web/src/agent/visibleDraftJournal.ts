@@ -30,7 +30,7 @@ export function visibleDraftJournal({
     state.v2.journal.agentId === agentId
   ) {
     try {
-      if (state.v2.journal.selected() === 'responses_v2') return state.v2.journal;
+      if (state.v2.journal.saved.selected() === 'responses_v2') return state.v2.journal;
     } catch {
       // An unavailable or superseded journal cannot supply a visible draft.
     }

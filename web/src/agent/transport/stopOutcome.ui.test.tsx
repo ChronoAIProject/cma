@@ -6,7 +6,7 @@ import { useAgentController } from '../controller';
 import { CmaClientProvider } from '../../api/context';
 import { binding, harness, item, json, page } from './controller.fixture';
 import { controlReceipt, observation } from './controls.fixture';
-import { recoverV2Control } from './controls';
+import { continueV2Stop, recoverV2Control } from './controls';
 import { IdentityChangedError } from './identity';
 import { agentTransportJournal, clearAgentTransport } from './journal';
 
@@ -93,6 +93,46 @@ function saveStop(phase: Phase, retryAt?: number, responseId = target.responseId
   );
 }
 
+it('sends nothing for a takeover while an accepted Stop waits for the reply to end', async () => {
+  const h = active();
+  const view = renderHook(() => useAgentController(h.client, 'agt_1'));
+  await waitFor(() => expect(h.streaming).toBe(true));
+  await act(() => view.result.current.interrupt());
+  await waitFor(() => expect(view.result.current.stop.phase).toBe('stopping'));
+  const { stop } = view.result.current;
+  const saved = JSON.stringify(sessionStorage);
+  const observed = h.observe.mock.calls.length;
+  await act(async () => {
+    expect(await view.result.current.interruptForControl!()).toBe('requested');
+  });
+  expect(h.observe).toHaveBeenCalledTimes(observed);
+  expect(h.control).toHaveBeenCalledOnce();
+  expect(JSON.stringify(sessionStorage)).toBe(saved);
+  expect(view.result.current.stop).toBe(stop);
+  expect(view.result.current.pending).toBeUndefined();
+  view.unmount();
+});
+
+it('keeps the Stop of an Agent while another Agent is open', async () => {
+  const h = active();
+  const view = renderHook(({ id }) => useAgentController(h.client, id), {
+    initialProps: { id: 'agt_1' },
+  });
+  await waitFor(() => expect(h.streaming).toBe(true));
+  await act(() => view.result.current.interrupt());
+  await waitFor(() => expect(view.result.current.stop.phase).toBe('stopping'));
+  view.rerender({ id: 'agt_2' });
+  expect(view.result.current.stop.phase).toBe('unavailable');
+  await act(async () => {});
+  expect(view.result.current.stop.phase).toBe('unavailable');
+  view.rerender({ id: 'agt_1' });
+  await waitFor(() => expect(view.result.current.state.status).toBe('ready'));
+  expect(view.result.current.stop.phase).toBe('stopping');
+  await act(() => view.result.current.interrupt());
+  expect(h.control).toHaveBeenCalledOnce();
+  view.unmount();
+});
+
 describe('a press while the server asked to wait', () => {
   it('tells a takeover that nothing was sent and when to try again', async () => {
     const h = active();
@@ -100,24 +140,23 @@ describe('a press while the server asked to wait', () => {
     const view = renderHook(() => useAgentController(h.client, 'agt_1'));
     await waitFor(() => expect(h.streaming).toBe(true));
     const stop = async () => {
-      let outcome: unknown;
       await act(async () => {
-        outcome = await view.result.current.interruptForControl!();
+        await view.result.current.interruptForControl!();
       });
-      return outcome;
+      return view.result.current.stop;
     };
-    const waiting = { kind: 'waiting', retryAt: expect.any(Number) };
+    const waiting = {
+      phase: 'needs_recovery',
+      withMessage: false,
+      action: 'retry',
+      retryAt: expect.any(Number),
+    };
     const first = await stop();
     expect(first).toEqual(waiting);
     const requests = h.fetch.mock.calls.length;
     expect(await stop()).toEqual(first);
     expect(h.fetch).toHaveBeenCalledTimes(requests);
     expect(h.control).toHaveBeenCalledOnce();
-    expect(view.result.current.stopRetry).toEqual({
-      phase: 'needs-recovery',
-      action: 'send',
-      retryAt: (first as { retryAt: number }).retryAt,
-    });
     view.unmount();
   });
 
@@ -316,11 +355,10 @@ describe.each(rows)('saved Stop %s, lookup %s, waiting %s', (phase, lookup, wait
     const h = active();
     h.controlLookup.mockImplementation(lookups[lookup]);
     const session = (await h.client.agentTransport!.open('agt_1'))!;
-    const outcome = await recoverV2Control(
+    const outcome = await continueV2Stop(
       session,
       new AbortController().signal,
-      undefined,
-      want.label === 'Check status' ? 'check' : 'send',
+      want.label === 'Check status' ? 'check' : 'retry',
     ).then(
       ({ kind }) => kind,
       () => 'error',
@@ -366,6 +404,21 @@ describe.each(rows)('saved Stop %s, lookup %s, waiting %s', (phase, lookup, wait
   });
 });
 
+it('leaves a failed check to the Stop state of the running reply', async () => {
+  saveStop('pending');
+  const h = active();
+  h.controlLookup.mockRejectedValue(new TypeError('offline'));
+  const view = renderHook(() => useAgentController(h.client, 'agt_1'));
+  await waitFor(() => expect(view.result.current.stop.phase).toBe('needs_recovery'));
+  await waitFor(() => expect(h.streaming).toBe(true));
+  const lookups = h.controlLookup.mock.calls.length;
+  await act(() => view.result.current.recoverPending!());
+  expect(h.controlLookup).toHaveBeenCalledTimes(lookups + 1);
+  expect(view.result.current.stop).toMatchObject({ phase: 'needs_recovery', action: 'retry' });
+  expect(view.result.current.actionError).toBeUndefined();
+  view.unmount();
+});
+
 it.each([
   ['waiting', /^The server is busy, so the reply was not stopped\. Try again after /],
   ['unconfirmed', 'We couldn’t confirm the reply stopped. Please try again.'],
@@ -375,8 +428,9 @@ it.each([
   const h = active();
   const view = renderHook(() => useAgentController(h.client, 'agt_1'));
   await waitFor(() => expect(h.streaming).toBe(true));
-  await waitFor(() => expect(view.result.current.checkingStopReceipt).toBe(false));
-  expect(view.result.current.stopRetry).toBeUndefined();
+  await waitFor(() => expect(h.controlLookup).toHaveBeenCalledOnce());
+  await act(async () => {});
+  expect(view.result.current.stop).toEqual({ phase: 'ready' });
   if (kind === 'unconfirmed') {
     // The same page is still sending this Stop.
     const journal = agentTransportJournal(sessionStorage, 'alice', 'agt_1');

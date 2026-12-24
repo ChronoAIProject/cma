@@ -5,6 +5,7 @@ import type { Dispatch, RefObject, SetStateAction } from 'react';
 import type { CmaWebClient, CommandKeys } from '../api/client';
 import type { AgentLiveEvent } from '../api/types';
 import type { AgentCommand, AgentResourceState } from './controllerTypes';
+import type { LiveAgent } from './live';
 import type { AgentV2Session } from './transport/client';
 import type { SandboxInputAvailability } from './sandboxInput';
 import type { SetActionError } from './actionError';
@@ -21,6 +22,9 @@ export interface AgentActionOptions {
   readonly actionAbortRef: RefObject<AbortController | undefined>;
   readonly actionKindRef: RefObject<AgentCommand | undefined>;
   readonly replayAbortRef: RefObject<AbortController | undefined>;
+  readonly live: LiveAgent;
+  /** What the person saw when they pressed. `stateRef` has what is current. */
+  readonly displayed: AgentResourceState;
   readonly stateRef: RefObject<AgentResourceState>;
   readonly keys: CommandKeys;
   readonly v2?: AgentV2Session;
@@ -37,6 +41,34 @@ export interface AgentActionOptions {
     readonly authEpoch?: number;
     readonly onHierarchyChange?: () => void;
   };
+}
+
+/**
+ * Takes the Agent's one place for an action. `isCurrent` tells whether this action still has it.
+ * `release` gives it back, or answers false if another action has taken it since.
+ */
+export function startAction(
+  slot: Pick<
+    AgentActionOptions,
+    'actionAbortRef' | 'actionKindRef' | 'setPending' | 'setActionError'
+  >,
+  kind: AgentCommand,
+) {
+  const { actionAbortRef, actionKindRef, setPending, setActionError } = slot;
+  const controller = new AbortController();
+  actionAbortRef.current = controller;
+  actionKindRef.current = kind;
+  setPending(kind);
+  setActionError(undefined);
+  const isCurrent = () => actionAbortRef.current === controller;
+  const release = () => {
+    if (!isCurrent()) return false;
+    actionAbortRef.current = undefined;
+    actionKindRef.current = undefined;
+    setPending(undefined);
+    return true;
+  };
+  return { controller, isCurrent, release };
 }
 
 export async function requireInputAvailability(

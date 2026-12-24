@@ -42,12 +42,13 @@ export class ReplicaFixture {
   lose: Command | undefined;
   /** The next request of this kind reaches a replica that goes away before admitting it. */
   drop: Command | undefined;
-  /** Requests of this kind are admitted, and their answer waits. */
+  /** Requests of this kind are admitted, and their answer waits for `release`. */
   hold: Command | undefined;
   revealInputReceipt = true;
   /** A server without the control receipt route answers with an empty 404. */
   controlLookupAvailable = true;
   tailRefusals: number[] = [];
+  private readonly held: (() => void)[] = [];
   private origins: string[] = [];
   private baseURL = '';
   private readonly servers = [0, 1].map((ingress) =>
@@ -118,6 +119,11 @@ export class ReplicaFixture {
 
   private frame(item: LocalAgentV2['items'][number]) {
     return `id: ${item.cursor}\nevent: cma.agent.event\ndata: ${JSON.stringify({ ...item, agent_id: agent, incarnation })}\n\n`;
+  }
+
+  release() {
+    this.hold = undefined;
+    for (const answer of this.held.splice(0)) answer();
   }
 
   private async killActive() {
@@ -215,7 +221,7 @@ export class ReplicaFixture {
         await this.killActive();
         return;
       }
-      if (this.hold === command) return;
+      if (this.hold === command) await new Promise<void>((resolve) => this.held.push(resolve));
       if (command === 'send') {
         response.writeHead(200, {
           'Content-Type': 'text/event-stream',

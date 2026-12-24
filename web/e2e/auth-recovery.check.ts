@@ -3,6 +3,7 @@ import { writeFile } from 'node:fs/promises';
 import { ReplicaFixture } from './replica-recovery.fixture';
 import { binding } from './agent-v2.fixture';
 import {
+  checkStop,
   input as message,
   recoverMessage,
   retryStop,
@@ -114,7 +115,8 @@ for (const action of ['send', 'cancel'] as const) {
         const input = message(page);
         const stop = stopButton(page);
         const stopping = stoppingButton(page);
-        const recover = action === 'send' ? recoverMessage(page) : retryStop(page);
+        const recoverStop = phase === 'confirmation' ? checkStop(page) : retryStop(page);
+        const recover = action === 'send' ? recoverMessage(page) : recoverStop;
         await expect(input).toBeVisible();
         await expect.poll(() => fixture.streams.size).toBe(1);
         if (action === 'send') await input.fill('Auth recovery request');
@@ -153,32 +155,33 @@ for (const action of ['send', 'cancel'] as const) {
           const problem = page
             .getByRole('alert')
             .filter({ hasText: 'CMA had a problem on its side. Try again in a moment.' });
-          // A Stop that was sent keeps its own status beside its recovery button.
+          // A Stop keeps its own status beside its recovery button, whether or not it was sent.
           const pendingStop = page
             .getByRole('status')
             .filter({ hasText: 'The reply is still running.' });
-          const retained = action === 'cancel' && phase === 'confirmation';
-          await expect(retained ? pendingStop : problem).toBeVisible();
+          await expect(action === 'cancel' ? pendingStop : problem).toBeVisible();
+          // The same button must not offer a second Stop during the wait.
+          if (action === 'cancel') await expect(stop).toBeDisabled();
           expect(fixture.writes.length).toBe(faultPosts);
           faultActive = false;
           if (action === 'send')
             await expect(page.locator('.message--user')).toContainText(
               phase === 'confirmation' ? 'Awaiting confirmation' : 'Not sent',
             );
-          // The account adapter applies a three-second minimum even for Retry-After: 1.
-          const retryAt = failedAt + 3200;
+          // A Stop waits exactly as long as the server said. Every other account check waits
+          // for the adapter's three-second minimum, even for Retry-After: 1.
+          const retryAt = failedAt + (action === 'cancel' ? 1000 : 3200);
           await expect.poll(() => performance.now()).toBeGreaterThanOrEqual(retryAt);
           expect(fixture.writes).toHaveLength(faultPosts);
           expect(fixture.effects.size).toBe(faultPosts);
           expect(fixture.receiptReads).toHaveLength(0);
           expect(fixture.controlLookups).toHaveLength(0);
-          if (phase === 'confirmation') {
+          if (action === 'cancel' || phase === 'confirmation') {
             await expect(recover).toBeEnabled();
             fixture.revealInputReceipt = true;
             await recover.click();
           } else {
-            if (action === 'send')
-              await expect(page.locator('.message--user')).toContainText('Not sent');
+            await expect(page.locator('.message--user')).toContainText('Not sent');
             await submit();
           }
         }

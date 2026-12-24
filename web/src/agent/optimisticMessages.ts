@@ -46,9 +46,9 @@ export function useOptimisticMessages(
     let content = original;
     if (!session || !receipt || !('commandId' in receipt)) return { content };
     try {
-      const edit = session.journal.queuedInputs.confirmedEdits().get(receipt.commandId);
+      const edit = session.journal.saved.queuedInputs.confirmedEdits().get(receipt.commandId);
       if (edit?.responseId === receipt.responseId) content = edit.text;
-      const proof = session.journal.queuedInputs.observations().get(receipt.commandId);
+      const proof = session.journal.saved.queuedInputs.observations().get(receipt.commandId);
       if (proof?.responseId === receipt.responseId && proof.delivered)
         return { content, executionObserved: true as const };
     } catch {
@@ -64,7 +64,7 @@ export function useOptimisticMessages(
     try {
       if (mode === 'interrupt') {
         if (!session) return undefined;
-        const intent = session.journal.interruption.read();
+        const intent = session.journal.saved.interruption.read();
         if (!intent) return null;
         return {
           key: intent.key,
@@ -80,7 +80,7 @@ export function useOptimisticMessages(
         // local row while the session is reconnecting so it cannot be shown
         // as refused merely because the journal is inaccessible.
         if (!session) return undefined;
-        const control = session.journal.readControl();
+        const control = session.journal.saved.readControl();
         if (!control || control.body.command.type !== 'steer') return null;
         return {
           key: control.key,
@@ -92,7 +92,7 @@ export function useOptimisticMessages(
               : { commandId: control.commandId, responseId: control.responseId },
         };
       }
-      return session ? session.journal.read() : readSuggestionRequest?.();
+      return session ? session.journal.saved.read() : readSuggestionRequest?.();
     } catch {
       return undefined;
     }

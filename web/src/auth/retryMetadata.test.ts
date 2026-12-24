@@ -1,4 +1,4 @@
-import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { ApiError, createClient, TransportError } from '@cma/client';
 import { createAgentTransport } from '../agent/transport/client';
 import { agentTransportJournal } from '../agent/transport/journal';
@@ -289,3 +289,44 @@ it.each([
     }
   },
 );
+
+describe('an account check that a person waits for', () => {
+  const user = { id: 'alice', handle: 'Alice', visitor: false, capabilities: [] } as const;
+  const unavailable = (retryAfterMs?: number): AuthState => ({
+    status: 'error',
+    reason: 'identity_unavailable',
+    message: 'Unavailable',
+    retry: { kind: 'http', status: 503, retryAfterMs },
+  });
+  const failOnce = (state: AuthState) => {
+    vi.useFakeTimers();
+    const current = vi
+      .fn<() => Promise<AuthState>>()
+      .mockResolvedValueOnce(state)
+      .mockResolvedValue({ status: 'authenticated', user });
+    return { current, read: currentTransportUser({ current }) };
+  };
+
+  it('waits exactly as long as the server said and names the time that is left', async () => {
+    const { current, read } = failOnce(unavailable(1000));
+    await expect(read(undefined, { manual: true })).rejects.toMatchObject({ retryAfterMs: 1000 });
+    vi.advanceTimersByTime(400);
+    await expect(read(undefined, { manual: true })).rejects.toMatchObject({ retryAfterMs: 600 });
+    expect(current).toHaveBeenCalledOnce();
+    vi.advanceTimersByTime(600);
+    await expect(read()).rejects.toMatchObject({ status: 503 });
+    expect(current).toHaveBeenCalledOnce();
+    await expect(read(undefined, { manual: true })).resolves.toBe('alice');
+    expect(current).toHaveBeenCalledTimes(2);
+  });
+
+  it('is not held back when the server named no time', async () => {
+    const { current, read } = failOnce(unavailable());
+    await expect(read(undefined, { manual: true })).rejects.toMatchObject({
+      status: 503,
+      retryAfterMs: undefined,
+    });
+    await expect(read(undefined, { manual: true })).resolves.toBe('alice');
+    expect(current).toHaveBeenCalledTimes(2);
+  });
+});

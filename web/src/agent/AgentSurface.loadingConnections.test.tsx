@@ -31,6 +31,7 @@ function controller(): AgentController {
       workspace: workspaceFixture(),
       conversation: conversationFromTranscript(AGENT_TRANSCRIPT),
     },
+    stop: { phase: 'ready' },
     inputAvailability: { allowed: true },
     resourceAvailability: { state: 'live', runtimeVersion: 'one' },
     send: vi.fn(async () => undefined),

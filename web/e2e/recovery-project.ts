@@ -15,6 +15,9 @@ export const stop = (page: Page) =>
 /** The label from the press until the response has ended. */
 export const stopping = (page: Page) =>
   page.getByRole('button', { name: 'Stopping response', exact: true });
+/** An accepted Stop is only looked up, so this button never sends one. */
+export const checkStop = (page: Page) =>
+  page.getByRole('button', { name: 'Check status', exact: true });
 export const retryStop = (page: Page) =>
   page.getByRole('button', { name: 'Try stopping again', exact: true });
 export const recoverMessage = (page: Page) =>

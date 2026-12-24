@@ -36,7 +36,7 @@ export function usePresentedRetainedInputs(
   ) => (outcome?: 'accepted' | 'refused') => void,
 ) {
   const [checked, setChecked] = useState<{ session: AgentV2Session; key: string }>();
-  const legacyInput = legacy?.journal.legacySuggestion.read();
+  const legacyInput = legacy?.journal.saved.legacySuggestion.read();
   const session = v2 ?? legacy;
   const key =
     pending !== undefined
@@ -76,7 +76,8 @@ export function usePresentedRetainedInputs(
   const retained = v2?.pending();
   const inputCoolingDown = useRetryCooldown(retained?.inputRetryAt);
   return {
-    readSuggestionRequest: () => v2?.journal.read() ?? legacy?.journal.legacySuggestion.read(),
+    readSuggestionRequest: () =>
+      v2?.journal.saved.read() ?? legacy?.journal.saved.legacySuggestion.read(),
     pendingMessage:
       retained?.input ?? (legacyInput?.state === 'pending' ? legacyInput.input : undefined),
     acceptedMessage:
@@ -92,7 +93,7 @@ export function usePresentedRetainedInputs(
 
 function pendingInputKey(session: AgentV2Session | undefined) {
   try {
-    const input = session?.journal.read();
+    const input = session?.journal.saved.read();
     return input?.state === 'pending' ? input.key : undefined;
   } catch {
     return undefined;

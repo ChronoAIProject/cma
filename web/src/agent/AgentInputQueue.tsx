@@ -34,7 +34,17 @@ export function AgentInputQueue({
 }) {
   const inputs = controller.queuedInputs;
   const draftScope = useMemo(
-    () => (draftJournal && !readOnly ? { journal: draftJournal } : undefined),
+    () =>
+      draftJournal && !readOnly
+        ? {
+            journal: draftJournal,
+            expiries: {
+              dismissedExpiries: () => draftJournal.saved.queuedInputs.dismissedExpiries(),
+              dismissExpiries: (keys: readonly string[]) =>
+                draftJournal.queuedInputs.dismissExpiries(keys),
+            },
+          }
+        : undefined,
     [draftJournal, readOnly],
   );
   const currentDraftScope = useRef<typeof draftScope>(undefined);
@@ -58,7 +68,7 @@ export function AgentInputQueue({
     <>
       <QueuedInputOutcomes
         items={queue.outcomes}
-        expiryJournal={draftScope?.journal.queuedInputs}
+        expiryJournal={draftScope?.expiries}
         onRefresh={inputs.refresh}
         error={inputs.error}
         onRestore={readOnly ? undefined : onRestore}

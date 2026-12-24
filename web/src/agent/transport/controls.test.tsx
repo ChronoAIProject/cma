@@ -1,6 +1,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, expect, it } from 'vitest';
 import { useAgentController } from '../controller';
+import { stopUnavailable } from '../live';
 import { binding, harness, item, json, page } from './controller.fixture';
 import { commandStatus, observation } from './controls.fixture';
 
@@ -92,8 +93,7 @@ it('keeps a follow-up cancellation recoverable after a busy refusal', async () =
   await waitFor(() => expect(result.current.inputAvailability.allowed).toBe(true));
   await act(() => result.current.interrupt());
   expect(h.control).toHaveBeenCalledOnce();
-  expect(result.current.stopRequest).toBe('checking-request');
-  expect(result.current.stopPresentation).toBeUndefined();
+  expect(result.current.stop).toMatchObject({ phase: 'needs_recovery', action: 'retry' });
   expect(result.current.pendingControl).toBe(true);
   expect(h.command).not.toHaveBeenCalled();
   unmount();
@@ -192,10 +192,11 @@ it.each(['unmatched Stop', 'settled Stop', 'approval'] as const)(
   },
 );
 
-it.each(['ended', 'running'] as const)(
+it.each(['ended', 'running', 'failed'] as const)(
   'checks the exact %s Stop target across a multi-turn snapshot',
   async (state) => {
-    const h = state === 'ended' ? activeHarness() : activeHarness(3, 'resp_other');
+    const h = state === 'running' ? activeHarness(3, 'resp_other') : activeHarness();
+    const failure = { class: 'runtime', detail: 'Synthetic failure' };
     h.control.mockRejectedValueOnce(new TypeError('lost receipt'));
     const first = renderHook(() => useAgentController(h.client, 'agt_1'));
     await waitFor(() => expect(first.result.current.inputAvailability.allowed).toBe(true));
@@ -207,7 +208,12 @@ it.each(['ended', 'running'] as const)(
         page(
           [
             item(1, { type: 'turn_started', turn_sequence: 1 }, binding),
-            item(2, { type: 'turn_cancelled', turn_sequence: 1 }),
+            item(
+              2,
+              state === 'failed'
+                ? { type: 'turn_failed', turn_sequence: 1, failure }
+                : { type: 'turn_cancelled', turn_sequence: 1 },
+            ),
             item(
               3,
               { type: 'turn_started', turn_sequence: 3 },
@@ -224,7 +230,7 @@ it.each(['ended', 'running'] as const)(
       expect(opened.result.current.state).toMatchObject({
         historyLoading: false,
         historyUnavailable: false,
-        conversation: { turnOutcomes: { '1': 'interrupted' } },
+        conversation: { turnOutcomes: { '1': state === 'failed' ? 'failed' : 'interrupted' } },
       }),
     );
     expect(opened.result.current.pendingControl).toBe(state === 'running');
@@ -437,7 +443,8 @@ it('shows recovery after the one fresh Stop is refused, without sending a second
   );
   expect(JSON.parse(String(fresh?.body)).expected_agent_revision).toBe(12);
   expect(result.current.pendingControl).toBe(true);
-  expect(result.current.actionError).toBe('The action didn’t go through. Please try again.');
+  expect(result.current.stop).toMatchObject({ phase: 'needs_recovery', action: 'retry' });
+  expect(result.current.actionError).toBeUndefined();
 });
 
 it('reports an accepted control delivery failure from GET without sending another action', async () => {
@@ -453,9 +460,7 @@ it('reports an accepted control delivery failure from GET without sending anothe
   const { result, unmount } = renderHook(() => useAgentController(h.client, 'agt_1'));
   await waitFor(() => expect(result.current.inputAvailability.allowed).toBe(true));
   await act(() => result.current.interrupt());
-  await waitFor(() =>
-    expect(result.current.stopPresentation).toMatchObject({ phase: 'delivery-failed' }),
-  );
+  await waitFor(() => expect(result.current.stop).toEqual({ phase: 'failed' }));
   expect(result.current.controlNotice).toBeUndefined();
   expect(result.current.state).toMatchObject({ conversation: { activeRunId: '1' } });
   expect(h.control).toHaveBeenCalledOnce();
@@ -562,7 +567,7 @@ it('deduplicates pending Stop and drops availability when access is suspended', 
   const view = renderHook(({ suspended }) => useAgentController(h.client, 'agt_1', { suspended }), {
     initialProps: { suspended: false },
   });
-  await waitFor(() => expect(view.result.current.responseControls).toBe('available'));
+  await waitFor(() => expect(view.result.current.stop).toEqual({ phase: 'ready' }));
   let request!: Promise<void>;
   act(() => {
     request = view.result.current.interrupt();
@@ -575,7 +580,7 @@ it('deduplicates pending Stop and drops availability when access is suspended', 
     await request;
   });
   view.rerender({ suspended: true });
-  expect(view.result.current.responseControls).toBe('checking-access');
+  expect(view.result.current.stop).toEqual(stopUnavailable('checking-access'));
   await act(() => view.result.current.interrupt());
   expect(h.control).toHaveBeenCalledOnce();
   view.unmount();

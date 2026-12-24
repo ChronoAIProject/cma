@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { CmaWebClient } from '../api/client';
 import { useScheduledRead } from '../data/readScheduler';
 import { resourceScopeId, useResourceAuthority } from '../data/resourceQuery';
-import { readStopRetryState, saveStopRetryState } from '../state/stopRetryDeadline';
+import { readStopRetryState, saveStopRetryState } from '../state/stopAgentDeadline';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
 import {

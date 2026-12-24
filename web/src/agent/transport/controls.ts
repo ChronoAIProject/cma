@@ -11,7 +11,8 @@ import type { ControlRecord } from './controlRecord';
 import type { RequestRecovery } from './requestRecovery';
 import { isIdentityChanged } from './identity';
 import { readWithIdentity } from './privateRead';
-import type { StopAction, StopOutcome } from './stopOutcome';
+import type { StopContinuation } from '../live/stop';
+import type { StopOutcome } from './stopOutcome';
 
 export class SteeringNotSubmittedError extends Error {
   constructor(cause: unknown) {
@@ -47,12 +48,14 @@ export async function submitV2Control(
   signal: AbortSignal,
   beforeFreshSubmit?: () => void,
 ): Promise<StopOutcome | V2ResponseControl> {
-  return session.withRecovery(
+  const cancel = command.type === 'cancel';
+  const submission = session.withRecovery(
     signal,
     (recovery) =>
       submitV2ControlAttempt(session, target, command, key, recovery, true, beforeFreshSubmit),
-    command.type === 'cancel',
+    cancel,
   );
+  return cancel ? waitForStop(submission) : submission;
 }
 
 /**
@@ -123,11 +126,9 @@ async function submitV2ControlAttempt(
         );
   }
   if (command.type === 'cancel')
-    return waitForStop(session, () =>
-      retained?.commandId === null
-        ? recoverStop(session, intent, recovery)
-        : sendStopWithReplacement(session, intent, recovery),
-    );
+    return retained?.commandId === null
+      ? recoverStop(session, intent, recovery)
+      : sendStopWithReplacement(session, intent, recovery);
   try {
     return await send(session, intent, recovery, {
       lookupReceipt: retained?.commandId === null,
@@ -231,11 +232,20 @@ function acceptStop(
   return { kind: 'accepted', control: { receipt: { command_id: commandId } } };
 }
 
+interface StopCheck extends Pick<RequestRecovery, 'signal' | 'timeoutMs'> {
+  /** The page asks when it opens. Nobody pressed anything. */
+  readonly automatic?: boolean;
+}
+
+function authorizeCheck(session: AgentV2Session, { signal, automatic }: StopCheck) {
+  return automatic ? session.authorizeStopLookup(signal) : session.authorizeCancel(signal);
+}
+
 /** Find the acceptance in storage or on the server. The caller has just verified the account. */
 async function confirmStop(
   session: AgentV2Session,
   intent: ControlRecord,
-  recovery: Pick<RequestRecovery, 'signal' | 'timeoutMs'>,
+  recovery: StopCheck,
 ): Promise<StopOutcome> {
   const saved = session.journal.readStopRecovery(intent);
   if (saved?.phase === 'accepted') return acceptStop(session, intent, saved.commandId);
@@ -243,7 +253,7 @@ async function confirmStop(
   if (!receipt) return { kind: 'unconfirmed' };
   const commandId = receipt.control.receipt.command_id;
   session.journal.keepStopReceipt(intent, commandId);
-  await session.authorizeCancel(recovery.signal);
+  await authorizeCheck(session, recovery);
   return acceptStop(session, intent, commandId);
 }
 
@@ -254,9 +264,9 @@ async function confirmStop(
 export async function checkStop(
   session: AgentV2Session,
   intent: ControlRecord,
-  recovery: Pick<RequestRecovery, 'signal' | 'timeoutMs'>,
+  recovery: StopCheck,
 ): Promise<StopOutcome> {
-  await session.authorizeCancel(recovery.signal);
+  await authorizeCheck(session, recovery);
   if (!retainsControl(session, intent)) return replacedStop(session, intent);
   // A refusal is final for this key, so there is no receipt to look for.
   if (session.journal.readStopRecovery(intent)?.phase === 'refused') return { kind: 'unconfirmed' };
@@ -265,51 +275,68 @@ export async function checkStop(
     outcome.kind === 'unconfirmed' &&
     session.journal.readStopRecovery(intent)?.phase === 'sending'
   ) {
-    await session.authorizeCancel(recovery.signal);
+    await authorizeCheck(session, recovery);
     session.journal.releaseStop(intent);
   }
   return outcome;
 }
 
-/** Continue the saved action. `check` applies to a Stop and never submits it. */
+/** Continue the saved Stop. `check` never submits it. */
+export function continueV2Stop(
+  session: AgentV2Session,
+  signal: AbortSignal,
+  action: StopContinuation,
+): Promise<StopOutcome> {
+  return waitForStop(
+    session.withRecovery(signal, async (recovery): Promise<StopOutcome> => {
+      const intent = session.journal.readControl();
+      if (intent?.commandId !== null || intent.body.command.type !== 'cancel')
+        return { kind: 'over' };
+      return action === 'check'
+        ? checkStop(session, intent, recovery)
+        : recoverStop(session, intent, recovery);
+    }),
+  );
+}
+
+/** Continue whatever action is saved. */
 export async function recoverV2Control(
   session: AgentV2Session,
   signal: AbortSignal,
   requireFunding?: () => void,
-  action: StopAction = 'send',
 ): Promise<StopOutcome> {
-  const cancel = session.journal.readControl()?.body.command.type === 'cancel';
+  if (session.journal.readControl()?.body.command.type === 'cancel')
+    return continueV2Stop(session, signal, 'retry');
   return session.withRecovery(
     signal,
     async (recovery): Promise<StopOutcome> => {
       const intent = session.journal.readControl();
       if (intent?.commandId !== null) return { kind: 'over' };
-      if (intent.body.command.type === 'cancel')
-        return action === 'check'
-          ? checkStop(session, intent, recovery)
-          : waitForStop(session, () => recoverStop(session, intent, recovery));
       const { control } = await send(session, intent, recovery, {
         lookupReceipt: true,
         beforeFreshSubmit: requireFunding,
       });
       return { kind: 'accepted', control };
     },
-    cancel,
+    false,
   );
 }
 
-/** A busy answer that outlasts this action leaves the saved Stop waiting, not failed. */
-async function waitForStop(
-  session: AgentV2Session,
-  stop: () => Promise<StopOutcome>,
-): Promise<StopOutcome> {
+/** The time the server named for the next attempt, if it named one. */
+export function serverRetryAt(error: unknown): number | undefined {
+  return error instanceof ApiError && error.retryAfterMs !== undefined
+    ? Date.now() + error.retryAfterMs
+    : undefined;
+}
+
+/** A busy answer that outlasts this action leaves the Stop waiting, not failed. */
+async function waitForStop<T>(
+  stop: Promise<T>,
+): Promise<T | Extract<StopOutcome, { kind: 'waiting' }>> {
   try {
-    return await stop();
+    return await stop;
   } catch (error) {
-    if (!(error instanceof ApiError) || error.retryAfterMs === undefined) throw error;
-    const intent = session.journal.readControl();
-    const retryAt =
-      intent?.commandId === null ? session.journal.stopStep(intent).retryAt : undefined;
+    const retryAt = serverRetryAt(error);
     if (retryAt === undefined) throw error;
     return { kind: 'waiting', retryAt };
   }
@@ -353,7 +380,7 @@ async function recoverStop(
   allowReplay = true,
 ): Promise<StopOutcome> {
   const saved = session.journal.readStopRecovery(intent);
-  const { retryAt } = session.journal.stopStep(intent);
+  const retryAt = session.journal.stopRepeatableAt(intent);
   if (retryAt !== undefined) return { kind: 'waiting', retryAt };
   await session.authorizeCancel(recovery.signal);
   if (!retainsControl(session, intent)) return replacedStop(session, intent);
@@ -439,8 +466,7 @@ async function sendStop(
     );
     commandId = control.receipt.command_id;
   } catch (error) {
-    const delay = error instanceof ApiError ? error.retryAfterMs : undefined;
-    const retryAt = delay === undefined ? undefined : Date.now() + delay;
+    const retryAt = serverRetryAt(error);
     if (controlNotAdmitted(error)) finish?.('refused', retryAt);
     else if (isDefinitiveRefusal(error)) {
       finish?.();

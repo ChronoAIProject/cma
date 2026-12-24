@@ -32,7 +32,7 @@ async function firstReply() {
   await waitFor(() => {
     expect(h.streaming).toBe(true);
     expect(result.current.inputAvailability.allowed).toBe(true);
-    expect(result.current.responseControls).toBe('available');
+    expect(result.current.stop).toEqual({ phase: 'ready' });
   });
   return { h, result };
 }

@@ -20,6 +20,7 @@ import { ownerAgentEnvironment } from './ownerAgentEnvironment';
 import { accessApprovalEnvironment } from './accessApprovalEnvironment';
 import { AgentStatusPanel, agentPreparation } from './AgentStatusPanel';
 import { ownerTurnAvailability, turnShowsStop, turnStatus } from './turnPresentation';
+import { stopView } from './live';
 import type { SteeringMode } from './SteeringMode';
 import {
   AgentOpening,
@@ -158,12 +159,11 @@ export function ActiveAgentSurface(
   const status = detail.status;
   const { activeRunId, activeRunStartedAt, latestTurnId } = conversation;
   const running = activeRunId !== undefined;
-  // A Stop receipt admits ordinary follow-ups before the terminal event arrives.
-  const stopAccepted = controller.stopRequest === 'stopping' && !!controller.stopPresentation;
+  const { stop } = foreground;
+  const stopShown = stopView(stop);
+  // An accepted Stop admits ordinary follow-ups before the response has ended.
+  const stopAccepted = state.v2 !== undefined && stop.phase === 'stopping' && !stop.withMessage;
   const steeringMode = running && !stopAccepted ? selectedMode : 'send';
-  const stopping =
-    (state.v2 === undefined && controller.pending === 'interrupt') ||
-    controller.stopRequest === 'stopping';
   const starting = controller.pending === 'send' && !running;
   const historyIncomplete = state.historyLoading === true || state.historyUnavailable === true;
   const currentHistory = !accessUncertain && !historyIncomplete;
@@ -208,12 +208,12 @@ export function ActiveAgentSurface(
   const turnAvailability = ownerTurnAvailability(
     currentSandbox ?? detail.sandbox,
     status,
-    preparation !== undefined || (recoveryNotice && issue !== undefined && !controller.stopRetry),
+    preparation !== undefined ||
+      (recoveryNotice && issue !== undefined && stop.phase !== 'needs_recovery'),
     recoveryNotice || (accessUncertain && !foreground.checking) || currentSandbox === undefined,
   );
-  const stopRetry = readOnly ? undefined : controller.stopRetry;
-  const stopDisplay = readOnly ? undefined : (stopRetry ?? controller.stopPresentation);
-  const conversationTurn = turnStatus(conversation, turnAvailability, stopping || !!stopDisplay);
+  const conversationTurn = turnStatus(conversation, turnAvailability, stopShown.atReply);
+  const checkStatus = () => void controller.continueStop?.('reload');
   const connectionMenu = agentConnectionMenu(
     readOnly ? undefined : verified,
     connections,
@@ -242,7 +242,7 @@ export function ActiveAgentSurface(
     draft,
     actionsBusy,
   );
-  const headerStopping = (!readOnly || foreground.checking) && running && stopping;
+  const headerStopping = running && stopShown.inProgress;
   const surface = (
     <ComputerContext value={computerObservation}>
       <section
@@ -324,8 +324,8 @@ export function ActiveAgentSurface(
             historyLoading={historyIncomplete}
             showLiveCommands={currentHistory}
             conversation={conversation}
-            stopping={!readOnly && stopping}
-            stopPresentation={stopDisplay}
+            stop={stop}
+            onReload={foreground.checking ? undefined : checkStatus}
             turnAvailability={turnAvailability}
             agentStatus={status}
             optimisticMessages={messageQueue.messages}
@@ -341,7 +341,7 @@ export function ActiveAgentSurface(
               controller={controller}
               unavailable={readOnly || !controlReady}
               starting={status === 'starting'}
-              stopRetry={stopRetry}
+              stop={stop}
             />
             {preparation && (
               <AgentStatusPanel detail={detail} preparation={preparation} observation={observed} />
@@ -440,13 +440,8 @@ export function ActiveAgentSurface(
             queueWhileStarting={state.v2 !== undefined}
             starting={starting}
             controlsUnavailable={controller.controlsUnavailable || !controlReady}
-            responseControls={foreground.responseControls}
-            responseStopState={{
-              turn: activeRunId,
-              request: controller.stopRequest,
-              statusInConversation: turnShowsStop(conversationTurn, stopDisplay),
-              presentation: stopDisplay,
-            }}
+            stop={stop}
+            stopShownAtReply={turnShowsStop(conversationTurn, stop)}
             inputCoolingDown={controller.inputCoolingDown}
             requestPending={inputPending}
             acceptedMessage={controller.acceptedMessage}
@@ -460,13 +455,13 @@ export function ActiveAgentSurface(
               connections.pending ||
               (controller.pending !== undefined && controller.pending !== 'send')
             }
-            stopping={state.v2 === undefined && stopping}
             onSend={(content, accepted, brokerReport) =>
               brokerReport
                 ? submitMessage(content, accepted, undefined, undefined, brokerReport)
                 : editing.send(submitMessage, content, accepted)
             }
             onStop={controller.interrupt}
+            onReload={checkStatus}
           />
         </div>
         {verified === undefined && connection.needed && !readOnly && !firstTextSend.pending ? (

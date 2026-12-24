@@ -66,6 +66,7 @@ async function setup(prepared = false, finishConnections?: () => void) {
           }
         : {}),
     },
+    stop: { phase: 'ready' },
     inputAvailability: { allowed: true },
     resourceAvailability: { state: 'live', runtimeVersion: 'runtime-one' },
     send,

@@ -54,13 +54,17 @@ it.each(['identity', 'get'])('aborts the sibling if the private %s read fails', 
     if (failure === 'get') throw new Error('Read rejected');
     return new Promise(() => undefined);
   });
-  const hook = renderHook(() => useControlStatus(h.session, target, ignoreIdentityChange, h.stop));
+  const report = vi.fn();
+  const live = { report, undelivered: [] };
+  const hook = renderHook(() =>
+    useControlStatus(h.session, target, ignoreIdentityChange, h.stop, live),
+  );
   await advance();
   expect(authorize).toHaveBeenCalledTimes(1);
   expect(read).toHaveBeenCalledTimes(1);
   expect(authorize.mock.calls[0]?.[0]?.aborted).toBe(true);
   expect(read.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
-  expect(hook.result.current.notice).toContain('Reload the conversation');
+  expect(report).toHaveBeenLastCalledWith(expect.objectContaining({ result: 'unreadable' }));
   expect(h.stop.takeIfCurrent()).toBeUndefined();
   hook.unmount();
 });
@@ -223,18 +227,22 @@ it('keeps routine Stop delivery quiet and ignores a late status for a finished t
   h.command.mockReturnValueOnce(completion.promise);
   const completed = vi.spyOn(h.stop, 'completed');
   let binding: ConversationState['responseBinding'] = target;
-  const hook = renderHook(() => useControlStatus(h.session, binding, ignoreIdentityChange, h.stop));
+  const report = vi.fn();
+  const live = { report, undelivered: [] };
+  const hook = renderHook(() =>
+    useControlStatus(h.session, binding, ignoreIdentityChange, h.stop, live),
+  );
   await advance(250);
   expect(h.command).toHaveBeenCalledTimes(2);
-  expect(hook.result.current.stopRequest).toBe('stopping');
+  expect(report).toHaveBeenLastCalledWith(expect.objectContaining({ result: 'pending' }));
   expect(hook.result.current.notice).toBeUndefined();
   h.isCurrent.mockReturnValue(false);
   binding = undefined;
   hook.rerender();
-  expect(hook.result.current.stopRequest).toBeUndefined();
   expect(hook.result.current.notice).toBeUndefined();
   await act(async () => completion.resolve(json(commandStatus(null, 1, true))));
   expect(completed).not.toHaveBeenCalled();
+  expect(report).not.toHaveBeenCalledWith(expect.objectContaining({ result: 'delivered' }));
   expect(hook.result.current.notice).toBeUndefined();
   hook.unmount();
 });
@@ -289,14 +297,16 @@ it.each([
     const read = vi.spyOn(h.session.responses, 'readCommand');
     if (fast) read.mockImplementationOnce(originalRead);
     read.mockRejectedValueOnce(new ApiError(status, 'Busy', undefined, undefined, retryAfter));
+    const report = vi.fn();
+    const live = { report, undelivered: [] };
     const hook = renderHook(() =>
-      useControlStatus(h.session, target, ignoreIdentityChange, h.stop),
+      useControlStatus(h.session, target, ignoreIdentityChange, h.stop, live),
     );
     await advance(fast ? 250 : 0);
     const attempts = fast ? 2 : 1;
     expect(read).toHaveBeenCalledTimes(attempts);
     expect(hook.result.current.notice).toBeUndefined();
-    expect(hook.result.current.stopRequest).toBe('stopping');
+    expect(report).not.toHaveBeenCalledWith(expect.objectContaining({ result: 'unreadable' }));
     await advance((retryAfter ?? 2000) - 1);
     act(() => window.dispatchEvent(new Event('focus')));
     expect(read).toHaveBeenCalledTimes(attempts);

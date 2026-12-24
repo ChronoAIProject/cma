@@ -305,13 +305,13 @@ export function useQueuedInputs(
   let unappliedEdits: readonly QueuedInputIntent[] = [];
   let storageError: string | undefined;
   try {
-    const journal = enabled ? session?.journal : undefined;
-    intents = journal?.queuedInputs.read() ?? [];
-    unappliedEdits = journal?.queuedInputs.unappliedEdits() ?? [];
-    journal?.queuedInputs.managedCommands();
-    const legacy = journal?.queuedCancellation.read();
+    const saved = enabled ? session?.journal.saved : undefined;
+    intents = saved?.queuedInputs.read() ?? [];
+    unappliedEdits = saved?.queuedInputs.unappliedEdits() ?? [];
+    saved?.queuedInputs.managedCommands();
+    const legacy = saved?.queuedCancellation.read();
     if (legacy?.commandId === null) {
-      const input = journal?.read();
+      const input = saved?.read();
       intents = [
         ...intents,
         {

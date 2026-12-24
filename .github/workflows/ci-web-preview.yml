@@ -22,6 +22,8 @@ jobs:
             outbound: "true"
           - profile: opening
             first-send: "true"
+          - profile: recovery
+            recovery: "true"
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
@@ -36,6 +38,7 @@ jobs:
           CHRONO_BUILD_SHA: "${{ github.sha }}"
           CHRONO_BUILD_ARTIFACT: "${{ matrix.profile == 'default' && 'promotable' || 'local' }}"
           NODE_OPTIONS: "--max-old-space-size=4608"
+          CHRONO_WEB_REPLICA_RECOVERY_ENABLED: "${{ matrix.recovery || 'false' }}"
           VITE_HTML_PREVIEW_ENABLED: "${{ matrix.html || 'false' }}"
           VITE_OUTBOUND_SEPARATE_MESSAGE_ENABLED: "${{ matrix.outbound || 'false' }}"
           VITE_FIRST_TEXT_SEND_INTENT_ENABLED: "${{ matrix.first-send || 'false' }}"

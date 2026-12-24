@@ -1,6 +1,7 @@
 import { vi } from 'vitest';
 import type { AgentController, AgentResourceState } from './controller';
 import type { ConversationState } from './conversation';
+import { readyStop } from './live';
 
 export function controller(
   state: AgentResourceState,
@@ -8,6 +9,7 @@ export function controller(
   overrides: Partial<AgentController> = {},
 ): AgentController {
   return {
+    stop: readyStop,
     inputAvailability: { allowed: true },
     resourceAvailability: { state: 'live', runtimeVersion: 'runtime-one' },
     state:
