@@ -8,6 +8,7 @@ import { retainTerminalProjections } from '../transport/terminalTiming';
 import { savedStops, stopTarget } from './savedStop';
 import {
   changeStop,
+  mayRequestStop,
   noStop,
   sameResponse,
   STOP_OVERDUE_MS,
@@ -103,13 +104,15 @@ export class LiveAgent {
   };
 
   /**
-   * Reports that a request about Stop starts. The returned function reports its end. It does
-   * nothing after a newer request started, or after the response ended.
+   * Asks for one request about Stop. Without an answer it must not be sent, because a Stop is on
+   * its way. The returned function reports the end of the request. It does nothing after a newer
+   * request started, or after the response ended.
    */
   requestStop(
     event: Extract<StopEvent, { type: 'pressed' | 'continued' }>,
     responseEnded?: () => void,
-  ): (end: StopEnd) => void {
+  ): ((end: StopEnd) => void) | undefined {
+    if (!mayRequestStop(this.facts, event)) return undefined;
     const request = { event, responseEnded };
     this.request = request;
     this.report(event);

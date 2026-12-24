@@ -138,7 +138,7 @@ describe('Stop', () => {
 
   it('survives a reload of the conversation and keeps its first moment', () => {
     const { agent } = open(ready());
-    agent.requestStop({ type: 'pressed', target })({ saved: accepted });
+    agent.requestStop({ type: 'pressed', target })!({ saved: accepted });
     const waiting = agent.snapshot().stop;
     expect(waiting.phase).toBe('stopping');
     vi.advanceTimersByTime(STOP_OVERDUE_MS - 1);
@@ -158,7 +158,7 @@ describe('Stop', () => {
     'is gone when a reload finds the response closed: %o',
     (history) => {
       const { agent } = open(ready());
-      agent.requestStop({ type: 'pressed', target })({ saved: accepted });
+      agent.requestStop({ type: 'pressed', target })!({ saved: accepted });
       agent.update({ status: 'loading' });
       const closed = { activeRunId: undefined, lastClosedResponse: running.responseBinding };
       agent.update({ ...ready(closed), ...history });
@@ -169,7 +169,7 @@ describe('Stop', () => {
   it('runs no clock for an Agent that is not open', () => {
     const { agent, close } = open(ready());
     const timers = vi.getTimerCount();
-    agent.requestStop({ type: 'pressed', target })({ saved: accepted });
+    agent.requestStop({ type: 'pressed', target })!({ saved: accepted });
     expect(vi.getTimerCount()).toBe(timers + 1);
     close();
     expect(vi.getTimerCount()).toBe(timers);
@@ -181,8 +181,8 @@ describe('Stop', () => {
 
   it('lets only the newest request report its end', () => {
     const { agent } = open(ready());
-    const first = agent.requestStop({ type: 'pressed', target });
-    const second = agent.requestStop({ type: 'pressed', target });
+    const first = agent.requestStop({ type: 'pressed', target })!;
+    const second = agent.requestStop({ type: 'pressed', target })!;
     first({});
     expect(phase(agent)).toBe('sending');
     second({ saved: [{ state: 'repeatable' }] });
@@ -190,12 +190,24 @@ describe('Stop', () => {
     expect(phase(agent)).toBe('needs_recovery');
   });
 
+  it('answers a press with nothing while a Stop is on its way', () => {
+    const { agent } = open(ready());
+    agent.requestStop({ type: 'pressed', target })!({ saved: accepted });
+    const waiting = agent.snapshot();
+    const ended = vi.fn();
+    expect(agent.requestStop({ type: 'pressed', target }, ended)).toBeUndefined();
+    expect(agent.snapshot()).toBe(waiting);
+    // Nothing was registered, so the end of the response concerns nobody.
+    agent.update(ready({ activeRunId: undefined, lastClosedResponse: running.responseBinding }));
+    expect(ended).not.toHaveBeenCalled();
+  });
+
   it('cancels a request whose response ended and clears its record', () => {
     const v2 = session();
     const { agent } = open(ready(running, v2));
     save(v2);
     const ended = vi.fn();
-    const end = agent.requestStop({ type: 'pressed', target }, ended);
+    const end = agent.requestStop({ type: 'pressed', target }, ended)!;
     agent.update((state) => ({
       ...(state as Ready),
       conversation: {
@@ -215,7 +227,7 @@ describe('Stop', () => {
     const v2 = session();
     save(v2);
     const { agent } = open(ready({ activeRunId: undefined }, v2));
-    const end = agent.requestStop({ type: 'continued', target, action: 'check' });
+    const end = agent.requestStop({ type: 'continued', target, action: 'check' })!;
     agent.update(ready(running, v2));
     expect(phase(agent)).toBe('checking');
     agent.report({ type: 'delivery', target, commandId: 'cmd_stop', result: 'delivered' });

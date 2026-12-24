@@ -90,7 +90,7 @@ function useSavedStopCheck(
         }
       }
       if (!signal.aborted) unchecked.current = undefined;
-      end({ saved: savedStops(session.journal.saved, target), retryAt });
+      end?.({ saved: savedStops(session.journal.saved, target), retryAt });
     };
     void check();
     return () => controller.abort();

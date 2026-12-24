@@ -161,6 +161,23 @@ function hasFailed(stop: SavedStop, undelivered: readonly string[]): boolean {
   return failure(stop, undelivered) >= 0;
 }
 
+/**
+ * Whether this step may start. One Stop is enough, so nothing repeats a Stop that is on its way.
+ * A check sends nothing, and a message still has to be sent.
+ */
+export function mayRequestStop(
+  { target, request }: Stop,
+  event: Extract<StopEvent, { type: 'pressed' | 'continued' }>,
+): boolean {
+  return (
+    request.phase !== 'stopping' ||
+    repeatable(request) ||
+    !sameResponse(target, event.target) ||
+    event.withMessage === true ||
+    (event.type === 'continued' && event.action === 'check')
+  );
+}
+
 /** `now` comes from one steady clock. It measures how long an accepted Stop has waited. */
 export function changeStop(stop: Stop, event: StopEvent, now: number): Stop {
   switch (event.type) {

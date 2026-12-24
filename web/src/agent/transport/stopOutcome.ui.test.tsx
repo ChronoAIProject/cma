@@ -93,6 +93,26 @@ function saveStop(phase: Phase, retryAt?: number, responseId = target.responseId
   );
 }
 
+it('sends nothing for a takeover while an accepted Stop waits for the reply to end', async () => {
+  const h = active();
+  const view = renderHook(() => useAgentController(h.client, 'agt_1'));
+  await waitFor(() => expect(h.streaming).toBe(true));
+  await act(() => view.result.current.interrupt());
+  await waitFor(() => expect(view.result.current.stop.phase).toBe('stopping'));
+  const { stop } = view.result.current;
+  const saved = JSON.stringify(sessionStorage);
+  const observed = h.observe.mock.calls.length;
+  await act(async () => {
+    expect(await view.result.current.interruptForControl!()).toBe('requested');
+  });
+  expect(h.observe).toHaveBeenCalledTimes(observed);
+  expect(h.control).toHaveBeenCalledOnce();
+  expect(JSON.stringify(sessionStorage)).toBe(saved);
+  expect(view.result.current.stop).toBe(stop);
+  expect(view.result.current.pending).toBeUndefined();
+  view.unmount();
+});
+
 describe('a press while the server asked to wait', () => {
   it('tells a takeover that nothing was sent and when to try again', async () => {
     const h = active();

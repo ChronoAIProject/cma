@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   changeStop,
   currentStop,
+  mayRequestStop,
   noStop,
   STOP_OVERDUE_MS,
   stopState,
@@ -356,6 +357,21 @@ describe('a plain Stop and a message that interrupts the same response', () => {
     const left = changeStop(heard, { type: 'settled', target, saved: [saved[0]!] }, 0);
     expect(left.request).toEqual(phases.ready);
   });
+
+  it('starts no plain Stop while one is on its way', () => {
+    const may = (phase: Phase, event: Partial<StopEvent>) =>
+      mayRequestStop(at(phase), { type: 'pressed', target, ...event } as Parameters<
+        typeof mayRequestStop
+      >[1]);
+    for (const phase of allPhases) {
+      const waits = phase === 'stopping' || phase === 'overdue';
+      expect(may(phase, {}), phase).toBe(!waits);
+      expect(may(phase, { type: 'continued', action: 'retry' }), phase).toBe(!waits);
+      expect(may(phase, { type: 'continued', action: 'check' }), phase).toBe(true);
+      expect(may(phase, { withMessage: true }), phase).toBe(true);
+      expect(may(phase, { target: other }), phase).toBe(true);
+    }
+  });
 });
 
 describe('a Stop of the older protocol, which names no command', () => {
@@ -371,6 +387,8 @@ describe('a Stop of the older protocol, which names no command', () => {
   it('can be asked again only after 30 seconds', () => {
     const waiting = accept(0);
     expect(changeStop(waiting, { type: 'pressed', target: early }, 1)).toBe(waiting);
+    expect(mayRequestStop(waiting, { type: 'pressed', target: early })).toBe(false);
+    expect(mayRequestStop(late, { type: 'pressed', target: early })).toBe(true);
     expect(stopView(stopState(waiting)).enabled).toBe(false);
     expect(stopView(stopState(late))).toEqual({
       label: 'Stop response',
@@ -505,6 +523,7 @@ function world(seed: number) {
   let failed: string[] = [];
   let commands = 0;
   let submissions = 0;
+  let secondStops = 0;
   let revision = 1;
   let now = 0;
   let stop = changeStop(noStop, { type: 'response', target: running }, now);
@@ -526,10 +545,13 @@ function world(seed: number) {
       kind === 'press'
         ? { type: 'pressed', target: about, withMessage }
         : { type: 'continued', target: about, action: kind, withMessage };
+    if (!mayRequestStop(stop, event)) return;
     request = { kind, withMessage, target: about };
     // The tab refuses a plain Stop while a message is unresolved.
     if (kind !== 'check' && (withMessage || message?.state !== 'repeatable')) {
       submissions += 1;
+      const first = plain?.response !== about || plain.state === 'accepted';
+      if (!withMessage && first && arriving(accepted()).length > 0) secondStops += 1;
       if (!unresolved()) revision += pick(2);
       if (withMessage) message = { response: about, withMessage, revision, state: 'repeatable' };
       else plain = { response: about, revision, state: 'unanswered' };
@@ -581,6 +603,8 @@ function world(seed: number) {
     press: () => {
       if (stopView(stopState(stop)).enabled) begin('press');
     },
+    // The desktop can ask at any time.
+    takeover: () => begin('press'),
     message: () => {
       if (!unresolved()) begin('press', true);
     },
@@ -658,6 +682,7 @@ function world(seed: number) {
       request,
       running,
       submissions,
+      secondStops,
       now,
     }),
   };
@@ -702,6 +727,10 @@ describe('random sequences', () => {
     everyStep(({ state, unresolved }, story) => {
       if (unresolved) expect(['ready', 'failed'], story).not.toContain(state.phase);
     });
+  });
+
+  it('never sends a second Stop while one is on its way', () => {
+    everyStep(({ secondStops }, story) => expect(secondStops, story).toBe(0));
   });
 
   it('says that a Stop is on its way exactly as long as one is', () => {

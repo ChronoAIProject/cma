@@ -95,12 +95,6 @@ export function useStopCommands({
     // The desktop can ask while the conversation still counts down.
     if (stop.phase === 'needs_recovery' && (stop.retryAt ?? 0) > Date.now()) return 'requested';
     const session = current.v2;
-    actionAbortRef.current?.abort();
-    const { controller, release } = startAction(
-      { actionAbortRef, actionKindRef, setPending, setActionError },
-      'interrupt',
-    );
-    const { signal } = controller;
     const end = live.requestStop(
       action === 'press' ? { type: 'pressed', target } : { type: 'continued', target, action },
       () => {
@@ -108,6 +102,14 @@ export function useStopCommands({
         release();
       },
     );
+    // A Stop is on its way already. The desktop waits for the same end of the response.
+    if (!end) return 'requested';
+    actionAbortRef.current?.abort();
+    const { controller, release } = startAction(
+      { actionAbortRef, actionKindRef, setPending, setActionError },
+      'interrupt',
+    );
+    const { signal } = controller;
     try {
       if (session) {
         const saved = session.journal.readControl();
