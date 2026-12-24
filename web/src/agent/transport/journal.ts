@@ -203,6 +203,11 @@ export class AgentTransportJournal implements SavedCommands {
     return this.agent;
   }
 
+  /** The name of this tab's record about the Agent, and the sign-in of the tab it belongs to. */
+  get record(): { readonly key: string; readonly epoch: string } {
+    return { key: this.key, epoch: this.identity.epoch };
+  }
+
   private requireIdentity(): void {
     if (this.invalidated) throw new IdentityChangedError();
     const identity = readIdentity(this.storage);
