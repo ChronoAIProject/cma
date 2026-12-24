@@ -31,12 +31,22 @@ async function rulesFor(code) {
   expect(result.fatalErrorCount).toBe(0);
   return [...new Set(result.messages.map(({ ruleId }) => ruleId))];
 }
+const styles = new URL('../../src/styles/', import.meta.url);
+const theme = readFileSync(new URL('app.css', styles), 'utf8');
+const compileTheme = () => compile(theme, { base: fileURLToPath(styles) });
 const inAttribute = (classes) => rulesFor(`<i className="${classes}" />;`);
 
 it('checks the files that Tailwind reads', () => {
   expect(convertedFiles("@source '../ui/Button.tsx';\n@source not inline('table');")).toEqual([
     'src/ui/Button.tsx',
   ]);
+});
+
+it('names every screen width in the same unit', () => {
+  const widths = [...theme.matchAll(/--breakpoint-[\w-]+: ([^;]+);/g)].map(([, width]) => width);
+  expect(widths).not.toEqual([]);
+  // Tailwind sorts them by unit before it sorts them by size.
+  expect(widths.filter((width) => !/^\d+px$/.test(width))).toEqual([]);
 });
 
 /*
@@ -48,10 +58,6 @@ describe('generates only the classes that lint reads', () => {
   const reader = lintWith({
     'tailwind/no-restricted-classes': ['error', { restrict: [{ pattern: '^.*$', message: '$0' }] }],
   });
-  const styles = new URL('../../src/styles/', import.meta.url);
-  const compileTheme = () =>
-    compile(readFileSync(new URL('app.css', styles), 'utf8'), { base: fileURLToPath(styles) });
-
   /** The words that still add a rule once all classes known to lint are in the sheet. */
   async function strayClasses(results, words) {
     const { build } = await compileTheme();
