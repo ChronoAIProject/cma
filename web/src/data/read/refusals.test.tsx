@@ -1,5 +1,5 @@
 import { act } from '@testing-library/react';
-import { expect, it } from 'vitest';
+import { beforeEach, expect, it, vi } from 'vitest';
 import { deferred } from '../testing/deferred.test-support';
 import {
   all,
@@ -14,6 +14,7 @@ import {
   owner,
   ownerOf,
   polledList,
+  readsOwner,
   setUpReads,
   switchAccount,
   tick,
@@ -22,11 +23,20 @@ import { defineRead } from './spec';
 import { useRead } from './useRead';
 import { useReadCache } from './useReadCache';
 
+const part = vi.fn<(id: string) => Promise<string>>();
 const polledOwner = defineRead({ ...ownerOf, name: 'test.polledOwner', every: () => 5_000 });
 const shareLink = defineRead({
-  ...ownerOf,
+  ...readsOwner,
   name: 'test.shareLink',
   about: (link) => (link.startsWith('b') ? { bot: link } : undefined),
+});
+
+/** A part of the resource, such as its comments or its sharing settings. */
+const partOf = defineRead({
+  name: 'test.part',
+  freshFor: 30_000,
+  read: (_client, id: string) => part(id),
+  partOf: (id) => ({ bot: id }),
 });
 
 const agentPath = (path: string) => {
@@ -34,16 +44,16 @@ const agentPath = (path: string) => {
   return { sandbox, workspace, agent };
 };
 const sandboxOf = defineRead({
-  ...ownerOf,
+  ...readsOwner,
   name: 'test.sandbox',
   about: (path) => ({ sandbox: agentPath(path).sandbox }),
 });
 const workspaceOf = defineRead({
-  ...ownerOf,
+  ...readsOwner,
   name: 'test.workspace',
   about: (path) => ({ workspace: agentPath(path).workspace, sandbox: agentPath(path).sandbox }),
 });
-const agentOf = defineRead({ ...ownerOf, name: 'test.agent', about: agentPath });
+const agentOf = defineRead({ ...readsOwner, name: 'test.agent', about: agentPath });
 const agents = defineRead({
   ...all,
   name: 'test.agents',
@@ -58,6 +68,7 @@ const useEverything = () => ({
 });
 
 setUpReads();
+beforeEach(() => void part.mockReset().mockResolvedValue('part'));
 
 async function refuse(
   { result }: { readonly result: { readonly current: ReturnType<typeof useDetailAndList> } },
@@ -358,6 +369,57 @@ it('takes along what lies inside a refused resource, but nothing around it', asy
   await tick();
   expect(states()).toEqual(['refused', 'refused', 'refused', 'refused']);
   expect(result.current.list).toMatchObject({ value: ['s2/w3/a3'] });
+});
+
+it('refuses only the part when a part of a resource is refused', async () => {
+  part.mockRejectedValue(failure(403));
+  const { result } = open(() => ({
+    ...useEverything(),
+    part: useRead(partOf, 'b1'),
+    otherPart: useRead(partOf, 'b2'),
+  }));
+  await tick();
+  part.mockResolvedValue('part');
+  act(() => void result.current.otherPart.refresh());
+  await tick();
+  expect(result.current).toMatchObject({
+    part: { state: 'refused', status: 403 },
+    otherPart: { state: 'ready' },
+    detail: { state: 'ready' },
+    owner: { state: 'ready' },
+    list: { value: ['b1', 'b2'] },
+  });
+  act(() => void result.current.part.refresh());
+  await tick();
+  expect(result.current.part).toMatchObject({ state: 'ready', value: 'part' });
+  expect([get, owner, list].map(({ mock }) => mock.calls.length)).toEqual([1, 1, 1]);
+});
+
+it('hides a part with its resource, and reads it anew when access returns', async () => {
+  const seen: unknown[] = [];
+  const view = open(() => {
+    const everything = { ...useEverything(), part: useRead(partOf, 'b1') };
+    seen.push('value' in everything.part ? everything.part.value : everything.part.state);
+    return everything;
+  });
+  await tick();
+  expect(view.result.current.part).toMatchObject({ state: 'ready', value: 'part' });
+  await refuse(view);
+  expect(view.result.current.part).toMatchObject({ state: 'refused', status: 403 });
+
+  seen.length = 0;
+  get.mockResolvedValue(idle);
+  const next = deferred<string>();
+  part.mockImplementation(() => next.promise);
+  act(() => void view.result.current.detail.refresh());
+  await tick();
+  expect(view.result.current).toMatchObject({
+    detail: { state: 'ready' },
+    part: { state: 'loading' },
+  });
+  next.resolve('new part');
+  await tick();
+  expect(new Set(seen)).toEqual(new Set(['refused', 'loading', 'new part']));
 });
 
 it('does not refuse the resource when the way to it does not count for others', async () => {

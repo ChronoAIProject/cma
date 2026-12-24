@@ -20,6 +20,7 @@ import {
   owner,
   ownerOf,
   polledList,
+  readsOwner,
   setUpReads,
   switchAccount,
   tick,
@@ -29,8 +30,13 @@ import { defineRead, skip, type ReadSpec, type Skip } from './spec';
 import { useRead } from './useRead';
 import { useReadCache } from './useReadCache';
 
-const text = defineRead({ name: 'test.same', freshFor: 0, read: async () => 'text' });
-const count = defineRead({ name: 'test.same', freshFor: 0, read: async () => 1 });
+const text = defineRead({
+  name: 'test.same',
+  freshFor: 0,
+  read: async () => 'text',
+  partOf: 'Text.',
+});
+const count = defineRead({ name: 'test.same', freshFor: 0, read: async () => 1, partOf: 'Text.' });
 const opened = defineRead({ ...ownerOf, name: 'test.opened', freshFor: 'while open' });
 const quiet = defineRead({ ...ownerOf, name: 'test.quiet', freshFor: 0, onReturn: false });
 const patient = defineRead({
@@ -577,6 +583,7 @@ it('ends with one value in StrictMode and leaves no request behind', async () =>
 // What the types have to reject. The specs only exist, and the hook never runs.
 defineRead({
   name: 'test.map',
+  partOf: 'Text.',
   freshFor: 0,
   // @ts-expect-error a Map would lose its content in the cache key
   read: async (_client, input: Map<string, string>) => input.size,
@@ -584,6 +591,7 @@ defineRead({
 // @ts-expect-error the read resolves to text, not to a Bot
 export const wrong: ReadSpec<string, Bot> = defineRead({
   name: 'test.wrong',
+  partOf: 'Text.',
   freshFor: 0,
   read: async (_client, id: string) => id,
 });
@@ -593,10 +601,37 @@ defineRead({
   without: (ids) => ids.length,
 });
 // @ts-expect-error a list has to say what happens to refused rows
-defineRead({ name: 'test.rows', freshFor: 0, read: async () => [idle] });
+defineRead({ partOf: 'Text.', name: 'test.rows', freshFor: 0, read: async () => [idle] });
 // @ts-expect-error a page of a list has rows too
-defineRead({ name: 'test.page', freshFor: 0, read: async () => ({ items: [idle], next: 1 }) });
-defineRead({ name: 'test.rows', freshFor: 0, read: async () => [1], without: 'Numbers.' });
+defineRead({
+  partOf: 'Text.',
+  name: 'test.page',
+  freshFor: 0,
+  read: async () => ({ rows: [idle] }),
+});
+// @ts-expect-error a read has to say what it belongs to
+defineRead({ name: 'test.nowhere', freshFor: 0, read: async () => 1 });
+defineRead({
+  ...readsOwner,
+  name: 'test.both',
+  about: (id) => ({ bot: id }),
+  // @ts-expect-error a read cannot show a resource and be only a part of it
+  partOf: (id) => ({ bot: id }),
+});
+defineRead({
+  name: 'test.orphan',
+  freshFor: 0,
+  read: async (_client, id: string) => id,
+  // @ts-expect-error a resource that is not known has to be written down as such
+  about: (id) => ({ agent: id, sandbox: undefined }),
+});
+defineRead({
+  name: 'test.numbers',
+  freshFor: 0,
+  read: async () => [1],
+  partOf: 'Numbers.',
+  without: 'Numbers.',
+});
 export function useTypeContract(input: string | Skip) {
   const reading = useRead(detail, 'b1');
   // @ts-expect-error a value exists only in the ready state

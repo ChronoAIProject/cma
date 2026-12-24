@@ -18,6 +18,7 @@ import {
   tick,
   type Bot,
 } from './read.test-support';
+import { useOutcomes, type Outcome } from './useOutcomes';
 import { useRead } from './useRead';
 import { useReadCache } from './useReadCache';
 
@@ -163,4 +164,26 @@ it('does not report success for a refresh that another update has cancelled', as
   act(() => result.current.reads.accept(detail, 'b1', busy));
   await tick(20_000);
   expect(answered).toBe(false);
+});
+
+it('tells a part of the app that asks for nothing what the reads of others brought', async () => {
+  const seen: Outcome<Bot>[] = [];
+  const watcher = open(() => useOutcomes(detail, (outcome) => seen.push(outcome)));
+  const { result } = open(usePage);
+  await tick();
+  expect(seen).toEqual([{ resource: { bot: 'b1' }, value: idle }]);
+  get.mockRejectedValue(failure(404));
+  act(() => void result.current.detail.refresh());
+  await tick();
+  expect(seen).toHaveLength(2);
+  expect(seen[1]).toMatchObject({ resource: { bot: 'b1' }, error: { status: 404 } });
+  get.mockImplementation(() => new Promise(() => undefined));
+  act(() => result.current.reads.accept(detail, 'b1', busy));
+  await tick();
+  expect(seen).toHaveLength(2);
+  watcher.unmount();
+  get.mockResolvedValue(idle);
+  act(() => result.current.reads.refresh(detail));
+  await tick();
+  expect(seen).toHaveLength(2);
 });

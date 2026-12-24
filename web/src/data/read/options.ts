@@ -9,7 +9,7 @@ import {
 } from '@tanstack/react-query';
 import { readKey, specKey, type ReadAccount } from './account';
 import { elapsed } from './clock';
-import { recheckRows, type OpenRead } from './refusals';
+import { metaOf, type OpenRead, type OpenReadOf } from './refusals';
 import { requestAnswer, type Answer } from './request';
 import { skip, type ReadInput, type ReadSpec, type Skip } from './spec';
 import { closed } from './useIsRecent';
@@ -51,19 +51,26 @@ export function readOptions<Input extends ReadInput, T>(
     const queryKey = [...specKey(key, spec), 'skipped'];
     return {
       options: { queryKey, queryFn: skipToken, enabled: false },
-      read: { queryHash: hashKey(queryKey), endpoint, watch: () => () => undefined },
+      read: {
+        queryHash: hashKey(queryKey),
+        endpoint,
+        resource: undefined,
+        covers: false,
+        watch: () => () => undefined,
+      },
     };
   }
 
   const queryKey = readKey(account, spec, input);
   const queryHash = hashKey(queryKey);
-  const { every, expires, freshFor, without } = spec;
-  const about = spec.about?.(input);
+  const { about, partOf, every, expires, freshFor, without } = spec;
 
-  const read: OpenRead = {
+  const read: OpenReadOf<T> = {
     queryHash,
     endpoint,
-    about,
+    resource: about ? about(input) : typeof partOf === 'function' ? partOf(input) : undefined,
+    covers: about !== undefined,
+    rows: typeof without === 'function' ? without : undefined,
     watch: (current) => {
       // An open page has asked already, or it asks when the user returns to it.
       const isOpen = current.cache.getQueryCache().get(queryHash)?.isActive();
@@ -91,8 +98,6 @@ export function readOptions<Input extends ReadInput, T>(
     );
     if (!(elapsed(answer.at) < lifetime(spec, answer)))
       throw new Error('The answer had already expired when it arrived.');
-    if (typeof without === 'function')
-      recheckRows(account, answer.at, (isRefused) => without(answer.value, isRefused));
     return answer;
   };
 
@@ -102,7 +107,7 @@ export function readOptions<Input extends ReadInput, T>(
       queryKey,
       queryFn,
       enabled: authority.ready,
-      meta: { about, hasRows: typeof without === 'function' },
+      meta: metaOf(read),
       staleTime: freshFor === 'while open' ? Infinity : freshFor,
       ...(expires && { gcTime: 0 }),
       refetchInterval: ({ state: { data, error } }) => {

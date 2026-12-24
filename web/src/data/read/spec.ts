@@ -1,18 +1,38 @@
 import type { CmaWebClient } from '../../api/client';
 
 /**
- * The one resource a read is about, with the resources around it as far as they are known.
- * What is refused takes along everything inside it, but nothing around it.
+ * One resource, and the resources around it. What is refused takes along everything inside it,
+ * but nothing around it. If a resource around it is not known, `undefined` has to say so.
  */
-export type About =
+export type Resource =
   | { readonly bot: string }
   | { readonly document: string }
   | { readonly sandbox: string }
-  | { readonly workspace: string; readonly sandbox?: string }
-  | { readonly agent: string; readonly workspace?: string; readonly sandbox?: string };
+  | { readonly workspace: string; readonly sandbox: string | undefined }
+  | {
+      readonly agent: string;
+      readonly workspace: string | undefined;
+      readonly sandbox: string | undefined;
+    };
+
+/** The value is only a part of a resource, so its refusal concerns nothing but this read. */
+export interface PartOf<Input> {
+  /** The value disappears when the resource is refused. If it belongs to none, a sentence says why. */
+  readonly partOf: ((input: Input) => Resource | undefined) | string;
+  readonly about?: undefined;
+}
+
+/**
+ * The read shows the resource itself, so its refusal covers the resource and everything inside.
+ * An input that must not count for others, such as a share link, returns `undefined`.
+ */
+export interface ShowsResource<Input> {
+  readonly about: (input: Input) => Resource | undefined;
+  readonly partOf?: undefined;
+}
 
 /** Whether the resource, or one around it, was refused and not found again since then. */
-export type IsRefused = (resource: About) => boolean;
+export type IsRefused = (resource: Resource) => boolean;
 
 /** Inputs are part of the cache key, so they may hold only what JSON can tell apart. */
 export type ReadInput =
@@ -41,7 +61,7 @@ export interface Expiry<T> {
   readonly at?: (value: T) => string | null | undefined;
 }
 
-export interface ReadSpec<Input extends ReadInput, T> {
+interface ReadRules<Input extends ReadInput, T> {
   /** Identifies the read in the query devtools. */
   readonly name: `${string}.${string}`;
   readonly read: (client: CmaWebClient, input: Input, signal: AbortSignal) => Promise<T>;
@@ -53,8 +73,6 @@ export interface ReadSpec<Input extends ReadInput, T> {
   readonly every?: (value: T | undefined, error: Error | null) => number | false;
   /** Set to false to not read again when the user returns to the tab or the connection returns. */
   readonly onReturn?: false;
-  /** Set this only if a refusal of the read means that the resource itself is refused. */
-  readonly about?: (input: Input) => About | undefined;
   /**
    * The value without the resources that are refused. If the value can never name one,
    * a sentence that says why.
@@ -65,6 +83,9 @@ export interface ReadSpec<Input extends ReadInput, T> {
   /** Report the first failure instead of retrying it. */
   readonly retry?: false;
 }
+
+export type ReadSpec<Input extends ReadInput, T> = ReadRules<Input, T> &
+  (ShowsResource<Input> | PartOf<Input>);
 
 type HasRows<T> = T extends readonly unknown[]
   ? true

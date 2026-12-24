@@ -3,7 +3,7 @@ import { focusManager, onlineManager, QueryClientProvider } from '@tanstack/reac
 import { act, renderHook } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, vi } from 'vitest';
-import { unavailableClient } from '../../api/client';
+import { unavailableClient, type CmaWebClient } from '../../api/client';
 import { CmaReadScope } from '../../api/context';
 import { createQueryClient } from '../queryClient';
 import { QueryIdentity, useQueryIdentity } from '../queryIdentity';
@@ -27,15 +27,20 @@ export const detail = defineRead({
   about: (id) => ({ bot: id }),
   every: (value) => (value?.busy ? 2_000 : 60_000),
 });
+/** What a spec still has to say is its name and which resource the value belongs to. */
+export const readsOwner = {
+  freshFor: 30_000,
+  read: (_client: CmaWebClient, id: string) => owner(id),
+};
 /** A second endpoint about the same resource. */
 export const ownerOf = defineRead({
+  ...readsOwner,
   name: 'test.owner',
-  freshFor: 30_000,
-  read: (_client, id: string) => owner(id),
   about: (id) => ({ bot: id }),
 });
 export const all = defineRead({
   name: 'test.list',
+  partOf: 'Every account has its own list.',
   freshFor: 30_000,
   read: (_client, page: number, signal) => list(page, signal),
   without: (ids, isRefused) => ids.filter((id) => !isRefused({ bot: id })),

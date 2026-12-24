@@ -3,7 +3,7 @@ import { clearObservedRetryFloor, rememberRetryFloor, waitForRetryFloor } from '
 import { runQueryRead } from '../queryIdentity';
 import type { ReadAccount } from './account';
 import { now, type Moment } from './clock';
-import { isRefusal, lift, refuse, type OpenRead } from './refusals';
+import { isRefusal, lift, recheckRows, refuse, type OpenReadOf } from './refusals';
 
 /** What the cache holds. */
 export interface Answer<T> {
@@ -18,7 +18,7 @@ export interface Answer<T> {
  */
 export async function requestAnswer<T>(
   account: ReadAccount,
-  read: OpenRead,
+  read: OpenReadOf<T>,
   send: (signal: AbortSignal) => Promise<T>,
   querySignal: AbortSignal,
 ): Promise<Answer<T>> {
@@ -62,6 +62,7 @@ export async function requestAnswer<T>(
   try {
     const answer = await runQueryRead(authority, querySignal, attempt);
     lift(account, read);
+    recheckRows(account, answer.at, (isRefused) => read.rows?.(answer.value, isRefused));
     return answer;
   } catch (error) {
     if (isRefusal(error) && authority.canRead()) refuse(account, read, error);
