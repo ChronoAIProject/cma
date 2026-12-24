@@ -39,7 +39,7 @@ import { agentAttachmentUploader } from './attachmentUpload';
 import { conversationMedia } from './mediaSources';
 import { useOptimisticMessages } from './optimisticMessages';
 import { queuePresentation } from './queuePresentation';
-import { agentDisplayTitle } from './presentation';
+import { agentDisplayTitle } from '../api/agentTitle';
 import { usePreparedConfiguration } from './preparedConfiguration';
 import { messageSubmission } from './messageSubmission';
 import { useFirstTextSend } from './useFirstTextSend';

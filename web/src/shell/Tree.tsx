@@ -39,7 +39,7 @@ export { activityLabel } from './treePresentation';
 import { useChannelFacts } from '../resources/useChannelFacts';
 import { ChannelBadge, treeAgentIds } from './treeChannel';
 import { useTreeCreation, CreationBadge } from './treeCreation';
-import { agentDisplayTitle } from '../agent/presentation';
+import { agentDisplayTitle } from '../api/agentTitle';
 import {
   environmentGroupExpanded,
   environmentGroupKey,

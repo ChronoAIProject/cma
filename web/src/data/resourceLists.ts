@@ -3,7 +3,7 @@ import { focusManager, onlineManager } from '@tanstack/react-query';
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { isInventoryTaskStatus } from '../shell/navigationStatuses';
 import { isLifecycleActionStatus } from '../shell/taskStatus';
-import { taskTitle } from '../shell/taskTitle';
+import { agentDisplayTitle } from '../api/agentTitle';
 import type { ResourceViewsClient } from '../resources/client';
 import { useResourceQuery } from './resourceQuery';
 import { resourceRefusalStatus } from './resourceRefusal';
@@ -67,7 +67,7 @@ export function useSharedAgentList(
               timeoutMs: Math.min(3000, remaining),
             });
             signal.throwIfAborted();
-            titles.set(row.agent_id, taskTitle({ id: detail.id, title: detail.title }));
+            titles.set(row.agent_id, agentDisplayTitle({ id: detail.id, title: detail.title }));
           } catch (error) {
             signal.throwIfAborted();
             if (resourceRefusalStatus(error) !== undefined) {

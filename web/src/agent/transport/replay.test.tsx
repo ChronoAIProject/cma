@@ -2,7 +2,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useAgentController } from '../controller';
 import { at, binding, cursor, harness, item, json, page } from './controller.fixture';
-import { agentDisplayTitle } from '../presentation';
+import { agentDisplayTitle } from '../../api/agentTitle';
 
 beforeEach(() => sessionStorage.clear());
 afterEach(() => vi.useRealTimers());

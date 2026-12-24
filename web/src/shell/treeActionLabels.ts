@@ -1,4 +1,4 @@
-import { agentDisplayTitle } from '../agent/presentation';
+import { agentDisplayTitle } from '../api/agentTitle';
 import { sandboxChildStatus } from '../sandbox/lifecycle';
 import { sandboxHasParkedRuntimeUpdate } from '../vocabulary/parkedRuntimeUpdate';
 import { sandboxStatusPresentation } from '../vocabulary/sandboxStatus';

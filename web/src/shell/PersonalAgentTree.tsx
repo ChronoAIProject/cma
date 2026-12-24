@@ -13,7 +13,7 @@ import { agentActions } from './treeActions';
 import { agentListAction, agentSignal } from './treePresentation';
 import { taskPresentation } from './taskPresentation';
 import { IconDataOutline16 } from '../ui/icons';
-import { taskTitle } from './taskTitle';
+import { agentDisplayTitle } from '../api/agentTitle';
 import { duplicateActionTargetLabels } from './treeActionLabels';
 import type { AgentDetail, AgentSummary, SandboxDetail } from '../api/types';
 import { setupEnvironmentRoute } from '../agent/setupEnvironment';
@@ -105,7 +105,7 @@ export function PersonalAgentTree({
       duplicateActionTargetLabels(
         allCards.map(({ agent, presentation }) => ({
           id: agent.id,
-          label: taskTitle(agent),
+          label: agentDisplayTitle(agent),
           context: [presentation.label, presentation.parentNotice],
         })),
       ),
@@ -146,7 +146,7 @@ export function PersonalAgentTree({
       : '';
   const selectedKey = route.kind === 'agent' ? `agent:${route.agentId}` : undefined;
   const renderCard = ({ sandbox, agent, presentation }: (typeof cards)[number]) => {
-    const title = taskTitle(agent);
+    const title = agentDisplayTitle(agent);
     const setupRoute = setupEnvironmentRoute(
       agent.status,
       agent.sandboxId,
@@ -310,8 +310,8 @@ export function RetiredAgentRow({
     <TreeRow
       nodeId={`agent:${detail.id}`}
       level={1}
-      label={taskTitle(detail)}
-      accessibleLabel={`${taskTitle(detail)}, Retired`}
+      label={agentDisplayTitle(detail)}
+      accessibleLabel={`${agentDisplayTitle(detail)}, Retired`}
       icon={agentSignal('rest', 'Retired', 32)}
       route={{ kind: 'agent', agentId: detail.id }}
       selected

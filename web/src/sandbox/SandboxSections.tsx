@@ -1,6 +1,6 @@
 import pageStyles from './SandboxPage.module.css';
 import { useCallback, useRef, useState, type ReactNode, type Ref } from 'react';
-import { agentDisplayTitle } from '../agent/presentation';
+import { agentDisplayTitle } from '../api/agentTitle';
 import type { ObserveSkillSummary, SkillSummary } from '../agent/SkillsSettings';
 import type { CmaWebClient } from '../api/client';
 import type { SandboxDetail } from '../api/types';

@@ -1,6 +1,6 @@
 import type { AgentLifecycleCreateReceipt, AgentLifecycleOperationView } from '../api/client';
 import type { AgentVisualAction } from '../brand/agentVisual';
-import { UNTITLED_TASK } from '../vocabulary/taskTitle';
+import { UNTITLED_TASK } from '../api/agentTitle';
 import { preparationServerTiming } from './preparationObservation';
 
 export interface PreparationFacts {

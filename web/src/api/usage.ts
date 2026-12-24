@@ -1,5 +1,5 @@
 import type { Agent, AgentListOptions, Cma, OperationOptions } from '@cma/client';
-import { agentDisplayTitle } from '../agent/presentation';
+import { agentDisplayTitle } from './agentTitle';
 import { measuredUsageReader } from './measuredUsage';
 import type { ReadMeasuredUsage } from '../data/usage/reads';
 import type { MetricsClient } from '../data/usage/model';
