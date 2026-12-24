@@ -1,6 +1,14 @@
 import { expect, type Page } from '@playwright/test';
 import { binding } from './agent-v2.fixture';
-import { recoverMessage, retryStop, input, send, stop, stopping } from './recovery-project';
+import {
+  checkStop,
+  recoverMessage,
+  retryStop,
+  input,
+  send,
+  stop,
+  stopping,
+} from './recovery-project';
 import { ReplicaFixture } from './replica-recovery.fixture';
 
 type Action = 'send' | 'cancel';
@@ -28,16 +36,24 @@ export async function press(page: Page, action: Action) {
   await (action === 'send' ? send(page) : stop(page)).click();
 }
 
-/** The page shows that the server has the command, and offers no recovery. */
+/**
+ * The server has just accepted the Stop and the response still runs. The page only waits.
+ * "Check status" is right in later moments: after 30 seconds without an end, or as soon as
+ * the delivery or the account check fails.
+ */
+async function stopJustAccepted(page: Page) {
+  await expect(stopping(page)).toBeDisabled({ timeout: 10_000 });
+  await expect(retryStop(page)).toHaveCount(0);
+  await expect(checkStop(page)).toHaveCount(0);
+}
+
+/** The page shows that the server has just taken the command, and offers no recovery. */
 export async function sent(page: Page, action: Action) {
   if (action === 'send') {
     await expect(page.locator('.message--user')).toHaveCount(1);
     await expect(page.locator('.message--user')).toContainText('Sent', { timeout: 10_000 });
     await expect(recoverMessage(page)).toHaveCount(0);
-  } else {
-    await expect(stopping(page)).toBeDisabled({ timeout: 10_000 });
-    await expect(retryStop(page)).toHaveCount(0);
-  }
+  } else await stopJustAccepted(page);
 }
 
 /**
