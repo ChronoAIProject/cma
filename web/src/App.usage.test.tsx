@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { App } from './App';
 import { CmaClientProvider } from './api/context';
 import { AuthContextProvider } from './auth/context';
+import { tabCleanup } from './tabCleanup';
 import { createMockAuthProvider } from './test/mock';
 import { agentClient } from './test/agent';
 import { renderAgentRoute } from './test/renderAgentRoute';
@@ -48,6 +49,7 @@ it.each([false, true])(
     await renderAgentRoute(() =>
       render(
         <AuthContextProvider
+          tabCleanup={tabCleanup}
           provider={createMockAuthProvider({
             initiallyAuthenticated: true,
             capabilities: ['use_own_sandboxes', 'read_all_sandboxes'],
