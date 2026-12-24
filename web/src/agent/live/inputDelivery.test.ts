@@ -440,7 +440,8 @@ const statusOf = (given: object) =>
 it.each([
   ['completed', { status: 'completed', delivery: 'execution_observed' }, 'ran'],
   ['failed after its start', { status: 'failed', delivery: 'execution_observed' }, 'ran'],
-  ['cancelled', { status: 'cancelled' }, 'removed'],
+  ['was taken out of the queue', { status: 'cancelled', turn_sequence: null }, 'cancelled'],
+  ['was stopped after its start', { status: 'cancelled', turn_sequence: 12 }, 'ran'],
   ['expired', { status: 'failed', failure: 'queue_timeout' }, 'expired'],
   ['lost its run', { status: 'failed', failure: 'runtime_lost' }, 'uncertain'],
   ['ended in review', { status: 'failed', review_required: true }, 'uncertain'],

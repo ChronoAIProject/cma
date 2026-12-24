@@ -51,7 +51,7 @@ export type EndedInput =
   | 'uncertain'
   | 'access'
   | 'setup'
-  /** Another person took it out of the queue. */
+  /** Somebody took it out of the queue. If this tab did, nothing is left to say about it. */
   | 'cancelled';
 
 export interface AdmittedInput {
@@ -182,6 +182,8 @@ export interface Settled {
    * could say whether it still waits, so a list of the server shows it again.
    */
   readonly hidden?: 'for-good' | 'until-listed';
+  /** Somebody took it out of the queue. An answer can still say that this tab had sent it. */
+  readonly cancelled?: true;
 }
 
 export interface Input {
@@ -258,7 +260,7 @@ export type InputEvent =
   | {
       readonly type: 'ended';
       readonly commandId: string;
-      readonly outcome: EndedInput | 'removed' | 'ran';
+      readonly outcome: EndedInput | 'ran';
     }
   | {
       readonly type: 'pressed';
@@ -319,14 +321,15 @@ const replaced = (input: Input, message: InputMessage, next: InputMessage): Inpu
 function without(
   input: Input,
   message: InputMessage,
-  { commandId = commandOf(message), hidden }: Partial<Settled> = {},
+  { commandId = commandOf(message), hidden, cancelled }: Partial<Settled> = {},
 ): Input {
   const messages = input.messages.filter((row) => row !== message);
   if (commandId === undefined) return { ...input, messages };
   const others = input.settled.filter((row) => row.commandId !== commandId);
   // The list can have named it again after it was put away. It is still from this tab then.
   const own = isOwn(message) || attributed(input, commandId);
-  return { ...input, messages, settled: [...others, { commandId, own, hidden }].slice(-200) };
+  const settled = [...others, { commandId, own, hidden, cancelled }].slice(-200);
+  return { ...input, messages, settled };
 }
 
 /**
@@ -495,10 +498,13 @@ function admitted(input: Input, message: OwnMessage, by: AdmittedInput): Input {
   const { commandId, controlId } = by;
   // It ended before this answer came, and nothing was left to say about it. If the person put it
   // away as one from elsewhere, this message still says what became of it, with its text.
-  if (input.settled.some((row) => row.commandId === commandId && !row.hidden))
+  const settled = input.settled.find((row) => row.commandId === commandId);
+  if (settled && !settled.hidden && !settled.cancelled)
     return without(input, message, { commandId });
   const listed = withCommand(input, commandId);
-  const known = listed?.delivery as Accepted | Ended | undefined;
+  const known = settled?.cancelled
+    ? ({ phase: 'ended', commandId, outcome: 'cancelled' } as const)
+    : (listed?.delivery as Accepted | Ended | undefined);
   const delivery: Accepted | Ended =
     known?.phase === 'ended' ? known : { ...known, phase: 'accepted', commandId, controlId };
   const next = replaced(input, message, {
@@ -607,14 +613,26 @@ function afterStatus(
   return replaced(input, message, { ...message, delivery: { ...delivery, notice, waiting } });
 }
 
+/** Whether this tab asked for its removal and was not refused. */
+const removedHere = ({ changes }: Input, removed: string) =>
+  changes.some(
+    ({ commandId, text, phase }) =>
+      commandId === removed && text === undefined && phase !== 'refused',
+  );
+
 function afterEnd(
   input: Input,
   { commandId, outcome }: Extract<InputEvent, { type: 'ended' }>,
 ): Input {
   const message = withCommand(input, commandId);
   if (message?.delivery.phase !== 'accepted') return input;
-  if (outcome === 'removed' || outcome === 'ran') return without(input, message);
+  if (outcome === 'ran') return without(input, message);
   if (message.delivery.started && outcome !== 'uncertain') return without(input, message);
+  if (outcome === 'cancelled') {
+    if (removedHere(input, commandId)) return without(input, message);
+    if (!isOwn(message) && !attributed(input, commandId))
+      return without(input, message, { cancelled: true });
+  }
   const delivery: Ended = { phase: 'ended', commandId, outcome };
   return replaced(input, message, { ...message, delivery });
 }

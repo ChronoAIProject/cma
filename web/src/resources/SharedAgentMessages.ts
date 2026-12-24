@@ -126,12 +126,7 @@ export class SharedAgentMessages {
     const refresh = async () => this.showConversation(await readConversation());
     this.pressed = { ...forPress.input, refresh };
     this.byItself = { ...forItself.input, refresh };
-    this.sent = new SentMessages(store, forItself.questions, {
-      onPerhapsShown: (id) => this.check(id),
-      // This page cannot remove a message, so another person did.
-      endOf: (end, { turn_sequence: turn }) =>
-        end === 'removed' && turn === null ? 'cancelled' : end,
-    });
+    this.sent = new SentMessages(store, forItself.questions, (id) => this.check(id));
     void this.sent.follow();
     for (const { id } of store.state().messages) this.check(id);
   }

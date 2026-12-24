@@ -38,10 +38,7 @@ const command = (given: Partial<V2CommandStatus>) =>
     ...given,
   }) as V2CommandStatus;
 
-function open(
-  messages = [accepted],
-  endOf?: ConstructorParameters<typeof SentMessages>[2]['endOf'],
-) {
+function open(messages = [accepted]) {
   const store = new InputStore(
     { read: () => savedInput({ ...noInput, messages }), write: () => {} },
     () => 'sign-in-1',
@@ -59,7 +56,7 @@ function open(
     readable: async () => true,
   };
   const perhaps = vi.fn();
-  const sent = new SentMessages(store, questions, { onPerhapsShown: perhaps, endOf });
+  const sent = new SentMessages(store, questions, perhaps);
   return {
     sent,
     asked,
@@ -168,19 +165,5 @@ describe('the status of a message', () => {
     });
     await page.sent.follow({ check: async () => {}, status, readable: async () => true });
     expect(status).toHaveBeenCalledOnce();
-  });
-
-  it('means what the server says, or what the page says about it', async () => {
-    const removed = { status: 'cancelled' } as const;
-    const plain = open();
-    plain.says(removed);
-    await plain.sent.follow();
-    expect(plain.messages()).toEqual([]);
-    const page = open([accepted], (end, { turn_sequence: turn }) =>
-      end === 'removed' && turn === null ? 'cancelled' : end,
-    );
-    page.says(removed);
-    await page.sent.follow();
-    expect(page.messages()).toMatchObject([{ delivery: { phase: 'ended', outcome: 'cancelled' } }]);
   });
 });

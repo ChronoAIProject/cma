@@ -210,7 +210,7 @@ const ends: Record<QueuedInputOutcome['kind'], End | undefined> = {
   completed: 'ran',
   // It failed after its start, and the conversation says so.
   delivered: 'ran',
-  cancelled: 'removed',
+  cancelled: 'cancelled',
   expired: 'expired',
   unsent: 'unsent',
   failed: 'failed',
@@ -228,7 +228,9 @@ const ends: Record<QueuedInputOutcome['kind'], End | undefined> = {
 /** What the status of an accepted message says: how it ended, or what it waits for. */
 export function statusEvent(commandId: string, status: V2CommandStatus): InputEvent {
   const { kind, terminal } = commandOutcome(status);
-  const outcome = terminal ? ends[kind] : undefined;
+  // One that has started was stopped, and the conversation says so.
+  const stopped = kind === 'cancelled' && status.turn_sequence !== null;
+  const outcome = stopped ? 'ran' : terminal ? ends[kind] : undefined;
   if (outcome) return { type: 'ended', commandId, outcome };
   const notice = kind === 'review' || kind === 'uncertain' ? kind : undefined;
   return { type: 'observed', commandId, notice };

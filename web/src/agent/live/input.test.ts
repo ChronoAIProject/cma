@@ -209,10 +209,6 @@ const table: Record<string, { event: InputEvent; to: Partial<Record<Phase, Phase
     event: { type: 'ended', commandId: 'cmd-1', outcome: 'ran' },
     to: accepted('gone'),
   },
-  'the waiting message was removed': {
-    event: { type: 'ended', commandId: 'cmd-1', outcome: 'removed' },
-    to: accepted('gone'),
-  },
   'access is being checked': {
     event: { type: 'availability', blocked: 'checking-access' },
     to: {},
@@ -531,6 +527,34 @@ describe('the messages that wait', () => {
     expect(change(dismissed, listed(row('cmd-9', 'From another tab')))).toBe(dismissed);
   });
 
+  it('say that they were removed, unless this tab did it or never sent them', () => {
+    const both = change(own, listed(row('cmd-1', 'Hello'), row('cmd-9', 'From another tab')));
+    const waits = 'queued: From another tab (1)';
+    const removed = change(both, ends('cancelled'));
+    expect(screen(removed)).toEqual([waits, 'Removed before it started: Hello']);
+    // A list that was read before does not bring it back, nor one from elsewhere.
+    const older = listed(row('cmd-1', 'Hello'), row('cmd-9', 'From another tab'));
+    expect(screen(change(removed, ends('cancelled', 'cmd-9'), older))).toEqual([
+      'Removed before it started: Hello',
+    ]);
+
+    const removal = { type: 'changed', key: 'change', commandId: 'cmd-1' } as const;
+    const answer = (state: 'unconfirmed' | 'refused') =>
+      ({ type: 'change-answered', key: 'change', result: { state } }) as const;
+    for (const here of [[removal], [removal, answer('unconfirmed')]])
+      expect(screen(change(both, ...here, ends('cancelled')))).toEqual([waits]);
+    expect(screen(change(both, removal, answer('refused'), ends('cancelled')))).toEqual([
+      waits,
+      'Removed before it started: Hello',
+    ]);
+  });
+
+  it('say so too if the list brought them back after they were dismissed here', () => {
+    const dismissed = change(own, observed('unknown'), { type: 'discarded', id: 'key-1' });
+    const back = change(dismissed, listed(row('cmd-1', 'Hello')));
+    expect(screen(change(back, ends('cancelled')))).toEqual(['Removed before it started: Hello']);
+  });
+
   it('do not come back from a list that was read before they started or ended', () => {
     const both = change(own, listed(row('cmd-1', 'Hello'), row('cmd-9', 'From another tab')));
     for (const [commandId, left] of [
@@ -540,7 +564,7 @@ describe('the messages that wait', () => {
       for (const events of [
         [shown(11, 'Hello', commandId)],
         [shown(11, 'Hello', commandId), ends('ran', commandId)],
-        [ends('removed', commandId)],
+        [ends('ran', commandId)],
       ]) {
         const after = change(both, ...events);
         expect(screen(after)).toEqual([left]);
@@ -696,7 +720,7 @@ describe('facts about one message give one result, whichever comes first', () =>
     [
       'a removal without an answer that arrived',
       removal,
-      [answer('unconfirmed'), ends('removed'), older],
+      [answer('unconfirmed'), ends('cancelled'), older],
       [],
     ],
     [
@@ -788,9 +812,11 @@ describe('a message that needs the attention of the person', () => {
       'Expired before starting: Hello',
       'Sending…: Hello again',
     ]);
-    // If the server has ended it, there is nothing left to say.
-    const removed = change(unanswered, listed(row('cmd-1', 'Hello')), ends('removed'), answer);
-    expect(screen(removed)).toEqual([]);
+    // If it has run, there is nothing left to say. Somebody can also have taken it away.
+    const own = [listed(row('cmd-1', 'Hello')), ends('ran'), answer] as const;
+    expect(screen(change(unanswered, ...own))).toEqual([]);
+    const cancelled = [listed(row('cmd-1', 'Hello')), ends('cancelled'), answer] as const;
+    expect(screen(change(unanswered, ...cancelled))).toEqual(['Removed before it started: Hello']);
   });
 
   it('comes back with the list if it was only dismissed because nobody could read its status', () => {

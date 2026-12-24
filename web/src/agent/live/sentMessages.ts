@@ -1,7 +1,7 @@
 import type { V2CommandStatus } from '@cma/client';
 import type { ConversationState } from '../conversation';
 import type { ConversationMessage } from '../model';
-import { commandOf, perhapsShown, type InputEvent } from './input';
+import { commandOf, perhapsShown } from './input';
 import { askForEnd, type StatusServer } from './inputDelivery';
 import type { InputStore } from './InputStore';
 
@@ -12,15 +12,7 @@ import type { InputStore } from './InputStore';
 const FIRST_PAUSE_MS = 5000;
 const LONGEST_PAUSE_MS = 60_000;
 
-type End = Extract<InputEvent, { type: 'ended' }>['outcome'];
 type SeenConversation = Pick<ConversationState, 'messages' | 'cursor' | 'activeRunId'>;
-
-interface SentMessagesPage {
-  /** The conversation has a message that can be this one, which has no answer yet. */
-  readonly onPerhapsShown: (id: string) => void;
-  /** What an end means on this page. Without it, the end is the one that the server gave. */
-  readonly endOf?: (end: End, status: V2CommandStatus) => End;
-}
 
 /**
  * Finds out what became of the messages that this tab sent.
@@ -45,7 +37,8 @@ export class SentMessages {
     private readonly store: InputStore,
     /** For the questions that nobody asked for. A route that names no command has none. */
     private readonly questions: StatusServer | undefined,
-    private readonly page: SentMessagesPage,
+    /** The conversation has a message that can be this one, which has no answer yet. */
+    private readonly onPerhapsShown: (id: string) => void,
   ) {}
 
   /** The last event of the conversation that this tab has seen. */
@@ -120,14 +113,7 @@ export class SentMessages {
       if (this.open) this.learnTurn(known);
       return known;
     };
-    const report: InputStore['report'] = (event) => {
-      const { endOf } = this.page;
-      if (event.type === 'ended' && known && endOf)
-        store.report({ ...event, outcome: endOf(event.outcome, known) });
-      else store.report(event);
-    };
-    const { accountChanged } = store;
-    await askForEnd({ report, accountChanged }, { ...questions, status }, commandId);
+    await askForEnd(store, { ...questions, status }, commandId);
     const message = store.state().messages.find((row) => commandOf(row) === commandId);
     const ended = message?.delivery.phase !== 'accepted';
     const turn = known?.turn_sequence ?? undefined;
@@ -163,6 +149,6 @@ export class SentMessages {
           commandId: commandId ?? this.turns.get(runId),
         })),
     });
-    for (const id of perhapsShown(before, this.store.state())) this.page.onPerhapsShown(id);
+    for (const id of perhapsShown(before, this.store.state())) this.onPerhapsShown(id);
   }
 }
