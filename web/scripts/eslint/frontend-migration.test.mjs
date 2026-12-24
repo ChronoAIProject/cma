@@ -396,3 +396,36 @@ test('preserves the transport, storage adapter, and fixture boundaries', async (
   await expectDiagnostics('src/state/example.ts', read, []);
   await expectDiagnostics('src/documents/Example.test.tsx', read, []);
 });
+
+test.each([
+  "window.history.replaceState(null, '', '/docs')",
+  'history.back()',
+  'globalThis.history.state',
+  "(window as Window)['history'].length",
+  'document.defaultView!.history.pushState(null, "")',
+  "window.addEventListener('popstate', () => {})",
+  "['hashchange'].forEach((name) => addEventListener(name, () => {}))",
+  'window.onpopstate = null',
+])('keeps the browser history in the router: %s', async (code) => {
+  const source = `export const run = () => { return ${code}; };`;
+  await expectDiagnostics('src/bots/example.ts', source, ['ui-contracts/no-direct-history']);
+  await expectDiagnostics('src/routing/example.ts', source, []);
+  await expectDiagnostics('src/bots/example.test.ts', source, []);
+});
+
+test('finds the browser history behind another name, and no other history', async () => {
+  await expectDiagnostics(
+    'src/bots/example.ts',
+    `const page = window;
+     const { history: entries } = window;
+     export const lengths = [page.history.length, entries.length];`,
+    ['ui-contracts/no-direct-history', 'ui-contracts/no-direct-history'],
+  );
+  await expectDiagnostics(
+    'src/bots/example.ts',
+    `interface Agent { readonly history: { readonly state: string } }
+     export const read = ({ history }: Agent) => history.state;
+     export const view = (agent: Agent) => ({ history: agent.history.state });`,
+    [],
+  );
+});
