@@ -297,6 +297,7 @@ it.each([new ConnectionFailure(503), new ConnectionFailure(401)])(
     vi.mocked(connectionClient.check).mockRejectedValueOnce(error);
     submit();
     expect(await screen.findByText(error.message)).toBeInTheDocument();
+    expect(test.controller.accountChanged).not.toHaveBeenCalled();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(test.send).not.toHaveBeenCalled();
     expect(test.field).toHaveValue('  Keep this message  ');
@@ -322,7 +323,7 @@ it('refuses a different owner before releasing a background send', async () => {
   const test = await setup();
   vi.mocked(connectionClient.check).mockResolvedValue({ ...connected, owner: 'different-owner' });
   submit();
-  await screen.findByText('Your CMA account changed. Open the Agent again to continue.');
+  await waitFor(() => expect(test.controller.accountChanged).toHaveBeenCalledOnce());
   expect(test.send).not.toHaveBeenCalled();
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 });
@@ -333,7 +334,7 @@ it('keeps the original owner bound when background verification opens recovery',
     .mockResolvedValueOnce(missing)
     .mockResolvedValue({ ...connected, owner: 'different-owner' });
   submit();
-  await screen.findByText('Your CMA account changed. Reopen this connection step to continue.');
+  await waitFor(() => expect(test.controller.accountChanged).toHaveBeenCalled());
   expect(test.send).not.toHaveBeenCalled();
   expect(connectionClient.start).not.toHaveBeenCalled();
 });

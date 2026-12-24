@@ -230,6 +230,7 @@ export function useAgentController(
     actionError: actionError ?? preparationError ?? streamError,
     streamError,
     reload,
+    accountChanged: live.accountChanged,
     refreshDetail: refreshDetails,
     applyAgentTitle,
     clearActionError: () => {

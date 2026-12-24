@@ -131,7 +131,10 @@ export class SharedAgentInput {
       if (request.signal.aborted) messages.close();
       request.signal.throwIfAborted();
       this.sent = messages;
-      const show = () => this.publish({ messages: messages.store.state() });
+      const show = () => {
+        this.publish({ messages: messages.store.state() });
+        if (messages.store.isForeign) this.leaveNothing();
+      };
       messages.store.subscribe(show);
       // A text that was back in the box before a page load is not there any more.
       if (isEmpty(this.held.box)) messages.store.report({ type: 'emptied' });
@@ -141,10 +144,17 @@ export class SharedAgentInput {
     });
     const opening = { result, cancel: () => request.abort() };
     this.opening = opening;
-    result.catch(() => {
-      if (this.opening === opening) this.opening = undefined;
+    result.catch((error: unknown) => {
+      if (this.opening !== opening) return;
+      this.opening = undefined;
+      if (isIdentityChanged(error)) this.leaveNothing();
     });
     return result;
+  }
+
+  /** Another account answers now, so no text of this person stays on the screen. */
+  private leaveNothing() {
+    this.publish({ box: emptyBox, error: new IdentityChangedError().message });
   }
 
   private report(messages: AgentMessages) {

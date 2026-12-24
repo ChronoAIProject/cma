@@ -407,11 +407,15 @@ it('asks and keeps nothing for another account that signed in with this browser'
   const records = () => Object.keys({ ...sessionStorage }).filter((key) => /:messages:/.test(key));
   expect(records()).toHaveLength(1);
   const before = service.requests.length;
+  page.input.setContent('Not sent yet');
   service.state.viewer = 'bob';
   await page.act('asked');
   expect(JSON.stringify(service.requests.slice(before))).not.toContain('Hello');
   expect(page.lines()).toEqual([]);
-  expect(page.box().content).toBe('');
+  expect(page.box()).toEqual({ content: '', attachments: [] });
+  expect(page.input.snapshot().error).toBe(
+    'Your sign-in changed. Open the Agent again to continue.',
+  );
   expect(page.access.onAccessDoubt).toHaveBeenCalled();
   // As in every version, the tab forgets everything about the account before.
   expect(records()).toEqual([]);

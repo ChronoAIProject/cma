@@ -391,7 +391,7 @@ export function ActiveAgentSurface(
                 place === 'conversation' ? '[data-conversation]' : '.agent-composer textarea',
               )
             }
-            showEdits={accessAuthorized && !readOnly && !connection.ownerMismatch}
+            showEdits={accessAuthorized && !readOnly}
             disabled={readOnly || !controlReady || !controller.inputAvailability.allowed}
             uploadAttachment={uploadAttachment}
             onEditing={shown.onEditing}
@@ -409,9 +409,7 @@ export function ActiveAgentSurface(
             editorRef={editing.editorRef}
             suggestionScope={suggestions?.id}
             settings={
-              ownerAccess.ownerMismatch ||
-              connection.ownerMismatch ||
-              (readOnly && !keepSettings && !foreground.checking)
+              ownerAccess.ownerMismatch || (readOnly && !keepSettings && !foreground.checking)
                 ? undefined
                 : (statusSlot) => (
                     <SessionSettings

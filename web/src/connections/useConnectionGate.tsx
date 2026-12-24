@@ -1,6 +1,7 @@
-import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { use, useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { connectionCopy } from '../vocabulary/connect';
 import { ConnectionWizard } from './ConnectionWizard';
+import { OtherAccount } from './otherAccount';
 import { isConnectionReport, type ConnectionReport, type ConnectionTarget } from './client';
 import { readConnectionReadiness } from '../data/connections/readiness';
 import { readWithConnectionCooldown } from '../data/connections/readCooldown';
@@ -26,6 +27,7 @@ export function useConnectionGate(
   description?: string,
   repositoryRecovery = false,
 ) {
+  const otherAccount = use(OtherAccount);
   const readConnection = useTransientRead();
   const [actionView, setActionView] = useState<{
     readonly action: PendingAction;
@@ -107,8 +109,15 @@ export function useConnectionGate(
       if (active.current !== value) return;
       if (readContext !== undefined && !isConnectionReport(report))
         throw new Error('The connections could not be verified. Please try sending again.');
-      if (report.owner !== owner)
-        throw new Error('Your CMA account changed. Open the Agent again to continue.');
+      if (!report.owner)
+        throw new Error('The connections could not be verified. Please try sending again.');
+      if (report.owner !== owner) {
+        if (!otherAccount)
+          throw new Error('Your sign-in changed. Open the Agent again to continue.');
+        cancel();
+        otherAccount();
+        return;
+      }
       if (report.ready) complete(value, report);
       else if (report.services.some((row) => row.state === 'missing' || row.state === 'inactive'))
         setActionView({ action: value, phase: 'interactive' });

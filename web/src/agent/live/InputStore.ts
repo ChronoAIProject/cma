@@ -27,6 +27,11 @@ export class InputStore implements InputOwner {
 
   readonly state = () => this.input;
 
+  /** Another account has answered. From then on nothing is shown or taken here. */
+  get isForeign() {
+    return this.otherAccount;
+  }
+
   readonly subscribe = (listener: () => void) => {
     this.listeners.add(listener);
     return () => void this.listeners.delete(listener);

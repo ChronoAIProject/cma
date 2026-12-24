@@ -282,11 +282,22 @@ it('rejects an early result for a different owner after the conversation finishe
   const ready = controller();
   const view = setup({ controller: { ...ready, state: { status: 'loading' } } });
   await act(async () => undefined);
+  expect(view.props.controller.accountChanged).toHaveBeenCalledOnce();
   view.rerender(<AgentSurface {...view.props} controller={ready} />);
   fireEvent.change(screen.getByRole('textbox', { name: 'Message' }), {
     target: { value: 'Not sent' },
   });
   expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
+});
+
+it('does not let a check for one account end the page of the next one', async () => {
+  const early = deferred<ConnectionReport>();
+  vi.mocked(connectionClient.check).mockReturnValueOnce(early.promise);
+  const { props, rerender } = setup();
+  vi.mocked(connectionClient.check).mockResolvedValue({ ...connected, owner: 'next-owner' });
+  rerender(<AgentSurface {...props} viewerId="next-owner" />);
+  await act(async () => early.resolve(connected));
+  expect(props.controller.accountChanged).not.toHaveBeenCalled();
 });
 
 it('shows an edit that came too late only while the owner is confirmed', async () => {

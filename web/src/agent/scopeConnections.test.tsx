@@ -1,6 +1,7 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { connectionClient, type ConnectionReport } from '../connections/client';
+import { OtherAccount } from '../connections/otherAccount';
 import { deferred } from '../data/testing/deferred.test-support';
 import { useScopeConnections } from './scopeConnections';
 
@@ -54,4 +55,20 @@ it('waits for a post-connection read when a preflight was already in flight', as
   expect(check).toHaveBeenCalledTimes(2);
   await act(async () => afterConnection.resolve(ready));
   expect(result.current.ready).toBe(true);
+});
+
+it.each([
+  { names: 'another account', owner: 'somebody-else', ended: 1 },
+  { names: 'no account', owner: '', ended: 0 },
+])('ends the Agent page only if an answer names another account ($names)', async (row) => {
+  vi.useFakeTimers();
+  vi.spyOn(connectionClient, 'check').mockResolvedValue({ ...ready, owner: row.owner });
+  const endPage = vi.fn();
+  const { result } = renderHook(
+    () => useScopeConnections('agent-one', 'owner', ['documents'], true),
+    { wrapper: ({ children }) => <OtherAccount value={endPage}>{children}</OtherAccount> },
+  );
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  expect(result.current.ready).toBe(false);
+  expect(endPage).toHaveBeenCalledTimes(row.ended);
 });

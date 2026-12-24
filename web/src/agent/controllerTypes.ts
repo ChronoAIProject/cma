@@ -51,6 +51,8 @@ export interface AgentController {
   readonly actionError?: string;
   readonly streamError?: string;
   readonly reload: () => void;
+  /** Another account answers now, whoever has learned that. Ends the page. */
+  readonly accountChanged: () => void;
   readonly refreshDetail: () => void;
   readonly clearActionError: () => void;
   readonly interrupt: () => Promise<void>;

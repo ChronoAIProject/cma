@@ -48,7 +48,7 @@ export function useOwnerAgentAccess({
     viewerId,
     authorized: !accessUncertain && accessAuthorized,
     recheckingDeliveries,
-    deliveryOwnerMismatch: ownerMismatch || connection.ownerMismatch,
+    deliveryOwnerMismatch: ownerMismatch,
   };
   return {
     state,

@@ -7,6 +7,7 @@ import type { AgentResourceState } from '../controllerTypes';
 import { readCooldown, rememberReadCooldown } from '../readCooldown';
 import type { ConversationState } from '../model';
 import { connect } from '../transport/connect';
+import { IdentityChangedError } from '../transport/identity';
 import { stopHindrance } from '../controlReadiness';
 import { retainTerminalProjections } from '../transport/terminalTiming';
 import { ActionWatch, type ActionProblem } from './actionWatch';
@@ -242,6 +243,9 @@ export class LiveAgent {
 
   /** Whether this error says that another account has answered. Then nothing is shown any more. */
   readonly identityChanged = (error: unknown) => this.reading?.identityChanged(error) ?? false;
+
+  /** The same, for a check outside the transport. What this tab has saved stays as it is. */
+  readonly accountChanged = () => void this.identityChanged(new IdentityChangedError());
 
   readonly update = (change: SetStateAction<AgentResourceState>, renewed = false) => {
     if (!this.open) return;
