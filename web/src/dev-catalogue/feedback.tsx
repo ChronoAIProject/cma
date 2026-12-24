@@ -7,6 +7,7 @@ import { Badge, StatusBadge } from '../ui/Badge';
 import { Button } from '../ui/Button';
 import { PageHeader, PageHeaderChip } from '../ui/PageHeader';
 import { Presence } from '../ui/Presence';
+import { RetryButton } from '../ui/RetryButton';
 import { ShellLoading, Skeleton, SkeletonRows } from '../ui/Skeleton';
 import { StateDot, type StateDotState } from '../ui/StateDot';
 import { Table, TableActions, TableCell, TableNote } from '../ui/Table';
@@ -149,6 +150,24 @@ function TitleExample() {
   );
 }
 
+function RetryButtonExample() {
+  const [retryAt] = useState(() => Date.now() + 60 * 60_000);
+  return (
+    <>
+      <Sample state="Ready">
+        <RetryButton subject="sample item" onRetry={() => undefined} />
+        <RetryButton subject="sample request" label="Check status" onRetry={() => undefined} />
+      </Sample>
+      <Sample state="Waiting for the time the server stated">
+        <RetryButton subject="sample list" onRetry={() => undefined} retryAt={retryAt} />
+      </Sample>
+      <Sample state="Working after a press">
+        <RetryButton subject="slow sample" onRetry={() => new Promise(() => undefined)} />
+      </Sample>
+    </>
+  );
+}
+
 export const feedbackExamples: readonly Example[] = [
   { name: 'ToastRegion', render: ToastRegionExample },
   {
@@ -243,6 +262,7 @@ export const feedbackExamples: readonly Example[] = [
   },
   { name: 'AsyncStatus', render: AsyncStatusExample },
   { name: 'Presence', render: PresenceExample },
+  { name: 'RetryButton', render: RetryButtonExample },
   {
     name: 'PageHeader',
     alsoCovers: ['PageHeaderChip'],
