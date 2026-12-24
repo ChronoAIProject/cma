@@ -16,7 +16,10 @@ export function connection(
     config,
     path,
     options,
-    (response, signal) => frames(response, signal, threadId),
+    (response, signal) => {
+      options.onAccepted?.();
+      return frames(response, signal, threadId);
+    },
     'AG-UI',
     body,
     extraHeaders,
