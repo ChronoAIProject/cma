@@ -45,7 +45,7 @@ export function readOptions<Input extends ReadInput, T>(
   spec: ReadSpec<Input, T>,
   input: Input | Skip,
 ): { readonly options: ReadOptions<T>; readonly read: OpenRead } {
-  const { cache, client, authority, key } = account;
+  const { client, authority, key } = account;
   const endpoint = hashKey(specKey(key, spec));
   if (input === skip) {
     const queryKey = [...specKey(key, spec), 'skipped'];
