@@ -3,15 +3,58 @@ import { fileURLToPath } from 'node:url';
 import { posix } from 'node:path';
 import tailwind from 'eslint-plugin-better-tailwindcss';
 import classNameSource from './class-name-source.mjs';
+import placementDefaults from './placement-defaults.mjs';
 
 const entry = 'src/styles/app.css';
 const strings = [{ type: 'strings' }, { type: 'objectValues' }];
+
+/** The argument that holds a placement, for each builder that converted files call. */
+const builders = { buttonClassName: 3 };
+
+/** React Aria names the side of an overlay with a `placement` of its own. */
+const sides = ['top', 'bottom', 'left', 'right', 'start', 'end'].flatMap((side) => [
+  side,
+  ...(/top|bottom/.test(side) ? ['left', 'right', 'start', 'end'] : ['top', 'bottom']).map(
+    (align) => `${side} ${align}`,
+  ),
+]);
+
+/*
+ * Where class names stand. The plugin compares a pattern with the whole name. class-names/source
+ * refuses every other place.
+ */
+const classSelectors = [
+  { kind: 'attribute', name: '.*[cC]lass(?:es|Name)?', match: strings },
+  { kind: 'variable', name: '.*[cC]lass(?:es)?', match: strings },
+];
+const placementSelectors = [
+  { kind: 'attribute', name: 'placement|.*Placement', match: strings },
+  { kind: 'variable', name: '.*[pP]lacementClass(?:es)?', match: strings },
+  ...Object.entries(builders).map(([name, targetArgument]) => ({
+    kind: 'callee',
+    name,
+    targetArgument,
+    match: strings,
+  })),
+];
 
 /** Classes that sheets of unconverted pages still select on a converted component. */
 const legacyHooks = ['^button$'];
 
 /** Where the utility starts, after any variants. */
 const at = '(?:^|:)';
+
+/** The utilities of a placement. A margin has no default, see the `base` variant in app.css. */
+const position = [
+  '(?:self|justify-self|place-self|order|col|row|basis)-\\S+',
+  '(?:grow|shrink)(?:-\\S+)?',
+  'flex-(?:1|auto|none|initial)',
+  '(?:inset(?:-[xy])?|top|right|bottom|left|start|end)-\\S+',
+  '(?:absolute|relative|sticky|fixed|static)',
+  '(?:min-|max-)?w-\\S+',
+].join('|');
+const layout = `m[trblxyse]?-\\S+|${position}`;
+const variants = '(?:[\\w-]+(?:\\[[^\\]]*\\])?(?:/[\\w-]+)?:)*';
 /** The arbitrary values that rule 2 of the frontend rules allows. */
 const allowed = [
   '(?:auto-cols|auto-rows|grid-cols|grid-rows)-\\[[^\\]]*\\]',
@@ -41,20 +84,18 @@ const restricted = [
     pattern: `${at}(?:bg|text|border|outline|fill|stroke|shadow|divide|decoration|caret|accent)-[\\w-]+/`,
     message: 'Use a color of the theme as it is.',
   },
+  {
+    pattern: `${at}(?:border(?:-[trblxyse])?|divide|outline|ring|decoration)-current$`,
+    message: 'Use a line color of the theme.',
+  },
+  {
+    pattern: `${at}base:(?!-?(?:${position})$)`,
+    message:
+      'base: is only for what a placement may change except margins, and stands directly before the utility.',
+  },
   { pattern: `${at}(?:min-|max-)?h-screen$`, message: 'Use dvh, which excludes mobile toolbars.' },
   { pattern: '(?:^|:)!|!$', message: 'Utilities need no !important.' },
 ];
-
-const layout = [
-  'm[trblxyse]?-\\S+',
-  '(?:self|justify-self|place-self|order|col|row|basis)-\\S+',
-  '(?:grow|shrink)(?:-\\S+)?',
-  'flex-(?:1|auto|none|initial)',
-  '(?:inset(?:-[xy])?|top|right|bottom|left|start|end)-\\S+',
-  '(?:absolute|relative|sticky|fixed|static)',
-  '(?:min-|max-)?w-\\S+',
-].join('|');
-const variants = '(?:[\\w-]+(?:\\[[^\\]]*\\])?(?:/[\\w-]+)?:)*';
 
 /** The files and globs Tailwind reads. A file is converted once `app.css` lists it. */
 export function convertedFiles(css) {
@@ -72,26 +113,32 @@ export function tailwindConfig() {
       tailwind,
       // A second instance, because one rule cannot hold two sets of options.
       'tailwind-placement': tailwind,
-      'class-names': { rules: { source: classNameSource } },
+      'class-names': {
+        rules: { source: classNameSource, 'placement-defaults': placementDefaults },
+      },
     },
     settings: {
       'better-tailwindcss': {
         entryPoint: entry,
         cwd: fileURLToPath(new URL('../../', import.meta.url)),
-        // The plugin compares a pattern with the whole name.
-        selectors: [
-          {
-            kind: 'attribute',
-            name: 'className|placement|.*(?:ClassName|Placement)',
-            match: strings,
-          },
-          { kind: 'variable', name: '.*[cC]lass(?:es)?', match: strings },
-        ],
+        selectors: [...classSelectors, ...placementSelectors],
       },
     },
     rules: {
-      'class-names/source': 'error',
-      'tailwind/no-unknown-classes': ['error', { ignore: legacyHooks }],
+      'class-names/source': ['error', { builders, sides }],
+      'class-names/placement-defaults': [
+        'error',
+        { restrict: `^(?!.*\\bbase:)${variants}-?(?:${layout}|size-\\S+)$` },
+      ],
+      'tailwind/no-unknown-classes': ['error', { selectors: classSelectors, ignore: legacyHooks }],
+      'tailwind-placement/no-unknown-classes': [
+        'error',
+        {
+          selectors: placementSelectors,
+          // class-names/source accepts these words only as one exact value of React Aria.
+          ignore: ['^(?:top|bottom|left|right|start|end)$'],
+        },
+      ],
       'tailwind/no-concatenated-classes': 'error',
       'tailwind/no-conflicting-classes': 'error',
       'tailwind/no-duplicate-classes': 'error',
@@ -102,13 +149,10 @@ export function tailwindConfig() {
       'tailwind-placement/no-restricted-classes': [
         'error',
         {
-          selectors: [
-            { kind: 'attribute', name: 'placement|.*Placement', match: strings },
-            { kind: 'variable', name: '.*[pP]lacementClass(?:es)?', match: strings },
-          ],
+          selectors: placementSelectors,
           restrict: [
             {
-              pattern: `^(?!${variants}-?(?:${layout})$)`,
+              pattern: `^(?!${variants}-?(?:${layout})$|(?:top|bottom|left|right|start|end)$)`,
               message:
                 'A caller may only place a shared control: margin, grid, flex, inset or width.',
             },

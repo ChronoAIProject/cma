@@ -106,6 +106,7 @@ describe('accepts', () => {
     'max-h-[calc(100dvh-64px)] pb-[env(safe-area-inset-bottom)]',
     'grid grid-cols-[auto_1fr]',
     'z-overlay rotate-180 opacity-0',
+    'base:w-10 max-sidebar:base:w-11',
   ])('%s', async (classes) => {
     expect(await inAttribute(classes)).toEqual([]);
   });
@@ -113,7 +114,7 @@ describe('accepts', () => {
   it('typed variants, a forwarded placement and joined constants', async () => {
     expect(
       await rulesFor(`
-        const sizeClasses = { sm: { shape: 'h-8', icon: 'w-8' } } as const;
+        const sizeClasses = { sm: { shape: 'h-8', icon: 'base:w-8' } } as const;
         const baseClass = 'inline-flex';
         function controlClassName(size, wide, placement) {
           return [baseClass, sizeClasses[size].shape, wide ? sizeClasses[size].icon : undefined, placement]
@@ -124,7 +125,40 @@ describe('accepts', () => {
           <i className={controlClassName(size, true, placement)}>
             <b className={size ? 'flex' : undefined} />
             <Button placement="mt-2 max-tablet:w-full" />
+            <a className={buttonClassName('outline', 'md', false, 'mt-2 w-full')} />
           </i>
+        );
+      `),
+    ).toEqual([]);
+  });
+
+  it.each([
+    '<Tooltip placement="top end" />;',
+    "const Tip = ({ placement = 'top start' }) => <Tooltip placement={placement} />;",
+    "useOverlayPosition({ placement: 'bottom start' });",
+  ])("React Aria's own placement: %s", async (code) => {
+    expect(await rulesFor(code)).toEqual([]);
+  });
+
+  it.each([
+    'const View = (props) => <i {...props} className="flex" />;',
+    'const View = (props) => <Button {...props} placement="mt-2" />;',
+    'const View = ({ className, ...rest }) => <i className={className} {...rest} />;',
+  ])('a spread that brings no class: %s', async (code) => {
+    expect(await rulesFor(code)).toEqual([]);
+  });
+
+  it('a style that is measured at run time', async () => {
+    expect(await rulesFor('<i style={{ width, left: `${x}px` }} />;')).toEqual([]);
+    expect(await rulesFor('<i style={position.style} />;')).toEqual([]);
+  });
+
+  it('a width of its own on a child of the element that takes the placement', async () => {
+    expect(
+      await rulesFor(`
+        const iconClass = 'w-4 flex-none';
+        const View = ({ placement }) => (
+          <Button placement={placement}><b className={iconClass} /></Button>
         );
       `),
     ).toEqual([]);
@@ -151,6 +185,12 @@ describe('refuses', () => {
     ['a bare opacity', 'opacity-55', restricted],
     ['a thick line', 'border-4', restricted],
     ['a mixed color', 'bg-primary/50', restricted],
+    ['a line in the color of the text', 'border border-t-current', restricted],
+    ['a class that app.css excludes', 'table', unknown],
+    ['a default for a color', 'base:bg-primary', restricted],
+    ['a default for a border', 'base:border', restricted],
+    ['a default for a margin', 'base:mt-2', restricted],
+    ['a default before a state', 'base:hover:w-10', restricted],
     ['an important utility', 'flex!', restricted],
     ['two values for one property', 'p-2 p-4', 'tailwind/no-conflicting-classes'],
     ['a repeated class', 'flex flex', 'tailwind/no-duplicate-classes'],
@@ -165,6 +205,8 @@ describe('refuses', () => {
     "const rowClasses = { wide: { icon: 'p-13' } } as const;",
     'const rowClass = `flex ${otherClass} p-13`;',
     "<Row iconClassName='p-13' />;",
+    "<Row rowClass='p-13' />;",
+    "<Row rowClasses='p-13' />;",
   ])('a wrong class in %s', async (code) => {
     expect(await rulesFor(code)).toContain(unknown);
   });
@@ -181,8 +223,51 @@ describe('refuses', () => {
     '<i className={row} />;',
     "<i className={['flex', wide].join(' ')} />;",
     "function rowClassName() { return 'flex'; }",
+    "const className = 'p-13 card-title'; <i className={className} />;",
+    "const placement = 'h-8 bg-primary'; <Button placement={placement} />;",
+    "const View = ({ className = 'p-13' }) => <i className={className} />;",
+    "const View = ({ rowClass = 'p-13' }) => <i className={rowClass} />;",
+    "let rowClass; rowClass = 'p-13';",
+    "const [rowClass] = useState('p-13');",
+    "createElement('i', { className: 'p-13' });",
+    "<i className={rowClassName('p-13')} />;",
+    "import { rowClass } from './Row';",
   ])('a class name that lint cannot read: %s', async (code) => {
     expect(await rulesFor(code)).toContain('class-names/source');
+  });
+
+  it.each([
+    "import rowStyles from './Row.module.css';",
+    "import './Row.css';",
+    "import('./Row.css');",
+    "export * from './Row.css';",
+  ])('a sheet in a converted file: %s', async (code) => {
+    expect(await rulesFor(code)).toContain('class-names/source');
+  });
+
+  it.each([
+    '<i style={{ padding: 13 }} />;',
+    "<i style={{ width, color: '#f00' }} />;",
+    'const row = { zIndex: 37 }; <i style={row} />;',
+  ])('a style that is known in advance: %s', async (code) => {
+    expect(await rulesFor(code)).toContain('class-names/source');
+  });
+
+  it.each([
+    'const View = (props) => <i {...props} />;',
+    'const View = (props) => <i className="flex" {...props} />;',
+    'const View = ({ wide, ...rest }) => <i className="flex" {...rest} />;',
+  ])('a spread that could bring a class: %s', async (code) => {
+    expect(await rulesFor(code)).toContain('class-names/source');
+  });
+
+  it.each([
+    'const View = ({ placement }) => <i className={`w-10 ${placement}`} />;',
+    "const wideClass = 'max-tablet:w-full'; const View = ({ placement }) => <i className={`${wideClass} ${placement}`} />;",
+    "const sizeClasses = { sm: { icon: 'size-8' } }; const View = ({ size, placement }) => <i className={`${sizeClasses[size].icon} ${placement ?? ''}`} />;",
+    'const View = ({ placement }) => <Button placement={`w-full ${placement}`} />;',
+  ])('a default that a placement could not change: %s', async (code) => {
+    expect(await rulesFor(code)).toContain('class-names/placement-defaults');
   });
 
   it.each(['h-8', 'bg-primary', 'hover:p-2', 'text-12'])(
@@ -194,6 +279,16 @@ describe('refuses', () => {
       expect(await rulesFor(`const rowPlacementClass = '${classes}';`)).toContain(
         'tailwind-placement/no-restricted-classes',
       );
+      expect(
+        await rulesFor(`<a className={buttonClassName('outline', 'md', false, '${classes}')} />;`),
+      ).toContain('tailwind-placement/no-restricted-classes');
+    },
+  );
+
+  it.each(['card-title', 'top mt-2', 'top middle'])(
+    'a placement that is neither ours nor of React Aria: %s',
+    async (classes) => {
+      expect((await rulesFor(`<Button placement="${classes}" />;`)).length).toBeGreaterThan(0);
     },
   );
 
