@@ -15,6 +15,7 @@
  * exactly these files.
  */
 @tailwind utilities source(none);
+@source '../ui/Button.tsx';
 /* Table.css owns this class name until Table is converted. */
 @source not inline('table');
 

@@ -40,7 +40,6 @@
  * gating on it silently took every hover fill away from those people. The
  * `reduce` override is the idiom that gets this right.
  */
-.button,
 .pill,
 .row-item,
 .input {
@@ -53,7 +52,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .button,
   .pill,
   .row-item,
   .input {
