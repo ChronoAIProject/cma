@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ApiError } from '@cma/client';
 import { AuthContextProvider } from '../auth/context';
 import type { AuthState } from '../auth/types';
+import { tabCleanup } from '../tabCleanup';
 import { PUBLIC_PREVIEW, PUBLIC_USER, publicClient } from '../test/public';
 import { createIntent, writeIntent } from './intent';
 import { PublicJourney } from './PublicJourney';
@@ -63,7 +64,7 @@ function open(
   };
   render(
     <StrictMode>
-      <AuthContextProvider provider={provider}>
+      <AuthContextProvider tabCleanup={tabCleanup} provider={provider}>
         <PublicJourney client={client} route={route} onNavigate={vi.fn()} />
       </AuthContextProvider>
     </StrictMode>,
