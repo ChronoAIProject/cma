@@ -1,0 +1,48 @@
+.messages {
+  max-height: min(240px, 30dvh);
+  overflow-y: auto;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: var(--radius-lg);
+  /* An edge that has more behind it is marked. The two covers scroll with the text. */
+  background:
+    linear-gradient(var(--dsw-alias-bg-layer-1) 50%, transparent) top / 100% 24px local no-repeat,
+    linear-gradient(transparent, var(--dsw-alias-bg-layer-1) 50%) bottom / 100% 24px local no-repeat,
+    linear-gradient(var(--dsw-alias-border-l3), transparent) top / 100% 12px no-repeat,
+    linear-gradient(transparent, var(--dsw-alias-border-l3)) bottom / 100% 12px no-repeat,
+    var(--dsw-alias-bg-layer-1);
+  font-size: var(--text-ui);
+  overflow-wrap: anywhere;
+}
+
+.list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.list > li + li {
+  border-top: 1px solid var(--dsw-alias-border-l1);
+}
+
+.list p {
+  margin: var(--space-1) 0;
+}
+
+.list .status,
+.list .reason {
+  color: var(--dsw-alias-label-secondary);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding-block-end: var(--space-1);
+}
+
+.list .actions > p {
+  margin: 0;
+  color: var(--dsw-alias-label-secondary);
+}
