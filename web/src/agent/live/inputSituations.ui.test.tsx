@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BOOTSTRAP_AGENT, bootstrapSandbox } from '../../test/bootstrap';
 import { sandboxFixture } from '../../test/hierarchy';
 import { retrySentence } from '../../vocabulary/limits';
@@ -25,11 +25,14 @@ vi.mock('../transport/recoveryConfig', () => ({
   },
 }));
 
+let opened: Stage | undefined;
 beforeEach(() => {
   sessionStorage.clear();
   build.refusalRecovery = false;
 });
 afterEach(() => {
+  opened?.close();
+  opened = undefined;
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
@@ -43,13 +46,12 @@ const change = {
   remembered: 'After a reload the message still says that it was not sent, and why.',
   keyTaken:
     'The server has another request with this key, so asking again cannot help. The person decides, with a warning.',
-  named: 'What is said about a message stands at that message, also when other text is written.',
   settled: 'The conversation shows the message, so nothing about it stays open.',
   statedTime:
     'The time that the server stated is shown and holds the button, as for other messages.',
   olderProtocol:
     'A message on the older protocol has a key and a record too. It is not lost and not sent twice.',
-  stop: 'Stop never holds the message input. "Interrupt" sends the cancel and the message in one request, whatever became of Stop.',
+  stop: 'Only the first request of a Stop holds the message input. After it, "Interrupt" sends the cancel and the message in one request.',
   removed:
     'A removed message leaves the conversation at once. Today it stays there as "Queued" until a reload if another message waits.',
   notApplied: 'The server refused the removal, so the page says that the message was not removed.',
@@ -1320,7 +1322,7 @@ const situations: Record<string, Situation> = {
       messages: ['First', 'Do this first: Awaiting confirmation'],
       queue: ['Do this first'],
       actions: ['Try again', 'Edit queued message content', 'Remove queued message 1'],
-      status: [interruptionLocked],
+      status: [interruptionLocked, 'The reply is still running.'],
       saved: 'Do this first',
     },
     next: change.unlocked,
@@ -1332,7 +1334,7 @@ const situations: Record<string, Situation> = {
       send: 'Interrupt with message (disabled)',
       messages: ['First', 'Do this first: Awaiting confirmation'],
       actions: ['Try again'],
-      status: [interruptionLocked],
+      status: [interruptionLocked, 'The reply is still running.'],
       saved: 'Do this first',
     },
     sent: ['send "First", key-1', 'stop response 1 and send "Do this first", key-2'],
@@ -1344,7 +1346,7 @@ const situations: Record<string, Situation> = {
       messages: ['First', 'Do this first: Awaiting confirmation'],
       queue: ['Do this first'],
       actions: ['Try again', 'Edit queued message content', 'Remove queued message 1'],
-      status: [interruptionLocked],
+      status: [interruptionLocked, 'The reply is still running.'],
       saved: 'Do this first',
     },
     presses: { 'Try again': ['stop response 1 and send "Do this first", key-2'] },
@@ -1357,7 +1359,7 @@ const situations: Record<string, Situation> = {
       send: 'Interrupt with message (disabled)',
       messages: ['First', 'Do this first: Awaiting confirmation'],
       actions: ['Try again'],
-      status: [interruptionLocked],
+      status: [interruptionLocked, 'The reply is still running.'],
       saved: 'Do this first',
     },
     sent: ['send "First", key-1', 'stop response 1 and send "Do this first", key-2'],
@@ -1368,7 +1370,7 @@ const situations: Record<string, Situation> = {
       send: 'Queue message (disabled)',
       messages: ['First', 'Do this first: Awaiting confirmation'],
       actions: ['Try again'],
-      status: [interruptionLocked],
+      status: [interruptionLocked, 'The reply is still running.'],
       saved: 'Do this first',
     },
     presses: { 'Try again': ['stop response 1 and send "Do this first", key-2'] },
@@ -1384,7 +1386,7 @@ const situations: Record<string, Situation> = {
       send: 'Interrupt with message (disabled)',
       messages: ['First', 'Do this first: Awaiting confirmation'],
       actions: ['Try again'],
-      status: [interruptionLocked],
+      status: [interruptionLocked, 'The reply is still running.'],
       saved: 'Another thought',
     },
     sent: ['send "First", key-1', 'stop response 1 and send "Do this first", key-2'],
@@ -1395,7 +1397,7 @@ const situations: Record<string, Situation> = {
       send: 'Queue message (disabled)',
       messages: ['First', 'Do this first: Awaiting confirmation'],
       actions: ['Try again'],
-      status: [interruptionLocked],
+      status: [interruptionLocked, 'The reply is still running.'],
       saved: 'Another thought',
     },
     presses: { 'Try again': ['stop response 1 and send "Do this first", key-2'] },
@@ -1496,7 +1498,7 @@ const situations: Record<string, Situation> = {
       send: 'Interrupt with message (disabled)',
       messages: ['First', 'Do this first: Awaiting confirmation'],
       actions: ['Try again'],
-      status: [interruptionLocked],
+      status: [interruptionLocked, 'The reply is still running.'],
       saved: 'Do this first',
     },
     sent: ['send "First", key-1', 'stop response 1 and send "Do this first", key-2'],
@@ -1507,7 +1509,7 @@ const situations: Record<string, Situation> = {
       send: 'Queue message (disabled)',
       messages: ['First', 'Do this first: Awaiting confirmation'],
       actions: ['Try again'],
-      status: [interruptionLocked],
+      status: [interruptionLocked, 'The reply is still running.'],
       saved: 'Do this first',
     },
     presses: { 'Try again': ['stop response 1 and send "Do this first", key-2'] },
@@ -1520,7 +1522,7 @@ const situations: Record<string, Situation> = {
       send: 'Interrupt with message (disabled)',
       messages: ['First', 'Do this first: Awaiting confirmation'],
       actions: ['Try again'],
-      status: [interruptionLocked],
+      status: [interruptionLocked, 'The reply is still running.'],
       saved: 'Do this first',
     },
     sent: ['send "First", key-1', 'stop response 1 and send "Do this first", key-2'],
@@ -1531,7 +1533,7 @@ const situations: Record<string, Situation> = {
       send: 'Queue message (disabled)',
       messages: ['First', 'Do this first: Awaiting confirmation'],
       actions: ['Try again'],
-      status: [interruptionLocked],
+      status: [interruptionLocked, 'The reply is still running.'],
       saved: 'Do this first',
     },
     presses: { 'Try again': ['stop response 1 and send "Do this first", key-2'] },
@@ -1571,7 +1573,17 @@ const situations: Record<string, Situation> = {
       await stage.stop();
       await stage.send('Do this first');
     },
-    next: change.stop,
+    sees: { send: 'Stopping response (disabled)', messages: ['First', 'Do this first: Sent'] },
+    sent: ['send "First", key-1', 'stop response 1, key-2', 'send "Do this first", key-3'],
+    received: ['First (running)', 'Do this first (queued)'],
+    another: 'Send message',
+    reloaded: {
+      send: 'Stopping response (disabled)',
+      messages: ['First'],
+      queue: ['Do this first'],
+      actions: ['Edit queued message content', 'Remove queued message 1'],
+    },
+    next: 'keep',
   },
   'Stop has no answer yet, then interrupt and send': {
     arrange: async (stage) => {
@@ -1595,6 +1607,61 @@ const situations: Record<string, Situation> = {
       saved: 'Do this first',
       sends: ['look up key-2'],
     },
+    next: 'keep',
+  },
+  'Stop arrived but its answer was lost, then interrupt and send': {
+    arrange: async (stage) => {
+      await whileRunning(stage);
+      await stage.chooseInterrupt();
+      stage.service.state.stops.push(answerLost);
+      await stage.stop();
+      await stage.send('Do this first');
+    },
+    sees: {
+      box: 'Do this first',
+      send: 'Interrupt with message (disabled)',
+      messages: ['First'],
+      status: ['The reply is still running.'],
+      saved: 'Do this first',
+    },
+    sent: ['send "First", key-1', 'stop response 1, key-2'],
+    received: ['First (running)'],
+    another: 'Interrupt with message (disabled)',
+    reloaded: {
+      box: 'Do this first',
+      send: 'Send message',
+      messages: ['First'],
+      saved: 'Do this first',
+      sends: ['look up key-2'],
+    },
+    next: change.stop,
+  },
+  'Stop never arrived, then interrupt and send': {
+    arrange: async (stage) => {
+      await whileRunning(stage);
+      await stage.chooseInterrupt();
+      stage.service.state.stops.push(neverArrived, neverArrived, neverArrived, neverArrived);
+      await stage.stop();
+      await stage.send('Do this first');
+    },
+    sees: {
+      box: 'Do this first',
+      send: 'Interrupt with message (disabled)',
+      messages: ['First'],
+      status: ['The reply is still running.'],
+      saved: 'Do this first',
+    },
+    sent: ['send "First", key-1', 'stop response 1, key-2'],
+    received: ['First (running)'],
+    another: 'Interrupt with message (disabled)',
+    reloaded: {
+      box: 'Do this first',
+      send: 'Queue message (disabled)',
+      messages: ['First'],
+      status: ['The reply is still running.'],
+      saved: 'Do this first',
+      sends: ['look up key-2'],
+    },
     next: change.stop,
   },
   'interrupt and send never arrived, then Stop': {
@@ -1602,21 +1669,22 @@ const situations: Record<string, Situation> = {
       await interrupted(() => neverArrived)(stage);
       await stage.type('');
       await stage.stop();
+      await stage.wait(60_000);
     },
     sees: {
-      send: 'Stop response',
+      send: 'Stop response (disabled)',
       messages: ['First', 'Do this first: Awaiting confirmation'],
       actions: ['Try again'],
-      status: [interruptionLocked],
+      status: [interruptionLocked, 'The reply is still running.'],
     },
     sent: ['send "First", key-1', 'stop response 1 and send "Do this first", key-2'],
     received: ['First (running)'],
     another: 'Interrupt with message (disabled)',
     reloaded: {
-      send: 'Stop response',
+      send: 'Stop response (disabled)',
       messages: ['First', 'Do this first: Awaiting confirmation'],
       actions: ['Try again'],
-      status: [interruptionLocked],
+      status: [interruptionLocked, 'The reply is still running.'],
     },
     presses: { 'Try again': ['stop response 1 and send "Do this first", key-2'] },
     next: change.unlocked,
@@ -2463,10 +2531,9 @@ describe.each(Object.entries(situations))('%s', (_, situation) => {
 
   async function reach() {
     build.refusalRecovery = situation.refusalRecovery === true;
-    const stage = await openStage(open);
-    onTestFinished(stage.close);
-    await arrange?.(stage);
-    return stage;
+    opened = await openStage(open);
+    await arrange?.(opened);
+    return opened;
   }
 
   it('shows and sends', async () => {
