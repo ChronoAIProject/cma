@@ -2,7 +2,7 @@ import { accountGrant } from '../auth/serviceAuthorization';
 import { useProfileRead } from '../data/profileReads';
 import { signInPath } from '../auth/nyxid';
 import { classifyReturnTarget } from '../auth/returnTarget';
-import { endSignIn } from '../state/signIn';
+import { changeSignIn } from '../state/signIn';
 import { Modal } from '../ui/Modal';
 import { AsyncStatus } from '../ui/AsyncStatus';
 
@@ -57,7 +57,7 @@ export function ServiceAuthorizationDialog({
             href={signInPath(destination.kind === 'reject' ? undefined : destination.target)}
             target="_blank"
             rel="noreferrer"
-            onClick={endSignIn}
+            onClick={() => changeSignIn()}
           >
             Sign in again
           </a>

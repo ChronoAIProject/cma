@@ -27,7 +27,7 @@ import { MAX_LOGIN_URL_BYTES, retryAfterMilliseconds } from '@cma/client';
 import { retainFatherDraftForSignIn } from '../bots/fatherDraft';
 import { handoffGeneration } from '../state/verifiedHandoff';
 import { clearSilentSignInAttempt, recordSilentSignInAttempt } from '../state/authRecovery';
-import { endSignIn } from '../state/signIn';
+import { beginSignIn, confirmSignIn, endSignIn } from '../state/signIn';
 import { publishSignOutNotice } from './signOutNotice';
 
 /** Where the control plane answers questions about the current browser identity. */
@@ -293,6 +293,7 @@ export function createNyxidAuthProvider(): AuthProvider {
       }
 
       clearSilentSignInAttempt();
+      confirmSignIn();
       const displayName = optionalText(body.display_name);
       const email = optionalText(body.email);
       const modelCreditsManagementUrl = optionalText(body.model_credits_management_url);
@@ -319,7 +320,7 @@ export function createNyxidAuthProvider(): AuthProvider {
       // A navigation, not a fetch: the provider needs to run its own redirects
       // and may show a login page, neither of which survives XHR.
       const target = signInPath(returnTo, options);
-      endSignIn();
+      beginSignIn();
       window.location.assign(target);
     },
 
@@ -394,7 +395,7 @@ export function createNyxidAuthProvider(): AuthProvider {
       target.searchParams.set('prompt', 'none');
       // Replace: the anonymous page was never somewhere the person chose to
       // be, so Back should not return to it.
-      endSignIn();
+      beginSignIn();
       try {
         window.location.replace(`${target.pathname}${target.search}`);
         return true;

@@ -1,5 +1,5 @@
 import { connectionUrl, type ConnectionTarget } from '../connections/client';
-import { endSignIn } from '../state/signIn';
+import { endSignIn, expectSignIn } from '../state/signIn';
 import { signInPath } from './nyxid';
 
 type AccountGrant = {
@@ -74,5 +74,7 @@ export async function startServiceAuthorization(
 }
 
 export function navigateToServiceAuthorization(popup: Window, destination: string): void {
+  // The page that confirms the consent offers a sign-in as well.
+  expectSignIn(popup);
   popup.location.replace(destination);
 }

@@ -250,13 +250,24 @@ describe('the marker of the sign-in', () => {
     expect(currentSignIn()).not.toBe(signIn);
   });
 
-  it('changes when a sign-in starts', async () => {
+  it('changes when a sign-in starts, and again when it returns with an account', async () => {
     const assign = vi.fn();
     vi.stubGlobal('location', { ...window.location, assign });
-    const signIn = currentSignIn();
+    const before = currentSignIn();
     await createNyxidAuthProvider().signIn('/agents/a1');
     expect(assign).toHaveBeenCalledOnce();
-    expect(currentSignIn()).not.toBe(signIn);
+    const started = currentSignIn();
+    expect(started).not.toBe(before);
+
+    // The page that the sign-in returns to has none of this page's memory.
+    vi.resetModules();
+    const returned = await import('./nyxid');
+    stubFetch(() => jsonResponse(503, { code: 'identity_unavailable' }));
+    await returned.createNyxidAuthProvider().current();
+    expect(currentSignIn()).toBe(started);
+    stubFetch(() => jsonResponse(200, { authenticated: true, subject: '76fe' }));
+    await returned.createNyxidAuthProvider().current();
+    expect(currentSignIn()).not.toBe(started);
   });
 });
 
