@@ -106,6 +106,9 @@ export function refuse(account: ReadAccount, read: OpenRead, error: RefusalError
       ...ledger.refusals.filter((refusal) => refusal !== known),
       { read, error, asked: now(), pause: 0 },
     ]);
+  // Access can come back with fewer rights, and a list in pages comes back page by page.
+  // What was read before must not appear in the meantime.
+  account.cache.getQueryCache().get(read.queryHash)?.setState({ data: undefined });
 }
 
 /** The server answers the read again. Whatever its refusal took away is asked for again. */
@@ -117,7 +120,7 @@ export function lift(account: ReadAccount, lifted: OpenRead) {
   replace(ledger, others);
   if (!lifted.covers) return;
   const { cache, key } = account;
-  // Access can come back with fewer rights, so what was read before the refusal is not shown.
+  // The same goes for everything that the refusal has hidden.
   void cache.resetQueries({
     queryKey: key,
     predicate: (query) => query.queryHash !== queryHash && isCovered(query.meta?.resource, lifted),
