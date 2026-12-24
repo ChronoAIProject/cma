@@ -109,6 +109,48 @@ it('keeps the value when a refresh fails', async () => {
   });
 });
 
+it('tells a refresh that the user asked for from one that the app does by itself', async () => {
+  const { result } = open(useDetail);
+  await tick();
+  const background = deferred<Bot>();
+  get.mockImplementationOnce(() => background.promise);
+  await tick(60_000);
+  expect(result.current).toMatchObject({ refreshing: true, refreshRequested: false });
+  // The user presses while it runs, and waits for the same request.
+  act(() => void result.current.refresh());
+  expect(result.current).toMatchObject({ refreshing: true, refreshRequested: true });
+  background.resolve(idle);
+  await tick();
+  expect(result.current).toMatchObject({ refreshing: false, refreshRequested: false });
+  expect(get).toHaveBeenCalledTimes(2);
+
+  // Now the app wants to read while the user waits.
+  const asked = deferred<Bot>();
+  get.mockImplementationOnce(() => asked.promise);
+  act(() => void result.current.refresh());
+  await tick(60_000);
+  expect(result.current).toMatchObject({ refreshing: true, refreshRequested: true });
+  asked.resolve(idle);
+  await tick();
+  expect(result.current).toMatchObject({ refreshing: false, refreshRequested: false });
+  expect(get).toHaveBeenCalledTimes(3);
+});
+
+it('does not say of another input, or in another component, that the user asked', async () => {
+  let id = 'b1';
+  const { result, rerender } = open(() => useRead(detail, id));
+  const second = open(useDetail);
+  await tick();
+  get.mockImplementation(() => new Promise(() => undefined));
+  act(() => void result.current.refresh());
+  await tick();
+  expect(result.current).toMatchObject({ refreshRequested: true });
+  expect(second.result.current).toMatchObject({ refreshing: true, refreshRequested: false });
+  id = 'b2';
+  rerender();
+  expect(result.current).toMatchObject({ state: 'loading', refreshRequested: false });
+});
+
 it('reports a failure when nothing was ever read, and recovers by polling', async () => {
   get.mockRejectedValue(failure(503));
   const { result } = open(useDetail);
@@ -204,7 +246,7 @@ it('hides reads while the sign-in is being checked, then reads again', async () 
   rerender();
   expect(result.current.state).toBe('loading');
   await tick(120_000);
-  await expect(result.current.refresh()).resolves.toBe(false);
+  expect(await act(() => result.current.refresh())).toBe(false);
   expect(get).toHaveBeenCalledOnce();
 
   Object.assign(app, { session: undefined, verified: true });
@@ -289,7 +331,7 @@ it('polls as often as the value asks, and not while the tab is hidden', async ()
   await tick();
   expect(result.current).toMatchObject({ state: 'ready', value: { id: 'hidden' } });
   await tick(60_000);
-  await expect(result.current.refresh()).resolves.toBe(false);
+  expect(await act(() => result.current.refresh())).toBe(false);
   expect(get).toHaveBeenCalledTimes(4);
 
   act(() => focusManager.setFocused(true));
@@ -387,7 +429,7 @@ it('reads nothing for a skipped input, and starts when there is something to ask
   const { result, rerender } = open(() => useRead(detail, input));
   await tick(120_000);
   expect(result.current.state).toBe('skipped');
-  await expect(result.current.refresh()).resolves.toBe(false);
+  expect(await act(() => result.current.refresh())).toBe(false);
   expect(get).not.toHaveBeenCalled();
   input = 'b1';
   rerender();

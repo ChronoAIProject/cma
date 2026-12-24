@@ -9,6 +9,7 @@ import { useProblem, type Problem } from './problem';
 import { isRefusal, useRefusals, type RefusalStatus } from './refusals';
 import { skip, type ReadInput, type ReadSpec, type Skip } from './spec';
 import { useIsRecent } from './useIsRecent';
+import { useRequested } from './useRequested';
 
 export type Reading<T> =
   | { readonly state: 'loading' }
@@ -42,6 +43,8 @@ export interface Skipped {
 export interface Refresh {
   /** Read now, or as soon as the server allows it. Resolves to whether a value came back. */
   readonly refresh: () => Promise<boolean>;
+  /** A call of `refresh` is running. What the app reads by itself does not count. */
+  readonly refreshRequested: boolean;
 }
 
 /** The only way for a component to read from the server. */
@@ -81,10 +84,12 @@ export function useRead<Input extends ReadInput, T>(
     [stored, without, isRefused],
   );
 
-  const refusedHash = elsewhere?.queryHash;
+  // Only the refused read can end a refusal.
+  const askedHash = elsewhere?.queryHash ?? queryHash;
+  const { requested: refreshRequested, follow } = useRequested(askedHash);
   const refresh = useCallback(
-    () => askAgain(account, refusedHash ?? queryHash),
-    [account, refusedHash, queryHash],
+    () => follow(askAgain(account, askedHash)),
+    [follow, account, askedHash],
   );
 
   // While another read is refused, this one does not ask, so its last failure is an old one.
@@ -104,11 +109,13 @@ export function useRead<Input extends ReadInput, T>(
               ? 'failed'
               : 'loading';
   return useMemo((): (Reading<T> | Skipped) & Refresh => {
+    const asking = { refresh, refreshRequested };
     if (state === 'refused' && refusal)
-      return { state, status: refusal.status, error: refusal, problem: unanswered, refresh };
+      return { state, status: refusal.status, error: refusal, problem: unanswered, ...asking };
     // `state` says that there is a value. The value itself can be undefined.
-    if (state === 'ready') return { state, value: value as T, fresh, refreshing, problem, refresh };
-    if (state === 'failed' && problem) return { state, refreshing, problem, refresh };
-    return { state: state === 'skipped' ? state : 'loading', refresh };
-  }, [state, refusal, unanswered, value, fresh, refreshing, problem, refresh]);
+    if (state === 'ready')
+      return { state, value: value as T, fresh, refreshing, problem, ...asking };
+    if (state === 'failed' && problem) return { state, refreshing, problem, ...asking };
+    return { state: state === 'skipped' ? state : 'loading', ...asking };
+  }, [state, refusal, unanswered, value, fresh, refreshing, problem, refresh, refreshRequested]);
 }
