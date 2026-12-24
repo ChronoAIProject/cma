@@ -1,6 +1,6 @@
 import type { PageOptions, ReadOptions } from '../api/client';
 import type { ProfileReference, ResourcePage } from '../api/types';
-import type { ProfileKind } from '../routing/routes';
+import type { ProfileKind } from '@cma/client';
 import type { ResolvedProfileRevision } from '../profiles/marketplace/client';
 
 export type ProfileSource = 'own' | 'public' | 'default';
