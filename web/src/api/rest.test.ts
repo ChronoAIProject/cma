@@ -12,7 +12,7 @@ import {
   wireRevision,
   wireSandboxUsage,
 } from '../test/rest';
-import { CreatedResourceReadError, createRestWebClient } from './rest';
+import { createRestWebClient } from './rest';
 import { WorkspaceReadUnavailable } from './rest/workspaceRead';
 import { profileFailure } from '../profiles/failure';
 
@@ -379,20 +379,6 @@ describe('public REST web binding', () => {
     expect(await client.readSandboxEvents('sandbox-1', { cursor: 1 })).toEqual([
       { sandboxId: 'sandbox-1', seq: 2, appendedAt: NOW, kind: { type: 'revived' } },
     ]);
-  });
-
-  it('preserves an admitted Workspace identity if its detail read fails', async () => {
-    const test = restTransport();
-    const client = createRestWebClient(test.sdk);
-    test.reply(WIRE_WORKSPACE, 201);
-    test.reply({ status: 404, code: 'not_found', detail: 'Read projection is unavailable' }, 404);
-    const result = await client
-      .createInlineWorkspace('sandbox-1', { source: { type: 'empty' } }, options)
-      .catch((error: unknown) => error);
-    expect(result).toBeInstanceOf(CreatedResourceReadError);
-    expect(result).toMatchObject({ resourceId: 'workspace-1', cause: expect.any(ApiError) });
-    expect(profileFailure(result).uncertain).toBe(true);
-    expect(test.fetch).toHaveBeenCalledTimes(2);
   });
 
   it.each(['pauseSandbox', 'reviveSandbox'] as const)(

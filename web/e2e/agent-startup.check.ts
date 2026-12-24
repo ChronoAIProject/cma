@@ -175,7 +175,7 @@ for (const status of ['paused', 'reviving'] as const) {
 }
 
 for (const kind of ['workspace'] as const) {
-  test(`LOCAL active ${kind} creation retries one command and reloads without manual revival`, async ({
+  test(`LOCAL active ${kind} creation looks for a lost result and reloads without manual revival`, async ({
     page,
     baseURL,
   }, info) => {
@@ -190,13 +190,12 @@ for (const kind of ['workspace'] as const) {
     await page.getByRole('menuitem', { name: `New ${kind}`, exact: true }).click();
     const dialog = page.getByRole('dialog', { name: `New ${kind}`, exact: true });
     await dialog.getByRole('button', { name: `Create ${kind}`, exact: true }).click();
-    await expect(dialog.getByRole('button', { name: 'Retry creation', exact: true })).toBeEnabled();
+    const check = dialog.getByRole('button', { name: 'Check status: New Workspace', exact: true });
+    await expect(check).toBeEnabled();
     expect(boundary.writes).toHaveLength(1);
     await captureLayouts(page, info, 'unsettled-creation');
-    await dialog.getByRole('button', { name: 'Retry creation', exact: true }).click();
+    await check.click();
     await expect(dialog).toHaveCount(0);
-    expect(boundary.writes).toHaveLength(2);
-    expect(boundary.writes[1]).toEqual(boundary.writes[0]);
     expect(boundary.writes[0]?.key).toBeTruthy();
     expect(boundary.writes[0]?.body).toEqual({ source: { type: 'empty' }, name: 'workspace' });
     await page.reload();
@@ -207,7 +206,8 @@ for (const kind of ['workspace'] as const) {
       }),
     ).toBeVisible();
     await captureLayouts(page, info, 'accepted-reload');
-    expect(boundary.writes).toHaveLength(2);
+    // Checking the status looks for the Workspace. It sends nothing.
+    expect(boundary.writes).toHaveLength(1);
     expect(boundary.writes.some((write) => write.path.endsWith('/revive'))).toBe(false);
     expect(boundary.unexpected).toEqual([]);
     expect(boundary.errors).toEqual([]);
@@ -217,7 +217,7 @@ for (const kind of ['workspace'] as const) {
         boundary: 'built_browser_public_http',
         status: 'active',
         kind,
-        writes: 2,
+        writes: 1,
         commands: 1,
         captures: 12,
       }),

@@ -29,6 +29,7 @@ function Environment({
   return (
     <CmaClientProvider client={client} profiles={referenceClient()}>
       <SandboxSections
+        onWorkspaceCreated={vi.fn()}
         client={client}
         sandbox={{ ...sandboxFixture(), revision }}
         owner="owner"

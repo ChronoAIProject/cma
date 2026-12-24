@@ -23,10 +23,9 @@ export function CreationFlow({
   if (request.kind === 'new_workspace')
     return (
       <InlineWorkspaceCard
-        client={client}
         sandboxId={request.sandboxId}
         onClose={onClose}
-        onCreated={(workspace) => onCreated({ kind: 'sandbox', sandboxId: workspace.sandboxId })}
+        onCreated={() => onCreated({ kind: 'sandbox', sandboxId: request.sandboxId })}
       />
     );
   return (

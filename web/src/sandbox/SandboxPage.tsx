@@ -95,6 +95,7 @@ export function SandboxPage({
   const runtimeReads = useReadRuntime();
   const authority = useResourceAuthority();
   const [retry, setRetry] = useState(0);
+  const refresh = () => setRetry((value) => value + 1);
   const pollScope = useMemo(
     () => ({ client, sandboxId, viewerId, epoch: authority.epoch, subject: authority.subject }),
     [client, sandboxId, viewerId, authority.epoch, authority.subject],
@@ -468,6 +469,7 @@ export function SandboxPage({
           progressRef={progress}
           workspacesRef={workspaces}
           onSelect={selectTab}
+          onWorkspaceCreated={refresh}
           onAction={onAction}
           onNavigate={onNavigate}
           onAlwaysOnChange={ownerView ? changeAlwaysOn : undefined}
@@ -499,7 +501,7 @@ export function SandboxPage({
             stale={stale}
             lifecycle={sandbox.lifecycle}
             disabled={busy || needsConnections}
-            onAccepted={() => setRetry((value) => value + 1)}
+            onAccepted={refresh}
           />
         ) : null}
         {client.resourceViews === undefined ? null : (

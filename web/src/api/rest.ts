@@ -30,20 +30,6 @@ import { agentHistoryClient } from './rest/agentHistory';
 import { BusinessReadError, readBusinessProblem } from './rest/businessReadProblem';
 import { readWorkspaceDetail } from './rest/workspaceRead';
 
-/** The write succeeded; a failed detail read must not release its command key. */
-export class CreatedResourceReadError extends Error {
-  constructor(
-    readonly resourceId: string,
-    cause: unknown,
-  ) {
-    super(
-      'Workspace created, but its details could not be loaded. Retry to load the existing Workspace.',
-      { cause },
-    );
-    this.name = 'CreatedResourceReadError';
-  }
-}
-
 /** One public SDK transport, with explicit wire-to-view conversion at the boundary. */
 export function createRestWebClient(sdk: Cma, transport?: AgentTransportOptions): CmaWebClient {
   const computer = computerClient(sdk);
@@ -265,18 +251,8 @@ export function createRestWebClient(sdk: Cma, transport?: AgentTransportOptions)
     },
     replayAgent: (id, options) => sdk.agui.replay(id, options),
     runAgent: (request, options) => sdk.agui.run(request, options),
-    createInlineWorkspace: async (
-      sandboxId: string,
-      input: CreateInlineWorkspaceInput,
-      options,
-    ) => {
-      const created = await sdk.workspaces.createInline(sandboxId, input, options);
-      try {
-        return workspaceDetail(await sdk.workspaces.read(created.id, { signal: options.signal }));
-      } catch (cause) {
-        throw new CreatedResourceReadError(created.id, cause);
-      }
-    },
+    createInlineWorkspace: (sandboxId, input, options) =>
+      sdk.workspaces.createInline(sandboxId, input, options),
     pauseSandbox: async (id, options) => (await sdk.sandboxes.pause(id, options)).revision,
     reviveSandbox: async (id, options) => (await sdk.sandboxes.revive(id, options)).revision,
     setSandboxAlwaysOn: async (id, alwaysOn, expectedRevision, options) => {

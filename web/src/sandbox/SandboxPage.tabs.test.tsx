@@ -102,6 +102,7 @@ it('keeps Skills pending when a new Workspace supersedes a retained empty list',
   const draw = (detail: SandboxDetail) => (
     <CmaClientProvider client={client}>
       <SandboxSections
+        onWorkspaceCreated={vi.fn()}
         client={client}
         sandbox={detail}
         owner="owner"
@@ -176,6 +177,7 @@ it.each([
   render(
     <CmaClientProvider client={client}>
       <SandboxSections
+        onWorkspaceCreated={vi.fn()}
         client={client}
         sandbox={{ ...sandboxFixture(), owner: 'owner', nyxidServices: [] }}
         owner="owner"

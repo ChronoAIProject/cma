@@ -335,7 +335,7 @@ export interface CmaWebClient {
     sandboxId: string,
     input: CreateInlineWorkspaceInput,
     options: CommandOptions,
-  ): Promise<WorkspaceDetail>;
+  ): Promise<{ readonly id: string }>;
   pauseSandbox(id: string, options: CommandOptions): Promise<number>;
   reviveSandbox(id: string, options: CommandOptions): Promise<number>;
   setSandboxAlwaysOn(

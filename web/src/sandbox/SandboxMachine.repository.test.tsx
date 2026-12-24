@@ -23,6 +23,7 @@ it('shows the empty Workspace guidance after the list is confirmed', () => {
   const empty = { ...sandbox, workspaces: [] };
   const draw = (detail: typeof sandbox, loaded: boolean) => (
     <SandboxWorkspaces
+      onWorkspaceCreated={vi.fn()}
       sandbox={detail}
       contents={loaded ? { workspaces: [], agents: [], failed: false } : undefined}
       permissions={permissions}
@@ -52,6 +53,7 @@ it('announces a failed workspace list once while keeping each unresolved row vis
   const onRetry = vi.fn();
   render(
     <SandboxWorkspaces
+      onWorkspaceCreated={vi.fn()}
       sandbox={{
         ...sandbox,
         workspaces: [...sandbox.workspaces, { ...workspaceFixture(), id: 'wks_other' }],
@@ -105,6 +107,7 @@ it('keeps resource reads and repository snapshot facts on Machine without exposi
           busy={false}
           directories={
             <SandboxWorkspaces
+              onWorkspaceCreated={vi.fn()}
               sandbox={sandbox}
               contents={contents}
               permissions={permissions}
@@ -180,6 +183,7 @@ it.each([
   ];
   render(
     <SandboxWorkspaces
+      onWorkspaceCreated={vi.fn()}
       sandbox={sandboxFixture()}
       contents={{ workspaces, agents: [], failed: false }}
       permissions={permissions}
@@ -203,6 +207,7 @@ it('keeps encoded internal references out of repository details', () => {
   const workspaces = [{ ...workspaceFixture(), source: { type: 'git_repository' as const, url } }];
   render(
     <SandboxWorkspaces
+      onWorkspaceCreated={vi.fn()}
       sandbox={sandboxFixture()}
       contents={{ workspaces, agents: [], failed: false }}
       permissions={permissions}

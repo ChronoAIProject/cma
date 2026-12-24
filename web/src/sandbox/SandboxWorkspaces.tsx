@@ -4,12 +4,15 @@ import type { SandboxDetail } from '../api/types';
 import type { Ref } from 'react';
 import type { AppRoute } from '../routing/routes';
 import type { TreeAction, TreePermissions } from '../shell/Tree';
+import { useCommand } from '../data/command/useCommand';
+import { createWorkspace } from '../data/workspaces/create';
 import { ResourceLink } from '../resources/ResourceLink';
 import type { SandboxContents } from '../resources/retainedOwnerViews';
 import { SandboxChildBadge } from './SandboxChildBadge';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
+import { CommandFeedback } from '../ui/CommandFeedback';
 import { ListRow } from '../ui/ListRow';
 import { IconFolderOpenOutline16, IconPlusOutline16 } from '../ui/icons';
 import { Skeleton } from '../ui/Skeleton';
@@ -29,6 +32,7 @@ export function SandboxWorkspaces({
   permissions,
   createReason,
   onRetry,
+  onWorkspaceCreated,
   onAction,
   onNavigate,
   headingRef,
@@ -39,10 +43,13 @@ export function SandboxWorkspaces({
   /** Why no Workspace or Agent can start in this Sandbox now, if one cannot. */
   readonly createReason?: string;
   readonly onRetry: () => void;
+  readonly onWorkspaceCreated: () => void;
   readonly onAction: (action: TreeAction) => void;
   readonly onNavigate: (route: AppRoute) => void;
   readonly headingRef?: Ref<HTMLHeadingElement>;
 }) {
+  // The dialog can close before the answer is known. The question stays with the list.
+  const create = useCommand(createWorkspace, sandbox.id, onWorkspaceCreated);
   const workspaces = contents?.workspaces ?? [];
   const unresolved = missingWorkspaceDetails(sandbox, workspaces);
   const pending = !contents?.failed && (contents === undefined || unresolved.length > 0);
@@ -71,6 +78,7 @@ export function SandboxWorkspaces({
           </Button>
         ) : null}
       </div>
+      <CommandFeedback command={create} />
       {!sandboxChildrenReadable(sandbox) ? (
         <p>
           {['retiring', 'retired'].includes(sandbox.status)
