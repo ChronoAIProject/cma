@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react';
 import { retryFloor } from '../authorizedRetry';
 import type { ReadAccount } from './account';
 import type { OpenRead } from './refusals';
+import { waitKey } from './request';
 
 /** The latest attempt failed for a reason that says nothing about access. */
 export interface Problem {
@@ -17,16 +18,19 @@ const offline = new TransportError('The browser has no connection.');
 /** Why the latest attempt brought no answer. Missing while the attempts can still succeed. */
 export function useProblem(
   { cache }: ReadAccount,
-  { queryHash, endpoint }: Pick<OpenRead, 'queryHash' | 'endpoint'>,
+  read: OpenRead,
   query: Pick<UseBaseQueryResult, 'error' | 'failureReason' | 'fetchStatus' | 'status'>,
 ): Problem | undefined {
+  const { queryHash } = read;
   const { error: final, fetchStatus, status } = query;
   // Looking at it makes the page render as soon as an attempt fails and the server states a time.
   void query.failureReason;
   const idle = fetchStatus === 'idle';
-  // Another input can make the endpoint wait. That concerns this read only once it asks too.
+  // Another input can cause the wait. That concerns this read only once it asks too.
   const floor =
-    retryFloor(cache, queryHash) ?? (idle && !final ? undefined : retryFloor(cache, endpoint));
+    idle && !final
+      ? undefined
+      : (retryFloor(cache, waitKey(read)) ?? retryFloor(cache, read.endpoint));
   const unsent = fetchStatus === 'paused' && !onlineManager.isOnline() ? offline : undefined;
   const latest = final ?? floor?.stated ?? unsent;
 

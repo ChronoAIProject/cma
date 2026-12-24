@@ -4,6 +4,7 @@ import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import type { ReadAccount } from './account';
 import { elapsed, now, type Moment } from './clock';
 import { askAgain } from './askAgain';
+import type { Answer } from './request';
 import type { IsRefused, Resource } from './spec';
 
 const refusalStatuses = [401, 403, 404, 410] as const;
@@ -33,8 +34,9 @@ export interface OpenReadOf<T> extends OpenRead {
   readonly rows: ((value: T, isRefused: IsRefused) => void) | undefined;
 }
 
-export const metaOf = ({ resource, rows }: OpenReadOf<never>): QueryMeta => ({
+export const metaOf = ({ resource, covers, rows }: OpenReadOf<never>): QueryMeta => ({
   resource,
+  covers,
   hasRows: rows !== undefined,
 });
 
@@ -50,11 +52,14 @@ interface Refusal {
 
 const firstPause = 10_000;
 const longestPause = 300_000;
+/** A page asks for a resource and its parts at the same time. */
+const justNow = 5_000;
 
 declare module '@tanstack/react-query' {
   interface Register {
     queryMeta: {
       readonly resource?: Resource;
+      readonly covers?: boolean;
       /** The value names resources that other reads can find to be refused. */
       readonly hasRows?: boolean;
     };
@@ -97,11 +102,12 @@ function isWithin(place: Place, resource: Place) {
   return kind !== undefined && place[kind] === resource[kind];
 }
 
+const isSame = (place: Place, resource: Place) =>
+  kindOf(place) === kindOf(resource) && isWithin(place, resource);
+
 /** Whether a refusal of the read hides the resource. */
-function isCovered(resource: Resource | undefined, { covers, resource: refused }: OpenRead) {
-  if (!covers || !resource || !refused) return false;
-  return kindOf(resource) === kindOf(refused) && isWithin(resource, refused);
-}
+const isCovered = (resource: Resource | undefined, { covers, resource: refused }: OpenRead) =>
+  covers && resource !== undefined && refused !== undefined && isSame(resource, refused);
 
 export function refuse(account: ReadAccount, read: OpenRead, error: RefusalError) {
   const { cache, key } = account;
@@ -120,7 +126,23 @@ export function refuse(account: ReadAccount, read: OpenRead, error: RefusalError
   cache.getQueryCache().get(read.queryHash)?.setState({ data: undefined });
 
   const { covers, resource } = read;
-  if (!covers || !resource || !['sandbox', 'workspace'].includes(kindOf(resource) ?? '')) return;
+  if (!resource) return;
+  if (!covers) {
+    // The part may be refused because the whole resource is. Ask, unless that was just confirmed.
+    void cache.invalidateQueries(
+      {
+        queryKey: key,
+        predicate: ({ meta, state }) => {
+          const { at } = (state.data as Answer<unknown> | undefined) ?? {};
+          const whole = meta?.covers && meta.resource;
+          return !!whole && isSame(whole, resource) && !!at && elapsed(at) > justNow;
+        },
+      },
+      { cancelRefetch: false },
+    );
+    return;
+  }
+  if (!['sandbox', 'workspace'].includes(kindOf(resource) ?? '')) return;
   // What lies inside can be granted by itself, or it was visible only through this resource.
   // Only the server knows, so ask again about all of it. A list can name some of it too.
   void cache.invalidateQueries({

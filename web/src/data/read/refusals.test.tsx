@@ -60,6 +60,12 @@ const workspaceOf = defineRead({
   about: (path) => ({ workspace: agentAt(path).workspace, sandbox: agentAt(path).sandbox }),
 });
 const agentOf = defineRead({ ...readsPart('agent'), name: 'test.agent', about: agentAt });
+const accessOf = defineRead({
+  ...readsPart('access'),
+  name: 'test.access',
+  about: agentAt,
+  expires: { after: 55_000 },
+});
 const agents = defineRead({
   ...all,
   name: 'test.agents',
@@ -384,24 +390,56 @@ it('keeps an Agent that is shared without its Sandbox', async () => {
   expect(list).toHaveBeenCalledTimes(2);
 });
 
-it('hides at once what was visible only through a refused resource', async () => {
+it('keeps an Agent in a refused Sandbox unconfirmed while the server cannot answer', async () => {
+  list.mockResolvedValue(['s1/w1/a1', 's2/w2/a2']);
+  const { result } = open(() => ({ ...useHierarchy(), access: useRead(accessOf, 's1/w1/a1') }));
+  await tick();
+  owner.mockImplementation(async (asked) => {
+    throw failure(asked.startsWith('sandbox') ? 404 : 503);
+  });
+  act(() => void result.current.sandbox.refresh());
+  await tick();
+  const unconfirmed = { state: 'ready', value: 'me', fresh: false };
+  expect(result.current).toMatchObject({
+    sandbox: { state: 'refused', status: 404 },
+    agent: unconfirmed,
+    access: unconfirmed,
+    list: { value: ['s1/w1/a1', 's2/w2/a2'] },
+  });
+  await tick(54_000);
+  expect(result.current).toMatchObject({ agent: unconfirmed, access: unconfirmed });
+
+  // Nobody has confirmed the access for too long. The details have no such limit.
+  await tick(1_000);
+  expect(result.current.access).toMatchObject({ state: 'failed' });
+  expect(result.current.agent).toMatchObject(unconfirmed);
+  expect(result.current.elsewhere).toMatchObject({ state: 'ready' });
+});
+
+it('hides an Agent that was visible only through a refused Sandbox', async () => {
   list.mockResolvedValue(['s1/w1/a1', 's2/w2/a2']);
   const { result } = open(useHierarchy);
   await tick();
-  owner.mockImplementation(async (asked) => {
-    if (asked.includes('s1/')) throw failure(403);
-    return 'me';
-  });
+  const answer = deferred<string>();
+  owner.mockImplementation((asked) =>
+    asked.startsWith('agent') ? answer.promise : Promise.reject(failure(404)),
+  );
   act(() => void result.current.sandbox.refresh());
   await tick();
   expect(result.current).toMatchObject({
     sandbox: { state: 'refused' },
     workspace: { state: 'refused' },
-    agent: { state: 'refused' },
+    agent: { state: 'ready', fresh: false },
+  });
+  answer.reject(failure(404));
+  await tick();
+  expect(result.current).toMatchObject({
+    agent: { state: 'refused', status: 404 },
     elsewhere: { state: 'ready' },
     list: { value: ['s2/w2/a2'] },
   });
-  expect(owner.mock.calls.length).toBeLessThanOrEqual(8);
+  expect(calls('sandbox s1/w1/a1')).toBe(2);
+  expect(calls('agent s1/w1/a1')).toBeLessThanOrEqual(3);
 });
 
 it('does not touch what is around a refused resource', async () => {
@@ -442,6 +480,40 @@ it('refuses only the part when a part of a resource is refused', async () => {
   await tick();
   expect(result.current.part).toMatchObject({ state: 'ready', value: 'part' });
   expect([get, owner, list].map(({ mock }) => mock.calls.length)).toEqual([1, 1, 1]);
+});
+
+it('checks the resource when one of its parts is refused, unless that was just confirmed', async () => {
+  let opened = false;
+  part.mockRejectedValue(failure(403));
+  const view = open(() => ({
+    ...useEverything(),
+    part: useRead(partOf, opened ? 'b1' : 'b9'),
+  }));
+  await tick();
+  opened = true;
+  view.rerender();
+  await tick();
+  expect(view.result.current.part.state).toBe('refused');
+  expect([get, owner, list].map(({ mock }) => mock.calls.length)).toEqual([1, 1, 1]);
+
+  part.mockResolvedValue('part');
+  act(() => void view.result.current.part.refresh());
+  await tick(10_000);
+  part.mockRejectedValue(failure(403));
+  get.mockRejectedValue(failure(404));
+  act(() => void view.result.current.part.refresh());
+  await tick();
+  expect(view.result.current).toMatchObject({
+    detail: { state: 'refused', status: 404 },
+    owner: { state: 'refused', status: 404 },
+    list: { value: ['b2'] },
+  });
+  expect([get, owner, list].map(({ mock }) => mock.calls.length)).toEqual([2, 2, 1]);
+
+  // The part stays refused, but that is not news.
+  act(() => void view.result.current.part.refresh());
+  await tick(60_000);
+  expect(get).toHaveBeenCalledTimes(2);
 });
 
 it('hides a part with its resource, and reads it anew when access returns', async () => {
