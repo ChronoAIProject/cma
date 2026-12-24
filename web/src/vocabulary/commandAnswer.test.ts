@@ -1,5 +1,6 @@
 import {
   ApiError,
+  CmaError,
   CredentialError,
   ProtocolError,
   TransportError,
@@ -8,7 +9,14 @@ import {
 import { expect, it } from 'vitest';
 import { FundingDispatchDenied } from '../data/fundingDispatchDenied';
 import { fundingRefusal } from '../test/sandboxFunding';
-import { commandAnswer, type CommandAnswer } from './commandAnswer';
+import { commandAnswer, endedWithError, type CommandAnswer } from './commandAnswer';
+
+/** The check of the account names its errors like this. It runs before the request. */
+class AccountCheckFailed extends CmaError {
+  constructor(name: 'AccountChanged' | 'AccountUnconfirmed') {
+    super(name, 'The account check failed');
+  }
+}
 
 const problem = (status: number, code?: string) => new ApiError(status, 'Problem', code);
 
@@ -29,11 +37,17 @@ const rows: readonly Row[] = [
     problem(422),
     problem(409, 'agent_command_not_admissible'),
     problem(409, 'agent_not_ready'),
+    problem(409, 'bot_conflict'),
     problem(409, 'queued_input_not_admitted'),
     problem(409, 'queued_response_cancellation_not_admitted'),
     problem(409, 'response_control_not_admitted'),
     problem(409, 'response_interrupt_not_admitted'),
     problem(409, 'sandbox_not_ready'),
+    problem(409, 'share_recipient_unavailable'),
+    problem(409, 'trigger_draft_changed'),
+    problem(409, 'trigger_not_published'),
+    problem(409, 'trigger_retired'),
+    problem(409, 'unsafe_interactive_share'),
     problem(409, 'workspace_name_conflict'),
     problem(429, 'agent_limit_reached'),
     problem(429, 'sandbox_limit_reached'),
@@ -53,6 +67,8 @@ const rows: readonly Row[] = [
     problem(422, 'model_mismatch'),
     problem(429, 'rate_limited'),
     // The browser never sent it.
+    new AccountCheckFailed('AccountChanged'),
+    new AccountCheckFailed('AccountUnconfirmed'),
     new CredentialError('missing'),
     new FundingDispatchDenied(),
     new ValidationError('invalid'),
@@ -97,4 +113,20 @@ const cases = rows.map(([error, none, unanswered]) => {
 it.each(cases)('$title is $none, and $unanswered after a lost answer', (row) => {
   expect(commandAnswer(row.error, 'none')).toBe(row.none);
   expect(commandAnswer(row.error, 'unanswered')).toBe(row.unanswered);
+});
+
+it.each([
+  { error: problem(503, 'hierarchy_service_unavailable'), ended: true },
+  { error: problem(500, 'internal_error'), ended: true },
+  // Its server never reached the command.
+  { error: problem(503, 'agent_owner_unavailable'), ended: false },
+  { error: problem(503, 'store_failed'), ended: false },
+  { error: problem(504), ended: false },
+  { error: fundingRefusal(503), ended: false },
+  // Nothing happened, or the key still tells.
+  { error: problem(503, 'admission_paused'), ended: false },
+  { error: problem(409, 'idempotency_in_flight'), ended: false },
+  { error: new TransportError('offline'), ended: false },
+])('$error.status $error.code ended with an error: $ended', ({ error, ended }) => {
+  expect(endedWithError(error)).toBe(ended);
 });
