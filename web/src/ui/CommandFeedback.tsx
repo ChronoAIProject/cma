@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Alert } from './Alert';
-import { focusWhenUnclaimed } from './focusWhenUnclaimed';
+import { focusLostToDocument } from './focus';
+import { recoverFocus } from './plate';
 import { RetryButton } from './RetryButton';
 
 type Feedback = { readonly subject: string } & (
@@ -17,6 +18,11 @@ type Feedback = { readonly subject: string } & (
       readonly repeat?: () => void;
     }
 );
+
+/** The message takes the focus if the button that led to it is gone. */
+function takeLostFocus(message: HTMLElement | null) {
+  if (focusLostToDocument()) recoverFocus(message);
+}
 
 /**
  * The one way to say what became of a command. It keeps two failures apart. After a refusal
@@ -37,9 +43,9 @@ export function CommandFeedback({
   const tones = { done: 'success', refused: 'error', uncertain: 'warning' } as const;
   return (
     <Alert
-      // Each state is a new announcement. It takes the focus if the button that led to it is gone.
+      // Each state is a new announcement.
       key={command.state}
-      ref={old && command.state === 'uncertain' ? undefined : focusWhenUnclaimed}
+      ref={old && command.state === 'uncertain' ? undefined : takeLostFocus}
       tabIndex={-1}
       tone={tones[command.state]}
       placement={placement}
