@@ -22,6 +22,12 @@ pub struct AgentFacts {
 }
 
 impl AgentFacts {
+    /// Whether an Agent that was replaced in a share still holds it: its
+    /// record remains and its work has not finished.
+    pub fn holds_handover(&self) -> bool {
+        self.presence != AgentPresence::Deleted && self.turn_open
+    }
+
     pub fn of(agent: &Agent) -> Self {
         Self {
             owner: agent.owner.clone(),

@@ -3,7 +3,10 @@
 use super::tests::grant;
 use super::*;
 use crate::store::guild_shares::{ready, MongoGuildShareStore};
-use layer2_core::guild_shares::{GuildShare, GuildShareState, GuildShareStore as _};
+use layer2_core::guild_shares::{
+    launch::{GuildLaunchUse, GuildLaunchUseStore as _},
+    GuildShare, GuildShareState, GuildShareStore as _,
+};
 use mongodb::{
     options::{ClientOptions, Credential},
     Client,
@@ -111,6 +114,27 @@ pub(in crate::store) async fn verify_runtime() {
         .unwrap()
         .unwrap();
     assert_eq!(revoked.state, GuildLaunchGrantState::Ended);
+
+    // What a launch adds under the same role: its use records, and the grant
+    // read with the server's clock inside the command store's transaction.
+    let uses = MongoGuildLaunchUseStore::handles(&served);
+    let refused = GuildLaunchUse::refused(&cancelled, Some(&revoked), "run-1", "refused", &now);
+    assert_eq!(uses.refuse(&refused).await, Ok(refused.clone()));
+    assert_eq!(
+        uses.for_key(&share.share_id, "run-1").await,
+        Ok(Some(refused))
+    );
+    assert_eq!(uses.open(&share.share_id).await, Ok(None));
+    let mut session = served.client().start_session().await.unwrap();
+    session.start_transaction().await.unwrap();
+    let read = start::grant_now(&served, revoked.grant_id.as_str(), &mut session)
+        .await
+        .ok()
+        .flatten();
+    session.commit_transaction().await.unwrap();
+    let (read, clock) = read.expect("the role reads a grant and the clock in a transaction");
+    assert_eq!(read, revoked);
+    assert!(layer2_core::seconds_from_rfc3339(&clock).is_some());
 
     // Take the role's grant on the collection away: the store is refused and
     // serving would be too, while the clock still reads.

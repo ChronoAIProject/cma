@@ -1,14 +1,21 @@
 //! An owner's time-limited permission for Guild to start their shared Agent.
 //!
 //! Each grant is a new record with a new id, bound to the share exactly as it
-//! stood when the owner decided. It only ever moves from active to ended, and
-//! nothing in this module starts work.
+//! stood when the owner decided. It only ever moves from active to ended.
+//! Work starts under it only as a message in the Agent's own command queue,
+//! and is counted where that message takes its turn.
+mod admission;
+mod authorizer;
 mod model;
 mod service;
+mod start;
 mod store;
+mod uses;
 
 pub use super::GuildShareError;
-pub use crate::ids::GuildLaunchGrantId;
+pub use crate::ids::{GuildLaunchGrantId, GuildLaunchUseId};
+pub use admission::{refusal, GuildLaunchService, GuildLaunchStartError};
+pub use authorizer::GuildLaunchCommandAuthorizer;
 pub use model::{
     GuildLaunchAccess, GuildLaunchEnd, GuildLaunchEndPhase, GuildLaunchEndReason, GuildLaunchGrant,
     GuildLaunchGrantState, GuildLaunchUsage, MAX_GRANT_SECONDS,
@@ -16,9 +23,15 @@ pub use model::{
 pub use service::{
     GuildLaunchGrantRequest, GuildLaunchGrantService, GuildLaunchGrantView, GuildLaunchPolicy,
 };
+pub use start::{GuildLaunchAdmission, GuildLaunchLimits, GuildLaunchStartRefusal};
 #[cfg(any(test, feature = "test-support"))]
 pub use store::InMemoryGuildLaunchGrantStore;
 pub use store::{GuildLaunchGrantInsert, GuildLaunchGrantStore};
+#[cfg(any(test, feature = "test-support"))]
+pub use uses::InMemoryGuildLaunchUseStore;
+pub use uses::{
+    valid_use_key, GuildLaunchUse, GuildLaunchUseState, GuildLaunchUseStore, MAX_USE_KEY_BYTES,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum GuildLaunchError {
@@ -50,5 +63,7 @@ impl GuildLaunchError {
     }
 }
 
+#[cfg(test)]
+mod start_tests;
 #[cfg(test)]
 mod tests;

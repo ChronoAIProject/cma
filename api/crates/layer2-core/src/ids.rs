@@ -117,6 +117,11 @@ generated_id!(
     "Identifier of one owner decision to let Guild start a shared Agent."
 );
 generated_id!(
+    GuildLaunchUseId,
+    "glu_",
+    "Identifier of one attempt by Guild to start a shared Agent."
+);
+generated_id!(
     ServiceHandoffId,
     "hnd_",
     "Identifier of a service-connection handoff."

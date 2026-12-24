@@ -26,6 +26,8 @@ enum CustodyUse {
 mod authority;
 #[path = "admission_direct.rs"]
 mod direct;
+#[path = "admission_guild_launch.rs"]
+mod guild_launch;
 #[path = "admission_ownership.rs"]
 mod ownership;
 #[path = "admission_prepare.rs"]
@@ -346,6 +348,7 @@ impl AgentCommandService {
                             may_refresh,
                             sandbox_fence,
                             retained_append,
+                            guild_launch: None,
                         },
                         &mut deferred_refusal,
                     )

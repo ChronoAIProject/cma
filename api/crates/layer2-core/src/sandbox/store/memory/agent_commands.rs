@@ -354,6 +354,11 @@ pub(super) fn reserve(
     request: &CommandReservation,
 ) -> Result<CommandReservationResult, CommandLedgerError> {
     request.require_current_authority()?;
+    // Only the launch grant's own admission, which this store does not
+    // offer, may reserve a command under a grant.
+    if request.envelope.has_guild_launch_authority() {
+        return Err(CommandLedgerError::NotAdmissible);
+    }
     super::bindings::require_conversation_authority(state, request.binding.as_ref())
         .map_err(|_| CommandLedgerError::Conflict)?;
     if let Some(proof) = &request.envelope.continuation {

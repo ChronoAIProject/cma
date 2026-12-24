@@ -316,6 +316,13 @@ async fn apply_once(
     if loaded.waiting >= u64::from(reservation.queue_capacity) || loaded.command_id_exists {
         return Err(DirectError::Fallback);
     }
+    // A turn begun for Guild takes no Steer; the full reservation refuses it.
+    if super::steers_guild_turn(store, &agent, &reservation.envelope.command, session)
+        .await
+        .map_err(DirectError::Driver)?
+    {
+        return Err(DirectError::Fallback);
+    }
     if matches!(reservation.envelope.command, AgentCommand::Message { .. }) {
         let Some(now) = layer2_core::seconds_from_rfc3339(&reservation.admitted_at) else {
             return Err(DirectError::Fallback);

@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     durability::majority_collection,
-    guild_launch::{self, MongoGuildLaunchGrantStore},
+    guild_launch::{self, MongoGuildLaunchGrantStore, MongoGuildLaunchUseStore},
     sandbox_mongo::{
         commit_transaction, is_transient, start_transaction, transient_retry_delay, CommitOutcome,
         MongoSandboxStore, TRANSACTION_ATTEMPTS,
@@ -93,6 +93,19 @@ fn write_error(error: mongodb::error::Error) -> GuildShareError {
     } else {
         GuildShareError::Unavailable
     }
+}
+
+/// The share as a transaction of the command store sees it.
+pub(super) async fn read_in(
+    database: &Database,
+    id: &GuildShareId,
+    session: &mut ClientSession,
+) -> mongodb::error::Result<Option<Result<GuildShare, GuildShareError>>> {
+    Ok(majority_collection::<Record>(database, COLLECTION)
+        .find_one(doc! {"_id": id.as_str()})
+        .session(session)
+        .await?
+        .map(Record::decode))
 }
 
 pub(crate) struct MongoGuildShareStore {
@@ -296,7 +309,21 @@ impl MongoSandboxStore {
         MongoGuildLaunchGrantStore::handles(&self.guild_share_database())
     }
 
-    fn guild_share_database(&self) -> Database {
+    pub(crate) fn guild_launch_uses(&self) -> MongoGuildLaunchUseStore {
+        MongoGuildLaunchUseStore::handles(&self.guild_share_database())
+    }
+
+    /// The limits a start under a launch grant is counted against. Unset,
+    /// no start is taken.
+    pub(crate) fn with_guild_launch(
+        mut self,
+        policy: layer2_core::guild_shares::launch::GuildLaunchPolicy,
+    ) -> Self {
+        self.guild_launch = policy;
+        self
+    }
+
+    pub(super) fn guild_share_database(&self) -> Database {
         self.client.database(&self.agents.namespace().db)
     }
 }
