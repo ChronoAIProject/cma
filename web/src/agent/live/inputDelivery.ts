@@ -6,6 +6,7 @@ import { ApiError, type V2CommandStatus } from '@cma/client';
 import { commandAnswer } from '../../vocabulary/commandAnswer';
 import { limitMessage } from '../../vocabulary/limits';
 import { errorMessage } from '../controllerError';
+import { isIdentityChanged } from '../transport/identity';
 import { InterruptionNotSubmittedError } from '../transport/interruption';
 import { commandOutcome, type QueuedInputOutcome } from '../transport/queuedCommandOutcomes';
 import {
@@ -59,6 +60,8 @@ export interface InputOwner {
   readonly signIn: () => string;
   /** Puts a text that was not sent back into the message box, if the box is empty. */
   readonly restore: (text: string) => boolean;
+  /** This tab belongs to another account now. Nothing of the one before stays in memory. */
+  readonly accountChanged: () => void;
 }
 
 export type InputPress = Extract<InputEvent, { type: 'pressed' | 'asked' }>;
@@ -87,6 +90,7 @@ export async function continueMessage(owner: InputOwner, server: InputServer, id
     }
     await server.refresh();
   } catch (error) {
+    if (isIdentityChanged(error)) return owner.accountChanged();
     owner.report({ type: 'answered', id, result: await unanswered(error, server) });
     return;
   }
@@ -111,12 +115,13 @@ export async function checkMessage(owner: InputOwner, server: InputServer, id: s
     const commandId = await server.find(message);
     result = commandId === undefined ? { state: 'unconfirmed' } : { state: 'accepted', commandId };
   } catch (error) {
+    if (isIdentityChanged(error)) return owner.accountChanged();
     result = await unanswered(error, server);
   }
   owner.report({ type: 'answered', id, result });
 }
 
-function inPhase({ state }: InputOwner, id: string, phase: 'sending' | 'checking') {
+function inPhase({ state }: InputOwner, id: string, phase: OwnMessage['delivery']['phase']) {
   return state().messages.find(
     (message): message is OwnMessage => message.id === id && message.delivery.phase === phase,
   );
@@ -144,13 +149,15 @@ async function submit(owner: InputOwner, server: InputServer, pressed: string, e
     });
     result = { state: 'accepted', ...admitted };
   } catch (error) {
+    if (isIdentityChanged(error)) return owner.accountChanged();
     result = refused(error, earlier, sent) ?? (await unanswered(error, server));
   }
   owner.report({ type: 'answered', id, result });
   if (result.state === 'unconfirmed') await checkMessage(owner, server, id);
+  const left = inPhase(owner, id, 'refused');
   // A suggested answer never was in the box.
-  if (result.state === 'refused' && message.request.kind !== 'answer')
-    if (owner.restore(message.text)) owner.report({ type: 'returned', id });
+  if (left && left.request.kind !== 'answer' && owner.restore(left.text))
+    owner.report({ type: 'returned', id });
 }
 
 /** The request may have arrived. A question about it that fails ends the same way. */

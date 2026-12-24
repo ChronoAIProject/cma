@@ -191,6 +191,7 @@ it.each(lost)(
       },
       signIn: () => 'sign-in-1',
       restore: () => true,
+      accountChanged: () => undefined,
     };
     const server = {
       check: async () => undefined,

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, createClient, TransportError, type V2CommandStatus } from '@cma/client';
 import { retrySentence } from '../../vocabulary/limits';
+import { IdentityChangedError } from '../transport/identity';
 import { InterruptionNotSubmittedError } from '../transport/interruption';
 import {
   changeInput,
@@ -44,8 +45,9 @@ const lost = () => new TransportError('The connection was closed');
 function openPage(saved?: Input, signIn = () => 'sign-in-1') {
   let input = saved ? restoredInput(JSON.parse(JSON.stringify(savedInput(saved)))) : noInput;
   let box = '';
+  let open = true;
   const report = (event: InputEvent) => {
-    input = changeInput(input, event, Date.now());
+    if (open) input = changeInput(input, event, Date.now());
   };
   const owner = {
     state: () => input,
@@ -60,6 +62,10 @@ function openPage(saved?: Input, signIn = () => 'sign-in-1') {
       if (box) return false;
       box = text;
       return true;
+    },
+    accountChanged: () => {
+      open = false;
+      input = noInput;
     },
   };
   return {
@@ -251,8 +257,41 @@ describe('a question about a message holds its text', () => {
   });
 });
 
-describe('before the request leaves the page', () => {
+describe('another account signed in with this browser', () => {
+  const changed = () => new IdentityChangedError();
+  /** The client reports what stopped a request as the cause of its own error. */
+  const wrapped = () => new TransportError('Could not send', { cause: changed() });
+  const send = (page: ReturnType<typeof openPage>, server: InputServer) =>
+    sendMessage(page.owner, server, pressed('key-1', 'Hello'));
 
+  it.each<[string, Parameters<typeof scripted>[1], readonly string[]]>([
+    ['before the message leaves the page', { check: [changed()] }, []],
+    ['while the message leaves the page', { submit: [wrapped()] }, ['send key-1']],
+    [
+      'before the question about it',
+      { submit: [lost()], check: [true, changed()] },
+      ['send key-1'],
+    ],
+  ])('%s: nothing of it stays, and nothing goes back into the box', async (_, answers, sent) => {
+    const page = openPage();
+    const { server, requests } = scripted(page, answers);
+    await send(page, server);
+    expect(requests).toEqual(sent);
+    expect(page.owner.state()).toEqual(noInput);
+    expect(page.box()).toBe('');
+    expect(send(page, server)).toBeUndefined();
+  });
+
+  it.each(asks)('before a message from earlier is asked about: %s', async (_, ask) => {
+    const page = openUnconfirmed();
+    const { server, requests } = scripted(page, { check: [changed()] });
+    await ask(page.owner, server, 'key-1');
+    expect(requests).toEqual([]);
+    expect(page.owner.state()).toEqual(noInput);
+  });
+});
+
+describe('before the request leaves the page', () => {
   it.each([{ kind: 'message' }, interrupt] as const)(
     'a failed check of the account means that nothing was sent: $kind',
     async (request) => {

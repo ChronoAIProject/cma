@@ -1,4 +1,6 @@
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { ApiError } from '@cma/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { IdentityChangedError } from '../transport/identity';
 import { composer, messageView, noInput, type SavedInput } from './input';
 import { sendMessage, type InputServer } from './inputDelivery';
 import { InputStore } from './InputStore';
@@ -12,20 +14,30 @@ const press = {
   box: true,
 } as const;
 
+const waiting = {
+  id: 'cmd-9',
+  text: 'From another tab',
+  delivery: { phase: 'accepted', commandId: 'cmd-9' },
+} as const;
+
 beforeEach(() => void vi.spyOn(console, 'error').mockImplementation(() => undefined));
 afterEach(() => void vi.restoreAllMocks());
 
 function openStore(first: SavedInput = noInput) {
   const written: SavedInput[] = [];
   const write = vi.fn((input: SavedInput) => void written.push(input));
-  const store = new InputStore(
-    { read: () => first, write },
-    () => 'sign-in-1',
-    () => true,
-  );
+  const restore = vi.fn(() => true);
+  const store = new InputStore({ read: () => first, write }, () => 'sign-in-1', restore);
   const status = () =>
     store.state().messages.map((message) => messageView(store.state(), message, 0).status);
-  return { store, write, written, status, canSend: () => composer(store.state(), 0).canSend };
+  return {
+    store,
+    write,
+    written,
+    restore,
+    status,
+    canSend: () => composer(store.state(), 0).canSend,
+  };
 }
 
 /** Admits the message, and does something right before its answer comes. */
@@ -104,4 +116,35 @@ it('changes nothing any more once it is closed', () => {
   expect(store.request({ type: 'pressed', ...press, id: 'key-2' })).toBe(false);
   expect(store.state()).toBe(before);
   expect(write).toHaveBeenCalledTimes(1);
+});
+
+describe('when the tab belongs to another account by now', () => {
+  const changed = () => {
+    throw new IdentityChangedError();
+  };
+
+  it('keeps nothing in memory, tells the screen and gives no text back', async () => {
+    const { store, write, restore } = openStore();
+    const seen: unknown[] = [];
+    store.subscribe(() => seen.push(store.state().messages.map(({ text }) => text)));
+    const refusing: InputServer = {
+      ...server(() => undefined),
+      submit: async () => {
+        write.mockImplementation(changed);
+        throw new ApiError(422, 'Invalid', 'invalid_response_input');
+      },
+    };
+    await sendMessage(store, refusing, press);
+    expect(seen).toEqual([['Hello'], []]);
+    expect(store.state()).toEqual(noInput);
+    expect(restore).not.toHaveBeenCalled();
+    expect(store.request({ type: 'pressed', ...press, id: 'key-2' })).toBe(false);
+  });
+
+  it('takes no press', () => {
+    const { store, write } = openStore({ ...noInput, messages: [waiting] });
+    write.mockImplementation(changed);
+    expect(() => store.request({ type: 'pressed', ...press })).toThrow(IdentityChangedError);
+    expect(store.state()).toEqual(noInput);
+  });
 });

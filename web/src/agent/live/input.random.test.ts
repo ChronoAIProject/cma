@@ -206,6 +206,7 @@ function world(seed: number) {
         box = text;
         return true;
       },
+      accountChanged: () => violations.push('The account never changes here'),
     };
     const server: InputServer = {
       check: () =>

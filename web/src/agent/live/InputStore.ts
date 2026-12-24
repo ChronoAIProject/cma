@@ -1,4 +1,12 @@
-import { changeInput, restoredInput, savedInput, type Input, type InputEvent } from './input';
+import { isIdentityChanged } from '../transport/identity';
+import {
+  changeInput,
+  noInput,
+  restoredInput,
+  savedInput,
+  type Input,
+  type InputEvent,
+} from './input';
 import type { InputOwner, InputPress } from './inputDelivery';
 import type { SavedMessages } from './savedMessages';
 
@@ -27,7 +35,12 @@ export class InputStore implements InputOwner {
   readonly request = (press: InputPress) => {
     const next = this.after(press);
     if (next === this.input) return false;
-    this.records.write(savedInput(next));
+    try {
+      this.records.write(savedInput(next));
+    } catch (error) {
+      if (isIdentityChanged(error)) this.accountChanged();
+      throw error;
+    }
     this.publish(next);
     return true;
   };
@@ -38,7 +51,8 @@ export class InputStore implements InputOwner {
     if (next === this.input) return;
     try {
       this.records.write(savedInput(next));
-    } catch {
+    } catch (error) {
+      if (isIdentityChanged(error)) return this.accountChanged();
       // The record still names the request, so nothing goes out a second time.
     }
     this.publish(next);
@@ -48,6 +62,11 @@ export class InputStore implements InputOwner {
   close() {
     this.open = false;
   }
+
+  readonly accountChanged = () => {
+    this.close();
+    this.publish(noInput);
+  };
 
   private after(event: InputEvent) {
     return this.open ? changeInput(this.input, event, Date.now()) : this.input;
