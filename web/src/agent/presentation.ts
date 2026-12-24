@@ -1,7 +1,7 @@
 import { useRetryCooldown } from '../ui/useRetryCooldown';
 import type { AgentCommand, AgentResourceState } from './controllerTypes';
 import { useEffect, useMemo, useState } from 'react';
-import type { AgentDetail, AgentStatus, AgentSummary } from '../api/types';
+import type { AgentStatus, AgentSummary } from '../api/types';
 import { observedActivity } from './activityStatus';
 import { currentAgentStatus } from './status';
 import { mergeRuntimeMetadata } from './runtimeMetadata';
