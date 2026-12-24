@@ -1,24 +1,30 @@
 // @vitest-environment node
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { Scanner } from '@tailwindcss/oxide';
 import { ESLint } from 'eslint';
+import { compile } from 'tailwindcss';
 import tseslint from 'typescript-eslint';
 import { describe, expect, it } from 'vitest';
 import { convertedFiles, tailwindConfig } from './tailwind.mjs';
 
 const config = tailwindConfig();
-const eslint = new ESLint({
-  cwd: fileURLToPath(new URL('../../', import.meta.url)),
-  overrideConfigFile: true,
-  overrideConfig: [
-    {
-      ...config,
-      languageOptions: {
-        parser: tseslint.parser,
-        parserOptions: { ecmaFeatures: { jsx: true } },
+const lintWith = (rules) =>
+  new ESLint({
+    cwd: fileURLToPath(new URL('../../', import.meta.url)),
+    overrideConfigFile: true,
+    overrideConfig: [
+      {
+        ...config,
+        rules,
+        languageOptions: {
+          parser: tseslint.parser,
+          parserOptions: { ecmaFeatures: { jsx: true } },
+        },
       },
-    },
-  ],
-});
+    ],
+  });
+const eslint = lintWith(config.rules);
 
 async function rulesFor(code) {
   const [result] = await eslint.lintText(code, { filePath: config.files[0] });
@@ -31,6 +37,48 @@ it('checks the files that Tailwind reads', () => {
   expect(convertedFiles("@source '../ui/Button.tsx';\n@source not inline('table');")).toEqual([
     'src/ui/Button.tsx',
   ]);
+});
+
+/*
+ * Tailwind reads the whole text of a file. A word in a comment or a name in code that is also a
+ * utility becomes a global class, and an unconverted page may use that name for its own class.
+ */
+describe('generates only the classes that lint reads', () => {
+  // Reports every class it reads, with the class as the message.
+  const reader = lintWith({
+    'tailwind/no-restricted-classes': ['error', { restrict: [{ pattern: '^.*$', message: '$0' }] }],
+  });
+  const styles = new URL('../../src/styles/', import.meta.url);
+  const compileTheme = () =>
+    compile(readFileSync(new URL('app.css', styles), 'utf8'), { base: fileURLToPath(styles) });
+
+  /** The words that still add a rule once all classes known to lint are in the sheet. */
+  async function strayClasses(results, words) {
+    const { build } = await compileTheme();
+    let sheet = build(results.flatMap(({ messages }) => messages.map(({ message }) => message)));
+    return words.filter((word) => {
+      const previous = sheet;
+      sheet = build([word]);
+      return sheet !== previous;
+    });
+  }
+
+  it('from the converted files', async () => {
+    const { sources } = await compileTheme();
+    const words = new Scanner({ sources }).scan();
+    expect(words).not.toEqual([]);
+    expect(await strayClasses(await reader.lintFiles(config.files), words)).toEqual([]);
+  });
+
+  it.each([
+    ['a comment', '/** A fixed box. */'],
+    ['a name in code', 'const state = { fixed: true };'],
+  ])('and finds one from %s', async (_, code) => {
+    const content = `${code} <i className="flex" />;`;
+    const words = new Scanner({}).scanFiles([{ content, extension: 'tsx' }]);
+    const results = await reader.lintText(content, { filePath: config.files[0] });
+    expect(await strayClasses(results, words)).toEqual(['fixed']);
+  });
 });
 
 describe('accepts', () => {

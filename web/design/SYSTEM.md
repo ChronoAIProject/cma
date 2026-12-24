@@ -28,7 +28,7 @@ The existing global sheets and CSS Modules are being converted one directory at 
 
 ### Theme and lint
 
-`web/src/styles/app.css` holds the theme and lists every converted file in an `@source` line. Tailwind reads only those files, and lint checks exactly the same ones. Add the line when you convert a file. Tailwind reads comments too: a word there that is also a utility, such as `fixed` or `ring`, becomes a global class, so choose another word.
+`web/src/styles/app.css` holds the theme and lists every converted file in an `@source` line. Tailwind reads only those files, and lint checks exactly the same ones. Add the line when you convert a file. Tailwind reads comments and names in code too, so a word such as `fixed` would become a global class. A unit test refuses that: choose another word, or exclude a name in code with `@source not inline('…')`.
 
 A step is named by its size, such as `text-14` and `rounded-10`. Spacing counts in units of four pixels, so `p-3.5` is 14 px. Use the nearest step. Add a step only when several places need it, and state the reason in the pull request.
 

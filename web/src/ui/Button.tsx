@@ -34,7 +34,7 @@ const variantClasses = {
 /** A press settles the button; reduced motion keeps it still. */
 const pressClass = 'active:scale-press motion-reduce:active:scale-none';
 
-/** Forced colors do not paint a shadow, so `outline-hidden` keeps an outline there. */
+/** Forced colors do not paint a shadow, so the second utility draws an outline there. */
 const ringClass = 'focus-visible:shadow-focus focus-visible:outline-hidden';
 
 /** An icon-only button is square at every size. */

@@ -18,6 +18,8 @@
 @source '../ui/Button.tsx';
 /* Table.css owns this class name until Table is converted. */
 @source not inline('table');
+/* The name of a Button variant, not a class. */
+@source not inline('outline');
 
 @theme inline {
   /* Four-pixel steps, plus the half steps in frequent use. */
