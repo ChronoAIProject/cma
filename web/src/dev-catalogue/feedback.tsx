@@ -156,11 +156,21 @@ function RetryButtonExample() {
   return (
     <>
       <Sample state="Ready">
-        <RetryButton subject="sample item" onRetry={() => undefined} />
-        <RetryButton subject="sample request" label="Check status" onRetry={() => undefined} />
+        <RetryButton subject="sample item" onRetry={() => undefined} working={false} />
+        <RetryButton
+          subject="sample request"
+          label="Check status"
+          onRetry={() => undefined}
+          working={false}
+        />
       </Sample>
       <Sample state="Waiting for the time the server stated">
-        <RetryButton subject="sample list" onRetry={() => undefined} retryAt={retryAt} />
+        <RetryButton
+          subject="sample list"
+          onRetry={() => undefined}
+          working={false}
+          retryAt={retryAt}
+        />
       </Sample>
       <Sample state="Working after a press">
         <RetryButton subject="slow sample" onRetry={() => undefined} working />

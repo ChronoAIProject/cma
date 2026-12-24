@@ -11,7 +11,7 @@ import { useRetryCooldown } from './useRetryCooldown';
 export function RetryButton({
   subject,
   onRetry,
-  working = false,
+  working,
   retryAt,
   label = 'Try again',
 }: {
@@ -19,7 +19,7 @@ export function RetryButton({
   readonly subject: string;
   readonly onRetry: () => void;
   /** The attempt that a person asked for is on its way. The owner of the attempt knows this. */
-  readonly working?: boolean;
+  readonly working: boolean;
   readonly retryAt?: number;
   readonly label?: string;
 }) {

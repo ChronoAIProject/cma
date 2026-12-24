@@ -55,7 +55,7 @@ export function CommandFeedback({
             subject={command.subject}
             label={command.check ? 'Check status' : 'Try again'}
             onRetry={settle}
-            working={command.working}
+            working={command.working ?? false}
             retryAt={command.retryAt}
           />
         ) : null

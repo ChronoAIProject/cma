@@ -10,7 +10,7 @@ afterEach(() => vi.useRealTimers());
 
 it('is ready at once when the server stated no time', () => {
   const onRetry = vi.fn();
-  render(<RetryButton subject="Sandbox" onRetry={onRetry} />);
+  render(<RetryButton subject="Sandbox" onRetry={onRetry} working={false} />);
   expect(button()).toBeEnabled();
   expect(button()).not.toHaveAttribute('aria-disabled');
   expect(button()).not.toHaveAccessibleDescription();
@@ -20,7 +20,14 @@ it('is ready at once when the server stated no time', () => {
 
 it('waits until the time the server stated, says so, and keeps focus', async () => {
   const onRetry = vi.fn();
-  render(<RetryButton subject="Sandbox" onRetry={onRetry} retryAt={Date.now() + 5_000} />);
+  render(
+    <RetryButton
+      subject="Sandbox"
+      onRetry={onRetry}
+      working={false}
+      retryAt={Date.now() + 5_000}
+    />,
+  );
   act(() => button().focus());
   expect(button()).toHaveAttribute('aria-disabled', 'true');
   expect(button()).toHaveAccessibleDescription(/^Available after .*03:04:05 UTC\.$/);
@@ -37,7 +44,7 @@ it('waits until the time the server stated, says so, and keeps focus', async () 
 });
 
 it('waits again when a new refusal states a later time', async () => {
-  const props = { subject: 'Sandbox', onRetry: vi.fn() };
+  const props = { subject: 'Sandbox', onRetry: vi.fn(), working: false };
   const { rerender } = render(<RetryButton {...props} retryAt={Date.now() + 1_000} />);
   await tick(1_000);
   expect(button()).not.toHaveAttribute('aria-disabled');
@@ -46,7 +53,7 @@ it('waits again when a new refusal states a later time', async () => {
 });
 
 it('starts nothing while an attempt is on its way, says so, and keeps focus', () => {
-  const props = { subject: 'Sandbox', onRetry: vi.fn() };
+  const props = { subject: 'Sandbox', onRetry: vi.fn(), working: false };
   const { rerender } = render(<RetryButton {...props} />);
   expect(screen.getByRole('status')).toBeEmptyDOMElement();
   act(() => button().focus());
@@ -63,7 +70,7 @@ it('starts nothing while an attempt is on its way, says so, and keeps focus', ()
 });
 
 it('carries another label for another kind of attempt', () => {
-  render(<RetryButton subject="Sandbox" label="Check status" onRetry={vi.fn()} />);
+  render(<RetryButton subject="Sandbox" label="Check status" onRetry={vi.fn()} working={false} />);
   expect(screen.getByRole('button', { name: 'Check status: Sandbox' })).toHaveTextContent(
     'Check status',
   );
