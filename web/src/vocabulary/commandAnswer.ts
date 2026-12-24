@@ -25,11 +25,17 @@ const refusedAfterLookup = new Set([
   // 409
   'agent_command_not_admissible',
   'agent_not_ready',
+  'bot_conflict',
   'queued_input_not_admitted',
   'queued_response_cancellation_not_admitted',
   'response_control_not_admitted',
   'response_interrupt_not_admitted',
   'sandbox_not_ready',
+  'share_recipient_unavailable',
+  'trigger_draft_changed',
+  'trigger_not_published',
+  'trigger_retired',
+  'unsafe_interactive_share',
   'workspace_name_conflict',
   // 429, a full allowance and not a request limit
   'agent_limit_reached',
@@ -42,7 +48,13 @@ const refusedAfterLookup = new Set([
 ]);
 
 /** The browser throws these before it sends anything. */
-const notSent = new Set(['CredentialError', 'FundingDispatchDenied', 'ValidationError']);
+const notSent = new Set([
+  'AccountChanged',
+  'AccountUnconfirmed',
+  'CredentialError',
+  'FundingDispatchDenied',
+  'ValidationError',
+]);
 
 /** `earlier` says whether an attempt with the same key is still without an answer. */
 export function commandAnswer(error: unknown, earlier: 'none' | 'unanswered'): CommandAnswer {
