@@ -1,5 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { useCurrentInput, type ConversationState } from '../agent';
+import { usePageFocused } from '../data/pageFocus';
 import { isEmpty, SharedAgentInput } from './SharedAgentInput';
 import type { SharedAgentPage } from './openSharedAgentMessages';
 
@@ -22,8 +23,9 @@ export function useSharedAgentInput(
   )
     setInput(create());
   useEffect(() => () => input.close(), [input]);
+  const visible = usePageFocused();
   const { mayWrite, mayAttach, proof } = { ...checked };
-  useEffect(() => input.update({ mayWrite, mayAttach, conversation }, access));
+  useEffect(() => input.update({ visible, mayWrite, mayAttach, conversation }, access));
   useEffect(() => {
     if (proof) input.connect();
   }, [input, proof]);

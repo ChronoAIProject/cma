@@ -23,6 +23,7 @@ export class AgentMessages {
   private readonly pressed: InputServer;
   private readonly byItself: InputServer;
   private readonly sent: SentMessages;
+  private visible = false;
 
   constructor(
     readonly store: InputStore,
@@ -34,11 +35,22 @@ export class AgentMessages {
     this.pressed = { ...forPress.input, refresh };
     this.byItself = { ...forItself.input, refresh };
     this.sent = new SentMessages(store, forItself.questions, (id) => this.check(id));
-    void this.sent.follow();
-    for (const { id } of store.state().messages) this.check(id);
+    this.sent.follow();
+  }
+
+  /**
+   * The page asks nothing by itself while nobody can see it. Each time somebody can see it again, it
+   * looks for every message without an answer, because the last question may have failed.
+   */
+  permit(visible: boolean) {
+    this.sent.permit(visible);
+    if (this.visible === visible) return;
+    this.visible = visible;
+    for (const { id } of this.store.state().messages) this.check(id);
   }
 
   close() {
+    this.visible = false;
     this.store.close();
     this.sent.close();
   }
@@ -57,7 +69,7 @@ export class AgentMessages {
     void sending.then(() => this.sent.follow());
   }
 
-  /** Ends when the page has asked everything that the press started. */
+  /** Ends with the answer to what the press has asked. */
   async act(id: string, action: MessageAction) {
     const input = this.store.state();
     const message = input.messages.find((row) => row.id === id);
@@ -65,10 +77,11 @@ export class AgentMessages {
     if (action === 'discarded') this.store.report({ type: 'discarded', id });
     else if (action === 'returned') {
       if (this.store.restore(textOf(input, message))) this.store.report({ type: 'returned', id });
-    } else if (action === 'status') await this.sent.follow(this.forPress.questions);
-    else {
+    } else if (action === 'status') {
+      if (this.forPress.questions) await this.sent.ask(this.forPress.questions);
+    } else {
       await continueMessage(this.store, this.pressed, id);
-      await this.sent.follow();
+      this.sent.follow();
     }
   }
 
@@ -82,6 +95,7 @@ export class AgentMessages {
 
   /** Nobody pressed anything. If the tab cannot save the question, the message stays as it is. */
   private check(id: string) {
+    if (!this.visible) return;
     checkMessage(this.store, this.byItself, id).then(
       () => this.sent.follow(),
       () => undefined,

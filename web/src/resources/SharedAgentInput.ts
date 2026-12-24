@@ -43,10 +43,11 @@ export class SharedAgentInput {
   private sent?: AgentMessages;
   private opening?: { readonly result: Promise<AgentMessages>; readonly cancel: () => void };
   private facts: {
+    readonly visible: boolean;
     readonly mayWrite?: boolean;
     readonly mayAttach?: boolean;
     readonly conversation?: ConversationState;
-  } = {};
+  } = { visible: false };
   private readonly listeners = new Set<() => void>();
 
   constructor(
@@ -146,9 +147,10 @@ export class SharedAgentInput {
   }
 
   private report(messages: AgentMessages) {
-    const { mayWrite, conversation } = this.facts;
+    const { visible, mayWrite, conversation } = this.facts;
     messages.block(mayWrite ? undefined : mayWrite === false ? 'read-only' : 'checking-access');
     if (conversation) messages.showConversation(conversation);
+    messages.permit(visible);
   }
 
   private readonly restore = (text: string) => {
