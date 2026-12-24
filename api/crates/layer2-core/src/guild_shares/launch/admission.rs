@@ -254,9 +254,9 @@ impl GuildLaunchService {
         if let Some(wait) = wait {
             return Err(wait);
         }
-        if !self.owner_present(&share.owner, &now).await? {
-            // Their grants are ended now. Judged again, the run is refused
-            // as for any grant its owner took back.
+        if !self.owner_stands(&grant, &now).await? {
+            // The grant is ended now. Judged again, the run is refused as
+            // for any grant its owner took back.
             return Ok(None);
         }
         let admission = GuildLaunchAdmission {

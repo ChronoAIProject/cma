@@ -102,10 +102,14 @@ pub(super) fn ending(
 /// The routes are always mounted. With the shares switch off the service
 /// admits no new share, and with the launch switch off it gives no launch
 /// grant; reading, cancelling and revoking stay available either way.
+///
+/// `presence` is asked about an owner before a grant of theirs is written,
+/// the same source a run is held to when it is taken.
 pub(super) fn router(
     config: &Config,
     stores: &MongoStores,
     standing: Arc<dyn AccountStanding>,
+    presence: Arc<dyn AccountPresence>,
 ) -> Router {
     let shares = shares(config, stores, standing.clone());
     let grants = Arc::new(GuildLaunchGrantService::new(
@@ -113,6 +117,7 @@ pub(super) fn router(
         Arc::new(stores.sandbox_model.guild_launch_grants()),
         Arc::new(stores.sandbox_model.guild_launch_uses()),
         standing,
+        presence,
         config.guild_launch,
     ));
     layer1_public::rest::guild_shares_router(shares, grants)

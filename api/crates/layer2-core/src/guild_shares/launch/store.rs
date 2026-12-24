@@ -58,6 +58,14 @@ pub trait GuildLaunchGrantStore: Send + Sync {
     /// many it ended. A grant given later is left as it is.
     async fn end_for_owner(&self, owner: &SubjectId, until: &str)
         -> Result<usize, GuildShareError>;
+    /// Ends this one grant as its owner's own revocation would, if it is
+    /// still active and was given at or before `until`. Returns whether it
+    /// ended it.
+    async fn end_if_given_by(
+        &self,
+        id: &GuildLaunchGrantId,
+        until: &str,
+    ) -> Result<bool, GuildShareError>;
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -215,6 +223,23 @@ mod memory {
                 ended += 1;
             }
             Ok(ended)
+        }
+
+        async fn end_if_given_by(
+            &self,
+            id: &GuildLaunchGrantId,
+            until: &str,
+        ) -> Result<bool, GuildShareError> {
+            let now = self.clock()?;
+            let mut rows = self.rows.lock().map_err(|_| GuildShareError::Unavailable)?;
+            let row = rows.iter_mut().find(|row| {
+                &row.grant_id == id && row.state == Active && row.granted_at.as_str() <= until
+            });
+            let Some(row) = row else {
+                return Ok(false);
+            };
+            *row = row.ended(GuildLaunchEndReason::Revoked, now);
+            Ok(true)
         }
     }
 }

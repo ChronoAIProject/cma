@@ -1,5 +1,6 @@
 use super::{GuildLaunchError, GuildLaunchGrantId};
 use crate::{
+    account_presence::AccountAnswer,
     guild_shares::{valid_guild_workspace_id, GuildShare, GuildShareId, GuildShareState},
     AgentId, SubjectId,
 };
@@ -116,6 +117,12 @@ pub struct GuildLaunchGrant {
     pub admission_fence: u64,
     /// Digest of the request key that created the grant.
     pub key_sha256: String,
+    /// When the owner's account had last been disabled, as the source of
+    /// identities named it just before the grant was given, in milliseconds
+    /// since the Unix epoch. `None` when it named no such time, and for a
+    /// grant given before this was kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_last_disabled_ms: Option<i64>,
 }
 
 /// The run counts of a grant as they stand on the store's clock.
@@ -195,7 +202,20 @@ impl GuildLaunchGrant {
             used_today: 0,
             admission_fence: 0,
             key_sha256,
+            owner_last_disabled_ms: None,
         })
+    }
+
+    /// Whether the owner's account was disabled after the source of
+    /// identities was asked for this grant, going by what it says now.
+    ///
+    /// Only a time it names now that is not the one kept with the grant
+    /// says so. A source that names none says nothing: being disabled does
+    /// not take such a time away, so its absence is the source's doing, an
+    /// earlier version of it answering, and not the owner's.
+    pub fn owner_disabled_since(&self, now: &AccountAnswer) -> bool {
+        now.last_disabled_ms
+            .is_some_and(|named| self.owner_last_disabled_ms != Some(named))
     }
 
     pub fn validate(&self) -> Result<(), GuildLaunchError> {

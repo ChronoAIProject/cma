@@ -105,6 +105,7 @@ impl Launches {
             used_today: 0,
             admission_fence: 0,
             key_sha256: crate::document_artifacts::digest(b"grant-key"),
+            owner_last_disabled_ms: None,
         };
         Self {
             commands: AgentCommandService::new(store.clone(), Arc::new(access.clone()), authority),

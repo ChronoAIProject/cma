@@ -317,6 +317,9 @@ impl World {
             Arc::new(process.store.guild_launch_grants()),
             Arc::new(process.store.guild_launch_uses()),
             Arc::new(AvailableAccounts),
+            // Asked when the grant is given. The process's own source is
+            // the one asked about runs, and tests count its questions.
+            Arc::new(KnownAccounts::default()),
             policy,
         );
         let request = GuildLaunchGrantRequest {

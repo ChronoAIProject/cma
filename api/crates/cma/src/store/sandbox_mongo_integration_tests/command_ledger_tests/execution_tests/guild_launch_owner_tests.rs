@@ -69,6 +69,23 @@ impl World {
         grant
     }
 
+    /// A grant of another share, given an hour ago by `owner` while the
+    /// source named `disabled` as when they were last disabled.
+    async fn grant_given_knowing(&self, owner: &str, disabled: i64) -> GuildLaunchGrant {
+        let grant = GuildLaunchGrant {
+            grant_id: GuildLaunchGrantId::generate(),
+            owner: SubjectId::new(owner),
+            share_id: GuildShareId::generate(),
+            granted_at: at(-3600),
+            key_sha256: layer2_core::document_artifacts::digest(owner.as_bytes()),
+            owner_last_disabled_ms: Some(disabled),
+            ..self.grant.clone()
+        };
+        let grants = self.process.store.guild_launch_grants();
+        grants.insert(&grant).await.unwrap();
+        grant
+    }
+
     async fn state_of(&self, grant: &GuildLaunchGrant) -> String {
         let row = self.row(GRANTS, grant.grant_id.as_str()).await;
         row.get_str("state").unwrap().to_owned()
@@ -337,6 +354,7 @@ async fn a_pass_ends_the_grants_of_the_owners_the_source_says_are_gone_and_no_ot
     let met = |absent, ended| GuildLaunchOwnerPass {
         asked: 3,
         absent,
+        returned: 0,
         ended,
         unreadable: 0,
         complete: true,
@@ -377,5 +395,67 @@ async fn a_pass_ends_the_grants_of_the_owners_the_source_says_are_gone_and_no_ot
     world.turn_ends(&command, TurnStopReason::Cancelled).await;
     ending.round().await;
     assert_eq!(world.ended().await, done("revoked"));
+    world.discard().await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn a_grant_its_owner_was_disabled_after_giving_is_ended_by_the_pass_and_at_the_door() {
+    /// 2026-12-22T08:00:00Z in milliseconds since the Unix epoch.
+    const DISABLED_ONCE: i64 = 1_797_926_400_000;
+    let (world, heard) = owned("guild_owner_returned").await;
+    let accounts = &world.process.accounts;
+    let owners = world.process.owners();
+    // The share's own grant was given while the source named no time the
+    // owner was disabled, and is stored without one.
+    let own = world.grant_row().await;
+    assert!(!own.contains_key("owner_last_disabled_at"));
+    // Three more owners, each back after being disabled before their grant.
+    let since = world.grant_given_knowing("owner-b", DISABLED_ONCE).await;
+    let twice = world.grant_given_knowing("owner-c", DISABLED_ONCE).await;
+    let unnamed = world.grant_given_knowing("owner-d", DISABLED_ONCE).await;
+    // One was not disabled again, one was, and of one the source names no
+    // time any more.
+    accounts.set_last_disabled(&since.owner, Some(DISABLED_ONCE));
+    accounts.set_last_disabled(&twice.owner, Some(DISABLED_ONCE + 1));
+
+    // Everyone can sign in. The pass ends the one grant whose owner was
+    // disabled after giving it, as their own revocation would.
+    let pass = owners.pass().await;
+    let met = GuildLaunchOwnerPass {
+        asked: 4,
+        absent: 0,
+        returned: 1,
+        ended: 1,
+        unreadable: 0,
+        complete: true,
+    };
+    assert_eq!(pass, met);
+    let ended = world.row(GRANTS, twice.grant_id.as_str()).await;
+    let end = ended.get_document("end").unwrap();
+    assert_eq!(end.get_str("reason").unwrap(), "revoked");
+    assert_eq!(end.get_str("phase").unwrap(), "stopping");
+    for standing in [&since, &unnamed] {
+        assert_eq!(world.state_of(standing).await, "active");
+    }
+    assert_eq!(world.ended().await, None);
+    let pass = owners.pass().await;
+    assert_eq!((pass.asked, pass.returned, pass.ended), (3, 0, 0));
+
+    // The share's owner comes back after being disabled. A run is not
+    // taken: the grant is ended, and asked again the records answer.
+    accounts.set_last_disabled(&world.agent.owner, Some(DISABLED_ONCE));
+    let unavailable = GuildLaunchStartError::Unavailable;
+    assert_eq!(world.ready().await, Err(unavailable));
+    assert_eq!(world.ended().await, stopping("revoked"));
+    let refused = GuildLaunchReadiness::Refused(refusal::NOT_GRANTED);
+    assert_eq!(world.ready().await, Ok(refused));
+    for standing in [&since, &unnamed] {
+        assert_eq!(world.state_of(standing).await, "active");
+    }
+    // With no turn to stop, one round completes the ending.
+    world.process.ending().round().await;
+    assert_eq!(world.ended().await, done("revoked"));
+    assert_eq!(heard.all(), Vec::<&str>::new());
     world.discard().await;
 }

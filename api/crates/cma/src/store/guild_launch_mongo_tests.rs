@@ -6,6 +6,7 @@ use super::*;
 use crate::store::guild_shares::MongoGuildShareStore;
 use layer2_core::{
     account_deletion::{AccountDeletionError, AccountStanding},
+    account_presence::KnownAccounts,
     guild_shares::{
         launch::{
             GuildLaunchEndPhase, GuildLaunchError, GuildLaunchGrantRequest,
@@ -362,6 +363,7 @@ async fn concurrent_requests_through_the_service_settle_on_one_grant() {
         grants.clone(),
         Arc::new(MongoGuildLaunchUseStore::handles(&database)),
         Arc::new(Standing),
+        Arc::new(KnownAccounts::default()),
         GuildLaunchPolicy {
             enabled: true,
             daily_limit: NonZeroU32::new(5),
@@ -468,5 +470,131 @@ async fn concurrent_requests_through_the_service_settle_on_one_grant() {
     assert!(!new);
     assert_eq!(replayed.grant, revoked.grant);
     assert_eq!(rows.count_documents(doc! {}).await.unwrap(), 2);
+    database.drop().await.unwrap();
+}
+
+/// 2026-12-24T16:00:00.123Z in milliseconds since the Unix epoch.
+const DISABLED_MS: i64 = 1_798_128_000_123;
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable MongoDB replica set"]
+async fn a_grant_keeps_when_its_owner_was_last_disabled_and_can_be_ended_alone() {
+    let database = migrated().await;
+    let store = MongoGuildLaunchGrantStore::handles(&database);
+    let rows = database.collection::<Document>(GRANTS);
+    let row = |grant: &GuildLaunchGrant| {
+        let (rows, id) = (rows.clone(), grant.grant_id.as_str().to_owned());
+        async move { rows.find_one(doc! {"_id": id}).await.unwrap().unwrap() }
+    };
+    let (share, other) = (GuildShareId::generate(), GuildShareId::generate());
+    let plain = usable(&share, "key-1");
+    let kept = GuildLaunchGrant {
+        owner_last_disabled_ms: Some(DISABLED_MS),
+        ..usable(&other, "key-2")
+    };
+    for grant in [&plain, &kept] {
+        let inserted = store.insert(grant).await.unwrap();
+        assert_eq!(inserted, GuildLaunchGrantInsert::Inserted);
+    }
+
+    // The time is there only for the grant that has one, as a date, and
+    // both are read back as they were written.
+    assert!(!row(&plain).await.contains_key("owner_last_disabled_at"));
+    let stored = row(&kept).await;
+    let named = stored.get_datetime("owner_last_disabled_at").unwrap();
+    assert_eq!(named.timestamp_millis(), DISABLED_MS);
+    assert_eq!(store.active(&other).await.unwrap(), Some(kept.clone()));
+    let read = store.get(&plain.grant_id).await.unwrap();
+    assert_eq!(read, Some(plain.clone()));
+
+    // Ending one grant for what the source says of its owner: not with a
+    // bound it was given after, and not with a bound that is no time.
+    let id = &kept.grant_id;
+    assert_eq!(store.end_if_given_by(id, &at(-60)).await, Ok(false));
+    let unavailable = Err(GuildShareError::Unavailable);
+    assert_eq!(store.end_if_given_by(id, "2026-12-24").await, unavailable);
+    assert_eq!(store.active(&other).await.unwrap(), Some(kept.clone()));
+
+    // Given by then, it is ended once, as its owner's own revocation
+    // would end it, and keeps the time it was given with.
+    assert_eq!(store.end_if_given_by(id, &at(60)).await, Ok(true));
+    let ended = store.get(id).await.unwrap().unwrap();
+    let end = ended.end.clone().unwrap();
+    assert_eq!(end.reason, GuildLaunchEndReason::Revoked);
+    assert_eq!(end.phase, GuildLaunchEndPhase::Stopping);
+    assert_eq!(ended.owner_last_disabled_ms, Some(DISABLED_MS));
+    assert_eq!(store.end_if_given_by(id, &at(60)).await, Ok(false));
+    assert_eq!(store.get(id).await.unwrap(), Some(ended));
+
+    // No other grant is touched, and one that does not exist ends nothing.
+    assert_eq!(store.active(&share).await.unwrap(), Some(plain));
+    let nobody = GuildLaunchGrantId::generate();
+    assert_eq!(store.end_if_given_by(&nobody, &at(60)).await, Ok(false));
+    database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable MongoDB replica set"]
+async fn a_grant_is_written_with_what_the_source_said_of_its_owner_or_not_at_all() {
+    let database = migrated().await;
+    let grants = Arc::new(MongoGuildLaunchGrantStore::handles(&database));
+    let shares = Arc::new(GuildShareService::new(
+        Arc::new(MongoGuildShareStore::handles(&database)),
+        Arc::new(Agents),
+        Arc::new(Standing),
+        true,
+    ));
+    let accounts = Arc::new(KnownAccounts::default());
+    let service = GuildLaunchGrantService::new(
+        shares.clone(),
+        grants.clone(),
+        Arc::new(MongoGuildLaunchUseStore::handles(&database)),
+        Arc::new(Standing),
+        accounts.clone(),
+        GuildLaunchPolicy {
+            enabled: true,
+            daily_limit: NonZeroU32::new(5),
+            total_limit: NonZeroU32::new(20),
+        },
+    );
+    let owner = SubjectId::new(OWNER);
+    let caller = Caller::new(
+        owner.clone(),
+        Authorization::new([Capability::UseOwnSandboxes]),
+    );
+    let agent = AgentId("agt_a".into());
+    let (share, _) = shares.create(&caller, &agent, WORKSPACE).await.unwrap();
+    let id = share.share_id.clone();
+    let request = GuildLaunchGrantRequest {
+        expected_version: 1,
+        access: "owner".into(),
+        expires_at: at(3600),
+    };
+    let rows = database.collection::<Document>(GRANTS);
+
+    // Without an answer, and for an owner who cannot sign in, nothing is
+    // written.
+    accounts.fall_silent(true);
+    let unanswered = service.grant(&caller, &id, &request, "key-1").await;
+    assert_eq!(unanswered, Err(GuildShareError::Unavailable.into()));
+    accounts.fall_silent(false);
+    accounts.set_present(&owner, false);
+    let gone = service.grant(&caller, &id, &request, "key-1").await;
+    assert_eq!(gone, Err(GuildShareError::Forbidden.into()));
+    assert_eq!(rows.count_documents(doc! {}).await.unwrap(), 0);
+
+    // Back after being disabled: the grant is written with that time.
+    accounts.set_present(&owner, true);
+    accounts.set_last_disabled(&owner, Some(DISABLED_MS));
+    let (view, created) = service
+        .grant(&caller, &id, &request, "key-1")
+        .await
+        .unwrap();
+    assert!(created);
+    assert_eq!(view.grant.owner_last_disabled_ms, Some(DISABLED_MS));
+    let stored = rows.find_one(doc! {}).await.unwrap().unwrap();
+    let named = stored.get_datetime("owner_last_disabled_at").unwrap();
+    assert_eq!(named.timestamp_millis(), DISABLED_MS);
+    assert_eq!(grants.active(&id).await.unwrap(), Some(view.grant));
     database.drop().await.unwrap();
 }
