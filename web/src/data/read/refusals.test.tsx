@@ -666,12 +666,27 @@ it('checks the resource when one of its parts is refused, unless that was just c
     owner: { state: 'refused', status: 404 },
     list: { value: ['b2'] },
   });
-  expect([get, owner, list].map(({ mock }) => mock.calls.length)).toEqual([2, 2, 1]);
+  // The refusal of the resource hides its other parts as well. Nobody has to ask about them.
+  expect([get, owner, list].map(({ mock }) => mock.calls.length)).toEqual([2, 1, 1]);
 
   // The part stays refused, but that is not news.
   act(() => void view.result.current.part.refresh());
   await tick(50_000);
   expect(get).toHaveBeenCalledTimes(2);
+
+  // As soon as the resource is there again, so is each part that the account may see.
+  get.mockResolvedValue(idle);
+  part.mockResolvedValue('new part');
+  owner.mockResolvedValue('you');
+  act(() => void view.result.current.detail.refresh());
+  await tick();
+  expect(view.result.current).toMatchObject({
+    detail: { state: 'ready' },
+    part: { state: 'ready', value: 'new part' },
+    owner: { state: 'ready', value: 'you' },
+    list: { value: ['b1', 'b2'] },
+  });
+  expect([get, owner, list].map(({ mock }) => mock.calls.length)).toEqual([3, 2, 2]);
 });
 
 it('hides a part with its resource, and reads it anew when access returns', async () => {
