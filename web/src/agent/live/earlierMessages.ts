@@ -1,9 +1,22 @@
 import { InterruptionJournal } from '../transport/interruptionJournal';
 import { parseRecord } from '../transport/journalRecord';
 import { LegacySuggestionJournal } from '../transport/legacySuggestionJournal';
-import { QueuedInputJournal, type QueuedInputIntent } from '../transport/queuedInputJournal';
+import {
+  QueuedInputJournal,
+  quietOutcome,
+  type ManagedQueuedCommand,
+  type QueuedInputIntent,
+} from '../transport/queuedInputJournal';
 import type { DraftStorage } from '../draftStorage';
-import type { InputMessage, MessageRequest, QueueChange, SavedInput } from './input';
+import type {
+  Accepted,
+  AdmittedInput,
+  InputMessage,
+  MessageRequest,
+  OwnMessage,
+  QueueChange,
+  SavedInput,
+} from './input';
 
 /** Where this tab keeps its records about one Agent. */
 export interface RecordPlace {
@@ -19,13 +32,14 @@ export const earlierKeys = ({ key, epoch }: RecordPlace) => ({
   interruption: `${key}:interruption:${epoch}`,
   suggestion: `${key}:suggestion:${epoch}`,
   queued: `${key}:queued-inputs:${epoch}`,
+  queuedTexts: `${key}:queued-inputs:${epoch}:confirmed`,
   unapplied: `${key}:queued-inputs:${epoch}:unapplied`,
 });
 
 /**
- * What a version of this page without `savedMessages` left without an answer. Such records exist
- * after the update to this version, and again after a rollback. An accepted message is not among
- * them, because the server lists it.
+ * What a version of this page without `savedMessages` knew and the conversation may not show.
+ * Such records exist after the update to this version, and again after a rollback. An accepted
+ * message is among them. It can end without running, and then the server lists it no longer.
  */
 export function earlierMessages(place: RecordPlace): Pick<SavedInput, 'messages' | 'changes'> {
   const { storage } = place;
@@ -33,43 +47,93 @@ export function earlierMessages(place: RecordPlace): Pick<SavedInput, 'messages'
   const record = protocolRecord(place);
   if (!record) return { messages: [], changes: [] };
   if (record.transport === 'agui') {
-    const journal = new LegacySuggestionJournal(storage, keys.suggestion, noCheck, noKey);
-    const saved = journal.read();
-    return {
-      messages:
-        saved?.state === 'pending'
-          ? [unanswered(saved.key, saved.input, { kind: 'answer', answer: saved.answerContext })]
-          : [],
-      changes: [],
-    };
+    const saved = new LegacySuggestionJournal(storage, keys.suggestion, noCheck, noKey).read();
+    if (!saved) return { messages: [], changes: [] };
+    const { key, input, answerContext, receipt } = saved;
+    const admitted = receipt && { commandId: receipt.runId };
+    const message = sent(key, input, { kind: 'answer', answer: answerContext }, admitted);
+    return { messages: [message], changes: [] };
   }
   const { input, control } = record;
-  const messages: InputMessage[] = [];
-  if (input?.state === 'pending') {
-    const { key, input: text, answerContext, afterTurnSequence } = input;
+  const own: OwnMessage[] = [];
+  if (input) {
+    const { key, input: text, answerContext, afterTurnSequence, receipt } = input;
     const request: MessageRequest = answerContext
       ? { kind: 'answer', answer: answerContext }
       : { kind: 'message', afterTurn: afterTurnSequence };
-    messages.push(unanswered(key, text, request));
+    own.push(sent(key, text, request, receipt));
   }
   const interruption = new InterruptionJournal(storage, keys.interruption, noCheck).read();
-  if (interruption?.receipt === null) {
-    const { key, responseId, body } = interruption;
-    messages.push(unanswered(key, body.text, { kind: 'interrupt', ...target(responseId, body) }));
+  if (interruption) {
+    const { key, responseId, body, receipt } = interruption;
+    own.push(sent(key, body.text, { kind: 'interrupt', ...target(responseId, body) }, receipt));
   }
-  if (control?.body.command.type === 'steer' && control.commandId === null) {
-    const { key, responseId, body } = control;
+  if (control?.body.command.type === 'steer') {
+    const { key, responseId, body, commandId } = control;
     const request = { kind: 'steer', ...target(responseId, body) } as const;
-    messages.push(unanswered(key, control.body.command.text, request));
+    const admitted = commandId === null ? null : { commandId };
+    own.push(sent(key, control.body.command.text, request, admitted));
   }
   const queued = new QueuedInputJournal(storage, keys.queued, noCheck);
   return {
-    messages,
+    messages: withQueue(own, queued),
     changes: [
       ...queued.read().map(change('unconfirmed')),
       ...queued.unappliedEdits().map(change('refused')),
     ],
   };
+}
+
+/** That version saved the text of everything in the queue, but not who sent it. */
+function withQueue(own: readonly OwnMessage[], queued: QueuedInputJournal): InputMessage[] {
+  const texts = queued.confirmedEdits();
+  const proofs = queued.observations();
+  const dismissed = queued.dismissedExpiries();
+  const accepted = new Map<string, InputMessage & { readonly delivery: Accepted }>();
+  const add = (commandId: string, text: string) => {
+    if (!accepted.has(commandId))
+      accepted.set(commandId, {
+        id: commandId,
+        text,
+        delivery: { phase: 'accepted', commandId },
+      });
+  };
+  for (const commandId of proofs.keys()) {
+    const text = texts.get(commandId)?.text;
+    if (text !== undefined) add(commandId, text);
+  }
+  for (const { commandId, original } of [...queued.read(), ...queued.unappliedEdits()])
+    add(commandId, original);
+  const unanswered: OwnMessage[] = [];
+  for (const message of own) {
+    const { delivery } = message;
+    if (delivery.phase !== 'accepted') {
+      unanswered.push(message);
+      continue;
+    }
+    const text = texts.get(delivery.commandId)?.text ?? message.text;
+    accepted.set(delivery.commandId, { ...message, text, delivery });
+  }
+  const open = [...accepted.values()].flatMap((message): InputMessage[] => {
+    const proof = proofs.get(message.delivery.commandId);
+    if (proof && isOver(proof, dismissed)) return [];
+    return [
+      proof?.delivered ? { ...message, delivery: { ...message.delivery, started: true } } : message,
+    ];
+  });
+  return [...open, ...unanswered];
+}
+
+/** That version has seen the end, and nothing is left to say about it. */
+function isOver(
+  { commandId, responseId, delivered, outcome }: ManagedQueuedCommand,
+  dismissed: ReadonlySet<string>,
+) {
+  return (
+    quietOutcome(outcome) ||
+    (delivered && outcome?.terminal) ||
+    dismissed.has(JSON.stringify([commandId, responseId]))
+  );
 }
 
 /** They are in the record of `savedMessages` now. Stop and approvals keep theirs. */
@@ -90,8 +154,15 @@ export function protocolRecord({ storage, key, agent, epoch }: RecordPlace) {
 }
 
 /** Without the position that the message was sent from, it can never go out again as it is. */
-function unanswered(id: string, text: string, request: MessageRequest): InputMessage {
-  return { id, text, request, delivery: { phase: 'unconfirmed' } };
+function sent(
+  id: string,
+  text: string,
+  request: MessageRequest,
+  receipt: AdmittedInput | null,
+): OwnMessage {
+  if (!receipt) return { id, text, request, delivery: { phase: 'unconfirmed' } };
+  const { commandId, controlId } = receipt;
+  return { id, text, request, delivery: { phase: 'accepted', commandId, controlId } };
 }
 
 function target(

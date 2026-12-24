@@ -1,7 +1,7 @@
 import { attachmentMessage } from '../attachments';
 import { acceptDraftCommand, readAgentDraft } from '../draftStorage';
 import { earlierMessages, type RecordPlace } from './earlierMessages';
-import type { InputMessage, QueueChange, SavedInput } from './input';
+import { commandOf, type InputMessage, type SavedInput } from './input';
 import { writeOlderRecords } from './olderRecords';
 
 export interface SavedMessages {
@@ -9,20 +9,27 @@ export interface SavedMessages {
   read(): SavedInput;
   /**
    * Before a request goes out, and after everything that happens to a message. It throws when
-   * the browser refuses to save, because an unsaved message must not be sent.
+   * the browser refuses to save, because an unsaved message must not be sent, and when this tab
+   * belongs to another account by now. A late answer must not bring back what a sign-out cleared.
    */
   write(input: SavedInput): void;
 }
 
 const nothing: SavedInput = { messages: [], changes: [], settled: [] };
+/** A record of another version is not read. Raise it with every change that is not optional. */
+const VERSION = 1;
 
-/** The one record of the messages this tab sent to one Agent. It survives a reload. */
-export function savedMessages(place: RecordPlace): SavedMessages {
+/**
+ * The one record of the messages of one Agent in this tab. It survives a reload.
+ * `requireCurrent` fails once the tab belongs to another account.
+ */
+export function savedMessages(place: RecordPlace, requireCurrent: () => void): SavedMessages {
   const { storage } = place;
   // It starts with the name that a sign-out clears, in every version.
   const key = `${place.key}:messages:${place.epoch}`;
   const write = (input: SavedInput) => {
-    storage.setItem(key, JSON.stringify(input));
+    requireCurrent();
+    storage.setItem(key, JSON.stringify({ version: VERSION, ...input }));
     emptyMessageBox(place, input.messages);
     writeOlderRecords(place, input);
   };
@@ -31,10 +38,8 @@ export function savedMessages(place: RecordPlace): SavedMessages {
       const saved = parsed(storage.getItem(key)) ?? nothing;
       let input = saved;
       try {
-        const earlier = earlierMessages(place);
-        if (earlier.messages.length === 0 && earlier.changes.length === 0) return saved;
-        input = withEarlier(saved, earlier);
-        write(input);
+        input = withEarlier(saved, earlierMessages(place));
+        if (input !== saved) write(input);
       } catch {
         console.warn('Could not take over the messages of an earlier version of this page.');
       }
@@ -59,32 +64,36 @@ function emptyMessageBox({ user, agent, storage }: RecordPlace, messages: readon
   }
 }
 
+/** A message that is known here, by its key or by its command, is not taken over again. */
 function withEarlier(
   saved: SavedInput,
-  { messages, changes }: Pick<SavedInput, 'messages' | 'changes'>,
+  earlier: Pick<SavedInput, 'messages' | 'changes'>,
 ): SavedInput {
-  const isNew = ({ id }: InputMessage) => !saved.messages.some((row) => row.id === id);
-  const isFree = ({ commandId }: QueueChange) =>
-    !saved.changes.some((row) => row.commandId === commandId);
+  const known = new Set([
+    ...saved.settled.map(({ commandId }) => commandId),
+    ...saved.messages.flatMap((message) => [message.id, commandOf(message)]),
+  ]);
+  const messages = earlier.messages.filter(
+    (message) => !known.has(message.id) && !known.has(commandOf(message)),
+  );
+  const changes = earlier.changes.filter(
+    ({ commandId }) => !saved.changes.some((row) => row.commandId === commandId),
+  );
+  if (messages.length === 0 && changes.length === 0) return saved;
   return {
     ...saved,
-    messages: [...saved.messages, ...messages.filter(isNew)],
-    changes: [...saved.changes, ...changes.filter(isFree)],
+    messages: [...saved.messages, ...messages],
+    changes: [...saved.changes, ...changes],
   };
 }
 
 function parsed(source: string | null): SavedInput | undefined {
   if (source === null) return undefined;
   try {
-    const value = JSON.parse(source) as Partial<SavedInput> | null;
-    if (
-      Array.isArray(value?.messages) &&
-      Array.isArray(value.changes) &&
-      Array.isArray(value.settled)
-    )
-      return value as SavedInput;
+    const { version, ...saved } = JSON.parse(source) as SavedInput & { readonly version?: unknown };
+    if (version === VERSION) return saved;
   } catch {
-    // Handled like a record of another shape.
+    // Handled like a record of another version.
   }
   console.warn('Could not read the saved messages of this tab.');
   return undefined;

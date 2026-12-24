@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { agentTransportJournal } from '../transport/journal';
+import { agentTransportJournal, guardAgentTransportIdentity } from '../transport/journal';
 import type { RecordPlace } from './earlierMessages';
 import type { Delivery, InputMessage, MessageRequest, SavedInput } from './input';
 import { savedMessages } from './savedMessages';
@@ -35,7 +35,7 @@ function records(newProtocol = true) {
     agent: 'agent-1',
     epoch,
   };
-  return savedMessages(place);
+  return savedMessages(place, guardAgentTransportIdentity(sessionStorage));
 }
 
 const message = (
@@ -110,7 +110,13 @@ it.each<readonly InputMessage[]>([
   [],
   [message('key-1', { kind: 'message' }, { phase: 'refused' })],
   [message('key-1', { kind: 'message' }, { phase: 'accepted', commandId: 'command-1' })],
-  [message('key-1', { kind: 'message' }, { phase: 'ended', outcome: 'expired' })],
+  [
+    message(
+      'key-1',
+      { kind: 'message' },
+      { phase: 'ended', commandId: 'command-1', outcome: 'expired' },
+    ),
+  ],
 ])('no longer shows it a message that has an answer', (...answered) => {
   const saved = records();
   saved.write(input(message('key-1', { kind: 'message' }), message('key-2', interrupt)));
