@@ -57,7 +57,7 @@ it('compares the independently negotiated head policy against the completed snap
     ),
   );
   await expect(
-    loadV2Agent(h.client, 'agt_1', h.abort.signal, h.v2, false, undefined, undefined, vi.fn()),
+    loadV2Agent(h.client, 'agt_1', h.abort.signal, h.v2, false, undefined, vi.fn()),
   ).rejects.toThrow('Approval access changed');
   expect(h.post).not.toHaveBeenCalled();
 });

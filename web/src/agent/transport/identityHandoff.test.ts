@@ -102,7 +102,7 @@ it('does not read the next page or publish after a post-page check crosses accou
   });
   const publish = vi.fn();
   await expect(
-    loadV2Agent(h.client, 'agt_1', new AbortController().signal, session, false, publish),
+    loadV2Agent(h.client, 'agt_1', new AbortController().signal, session, true, undefined, publish),
   ).rejects.toBeInstanceOf(IdentityChangedError);
   expect(publish).not.toHaveBeenCalled();
   expect(h.snapshot).toHaveBeenCalledOnce();
@@ -126,7 +126,6 @@ it('refuses every early publication when identity changes before the hierarchy f
       new AbortController().signal,
       session,
       false,
-      publish,
       undefined,
       publish,
     ),

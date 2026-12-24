@@ -80,7 +80,6 @@ export function responsesConnection(
           signal,
           session,
           anew,
-          undefined,
           place && { agentId, ...place },
           anew ? (partial) => show(part(partial, 'loading')) : undefined,
           onChecked,

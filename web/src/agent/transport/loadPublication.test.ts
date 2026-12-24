@@ -52,11 +52,9 @@ it('rejects a transient snapshot failure during strict v2 repair', async () => {
   const transport = (await h.client.agentTransport!.open('agt_1'))!;
   const failure = new TransportError('History temporarily unavailable');
   h.snapshot.mockRejectedValueOnce(failure);
-  const publish = vi.fn();
   await expect(
-    loadV2Agent(h.client, 'agt_1', new AbortController().signal, transport, false, publish),
+    loadV2Agent(h.client, 'agt_1', new AbortController().signal, transport),
   ).rejects.toBe(failure);
-  expect(publish).not.toHaveBeenCalled();
 });
 
 it.each(['usage', 'snapshot'] as const)(
@@ -77,7 +75,6 @@ it.each(['usage', 'snapshot'] as const)(
       new AbortController().signal,
       session,
       true,
-      undefined,
       undefined,
       publish,
     );

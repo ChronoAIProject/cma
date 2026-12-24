@@ -28,7 +28,6 @@ export async function loadV2Agent(
   signal: AbortSignal,
   v2: AgentV2Session,
   allowIncomplete = false,
-  onProgress?: (ready: ReadyAgent) => void,
   lineage?: AgentLoadLineage,
   onInputReady?: (ready: ReadyAgent) => void,
   onReadAuthorized?: () => void,
@@ -179,12 +178,13 @@ export async function loadV2Agent(
     return conversation;
   });
   const loadHistory = async () => {
-    const [{ detail, workspace, preview }, firstPage, head, previewUsage] = await Promise.all([
+    const [{ detail, workspace, preview }, firstPage, head] = await Promise.all([
       projections,
       firstPageRead,
       liveHead,
-      onInputReady === undefined ? usageRead : undefined,
       hierarchyPublished,
+      // Nothing is shown before the end here, so the usage shares the check below.
+      onInputReady === undefined ? usageRead : undefined,
     ]);
     const usageReadyBeforeCheck = usageComplete;
     // Check authority after every early publication callback.
@@ -216,7 +216,9 @@ export async function loadV2Agent(
         page = undefined;
       }
     }
-    let previewPublished = onInputReady !== undefined && preview !== undefined;
+    // One complete transcript is the visible baseline. Historical event pages
+    // rebuild tools and approvals offscreen; replaying each page in the view
+    // briefly resurrects old turns and makes the conversation jump backwards.
     while (page !== undefined) {
       if (incarnation !== undefined && incarnation !== page.incarnation)
         throw new Error('Agent snapshot changed conversation identity.');
@@ -244,23 +246,6 @@ export async function loadV2Agent(
       if (pageCursor === undefined) {
         conversation = { ...conversation, agentCursor: page.through_cursor };
         break;
-      }
-      // One complete transcript is the visible baseline. Historical event pages
-      // rebuild tools and approvals offscreen; replaying each page in the view
-      // briefly resurrects old turns and makes the conversation jump backwards.
-      if (!previewPublished && preview !== undefined) {
-        if (onProgress !== undefined) {
-          pageHandoff = undefined;
-          onProgress({
-            detail,
-            workspace,
-            conversation: { ...preview, usage: previewUsage },
-            v2,
-            v2Items: [],
-            historyLoading: true,
-          });
-        }
-        previewPublished = true;
       }
       page = await readPage(pageCursor);
       await v2.authorize(signal);
