@@ -45,6 +45,7 @@ import { Badge } from '../ui/Badge';
 import { SandboxRuntimeUpdate } from './SandboxRuntimeUpdate';
 import { sandboxHasParkedRuntimeUpdate } from './parkedRuntimeUpdate';
 import { SandboxRetainedRecovery } from './SandboxRetainedRecovery';
+import { NewWorkspaceResult } from './NewWorkspaceResult';
 import { SandboxAlerts } from './SandboxAlerts';
 import { SandboxSections } from './SandboxSections';
 import { environmentDate, environmentName } from './environmentDisplay';
@@ -453,6 +454,7 @@ export function SandboxPage({
         }
       >
         {pauseTimedOut ? alerts : null}
+        <NewWorkspaceResult sandboxId={sandboxId} onCreated={refresh} />
         <SandboxSections
           key={`${sandbox.id}:${sandbox.owner ?? ''}:${JSON.stringify(sandbox.profile)}`}
           client={client}
@@ -469,7 +471,6 @@ export function SandboxPage({
           progressRef={progress}
           workspacesRef={workspaces}
           onSelect={selectTab}
-          onWorkspaceCreated={refresh}
           onAction={onAction}
           onNavigate={onNavigate}
           onAlwaysOnChange={ownerView ? changeAlwaysOn : undefined}

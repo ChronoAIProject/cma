@@ -44,7 +44,6 @@ export function SandboxSections({
   progressRef,
   workspacesRef,
   onSelect,
-  onWorkspaceCreated,
   onAction,
   onNavigate,
   onAlwaysOnChange,
@@ -63,7 +62,6 @@ export function SandboxSections({
   readonly progressRef?: (element: HTMLElement | null) => void;
   readonly workspacesRef?: Ref<HTMLHeadingElement>;
   readonly onSelect: (tab: SandboxTab) => void;
-  readonly onWorkspaceCreated: () => void;
   readonly onAction: (action: TreeAction) => void;
   readonly onNavigate: (route: AppRoute) => void;
   readonly onAlwaysOnChange?: (alwaysOn: boolean) => Promise<void>;
@@ -224,7 +222,6 @@ export function SandboxSections({
                   permissions={permissions}
                   createReason={createReason}
                   onRetry={retry}
-                  onWorkspaceCreated={onWorkspaceCreated}
                   onAction={onAction}
                   onNavigate={onNavigate}
                   headingRef={workspacesRef}

@@ -1,12 +1,11 @@
 import '../test/connectedAccounts';
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState, type ReactElement } from 'react';
 import { expect, it, vi } from 'vitest';
 import { CmaClientProvider } from '../api/context';
 import { createRestWebClient } from '../api/rest';
-import { SandboxWorkspaces } from '../sandbox/SandboxWorkspaces';
-import { sandboxFixture } from '../test/hierarchy';
+import { NewWorkspaceResult } from '../sandbox/NewWorkspaceResult';
 import { renderWithQueryClient } from '../test/query';
 import {
   restTransport,
@@ -18,17 +17,6 @@ import {
 import { InlineWorkspaceCard } from './InlineWorkspaceCard';
 
 type Transport = ReturnType<typeof restTransport>;
-
-const READ_ONLY = {
-  createWorkspace: false,
-  createAgent: false,
-  pauseSandbox: false,
-  deleteSandbox: false,
-  removeWorkspace: false,
-  stopAgent: false,
-  deleteAgent: false,
-  exportHistory: false,
-};
 
 function show(view: ReactElement, transport: Transport) {
   const client = createRestWebClient(transport.sdk);
@@ -94,8 +82,13 @@ it('keeps invalid Workspace names editable and sends only the corrected name', a
 
 const justNow = () => new Date().toISOString();
 
+const EMPTY = { type: 'empty' };
+
 /** What the Sandbox and its Workspace say when somebody looks for the result. */
-function look(transport: Transport, ...found: { name: string; created_at: string }[]) {
+function look(
+  transport: Transport,
+  ...found: { name: string; created_at: string; source: object }[]
+) {
   transport.reply({
     ...WIRE_SANDBOX_DETAIL,
     workspaces: found.map(({ name }) => ({ ...WIRE_WORKSPACE_SUMMARY, name })),
@@ -117,7 +110,7 @@ it('looks for a Workspace after a lost answer and sends no write request', async
   );
   expect(screen.queryByRole('button', { name: /^Try again/ })).not.toBeInTheDocument();
 
-  look(transport, { name: 'workspace', created_at: justNow() });
+  look(transport, { name: 'workspace', created_at: justNow(), source: EMPTY });
   await user.click(button('Check status: New Workspace'));
   await waitFor(() => expect(onCreated).toHaveBeenCalledOnce());
   expect(writes(transport)).toHaveLength(1);
@@ -142,7 +135,11 @@ it('repeats the same request if the server does not have it', async () => {
   isLocked();
 
   // An older Workspace with this name is not the result.
-  look(transport, { name: 'original-workspace', created_at: '2026-01-01T00:00:00Z' });
+  look(transport, {
+    name: 'original-workspace',
+    created_at: '2026-01-01T00:00:00Z',
+    source: EMPTY,
+  });
   await user.click(button('Check status: New Workspace'));
   await waitFor(() =>
     expect(screen.getByRole('alert')).toHaveTextContent(
@@ -194,24 +191,18 @@ it('keeps an open question on the Sandbox page after the dialog closes', async (
   const transport = restTransport();
   transport.fetch.mockRejectedValueOnce(new TypeError('response lost'));
   const onWorkspaceCreated = vi.fn();
-  const sandbox = { ...sandboxFixture(), id: WIRE_SANDBOX_DETAIL.id };
+  const sandboxId = WIRE_SANDBOX_DETAIL.id;
   function SandboxView() {
     const [creating, setCreating] = useState(true);
     return (
       <>
         <button onClick={() => setCreating(true)}>Open again</button>
-        <SandboxWorkspaces
-          sandbox={sandbox}
-          contents={{ workspaces: [], agents: [], failed: false }}
-          permissions={READ_ONLY}
-          onRetry={vi.fn()}
-          onWorkspaceCreated={onWorkspaceCreated}
-          onAction={vi.fn()}
-          onNavigate={vi.fn()}
-        />
+        <section aria-label="Sandbox">
+          <NewWorkspaceResult sandboxId={sandboxId} onCreated={onWorkspaceCreated} />
+        </section>
         {creating ? (
           <InlineWorkspaceCard
-            sandboxId={sandbox.id}
+            sandboxId={sandboxId}
             onCreated={vi.fn()}
             onClose={() => setCreating(false)}
           />
@@ -234,8 +225,8 @@ it('keeps an open question on the Sandbox page after the dialog closes', async (
   await dialog().findByRole('alert');
   await close();
 
-  const list = within(screen.getByRole('region', { name: 'Workspaces' }));
-  expect(list.getByRole('alert')).toHaveTextContent('it is not clear whether the Workspace was');
+  const page = within(screen.getByRole('region', { name: 'Sandbox' }));
+  expect(page.getByRole('alert')).toHaveTextContent('it is not clear whether the Workspace was');
 
   // The dialog shows what was sent, and offers no second creation.
   await user.click(screen.getByRole('button', { name: 'Open again' }));
@@ -249,13 +240,101 @@ it('keeps an open question on the Sandbox page after the dialog closes', async (
   await close();
 
   // CMA named the Workspace after its repository.
-  look(transport, { name: 'project', created_at: justNow() });
-  await user.click(list.getByRole('button', { name: 'Check status: New Workspace' }));
-  expect(await list.findByText('The Workspace was created.')).toBeVisible();
+  look(transport, {
+    name: 'project',
+    created_at: justNow(),
+    source: { type: 'git_repository', url },
+  });
+  await user.click(page.getByRole('button', { name: 'Check status: New Workspace' }));
+  expect(await page.findByText('The Workspace was created.')).toBeVisible();
   expect(onWorkspaceCreated).toHaveBeenCalledOnce();
   expect(writes(transport)).toEqual([
     { key: expect.any(String), body: { source: { type: 'git_repository', url } } },
   ]);
+});
+
+it('does not take a Workspace with another source for the new one', async () => {
+  const user = userEvent.setup();
+  const transport = restTransport();
+  transport.fetch.mockRejectedValueOnce(new TypeError('response lost'));
+  open(transport, vi.fn());
+  await user.click(button('Create workspace'));
+  await screen.findByRole('alert');
+  const source = { type: 'git_repository', url: 'https://github.com/example/workspace' };
+  look(transport, { name: 'workspace', created_at: justNow(), source });
+  await user.click(button('Check status: New Workspace'));
+  expect(await screen.findByRole('button', { name: 'Try again: New Workspace' })).toBeEnabled();
+});
+
+/** The first answer gets lost, a look finds nothing, and the server refuses the same request. */
+async function refuseRepeated(
+  user: ReturnType<typeof userEvent.setup>,
+  transport: Transport,
+  status: number,
+  code: string,
+) {
+  transport.fetch.mockRejectedValueOnce(new TypeError('response lost'));
+  await user.click(button('Create workspace'));
+  await screen.findByRole('alert');
+  look(transport);
+  await user.click(button('Check status: New Workspace'));
+  const repeat = await screen.findByRole('button', { name: 'Try again: New Workspace' });
+  transport.reply({ status, code, detail: 'Refused' }, status);
+  await user.click(repeat);
+}
+
+it.each([
+  [402, 'owner_budget_exhausted', 'The daily model budget for this account has been used.'],
+  [404, 'workspace_not_found', 'This Sandbox is no longer available.'],
+])('accepts a new command after a repeated request got %s %s', async (status, code, message) => {
+  const user = userEvent.setup();
+  const transport = restTransport();
+  const onCreated = vi.fn();
+  open(transport, onCreated);
+  await refuseRepeated(user, transport, status, code);
+  await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(message));
+
+  // The server keeps its refusal for the old key, so only a new key can profit from the change.
+  transport.reply(WIRE_WORKSPACE, 201);
+  await user.click(button('Create workspace'));
+  await waitFor(() => expect(onCreated).toHaveBeenCalledOnce());
+  const [first, second, third] = writes(transport).map(({ key }) => key);
+  expect(second).toBe(first);
+  expect(third).not.toBe(first);
+});
+
+it('puts the focus on the name if a repeated request finds it taken', async () => {
+  const user = userEvent.setup();
+  const transport = restTransport();
+  open(transport, vi.fn());
+  await refuseRepeated(user, transport, 409, 'workspace_name_conflict');
+  const name = await screen.findByRole('textbox', { name: 'Workspace name' });
+  await waitFor(() => expect(name).toBeEnabled());
+  // The button that led here is gone.
+  expect(name).toHaveAccessibleDescription(/already in use/);
+  expect(name).toHaveFocus();
+});
+
+it('shows a refusal that no dialog was there to receive, with what was sent', async () => {
+  const user = userEvent.setup();
+  const transport = restTransport();
+  let answer!: (response: Response) => void;
+  transport.fetch.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+  function View({ creating }: { readonly creating: boolean }) {
+    return creating ? (
+      <InlineWorkspaceCard sandboxId="sandbox-1" onCreated={vi.fn()} onClose={vi.fn()} />
+    ) : null;
+  }
+  const view = show(<View creating />, transport);
+  fireEvent.change(screen.getByLabelText('Workspace name'), { target: { value: 'taken-name' } });
+  await user.click(button('Create workspace'));
+  await waitFor(() => expect(writes(transport)).toHaveLength(1));
+  view.rerender(<View creating={false} />);
+  const refusal = { status: 409, code: 'workspace_name_conflict', detail: 'Name refused' };
+  await act(async () => answer(new Response(JSON.stringify(refusal), { status: 409 })));
+  view.rerender(<View creating />);
+  expect(screen.getByLabelText('Workspace name')).toHaveValue('taken-name');
+  expect(screen.getByRole('alert')).toHaveTextContent('This workspace name is already in use.');
 });
 
 it('looks for the Workspace by itself after an error of the server', async () => {
@@ -274,7 +353,7 @@ it('looks for the Workspace by itself after an error of the server', async () =>
   expect(screen.getByLabelText('Workspace name')).toBeEnabled();
 
   transport.reply(failure, 503);
-  look(transport, { name: 'workspace', created_at: justNow() });
+  look(transport, { name: 'workspace', created_at: justNow(), source: EMPTY });
   await user.click(button('Create workspace'));
   await waitFor(() => expect(onCreated).toHaveBeenCalledOnce());
   expect(new Set(writes(transport).map(({ key }) => key)).size).toBe(2);

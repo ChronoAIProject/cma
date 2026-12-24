@@ -1,9 +1,11 @@
 import { Picker } from '../ui/Picker';
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import type { CreateInlineWorkspaceInput } from '../api/types';
 import { Button } from '../ui/Button';
 import { CommandFeedback } from '../ui/CommandFeedback';
+import { focusLostToDocument } from '../ui/focus';
 import { Modal } from '../ui/Modal';
+import { recoverFocus } from '../ui/plate';
 import { useConnectionGate } from '../connections/useConnectionGate';
 import { useCommand } from '../data/command/useCommand';
 import { createWorkspace, newWorkspaceName, repositoryName } from '../data/workspaces/create';
@@ -31,8 +33,8 @@ export function InlineWorkspaceCard({
 }) {
   const create = useCommand(createWorkspace, sandboxId, onCreated);
   const locked = create.state === 'sending' || create.state === 'uncertain';
-  // A dialog that opens on an open question shows what was sent.
-  const [sent] = useState(locked ? create.input : undefined);
+  // A dialog that opens on an open question, or on a refusal that waited, shows what was sent.
+  const [sent] = useState(locked || create.state === 'refused' ? create.input : undefined);
   const [sourceType, setSourceType] = useState<InlineSourceType>(sent?.source.type ?? EMPTY_SOURCE);
   const [name, setName] = useState(sent ? (sent.name ?? '') : 'workspace');
   const [nameTouched, setNameTouched] = useState(false);
@@ -60,6 +62,12 @@ export function InlineWorkspaceCard({
     create.state === 'refused' && create.code === 'workspace_name_conflict' ? create : undefined;
   const nameConflict = taken !== undefined && newWorkspaceName(taken.input) === effectiveName;
   const canSubmit = create.run !== undefined && ready;
+
+  // The field has its own message, so it takes the focus of the button that led to it.
+  const nameField = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => {
+    if (nameConflict && focusLostToDocument()) recoverFocus(nameField.current);
+  }, [nameConflict]);
 
   const submit = () => {
     if (!canSubmit) return;
@@ -125,6 +133,7 @@ export function InlineWorkspaceCard({
         <div className="create-form__field">
           <label htmlFor="inline-workspace-name">Workspace name</label>
           <input
+            ref={nameField}
             id="inline-workspace-name"
             value={name}
             disabled={locked}

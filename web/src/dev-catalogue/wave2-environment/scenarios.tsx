@@ -41,7 +41,6 @@ const empty = { agents: [], workspaces: [], failed: false };
 const noop = () => undefined;
 const passiveActions = {
   onRetry: noop,
-  onWorkspaceCreated: noop,
   onAction: noop,
   onNavigate: noop,
 };
