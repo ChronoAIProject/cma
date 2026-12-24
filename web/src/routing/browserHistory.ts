@@ -3,7 +3,6 @@ import {
   requestNavigation,
   type NavigationTarget,
 } from './navigationGuard';
-import { browserHistoryIndex } from './historyDocument';
 import { withoutVisitState } from './visitState';
 
 const marker = 'cmaNavigation';
@@ -30,6 +29,12 @@ function position(state: unknown): Position | undefined {
 }
 function fields(state: unknown): Record<string, unknown> {
   return state && typeof state === 'object' ? { ...state } : {};
+}
+export function browserHistoryIndex(): number | undefined {
+  const navigation = (window as Window & { navigation?: { currentEntry?: { index: number } } })
+    .navigation;
+  const index = navigation?.currentEntry?.index;
+  return index !== undefined && index >= 0 ? index : undefined;
 }
 function entry(): Entry {
   return {
@@ -62,7 +67,6 @@ export function browserHistory(onChange: () => void) {
   const publish = () => {
     mark();
     onChange();
-    queueMicrotask(() => window.dispatchEvent(new Event('cma:navigate')));
   };
   const navigate = (url: string, state: unknown, replace = false, onCommit?: () => void) => {
     if (restoring || replay) return;
@@ -147,16 +151,12 @@ export function browserHistory(onChange: () => void) {
       throw new Error('History traversal requires an app or browser entry index.');
     }
   };
-  const onRequest = (event: Event) => {
-    event.preventDefault();
-    navigate((event as CustomEvent<string>).detail, null);
-  };
-  const onProtection = () => {
-    if (!restoring && !replay) current = entry();
+  // Only a change that no traversal has reported yet arrives here as a new address.
+  const onHash = () => {
+    if (!restoring && !replay && entry().url !== current.url) onPop();
   };
   window.addEventListener('popstate', onPop);
-  window.addEventListener('cma:route-request', onRequest);
-  window.addEventListener('cma:protect-navigation', onProtection);
+  window.addEventListener('hashchange', onHash);
   return {
     navigate,
     /** Gives the entry the application was opened on its place, so that Back can be measured. */
@@ -167,8 +167,7 @@ export function browserHistory(onChange: () => void) {
       live = false;
       clearTimeout(traversal);
       window.removeEventListener('popstate', onPop);
-      window.removeEventListener('cma:route-request', onRequest);
-      window.removeEventListener('cma:protect-navigation', onProtection);
+      window.removeEventListener('hashchange', onHash);
     },
   };
 }

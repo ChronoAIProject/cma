@@ -41,7 +41,6 @@ export function releaseNavigationGuard() {
 export function registerNavigationGuard(guard: NavigationGuard) {
   guards.add(guard);
   if (pending && guard.leaves(pending.target)) dismiss(pending);
-  window.dispatchEvent(new Event('cma:protect-navigation'));
   return () => {
     guards.delete(guard);
     if (pending?.guards.includes(guard)) dismiss(pending);
@@ -77,10 +76,4 @@ export function requestNavigation(target: NavigationTarget, proceed: () => void)
       proceed();
     },
   });
-}
-
-/** Imperative links use the mounted router; standalone surfaces use native navigation. */
-export function navigateAppPath(path: string) {
-  const event = new CustomEvent<string>('cma:route-request', { detail: path, cancelable: true });
-  if (window.dispatchEvent(event)) window.location.assign(path);
 }

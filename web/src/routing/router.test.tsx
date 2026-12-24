@@ -1,9 +1,10 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { registerNavigationGuard, type NavigationConfirmation } from './navigationGuard';
+import { router } from './router';
 import { routePath, type AppRoute } from './routes';
 import { table, type Page } from './table';
-import { useNavigate, useRoute, useSearch } from './useRouter';
+import { useAppRouter, useNavigate, useRoute, useSearch } from './useRouter';
 
 const address = () => window.location.pathname + window.location.search + window.location.hash;
 const sandbox: AppRoute = { kind: 'sandbox', sandboxId: 'sbx_1' };
@@ -26,7 +27,10 @@ function traverse(delta: number) {
 }
 
 beforeEach(() => window.history.pushState(null, '', '/sandboxes/sbx_1'));
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 const aliases = Object.entries<Page>(table).flatMap(
   ([kind, { aliases: decoded = [], verbatimAliases = [] }]) =>
@@ -163,4 +167,53 @@ it('reads the browser again after nothing has listened', () => {
   const { result } = mounted();
   expect(result.current.route).toEqual({ kind: 'sandbox', sandboxId: 'sbx_3' });
   expect(result.current.search.tab).toBe('tools');
+});
+
+it('reports each arrival once, and neither a change in place nor a Back that is cancelled', async () => {
+  const { result } = mounted();
+  const arrived = vi.fn();
+  const stop = router.onArrival(arrived);
+  act(() => result.current.setSearch({ tab: 'machine' }));
+  expect(arrived).not.toHaveBeenCalled();
+  act(() => result.current.navigate(gateway));
+  expect(arrived).toHaveBeenCalledTimes(1);
+
+  let confirmation: NavigationConfirmation | undefined;
+  const remove = registerNavigationGuard({
+    leaves: () => true,
+    showConfirmation: (next) => {
+      confirmation = next;
+    },
+  });
+  window.history.back();
+  await vi.waitFor(() => expect(confirmation).toBeDefined());
+  confirmation?.stay();
+  expect(address()).toBe('/event-gateway');
+  expect(arrived).toHaveBeenCalledTimes(1);
+  remove();
+
+  act(() => {
+    window.location.hash = '#part';
+  });
+  await vi.waitFor(() => expect(arrived).toHaveBeenCalledTimes(2));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(arrived).toHaveBeenCalledTimes(2);
+  stop();
+  act(() => result.current.navigate(sandbox));
+  expect(arrived).toHaveBeenCalledTimes(2);
+});
+
+it('opens an address with its fragment in the application, and without one by the browser', () => {
+  const app = renderHook(() => useAppRouter());
+  act(() => router.open('/sandboxes/sbx_2?tab=machine&other=1#workspaces'));
+  expect(app.result.current.route).toEqual({ kind: 'sandbox', sandboxId: 'sbx_2' });
+  expect(address()).toBe('/sandboxes/sbx_2?tab=machine&other=1#workspaces');
+  act(() => router.open('/usage'));
+  expect(app.result.current.backgroundRoute).toEqual({ kind: 'sandbox', sandboxId: 'sbx_2' });
+  app.unmount();
+
+  const assign = vi.fn();
+  vi.stubGlobal('location', { ...window.location, assign });
+  router.open('/docs#part');
+  expect(assign).toHaveBeenCalledExactlyOnceWith('/docs#part');
 });

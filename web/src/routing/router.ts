@@ -49,9 +49,11 @@ const agentManagerBackground = {
 };
 
 const listeners = new Set<() => void>();
+const arrivals = new Set<() => void>();
 /** The number of each visit, and the search it was left with. */
 const visits = new WeakMap<AppRoute, { readonly number: number; readonly search: string }>();
 let visitCount = 0;
+let started = 0;
 let history: ReturnType<typeof browserHistory> | undefined;
 let current: RouterLocation | undefined;
 /** What the browser had after the router last read or wrote it. */
@@ -142,6 +144,7 @@ function publish() {
       ...next,
       visit: { ...next.visit, background: { ...background, route: previous.route } },
     });
+  for (const listener of arrivals) listener();
   emit();
 }
 
@@ -153,22 +156,31 @@ function attach() {
   return history;
 }
 
-/** Reports every change of the address and of the state in its entry. */
-function subscribe(listener: () => void) {
-  listeners.add(listener);
+function listen(to: Set<() => void>, listener: () => void) {
+  to.add(listener);
   attach();
   return () => {
-    listeners.delete(listener);
-    if (listeners.size > 0) return;
+    to.delete(listener);
+    if (listeners.size + arrivals.size > 0) return;
     history?.dispose();
     history = undefined;
   };
 }
 
-/** Marks the entry the application opened on, so that Back can be measured. */
+/** Reports every change of the address and of the state in its entry. */
+const subscribe = (listener: () => void) => listen(listeners, listener);
+
+/** Reports each arrival at a page, before the page is told. A change in place is none. */
+const onArrival = (listener: () => void) => listen(arrivals, listener);
+
+/** The application follows the address from now on, so links open without a page load. */
 function start() {
+  started += 1;
   attach().mark();
   observe();
+  return () => {
+    started -= 1;
+  };
 }
 
 function go(next: AppRoute, address: string, { replace, onCommit }: NavigateOptions) {
@@ -195,6 +207,12 @@ function navigate(next: AppRoute, options: NavigateOptions = {}) {
     ? writeSearch(next.kind, options.search)
     : { search: (options.restore && visits.get(next)?.search) || '', hash: '' };
   go(next, routePath(next) + search + hash, options);
+}
+
+/** Opens an address of this site. Where the application does not run, the browser loads it. */
+function open(address: string) {
+  if (!started) window.location.assign(address);
+  else go(parseRoute(new URL(address, window.location.origin).pathname), address, {});
 }
 
 function closeUsage() {
@@ -276,8 +294,10 @@ export const router = {
   /** Tells two visits to one page apart. Undefined for a page that never had the address. */
   visitNumber: (route: AppRoute) => visits.get(route)?.number,
   subscribe,
+  onArrival,
   start,
   navigate,
+  open,
   closeUsage,
   setSearch,
   renewAddress,

@@ -16,7 +16,7 @@ import {
   type SettingsItemId,
   type SettingsSection,
 } from './settingsSections';
-import { navigateAppPath } from '../routing/navigationGuard';
+import { router } from '../routing/router';
 import { usePageAddress } from '../routing/useRouter';
 import { WarmPools } from './WarmPools';
 import styles from './SettingsLayout.module.css';
@@ -61,7 +61,7 @@ export function PlatformSettingsPage({
           label="Platform settings sections"
           current={item ?? section}
           items={links}
-          onNavigate={navigateAppPath}
+          onNavigate={router.open}
         />
       </div>
       <div className={styles.compact}>
@@ -73,7 +73,7 @@ export function PlatformSettingsPage({
           options={choices.map(({ id, label }) => ({ value: id, label }))}
           onChange={(id) => {
             const next = choices.find((choice) => choice.id === id);
-            if (next && id !== (item ?? section)) navigateAppPath(next.href);
+            if (next && id !== (item ?? section)) router.open(next.href);
           }}
         />
       </div>

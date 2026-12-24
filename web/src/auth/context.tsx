@@ -30,6 +30,7 @@ import { retainDocumentShareForSignIn } from '../state/documentShare';
 import { retainAgentShareForSignIn } from '../resources/agentShareToken';
 import { retainPreparationDraftOwner } from '../state/preparationDraftIdentity';
 import { releaseNavigationGuard } from '../routing/navigationGuard';
+import { router } from '../routing/router';
 import { retainFatherDraftForSignIn } from '../bots/fatherDraft';
 import { handoffGeneration, suspendVerifiedHandoffOwner } from '../state/verifiedHandoff';
 import { clearSignedOutTab, retainVerifiedTabOwner } from './tabRecovery';
@@ -351,8 +352,12 @@ export function AuthContextProvider({
     window.addEventListener('pagehide', hideCachedPage);
     window.addEventListener('pageshow', restore);
     refresh(true);
-    window.addEventListener('popstate', navigation);
-    window.addEventListener('cma:navigate', navigation);
+    const stopNavigation = router.onArrival(() =>
+      // The page that navigates may still be rendering.
+      queueMicrotask(() => {
+        if (live) navigation();
+      }),
+    );
     if (!runtime) window.addEventListener('online', backgroundRefresh);
     const unsubscribeVisibility = runtime ? undefined : subscribeToPageFocus(visible);
 
@@ -368,8 +373,7 @@ export function AuthContextProvider({
       window.removeEventListener('storage', storage);
       window.removeEventListener('pagehide', hideCachedPage);
       window.removeEventListener('pageshow', restore);
-      window.removeEventListener('popstate', navigation);
-      window.removeEventListener('cma:navigate', navigation);
+      stopNavigation();
       if (!runtime) window.removeEventListener('online', backgroundRefresh);
       accountWatch?.dispose();
       unsubscribeVisibility?.();

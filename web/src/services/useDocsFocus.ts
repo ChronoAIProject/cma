@@ -1,6 +1,7 @@
 import { useContext, useLayoutEffect, type RefObject } from 'react';
 import type { DocsView } from '../routing/routes';
 import { RouteNavigationContext } from '../routing/RouteNavigation';
+import { router } from '../routing/router';
 import { focusTarget } from '../ui/focus';
 import { canRecoverFocusWithin } from '../ui/plate';
 
@@ -39,16 +40,14 @@ export function useDocsFocus(
     if (!article) return;
     let pending: number | undefined;
     const scheduleArrival = () => {
-      // History traversal restores persisted scroll after popstate dispatch.
+      // The browser restores the scroll position after it reports a traversal.
       window.clearTimeout(pending);
       pending = window.setTimeout(arrive, 0);
     };
-    window.addEventListener('hashchange', scheduleArrival);
-    window.addEventListener('popstate', scheduleArrival);
+    const stop = router.onArrival(scheduleArrival);
     return () => {
       window.clearTimeout(pending);
-      window.removeEventListener('hashchange', scheduleArrival);
-      window.removeEventListener('popstate', scheduleArrival);
+      stop();
     };
   }, [article, heading, navigation, view]);
 }
