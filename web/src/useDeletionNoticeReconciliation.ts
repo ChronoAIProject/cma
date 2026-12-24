@@ -1,32 +1,11 @@
 import { useLayoutEffect, useMemo, useState } from 'react';
 import type { CmaWebClient, ReadOptions } from './api/client';
-import type { AgentDetail } from './api/types';
-import { ApiError } from '@cma/client';
-import { currentSuccessToast, invalidateToastResult } from './state/toasts';
-import { sandboxActionResource } from './sandbox/sandboxActionRequest';
 import { coalesceDetailReads } from './api/detailReads';
-import { agentDetail } from './api/rest/hierarchy';
-import type { DeleteAction, DeletionRequest } from './deletion';
-import { forgetDeletion, restoreDeletions, sameDeletionRequest } from './deletionRecovery';
-
-export function targetId(action: DeleteAction) {
-  return action.kind === 'delete_sandbox'
-    ? action.sandboxId
-    : action.kind === 'remove_workspace'
-      ? action.workspaceId
-      : action.agentId;
-}
-
-export function acceptedDeletionForTarget(
-  requests: readonly DeletionRequest[],
-  kind: DeleteAction['kind'],
-  id: string | undefined,
-) {
-  const matches = requests.filter(
-    (request) => request.action.kind === kind && targetId(request.action) === id,
-  );
-  return matches.length === 1 && matches[0]?.accepted ? matches[0] : undefined;
-}
+import type { AgentDetail } from './api/types';
+import type { Conclude } from './data/read/useOutcomes';
+import type { DeletionRequest } from './deletion';
+import { collectDeletionEvidence, type ReadPermission } from './deletionEvidence';
+import { sameDeletionRequest } from './deletionRecovery';
 
 const completedRequests = new WeakMap<CmaWebClient, DeletionRequest[]>();
 
@@ -52,28 +31,10 @@ export function reconcileDeletionRequests(
   return requests.filter((request) => !settled.some((item) => sameDeletionRequest(item, request)));
 }
 
-interface ReadAuthority {
-  readonly source: CmaWebClient;
-  readonly viewerId: string;
-  readonly authEpoch: number;
-  readonly authorized: boolean;
-  readonly selectedAgentId?: string;
-}
-
 export interface SelectedRetiredAgent {
   readonly detail: AgentDetail;
   readonly viewerId: string;
   readonly authEpoch: number;
-}
-
-function hasRetiredParent(detail: AgentDetail, id: string) {
-  return (
-    detail.id === id &&
-    detail.worktree.agentId === id &&
-    detail.worktree.workspaceId === detail.workspace.id &&
-    detail.worktree.sandboxId === detail.sandbox.id &&
-    detail.sandbox.status === 'retired'
-  );
 }
 
 function withClientProperty<T extends object, K extends keyof T>(
@@ -93,158 +54,77 @@ function withClientProperty<T extends object, K extends keyof T>(
   });
 }
 
-/** Observe existing reads only; a missing resource is never proof of completed cleanup. */
+/** The same read, with its outcome reported to whoever noted its start. */
+function reported<T>(
+  begin: (id: string) => Conclude<T>,
+  read: (id: string, options?: ReadOptions) => Promise<T>,
+) {
+  return async (id: string, options?: ReadOptions): Promise<T> => {
+    const conclude = begin(id);
+    let value: T;
+    try {
+      value = await read(id, options);
+    } catch (error) {
+      if (!options?.signal?.aborted) conclude({ error: error as Error });
+      throw error;
+    }
+    if (!options?.signal?.aborted) conclude({ value });
+    return value;
+  };
+}
+
+/** Reads that do not go through `useRead` yet are observed in the client of their page. */
 function observeAcceptedDeletions(
   source: CmaWebClient,
   viewerId: string,
   onSettled: (request: DeletionRequest) => void,
-  onAgent: (authority: ReadAuthority, detail?: AgentDetail) => void,
+  onAgent: (permission: ReadPermission, detail?: AgentDetail) => void,
 ) {
-  let active = false;
+  let permission: ReadPermission | undefined;
   const completed: DeletionRequest[] = [];
-  let authority: ReadAuthority | undefined;
-  const latestAgentReads = new Map<string, object>();
-  const matching = (kind: DeleteAction['kind'], id: string) =>
-    acceptedDeletionForTarget(restoreDeletions(viewerId), kind, id);
-  const isCurrent = (permission: ReadAuthority | undefined, options?: ReadOptions) =>
-    active && permission?.authorized && authority === permission && !options?.signal?.aborted;
-  const settle = (request: DeletionRequest) => {
-    const current = matching(request.action.kind, targetId(request.action));
-    if (current && sameDeletionRequest(current, request)) {
+  const evidence = collectDeletionEvidence(
+    viewerId,
+    (request) => {
       completed.push(request);
-      forgetDeletion(viewerId, request.key);
       onSettled(request);
-    }
-  };
-  const observe =
-    <T>(
-      kind: DeleteAction['kind'],
-      read: (id: string, options?: ReadOptions) => Promise<T>,
-      complete: (value: T, id: string) => boolean,
-    ) =>
-    async (id: string, options?: ReadOptions): Promise<T> => {
-      const permission = authority;
-      const request = matching(kind, id);
-      const value = await read(id, options);
-      if (request && isCurrent(permission, options) && complete(value, id)) settle(request);
-      return value;
-    };
-  const observeAgent =
-    <T>(
-      read: (id: string, options?: ReadOptions) => Promise<T>,
-      project: (value: T) => AgentDetail | undefined,
-      settleAgent = false,
-    ) =>
-    async (id: string, options?: ReadOptions): Promise<T> => {
-      const permission = authority;
-      const before = restoreDeletions(viewerId);
-      const token = {};
-      latestAgentReads.set(id, token);
-      const current = () => isCurrent(permission, options) && latestAgentReads.get(id) === token;
-      try {
-        const value = await read(id, options);
-        if (current()) {
-          const detail = project(value);
-          const retired = detail !== undefined && hasRetiredParent(detail, id);
-          if (permission?.selectedAgentId === id) onAgent(permission, retired ? detail : undefined);
-          const parent = acceptedDeletionForTarget(before, 'delete_sandbox', detail?.sandbox.id);
-          if (retired && parent) settle(parent);
-          const request = acceptedDeletionForTarget(before, 'delete_agent', id);
-          if (
-            settleAgent &&
-            request &&
-            detail?.id === id &&
-            detail.status === 'deleted' &&
-            detail.worktree.agentId === id &&
-            detail.worktree.status === 'removed' &&
-            (!request.stop ||
-              (detail.sandbox.id === request.stop.sandboxId &&
-                detail.workspace.id === request.stop.workspaceId &&
-                detail.worktree.id === request.stop.worktreeId &&
-                detail.worktree.sandboxId === request.stop.sandboxId &&
-                detail.worktree.workspaceId === request.stop.workspaceId))
-          )
-            settle(request);
-        }
-        return value;
-      } catch (error) {
-        if (current() && permission?.selectedAgentId === id) onAgent(permission);
-        throw error;
-      } finally {
-        if (latestAgentReads.get(id) === token) latestAgentReads.delete(id);
-      }
-    };
-  const resources = source.resourceViews;
-  const resourceViews =
-    resources === undefined
-      ? undefined
-      : withClientProperty(
-          resources,
-          'agents',
-          withClientProperty(
-            resources.agents,
-            'readAccessible',
-            observeAgent(
-              (id, options) => resources.agents.readAccessible(id, options),
-              (value) => (value.access === 'shared' ? undefined : agentDetail(value)),
-            ),
-          ),
-        );
-  const readSandbox = observe(
-    'delete_sandbox',
-    source.readSandbox.bind(source),
-    (value, id) => value.id === id && value.status === 'retired',
+    },
+    onAgent,
   );
+  const resources = source.resourceViews;
   const client: CmaWebClient = {
     ...source,
-    resourceViews,
-    async readSandbox(id, options) {
-      const permission = authority;
-      const result =
-        permission &&
-        currentSuccessToast(viewerId, permission.authEpoch, sandboxActionResource(id));
-      try {
-        const detail = await readSandbox(id, options);
-        if (
-          result &&
-          isCurrent(permission, options) &&
-          detail.id === id &&
-          (detail.lifecycle?.operation !== undefined ||
-            !result.scope.stateRevision.startsWith(`${detail.status}:`))
-        )
-          invalidateToastResult(result);
-        return detail;
-      } catch (failure) {
-        if (
-          result &&
-          isCurrent(permission, options) &&
-          failure instanceof ApiError &&
-          [401, 403, 404].includes(failure.status)
-        )
-          invalidateToastResult(result);
-        throw failure;
-      }
-    },
-    readWorkspace: observe(
-      'remove_workspace',
-      source.readWorkspace.bind(source),
-      (value, id) => value.id === id && value.status === 'removed',
-    ),
-    readAgent: observeAgent(source.readAgent.bind(source), (value) => value, true),
+    resourceViews:
+      resources &&
+      withClientProperty(
+        resources,
+        'agents',
+        withClientProperty(
+          resources.agents,
+          'readAccessible',
+          reported(evidence.accessibleAgent, (id, options) =>
+            resources.agents.readAccessible(id, options),
+          ),
+        ),
+      ),
+    readSandbox: reported(evidence.sandbox, source.readSandbox.bind(source)),
+    readWorkspace: reported(evidence.workspace, source.readWorkspace.bind(source)),
+    readAgent: reported(evidence.agent, source.readAgent.bind(source)),
   };
 
-  const reads = coalesceDetailReads(client, () => authority, source);
+  const reads = coalesceDetailReads(client, () => permission, source);
   completedRequests.set(reads.client, completed);
   completedRequests.set(client, completed);
   return {
     client: reads.client,
-    authorize(permission: ReadAuthority) {
-      authority = permission;
+    evidence,
+    authorize(current: ReadPermission) {
+      permission = current;
+      evidence.authorize(current);
     },
     activate() {
-      active = true;
+      const deactivate = evidence.activate();
       return () => {
-        active = false;
+        deactivate();
         reads.dispose();
       };
     },
@@ -264,7 +144,7 @@ export function useDeletionNoticeReconciliation(
     [source, viewerId, authEpoch, authorized, selectedAgentId],
   );
   const [observedAgent, setObservedAgent] = useState<{
-    permission: ReadAuthority;
+    permission: ReadPermission;
     detail?: AgentDetail;
   }>();
   const scope = useMemo(() => {
@@ -292,6 +172,7 @@ export function useDeletionNoticeReconciliation(
       : undefined;
   return {
     client: scope.client,
+    evidence: scope.evidence,
     revision: settlements?.requests.length ?? 0,
     settlements,
     selectedRetired,

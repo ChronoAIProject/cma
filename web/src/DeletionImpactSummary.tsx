@@ -1,5 +1,5 @@
 import { deletionDisplayName } from './deletionDisplayName';
-import { targetId } from './useDeletionNoticeReconciliation';
+import { targetId } from './deletionEvidence';
 import { useEffect, useState } from 'react';
 import type { CmaWebClient } from './api/client';
 import type { WorkspaceDetail, WorkspaceSummary } from './api/types';

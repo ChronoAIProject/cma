@@ -177,6 +177,14 @@ it('does not show a refused value again when an outage follows, even much later'
   expect(result.current.list).toMatchObject({ value: ['b2'] });
 });
 
+it('forgets what was read before the refusal', async () => {
+  get.mockResolvedValue({ id: 'secret', busy: false });
+  const view = open(useDetailAndList);
+  await tick();
+  await refuse(view);
+  expect(JSON.stringify(app.cache.getQueriesData({}))).not.toContain('secret');
+});
+
 it('keeps refusals when the query cache is emptied', async () => {
   const view = open(useDetailAndList);
   await tick();
