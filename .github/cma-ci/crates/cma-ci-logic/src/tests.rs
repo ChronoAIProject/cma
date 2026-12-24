@@ -58,6 +58,7 @@ fn fixture(packages: Vec<Package>, edges: Vec<Edge>) -> (Workspace, Policy) {
         isolated_services: vec![[AgentManager, EventGateway]],
         runtime_wire: vec![],
         schema_prefixes: vec!["schema".into()],
+        no_io_classes: vec![],
         known: vec![],
     };
     (ws, policy)
@@ -283,5 +284,44 @@ fn schema_gate_and_leaf_purity_are_root_local() -> Result<(), String> {
     ws.edges = vec![schema];
     let r = rules(&ws, &p)?;
     assert!(r.contains(&"schema-declaration") && r.contains(&"schema-gate"));
+    Ok(())
+}
+
+#[test]
+fn known_shortcut_cannot_hide_an_extra_dev_hop() -> Result<(), String> {
+    let (mut ws, mut policy) = fixture(
+        vec![
+            row("a", AgentManager, "public", &[]),
+            row("b", AgentManager, "core", &[]),
+            row("c", AgentManager, "adapter", &[]),
+        ],
+        vec![edge("a", "b", Normal), edge("b", "c", Normal)],
+    );
+    policy.known.push(Known {
+        rule: "layer-direction".into(),
+        path: ws.edges.iter().map(|e| e.site.clone()).collect(),
+    });
+    assert!(evaluate(&ws, &policy)?.summary.passes_transition);
+    ws.edges.push(edge("b", "c", Dev));
+    let r = evaluate(&ws, &policy)?;
+    assert_eq!((r.summary.known, r.summary.new), (1, 1));
+    assert!(r
+        .violations
+        .iter()
+        .any(|v| !v.known && v.path.last().is_some_and(|hop| hop.kind == Dev)));
+    Ok(())
+}
+
+#[test]
+fn wire_transport_denial_includes_aliases_and_build_scripts() -> Result<(), String> {
+    let mut wire = row("wire", Shared, "wire", &[]);
+    wire.deny.push("transport".into());
+    let mut e = edge("wire", "transport", Build);
+    e.destination = Destination::ThirdParty;
+    e.site.alias = Some("renamed".into());
+    let (mut ws, p) = fixture(vec![wire], vec![]);
+    assert!(rules(&ws, &p)?.is_empty());
+    ws.edges.push(e);
+    assert_eq!(rules(&ws, &p)?, ["forbidden-dependency"]);
     Ok(())
 }

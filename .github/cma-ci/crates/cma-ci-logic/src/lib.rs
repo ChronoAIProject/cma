@@ -115,8 +115,18 @@ pub struct Policy {
     pub isolated_services: Vec<[Service; 2]>,
     pub runtime_wire: Vec<String>,
     pub schema_prefixes: Vec<String>,
+    /// Reserved for future packages. This graph report does not check effects.
+    #[serde(default)]
+    pub no_io_classes: Vec<NoIoClass>,
     #[serde(default)]
     pub known: Vec<Known>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "kebab-case")]
+pub enum NoIoClass {
+    PureRules,
+    ContractType,
 }
 
 #[derive(Debug, Serialize)]
@@ -292,10 +302,16 @@ fn walk(
         let Some(to) = rows.get(edge.site.to.as_str()) else {
             continue;
         };
-        if !seen.insert((to.id.as_str(), blocked)) {
+        path.push(edge.site.clone());
+        // An exact baseline prefix and a new route to the same vertex must
+        // remain distinct. Otherwise a second kind on a later hop is hidden.
+        let prefix = policy
+            .known
+            .iter()
+            .position(|entry| entry.path.starts_with(&path));
+        if !seen.insert((to.id.as_str(), blocked, prefix)) {
             continue;
         }
-        path.push(edge.site.clone());
         if root.id == to.id {
             // Only report the rotation starting at the smallest name.
             if path.iter().all(|s| root.name <= s.from) {
