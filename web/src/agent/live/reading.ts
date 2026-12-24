@@ -52,6 +52,8 @@ export interface ReadingOwner {
   readonly renewed: () => void;
   /** The paused Sandbox runs again, and the details do not know it yet. */
   readonly resumed: (at: string) => void;
+  /** The Agent is being prepared, perhaps not for the first time. */
+  readonly preparationBegan: () => void;
   /** The server answered at this time how the preparation goes, and whether that is new. */
   readonly preparationRead: (startedAt: number, epoch: number, news: boolean) => void;
   /** One step of the preparation was read completely, and this is what the Agent does now. */
@@ -148,8 +150,9 @@ export class Reading {
     this.preparing = preparing;
     this.unchanged = 0;
     this.preparationFailures = 0;
-    if (preparing) this.soon(() => this.preparing && this.preparation.request());
-    else this.preparation.clear();
+    if (!preparing) return this.preparation.clear();
+    this.owner.preparationBegan();
+    this.soon(() => this.preparing && this.preparation.request());
   }
 
   private canFollow(state: Ready) {

@@ -169,6 +169,19 @@ it('takes a failure back once the server has answered again', async () => {
   h.close();
 });
 
+it('begins a second preparation without the step that the first one reached', async () => {
+  const h = await preparing();
+  h.readAgent.mockResolvedValue({ ...AGENT_DETAIL, firstMessage: undefined });
+  await advance(1000);
+  expect(h.live.snapshot().preparation.step).toEqual({ status: 'ready' });
+  h.readAgent.mockResolvedValue(starting);
+  h.live.refreshDetails();
+  await advance();
+  expect(h.ready().detail.status).toBe('starting');
+  expect(h.live.snapshot().preparation.step).toBeUndefined();
+  h.close();
+});
+
 it('does not read the history while the delivery of the first message stays unchanged', async () => {
   const h = await preparing(started);
   await advance(30_000);
