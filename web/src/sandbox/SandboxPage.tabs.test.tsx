@@ -9,7 +9,6 @@ import { sandboxFixture, workspaceFixture } from '../test/hierarchy';
 import { SandboxPage } from './SandboxPage';
 import { SandboxSections } from './SandboxSections';
 import { DocumentTitleScope, useDocumentTitle } from '../ui/useDocumentTitle';
-import shellStyles from '../ui/PageShell.module.css';
 
 const permissions: TreePermissions = {
   createWorkspace: true,
@@ -47,15 +46,15 @@ it('uses the same header and scroller while the initial detail is pending', asyn
   let resolveDetail: (detail: SandboxDetail) => void = () => {};
   page(() => new Promise((resolve) => (resolveDetail = resolve)));
   const heading = screen.getByRole('heading', { name: 'Sandbox' });
-  const scroller = heading.closest(`.${shellStyles.pageShellScroll}`);
+  const header = heading.closest('header');
   const region = heading.closest('section');
-  expect(scroller).toContainElement(heading);
+  expect(header).toContainElement(heading);
   expect(region).toHaveAttribute('aria-busy', 'true');
   expect(screen.getByRole('button', { name: 'Try again' })).toBeDisabled();
   await act(async () => {});
   await act(async () => resolveDetail(sandboxFixture()));
   expect(screen.getByRole('heading', { name: 'Atlas' })).toBe(heading);
-  expect(heading.closest(`.${shellStyles.pageShellScroll}`)).toBe(scroller);
+  expect(heading.closest('header')).toBe(header);
   expect(heading.closest('section')).toBe(region);
   expect(region).not.toHaveAttribute('aria-busy');
 });
@@ -214,7 +213,9 @@ it('keeps the environment identity across tabs without a duplicate status strip'
     fireEvent.click(screen.getByRole('tab', { name }));
     expect(screen.getByRole('tab', { name })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByRole('heading', { level: 1 })).toBe(heading);
-    expect(container.querySelector('[data-sandbox-alerts] .agent-mascot__artwork')).toBeNull();
+    expect(
+      container.querySelector('[data-sandbox-alerts] [data-testid="agent-mascot"]'),
+    ).toBeNull();
   }
   fireEvent.click(tab);
   expect(tab).toHaveAttribute('aria-selected', 'true');

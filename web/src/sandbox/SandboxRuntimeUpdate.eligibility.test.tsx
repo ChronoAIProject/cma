@@ -50,7 +50,7 @@ it.each([update.currentVersion, latestVersion, null])(
     expect(screen.queryByText(/automatic updates/i)).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Update runtime' })).not.toBeInTheDocument();
     expect(
-      screen.getByRole('region', { name: 'Runtime' }).querySelector('.statedot'),
+      screen.getByRole('region', { name: 'Runtime' }).querySelector('[data-state]'),
     ).toHaveAttribute('data-state', 'neutral');
   },
 );

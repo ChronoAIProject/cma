@@ -327,7 +327,7 @@ it.each([
     fireEvent.click(await screen.findByRole('tab', { name: 'Machine' }));
     expect(await screen.findByText(title, { exact: true })).toBeVisible();
     const runtime = screen.getByRole('region', { name: 'Runtime' });
-    expect(runtime.querySelector('.statedot')).toHaveAttribute('data-state', tone);
+    expect(runtime.querySelector('[data-state]')).toHaveAttribute('data-state', tone);
     expect(screen.queryByText('Runtime up to date')).not.toBeInTheDocument();
     if (status === 'retired' || status === 'retiring')
       expect(
@@ -360,7 +360,7 @@ it('removes the healthy runtime claim after a read fails and retains diagnostic 
   expect(screen.getByText('Runtime status unavailable')).toBeVisible();
   expect(screen.queryByText('Runtime updated')).not.toBeInTheDocument();
   expect(
-    screen.getByRole('region', { name: 'Runtime' }).querySelector('.statedot'),
+    screen.getByRole('region', { name: 'Runtime' }).querySelector('[data-state]'),
   ).toHaveAttribute('data-state', 'warning');
   fireEvent.click(screen.getByText('Technical details', { selector: 'summary' }));
   expect(

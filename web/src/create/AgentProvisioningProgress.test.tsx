@@ -136,7 +136,7 @@ it('keeps completed stages while showing connection waits and failed active stag
   expect(step('Sandbox').getByText('Ready')).toBeInTheDocument();
   expect(step('Service access').getByText('Needs attention')).toBeInTheDocument();
   expect(
-    screen.getByText('Service access').closest('li')!.querySelector('.statedot'),
+    screen.getByText('Service access').closest('li')!.querySelector('[data-state]'),
   ).toHaveAttribute('data-state', 'error');
   expect(
     screen.getByRole('heading', { name: 'Agent provisioning needs attention' }),
@@ -213,7 +213,7 @@ it('reinforces each step state with its dot tone', () => {
     ),
   );
   const dot = (name: string) =>
-    screen.getByText(name).closest('li')!.querySelector('.statedot')!.getAttribute('data-state');
+    screen.getByText(name).closest('li')!.querySelector('[data-state]')!.getAttribute('data-state');
   expect(dot('Sandbox')).toBe('done');
   expect(dot('Workspace')).toBe('warning');
   expect(dot('Service access')).toBe('warning');

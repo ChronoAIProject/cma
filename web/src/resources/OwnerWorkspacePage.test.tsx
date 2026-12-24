@@ -22,6 +22,9 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+const headerBadge = (word: string) =>
+  within(screen.getByRole('heading', { level: 1 }).closest('header')!).getByText(word);
+
 function show(
   client: CmaWebClient = agentClient(),
   onAction = vi.fn(),
@@ -55,7 +58,7 @@ it('places the Workspace in its Sandbox and states its facts', async () => {
   fireEvent.click(sandbox);
   expect(onNavigate).toHaveBeenCalledWith({ kind: 'sandbox', sandboxId: 'sbx_1' });
   expect(crumbs.getByText('chrono-bot')).toHaveAttribute('aria-current', 'page');
-  expect(screen.getByText('Ready', { selector: '.page-header__badge .badge__word' })).toBeVisible();
+  expect(headerBadge('Ready')).toBeVisible();
   const fact = (label: string) => screen.getByText(label).parentElement?.querySelector('dd');
   expect(fact('Path')).toHaveTextContent('/workspaces/chrono-bot');
   expect(within(fact('Source')!).getByRole('link')).toHaveAttribute(
@@ -104,9 +107,7 @@ it('allows deleting a ready Workspace while the Sandbox is paused and holds crea
     'Agents and Workspaces can start when the Sandbox is active.',
   );
   expect(screen.getByText(/This Sandbox is paused/)).toBeInTheDocument();
-  expect(
-    screen.getByText('Paused', { selector: '.page-header__badge .badge__word' }),
-  ).toBeVisible();
+  expect(headerBadge('Paused')).toBeVisible();
   openMore();
   const remove = screen.getByRole('menuitem', { name: 'Delete workspace' });
   expect(remove).toHaveAttribute('aria-disabled', 'false');

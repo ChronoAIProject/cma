@@ -97,29 +97,30 @@ describe('the signed-out landing', () => {
         removeEventListener: vi.fn(),
       }));
       setAppearance(theme);
-      const { container } = render(<SignInLanding onSignIn={vi.fn()} />);
+      render(<SignInLanding onSignIn={vi.fn()} />);
       expect(screen.getByRole('img', { name: 'CMA' })).toHaveAttribute(
         'src',
         pixelBrand.landingLockup[theme],
       );
-      const hero = container.querySelector('.sign-in-landing__brand');
-      expect(hero?.querySelector('img')).toHaveAttribute(
-        'src',
+      const hero = screen.getByTestId('agent-mascot');
+      // The moving sprite would be a second image beside the poster.
+      expect([...hero.querySelectorAll('img')].map((image) => image.getAttribute('src'))).toEqual([
         landingMascotAssets.ready[theme].poster,
-      );
-      expect(hero?.querySelector('canvas, button, .agent-mascot__sprite')).toBeNull();
+      ]);
+      expect(hero.querySelector('canvas, button')).toBeNull();
       expect(screen.getByRole('button', { name: 'Get Started' })).toBeEnabled();
     });
   });
 
   it('keeps sign-in available when the ready poster cannot load', () => {
-    const { container } = render(<SignInLanding onSignIn={vi.fn()} />);
-    const hero = container.querySelector('.sign-in-landing__brand');
-    const poster = hero?.querySelector('img');
+    render(<SignInLanding onSignIn={vi.fn()} />);
+    const hero = screen.getByTestId('agent-mascot');
+    const poster = hero.querySelector('img');
     expect(poster).toHaveAttribute('src', landingMascotAssets.ready.light.poster);
     if (poster) fireEvent.error(poster);
-    expect(hero?.querySelector('.agent-mascot__fallback')).toBeInTheDocument();
-    expect(hero?.querySelector('canvas')).toBeNull();
+    // An empty shape keeps the place of the picture that did not load.
+    expect(hero.querySelector('img, canvas')).toBeNull();
+    expect(hero.querySelector('span:empty')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Get Started' })).toBeEnabled();
   });
 

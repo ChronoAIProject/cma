@@ -119,7 +119,7 @@ export function AgentMascot({
   const slotSize = size === 16 ? 24 : size;
 
   return (
-    <span className="agent-mascot">
+    <span className="agent-mascot" data-testid="agent-mascot">
       <span
         ref={slot}
         className="agent-mascot__artwork"
