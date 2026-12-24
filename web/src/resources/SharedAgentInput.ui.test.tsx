@@ -59,6 +59,24 @@ it('sends nothing again if the live updates have shown the message', async () =>
   await tryAgain();
 });
 
+it('says why the conversation does not show a message that ran, until it can be read', async () => {
+  stage = await openStage({ shared: true });
+  const { service } = stage;
+  await stage.send('Hello');
+  service.state.shared = false;
+  service.start(service.admitted[0]!);
+  service.finish(service.admitted[0]!);
+  service.state.shared = true;
+  service.state.unreadable = true;
+  await stage.reload();
+  await stage.wait(180_000);
+  expect(stage.screen().messages).toEqual(['Hello: Sent']);
+  expect(screen.getByRole('alert')).toHaveTextContent('Conversation history could not be loaded.');
+  service.state.unreadable = false;
+  await stage.press('Retry conversation activity');
+  expect(stage.screen().messages).toEqual(['Hello']);
+});
+
 it('says that a message expired, also if the server writes that late', async () => {
   stage = await openStage({
     shared: true,

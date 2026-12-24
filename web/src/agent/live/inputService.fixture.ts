@@ -272,6 +272,8 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
     shared: false,
     /** Whether the owner still lets this person write to it. */
     mayWrite: true,
+    /** The conversation cannot be read. Everything else can. */
+    unreadable: false,
     /** When a message that still waits expires. */
     queueDeadline: at,
     /** Answers to an edit or a removal of a queued message, before the ordinary one. */
@@ -661,7 +663,10 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
         );
       },
       readAgentUsage: async (agent) => ({ ...AGENT_USAGE, agentId: agent }),
-      readAgentTranscript: async (agent) => transcript(agent, history(agent), state.shared),
+      readAgentTranscript: async (agent) => {
+        if (state.unreadable) throw new ApiError(503, 'Refused by the fixture');
+        return transcript(agent, history(agent), state.shared);
+      },
       readAgentEvents: async () => ({ items: [] }),
       replayAgent: async (_agent, { onEvent, signal }) =>
         new Promise<void>((resolve) => {

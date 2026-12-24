@@ -310,13 +310,38 @@ describe('the status of a message', () => {
   });
 
   it('is asked for after a first list that could not be read', async () => {
-    const page = open([accepted], true);
+    const lost: InputMessage = { ...accepted, id: 'key-2', delivery: { phase: 'unconfirmed' } };
+    const page = open([accepted, lost], true);
+    page.says({ queue_deadline: new Date(NOW + 3_600_000).toISOString() });
     page.sent.follow();
     await settle();
     expect(page.asked).toEqual([]);
-    page.sent.showList();
-    await settle();
+    // While it keeps failing, only a message that was accepted since then is something new.
+    for (const failed of [1, 2, 3]) {
+      page.sent.showList();
+      await settle(failed * 10_000);
+    }
     expect(page.asked).toEqual([0]);
+    page.report({ type: 'asked', id: 'key-2' });
+    page.report({
+      type: 'answered',
+      id: 'key-2',
+      result: { state: 'accepted', commandId: 'cmd-2' },
+    });
+    page.sent.showList();
+    await settle(60_000);
+    page.sent.showList();
+    await settle(60_000);
+    expect(page.asked).toEqual([0, 60, 60]);
+  });
+
+  it('is asked for once a minute while the conversation stays behind', async () => {
+    const page = open();
+    page.says({ status: 'completed', turn_sequence: 12, observed_cursor: 15 });
+    page.sent.showConversation({ messages: [row(11, 'One')], cursor: 11 });
+    await settle(200_000);
+    expect(page.asked).toEqual([0, 5, 15, 35, 75, 135, 195]);
+    expect(page.messages()).toMatchObject([{ delivery: { phase: 'accepted' } }]);
   });
 
   it('gives the turn to the message that started it, not to one that came into it', async () => {
