@@ -97,6 +97,7 @@ it('sends nothing for a takeover while an accepted Stop waits for the reply to e
   const h = active();
   const view = renderHook(() => useAgentController(h.client, 'agt_1'));
   await waitFor(() => expect(h.streaming).toBe(true));
+  await waitFor(() => expect(view.result.current.inputAvailability.allowed).toBe(true));
   await act(() => view.result.current.interrupt());
   await waitFor(() => expect(view.result.current.stop.phase).toBe('stopping'));
   const { stop } = view.result.current;
@@ -119,6 +120,7 @@ it('keeps the Stop of an Agent while another Agent is open', async () => {
     initialProps: { id: 'agt_1' },
   });
   await waitFor(() => expect(h.streaming).toBe(true));
+  await waitFor(() => expect(view.result.current.inputAvailability.allowed).toBe(true));
   await act(() => view.result.current.interrupt());
   await waitFor(() => expect(view.result.current.stop.phase).toBe('stopping'));
   view.rerender({ id: 'agt_2' });
@@ -411,6 +413,7 @@ it('leaves a failed check to the Stop state of the running reply', async () => {
   const view = renderHook(() => useAgentController(h.client, 'agt_1'));
   await waitFor(() => expect(view.result.current.stop.phase).toBe('needs_recovery'));
   await waitFor(() => expect(h.streaming).toBe(true));
+  await waitFor(() => expect(view.result.current.inputAvailability.allowed).toBe(true));
   const lookups = h.controlLookup.mock.calls.length;
   await act(() => view.result.current.recoverPending!());
   expect(h.controlLookup).toHaveBeenCalledTimes(lookups + 1);

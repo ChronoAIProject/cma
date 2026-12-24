@@ -120,6 +120,7 @@ it('checks the full durable history once and leaves a previously selected action
   );
   const view = renderHook(() => useAgentController(h.client, 'agt_1'));
   await waitFor(() => expect(h.streaming).toBe(true));
+  await waitFor(() => expect(view.result.current.inputAvailability.allowed).toBe(true));
   vi.useFakeTimers();
   await act(() => view.result.current.interrupt());
   await act(() => vi.advanceTimersByTimeAsync(30_000));
@@ -170,6 +171,7 @@ it('offers a read-only check after delivery failure and drops it when the sign-i
   );
   const view = renderHook(() => useAgentController(h.client, 'agt_1'));
   await waitFor(() => expect(h.streaming).toBe(true));
+  await waitFor(() => expect(view.result.current.inputAvailability.allowed).toBe(true));
   await act(() => view.result.current.interrupt());
   await waitFor(() => expect(view.result.current.stop).toEqual({ phase: 'failed' }));
   const { continueStop } = view.result.current;
@@ -201,6 +203,7 @@ it('retains the deadline through a reload and gives a successor Stop its own win
   );
   const view = renderHook(() => useAgentController(h.client, 'agt_1'));
   await waitFor(() => expect(h.streaming).toBe(true));
+  await waitFor(() => expect(view.result.current.inputAvailability.allowed).toBe(true));
   vi.useFakeTimers();
   await act(() => view.result.current.interrupt());
   await act(() => vi.advanceTimersByTimeAsync(15_000));
@@ -251,6 +254,7 @@ it('honors Retry-After when an explicit Stop history check is throttled', async 
   );
   const view = renderHook(() => useAgentController(h.client, 'agt_1'));
   await waitFor(() => expect(h.streaming).toBe(true));
+  await waitFor(() => expect(view.result.current.inputAvailability.allowed).toBe(true));
   vi.useFakeTimers();
   vi.spyOn(Math, 'random').mockReturnValue(0);
   await act(() => view.result.current.interrupt());

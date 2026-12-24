@@ -167,6 +167,7 @@ it.each(['unmatched Stop', 'settled Stop', 'approval'] as const)(
       return;
     }
     expect(second.result.current.pendingControl).toBe(true);
+    await waitFor(() => expect(second.result.current.inputAvailability.allowed).toBe(true));
     await act(() => second.result.current.recoverPending!());
     expect(h.control).toHaveBeenCalledTimes(2);
     const [originalTarget, original] = h.control.mock.calls[0]!;
@@ -503,6 +504,7 @@ it('retains an unknown control when a fresh observation conflict prevents receip
       historyUnavailable: false,
     }),
   );
+  await waitFor(() => expect(second.result.current.inputAvailability.allowed).toBe(true));
   await act(() => second.result.current.recoverPending!());
   expect(second.result.current.pendingControl).toBe(true);
   await act(() => second.result.current.recoverPending!());
@@ -574,6 +576,7 @@ it('deduplicates pending Stop and drops availability when access is suspended', 
     initialProps: { suspended: false },
   });
   await waitFor(() => expect(view.result.current.stop).toEqual({ phase: 'ready' }));
+  await waitFor(() => expect(view.result.current.inputAvailability.allowed).toBe(true));
   let request!: Promise<void>;
   act(() => {
     request = view.result.current.interrupt();
