@@ -365,6 +365,39 @@ it('goes on asking for a refused read whose own page is closed', async () => {
   expect(result.current).toMatchObject({ state: 'ready', value: 'me' });
 });
 
+it('asks once for all pages that show a part of the same refused resource', async () => {
+  const page = open(() => useRead(live, 'b1'));
+  await tick();
+  const checks = refuseFromNow(403);
+  await tick(5_000);
+  page.unmount();
+  const first = open(() => useRead(ownerOf, 'b1'));
+  await tick(3_000);
+  const second = open(() => useRead(partOf, 'b1'));
+  await tick(57_000);
+  expect(checks).toEqual([5, 5, 15, 35]);
+  first.unmount();
+  await tick(15_000);
+  expect(checks).toEqual([5, 5, 15, 35, 75]);
+  expect(second.result.current).toMatchObject({ state: 'refused', asksAgain: true });
+});
+
+it('starts with short pauses again when access returns and is refused once more', async () => {
+  const { result } = open(() => useRead(live, 'b1'));
+  await tick();
+  expect(await refusedFor(60_000)).toEqual([0, 5, 20, 50]);
+  get.mockResolvedValue(idle);
+  await tick(62_000);
+  expect(result.current).toMatchObject({ state: 'ready', value: idle });
+  expect(await refusedFor(60_000)).toEqual([0, 5, 20, 50]);
+
+  async function refusedFor(ms: number) {
+    const checks = refuseFromNow(403);
+    await tick(ms);
+    return checks.map((at) => at - checks[0]!);
+  }
+});
+
 it.each([
   ['the resource is gone for good', live, 410],
   ['the read plans nothing after a failure', untilFailure, 403],
