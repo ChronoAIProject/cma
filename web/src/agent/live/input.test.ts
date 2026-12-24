@@ -347,6 +347,20 @@ describe('edits and removals of waiting messages', () => {
     expect(change(gone, { type: 'queue', rows: [row('cmd-1', 'Hello')] })).toBe(gone);
   });
 
+  it('drops a removed message while another one still waits', () => {
+    const both = change(waiting, {
+      type: 'queue',
+      rows: [row('cmd-1', 'Hello'), row('cmd-2', 'Next')],
+    });
+    const gone = change(both, remove, {
+      type: 'change-answered',
+      key: 'remove-1',
+      result: { state: 'applied' },
+    });
+    expect(gone.messages).toEqual([]);
+    expect(gone.queue).toEqual([row('cmd-2', 'Next')]);
+  });
+
   it('keeps its key and its time through a lost answer', () => {
     const held = change(waiting, edit, {
       type: 'change-answered',

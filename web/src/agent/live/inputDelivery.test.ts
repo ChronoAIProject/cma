@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, createClient, TransportError } from '@cma/client';
+import { retrySentence } from '../../vocabulary/limits';
 import {
   changeInput,
   composer,
@@ -13,7 +14,7 @@ import {
   type ShownMessage,
 } from './input';
 import { checkMessage, continueMessage, sendMessage, type InputServer } from './inputDelivery';
-import { inputService } from './inputService.fixture';
+import { inputService, refusal } from './inputService.fixture';
 
 const START = Date.parse('2026-09-16T00:00:00Z');
 beforeEach(() => void vi.useFakeTimers({ toFake: ['Date'], now: START }));
@@ -236,9 +237,40 @@ describe('what an answer proves', () => {
     },
   );
 
+  const paused = 'CMA has paused new work. Work that is already running continues.';
+  const full = 'Too many Agents are working at the same time.';
+  const minute = retrySentence(START + 60_000);
   it.each([
-    ['admission_paused', 'CMA has paused new work. Work that is already running continues.'],
-    ['session_capacity_unavailable', 'Too many Agents are working at the same time.'],
+    [503, 'admission_paused', 60, `${paused} ${minute}`],
+    [503, 'session_capacity_unavailable', 60, `${full} ${minute}`],
+    [
+      401,
+      'session_renewal_required',
+      0,
+      'Your sign-in has expired. Reload the page to sign in again.',
+    ],
+    [403, 'response_forbidden', 0, 'You do not have access to this Agent.'],
+  ])('%i %s says why nothing was sent and gives the text back', async (...given) => {
+    const [status, code, seconds, text] = given;
+    const page = openPage();
+    const { server, requests } = scripted(page, {
+      submit: [problem(status, code, seconds || undefined), 'cmd-1'],
+    });
+    await sendMessage(page.owner, server, pressed('key-1', 'Hello'));
+    for (const { view } of [page, openPage(page.owner.state())])
+      expect(view()).toEqual({ status: 'Not sent', text, actions: [] });
+    expect(page.box()).toBe('Hello');
+    expect(page.canSend()).toBe(seconds === 0);
+    vi.setSystemTime(START + seconds * 1000);
+    expect(page.canSend()).toBe(true);
+    await sendMessage(page.owner, server, pressed('key-2', 'Hello'));
+    expect(requests).toEqual(['send key-1', 'send key-2']);
+    expect(page.owner.state().messages.map(({ id }) => id)).toEqual(['key-2']);
+  });
+
+  it.each([
+    ['admission_paused', paused],
+    ['session_capacity_unavailable', full],
     ['sandbox_capacity_unavailable', 'Sandbox capacity is temporarily full.'],
   ])('%s is no failure: the message was not sent and can be sent later', async (code, text) => {
     const page = openPage();
@@ -290,44 +322,132 @@ describe('what an answer proves', () => {
   });
 });
 
-describe('a new sign-in between two attempts', () => {
-  const agent = 'agt_1';
-  const setup = (signIn: () => string) => {
-    const service = inputService();
-    const sdk = createClient({ fetch: service.fetch });
-    const page = openPage(undefined, signIn);
-    const server: InputServer = {
-      find: async ({ id, text }) =>
-        (
-          await sdk.responsesV2.findAgentInputReceipt(
-            agent,
-            { input: text, stream: true },
-            { idempotencyKey: id },
-          )
-        )?.receipt?.command_id,
-      refresh: async () => {
-        const messages = service.history(agent).items.flatMap((row): ShownMessage[] => {
-          const { type, role, content } = row.kind as Record<string, string>;
-          const { message_command_id: commandId } = row as { message_command_id?: string };
-          return type === 'message' && role === 'user'
-            ? [{ sequence: row.sequence, text: content!, commandId }]
-            : [];
-        });
-        page.owner.report({ type: 'conversation', messages });
-      },
-      submit: async ({ id, text }) => {
-        const { commandId } = await sdk.responsesV2.submitAgentInput(
+const agent = 'agt_1';
+/** A page that talks to the fake server through the real client. */
+function connectedPage(signIn: () => string, network = (send: typeof fetch): typeof fetch => send) {
+  const service = inputService();
+  const sdk = createClient({ fetch: network(service.fetch) });
+  const page = openPage(undefined, signIn);
+  const server: InputServer = {
+    find: async ({ id, text }) =>
+      (
+        await sdk.responsesV2.findAgentInputReceipt(
           agent,
           { input: text, stream: true },
           { idempotencyKey: id },
-        );
-        return { commandId };
-      },
-    };
-    return { service, page, server };
+        )
+      )?.receipt?.command_id,
+    refresh: async () => {
+      const messages = service.history(agent).items.flatMap((row): ShownMessage[] => {
+        const { type, role, content } = row.kind as Record<string, string>;
+        const { message_command_id: commandId } = row as { message_command_id?: string };
+        return type === 'message' && role === 'user'
+          ? [{ sequence: row.sequence, text: content!, commandId }]
+          : [];
+      });
+      page.owner.report({ type: 'conversation', messages });
+    },
+    submit: async ({ id, text }) => {
+      const { commandId } = await sdk.responsesV2.submitAgentInput(
+        agent,
+        { input: text, stream: true },
+        { idempotencyKey: id },
+      );
+      return { commandId };
+    },
   };
+  return { service, page, server };
+}
+
+/** The first message request stays on its way until the test lets it arrive, if ever. */
+function firstRequestDelayed() {
+  let arrive: (() => Promise<unknown>) | undefined;
+  const tab = connectedPage(
+    () => 'sign-in-1',
+    (send) => (input, init) => {
+      if (arrive || !String(input).endsWith('/responses')) return send(input, init);
+      arrive = () => send(input, init);
+      return Promise.reject(new TypeError('connection closed'));
+    },
+  );
+  return { ...tab, arrive: () => arrive!() };
+}
+
+describe('a message that never reached the server', () => {
+  type Tab = ReturnType<typeof firstRequestDelayed>;
+  const second = async ({ page, server }: Tab) => continueMessage(page.owner, server, 'key-1');
+  it.each<[string, (tab: Tab) => Promise<unknown>]>([
+    ['never arrives', second],
+    [
+      'arrives after the lookup, before the second one',
+      ({ server, arrive, ...tab }) => {
+        const refresh = async () => {
+          await arrive();
+          await server.refresh();
+        };
+        return second({ ...tab, arrive, server: { ...server, refresh } });
+      },
+    ],
+    [
+      'arrives together with the second one',
+      ({ server, arrive, ...tab }) => {
+        const submit: InputServer['submit'] = async (...given) => {
+          const [answer] = await Promise.all([server.submit(...given), arrive()]);
+          return answer;
+        };
+        return second({ ...tab, arrive, server: { ...server, submit } });
+      },
+    ],
+    [
+      'arrives after the second one',
+      async (tab) => {
+        await second(tab);
+        await tab.arrive();
+      },
+    ],
+    [
+      'arrives after the message has run',
+      async (tab) => {
+        await second(tab);
+        tab.service.start(tab.service.admitted[0]!);
+        tab.service.finish(tab.service.admitted[0]!);
+        await tab.arrive();
+      },
+    ],
+  ])('reaches the Agent once when the first request %s', async (_, press) => {
+    const tab = firstRequestDelayed();
+    await sendMessage(tab.page.owner, tab.server, pressed('key-1', 'Hello'));
+    expect(tab.service.received()).toEqual([]);
+    expect(tab.page.view().status).toBe('Awaiting confirmation');
+    expect(tab.page.canSend()).toBe(true);
+    await press(tab);
+    expect(tab.service.received()).toHaveLength(1);
+    expect(tab.page.view().status).toBe('Sent');
+    const sent = tab.service.requests.filter(({ request }) => request.endsWith('/responses'));
+    for (const { key, body } of sent)
+      expect([key, body]).toEqual([sent[0]!.key, { input: 'Hello', stream: true }]);
+  });
+});
+
+it('sends a refused text once, also after a reload, and its note goes with it', async () => {
+  const tab = connectedPage(() => 'sign-in-1');
+  tab.service.answers.push({ admitted: false, heard: refusal(503, 'admission_paused') });
+  await sendMessage(tab.page.owner, tab.server, pressed('key-1', 'Hello'));
+  expect(tab.page.box()).toBe('Hello');
+
+  // The message box has a saved draft of its own, so the text is there after the reload too.
+  const page = openPage(tab.page.owner.state());
+  page.type('Hello');
+  expect(page.view()).toMatchObject({ status: 'Not sent', actions: [] });
+  await sendMessage(page.owner, tab.server, pressed('key-2', page.box()));
+  expect(tab.service.received()).toEqual(['Hello (queued)']);
+  expect(page.owner.state().messages.map(({ id }) => id)).toEqual(['key-2']);
+  expect(page.view().status).toBe('Sent');
+});
+
+describe('a new sign-in between two attempts', () => {
   /** The message runs, but its answer and every check until the new sign-in are lost. */
-  const runWithoutAnswer = async ({ service, page, server }: ReturnType<typeof setup>) => {
+  const runWithoutAnswer = async ({ service, page, server }: ReturnType<typeof connectedPage>) => {
     service.answers.push({ admitted: true, heard: 'connection lost' });
     service.state.lookups.push(() => Promise.reject(new TypeError('connection closed')));
     await sendMessage(page.owner, server, pressed('key-1', 'Hello'));
@@ -337,7 +457,7 @@ describe('a new sign-in between two attempts', () => {
   };
 
   it('the server itself would run the same key a second time', async () => {
-    const tab = setup(() => 'sign-in-1');
+    const tab = connectedPage(() => 'sign-in-1');
     await runWithoutAnswer(tab);
     const message = tab.page.only();
     expect(await tab.server.find!(message)).toBeUndefined();
@@ -347,7 +467,7 @@ describe('a new sign-in between two attempts', () => {
 
   it('never sends again if this browser saw the new sign-in', async () => {
     let signIn = 'sign-in-1';
-    const tab = setup(() => signIn);
+    const tab = connectedPage(() => signIn);
     // The conversation cannot help here, so only the sign-in can stop the second copy.
     const server = { ...tab.server, refresh: async () => undefined };
     await runWithoutAnswer(tab);
@@ -364,7 +484,7 @@ describe('a new sign-in between two attempts', () => {
   });
 
   it('never sends again if the sign-in happened elsewhere and the conversation shows the message', async () => {
-    const tab = setup(() => 'sign-in-1');
+    const tab = connectedPage(() => 'sign-in-1');
     await runWithoutAnswer(tab);
     await continueMessage(tab.page.owner, tab.server, 'key-1');
     expect(tab.service.received()).toEqual(['Hello (running)']);
@@ -373,7 +493,7 @@ describe('a new sign-in between two attempts', () => {
   });
 
   it('sends again if the new sign-in ended the first copy before it started', async () => {
-    const tab = setup(() => 'sign-in-1');
+    const tab = connectedPage(() => 'sign-in-1');
     tab.service.answers.push({ admitted: true, heard: 'connection lost' });
     tab.service.state.lookups.push(() => Promise.reject(new TypeError('connection closed')));
     await sendMessage(tab.page.owner, tab.server, pressed('key-1', 'Hello'));
