@@ -1,4 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiError } from '@cma/client';
+import { connectionClient } from '../../connections/client';
+import { AGENT_DETAIL } from '../../test/agent';
 import { BOOTSTRAP_AGENT, bootstrapSandbox } from '../../test/bootstrap';
 import { sandboxFixture } from '../../test/hierarchy';
 import { retrySentence } from '../../vocabulary/limits';
@@ -61,6 +64,15 @@ const change = {
   forgotten:
     'The server does not know the message any more, so asking again cannot help. The page says that it could not be confirmed, and the person decides what to do with the text.',
   notApplied: 'The server refused the removal, so the page says that the message was not removed.',
+  runsNext:
+    'A message that runs next stands in the conversation as "Sent", also after a reload. While it cannot run, it stands in the list, where it can be edited and removed.',
+  checkedFirst:
+    'Nothing was sent yet, so the text stays in the box while the connections are checked.',
+  accountUnread:
+    'The message says that it was not sent, and why. The next press sends it, and a reload keeps the notice.',
+  stopApart: 'Stop does not cut off a message that is on its way, so nobody has to look it up.',
+  removedElsewhere:
+    'A message of this tab that somebody else took out of the list says so, and its text can go back into the box.',
 } as const;
 type Change = (typeof change)[keyof typeof change];
 
@@ -179,6 +191,34 @@ const newAgent = {
     state.detail = { ...BOOTSTRAP_AGENT, firstMessage: undefined };
   },
 };
+/** The Sandbox as the server reports it while it starts for a message, and after that has failed. */
+function starting() {
+  const operationId = 'sbx_1:command-revival:5';
+  const operation = { opId: operationId, opKind: 'revive_sandbox', phase: 'executing' } as const;
+  const { lifecycle, ...rest } = sandboxFixture('reviving');
+  return { ...rest, lifecycle: { ...lifecycle!, operation } };
+}
+function startFailed() {
+  const { lifecycle, ...rest } = sandboxFixture('paused');
+  const result = {
+    state: 'failed',
+    code: 'sandbox_revive_timeout',
+    operationId: 'sbx_1:command-revival:5',
+    continuing: false,
+    actions: ['observe'],
+  } as const;
+  return { ...rest, lifecycle: { ...lifecycle!, result } };
+}
+/** A message waits while the Sandbox goes through these states, each for long enough to be seen. */
+const startingWith =
+  (...states: readonly (() => InputService['state']['sandbox'])[]) =>
+  async (stage: Stage) => {
+    await stage.send('Hello');
+    for (const [step, next] of states.entries()) {
+      stage.service.state.sandbox = { ...next(), revision: 6 + step };
+      await stage.wait(4000);
+    }
+  };
 const older = { protocol: 'v1' } as const;
 const shared = { shared: true } as const;
 
@@ -2877,6 +2917,307 @@ const situations: Record<string, Situation> = {
     },
     presses: { 'Send message': ['send (shared page) "Hello", key-2'] },
     next: 'keep',
+  },
+
+  'the Sandbox starts for a waiting message': {
+    open: sandbox(() => sandboxFixture('paused')),
+    arrange: startingWith(starting),
+    sees: { messages: ['Hello: Sent'], status: ['Resuming — this can take a few minutes'] },
+    sent: ['send "Hello", key-1'],
+    received: ['Hello (queued)'],
+    another: 'Send message',
+    reloaded: {
+      queue: ['Hello'],
+      actions: ['Edit queued message content', 'Remove queued message 1'],
+      status: ['Resuming — this can take a few minutes'],
+    },
+    next: change.runsNext,
+  },
+  'the Sandbox did not start for a waiting message': {
+    open: sandbox(() => sandboxFixture('paused')),
+    arrange: startingWith(starting, startFailed),
+    sees: { messages: ['Hello: Sent'] },
+    sent: ['send "Hello", key-1'],
+    received: ['Hello (queued)'],
+    another: 'Send message',
+    reloaded: {
+      queue: ['Hello'],
+      actions: ['Edit queued message content', 'Remove queued message 1'],
+    },
+    next: change.runsNext,
+  },
+  'the Sandbox starts again after a failed start': {
+    open: sandbox(() => sandboxFixture('paused')),
+    arrange: startingWith(starting, startFailed, starting),
+    sees: { messages: ['Hello: Sent'] },
+    sent: ['send "Hello", key-1'],
+    received: ['Hello (queued)'],
+    another: 'Send message',
+    reloaded: {
+      queue: ['Hello'],
+      actions: ['Edit queued message content', 'Remove queued message 1'],
+      status: ['Resuming — this can take a few minutes'],
+    },
+    next: change.runsNext,
+  },
+  'the Sandbox runs after a failed start': {
+    open: sandbox(() => sandboxFixture('paused')),
+    arrange: startingWith(starting, startFailed, starting, () => sandboxFixture()),
+    sees: { messages: ['Hello: Sent'] },
+    sent: ['send "Hello", key-1'],
+    received: ['Hello (queued)'],
+    another: 'Send message',
+    reloaded: {
+      queue: ['Hello'],
+      actions: ['Edit queued message content', 'Remove queued message 1'],
+    },
+    next: change.runsNext,
+  },
+  'the first message of a new Agent waits until the Sandbox runs': {
+    open: newAgent,
+    arrange: async (stage) => {
+      await stage.send('Hello');
+      stage.service.state.sandbox = { ...sandboxFixture(), revision: 6 };
+      stage.service.state.detail = AGENT_DETAIL;
+      await stage.wait(4000);
+    },
+    sees: { messages: ['Hello: Sent'] },
+    sent: ['send "Hello", key-1'],
+    received: ['Hello (queued)'],
+    another: 'Send message',
+    reloaded: {
+      queue: ['Hello'],
+      actions: ['Edit queued message content', 'Remove queued message 1'],
+    },
+    next: change.runsNext,
+  },
+  'the connections are checked before a message is sent': {
+    open: sandbox(() => sandboxFixture('paused')),
+    arrange: async (stage) => {
+      vi.mocked(connectionClient.check).mockReturnValue(new Promise(() => {}));
+      await stage.send('Hello');
+    },
+    sees: { messages: ['Hello: Sending…'], saved: 'Hello' },
+    another: 'Send message (disabled)',
+    reloaded: { box: 'Hello', saved: 'Hello' },
+    next: change.checkedFirst,
+  },
+  'the account cannot be read three times when a message is sent': {
+    arrange: async (stage) => {
+      const { accountChecks } = stage.service.state;
+      for (let left = 3; left > 0; left -= 1)
+        accountChecks.push(() => Promise.reject(new ApiError(503, 'Unavailable')));
+      await stage.send('Hello');
+      await stage.wait(10_000);
+    },
+    sees: {
+      box: 'Hello',
+      send: 'Send message',
+      messages: ['Hello: Not sent'],
+      actions: ['Dismiss error'],
+      status: ['CMA had a problem on its side. Try again in a moment.'],
+      saved: 'Hello',
+    },
+    another: 'Send message',
+    reloaded: {
+      box: 'absent',
+      editable: false,
+      send: 'absent',
+      actions: ['Try again (disabled)'],
+      status: ['Opening Agent'],
+      saved: 'Hello',
+    },
+    presses: { 'Send message': [] },
+    next: change.accountUnread,
+  },
+  'somebody else has signed in before a lost message is looked up': {
+    arrange: async (stage) => {
+      await answered(() => neverArrived)(stage);
+      stage.service.state.viewer = 'another-person';
+    },
+    sees: {
+      box: 'Hello',
+      messages: ['Hello: Awaiting confirmation'],
+      actions: ['Dismiss error', 'Recover pending request', 'Copy message'],
+      status: [
+        'CMA could not be reached. Check your connection, then try again.',
+        'We can’t confirm this message arrivedYour message is awaiting confirmation. Recover it before sending another message.This doesn’t mean it failed. Recovery may send the same request again.',
+      ],
+      saved: 'Hello',
+    },
+    sent: ['send "Hello", key-1', 'look up key-1'],
+    another: 'Send message (disabled)',
+    reloaded: {
+      box: 'absent',
+      editable: false,
+      send: 'absent',
+      actions: ['Try again'],
+      status: ['Agent unavailableYour sign-in changed. Open the Agent again to continue.'],
+      saved: 'Hello',
+    },
+    presses: { 'Recover pending request': [] },
+    next: change.unlocked,
+  },
+  'Stop is pressed while a message is on its way': {
+    arrange: async (stage) => {
+      await whileRunning(stage);
+      stage.service.answers.push(noAnswerYet);
+      await stage.send('Second');
+      await stage.type('');
+      await stage.stop();
+    },
+    sees: {
+      send: 'Stopping response (disabled)',
+      messages: ['First'],
+      queue: ['Second'],
+      actions: ['Edit queued message content', 'Remove queued message 1'],
+    },
+    sent: [
+      'send "First", key-1',
+      'send "Second", key-2',
+      'stop response 1, key-3',
+      'look up key-2',
+    ],
+    received: ['First (running)', 'Second (queued)'],
+    another: 'Send message',
+    reloaded: {
+      send: 'Stopping response (disabled)',
+      messages: ['First'],
+      queue: ['Second'],
+      actions: ['Edit queued message content', 'Remove queued message 1'],
+    },
+    presses: { 'Remove queued message 1': ['remove message 2, key-4'] },
+    next: change.stopApart,
+  },
+  'another tab removes a waiting message': {
+    arrange: async (stage) => {
+      await withQueued(stage);
+      stage.service.removeElsewhere(stage.service.admitted[1]!);
+      await stage.wait(15_000);
+    },
+    sees: { send: 'Stop response', messages: ['First'] },
+    sent: ['send "First", key-1', 'send "Second", key-2'],
+    received: ['First (running)', 'Second (cancelled)'],
+    another: 'Queue message',
+    reloaded: { send: 'Stop response', messages: ['First'] },
+    next: change.removedElsewhere,
+  },
+  'another tab removes a message while its answer is on its way': {
+    arrange: async (stage) => {
+      await whileRunning(stage);
+      let answer: (response: Response) => void = () => {};
+      stage.service.answers.push(admittedAnd(new Promise((resolve) => (answer = resolve))));
+      await stage.send('Second');
+      await stage.wait(15_000);
+      stage.service.removeElsewhere(stage.service.admitted[1]!);
+      await stage.wait(15_000);
+      answer(stage.service.receiptOf(stage.service.admitted[1]!));
+      await stage.wait(15_000);
+    },
+    sees: { send: 'Stop response', messages: ['First'] },
+    sent: ['send "First", key-1', 'send "Second", key-2', 'look up key-2'],
+    received: ['First (running)', 'Second (cancelled)'],
+    another: 'Queue message',
+    reloaded: { send: 'Stop response', messages: ['First'] },
+    next: change.removedElsewhere,
+  },
+  'a removal met a change in another tab': {
+    arrange: async (stage) => {
+      await withQueued(stage);
+      stage.service.editElsewhere(stage.service.admitted[1]!, 'Second, from another tab');
+      await stage.press('Remove queued message 1');
+      await stage.wait(15_000);
+    },
+    sees: {
+      send: 'Stop response',
+      messages: ['First'],
+      queue: ['Second, from another tab'],
+      actions: ['Edit queued message content', 'Remove queued message 1'],
+      status: ["We couldn't confirm that this message was removed. It may still be sent."],
+    },
+    sent: ['send "First", key-1', 'send "Second", key-2', 'remove message 2, key-3'],
+    received: ['First (running)', 'Second, from another tab (queued)'],
+    another: 'Queue message',
+    reloaded: {
+      send: 'Stop response',
+      messages: ['First'],
+      queue: ['Second, from another tab'],
+      actions: ['Edit queued message content', 'Remove queued message 1'],
+    },
+    presses: { 'Remove queued message 1': ['remove message 2, key-4'] },
+    next: change.notApplied,
+  },
+  'an edit met a change in another tab': {
+    arrange: async (stage) => {
+      await withQueued(stage);
+      stage.service.editElsewhere(stage.service.admitted[1]!, 'Second, from another tab');
+      await stage.editQueued(1, 'Second, edited');
+      await stage.wait(15_000);
+    },
+    sees: {
+      send: 'Stop response',
+      messages: ['First'],
+      queue: ['Second, from another tab'],
+      actions: [
+        'Edit queued message content',
+        'Remove queued message 1',
+        'Copy edit',
+        'Dismiss draft',
+      ],
+    },
+    sent: [
+      'send "First", key-1',
+      'send "Second", key-2',
+      'change message 2 to "Second, edited", key-3',
+    ],
+    received: ['First (running)', 'Second, from another tab (queued)'],
+    another: 'Queue message',
+    reloaded: {
+      send: 'Stop response',
+      messages: ['First'],
+      queue: ['Second, from another tab'],
+      actions: [
+        'Edit queued message content',
+        'Remove queued message 1',
+        'Copy edit',
+        'Dismiss draft',
+      ],
+    },
+    presses: { 'Remove queued message 1': ['remove message 2, key-4'] },
+    next: 'keep',
+  },
+  // The interruption is not taken for the message of the other tab, so the page still asks about it.
+  'another tab waits with the same text, and interrupt and send never arrives': {
+    arrange: async (stage) => {
+      await whileRunning(stage);
+      stage.service.admitElsewhere('Continue');
+      await stage.wait(11_000);
+      await stage.chooseInterrupt();
+      stage.service.state.interruptions.push(neverArrived);
+      await stage.send('Continue');
+      await stage.finish(0);
+      await stage.start(1);
+      await stage.finish(1);
+    },
+    sees: {
+      box: 'Continue',
+      messages: ['First', 'Continue', 'Continue: Awaiting confirmation'],
+      actions: ['Try again'],
+      status: ['We couldn’t confirm your new message. Your draft is saved.Try again'],
+      saved: 'Continue',
+    },
+    sent: ['send "First", key-1', 'stop response 1 and send "Continue", key-2'],
+    received: ['First (completed)', 'Continue (completed)'],
+    another: 'Send message (disabled)',
+    reloaded: {
+      box: 'Continue',
+      messages: ['First', 'Continue', 'Continue: Awaiting confirmation'],
+      actions: ['Try again'],
+      status: ['We couldn’t confirm your new message. Your draft is saved.Try again'],
+      saved: 'Continue',
+    },
+    presses: { 'Try again': ['stop response 1 and send "Continue", key-2'] },
+    next: change.unlocked,
   },
 };
 

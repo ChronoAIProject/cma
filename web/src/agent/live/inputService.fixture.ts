@@ -668,8 +668,15 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
         return transcript(agent, history(agent), state.shared);
       },
       readAgentEvents: async () => ({ items: [] }),
-      replayAgent: async (_agent, { onEvent, signal }) =>
-        new Promise<void>((resolve) => {
+      replayAgent: async (agent, { after = 0, follow = true, onEvent, signal }) => {
+        if (!follow) {
+          if (state.offline) return lost();
+          // It ends at the recorded end, and here nothing was recorded that the page does not have.
+          if (history(agent).items.length > after)
+            throw new Error('This fixture does not record the older kind of events.');
+          return;
+        }
+        return new Promise<void>((resolve) => {
           legacyListeners.add(onEvent);
           signal?.addEventListener(
             'abort',
@@ -679,7 +686,8 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
             },
             { once: true },
           );
-        }),
+        });
+      },
     });
   };
 

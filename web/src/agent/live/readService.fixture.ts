@@ -41,6 +41,9 @@ export type Read =
   | 'head'
   | 'stream'
   | 'queue'
+  | 'reviews'
+  | 'send'
+  | 'receipt'
   | 'controls'
   | 'stop'
   | 'lookup'
@@ -91,6 +94,13 @@ interface Item {
   readonly appended_at: string;
   readonly kind: { readonly type: string; readonly [field: string]: unknown };
   readonly response_binding: unknown;
+}
+
+/** A message that waits. The number is its place in the order of admission. */
+function waitingStatus(number: number) {
+  const status = queuedStatus(commandStatus(`resp_${number}`));
+  const ids = { command_id: `cmd_${number}`, agent_order: number };
+  return { ...status, receipt: { ...status.receipt, ...ids } };
 }
 
 /** The command that started a turn, in the only form that the server's transcript passes on. */
@@ -273,6 +283,8 @@ export function readService(protocol: 'v2' | 'v1' = 'v2') {
     return known;
   };
   const entries: Entry[] = [];
+  /** Every request, also those that are not listed above. */
+  const asked: Entry[] = [];
   const plans = new Map<Read, Planned[]>();
   const streams = new Set<OpenStream>();
   const state = {
@@ -289,6 +301,9 @@ export function readService(protocol: 'v2' | 'v1' = 'v2') {
       lifecycle: { pause: { allowed: true }, revive: { allowed: false, reason: 'not_paused' } },
     } as object,
     sandboxEvents: 0,
+    /** The messages that wait for the first Agent, by number, and those that need a look. */
+    waiting: [] as { readonly number: number; readonly text: string }[],
+    reviews: [] as number[],
     /** Requests that this service does not know. */
     unlisted: new Set<string>(),
   };
@@ -397,6 +412,7 @@ export function readService(protocol: 'v2' | 'v1' = 'v2') {
     const { pathname: path, searchParams } = url;
     const signal = init?.signal;
     const post = init?.method === 'POST';
+    asked.push({ at: Date.now(), text: `${init?.method ?? 'GET'} ${path}` });
     const body = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
     const known = /^\/api\/(?:v1|v2|agent-manager\/v1)\/agents\/(agt_[123])(?:\/(.+))?$/.exec(path);
     const agent = (known?.[1] ?? body?.threadId ?? searchParams.get('thread_id')) as Agent;
@@ -434,7 +450,9 @@ export function readService(protocol: 'v2' | 'v1' = 'v2') {
           policy_revision: 1,
         }),
       );
-    // The only command that these rows ask about is a Stop. It is done when its turn has ended.
+    const message = /^\/api\/v2\/commands\/cmd_(\d)$/.exec(path)?.[1];
+    if (message) return ask('command', () => json(waitingStatus(Number(message))));
+    // The only other command that these rows ask about is a Stop. It is done when its turn has ended.
     if (path.startsWith('/api/v2/commands/'))
       return ask('command', () => json(stopStatus ? stopStatus() : queuedStatus()));
     if (path === '/api/v1/agui/events') {
@@ -507,15 +525,37 @@ export function readService(protocol: 'v2' | 'v1' = 'v2') {
         return ask('head', () => json(events.head()));
       case 'queued-inputs':
         return ask('queue', () =>
-          json({ object: 'cma.agent.queued_inputs', agent_id: agent, data: [], next_after: null }),
+          json({
+            object: 'cma.agent.queued_inputs',
+            agent_id: agent,
+            data: state.waiting.map(({ number, text }) => ({
+              response: waitingStatus(number),
+              command_revision: 1,
+              text,
+              editable: true,
+            })),
+            next_after: null,
+          }),
         );
+      case 'responses':
+        return ask('send', () => 'lost');
+      case 'responses/receipt':
+        return ask('receipt', () => json(null));
       case 'command-reviews':
-        return json({
-          object: 'cma.agent.command_reviews',
-          agent_id: agent,
-          data: [],
-          next_after: null,
-        });
+        return ask('reviews', () =>
+          json({
+            object: 'cma.agent.command_reviews',
+            agent_id: agent,
+            data: state.reviews.map((number) => ({
+              command_id: `cmd_${number}`,
+              response_id: `resp_${number}`,
+              status: 'in_progress',
+              delivery: 'dispatch_fenced',
+              review_required: true,
+            })),
+            next_after: null,
+          }),
+        );
       case 'interrupt':
         return ask('old stop', () => new Response(null, { status: 202 }));
       case 'restart':
@@ -615,6 +655,7 @@ export function readService(protocol: 'v2' | 'v1' = 'v2') {
   const provider: AuthProvider = {
     current: async (signal) => {
       try {
+        asked.push({ at: Date.now(), text: 'account' });
         const response = await answer('account', 'account', signal, () => json(state.identity));
         return (await response.json()) as AuthState;
       } catch {
@@ -636,6 +677,7 @@ export function readService(protocol: 'v2' | 'v1' = 'v2') {
     state,
     log,
     entries,
+    asked,
     note,
     provider,
     /** The next answers to one kind of request, in order, before the ordinary ones. */
