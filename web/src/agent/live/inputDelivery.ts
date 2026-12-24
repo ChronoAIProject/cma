@@ -210,8 +210,52 @@ const ends: Record<QueuedInputOutcome['kind'], End | undefined> = {
   running: undefined,
 };
 
-/** How an accepted message ended, or nothing while the server still works on it. */
-export function commandEnd(status: V2CommandStatus): End | undefined {
+/** What the status of an accepted message says: how it ended, or what it waits for. */
+export function statusEvent(commandId: string, status: V2CommandStatus): InputEvent {
   const { kind, terminal } = commandOutcome(status);
-  return terminal ? ends[kind] : undefined;
+  const outcome = terminal ? ends[kind] : undefined;
+  if (outcome) return { type: 'ended', commandId, outcome };
+  const notice = kind === 'review' || kind === 'uncertain' ? kind : undefined;
+  return { type: 'observed', commandId, notice };
+}
+
+/** What is asked about an accepted message. The older protocol has no such question. */
+export interface StatusServer extends Pick<InputServer, 'check'> {
+  readonly status: (commandId: string) => Promise<V2CommandStatus>;
+  /** Whether this person can still read the Agent. The connection knows it from its own reads. */
+  readonly readable: () => Promise<boolean>;
+}
+
+/**
+ * Asks once what became of an accepted message. The caller repeats it until the message has an
+ * end. Without an answer the message stays as it is, and it says so if it stands on the page.
+ */
+export async function askForEnd(owner: InputOwner, server: StatusServer, commandId: string) {
+  let answer = await statusOf(owner, server, commandId);
+  if (answer === 'not found') {
+    // The server says the same about a command that it does not know and about an Agent that
+    // this person may not read now. Access can also be back since then, so it is asked again.
+    if (!(await server.readable().catch(() => false))) return;
+    answer = await statusOf(owner, server, commandId);
+  }
+  if (answer === 'not found') answer = { type: 'ended', commandId, outcome: 'uncertain' };
+  if (answer) owner.report(answer);
+}
+
+/** Nothing if this person may not ask any more, which says nothing about the message. */
+async function statusOf(
+  owner: InputOwner,
+  server: StatusServer,
+  commandId: string,
+): Promise<InputEvent | 'not found' | undefined> {
+  try {
+    await server.check();
+    return statusEvent(commandId, await server.status(commandId));
+  } catch (error) {
+    if (isIdentityChanged(error)) return void owner.accountChanged();
+    const status = error instanceof ApiError ? error.status : undefined;
+    if (status === 404) return 'not found';
+    if (status === 401 || status === 403) return undefined;
+    return { type: 'observed', commandId, notice: 'unknown' };
+  }
 }

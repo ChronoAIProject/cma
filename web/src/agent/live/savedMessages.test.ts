@@ -296,7 +296,10 @@ describe('an accepted message from before the update', () => {
       restoredInput(open().read()),
     );
     open().write(input);
-    const reloaded = restoredInput(open().read());
+    // A new page reads the conversation again.
+    const reloaded = events
+      .filter(({ type }) => type === 'conversation')
+      .reduce((state, event) => changeInput(state, event, 0), restoredInput(open().read()));
     return onScreen(reloaded).others.map((row) => {
       const { status, actions } = messageView(reloaded, row, 0);
       return [row.text, status, ...actions.map(({ label }) => label)];
@@ -343,7 +346,7 @@ describe('an accepted message from before the update', () => {
     send(journal);
     seen(journal, 1, text, { delivered: true, outcome: { kind: 'running', terminal: false } });
     expect(after()).toEqual([]);
-    expect(after(ended(1, 'uncertain'))).toEqual([
+    expect(after(starts, ended(1, 'uncertain'))).toEqual([
       [text, expect.stringContaining('could not be confirmed'), 'Restore to draft', 'Dismiss'],
     ]);
   });

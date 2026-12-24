@@ -19,10 +19,11 @@ import {
   type ShownMessage,
 } from './input';
 import {
+  askForEnd,
   checkMessage,
-  commandEnd,
   continueMessage,
   sendMessage,
+  statusEvent,
   type InputServer,
 } from './inputDelivery';
 import { inputService, refusal } from './inputService.fixture';
@@ -401,6 +402,14 @@ describe('an interruption whose response ended first', () => {
   });
 });
 
+const statusOf = (given: object) =>
+  ({
+    failure: null,
+    delivery: null,
+    review_required: false,
+    ...given,
+  }) as unknown as V2CommandStatus;
+
 it.each([
   ['completed', { status: 'completed', delivery: 'execution_observed' }, 'ran'],
   ['failed after its start', { status: 'failed', delivery: 'execution_observed' }, 'ran'],
@@ -412,11 +421,131 @@ it.each([
   ['lost its access', { status: 'failed', failure: 'authority_revoked' }, 'access'],
   ['needs a setup', { status: 'failed', failure: 'connections_required' }, 'setup'],
   ['failed in another way', { status: 'failed', failure: 'execution_failed' }, 'failed'],
+] as const)('knows the end of a message that %s', (_, given, outcome) => {
+  const event = statusEvent('cmd-1', statusOf(given));
+  expect(event).toEqual({ type: 'ended', commandId: 'cmd-1', outcome });
+});
+
+const working = { status: 'in_progress', delivery: 'dispatch_fenced' };
+it.each([
   ['waits', { status: 'queued' }, undefined],
   ['runs', { status: 'in_progress', delivery: 'execution_observed' }, undefined],
-] as const)('knows the end of a message that %s', (_, given, end) => {
-  const status = { failure: null, delivery: null, review_required: false, ...given };
-  expect(commandEnd(status as unknown as V2CommandStatus)).toBe(end);
+  ['needs a review', { ...working, review_required: true }, 'review'],
+  ['has to be recovered', { ...working, delivery: 'recovery_required' }, 'uncertain'],
+  ['has just lost its runtime', { ...working, delivery: 'runtime_lost' }, 'uncertain'],
+] as const)('leaves a message open that %s', (_, given, notice) => {
+  const event = statusEvent('cmd-1', statusOf(given));
+  expect(event).toEqual({ type: 'observed', commandId: 'cmd-1', notice });
+});
+
+describe('what became of an accepted message', () => {
+  const unread = 'Message status could not be confirmed. Refresh status.';
+  const uncertain =
+    'Message execution could not be confirmed. Review the conversation before trying again.';
+  const unknown = () => problem(404, 'response_not_found');
+  const review = statusOf({ ...working, review_required: true });
+
+  it.each<
+    [
+      string,
+      {
+        status?: readonly (V2CommandStatus | Error)[];
+        readable?: readonly (boolean | Error)[];
+        check?: readonly (true | Error)[];
+      },
+      { asked: string; status?: string },
+    ]
+  >([
+    ['the server names its end', { status: [statusOf({ status: 'completed' })] }, { asked: 's' }],
+    ['the server needs a review', { status: [review] }, { asked: 's', status: 'Needs review' }],
+    ['the network fails', { status: [lost()] }, { asked: 's', status: unread }],
+    ['the server is busy', { status: [problem(503, 'x')] }, { asked: 's', status: unread }],
+    ['the account cannot be checked', { check: [offline()] }, { asked: '', status: unread }],
+    ['the sign-in expired', { status: [problem(401, 'x')] }, { asked: 's', status: 'Sent' }],
+    ['access was taken away', { status: [problem(403, 'x')] }, { asked: 's', status: 'Sent' }],
+    [
+      'the Agent is not there for this person either',
+      { status: [unknown()], readable: [false] },
+      { asked: 'sr', status: 'Sent' },
+    ],
+    [
+      'nobody can say whether the Agent is there',
+      { status: [unknown()], readable: [lost()] },
+      { asked: 'sr', status: 'Sent' },
+    ],
+    [
+      'access was away for a moment',
+      { status: [unknown(), statusOf({ status: 'queued' })], readable: [true] },
+      { asked: 'srs', status: 'Sent' },
+    ],
+    [
+      'the second question has no answer',
+      { status: [unknown(), lost()], readable: [true] },
+      { asked: 'srs', status: unread },
+    ],
+    [
+      'the server does not know it, twice',
+      { status: [unknown(), unknown()], readable: [true] },
+      { asked: 'srs', status: uncertain },
+    ],
+  ])('when %s', async (_, answers, expected) => {
+    const page = openPage();
+    await sendMessage(
+      page.owner,
+      scripted(page, { submit: ['cmd-1'] }).server,
+      pressed('key-1', 'Hello'),
+    );
+    let asked = '';
+    const next = <T>(name: string, list: readonly (T | Error)[] | undefined, index: number) => {
+      asked += name;
+      const answer = list?.[index];
+      if (answer === undefined) throw new Error(`Unexpected question: ${name}`);
+      if (answer instanceof Error) throw answer;
+      return answer;
+    };
+    let statuses = 0;
+    await askForEnd(
+      page.owner,
+      {
+        check: async () => {
+          const answer = answers.check?.[0];
+          if (answer instanceof Error) throw answer;
+        },
+        status: async () => next('s', answers.status, statuses++),
+        readable: async () => next('r', answers.readable, 0),
+      },
+      'cmd-1',
+    );
+    expect(asked).toBe(expected.asked);
+    expect(page.owner.state().messages).toHaveLength(expected.status === undefined ? 0 : 1);
+    if (expected.status === undefined) return;
+    expect(page.view().status).toBe(expected.status);
+    // Its text can go out again, but only on purpose.
+    expect(page.only().text).toBe('Hello');
+    const labels = page.view().actions.map(({ label }) => label);
+    expect(labels).toEqual(
+      expected.status === 'Sent'
+        ? []
+        : [expected.status === uncertain ? 'Restore to draft' : 'Refresh status', 'Dismiss'],
+    );
+  });
+
+  it('is nobody’s business after another account signed in', async () => {
+    const page = openPage();
+    await sendMessage(
+      page.owner,
+      scripted(page, { submit: ['cmd-1'] }).server,
+      pressed('key-1', 'Hello'),
+    );
+    const check = async () => {
+      throw new IdentityChangedError();
+    };
+    const never = async () => {
+      throw new Error('Asked for another account');
+    };
+    await askForEnd(page.owner, { check, status: never, readable: never }, 'cmd-1');
+    expect(page.owner.state()).toEqual(noInput);
+  });
 });
 
 describe('what an answer proves', () => {
