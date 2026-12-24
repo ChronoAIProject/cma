@@ -213,5 +213,15 @@
   {"operation":"POST /api/v1/admin/usage/metrics/initial/reports/{report}","positive":"initial-admin-read-ready","negative":"initial-admin-read-forbidden","proof":"operator"},
   {"operation": "GET /api/v1/agents/{id}/original-request", "positive": "original-request-owner", "negative": "original-request-agent_not_found", "proof": "probe"},
   {"operation": "GET /api/v1/agents/{id}/reply-preview", "positive": "reply-preview-owner", "negative": "reply-preview-agent_not_found", "proof": "probe"},
-  {"operation":"POST /api/v1/sandbox-creation-outcomes/lookup","positive":"creation-outcome-valid","negative":"creation-outcome-foreign","proof":"receipt-contract"}
+  {"operation":"POST /api/v1/sandbox-creation-outcomes/lookup","positive":"creation-outcome-valid","negative":"creation-outcome-foreign","proof":"receipt-contract"},
+  {"operation":"GET /api/v1/guild-shares","positive":"guild-share-list","negative":"guild-share-list-forbidden","proof":"filtered-inventory"},
+  {"operation":"POST /api/v1/guild-shares","positive":"guild-share-create","negative":"guild-share-create-foreign-agent","proof":"own-creation"},
+  {"operation":"GET /api/v1/guild-shares/{id}","positive":"guild-share-read","negative":"guild-share-read-foreign","proof":"probe"},
+  {"operation":"POST /api/v1/guild-shares/{id}/cancel","positive":"guild-share-cancel","negative":"guild-share-cancel-foreign","proof":"probe"},
+  {"operation":"POST /api/v1/guild-shares/{id}/restore","positive":"guild-share-restore","negative":"guild-share-restore-foreign","proof":"probe"},
+  {"operation":"POST /api/v1/guild-shares/{id}/replace-agent","positive":"guild-share-replace-agent","negative":"guild-share-replace-agent-foreign","proof":"probe"},
+  {"operation":"GET /api/v1/guild-shares/{id}/launch-grants","positive":"guild-launch-grant-list","negative":"guild-launch-grant-list-foreign","proof":"probe"},
+  {"operation":"POST /api/v1/guild-shares/{id}/launch-grants","positive":"guild-launch-grant-give","negative":"guild-launch-grant-give-foreign","proof":"probe"},
+  {"operation":"POST /api/v1/guild-shares/{id}/launch-grants/{grant_id}/revoke","positive":"guild-launch-grant-revoke","negative":"guild-launch-grant-revoke-foreign","proof":"probe"},
+  {"operation":"GET /api/v1/guild-shares/{id}/launch-grants/{grant_id}/uses","positive":"guild-launch-grant-uses","negative":"guild-launch-grant-uses-foreign","proof":"probe"}
 ]

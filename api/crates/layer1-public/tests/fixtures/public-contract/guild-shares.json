@@ -1,0 +1,2725 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "guild-share-list",
+      "operation": "GET /api/v1/guild-shares",
+      "scenario": "guild_share_paired__list",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/guild-shares?limit=1",
+        "headers": {}
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/json"
+        },
+        "body": {
+          "items": [
+            {
+              "share_id": "gsh_11111111111111111111111111111111",
+              "guild_workspace_id": "ws_alpha",
+              "current_agent_id": "agt_one",
+              "agent_lineage": [
+                "agt_one"
+              ],
+              "state": "active",
+              "mapping_version": 1,
+              "created_at": "2026-12-01T00:00:00Z",
+              "updated_at": "2026-12-01T00:00:00Z"
+            }
+          ],
+          "next": "gsh_11111111111111111111111111111111"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-list-next",
+      "operation": "GET /api/v1/guild-shares",
+      "scenario": "guild_share_paired__list",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/guild-shares?limit=1&cursor=gsh_11111111111111111111111111111111",
+        "headers": {}
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/json"
+        },
+        "body": {
+          "items": [
+            {
+              "share_id": "gsh_22222222222222222222222222222222",
+              "guild_workspace_id": "ws_alpha",
+              "current_agent_id": "agt_two",
+              "agent_lineage": [
+                "agt_two"
+              ],
+              "state": "active",
+              "mapping_version": 1,
+              "created_at": "2026-12-01T00:00:00Z",
+              "updated_at": "2026-12-01T00:00:00Z"
+            }
+          ],
+          "next": "gsh_22222222222222222222222222222222"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-list-all",
+      "operation": "GET /api/v1/guild-shares",
+      "scenario": "guild_share_paired__list",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/guild-shares",
+        "headers": {}
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/json"
+        },
+        "body": {
+          "items": [
+            {
+              "share_id": "gsh_11111111111111111111111111111111",
+              "guild_workspace_id": "ws_alpha",
+              "current_agent_id": "agt_one",
+              "agent_lineage": [
+                "agt_one"
+              ],
+              "state": "active",
+              "mapping_version": 1,
+              "created_at": "2026-12-01T00:00:00Z",
+              "updated_at": "2026-12-01T00:00:00Z"
+            },
+            {
+              "share_id": "gsh_22222222222222222222222222222222",
+              "guild_workspace_id": "ws_alpha",
+              "current_agent_id": "agt_two",
+              "agent_lineage": [
+                "agt_two"
+              ],
+              "state": "active",
+              "mapping_version": 1,
+              "created_at": "2026-12-01T00:00:00Z",
+              "updated_at": "2026-12-01T00:00:00Z"
+            }
+          ],
+          "next": null
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-list-foreign",
+      "operation": "GET /api/v1/guild-shares",
+      "scenario": "guild_share_foreign__list",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/guild-shares",
+        "headers": {}
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/json"
+        },
+        "body": {
+          "items": [],
+          "next": null
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-list-invalid-limit",
+      "operation": "GET /api/v1/guild-shares",
+      "scenario": "guild_share_owner__list_limit",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/guild-shares?limit=101",
+        "headers": {}
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-invalid",
+          "title": "guild share invalid",
+          "status": 400,
+          "detail": "limit must be between 1 and 100",
+          "code": "guild_share_invalid"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-list-anonymous",
+      "operation": "GET /api/v1/guild-shares",
+      "scenario": "guild_share_anonymous__list",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/guild-shares",
+        "headers": {}
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/not-authenticated",
+          "title": "not authenticated",
+          "status": 401,
+          "detail": "This operation requires an authenticated subject.",
+          "code": "not_authenticated"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-list-binding-key",
+      "operation": "GET /api/v1/guild-shares",
+      "scenario": "guild_share_binding__list",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/guild-shares",
+        "headers": {}
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-owner-session-required",
+          "title": "guild share owner session required",
+          "status": 403,
+          "detail": "Guild shares require a verified personal sign-in.",
+          "code": "guild_share_owner_session_required"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-list-nonpersonal",
+      "operation": "GET /api/v1/guild-shares",
+      "scenario": "guild_share_nonpersonal__list",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/guild-shares",
+        "headers": {}
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-owner-session-required",
+          "title": "guild share owner session required",
+          "status": 403,
+          "detail": "Guild shares require a verified personal sign-in.",
+          "code": "guild_share_owner_session_required"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-list-forbidden",
+      "operation": "GET /api/v1/guild-shares",
+      "scenario": "guild_share_forbidden__list",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/guild-shares",
+        "headers": {}
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-forbidden",
+          "title": "guild share forbidden",
+          "status": 403,
+          "detail": "guild share management is forbidden",
+          "code": "guild_share_forbidden"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-list-unavailable",
+      "operation": "GET /api/v1/guild-shares",
+      "scenario": "guild_share_unavailable__list",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/guild-shares",
+        "headers": {}
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-unavailable",
+          "title": "guild share unavailable",
+          "status": 503,
+          "detail": "guild share dependency is unavailable",
+          "code": "guild_share_unavailable"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-create",
+      "operation": "POST /api/v1/guild-shares",
+      "scenario": "guild_share_empty__create",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "guild_workspace_id": "ws_alpha",
+          "agent_id": "agt_one"
+        }
+      },
+      "response": {
+        "status": 201,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/json"
+        },
+        "body": {
+          "share_id": "gsh_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "guild_workspace_id": "ws_alpha",
+          "current_agent_id": "agt_one",
+          "agent_lineage": [
+            "agt_one"
+          ],
+          "state": "active",
+          "mapping_version": 1,
+          "created_at": "2026-12-02T00:00:00Z",
+          "updated_at": "2026-12-02T00:00:00Z"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {
+        "created_at": "/created_at",
+        "share_id": "/share_id"
+      }
+    },
+    {
+      "id": "guild-share-create-existing",
+      "operation": "POST /api/v1/guild-shares",
+      "scenario": "guild_share_empty__create",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "guild_workspace_id": "ws_alpha",
+          "agent_id": "agt_one"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/json"
+        },
+        "body": {
+          "share_id": "gsh_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "guild_workspace_id": "ws_alpha",
+          "current_agent_id": "agt_one",
+          "agent_lineage": [
+            "agt_one"
+          ],
+          "state": "active",
+          "mapping_version": 1,
+          "created_at": "2026-12-02T00:00:00Z",
+          "updated_at": "2026-12-02T00:00:00Z"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-read-created",
+      "operation": "GET /api/v1/guild-shares/{id}",
+      "scenario": "guild_share_empty__create",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/guild-shares/$share_id",
+        "headers": {}
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/json"
+        },
+        "body": {
+          "share_id": "gsh_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "guild_workspace_id": "ws_alpha",
+          "current_agent_id": "agt_one",
+          "agent_lineage": [
+            "agt_one"
+          ],
+          "state": "active",
+          "mapping_version": 1,
+          "created_at": "2026-12-02T00:00:00Z",
+          "updated_at": "2026-12-02T00:00:00Z"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-list-created",
+      "operation": "GET /api/v1/guild-shares",
+      "scenario": "guild_share_empty__create",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/guild-shares",
+        "headers": {}
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/json"
+        },
+        "body": {
+          "items": [
+            {
+              "share_id": "gsh_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "guild_workspace_id": "ws_alpha",
+              "current_agent_id": "agt_one",
+              "agent_lineage": [
+                "agt_one"
+              ],
+              "state": "active",
+              "mapping_version": 1,
+              "created_at": "2026-12-02T00:00:00Z",
+              "updated_at": "2026-12-02T00:00:00Z"
+            }
+          ],
+          "next": null
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-create-foreign-agent",
+      "operation": "POST /api/v1/guild-shares",
+      "scenario": "guild_share_owner__create_foreign",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "guild_workspace_id": "ws_alpha",
+          "agent_id": "agt_stranger"
+        }
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-not-found",
+          "title": "guild share not found",
+          "status": 404,
+          "detail": "guild share not found",
+          "code": "guild_share_not_found"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-create-invalid-workspace",
+      "operation": "POST /api/v1/guild-shares",
+      "scenario": "guild_share_owner__create_workspace",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "guild_workspace_id": "two words",
+          "agent_id": "agt_one"
+        }
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-invalid",
+          "title": "guild share invalid",
+          "status": 400,
+          "detail": "invalid guild workspace id",
+          "code": "guild_share_invalid"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-create-closed",
+      "operation": "POST /api/v1/guild-shares",
+      "scenario": "guild_share_closed__create",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "guild_workspace_id": "ws_alpha",
+          "agent_id": "agt_one"
+        }
+      },
+      "response": {
+        "status": 409,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-closed",
+          "title": "guild share closed",
+          "status": 409,
+          "detail": "guild share is closed",
+          "code": "guild_share_closed"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-create-superseded",
+      "operation": "POST /api/v1/guild-shares",
+      "scenario": "guild_share_replaced__create",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "guild_workspace_id": "ws_alpha",
+          "agent_id": "agt_one"
+        }
+      },
+      "response": {
+        "status": 409,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-agent-superseded",
+          "title": "guild share agent superseded",
+          "status": 409,
+          "detail": "agent was replaced in its guild share",
+          "code": "guild_share_agent_superseded"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-create-anonymous",
+      "operation": "POST /api/v1/guild-shares",
+      "scenario": "guild_share_anonymous__create",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "guild_workspace_id": "ws_alpha",
+          "agent_id": "agt_one"
+        }
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/not-authenticated",
+          "title": "not authenticated",
+          "status": 401,
+          "detail": "This operation requires an authenticated subject.",
+          "code": "not_authenticated"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-create-binding-key",
+      "operation": "POST /api/v1/guild-shares",
+      "scenario": "guild_share_binding__create",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "guild_workspace_id": "ws_alpha",
+          "agent_id": "agt_one"
+        }
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-owner-session-required",
+          "title": "guild share owner session required",
+          "status": 403,
+          "detail": "Guild shares require a verified personal sign-in.",
+          "code": "guild_share_owner_session_required"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-create-nonpersonal",
+      "operation": "POST /api/v1/guild-shares",
+      "scenario": "guild_share_nonpersonal__create",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "guild_workspace_id": "ws_alpha",
+          "agent_id": "agt_one"
+        }
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-owner-session-required",
+          "title": "guild share owner session required",
+          "status": 403,
+          "detail": "Guild shares require a verified personal sign-in.",
+          "code": "guild_share_owner_session_required"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-create-forbidden",
+      "operation": "POST /api/v1/guild-shares",
+      "scenario": "guild_share_forbidden__create",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "guild_workspace_id": "ws_alpha",
+          "agent_id": "agt_one"
+        }
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-forbidden",
+          "title": "guild share forbidden",
+          "status": 403,
+          "detail": "guild share management is forbidden",
+          "code": "guild_share_forbidden"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-create-unavailable",
+      "operation": "POST /api/v1/guild-shares",
+      "scenario": "guild_share_unavailable__create",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "guild_workspace_id": "ws_alpha",
+          "agent_id": "agt_one"
+        }
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-unavailable",
+          "title": "guild share unavailable",
+          "status": 503,
+          "detail": "guild share dependency is unavailable",
+          "code": "guild_share_unavailable"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-create-disabled",
+      "operation": "POST /api/v1/guild-shares",
+      "scenario": "guild_share_disabled__create",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "guild_workspace_id": "ws_alpha",
+          "agent_id": "agt_one"
+        }
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-shares-disabled",
+          "title": "guild shares disabled",
+          "status": 503,
+          "detail": "guild shares are disabled",
+          "code": "guild_shares_disabled"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-create-account-deletion",
+      "operation": "POST /api/v1/guild-shares",
+      "scenario": "guild_share_erasing__create",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "guild_workspace_id": "ws_alpha",
+          "agent_id": "agt_one"
+        }
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/account-deletion-in-progress",
+          "title": "account deletion in progress",
+          "status": 403,
+          "detail": "account deletion is in progress",
+          "code": "account_deletion_in_progress"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-create-invalid-json",
+      "operation": "POST /api/v1/guild-shares",
+      "scenario": "guild_share_owner__create_json",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "rawBody": "{"
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/invalid_json",
+          "title": "invalid_json",
+          "status": 400,
+          "detail": "Failed to parse the request body as JSON: EOF while parsing an object at line 1 column 1",
+          "code": "invalid_json"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-create-unknown-field",
+      "operation": "POST /api/v1/guild-shares",
+      "scenario": "guild_share_owner__create_field",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "guild_workspace_id": "ws_alpha",
+          "agent_id": "agt_one",
+          "force": true
+        }
+      },
+      "response": {
+        "status": 422,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/invalid_json",
+          "title": "invalid_json",
+          "status": 422,
+          "detail": "Failed to deserialize the JSON body into the target type: force: unknown field `force`, expected `guild_workspace_id` or `agent_id` at line 1 column 61",
+          "code": "invalid_json"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-create-missing-media-type",
+      "operation": "POST /api/v1/guild-shares",
+      "scenario": "guild_share_owner__create_media",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares",
+        "headers": {},
+        "body": {
+          "guild_workspace_id": "ws_alpha",
+          "agent_id": "agt_one"
+        }
+      },
+      "response": {
+        "status": 415,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/json_content_type_required",
+          "title": "json_content_type_required",
+          "status": 415,
+          "detail": "The request body must use an application/json content type.",
+          "code": "json_content_type_required"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-read",
+      "operation": "GET /api/v1/guild-shares/{id}",
+      "scenario": "guild_share_owner__read",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111",
+        "headers": {}
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/json"
+        },
+        "body": {
+          "share_id": "gsh_11111111111111111111111111111111",
+          "guild_workspace_id": "ws_alpha",
+          "current_agent_id": "agt_one",
+          "agent_lineage": [
+            "agt_one"
+          ],
+          "state": "active",
+          "mapping_version": 1,
+          "created_at": "2026-12-01T00:00:00Z",
+          "updated_at": "2026-12-01T00:00:00Z"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-read-switch-off",
+      "operation": "GET /api/v1/guild-shares/{id}",
+      "scenario": "guild_share_disabled__read",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111",
+        "headers": {}
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/json"
+        },
+        "body": {
+          "share_id": "gsh_11111111111111111111111111111111",
+          "guild_workspace_id": "ws_alpha",
+          "current_agent_id": "agt_one",
+          "agent_lineage": [
+            "agt_one"
+          ],
+          "state": "active",
+          "mapping_version": 1,
+          "created_at": "2026-12-01T00:00:00Z",
+          "updated_at": "2026-12-01T00:00:00Z"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-read-foreign",
+      "operation": "GET /api/v1/guild-shares/{id}",
+      "scenario": "guild_share_foreign__read",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111",
+        "headers": {}
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-not-found",
+          "title": "guild share not found",
+          "status": 404,
+          "detail": "guild share not found",
+          "code": "guild_share_not_found"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-read-absent",
+      "operation": "GET /api/v1/guild-shares/{id}",
+      "scenario": "guild_share_owner__read",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/guild-shares/gsh_00000000000000000000000000000000",
+        "headers": {}
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-not-found",
+          "title": "guild share not found",
+          "status": 404,
+          "detail": "guild share not found",
+          "code": "guild_share_not_found"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-read-anonymous",
+      "operation": "GET /api/v1/guild-shares/{id}",
+      "scenario": "guild_share_anonymous__read",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111",
+        "headers": {}
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/not-authenticated",
+          "title": "not authenticated",
+          "status": 401,
+          "detail": "This operation requires an authenticated subject.",
+          "code": "not_authenticated"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-read-binding-key",
+      "operation": "GET /api/v1/guild-shares/{id}",
+      "scenario": "guild_share_binding__read",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111",
+        "headers": {}
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-owner-session-required",
+          "title": "guild share owner session required",
+          "status": 403,
+          "detail": "Guild shares require a verified personal sign-in.",
+          "code": "guild_share_owner_session_required"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-read-nonpersonal",
+      "operation": "GET /api/v1/guild-shares/{id}",
+      "scenario": "guild_share_nonpersonal__read",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111",
+        "headers": {}
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-owner-session-required",
+          "title": "guild share owner session required",
+          "status": 403,
+          "detail": "Guild shares require a verified personal sign-in.",
+          "code": "guild_share_owner_session_required"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-read-forbidden",
+      "operation": "GET /api/v1/guild-shares/{id}",
+      "scenario": "guild_share_forbidden__read",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111",
+        "headers": {}
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-forbidden",
+          "title": "guild share forbidden",
+          "status": 403,
+          "detail": "guild share management is forbidden",
+          "code": "guild_share_forbidden"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-read-unavailable",
+      "operation": "GET /api/v1/guild-shares/{id}",
+      "scenario": "guild_share_unavailable__read",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111",
+        "headers": {}
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-unavailable",
+          "title": "guild share unavailable",
+          "status": 503,
+          "detail": "guild share dependency is unavailable",
+          "code": "guild_share_unavailable"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-cancel",
+      "operation": "POST /api/v1/guild-shares/{id}/cancel",
+      "scenario": "guild_share_owner__cancel",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/cancel",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "expected_version": 1
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/json"
+        },
+        "body": {
+          "share_id": "gsh_11111111111111111111111111111111",
+          "guild_workspace_id": "ws_alpha",
+          "current_agent_id": "agt_one",
+          "agent_lineage": [
+            "agt_one"
+          ],
+          "state": "cancelled",
+          "mapping_version": 2,
+          "created_at": "2026-12-01T00:00:00Z",
+          "updated_at": "2026-12-03T00:00:00Z"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {
+        "changed_at": "/updated_at"
+      }
+    },
+    {
+      "id": "guild-share-read-cancelled",
+      "operation": "GET /api/v1/guild-shares/{id}",
+      "scenario": "guild_share_owner__cancel",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111",
+        "headers": {}
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/json"
+        },
+        "body": {
+          "share_id": "gsh_11111111111111111111111111111111",
+          "guild_workspace_id": "ws_alpha",
+          "current_agent_id": "agt_one",
+          "agent_lineage": [
+            "agt_one"
+          ],
+          "state": "cancelled",
+          "mapping_version": 2,
+          "created_at": "2026-12-01T00:00:00Z",
+          "updated_at": "2026-12-03T00:00:00Z"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-cancel-switch-off",
+      "operation": "POST /api/v1/guild-shares/{id}/cancel",
+      "scenario": "guild_share_disabled__cancel",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/cancel",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "expected_version": 1
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/json"
+        },
+        "body": {
+          "share_id": "gsh_11111111111111111111111111111111",
+          "guild_workspace_id": "ws_alpha",
+          "current_agent_id": "agt_one",
+          "agent_lineage": [
+            "agt_one"
+          ],
+          "state": "cancelled",
+          "mapping_version": 2,
+          "created_at": "2026-12-01T00:00:00Z",
+          "updated_at": "2026-12-03T00:00:00Z"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {
+        "changed_at": "/updated_at"
+      }
+    },
+    {
+      "id": "guild-share-cancel-foreign",
+      "operation": "POST /api/v1/guild-shares/{id}/cancel",
+      "scenario": "guild_share_foreign__cancel",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/cancel",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "expected_version": 1
+        }
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-not-found",
+          "title": "guild share not found",
+          "status": 404,
+          "detail": "guild share not found",
+          "code": "guild_share_not_found"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-cancel-stale-version",
+      "operation": "POST /api/v1/guild-shares/{id}/cancel",
+      "scenario": "guild_share_owner__cancel_stale",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/cancel",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "expected_version": 9
+        }
+      },
+      "response": {
+        "status": 409,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-version-conflict",
+          "title": "guild share version conflict",
+          "status": 409,
+          "detail": "guild share changed since it was read",
+          "code": "guild_share_version_conflict"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-cancel-already-cancelled",
+      "operation": "POST /api/v1/guild-shares/{id}/cancel",
+      "scenario": "guild_share_owner_cancelled__cancel",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/cancel",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "expected_version": 2
+        }
+      },
+      "response": {
+        "status": 409,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-state-conflict",
+          "title": "guild share state conflict",
+          "status": 409,
+          "detail": "guild share is not in the state this change requires",
+          "code": "guild_share_state_conflict"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-cancel-closed",
+      "operation": "POST /api/v1/guild-shares/{id}/cancel",
+      "scenario": "guild_share_closed__cancel",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/cancel",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "expected_version": 2
+        }
+      },
+      "response": {
+        "status": 409,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-closed",
+          "title": "guild share closed",
+          "status": 409,
+          "detail": "guild share is closed",
+          "code": "guild_share_closed"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-cancel-anonymous",
+      "operation": "POST /api/v1/guild-shares/{id}/cancel",
+      "scenario": "guild_share_anonymous__cancel",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/cancel",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "expected_version": 1
+        }
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/not-authenticated",
+          "title": "not authenticated",
+          "status": 401,
+          "detail": "This operation requires an authenticated subject.",
+          "code": "not_authenticated"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-cancel-binding-key",
+      "operation": "POST /api/v1/guild-shares/{id}/cancel",
+      "scenario": "guild_share_binding__cancel",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/cancel",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "expected_version": 1
+        }
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-owner-session-required",
+          "title": "guild share owner session required",
+          "status": 403,
+          "detail": "Guild shares require a verified personal sign-in.",
+          "code": "guild_share_owner_session_required"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-cancel-nonpersonal",
+      "operation": "POST /api/v1/guild-shares/{id}/cancel",
+      "scenario": "guild_share_nonpersonal__cancel",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/cancel",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "expected_version": 1
+        }
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-owner-session-required",
+          "title": "guild share owner session required",
+          "status": 403,
+          "detail": "Guild shares require a verified personal sign-in.",
+          "code": "guild_share_owner_session_required"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-cancel-forbidden",
+      "operation": "POST /api/v1/guild-shares/{id}/cancel",
+      "scenario": "guild_share_forbidden__cancel",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/cancel",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "expected_version": 1
+        }
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-forbidden",
+          "title": "guild share forbidden",
+          "status": 403,
+          "detail": "guild share management is forbidden",
+          "code": "guild_share_forbidden"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-cancel-unavailable",
+      "operation": "POST /api/v1/guild-shares/{id}/cancel",
+      "scenario": "guild_share_unavailable__cancel",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/cancel",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "expected_version": 1
+        }
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-unavailable",
+          "title": "guild share unavailable",
+          "status": 503,
+          "detail": "guild share dependency is unavailable",
+          "code": "guild_share_unavailable"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-cancel-invalid-json",
+      "operation": "POST /api/v1/guild-shares/{id}/cancel",
+      "scenario": "guild_share_owner__cancel_json",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/cancel",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "rawBody": "{"
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/invalid_json",
+          "title": "invalid_json",
+          "status": 400,
+          "detail": "Failed to parse the request body as JSON: EOF while parsing an object at line 1 column 1",
+          "code": "invalid_json"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-cancel-unknown-field",
+      "operation": "POST /api/v1/guild-shares/{id}/cancel",
+      "scenario": "guild_share_owner__cancel_field",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/cancel",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "expected_version": 1,
+          "force": true
+        }
+      },
+      "response": {
+        "status": 422,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/invalid_json",
+          "title": "invalid_json",
+          "status": 422,
+          "detail": "Failed to deserialize the JSON body into the target type: force: unknown field `force`, expected `expected_version` at line 1 column 29",
+          "code": "invalid_json"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-cancel-missing-media-type",
+      "operation": "POST /api/v1/guild-shares/{id}/cancel",
+      "scenario": "guild_share_owner__cancel_media",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/cancel",
+        "headers": {},
+        "body": {
+          "expected_version": 1
+        }
+      },
+      "response": {
+        "status": 415,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/json_content_type_required",
+          "title": "json_content_type_required",
+          "status": 415,
+          "detail": "The request body must use an application/json content type.",
+          "code": "json_content_type_required"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-restore",
+      "operation": "POST /api/v1/guild-shares/{id}/restore",
+      "scenario": "guild_share_owner_cancelled__restore",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/restore",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "expected_version": 2
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/json"
+        },
+        "body": {
+          "share_id": "gsh_11111111111111111111111111111111",
+          "guild_workspace_id": "ws_alpha",
+          "current_agent_id": "agt_one",
+          "agent_lineage": [
+            "agt_one"
+          ],
+          "state": "active",
+          "mapping_version": 3,
+          "created_at": "2026-12-01T00:00:00Z",
+          "updated_at": "2026-12-03T00:00:00Z"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {
+        "changed_at": "/updated_at"
+      }
+    },
+    {
+      "id": "guild-share-restore-foreign",
+      "operation": "POST /api/v1/guild-shares/{id}/restore",
+      "scenario": "guild_share_foreign__restore",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/restore",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "expected_version": 1
+        }
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-not-found",
+          "title": "guild share not found",
+          "status": 404,
+          "detail": "guild share not found",
+          "code": "guild_share_not_found"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-restore-stale-version",
+      "operation": "POST /api/v1/guild-shares/{id}/restore",
+      "scenario": "guild_share_owner_cancelled__restore_stale",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/restore",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "expected_version": 9
+        }
+      },
+      "response": {
+        "status": 409,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-version-conflict",
+          "title": "guild share version conflict",
+          "status": 409,
+          "detail": "guild share changed since it was read",
+          "code": "guild_share_version_conflict"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-restore-active",
+      "operation": "POST /api/v1/guild-shares/{id}/restore",
+      "scenario": "guild_share_owner__restore_active",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/restore",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "expected_version": 1
+        }
+      },
+      "response": {
+        "status": 409,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-state-conflict",
+          "title": "guild share state conflict",
+          "status": 409,
+          "detail": "guild share is not in the state this change requires",
+          "code": "guild_share_state_conflict"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-restore-closed",
+      "operation": "POST /api/v1/guild-shares/{id}/restore",
+      "scenario": "guild_share_closed__restore",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/restore",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "expected_version": 2
+        }
+      },
+      "response": {
+        "status": 409,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-closed",
+          "title": "guild share closed",
+          "status": 409,
+          "detail": "guild share is closed",
+          "code": "guild_share_closed"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-restore-anonymous",
+      "operation": "POST /api/v1/guild-shares/{id}/restore",
+      "scenario": "guild_share_anonymous__restore",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/restore",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "expected_version": 1
+        }
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/not-authenticated",
+          "title": "not authenticated",
+          "status": 401,
+          "detail": "This operation requires an authenticated subject.",
+          "code": "not_authenticated"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-restore-binding-key",
+      "operation": "POST /api/v1/guild-shares/{id}/restore",
+      "scenario": "guild_share_binding__restore",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/restore",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "expected_version": 1
+        }
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-owner-session-required",
+          "title": "guild share owner session required",
+          "status": 403,
+          "detail": "Guild shares require a verified personal sign-in.",
+          "code": "guild_share_owner_session_required"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-restore-nonpersonal",
+      "operation": "POST /api/v1/guild-shares/{id}/restore",
+      "scenario": "guild_share_nonpersonal__restore",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/restore",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "expected_version": 1
+        }
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-owner-session-required",
+          "title": "guild share owner session required",
+          "status": 403,
+          "detail": "Guild shares require a verified personal sign-in.",
+          "code": "guild_share_owner_session_required"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-restore-forbidden",
+      "operation": "POST /api/v1/guild-shares/{id}/restore",
+      "scenario": "guild_share_forbidden__restore",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/restore",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "expected_version": 1
+        }
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-forbidden",
+          "title": "guild share forbidden",
+          "status": 403,
+          "detail": "guild share management is forbidden",
+          "code": "guild_share_forbidden"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-restore-unavailable",
+      "operation": "POST /api/v1/guild-shares/{id}/restore",
+      "scenario": "guild_share_unavailable__restore",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/restore",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "expected_version": 1
+        }
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-unavailable",
+          "title": "guild share unavailable",
+          "status": 503,
+          "detail": "guild share dependency is unavailable",
+          "code": "guild_share_unavailable"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-restore-disabled",
+      "operation": "POST /api/v1/guild-shares/{id}/restore",
+      "scenario": "guild_share_disabled__restore",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/restore",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "expected_version": 1
+        }
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-shares-disabled",
+          "title": "guild shares disabled",
+          "status": 503,
+          "detail": "guild shares are disabled",
+          "code": "guild_shares_disabled"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-restore-account-deletion",
+      "operation": "POST /api/v1/guild-shares/{id}/restore",
+      "scenario": "guild_share_erasing__restore",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/restore",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "expected_version": 1
+        }
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/account-deletion-in-progress",
+          "title": "account deletion in progress",
+          "status": 403,
+          "detail": "account deletion is in progress",
+          "code": "account_deletion_in_progress"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-restore-invalid-json",
+      "operation": "POST /api/v1/guild-shares/{id}/restore",
+      "scenario": "guild_share_owner__restore_json",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/restore",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "rawBody": "{"
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/invalid_json",
+          "title": "invalid_json",
+          "status": 400,
+          "detail": "Failed to parse the request body as JSON: EOF while parsing an object at line 1 column 1",
+          "code": "invalid_json"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-restore-unknown-field",
+      "operation": "POST /api/v1/guild-shares/{id}/restore",
+      "scenario": "guild_share_owner__restore_field",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/restore",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "expected_version": 1,
+          "force": true
+        }
+      },
+      "response": {
+        "status": 422,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/invalid_json",
+          "title": "invalid_json",
+          "status": 422,
+          "detail": "Failed to deserialize the JSON body into the target type: force: unknown field `force`, expected `expected_version` at line 1 column 29",
+          "code": "invalid_json"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-restore-missing-media-type",
+      "operation": "POST /api/v1/guild-shares/{id}/restore",
+      "scenario": "guild_share_owner__restore_media",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/restore",
+        "headers": {},
+        "body": {
+          "expected_version": 1
+        }
+      },
+      "response": {
+        "status": 415,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/json_content_type_required",
+          "title": "json_content_type_required",
+          "status": 415,
+          "detail": "The request body must use an application/json content type.",
+          "code": "json_content_type_required"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-replace-agent",
+      "operation": "POST /api/v1/guild-shares/{id}/replace-agent",
+      "scenario": "guild_share_owner__replace",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/replace-agent",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "expected_version": 1,
+          "agent_id": "agt_two"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/json"
+        },
+        "body": {
+          "share_id": "gsh_11111111111111111111111111111111",
+          "guild_workspace_id": "ws_alpha",
+          "current_agent_id": "agt_two",
+          "agent_lineage": [
+            "agt_one",
+            "agt_two"
+          ],
+          "state": "active",
+          "mapping_version": 2,
+          "created_at": "2026-12-01T00:00:00Z",
+          "updated_at": "2026-12-03T00:00:00Z"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {
+        "changed_at": "/updated_at"
+      }
+    },
+    {
+      "id": "guild-share-replace-agent-foreign",
+      "operation": "POST /api/v1/guild-shares/{id}/replace-agent",
+      "scenario": "guild_share_foreign__replace",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/replace-agent",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "expected_version": 1,
+          "agent_id": "agt_two"
+        }
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-not-found",
+          "title": "guild share not found",
+          "status": 404,
+          "detail": "guild share not found",
+          "code": "guild_share_not_found"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-replace-agent-foreign-successor",
+      "operation": "POST /api/v1/guild-shares/{id}/replace-agent",
+      "scenario": "guild_share_owner__replace_successor",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/replace-agent",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "expected_version": 1,
+          "agent_id": "agt_stranger"
+        }
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-not-found",
+          "title": "guild share not found",
+          "status": 404,
+          "detail": "guild share not found",
+          "code": "guild_share_not_found"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-replace-agent-stale-version",
+      "operation": "POST /api/v1/guild-shares/{id}/replace-agent",
+      "scenario": "guild_share_owner__replace_stale",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/replace-agent",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "expected_version": 9,
+          "agent_id": "agt_two"
+        }
+      },
+      "response": {
+        "status": 409,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-version-conflict",
+          "title": "guild share version conflict",
+          "status": 409,
+          "detail": "guild share changed since it was read",
+          "code": "guild_share_version_conflict"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-replace-agent-cancelled",
+      "operation": "POST /api/v1/guild-shares/{id}/replace-agent",
+      "scenario": "guild_share_owner_cancelled__replace",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/replace-agent",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "expected_version": 2,
+          "agent_id": "agt_two"
+        }
+      },
+      "response": {
+        "status": 409,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-state-conflict",
+          "title": "guild share state conflict",
+          "status": 409,
+          "detail": "guild share is not in the state this change requires",
+          "code": "guild_share_state_conflict"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-replace-agent-closed",
+      "operation": "POST /api/v1/guild-shares/{id}/replace-agent",
+      "scenario": "guild_share_closed__replace",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/replace-agent",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "expected_version": 2,
+          "agent_id": "agt_two"
+        }
+      },
+      "response": {
+        "status": 409,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-closed",
+          "title": "guild share closed",
+          "status": 409,
+          "detail": "guild share is closed",
+          "code": "guild_share_closed"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-replace-agent-already-shared",
+      "operation": "POST /api/v1/guild-shares/{id}/replace-agent",
+      "scenario": "guild_share_paired__replace",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/replace-agent",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "expected_version": 1,
+          "agent_id": "agt_two"
+        }
+      },
+      "response": {
+        "status": 409,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-agent-already-shared",
+          "title": "guild share agent already shared",
+          "status": 409,
+          "detail": "agent already belongs to a guild share of this workspace",
+          "code": "guild_share_agent_already_shared"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-replace-agent-in-lineage",
+      "operation": "POST /api/v1/guild-shares/{id}/replace-agent",
+      "scenario": "guild_share_replaced__replace",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/replace-agent",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "expected_version": 2,
+          "agent_id": "agt_one"
+        }
+      },
+      "response": {
+        "status": 409,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-successor-in-lineage",
+          "title": "guild share successor in lineage",
+          "status": 409,
+          "detail": "successor has already served this guild share",
+          "code": "guild_share_successor_in_lineage"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-replace-agent-lineage-full",
+      "operation": "POST /api/v1/guild-shares/{id}/replace-agent",
+      "scenario": "guild_share_full__replace",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/replace-agent",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "expected_version": 256,
+          "agent_id": "agt_next"
+        }
+      },
+      "response": {
+        "status": 409,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-lineage-full",
+          "title": "guild share lineage full",
+          "status": 409,
+          "detail": "guild share cannot record another agent",
+          "code": "guild_share_lineage_full"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-replace-agent-handover-pending",
+      "operation": "POST /api/v1/guild-shares/{id}/replace-agent",
+      "scenario": "guild_share_handover__replace",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/replace-agent",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "expected_version": 2,
+          "agent_id": "agt_three"
+        }
+      },
+      "response": {
+        "status": 409,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-handover-pending",
+          "title": "guild share handover pending",
+          "status": 409,
+          "detail": "the previous agent has not finished its work",
+          "code": "guild_share_handover_pending"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-replace-agent-anonymous",
+      "operation": "POST /api/v1/guild-shares/{id}/replace-agent",
+      "scenario": "guild_share_anonymous__replace-agent",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/replace-agent",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "expected_version": 1,
+          "agent_id": "agt_two"
+        }
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/not-authenticated",
+          "title": "not authenticated",
+          "status": 401,
+          "detail": "This operation requires an authenticated subject.",
+          "code": "not_authenticated"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-replace-agent-binding-key",
+      "operation": "POST /api/v1/guild-shares/{id}/replace-agent",
+      "scenario": "guild_share_binding__replace-agent",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/replace-agent",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "expected_version": 1,
+          "agent_id": "agt_two"
+        }
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-owner-session-required",
+          "title": "guild share owner session required",
+          "status": 403,
+          "detail": "Guild shares require a verified personal sign-in.",
+          "code": "guild_share_owner_session_required"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-replace-agent-nonpersonal",
+      "operation": "POST /api/v1/guild-shares/{id}/replace-agent",
+      "scenario": "guild_share_nonpersonal__replace-agent",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/replace-agent",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "expected_version": 1,
+          "agent_id": "agt_two"
+        }
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-owner-session-required",
+          "title": "guild share owner session required",
+          "status": 403,
+          "detail": "Guild shares require a verified personal sign-in.",
+          "code": "guild_share_owner_session_required"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-replace-agent-forbidden",
+      "operation": "POST /api/v1/guild-shares/{id}/replace-agent",
+      "scenario": "guild_share_forbidden__replace-agent",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/replace-agent",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "expected_version": 1,
+          "agent_id": "agt_two"
+        }
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-forbidden",
+          "title": "guild share forbidden",
+          "status": 403,
+          "detail": "guild share management is forbidden",
+          "code": "guild_share_forbidden"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-replace-agent-unavailable",
+      "operation": "POST /api/v1/guild-shares/{id}/replace-agent",
+      "scenario": "guild_share_unavailable__replace-agent",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/replace-agent",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "expected_version": 1,
+          "agent_id": "agt_two"
+        }
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-unavailable",
+          "title": "guild share unavailable",
+          "status": 503,
+          "detail": "guild share dependency is unavailable",
+          "code": "guild_share_unavailable"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-replace-agent-disabled",
+      "operation": "POST /api/v1/guild-shares/{id}/replace-agent",
+      "scenario": "guild_share_disabled__replace-agent",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/replace-agent",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "expected_version": 1,
+          "agent_id": "agt_two"
+        }
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-shares-disabled",
+          "title": "guild shares disabled",
+          "status": 503,
+          "detail": "guild shares are disabled",
+          "code": "guild_shares_disabled"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-replace-agent-account-deletion",
+      "operation": "POST /api/v1/guild-shares/{id}/replace-agent",
+      "scenario": "guild_share_erasing__replace-agent",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/replace-agent",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "expected_version": 1,
+          "agent_id": "agt_two"
+        }
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/account-deletion-in-progress",
+          "title": "account deletion in progress",
+          "status": 403,
+          "detail": "account deletion is in progress",
+          "code": "account_deletion_in_progress"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-replace-agent-invalid-json",
+      "operation": "POST /api/v1/guild-shares/{id}/replace-agent",
+      "scenario": "guild_share_owner__replace-agent_json",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/replace-agent",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "rawBody": "{"
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/invalid_json",
+          "title": "invalid_json",
+          "status": 400,
+          "detail": "Failed to parse the request body as JSON: EOF while parsing an object at line 1 column 1",
+          "code": "invalid_json"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-replace-agent-unknown-field",
+      "operation": "POST /api/v1/guild-shares/{id}/replace-agent",
+      "scenario": "guild_share_owner__replace-agent_field",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/replace-agent",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "expected_version": 1,
+          "agent_id": "agt_two",
+          "force": true
+        }
+      },
+      "response": {
+        "status": 422,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/invalid_json",
+          "title": "invalid_json",
+          "status": 422,
+          "detail": "Failed to deserialize the JSON body into the target type: force: unknown field `force`, expected `expected_version` or `agent_id` at line 1 column 50",
+          "code": "invalid_json"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "guild-share-replace-agent-missing-media-type",
+      "operation": "POST /api/v1/guild-shares/{id}/replace-agent",
+      "scenario": "guild_share_owner__replace-agent_media",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild-shares/gsh_11111111111111111111111111111111/replace-agent",
+        "headers": {},
+        "body": {
+          "expected_version": 1,
+          "agent_id": "agt_two"
+        }
+      },
+      "response": {
+        "status": 415,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/json_content_type_required",
+          "title": "json_content_type_required",
+          "status": 415,
+          "detail": "The request body must use an application/json content type.",
+          "code": "json_content_type_required"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    }
+  ]
+}

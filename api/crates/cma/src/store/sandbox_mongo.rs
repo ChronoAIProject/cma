@@ -98,6 +98,7 @@ pub struct MongoSandboxStore {
     pub(super) source_keys_index_verified: Arc<std::sync::atomic::AtomicBool>,
     pub(super) global_sandbox_limit: u16,
     pub(super) public_owner_sandbox_limit: Option<std::num::NonZeroU16>,
+    pub(super) guild_launch: layer2_core::guild_shares::launch::GuildLaunchPolicy,
     #[cfg(test)]
     pub(super) request_budget_clock: Option<std::sync::Arc<std::sync::atomic::AtomicU64>>,
     pub(super) runtime_migration_enabled: bool,

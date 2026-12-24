@@ -18,6 +18,8 @@ mod binding_indexes;
 mod collection_indexes;
 pub(in crate::store) mod command_cohort_index;
 mod command_review_index;
+pub(in crate::store) mod guild_launch;
+pub(in crate::store) mod guild_shares;
 pub(in crate::store) mod home_backup_catalog;
 pub(in crate::store) mod index_inventory;
 mod index_plan;
@@ -250,7 +252,7 @@ async fn execute(arguments: &[String]) -> Result<Value> {
     } else {
         Ok(json!({"migration":step.id(),"checksum":step.checksum(),
             "prerequisites":[],"phase":"expand","missing_indexes":indexes.len(),
-            "effects":if step == Step::UsageProjections { "add a projection collection and indexes" } else { "add nonunique query indexes only" },"writes":false}))
+            "effects":step.effects(),"writes":false}))
     }
 }
 
@@ -433,6 +435,8 @@ async fn apply_indexes(
             | Step::MeasuredIndex
             | Step::AgentLogActiveProofs
             | Step::LegacyAnswerProofs
+            | Step::GuildShares
+            | Step::GuildLaunch
             | Step::UsageProjections
     ) {
         step.inspect(database).await?;

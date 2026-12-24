@@ -104,6 +104,32 @@ impl ResourceAccessService {
         self.execution_authorization(caller.clone(), envelope, authorized, deadline)
     }
 
+    /// Authority for one command admitted under an owner's Guild launch
+    /// grant: its message, or the interrupt of the turn that message began.
+    /// The caller has proved the grant against its records; no credential
+    /// is read, and the proof carries none of the owner's own capabilities.
+    pub(crate) async fn authorize_guild_launch_execution(
+        &self,
+        owner: &crate::SubjectId,
+        envelope: &AgentCommandEnvelope,
+    ) -> Result<CommandExecutionAuthorization, ResourceAccessError> {
+        if envelope.validate_integrity().is_err()
+            || !envelope.has_guild_launch_authority()
+            || !matches!(
+                envelope.command,
+                super::AgentCommand::Message { .. } | super::AgentCommand::Interrupt
+            )
+        {
+            return Err(AccessError::NotFound.into());
+        }
+        let capability = super::admission_service::command_capability(&envelope.command);
+        let authorized = self
+            .authorize_guild_launch(owner, &target(envelope), capability)
+            .await?;
+        let deadline = tokio::time::Instant::now() + MAX_MEMBERSHIP_AGE;
+        self.execution_authorization(authorized.caller.clone(), envelope, authorized, deadline)
+    }
+
     fn execution_authorization(
         &self,
         caller: Caller,
@@ -119,6 +145,12 @@ impl ResourceAccessService {
                 .require_command(envelope)
                 .map_err(|_| ResourceAccessStoreError::Conflict)?,
             None if envelope.authorization.authority_id.starts_with("binding:") => {
+                return Err(AccessError::NotFound.into())
+            }
+            // The owner's own sign-in does not stand in for a launch grant.
+            None if envelope.has_guild_launch_authority()
+                != authorized.decision.is_guild_launch() =>
+            {
                 return Err(AccessError::NotFound.into())
             }
             None => {}

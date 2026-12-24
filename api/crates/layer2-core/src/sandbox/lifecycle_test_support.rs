@@ -85,7 +85,7 @@ pub(super) fn sandbox() -> Sandbox {
     }
 }
 
-pub(super) fn agent(id: &str, conversation_id: &str, seq: u64) -> Agent {
+pub(crate) fn agent(id: &str, conversation_id: &str, seq: u64) -> Agent {
     Agent {
         id: AgentId(id.into()),
         worktree_id: WorktreeId(format!("wkt_{id}")),

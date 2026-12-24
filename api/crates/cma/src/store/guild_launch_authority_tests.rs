@@ -1,0 +1,210 @@
+//! The Guild stores under the generated runtime role alone, on a MongoDB that
+//! enforces its grants. The isolation suite runs this against its fixture.
+use super::tests::grant;
+use super::*;
+use crate::store::guild_shares::{ready, MongoGuildShareStore};
+use layer2_core::guild_shares::{
+    launch::{
+        GuildArchiveTodo, GuildLaunchEndPhase, GuildLaunchEndingStore as _, GuildLaunchUse,
+        GuildLaunchUseStore as _, REFUSALS_KEPT, REFUSAL_KEPT_SECONDS,
+    },
+    GuildShare, GuildShareState, GuildShareStore as _,
+};
+use mongodb::{
+    options::{ClientOptions, Credential},
+    Client,
+};
+use std::time::{Duration, UNIX_EPOCH};
+
+const ROLE: &str = "cma_am_runtime";
+
+/// Signs in as a user that holds the runtime role and nothing else.
+async fn runtime(uri: &str, database: &Database, user: &str) -> Database {
+    let password = uuid::Uuid::new_v4().to_string();
+    let roles = [doc! {"role": ROLE, "db": database.name()}];
+    database
+        .run_command(doc! {"createUser": user, "pwd": &password, "roles": roles.to_vec()})
+        .await
+        .unwrap();
+    let mut options = ClientOptions::parse(uri).await.unwrap();
+    options.credential = Some(
+        Credential::builder()
+            .username(user.to_owned())
+            .password(password)
+            .source(database.name().to_owned())
+            .build(),
+    );
+    Client::with_options(options)
+        .unwrap()
+        .database(database.name())
+}
+
+pub(in crate::store) async fn verify_runtime() {
+    let uri = std::env::var("CMA_AUTHENTICATED_TEST_MONGODB_URI").unwrap();
+    let admin = Client::with_uri_str(&uri).await.unwrap();
+    let name = format!("cma_guild_grant_{}", uuid::Uuid::new_v4().simple());
+    let database = admin.database(&name);
+    // The migration operator runs both schema steps. The runtime only serves.
+    crate::store::prepare_guild_shares_for_test(&database).await;
+    crate::store::prepare_guild_launch_for_test(&database).await;
+    let role = crate::store::isolation::role(&name);
+    database.run_command(role.clone()).await.unwrap();
+    let served = runtime(&uri, &database, "guild-runtime").await;
+
+    // This server enforces the role: a collection outside it is refused.
+    let foreign = served
+        .collection::<Document>("im_images")
+        .find_one(doc! {})
+        .await
+        .unwrap_err();
+    assert!(matches!(foreign.kind.as_ref(), mongodb::error::ErrorKind::Command(c) if c.code == 13));
+    assert_eq!(ready(&served).await, Ok(()));
+
+    // The clock is a collectionless aggregate. The role names no grant for it.
+    let (shares, grants) = (
+        MongoGuildShareStore::handles(&served),
+        MongoGuildLaunchGrantStore::handles(&served),
+    );
+    let now = grants.now().await.unwrap();
+    let seconds = layer2_core::seconds_from_rfc3339(&now).unwrap();
+    let later = layer2_core::rfc3339_at(UNIX_EPOCH + Duration::from_secs(seconds + 3600));
+
+    let first = grant(&GuildShareId::generate(), "key-1", &now, &later);
+    let share = GuildShare {
+        share_id: first.share_id.clone(),
+        owner: first.owner.clone(),
+        guild_workspace_id: first.guild_workspace_id.clone(),
+        current_agent_id: first.agent_id.clone(),
+        agent_lineage: vec![first.agent_id.clone()],
+        state: GuildShareState::Active,
+        mapping_version: 1,
+        created_at: now.clone(),
+        updated_at: now.clone(),
+    };
+    shares.insert(&share).await.unwrap();
+    assert_eq!(
+        grants.insert(&first).await,
+        Ok(GuildLaunchGrantInsert::Inserted)
+    );
+    assert_eq!(
+        grants.active(&share.share_id).await,
+        Ok(Some(first.clone()))
+    );
+    assert_eq!(
+        grants.for_key(&share.share_id, &first.key_sha256).await,
+        Ok(Some(first.clone()))
+    );
+    assert_eq!(
+        grants.list(&share.share_id, None, 10).await,
+        Ok(vec![first.clone()])
+    );
+
+    // Changing the share ends its grant in one transaction under this role.
+    let mut cancelled = share.clone();
+    cancelled.state = GuildShareState::Cancelled;
+    cancelled.mapping_version = 2;
+    shares.replace(1, &cancelled).await.unwrap();
+    let ended = grants.get(&first.grant_id).await.unwrap().unwrap();
+    assert_eq!(
+        ended.end.map(|end| end.reason),
+        Some(GuildLaunchEndReason::ShareChanged)
+    );
+    let second = grant(&share.share_id, "key-2", &now, &later);
+    grants.insert(&second).await.unwrap();
+    let revoked = grants
+        .end(&second.grant_id, GuildLaunchEndReason::Revoked)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(revoked.state, GuildLaunchGrantState::Ended);
+
+    // What a launch adds under the same role: its use records, and the grant
+    // read with the server's clock inside the command store's transaction.
+    let uses = MongoGuildLaunchUseStore::handles(&served);
+    let refused = GuildLaunchUse::refused(&cancelled, Some(&revoked), "run-1", "refused", &now);
+    assert_eq!(uses.refuse(&refused).await, Ok(refused.clone()));
+    assert_eq!(
+        uses.for_key(&share.share_id, "run-1").await,
+        Ok(Some(refused))
+    );
+    assert_eq!(uses.open(&share.share_id).await, Ok(None));
+    let mut session = served.client().start_session().await.unwrap();
+    session.start_transaction().await.unwrap();
+    let read = start::grant_now(&served, revoked.grant_id.as_str(), &mut session)
+        .await
+        .ok()
+        .flatten();
+    session.commit_transaction().await.unwrap();
+    let (read, clock) = read.expect("the role reads a grant and the clock in a transaction");
+    assert_eq!(read, revoked);
+    assert!(layer2_core::seconds_from_rfc3339(&clock).is_some());
+
+    // What the ending rounds do under the same role: their three scans,
+    // the one notice a grant leaves, and the ending marked complete.
+    let ending = MongoGuildLaunchEndingStore::handles(&served);
+    let in_progress = ending.stopping(None, 10).await.unwrap();
+    assert_eq!((in_progress.rows.len(), in_progress.unreadable), (2, 0));
+    assert_eq!(ending.active(None, 10).await.unwrap().rows, vec![]);
+    assert_eq!(ending.open_uses(None, 10).await.unwrap().rows, vec![]);
+    let notice = GuildArchiveTodo::owed(&revoked, &now).unwrap();
+    ending.owe(&notice).await.unwrap();
+    ending.owe(&notice).await.unwrap();
+    let notices = database.collection::<Document>(ARCHIVE_TODOS);
+    assert_eq!(notices.count_documents(doc! {}).await.unwrap(), 1);
+    ending.exhaust(&revoked, 1).await.unwrap();
+    ending.finish(&revoked.grant_id).await.unwrap();
+    let finished = grants.get(&revoked.grant_id).await.unwrap().unwrap();
+    assert_eq!(
+        finished.end.map(|end| (end.reason, end.phase)),
+        Some((GuildLaunchEndReason::Revoked, GuildLaunchEndPhase::Done))
+    );
+    assert_eq!(ending.stopping(None, 10).await.unwrap().rows.len(), 1);
+
+    // The owner's page of a grant's runs, and the room a full share makes
+    // for a new refusal by dropping its oldest one.
+    assert_eq!(
+        uses.list(&revoked.grant_id, None, 10).await.unwrap().len(),
+        1
+    );
+    for index in 1..REFUSALS_KEPT {
+        let key = format!("kept-{index}");
+        let kept = GuildLaunchUse::refused(&cancelled, Some(&revoked), &key, "refused", &now);
+        assert_eq!(uses.refuse(&kept).await, Ok(kept));
+    }
+    let day_later = seconds + REFUSAL_KEPT_SECONDS + 1;
+    let day_later = layer2_core::rfc3339_at(UNIX_EPOCH + Duration::from_secs(day_later));
+    let newest =
+        GuildLaunchUse::refused(&cancelled, Some(&revoked), "newest", "refused", &day_later);
+    assert_eq!(uses.refuse(&newest).await, Ok(newest));
+    let stored = database.collection::<Document>(USES);
+    assert_eq!(
+        stored.count_documents(doc! {}).await.unwrap(),
+        REFUSALS_KEPT as u64
+    );
+
+    // Take the role's grant on the collection away: the store is refused and
+    // serving would be too, while the clock still reads.
+    let withheld = role
+        .get_array("privileges")
+        .unwrap()
+        .iter()
+        .find(|grant| {
+            let resource = grant.as_document().unwrap().get_document("resource");
+            resource.unwrap().get_str("collection").ok() == Some(GRANTS)
+        })
+        .unwrap()
+        .clone();
+    database
+        .run_command(doc! {"revokePrivilegesFromRole": ROLE, "privileges": [withheld]})
+        .await
+        .unwrap();
+    let confined = runtime(&uri, &database, "guild-runtime-confined").await;
+    let grants = MongoGuildLaunchGrantStore::handles(&confined);
+    assert_eq!(
+        grants.active(&share.share_id).await,
+        Err(GuildShareError::Unavailable)
+    );
+    assert!(ready(&confined).await.is_err());
+    assert!(layer2_core::seconds_from_rfc3339(&grants.now().await.unwrap()).is_some());
+    database.drop().await.unwrap();
+}

@@ -5,6 +5,7 @@ import { PrivacyExports } from './privacy-export.js';
 import { LegalConsents } from './legal-consent.js';
 import { reportBrowserFault, type BrowserFault } from './browser-telemetry.js';
 import { Documents } from './documents.js';
+import { GuildShares } from './guild-shares.js';
 import { TaskExperiencePolicy } from './task-experience.js';
 import { SandboxUsage } from './usage.js';
 import { SandboxMetrics } from './usage-metrics/index.js';
@@ -52,6 +53,7 @@ import { RetainedRuntimeTransitions } from './retained-runtime-transition.js';
 export class Cma {
   readonly #config: ResolvedConfig;
   readonly documents: Documents;
+  readonly guildShares: GuildShares;
   readonly accountDeletion: AccountDeletion;
   readonly accountQuotas: AccountQuotas;
   readonly sandboxStanding: SandboxStandings;
@@ -103,6 +105,7 @@ export class Cma {
   constructor(config: ClientConfig = {}) {
     this.#config = resolveConfig(config);
     this.documents = new Documents(this.#config);
+    this.guildShares = new GuildShares(this.#config);
     this.accountDeletion = new AccountDeletion(this.#config);
     this.privacyExports = new PrivacyExports(this.#config);
     this.accountQuotas = new AccountQuotas(this.#config);

@@ -19,6 +19,9 @@ pub(super) struct Receipt {
     pub usage_projections_absent: bool,
     pub active_log_proofs_absent: bool,
     pub legacy_answer_proofs_absent: bool,
+    pub guild_shares_absent: bool,
+    pub guild_launch_grants_absent: bool,
+    pub guild_launch_uses_absent: bool,
     pub pool_claim_leases_absent: bool,
     pub execution_namespaces: BTreeSet<String>,
 }
@@ -34,6 +37,9 @@ impl Receipt {
                 && collection == crate::store::agent_log_segments::active_proof::COLLECTION)
             || (self.legacy_answer_proofs_absent
                 && collection == crate::store::legacy_answer::COLLECTION)
+            || (self.guild_shares_absent && collection == crate::store::guild_shares::COLLECTION)
+            || (self.guild_launch_grants_absent && collection == crate::store::guild_launch::GRANTS)
+            || (self.guild_launch_uses_absent && collection == crate::store::guild_launch::USES)
             || (self.pool_claim_leases_absent
                 && collection == cma_service_migrations::warm_pool_v2::POOL_CLAIM_LEASES)
     }
@@ -82,6 +88,13 @@ pub(super) async fn inspect(
             Some(false),
         )
         .await?,
+        // Turning the switch off keeps the shares already recorded for this owner.
+        guild_shares_absent: absent(db, crate::store::guild_shares::COLLECTION, Some(false))
+            .await?,
+        // Grants and their uses stay the owner's with every switch off.
+        guild_launch_grants_absent: absent(db, crate::store::guild_launch::GRANTS, Some(false))
+            .await?,
+        guild_launch_uses_absent: absent(db, crate::store::guild_launch::USES, Some(false)).await?,
         pool_claim_leases_absent: absent(
             db,
             cma_service_migrations::warm_pool_v2::POOL_CLAIM_LEASES,

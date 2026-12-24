@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { capacityRecoveryDispatch } from './public-contract/capacity-recovery.js';
 import { documentDispatch } from './public-contract/documents.js';
+import { guildShareDispatch } from './public-contract/guild-shares.js';
 import { isReceiptRead, metricsDispatch } from './public-contract/metrics.js';
 import { usageDispatch } from './public-contract/usage.js';
 import { readFileSync } from 'node:fs';
@@ -72,6 +73,7 @@ const dispatch: Record<string, Dispatch> = {
   ...usageDispatch,
   ...metricsDispatch,
   ...documentDispatch,
+  ...guildShareDispatch,
   ...botDispatch,
   ...eventWorkerDispatch,
   ...resourceDispatch,
