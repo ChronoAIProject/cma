@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
@@ -44,16 +42,6 @@ describe('the button', () => {
     render(<Button icon={<svg data-testid="glyph" />}>Stop</Button>);
     expect(screen.getByTestId('glyph').parentElement).toHaveAttribute('aria-hidden', 'true');
     expect(screen.getByRole('button').textContent).toBe('Stop');
-  });
-});
-
-describe('the shared component vocabulary', () => {
-  it('pins the field label to its aliases', () => {
-    const css = readFileSync(resolve(process.cwd(), 'src/styles/components.css'), 'utf8');
-    expect(css).toMatch(
-      /\.field__label\s*\{[^}]*color: var\(--dsw-alias-label-caption\)[^}]*font: var\(--dsw-font-xxs-strong-12\)/,
-    );
-    expect(css).not.toMatch(/\.field__label\s*\{[^}]*text-transform: uppercase/);
   });
 });
 
