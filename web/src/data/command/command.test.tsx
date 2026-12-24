@@ -1177,6 +1177,12 @@ it('does not compile a definition that would repeat a stored refusal or an unkno
   defineCommand({ ...unkeyed, settle: { by: 'repeat' } });
   // @ts-expect-error A definition has to say how long the server knows the key.
   defineCommand({ ...definition, name: 'test.silent-note', settle: look });
+  const secret = { ...definition, name: 'test.secret-note', keyLasts: 'forever' } as const;
+  const once = { ...secret, settle: { by: 'repeat' }, onlyCopy: true } as const;
+  const { keep } = keeping().command;
+  // @ts-expect-error The browser must not store a value that exists only once, such as a secret.
+  defineCommand({ ...once, keep });
+  expect(defineCommand(once).onlyCopy).toBe(true);
   expect(defineCommand({ ...stored, settle: look }).name).toBe('test.wrong-note');
 });
 

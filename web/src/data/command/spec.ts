@@ -63,17 +63,20 @@ interface Lookup<Input, T> {
 
 /**
  * How long the server knows the key, and how a person finds out what became of a command whose
- * answer got lost. Read the first in the code of the endpoint.
+ * answer got lost. Read the first in the code of the endpoint. The type of the header there does
+ * not tell, because every route reads the key in the same way.
  *
- * - `24 hours`: the command passes through `rest/idempotency.rs`. The server stores every answer
- *   for the key, also a refusal and an error, repeats it, and then forgets it. Only a lookup can
- *   tell what an error left behind.
- * - `forever`: the server finds the first command by its key for as long as the resource exists.
+ * - `24 hours`: the route calls `Idempotency::begin`, mostly through `required_command` or
+ *   `execute_command`. The server stores every answer for the key, also a refusal and an error,
+ *   repeats it, and then forgets it. Only a lookup can tell what an error left behind.
+ * - `forever`: the handler looks for a receipt of its own, as documents and share links do. Here
+ *   `24 hours` would be dangerous: the page would take a passing error for the end of the command.
  * - `never`: the server ignores the key, so the same request again would be a second command. The
  *   page never offers that.
  *
- * `lookup` reads the result. Prefer it wherever the public interface can show the result. `repeat`
- * sends the same request with the same key.
+ * `repeat` sends the same request with the same key. Prefer it for `forever`, because it brings the
+ * receipt of this command. `lookup` reads the resource and can only compare. If somebody else has
+ * changed the resource since then, it returns their version.
  */
 type Settlement<Input, T> =
   | {
@@ -93,6 +96,20 @@ type Settlement<Input, T> =
       readonly key?: (input: Input) => string | undefined;
     };
 
+type Copies<Input, T, Only> = Only extends true
+  ? {
+      /**
+       * Nobody can read the value again, because it contains, for example, a secret that the
+       * browser made. Every component then has to say in `onLate` how it shows a value that comes
+       * late. The page keeps input and value in its memory until a person has seen the result and
+       * dismissed it, gives the next command, or loads the page again. A sign-out loads it again.
+       * `keep` does not exist here, because it would write the secret into the browser's storage.
+       */
+      readonly onlyCopy: true;
+      readonly keep?: undefined;
+    }
+  : { readonly onlyCopy?: undefined; readonly keep?: Keep<Input, T> };
+
 /** `Only` is true if the result exists nowhere else. See `onlyCopy`. */
 export type CommandSpec<Input, T, Only extends true | undefined = undefined> = {
   readonly name: `${string}.${string}`;
@@ -102,7 +119,11 @@ export type CommandSpec<Input, T, Only extends true | undefined = undefined> = {
   readonly outcome: string;
   /** Where a person can see it if CMA cannot tell. Completes the sentence "Look at …". */
   readonly shownIn: string;
-  /** `target` is the id of the resource that the command acts on. */
+  /**
+   * `target` is the id of the resource that the command acts on. If something is wrong before the
+   * request, throw a `ValidationError`. After any other error the page must assume that the command
+   * was sent.
+   */
   readonly send: (
     client: CmaWebClient,
     target: string,
@@ -113,19 +134,16 @@ export type CommandSpec<Input, T, Only extends true | undefined = undefined> = {
   readonly codes: EndpointCodes;
   /** What to tell a person for the refusal codes of this endpoint. */
   readonly refusals: Readonly<Record<string, string>>;
-  readonly keep?: Keep<Input, T>;
   /** The command starts paid work, so it is not sent while the account may not spend. */
   readonly spends?: true;
-  /**
-   * Nobody can read the value again, because it contains, for example, a secret that the browser
-   * made. Every component then has to say in `onLate` how it shows a value that comes late.
-   */
-  readonly onlyCopy?: Only;
-} & Settlement<Input, T>;
+} & Settlement<Input, T> &
+  Copies<Input, T, Only>;
 
 /** Declares what is special about one command. `useCommand` supplies everything else. */
-export function defineCommand<Input, T, Only extends true | undefined = undefined>(
-  spec: CommandSpec<Input, T, Only>,
-): CommandSpec<Input, T, Only> {
+export function defineCommand<Input, T>(spec: CommandSpec<Input, T>): CommandSpec<Input, T>;
+export function defineCommand<Input, T>(
+  spec: CommandSpec<Input, T, true>,
+): CommandSpec<Input, T, true>;
+export function defineCommand<Input, T>(spec: CommandSpec<Input, T, true | undefined>) {
   return spec;
 }

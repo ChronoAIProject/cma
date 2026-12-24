@@ -1,4 +1,4 @@
-import { ApiError, TransportError, type AgentShareLink } from '@cma/client';
+import { ApiError, TransportError, ValidationError, type AgentShareLink } from '@cma/client';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { act, render, renderHook } from '@testing-library/react';
 import type { ReactNode } from 'react';
@@ -37,8 +37,8 @@ const deleteAgent = defineCommand<undefined, void>({
       return status === 'deleting' || status === 'deleted' ? { value: undefined } : undefined;
     },
   },
-  codes: { final: [] },
-  refusals: {},
+  codes: { final: ['agent_not_stopped'] },
+  refusals: { agent_not_stopped: 'Stop the Agent first.' },
 });
 
 interface NewLink {
@@ -58,14 +58,16 @@ const createShareLink = defineCommand({
   onlyCopy: true,
   send: async (client, agentId, { secret }: NewLink, { key, signal }): Promise<CreatedLink> => {
     const access = client.resourceViews?.resourceAccess;
-    if (!access) throw new Error('This client cannot share an Agent.');
+    if (!access) throw new ValidationError('This client cannot share an Agent.');
     const body = { audience: { kind: 'public' }, mode: 'view', token: secret } as const;
     const link = await access.createAgentShareLink(agentId, body, { idempotencyKey: key, signal });
     return { link, secret };
   },
   settle: { by: 'repeat' },
-  codes: { final: [], early: ['invalid_share_command'] },
-  refusals: {},
+  // `resource_access_changed` is missing. The server also gives it after five write conflicts, and
+  // the first request can be the one that wins them.
+  codes: { final: ['share_capacity'], early: ['invalid_share_command'] },
+  refusals: { share_capacity: 'This Sandbox has too many links. Remove one first.' },
 });
 
 interface Draft {
@@ -73,6 +75,11 @@ interface Draft {
   /** The version that the person changed. */
   readonly revision: number;
 }
+/**
+ * The server keeps a receipt for each key, and looks for it before it compares the version. So the
+ * same request brings the version that it wrote. A look could only bring the latest one, which
+ * somebody else may have written.
+ */
 const saveDocument = defineCommand({
   name: 'test.save-document',
   subject: 'Save document',
@@ -83,23 +90,12 @@ const saveDocument = defineCommand({
     const input = { markdown, expected_revision: revision };
     return documents(client).update(documentId, input, { idempotencyKey: key, signal });
   },
-  settle: {
-    by: 'lookup',
-    find: async (client, documentId, { markdown, revision }, { signal }) => {
-      const document = await documents(client).read(documentId, { signal });
-      if (document.source_revision <= revision) return undefined;
-      const source = await documents(client).source(documentId, {
-        signal,
-        revision: revision + 1,
-      });
-      return source.markdown === markdown ? { value: document } : undefined;
-    },
-  },
+  settle: { by: 'repeat' },
   codes: { final: ['document_revision_conflict'] },
   refusals: { document_revision_conflict: 'Somebody else has changed this document.' },
 });
 function documents({ documents }: CmaWebClient) {
-  if (!documents) throw new Error('This client has no documents.');
+  if (!documents) throw new ValidationError('This client has no documents.');
   return documents;
 }
 
@@ -198,32 +194,42 @@ it('hands the only copy of a secret to the next component', async () => {
 
 it('keeps two authors of one document apart', async () => {
   const saved = { id: 'doc-1', source_revision: 4 } as DocumentView;
-  const update = vi.fn();
-  const read = vi.fn().mockResolvedValue(saved);
-  const source = vi.fn().mockResolvedValue({ markdown: 'Mine' });
-  const client = { documents: { update, read, source } as never };
+  const [update, read] = [vi.fn(), vi.fn()];
   const { result } = renderHook(() => useCommand(saveDocument, 'doc-1'), {
-    wrapper: page(client),
+    wrapper: page({ documents: { update, read } as never }),
   });
-  // The lost answer was a success, and the version says so.
-  update.mockRejectedValueOnce(lost());
+  // The lost answer was a success. Its receipt names this version, even if there is a later one.
+  update.mockRejectedValueOnce(lost()).mockResolvedValueOnce(saved);
   await run(result, { markdown: 'Mine', revision: 3 });
-  await press(result, 'check');
+  await press(result, 'repeat');
   expect(result.current).toMatchObject({ state: 'done', value: saved });
 
-  // Somebody else was faster. The next version is theirs, so the server refuses this one.
-  source.mockResolvedValue({ markdown: 'Theirs' });
+  // Somebody else was faster, so there is no receipt, and the server refuses this one.
   update
     .mockRejectedValueOnce(lost())
     .mockRejectedValueOnce(new ApiError(409, 'Conflict', 'document_revision_conflict'));
   await run(result, { markdown: 'Mine', revision: 3 });
-  await press(result, 'check');
   await press(result, 'repeat');
   expect(result.current).toMatchObject({
     state: 'refused',
     message: 'Somebody else has changed this document.',
     run: expect.any(Function),
   });
+  expect(read).not.toHaveBeenCalled();
+  const keys = update.mock.calls.map(([, , { idempotencyKey }]) => idempotencyKey as string);
+  expect([keys[1], keys[3]]).toEqual([keys[0], keys[2]]);
+  expect(keys[2]).not.toBe(keys[0]);
+});
+
+it('knows that nothing was sent if the page has no client for it', async () => {
+  const wrapper = page({});
+  const save = renderHook(() => useCommand(saveDocument, 'doc-1'), { wrapper });
+  await run(save.result, { markdown: 'Mine', revision: 3 });
+  const share = renderHook(() => useCommand(createShareLink, 'agent-1', { onLate: vi.fn() }), {
+    wrapper,
+  });
+  await run(share.result, { secret: 'only-here' });
+  expect([save.result.current.state, share.result.current.state]).toEqual(['refused', 'refused']);
 });
 
 function WithSecret() {
