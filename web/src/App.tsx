@@ -1,3 +1,5 @@
+// First, before the pages: their sheets can then still adjust a shared control.
+import './styles/app.css';
 import type { SandboxStanding } from '@cma/client';
 import { PersonalSandboxHandoff } from './shell/personalSandboxHandoff';
 import { focusTarget } from './ui/focus';

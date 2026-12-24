@@ -1,5 +1,3 @@
-// First, so that a sheet of an unconverted page can still adjust a shared control.
-import './styles/app.css';
 import { createClient } from '@cma/client';
 import { App } from './App';
 import { ToastRegion } from './ui/ToastRegion';
