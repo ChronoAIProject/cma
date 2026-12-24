@@ -133,7 +133,7 @@ class Log {
   get activeTurn(): Item | undefined {
     const last = this.items
       .filter(({ kind }) =>
-        ['turn_started', 'turn_completed', 'turn_cancelled'].includes(kind.type),
+        ['turn_started', 'turn_completed', 'turn_failed', 'turn_cancelled'].includes(kind.type),
       )
       .at(-1);
     return last?.kind.type === 'turn_started' ? last : undefined;
@@ -193,9 +193,12 @@ class Log {
           content: kind.content,
           appended_at: at,
         });
-        if (kind.role === 'user') turn.owner_message = kind.content;
+        // A later message of the owner steers the turn. The first one stays its input.
+        if (kind.role === 'user') turn.owner_message ||= kind.content;
         else (turn.agent_messages as unknown[]).push(kind.content);
       } else if (kind.type === 'turn_completed' && turn) turn.outcome = { type: 'completed', at };
+      else if (kind.type === 'turn_failed' && turn)
+        turn.outcome = { type: 'failed', at, failure: kind.failure };
       else if (kind.type === 'turn_cancelled' && turn) turn.outcome = { type: 'interrupted', at };
     }
     return { agent_id: this.agent, through_seq: this.items.length, turns };
@@ -244,6 +247,10 @@ class Log {
       }
       case 'turn_completed':
         return frame('RUN_FINISHED', { outcome: { type: 'complete' } }, sequence);
+      case 'turn_failed': {
+        const failure = kind.failure as { class: string; detail: string };
+        return frame('RUN_ERROR', { code: failure.class, message: failure.detail }, sequence);
+      }
       case 'turn_cancelled':
         return frame('RUN_FINISHED', { outcome: { type: 'interrupt', interrupts: [] } }, sequence);
       default:
