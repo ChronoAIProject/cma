@@ -8,6 +8,7 @@ import { readCooldown, rememberReadCooldown } from '../readCooldown';
 import type { ConversationState } from '../model';
 import { connect } from '../transport/connect';
 import { retainTerminalProjections } from '../transport/terminalTiming';
+import { ActionWatch, type ActionProblem } from './actionWatch';
 import type { StreamState } from './following';
 import { notPrepared, type PreparationView, type ReadSandboxEvents } from './preparation';
 import { Reading, type Access, type Connect } from './reading';
@@ -37,6 +38,8 @@ export interface StreamView {
 export interface LiveAgentSnapshot {
   readonly state: AgentResourceState;
   readonly stop: StopState;
+  /** What a person has to know about the last accepted action, beside the state of Stop. */
+  readonly actionProblem?: ActionProblem;
   readonly stream: StreamView;
   /**
    * Grows each time a lost stream is accepted again or the conversation was read again. The queue
@@ -44,8 +47,8 @@ export interface LiveAgentSnapshot {
    */
   readonly reconnects: number;
   /**
-   * Grows each time the conversation was read from nothing on request. Whatever is still open in
-   * it, a Stop or a message without an answer, is asked for again then.
+   * Grows each time the conversation was read from nothing on request. A message without an
+   * answer is asked for again then.
    */
   readonly renewals: number;
   /** When the paused Sandbox went on, if the stream has said so. */
@@ -60,6 +63,13 @@ export interface StopEnd {
   readonly retryAt?: number;
 }
 
+interface RequestUnderWay {
+  readonly event: Extract<StopEvent, { type: 'pressed' | 'continued' }>;
+  readonly responseEnded?: () => void;
+  /** The page asks by itself what became of a saved Stop. */
+  readonly automatic?: boolean;
+}
+
 /**
  * The state of one open conversation. Transport code reports facts to it, screens read its
  * snapshot, and neither keeps a copy. Creating or reading one has no effect.
@@ -67,13 +77,18 @@ export interface StopEnd {
 export class LiveAgent {
   private held: LiveAgentSnapshot;
   private facts: Stop = noStop;
-  private request?: { readonly event: StopEvent; readonly responseEnded?: () => void };
+  private request?: RequestUnderWay;
   private delivery?: StopEvent;
   private open = false;
+  /** The page has taken its access away and has not confirmed it again. */
+  private away = false;
   private overdueAt?: number;
   private timer?: ReturnType<typeof setTimeout>;
   private readonly listeners = new Set<() => void>();
   private readonly reading?: Reading;
+  private readonly actions?: ActionWatch;
+  /** The number of the last account for which the actions were asked for. */
+  private epoch?: number;
 
   constructor(
     readonly id: string | undefined,
@@ -96,9 +111,24 @@ export class LiveAgent {
       update: this.update,
       stream: (state, refusal) => this.publish({ stream: { state, refusal } }),
       reconnected: () => this.publish({ reconnects: this.held.reconnects + 1 }),
-      renewed: () => this.publish({ renewals: this.held.renewals + 1 }),
       resumed: (resumedAt) => this.publish({ resumedAt }),
       preparation: (preparation) => this.publish({ preparation }),
+    });
+    this.actions = new ActionWatch({
+      state: () => this.held.state,
+      commands: () => this.reading?.commands,
+      running: () => this.running,
+      undelivered: () => this.facts.undelivered,
+      requesting: () => this.request !== undefined && !this.request.automatic,
+      report: this.report,
+      beginCheck: (target) =>
+        this.beginRequest({
+          event: { type: 'continued', target, action: 'check' },
+          automatic: true,
+        }),
+      hurryStream: (ended) => this.reading?.hurryStream(ended),
+      changed: () => this.publish({}),
+      identityChanged: this.identityChanged,
     });
   }
 
@@ -115,6 +145,7 @@ export class LiveAgent {
     this.watchTime();
     return () => {
       this.reading?.close();
+      this.actions?.close();
       this.open = false;
       this.watchTime();
     };
@@ -122,7 +153,20 @@ export class LiveAgent {
 
   /** Reading needs the access that the page has confirmed. Without it everything pauses. */
   permit(access: Access | undefined) {
-    if (this.open) this.reading?.permit(access);
+    if (!this.open) return;
+    this.reading?.permit(access);
+    if (!access) this.away = true;
+    if (!access || access.checking) {
+      this.actions?.permit(false);
+      return;
+    }
+    // Losing access has cut off a request that was on its way. The server may have it.
+    if (this.away) this.actions?.lookAgain();
+    this.away = false;
+    // With other rights the answer can be another one.
+    this.actions?.changed(access.epoch !== this.epoch);
+    this.epoch = access.epoch;
+    this.actions?.permit(true);
   }
 
   /** Reads the conversation from nothing. What is on the screen stays until there is new text. */
@@ -142,8 +186,10 @@ export class LiveAgent {
     await this.reading.catchUp(signal);
   }
 
-  /** A command was accepted that ends in the stream, so a lost stream connects at once. */
-  readonly hurryStream = (ended?: boolean) => this.reading?.hurryStream(ended);
+  /** A request of this tab has ended. If the server accepted it, its result is followed. */
+  readonly requestEnded = () => {
+    if (this.open) this.actions?.changed();
+  };
 
   /** Absent unless the answer to a message carries its events. The stream pauses until `end`. */
   readonly answer = () => this.reading?.answer();
@@ -151,7 +197,7 @@ export class LiveAgent {
   /** Whether this error says that another account has answered. Then nothing is shown any more. */
   readonly identityChanged = (error: unknown) => this.reading?.identityChanged(error) ?? false;
 
-  readonly update = (change: SetStateAction<AgentResourceState>) => {
+  readonly update = (change: SetStateAction<AgentResourceState>, renewed = false) => {
     if (!this.open) return;
     const previous = this.held.state;
     const next = typeof change === 'function' ? change(previous) : change;
@@ -161,7 +207,9 @@ export class LiveAgent {
         retainTerminalProjections(previous.conversation, next.conversation);
     }
     this.retain(this, next);
-    this.publish({ state: next });
+    const { renewals } = this.held;
+    this.publish({ state: next, renewals: renewed ? renewals + 1 : renewals });
+    this.actions?.changed(renewed);
     this.reading?.changed();
   };
 
@@ -170,15 +218,12 @@ export class LiveAgent {
     return this.facts.target;
   }
 
-  /** Accepted commands that are known not to have reached the running response. */
-  get undelivered(): readonly string[] {
-    return this.facts.undelivered;
-  }
-
   readonly report = (event: StopEvent) => {
     if (event.type === 'delivery') this.delivery = event;
     this.change(event);
     this.publish({});
+    // It can end a request, or make another one the current Stop.
+    if (this.open) this.actions?.changed();
   };
 
   /**
@@ -190,14 +235,20 @@ export class LiveAgent {
     event: Extract<StopEvent, { type: 'pressed' | 'continued' }>,
     responseEnded?: () => void,
   ): ((end: StopEnd) => void) | undefined {
-    if (!mayRequestStop(this.facts, event)) return undefined;
-    const request = { event, responseEnded };
+    return mayRequestStop(this.facts, event)
+      ? this.beginRequest({ event, responseEnded })
+      : undefined;
+  }
+
+  private beginRequest(request: RequestUnderWay) {
     this.request = request;
-    this.report(event);
-    return (end) => {
+    this.report(request.event);
+    return (end: StopEnd) => {
+      // The server wants to be left alone, also if nobody waits for this answer any more.
+      if (end.retryAt !== undefined) this.actions?.holdLookup(end.retryAt);
       if (this.request !== request) return;
       this.request = undefined;
-      this.report({ type: 'settled', target: event.target, ...end });
+      this.report({ type: 'settled', target: request.event.target, ...end });
     };
   }
 
@@ -237,7 +288,12 @@ export class LiveAgent {
 
   private publish(change: Partial<LiveAgentSnapshot>) {
     this.watchTime();
-    const next = { ...this.held, ...change, stop: stopState(this.facts) };
+    const next = {
+      ...this.held,
+      ...change,
+      stop: stopState(this.facts),
+      actionProblem: this.actions?.problem,
+    };
     if (sameSnapshot(this.held, next)) return;
     this.held = next;
     for (const listener of [...this.listeners]) listener();

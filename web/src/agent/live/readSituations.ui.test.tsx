@@ -2194,7 +2194,7 @@ describe('a preparation', () => {
 });
 
 describe('Stop and queue', () => {
-  it('T1, T2: follows an accepted Stop to its end and asks once more on return', async () => {
+  it('T1, T2: follows an accepted Stop to its end and does not ask again on return', async () => {
     const stage = await opened({ before: running });
     await stage.press('Stop response');
     expect(await stage.during(20_000)).toMatchInlineSnapshot(`
@@ -2235,8 +2235,6 @@ describe('Stop and queue', () => {
         "0 ms:   shows | status: Ready",
         "10 ms: queue + account",
         "20 ms: account",
-        "5140 ms: account + command",
-        "5150 ms: account",
         "9510 ms: account",
         "9520 ms: permissions",
       ]
@@ -2248,8 +2246,8 @@ describe('Stop and queue', () => {
       [
         "0 ms: account",
         "10 ms: access + permissions",
-        "20 ms: account + command + stream after 7",
-        "30 ms: queue + account",
+        "20 ms: account + stream after 7",
+        "30 ms: queue",
         "40 ms: account",
       ]
     `);
@@ -2277,7 +2275,7 @@ describe('Stop and queue', () => {
         "50 ms: account",
         "60 ms: account + account",
         "60 ms:   shows | title: Agent 1 | status: Working | person: First question | agent: First answer | person: Second question | notice: Working | notice: Checking Stop request… | stop: not possible",
-        "70 ms: account + stream after 6 + look up the Stop",
+        "70 ms: look up the Stop + account + stream after 6",
         "80 ms: queue + account",
         "80 ms:   no longer | notice: Working | notice: Checking Stop request…",
         "80 ms:   shows | notice: The reply is still running.",
@@ -2406,7 +2404,7 @@ describe('Stop and queue', () => {
         "50 ms: account",
         "60 ms: account + account",
         "60 ms:   shows | title: Agent 1 | status: Working | person: First question | agent: First answer | person: Second question | notice: Working | notice: Checking Stop request… | stop: not possible",
-        "70 ms: account + stream after 6 + look up the Stop",
+        "70 ms: look up the Stop + account + stream after 6",
         "80 ms: queue + account",
         "80 ms:   no longer | notice: Working | notice: Checking Stop request…",
         "80 ms:   shows | notice: The reply is still running.",
@@ -2453,7 +2451,7 @@ describe('Stop and queue', () => {
         "30 ms: account + account",
         "30 ms:   no longer | notice: We couldn’t confirm the reply stopped.",
         "30 ms:   shows | notice: Checking Stop request…",
-        "40 ms: account + look up the Stop",
+        "40 ms: look up the Stop + account",
         "40 ms:   no longer | status: Loading activity | notice: Loading conversation activity. (quiet)",
         "40 ms:   shows | status: Working | notice: Working",
         "50 ms: account + stream after 6",
@@ -2480,10 +2478,9 @@ describe('Stop and queue', () => {
         "20 ms: account",
         "30 ms: account + command",
         "40 ms: account",
-        "50 ms: account",
-        "60 ms: account + queue + stream after 6",
+        "50 ms: account + stream after 6",
+        "60 ms: queue + account",
         "70 ms: account",
-        "80 ms: account",
       ]
     `);
     await stage.press('Check status');
@@ -2494,18 +2491,18 @@ describe('Stop and queue', () => {
         "20 ms: account",
         "30 ms: account + command",
         "40 ms: account",
-        "40 ms:   no longer | notice: Loading conversation activity. (quiet)",
         "50 ms: account",
-        "60 ms: account + queue + stream after 6",
-        "70 ms: account",
+        "50 ms:   no longer | notice: Loading conversation activity. (quiet)",
+        "60 ms: account",
+        "70 ms: queue + stream after 6 + account",
         "80 ms: account",
       ]
     `);
     history(json(stage.service.log('agt_1').page(200)));
     expect(await stage.during(1000)).toMatchInlineSnapshot(`
       [
-        "70 ms: account + command",
-        "80 ms: account",
+        "60 ms: account + command",
+        "70 ms: account",
       ]
     `);
     stage.close();

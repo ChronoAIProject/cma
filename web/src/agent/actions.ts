@@ -437,6 +437,7 @@ export function useAgentActions({
           setInitialSend(false);
           setRequestRevision((value) => value + 1);
         }
+        live.requestEnded();
       }
     },
     [

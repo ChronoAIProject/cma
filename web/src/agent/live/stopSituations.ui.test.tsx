@@ -524,6 +524,17 @@ const situations: Record<string, Situation> = {
     sees: unresolved,
     presses: { 'Try stopping again': [...sendAgain, 'read the delivery'] },
   },
+  'access is back, and the server has the request that this interrupted': {
+    arrange: async (stage) => {
+      server.neverAnswers(stage.h);
+      await stage.press();
+      await stage.setAccess('checking');
+      server.admitted(stage.h);
+      await stage.setAccess('granted');
+      await stage.wait(1000);
+    },
+    sees: stopping,
+  },
   'access is lost: another account signed in': {
     arrange: async (stage) => {
       stage.h.currentUser.mockResolvedValue('someone-else');

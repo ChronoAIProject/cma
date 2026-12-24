@@ -7,8 +7,6 @@ import { AgentV2Session } from './client';
 import { harness, json, queuedPage } from './controller.fixture';
 import { agentTransportJournal } from './journal';
 import { useQueuedInputs } from './queuedInputsStatus';
-import { useControlStatus } from './controlStatus';
-import { commandStatus } from './controls.fixture';
 
 // Keep polling's identity checks independent of the command-review observer.
 vi.mock(import('./commandReviews'), () => {
@@ -429,68 +427,5 @@ it('never publishes queue data when the post-read identity check fails', async (
   expect(h.listQueued).toHaveBeenCalledTimes(1);
   expect(changed).toHaveBeenCalledTimes(1);
   expect(hook.result.current.items).toEqual([]);
-  hook.unmount();
-});
-
-function retainControl(h: ReturnType<typeof fixture>) {
-  h.journal.retainControl({
-    key: 'control-key',
-    responseId: 'resp_1',
-    commandId: null,
-    body: { command: { type: 'cancel' }, turn_sequence: 1, expected_agent_revision: 10 },
-  });
-  h.journal.acceptedControl('control-key', 'cmd_control');
-  h.command.mockImplementation(async () => json(commandStatus(null)));
-}
-
-it('backs off an unchanged action, pauses while hidden and promptly observes completion on return', async () => {
-  const h = fixture();
-  retainControl(h);
-  let visible = true;
-  vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() =>
-    visible ? 'visible' : 'hidden',
-  );
-  const hook = renderHook(() => useControlStatus(h.session, undefined, unchangedIdentity).notice);
-  await advance(60000);
-  expect(h.command.mock.calls.length).toBeLessThanOrEqual(10);
-  expect(h.currentUser).toHaveBeenCalledTimes(2 * h.command.mock.calls.length);
-  visible = false;
-  act(() => document.dispatchEvent(new Event('visibilitychange', { bubbles: true })));
-  const count = h.command.mock.calls.length;
-  await advance(60000);
-  expect(h.command).toHaveBeenCalledTimes(count);
-  h.command.mockImplementation(async () => json(commandStatus(null, 1, true)));
-  visible = true;
-  act(() => {
-    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
-    window.dispatchEvent(new Event('focus'));
-  });
-  await advance(0);
-  expect(h.command).toHaveBeenCalledTimes(count + 1);
-  expect(hook.result.current).toBeUndefined();
-  await advance(60000);
-  expect(h.command).toHaveBeenCalledTimes(count + 1);
-  expect(h.control).not.toHaveBeenCalled();
-  hook.unmount();
-});
-
-it('does not retry a control with the wrong target or hide its error', async () => {
-  const h = fixture();
-  retainControl(h);
-  h.command.mockImplementation(async () => json(commandStatus(null, 2)));
-  const report = vi.fn();
-  const live = { report, undelivered: [] };
-  const hook = renderHook(() =>
-    useControlStatus(h.session, undefined, unchangedIdentity, undefined, live),
-  );
-  await advance(60000);
-  expect(h.command).toHaveBeenCalledTimes(1);
-  expect(report).toHaveBeenCalledExactlyOnceWith({
-    type: 'delivery',
-    target: { turn: '1', responseId: 'resp_1' },
-    commandId: 'cmd_control',
-    result: 'unreadable',
-    saved: [{ state: 'accepted', commandId: 'cmd_control', revision: 10 }],
-  });
   hook.unmount();
 });

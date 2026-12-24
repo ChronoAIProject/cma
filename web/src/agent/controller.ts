@@ -12,7 +12,7 @@ import {
   useState,
 } from 'react';
 import { useControllerMode } from './controllerMode';
-import { errorMessage, streamNotice } from './controllerError';
+import { actionNotice, errorMessage, streamNotice } from './controllerError';
 import { CommandKeys, type CmaWebClient } from '../api/client';
 import type { AgentDetail } from '../api/types';
 import { accessCheckedInputAvailability, useSandboxInput } from './sandboxInput';
@@ -21,7 +21,6 @@ import { discardOpeningReads } from './transport/openingReads';
 import { useAgentActions } from './actions';
 import { sameStopResponse } from './useStopCommands';
 import { useAgentActionError } from './actionError';
-import { useStopObservation } from './transport/useStopObservation';
 import { useStopAvailability } from './transport/firstReplyStop';
 import { completedInterruptTarget, confirmOrdinaryInput } from './transport/interruption';
 import { useQueuedInputs } from './transport/queuedInputsStatus';
@@ -53,6 +52,7 @@ export function useAgentController(
     agent: live,
     state,
     stop: stopState,
+    actionProblem,
     stream,
     reconnects,
     renewals,
@@ -157,15 +157,6 @@ export function useAgentController(
   const controlReady = controlReadiness.controlBaselineReady(state, agentId, suspended);
   const selectedV2 = state.status === 'ready' && state.detail.id === agentId ? state.v2 : undefined;
   const v2 = suspended ? undefined : selectedV2;
-  const controlNotice = useStopObservation(
-    live,
-    v2,
-    responseTarget,
-    stateRef,
-    onIdentityChange,
-    pending,
-    renewals,
-  );
   const { setupAuthority, preparationError } = usePreparation({
     client,
     agentId,
@@ -250,7 +241,7 @@ export function useAgentController(
     retained,
     ...retainedInputs,
     queuedInputs: v2 === undefined ? undefined : queuedInputs,
-    controlNotice,
+    controlNotice: suspended ? undefined : actionNotice(actionProblem),
     controlBaselineReady: controlReady,
     stop: stopState,
     controlsUnavailable: controlReadiness.controlsUnavailable(state, v2 !== undefined, suspended),

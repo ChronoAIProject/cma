@@ -119,5 +119,6 @@ export async function recoverPendingAgentAction({
     reportFailure(error, controller.signal, explained);
   } finally {
     if (release()) setRequestRevision((value) => value + 1);
+    live.requestEnded();
   }
 }

@@ -3,10 +3,12 @@ import { currentTransportUser } from '../../auth/retryMetadata';
 import { foregroundAccount, type ReadRuntime } from '../../data/readRuntime';
 import type { Change, Connection, History, LoadedPart, StreamFact } from '../live/connection';
 import { RETURN_CHECK_MS } from '../live/limits';
+import { unansweredStop } from '../live/savedStop';
 import type { ReadyAgent } from '../loadAgent';
 import { refreshConversation } from '../refreshConversation';
 import { ApprovalBaselineRequired } from './approvalBaseline';
 import type { AgentV2Session } from './client';
+import { checkStop } from './controls';
 import {
   noReviews,
   sameApprovalProjection,
@@ -15,8 +17,12 @@ import {
 import { ConversationHydration } from './hydration';
 import { loadV2Agent } from './load';
 import type { takeOpeningReads } from './openingReads';
+import { readWithIdentity } from './privateRead';
 import { readAgentDetails } from './projections';
 import { noteTerminalProjection, terminalFrameTiming } from './terminalTiming';
+
+/** The lookup of a saved Stop ends after this time. */
+const STOP_CHECK_MS = 5000;
 
 /** The rich events of the new protocol. The account is checked before and after every read. */
 export function responsesConnection(
@@ -46,6 +52,26 @@ export function responsesConnection(
 
   return {
     session,
+    commands: {
+      async status(commandId, signal) {
+        const command = await readWithIdentity(
+          (attempt) => session.authorize(attempt),
+          (attempt) => session.responses.readCommand(commandId, { signal: attempt }),
+          signal,
+        );
+        await session.authorize(signal);
+        signal.throwIfAborted();
+        const { agent_id, response_id } = command.receipt;
+        if (agent_id !== agentId || response_id !== null)
+          throw new Error('The action receipt changed its conversation target.');
+        return command;
+      },
+      async findStop(signal) {
+        const control = unansweredStop(session.journal.saved);
+        if (control)
+          await checkStop(session, control, { signal, timeoutMs: STOP_CHECK_MS, automatic: true });
+      },
+    },
     async load({ signal, place, anew, onChecked }, show) {
       const reads = opening;
       opening = undefined;

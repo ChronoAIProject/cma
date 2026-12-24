@@ -53,6 +53,17 @@ it('serves nobody before the time that the server named', async () => {
   expect(run).toHaveBeenCalledOnce();
 });
 
+it('keeps to the latest of several times', async () => {
+  const { run, due } = permitted(async () => undefined);
+  due.holdUntil(Date.now() + 20_000);
+  due.holdUntil(Date.now() + 5000);
+  due.request();
+  await wait(19_999);
+  expect(run).not.toHaveBeenCalled();
+  await wait(1);
+  expect(run).toHaveBeenCalledOnce();
+});
+
 it('lets a waiting time go on while it may not run', async () => {
   const { run, due } = permitted(async () => 5000);
   due.request();

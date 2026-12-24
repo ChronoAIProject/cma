@@ -3,7 +3,6 @@ import type { AgentResourceState } from './controllerTypes';
 import { sameResponse, savedStops, type StopAction, type StopContinuation } from './live';
 import { runId } from './transport/runId';
 import { continueV2Stop, serverRetryAt, submitV2Control } from './transport/controls';
-import { backgrounded } from './transport/stopObservation';
 
 /** `over`: the response had already ended. Anything else shows in the Stop state. */
 export type StopRequestResult = 'requested' | 'over';
@@ -164,7 +163,7 @@ export function useStopCommands({
     interruptForControl: () => request('press', true),
     continueStop: async (action: StopAction) => {
       if (action !== 'reload') return unlessRefused(action);
-      if (!backgrounded() && sameStopResponse(displayed, stateRef.current)) reload();
+      if (!document.hidden && sameStopResponse(displayed, stateRef.current)) reload();
     },
   };
 }

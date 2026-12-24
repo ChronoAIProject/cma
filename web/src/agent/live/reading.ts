@@ -32,13 +32,15 @@ export type Connect = (signal: AbortSignal, place?: Place) => Promise<Connected>
 
 export interface ReadingOwner {
   readonly state: () => AgentResourceState;
-  readonly update: (change: (current: AgentResourceState) => AgentResourceState) => void;
+  /** `renewed`: the conversation was read from nothing, because somebody has asked for that. */
+  readonly update: (
+    change: (current: AgentResourceState) => AgentResourceState,
+    renewed?: boolean,
+  ) => void;
   /** `refusal` is why the stream has ended. */
   readonly stream: (state: StreamState, refusal?: unknown) => void;
   /** Events may have been missed, and the conversation is up to date again. */
   readonly reconnected: () => void;
-  /** The conversation was read from nothing, because a person or the older Stop asked for it. */
-  readonly renewed: () => void;
   /** The paused Sandbox runs again, and the details do not know it yet. */
   readonly resumed: (at: string) => void;
   readonly preparation: (view: PreparationView) => void;
@@ -151,6 +153,11 @@ export class Reading {
     if (streaming && !this.stream) this.startStream();
     else if (!streaming && this.stream) this.endStream();
     this.preparation.changed();
+  }
+
+  /** Absent before the first load, and in the older protocol. */
+  get commands() {
+    return this.connected?.connection.commands;
   }
 
   private canFollow(state: Ready) {
@@ -383,6 +390,9 @@ export class Reading {
     }
     const newer = this.shownRead > read;
     this.shownRead = Math.max(this.shownRead, read);
+    // Whoever asked still has the old conversation until the text of the new one is there.
+    const renewed = this.requested && (!kept || next !== undefined);
+    if (renewed) this.requested = false;
     this.owner.update((current) => {
       const held = isReady(current) ? current : undefined;
       const { detail, workspace } = held && newer ? held : part.details;
@@ -398,12 +408,8 @@ export class Reading {
         historyLoading: part.history === 'loading',
         historyUnavailable: part.history === 'unavailable',
       };
-    });
-    // Whoever asked still has the old conversation until the text of the new one is there.
-    if (!this.requested || (kept && !next)) return;
-    this.requested = false;
-    if (kept) this.owner.reconnected();
-    this.owner.renewed();
+    }, renewed);
+    if (renewed && kept) this.owner.reconnected();
   }
 
   private async readDetails(signal: AbortSignal): Promise<number | undefined> {

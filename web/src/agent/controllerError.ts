@@ -8,7 +8,7 @@ import { approvalBaselineMessage } from './transport/approvalBaseline';
 import { isModelBudgetRefusal, limitMessage } from '../vocabulary/limits';
 import { readableError } from '../vocabulary/errors';
 import { WorkspaceReadUnavailable } from '../api/rest/workspaceRead';
-import type { StreamView } from './live';
+import type { LiveAgentSnapshot, StreamView } from './live';
 import { currentAgentStatus } from './status';
 import {
   RESTART_AVAILABLE_MESSAGE,
@@ -179,6 +179,22 @@ export function retainHistoryOnFailure(
 export function streamNotice({ state, refusal }: StreamView): string | undefined {
   if (state === 'lost') return 'Live updates are reconnecting. Recorded activity is retained.';
   if (state === 'ended') return `Live Agent updates are unavailable. ${errorMessage(refusal)}`;
+}
+
+/** What a person reads about the last accepted action. Stop has a state of its own. */
+export function actionNotice(problem: LiveAgentSnapshot['actionProblem']): string | undefined {
+  switch (problem) {
+    case undefined:
+      return undefined;
+    case 'failed':
+      return 'The Agent couldn’t complete this action. Please try again.';
+    case 'unreadable':
+      return 'We couldn’t check this action. Reload the conversation to try again.';
+    case 'only-message-kept':
+      return 'The current task could not be stopped. Your new message is saved.';
+    default:
+      return problem satisfies never;
+  }
 }
 
 export function agentReadRetryAt(state: AgentResourceState): number {

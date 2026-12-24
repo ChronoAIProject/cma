@@ -28,9 +28,9 @@ export class DueRead {
     this.watch();
   }
 
-  /** Nobody may run it before this time. */
+  /** Nobody may run it before this time. Of several times the latest counts. */
   holdUntil(time: number) {
-    this.earliest = time;
+    this.earliest = Math.max(this.earliest, time);
   }
 
   permit(permitted: boolean) {
