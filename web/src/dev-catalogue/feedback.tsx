@@ -179,6 +179,29 @@ function RetryButtonExample() {
   );
 }
 
+const lookedOnce = {
+  state: 'uncertain',
+  message:
+    'There is no sign yet that the sample was created. Trying again repeats the same request, so this cannot happen twice. Look at the list of samples before you start again. The result can take a few minutes to appear.',
+} as const;
+
+/** The second button appears while a person may still be pressing the first one. */
+function OpenQuestionExample() {
+  const [step, setStep] = useState<'asked' | 'looked' | 'ended'>('asked');
+  const subject = 'sample command';
+  const steps = {
+    asked: {
+      state: 'uncertain',
+      message:
+        'No answer arrived, so it is not clear whether the sample was created. Check the status before you try again.',
+      check: () => setStep('looked'),
+    },
+    looked: { ...lookedOnce, repeat: () => undefined, restart: () => setStep('ended') },
+    ended: { state: 'idle', message: 'You can start again now.' },
+  } as const;
+  return <CommandFeedback command={{ subject, ...steps[step] }} />;
+}
+
 function CommandFeedbackExample() {
   const subject = 'sample command';
   return (
@@ -192,22 +215,13 @@ function CommandFeedbackExample() {
         </div>
       </Sample>
       <Sample state="No answer, so it may have happened">
-        <CommandFeedback
-          command={{
-            subject,
-            state: 'uncertain',
-            message: 'No answer arrived, so it is not clear whether the sample was created.',
-            check: () => undefined,
-          }}
-        />
+        <OpenQuestionExample />
       </Sample>
       <Sample state="One look found nothing, so a person can also start again">
         <CommandFeedback
           command={{
             subject: 'sample request',
-            state: 'uncertain',
-            message:
-              'There is no sign yet that the sample was created. Trying again repeats the same request, so this cannot happen twice. Look at the list of samples before you start again. The result can take a few minutes to appear.',
+            ...lookedOnce,
             repeat: () => undefined,
             restart: () => undefined,
           }}

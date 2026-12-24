@@ -39,7 +39,10 @@ function takeLostFocus(message: HTMLElement | null) {
 const kindOf = (command: Feedback) =>
   command.state === 'uncertain' && !command.check && !command.repeat ? 'last' : command.state;
 
-/** The safe answer stands first. "Start again" gives up the protection of the key, so it is quiet. */
+/**
+ * The safe answer stands first and keeps its place, because a person may still be pressing it when
+ * "Start again" appears. That one gives up the protection of the key, so it is quiet.
+ */
 function Answers({ question }: { readonly question: Extract<Feedback, { state: 'uncertain' }> }) {
   const { subject, check, repeat, restart, working = false, held = false, retryAt } = question;
   const safe = check ?? repeat;
@@ -103,6 +106,7 @@ export function CommandFeedback({
       tabIndex={-1}
       tone={tones[command.state]}
       placement={placement}
+      actionsBelow={command.state === 'uncertain'}
       actions={
         command.state === 'uncertain' ? (
           <Answers question={command} />

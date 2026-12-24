@@ -10,13 +10,15 @@ export type AlertTone = 'info' | 'success' | 'warning' | 'error';
  * Severity is drawn, not implied: the tone sets the glyph, edge and ground,
  * so a routine "Loading history" no longer shares the danger tint of a
  * failure. Information and success are polite status updates; a warning or
- * error interrupts. Actions sit at the end of the same row.
+ * error interrupts. Actions sit at the end of the same row, or below the words if they can change
+ * while a person uses them.
  */
 export function Alert({
   tone,
   title,
   children,
   actions,
+  actionsBelow = false,
   live = true,
   placement,
   ...rest
@@ -25,6 +27,8 @@ export function Alert({
   readonly title?: ReactNode;
   readonly children?: ReactNode;
   readonly actions?: ReactNode;
+  /** Gives each action a fixed place, so that a new one cannot appear under the pointer. */
+  readonly actionsBelow?: boolean;
   readonly live?: boolean;
   readonly placement?: string;
 } & Omit<ComponentPropsWithRef<'div'>, 'title' | 'role' | 'className' | 'children'>) {
@@ -34,6 +38,7 @@ export function Alert({
       {...rest}
       className={placement ? `alert ${placement}` : 'alert'}
       data-tone={tone}
+      data-actions={actionsBelow ? 'below' : undefined}
       role={live ? (tone === 'warning' || tone === 'error' ? 'alert' : 'status') : undefined}
     >
       <span className="alert__icon" aria-hidden="true">

@@ -61,6 +61,16 @@
   align-items: center;
 }
 
+/*
+ * Each action has a column of its own in a row below the words. The first one stays where it is when
+ * its label changes or another one joins it.
+ */
+.alert[data-actions='below'] .alert__actions {
+  display: grid;
+  flex: 0 0 100%;
+  grid-template-columns: repeat(auto-fill, 7rem);
+}
+
 .alert[data-tone='success'] .alert__icon {
   color: var(--dsw-alias-state-success-primary);
 }
