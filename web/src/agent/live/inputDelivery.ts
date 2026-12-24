@@ -2,19 +2,22 @@
  * The way of one message to the server: what is asked, read and sent, and in which order.
  * The two protocols differ in their requests only.
  */
-import { ApiError } from '@cma/client';
+import { ApiError, type V2CommandStatus } from '@cma/client';
 import { commandAnswer } from '../../vocabulary/commandAnswer';
 import { limitMessage } from '../../vocabulary/limits';
 import { errorMessage } from '../controllerError';
+import { isIdentityChanged } from '../transport/identity';
 import { InterruptionNotSubmittedError } from '../transport/interruption';
+import { commandOutcome, type QueuedInputOutcome } from '../transport/queuedCommandOutcomes';
 import {
+  nextKey,
   repeatable,
   type AdmittedInput,
   type Input,
   type InputEvent,
-  type InputMessage,
   type MessageRequest,
   type MessageResult,
+  type OwnMessage,
 } from './input';
 
 export interface InputServer {
@@ -22,36 +25,55 @@ export interface InputServer {
    * The command that the key created, or nothing if the server does not know the key. An
    * interruption has no such question. Its repeated request is answered with its receipt.
    */
-  readonly find?: (message: InputMessage) => Promise<string | undefined>;
-  /** Reads the conversation and the queue to their present end and reports both. */
+  readonly find?: (message: OwnMessage) => Promise<string | undefined>;
+  /** Reads the conversation to its present end and reports it. */
   readonly refresh: () => Promise<void>;
+  /**
+   * Asks the server who is signed in, before every request, because also a question holds the
+   * text of the message. Fails for another account.
+   */
+  readonly check: () => Promise<void>;
   /**
    * Makes one request, the identical one for the same message every time, and gives what the
    * server admitted. It fails with the answer to that request, never with the one to a question.
+   * If nothing was admitted and the press goes on as another request, `rekeyed` gives its key.
    */
   readonly submit: (
-    message: InputMessage,
-    rekeyed: (to: string, request: MessageRequest) => void,
+    message: OwnMessage,
+    rekeyed: (request: MessageRequest) => string,
   ) => Promise<AdmittedInput>;
 }
 
 export interface InputOwner {
   readonly state: () => Input;
-  /** Takes a press and says whether it starts a request. The caller sends only then. */
+  /**
+   * Takes a press and says whether it starts a request. The caller sends only then. It fails if
+   * the browser cannot save the message.
+   */
   readonly request: (press: InputPress) => boolean;
+  /**
+   * Never fails, whatever a listener or the storage of the browser does. An answer of the server
+   * comes once, and without it the message would stay "Sending…" and hold the message box.
+   */
   readonly report: (event: InputEvent) => void;
   /** The sign-in that this browser knows about now. */
   readonly signIn: () => string;
   /** Puts a text that was not sent back into the message box, if the box is empty. */
   readonly restore: (text: string) => boolean;
+  /** This tab belongs to another account now. Nothing of the one before stays in memory. */
+  readonly accountChanged: () => void;
 }
 
 export type InputPress = Extract<InputEvent, { type: 'pressed' | 'asked' }>;
 type Pressed = Omit<Extract<InputEvent, { type: 'pressed' }>, 'type'>;
 
-export async function sendMessage(owner: InputOwner, server: InputServer, pressed: Pressed) {
-  if (!owner.request({ type: 'pressed', ...pressed })) return;
-  await submit(owner, server, pressed.id, 'none');
+/**
+ * Gives nothing if the press was not taken. Then the text belongs in the message box still.
+ * Otherwise the message is saved, and the result ends when the server has answered.
+ */
+export function sendMessage(owner: InputOwner, server: InputServer, pressed: Pressed) {
+  if (!owner.request({ type: 'pressed', ...pressed })) return undefined;
+  return submit(owner, server, pressed.id, 'none');
 }
 
 /** For a person. Sends the same request again, but only if the first one never arrived. */
@@ -60,6 +82,7 @@ export async function continueMessage(owner: InputOwner, server: InputServer, id
   const message = inPhase(owner, id, 'checking');
   if (!message) return;
   try {
+    await server.check();
     const commandId = await server.find?.(message);
     if (commandId !== undefined) {
       owner.report({ type: 'answered', id, result: { state: 'accepted', commandId } });
@@ -67,10 +90,10 @@ export async function continueMessage(owner: InputOwner, server: InputServer, id
     }
     await server.refresh();
   } catch (error) {
+    if (isIdentityChanged(error)) return owner.accountChanged();
     owner.report({ type: 'answered', id, result: await unanswered(error, server) });
     return;
   }
-  if (!inPhase(owner, id, 'checking')) return;
   const answer = repeatable(owner.state(), id, owner.signIn());
   if (answer !== true) {
     owner.report({ type: 'answered', id, result: { state: 'unknown', because: answer } });
@@ -88,42 +111,53 @@ export async function checkMessage(owner: InputOwner, server: InputServer, id: s
   if (!message) return;
   let result: MessageResult;
   try {
+    await server.check();
     const commandId = await server.find(message);
     result = commandId === undefined ? { state: 'unconfirmed' } : { state: 'accepted', commandId };
   } catch (error) {
+    if (isIdentityChanged(error)) return owner.accountChanged();
     result = await unanswered(error, server);
   }
   owner.report({ type: 'answered', id, result });
 }
 
-function inPhase({ state }: InputOwner, id: string, phase: 'sending' | 'checking') {
-  return state().messages.find((message) => message.id === id && message.delivery.phase === phase);
+function inPhase({ state }: InputOwner, id: string, phase: OwnMessage['delivery']['phase']) {
+  return state().messages.find(
+    (message): message is OwnMessage => message.id === id && message.delivery.phase === phase,
+  );
 }
 
-/** Whether an attempt with the same key still has no answer. Then no error can refuse it. */
+/**
+ * Whether an earlier attempt still has no answer. Then no error can refuse the message, not even
+ * under its next key: a page that was closed at the wrong moment may have used that one too.
+ */
 type Earlier = Parameters<typeof commandAnswer>[1];
 
-async function submit(owner: InputOwner, server: InputServer, pressed: string, before: Earlier) {
+async function submit(owner: InputOwner, server: InputServer, pressed: string, earlier: Earlier) {
   const message = inPhase(owner, pressed, 'sending');
   if (!message) return;
   let id = pressed;
-  let earlier = before;
+  let sent = false;
   let result: MessageResult;
   try {
-    const admitted = await server.submit(message, (to, request) => {
-      owner.report({ type: 'rekeyed', id, to, request });
-      id = to;
-      earlier = 'none';
+    await server.check();
+    sent = true;
+    const admitted = await server.submit(message, (request) => {
+      owner.report({ type: 'rekeyed', id, request });
+      id = nextKey(id);
+      return id;
     });
     result = { state: 'accepted', ...admitted };
   } catch (error) {
-    result = refused(error, earlier) ?? (await unanswered(error, server));
+    if (isIdentityChanged(error)) return owner.accountChanged();
+    result = refused(error, earlier, sent) ?? (await unanswered(error, server));
   }
   owner.report({ type: 'answered', id, result });
   if (result.state === 'unconfirmed') await checkMessage(owner, server, id);
+  const left = inPhase(owner, id, 'refused');
   // A suggested answer never was in the box.
-  if (result.state === 'refused' && message.request?.kind !== 'answer')
-    if (owner.restore(message.text)) owner.report({ type: 'returned', id });
+  if (left && left.request.kind !== 'answer' && owner.restore(left.text))
+    owner.report({ type: 'returned', id });
 }
 
 /** The request may have arrived. A question about it that fails ends the same way. */
@@ -136,10 +170,10 @@ async function unanswered(error: unknown, server: InputServer): Promise<MessageR
   return { state: 'unconfirmed', ...(error instanceof ApiError ? stated(error) : {}) };
 }
 
-function refused(error: unknown, earlier: Earlier): MessageResult | undefined {
-  // An interruption can stop before its request leaves the page.
+function refused(error: unknown, earlier: Earlier, sent: boolean): MessageResult | undefined {
+  // An interruption can also stop before its request leaves the page.
   const certain =
-    error instanceof InterruptionNotSubmittedError
+    !sent || error instanceof InterruptionNotSubmittedError
       ? earlier === 'none'
       : commandAnswer(error, earlier) === 'refused';
   if (!certain) return;
@@ -152,4 +186,76 @@ function refused(error: unknown, earlier: Earlier): MessageResult | undefined {
 function stated(error: ApiError) {
   const retryAt = error.retryAfterMs === undefined ? undefined : Date.now() + error.retryAfterMs;
   return { reason: limitMessage(error, retryAt) ?? errorMessage(error), retryAt };
+}
+
+type End = Extract<InputEvent, { type: 'ended' }>['outcome'];
+
+/** Every final status has an end here. Without one, a message would say "Sent" for good. */
+const ends: Record<QueuedInputOutcome['kind'], End | undefined> = {
+  completed: 'ran',
+  // It failed after its start, and the conversation says so.
+  delivered: 'ran',
+  cancelled: 'removed',
+  expired: 'expired',
+  unsent: 'unsent',
+  failed: 'failed',
+  uncertain: 'uncertain',
+  review: 'uncertain',
+  access: 'access',
+  setup: 'setup',
+  unknown: undefined,
+  checking: undefined,
+  waiting: undefined,
+  starting: undefined,
+  running: undefined,
+};
+
+/** What the status of an accepted message says: how it ended, or what it waits for. */
+export function statusEvent(commandId: string, status: V2CommandStatus): InputEvent {
+  const { kind, terminal } = commandOutcome(status);
+  const outcome = terminal ? ends[kind] : undefined;
+  if (outcome) return { type: 'ended', commandId, outcome };
+  const notice = kind === 'review' || kind === 'uncertain' ? kind : undefined;
+  return { type: 'observed', commandId, notice };
+}
+
+/** What is asked about an accepted message. The older protocol has no such question. */
+export interface StatusServer extends Pick<InputServer, 'check'> {
+  readonly status: (commandId: string) => Promise<V2CommandStatus>;
+  /** Whether this person can still read the Agent. The connection knows it from its own reads. */
+  readonly readable: () => Promise<boolean>;
+}
+
+/**
+ * Asks once what became of an accepted message. The caller repeats it until the message has an
+ * end. Without an answer the message stays as it is, and it says so if it stands on the page.
+ */
+export async function askForEnd(owner: InputOwner, server: StatusServer, commandId: string) {
+  let answer = await statusOf(owner, server, commandId);
+  if (answer === 'not found') {
+    // The server says the same about a command that it does not know and about an Agent that
+    // this person may not read now. Access can also be back since then, so it is asked again.
+    if (!(await server.readable().catch(() => false))) return;
+    answer = await statusOf(owner, server, commandId);
+  }
+  if (answer === 'not found') answer = { type: 'ended', commandId, outcome: 'uncertain' };
+  if (answer) owner.report(answer);
+}
+
+/** Nothing if this person may not ask any more, which says nothing about the message. */
+async function statusOf(
+  owner: InputOwner,
+  server: StatusServer,
+  commandId: string,
+): Promise<InputEvent | 'not found' | undefined> {
+  try {
+    await server.check();
+    return statusEvent(commandId, await server.status(commandId));
+  } catch (error) {
+    if (isIdentityChanged(error)) return void owner.accountChanged();
+    const status = error instanceof ApiError ? error.status : undefined;
+    if (status === 404) return 'not found';
+    if (status === 401 || status === 403) return undefined;
+    return { type: 'observed', commandId, notice: 'unknown' };
+  }
 }

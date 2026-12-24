@@ -18,6 +18,7 @@ import {
   observation,
   queuedStatus,
 } from '../transport/controls.fixture';
+import { transcript } from './inputService.fixture';
 
 export const VIEWER = 'alice';
 export const STARTED_AT = Date.parse('2026-09-16T00:00:00Z');
@@ -95,6 +96,18 @@ interface Item {
 /** The command that started a turn, in the only form that the server's transcript passes on. */
 const commandOf = (turn: number) => `cmd_${turn.toString(16).padStart(32, '0')}`;
 
+/** The client has names of its own for the fields. This gives the names of the server back. */
+function wireNames(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(wireNames);
+  if (typeof value !== 'object' || value === null) return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([name, field]) => [
+      name.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`),
+      wireNames(field),
+    ]),
+  );
+}
+
 /** The recorded events of one Agent. Every other projection is computed from them. */
 class Log {
   readonly items: Item[] = [];
@@ -170,39 +183,12 @@ class Log {
     });
 
   transcript() {
-    const turns: Record<string, unknown>[] = [];
-    for (const { kind, sequence, appended_at: at } of this.items) {
-      const turn = turns.at(-1);
-      if (kind.type === 'turn_started')
-        turns.push({
-          turn_sequence: sequence,
-          started_at: at,
-          owner_message: '',
-          agent_messages: [],
-          messages: [],
-          outcome: { type: 'active' },
-        });
-      else if (kind.type === 'message' && turn) {
-        const started = turn.turn_sequence as number;
-        (turn.messages as unknown[]).push({
-          sequence,
-          // As on the server: only the input that started the turn names its command.
-          ...(kind.role === 'user' && sequence === started + 1
-            ? { command_id: commandOf(started) }
-            : {}),
-          role: kind.role,
-          content: kind.content,
-          appended_at: at,
-        });
-        // A later message of the owner steers the turn. The first one stays its input.
-        if (kind.role === 'user') turn.owner_message ||= kind.content;
-        else (turn.agent_messages as unknown[]).push(kind.content);
-      } else if (kind.type === 'turn_completed' && turn) turn.outcome = { type: 'completed', at };
-      else if (kind.type === 'turn_failed' && turn)
-        turn.outcome = { type: 'failed', at, failure: kind.failure };
-      else if (kind.type === 'turn_cancelled' && turn) turn.outcome = { type: 'interrupted', at };
-    }
-    return { agent_id: this.agent, through_seq: this.items.length, turns };
+    const items = this.items.map((item, index) =>
+      this.items[index - 1]?.kind.type === 'turn_started'
+        ? { ...item, message_command_id: commandOf(index) }
+        : item,
+    );
+    return wireNames(transcript(this.agent, { items }, false));
   }
 
   usage = () => ({
