@@ -80,10 +80,10 @@ for (const width of [390, 1600]) {
       await page.goto(`/artifacts/${documentId}`);
       const editor = editorOf(page);
       const save = page.getByRole('button', { name: 'Save', exact: true });
-      const saveStatus = saveStatus(page);
+      const shownStatus = saveStatus(page);
       await editor.fill('First');
       await save.click();
-      await expect(saveStatus).toHaveText('Saved');
+      await expect(shownStatus).toHaveText('Saved');
       expect(attempts[0]?.projected).toBe(21);
       expect(fixture.writes).toHaveLength(1);
 
@@ -92,7 +92,7 @@ for (const width of [390, 1600]) {
       const release = holdRefusal();
       await save.focus();
       await page.keyboard.press('Enter');
-      await expect(saveStatus).toHaveText('Saving…');
+      await expect(shownStatus).toHaveText('Saving…');
       await expect(save).toBeFocused();
       await expect(save).toBeDisabled();
       await page.keyboard.press('Enter');
@@ -105,7 +105,7 @@ for (const width of [390, 1600]) {
       expect(attempts[1]?.projected).toBe(22);
       expect(attempts).toHaveLength(2);
       expect(fixture.writes).toHaveLength(1);
-      await expect(saveStatus).toHaveText('Unsaved changes');
+      await expect(shownStatus).toHaveText('Unsaved changes');
       await expect(titleOf(page)).toHaveValue('Retained draft');
       await expect(editor).toHaveText('x');
       const exported = page.waitForEvent('download');
@@ -125,7 +125,7 @@ for (const width of [390, 1600]) {
       await expect(titleOf(page)).toHaveValue('Retained draft');
       await expect(editor).toHaveText('x');
       await save.click();
-      await expect(saveStatus).toHaveText('Saved');
+      await expect(shownStatus).toHaveText('Saved');
       await expect(notice).toHaveCount(0);
       expect(attempts[2]?.body).toEqual(attempts[1]?.body);
       expect(attempts[2]?.projected).toBe(14);

@@ -92,7 +92,8 @@ it('opens an empty, editable draft after cancelling a draft with private fields'
     true,
   );
   await act(async () => render(<EventGateway session={session} denied={vi.fn()} />));
-  const draft = () => within(screen.getByLabelText('NyxID channel key').closest('section')!);
+  const draft = () =>
+    within(screen.getByText('New channel', { selector: 'h1' }).closest('section')!);
   chooseStudioSource('Telegram', 'Relay');
   fireEvent.change(draft().getByLabelText('NyxID channel key'), {
     target: { value: 'synthetic-channel-key' },

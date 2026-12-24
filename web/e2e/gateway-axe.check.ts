@@ -15,7 +15,7 @@ async function scan(page: Page) {
     const summarize = (results: typeof violations) =>
       results.map(({ id, nodes }) => ({
         id,
-        nodes: nodes.map(({ target, failureSummary }) => ({ target, failureSummary })),
+        nodes: nodes.map(({ html, target, failureSummary }) => ({ html, target, failureSummary })),
       }));
     return { violations: summarize(violations), incomplete: summarize(incomplete) };
   });
