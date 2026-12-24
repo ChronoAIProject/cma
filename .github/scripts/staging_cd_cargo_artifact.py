@@ -141,7 +141,7 @@ def native_producer_job(component):
     return f"Release {component} / Native release image / Build and test"
 
 
-def validate_producer(run, jobs, artifact, component, *, job_name=None):
+def validate_producer(run, jobs, artifact, component, *, job_name=None, interrupted=False):
     origin = artifact["workflow_run"]
     require(isinstance(run, dict) and run.get("repository", {}).get("full_name") == REPO
             and run.get("head_repository", {}).get("full_name") == REPO
@@ -163,13 +163,17 @@ def validate_producer(run, jobs, artifact, component, *, job_name=None):
         names = {job_name}
     created = datetime.fromisoformat(artifact["created_at"])
     require(created.tzinfo is not None, "producer")
+    conclusions = ("failure", "cancelled") if interrupted else ("success",)
     matches = [job for job in jobs["jobs"] if isinstance(job, dict) and job.get("name") in names
-               and job.get("status") == "completed" and job.get("conclusion") == "success"
+               and job.get("status") == "completed" and job.get("conclusion") in conclusions
                and datetime.fromisoformat(job["started_at"]) <= created <= datetime.fromisoformat(job["completed_at"])]
-    # Only a completed, successful publication sealed and uploaded the bundle.
+    # Bind the optional checkpoint to its own upload in the interrupted attempt.
     require(len(matches) == 1 and matches[0].get("status") == "completed"
-            and matches[0].get("conclusion") == "success" and matches[0].get("head_sha") == source
+            and matches[0].get("conclusion") in conclusions and matches[0].get("head_sha") == source
             and matches[0].get("run_id") == run_id and matches[0].get("run_attempt") == attempt, "producer")
+    if interrupted:
+        require(any(step.get("name") == "Retain interrupted Cargo sessions" and step.get("conclusion") == "success"
+                    for step in matches[0].get("steps", [])), "producer")
     # A different family can leave an older attempt's artifact behind on a
     # rerun. Bind the upload to the successful Publish job of the same attempt.
     started, created, completed = (datetime.fromisoformat(value) for value in (
@@ -187,7 +191,7 @@ def file_digest(path):
     return "sha256:" + value.hexdigest()
 
 
-def unpack(archive_path, artifact, destination, family, *, exact_prefix=None):
+def unpack(archive_path, artifact, destination, family, *, exact_prefix=None, interrupted=False):
     item = archive_path.lstat()
     require(stat.S_ISREG(item.st_mode) and item.st_size <= MAX_ARTIFACT_BYTES, "archive")
     require(file_digest(archive_path) == artifact["digest"], "digest")
@@ -210,6 +214,7 @@ def unpack(archive_path, artifact, destination, family, *, exact_prefix=None):
         require(isinstance(prefix, str) and re.fullmatch(re.escape(family) + r"[0-9a-f]{64}-", prefix),
                 "family")
         require(exact_prefix is None or prefix == exact_prefix, "prefix")
+        require(metadata.get("interrupted", False) is interrupted, "manifest")
         destination.mkdir(mode=0o700)
         for member in members:
             with archive.open(member) as source, (destination / member.filename).open("xb") as target:
@@ -321,10 +326,10 @@ def restore(env, get=github, clock=time.monotonic, root=None, ancestry=on_develo
 
     download = destination.parent / "artifact.zip"
 
-    def restore_bundle(artifact, producer, *, exact_prefix=None):
+    def restore_bundle(artifact, producer, *, exact_prefix=None, interrupted=False):
         try:
             read(f"repos/{REPO}/actions/artifacts/{artifact['id']}/zip", DOWNLOAD_SECONDS, download)
-            unpack(download, artifact, destination, family, exact_prefix=exact_prefix)
+            unpack(download, artifact, destination, family, exact_prefix=exact_prefix, interrupted=interrupted)
         except FAILURES:
             discard(destination)
             raise
@@ -340,6 +345,22 @@ def restore(env, get=github, clock=time.monotonic, root=None, ancestry=on_develo
             return {**restore_bundle(artifact, producer, exact_prefix=prefix), "selection": "exact-graph"}
         except FAILURES:
             continue
+
+    if index:
+        name = "interrupted-" + index
+        try:
+            checkpoints = rows_for(name)[:EXACT_CANDIDATES]
+        except FAILURES:
+            checkpoints = []
+        for artifact in checkpoints:
+            try:
+                origin = validate_artifact(artifact, name)
+                run, jobs = producer_inputs(origin)
+                producer = validate_producer(run, jobs, artifact, component, interrupted=True)
+                return {**restore_bundle(artifact, producer, exact_prefix=prefix, interrupted=True),
+                        "selection": "interrupted"}
+            except FAILURES:
+                continue
 
     for name, artifact in islice(candidates(), CANDIDATES):
         try:

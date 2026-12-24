@@ -126,6 +126,22 @@ class CargoArtifactTests(unittest.TestCase):
         self.assertEqual([path for path in remote.paths if path.endswith("/zip")],
                          [f"repos/{REPO}/actions/artifacts/410/zip"])
 
+    def test_interrupted_upload_requires_its_own_name_manifest_and_successful_step(self):
+        members = dict(FILES, **{"manifest.json": json.dumps({"prefix": PREFIX, "interrupted": True}).encode()})
+        upload = {"name": "Retain interrupted Cargo sessions", "conclusion": "success"}
+        for conclusion, steps, body, expected in (
+                ("failure", [upload], members, "RESTORED"), ("cancelled", [upload], members, "RESTORED"),
+                ("success", [upload], members, "MISS"), ("failure", [], members, "MISS"),
+                ("failure", [upload], FILES, "MISS")):
+            with self.subTest(conclusion=conclusion, steps=steps, expected=expected):
+                transport.discard(self.accepted)
+                spec = self.spec(41, members=body, artifact={"name": "interrupted-" + INDEX},
+                                 job={"conclusion": conclusion, "steps": steps})
+                result = self.restore(Remote(self.root, [spec]), self.env | {"CD_CARGO_CACHE_PREFIX": PREFIX})
+                self.assertEqual(result["state"], expected)
+                if expected == "RESTORED":
+                    self.assertEqual(result["selection"], "interrupted")
+
     def test_legacy_fallback_checks_manifest_and_skips_an_incompatible_newer_bundle(self):
         incompatible = {**FILES, "manifest.json": manifest(OTHER_FAMILY)}
         remote = Remote(self.root, [self.spec(42, artifact={"name": FAMILY.removesuffix("-")}, members=incompatible),
@@ -196,6 +212,22 @@ class CargoArtifactTests(unittest.TestCase):
         result = self.restore(slow_index, self.env | {"CD_CARGO_CACHE_PREFIX": PREFIX},
                               clock=lambda: now, sleep=self.fail)
         self.assertEqual(result["state"], "RESTORED")
+
+    def test_interrupted_upload_requires_its_own_name_manifest_and_successful_step(self):
+        members = dict(FILES, **{"manifest.json": json.dumps({"prefix": PREFIX, "interrupted": True}).encode()})
+        upload = {"name": "Retain interrupted Cargo sessions", "conclusion": "success"}
+        for conclusion, steps, body, expected in (
+                ("failure", [upload], members, "RESTORED"), ("cancelled", [upload], members, "RESTORED"),
+                ("success", [upload], members, "MISS"), ("failure", [], members, "MISS"),
+                ("failure", [upload], FILES, "MISS")):
+            with self.subTest(conclusion=conclusion, steps=steps, expected=expected):
+                transport.discard(self.accepted)
+                spec = self.spec(41, members=body, artifact={"name": "interrupted-" + INDEX},
+                                 job={"conclusion": conclusion, "steps": steps})
+                result = self.restore(Remote(self.root, [spec]), self.env | {"CD_CARGO_CACHE_PREFIX": PREFIX})
+                self.assertEqual(result["state"], expected)
+                if expected == "RESTORED":
+                    self.assertEqual(result["selection"], "interrupted")
 
     def test_legacy_fallback_shares_the_candidate_budget(self):
         bad = [self.spec(run, members={**FILES, "manifest.json": b"{}"},
