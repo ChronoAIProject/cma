@@ -18,6 +18,7 @@ for (const phase of ['first', 'recovery'] as const) {
       });
       await page.goto('/agents/agt_contract');
       const stop = page.getByRole('button', { name: 'Stop response', exact: true });
+      const stopping = page.getByRole('button', { name: 'Stopping response', exact: true });
       await expect(stop).toBeEnabled();
       await expect(page.locator('.agent-surface__history-notice')).toHaveCount(0);
       const action =
@@ -82,8 +83,9 @@ for (const phase of ['first', 'recovery'] as const) {
       expect(fixture.writes).toHaveLength(phase === 'first' ? 1 : 2);
       if (phase === 'recovery') expect(fixture.writes[1]).toEqual(fixture.writes[0]);
       // The accepted receipt is never proof that the original turn stopped.
-      await expect(stop).toBeVisible();
+      await expect(stopping).toBeDisabled();
       fixture.append({ type: 'turn_cancelled', turn_sequence: 1 });
+      await expect(stopping).toHaveCount(0);
       await expect(stop).toHaveCount(0);
       expect(fixture.errors).toEqual([]);
       expect(fixture.boundary.errors).toEqual([]);
