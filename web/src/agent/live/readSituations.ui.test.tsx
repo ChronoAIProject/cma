@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AGENT_DETAIL } from '../../test/agent';
 import { json } from '../transport/controller.fixture';
+import { commandStatus } from '../transport/controls.fixture';
 import { refuse, type ReadService } from './readService.fixture';
 import { openStage, type Stage, type StageOptions } from './readSituations.fixture';
 
@@ -2331,6 +2332,227 @@ describe('Stop and queue', () => {
         "500 ms: agent",
         "2310 ms: account",
         "2320 ms: agent",
+      ]
+    `);
+    stage.close();
+  });
+
+  it('T5: waits for the time that the server named for the status, also over a hidden tab', async () => {
+    const stage = await opened({ before: running });
+    stage.service.next('command', refuse(429, 'rate_limited', 20));
+    await stage.press('Stop response');
+    expect(await stage.during(5000)).toMatchInlineSnapshot(`
+      [
+        "0 ms: account + controls",
+        "0 ms:   no longer | status: Working | notice: Working | stop: possible",
+        "0 ms:   shows | status: Stopping | notice: Stopping… | stop: not possible",
+        "10 ms: account",
+        "20 ms: stop",
+        "30 ms: account",
+        "40 ms: account + command",
+      ]
+    `);
+    await stage.hide();
+    await stage.during(5000);
+    await stage.show();
+    expect(await stage.during(15_000)).toMatchInlineSnapshot(`
+      [
+        "0 ms: account",
+        "10 ms: access + permissions",
+        "20 ms: account + stream after 6",
+        "30 ms: queue",
+        "40 ms: account",
+        "10050 ms: account + command",
+        "10060 ms: account",
+        "10070 ms: account + queue",
+        "10080 ms: account",
+        "11080 ms: account + command",
+        "11090 ms: account",
+        "13100 ms: account + command",
+        "13110 ms: account",
+      ]
+    `);
+    stage.close();
+  });
+
+  /** A page load while a Stop has no answer. The first questions about it find a busy server. */
+  const unanswered = async (failures: number) => {
+    const stage = await opened({ before: running });
+    stage.service.hold('stop');
+    await stage.press('Stop response');
+    await stage.during(500);
+    stage.service.next(
+      'lookup',
+      ...Array.from({ length: failures }, () => refuse(503, 'unavailable')),
+    );
+    await stage.reload();
+    return stage;
+  };
+
+  it('T6: looks up a saved Stop once while the server fails, and again on request', async () => {
+    const stage = await unanswered(3);
+    expect(await stage.during(20_000)).toMatchInlineSnapshot(`
+      [
+        "0 ms: cancelled: stream after 6 + cancelled: stop + account",
+        "0 ms:   no longer | title: Agent 1 | status: Stopping | person: First question | agent: First answer | person: Second question | notice: Stopping… | stop: not possible",
+        "0 ms:   shows | notice: checking",
+        "10 ms: access + permissions",
+        "10 ms:   no longer | notice: checking",
+        "10 ms:   shows | notice: Agent access: loading",
+        "20 ms: account",
+        "20 ms:   no longer | notice: Agent access: loading",
+        "30 ms: agent + workspace + transcript + usage + events + head",
+        "40 ms: account",
+        "50 ms: account",
+        "60 ms: account + account",
+        "60 ms:   shows | title: Agent 1 | status: Working | person: First question | agent: First answer | person: Second question | notice: Working | notice: Checking Stop request… | stop: not possible",
+        "70 ms: account + stream after 6 + look up the Stop",
+        "80 ms: queue + account",
+        "80 ms:   no longer | notice: Working | notice: Checking Stop request…",
+        "80 ms:   shows | notice: The reply is still running.",
+        "90 ms: account",
+        "10100 ms: account",
+        "10110 ms: queue",
+        "10120 ms: account",
+      ]
+    `);
+    await stage.press('Try stopping again');
+    expect(await stage.during(20_000)).toMatchInlineSnapshot(`
+      [
+        "0 ms: account",
+        "0 ms:   no longer | notice: The reply is still running.",
+        "0 ms:   shows | notice: Working | notice: Checking Stop request…",
+        "10 ms: look up the Stop",
+        "20 ms:   no longer | notice: Working | notice: Checking Stop request…",
+        "20 ms:   shows | notice: The reply is still running.",
+        "130 ms: account",
+        "140 ms: queue",
+        "150 ms: account",
+        "10010 ms: account",
+        "10020 ms: permissions",
+        "10160 ms: account",
+        "10170 ms: queue",
+        "10180 ms: account",
+      ]
+    `);
+    stage.close();
+  });
+
+  it('T6: looks it up again after the conversation was read again, and takes no message before', async () => {
+    const stage = await unanswered(1);
+    await stage.during(2000);
+    expect(await stage.canSend()).toBe(false);
+    await stage.press('Load again');
+    expect(await stage.during(2000)).toMatchInlineSnapshot(`
+      [
+        "0 ms: cancelled: stream after 6 + account",
+        "0 ms:   no longer | status: Working | notice: The reply is still running.",
+        "0 ms:   shows | status: Loading activity | notice: Loading conversation activity. (quiet) | notice: We couldn’t confirm the reply stopped.",
+        "10 ms: agent + workspace + transcript + usage + events + head",
+        "20 ms: account",
+        "30 ms: account + account",
+        "30 ms:   no longer | notice: We couldn’t confirm the reply stopped.",
+        "30 ms:   shows | notice: Checking Stop request…",
+        "40 ms: account + look up the Stop",
+        "40 ms:   no longer | status: Loading activity | notice: Loading conversation activity. (quiet)",
+        "40 ms:   shows | status: Working | notice: Working",
+        "50 ms: account + stream after 6",
+        "50 ms:   no longer | notice: Working | notice: Checking Stop request…",
+        "50 ms:   shows | notice: The reply is still running.",
+        "60 ms: queue + account",
+        "70 ms: account",
+      ]
+    `);
+    stage.close();
+  });
+
+  it('T7: reads the conversation again when a Stop takes too long', async () => {
+    const stage = await opened({ before: running });
+    await stage.press('Stop response');
+    await stage.during(31_000);
+    const history = stage.service.hold('events');
+    await stage.press('Check status');
+    expect(await stage.during(1000)).toMatchInlineSnapshot(`
+      [
+        "0 ms: cancelled: stream after 6 + account",
+        "0 ms:   shows | notice: Loading conversation activity. (quiet)",
+        "10 ms: agent + workspace + transcript + usage + events + head",
+        "20 ms: account",
+        "30 ms: account + command",
+        "40 ms: account",
+        "50 ms: account",
+        "60 ms: account + queue + stream after 6",
+        "70 ms: account",
+        "80 ms: account",
+      ]
+    `);
+    await stage.press('Check status');
+    expect(await stage.during(1000)).toMatchInlineSnapshot(`
+      [
+        "0 ms: cancelled: events + cancelled: stream after 6 + account",
+        "10 ms: agent + workspace + transcript + usage + events + head",
+        "20 ms: account",
+        "30 ms: account + command",
+        "40 ms: account",
+        "40 ms:   no longer | notice: Loading conversation activity. (quiet)",
+        "50 ms: account",
+        "60 ms: account + queue + stream after 6",
+        "70 ms: account",
+        "80 ms: account",
+      ]
+    `);
+    history(json(stage.service.log('agt_1').page(200)));
+    expect(await stage.during(1000)).toMatchInlineSnapshot(`
+      [
+        "70 ms: account + command",
+        "80 ms: account",
+      ]
+    `);
+    stage.close();
+  });
+
+  it('T8: drops a status that arrives after the reply has ended', async () => {
+    const stage = await opened({ before: running });
+    const status = stage.service.hold('command');
+    await stage.press('Stop response');
+    await stage.during(500);
+    await stage.does(() => stage.service.finishTurn('agt_1', 'Second answer'));
+    expect(await stage.during(500)).toMatchInlineSnapshot(`
+      [
+        "0 ms: account",
+        "0 ms:   no longer | status: Stopping | notice: Stopping… | stop: not possible",
+        "0 ms:   shows | status: Ready | agent: Second answer",
+        "10 ms: queue + account",
+        "20 ms: account",
+      ]
+    `);
+    status(refuse(404, 'not_found'));
+    expect(await stage.during(20_000)).toMatchInlineSnapshot(`[]`);
+    stage.close();
+  });
+
+  it('T9: says that a Stop failed, and asks no more', async () => {
+    const stage = await opened({ before: running });
+    stage.service.next('command', json({ ...commandStatus(null, 5, true), status: 'failed' }));
+    await stage.press('Stop response');
+    expect(await stage.during(20_000)).toMatchInlineSnapshot(`
+      [
+        "0 ms: account + controls",
+        "0 ms:   no longer | status: Working | notice: Working | stop: possible",
+        "0 ms:   shows | status: Stopping | notice: Stopping… | stop: not possible",
+        "10 ms: account",
+        "20 ms: stop",
+        "30 ms: account",
+        "40 ms: account + command",
+        "50 ms: account",
+        "60 ms:   no longer | status: Stopping | notice: Stopping… | stop: not possible",
+        "60 ms:   shows | status: Working | notice: The Stop request could not be delivered. | stop: possible",
+        "9610 ms: account",
+        "9620 ms: queue",
+        "9630 ms: account",
+        "19640 ms: account",
+        "19650 ms: queue",
+        "19660 ms: account",
       ]
     `);
     stage.close();
