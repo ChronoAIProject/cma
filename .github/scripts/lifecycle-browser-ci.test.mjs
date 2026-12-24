@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { jobRunning } from "./ci-web-jobs.mjs";
+import { browserShardCases } from "../../web/scripts/ci-browser-inventory.mjs";
 
 const workflow = readFileSync(
   new URL("../workflows/ci-web.yml", import.meta.url),
@@ -19,33 +20,6 @@ const suites = [
     files: ["artifacts-settings-focus"],
   },
   {
-    name: "Local resource lifecycle contracts",
-    id: "resource_lifecycle",
-    timeoutMinutes: 8,
-    config: "resource-lifecycle",
-    evidence: "CMA_LIFECYCLE_EVIDENCE_DIR",
-    directory: "cma-resource-lifecycle",
-    files: [
-      "resource-lifecycle-creation",
-      "resource-lifecycle-progress",
-      "files-batch-status",
-      "resource-lifecycle-shell",
-      "resource-lifecycle-overview",
-      "resource-cpu-label",
-      "resource-lifecycle-history",
-      "resource-lifecycle-deletion",
-      "environment-tree-controls",
-      "agent-stop-deletion",
-      "delete-agent-navigation",
-      "paused-agent-delete-guidance",
-      "parked-runtime-status",
-      "parked-task-deletion",
-      "home-navigation-simplification",
-      "retired-agent",
-      "dialog-focus",
-    ],
-  },
-  {
     name: "Local Sandbox status filter contracts",
     id: "sandbox_status_filter",
     timeoutMinutes: 5,
@@ -55,6 +29,39 @@ const suites = [
     files: ["sandbox-status-filter", "sandbox-sidebar-scroll"],
   },
 ];
+
+/** The spec files a config selects, in its own order. */
+function configFiles(config) {
+  const selection = config.match(/testMatch:\s*(\[[\s\S]*?\]|'[^']*')/)?.[1];
+  return [...selection.matchAll(/'([^']+)'/g)].map((match) => match[1]);
+}
+
+/** One worker, no retries, an owned loopback preview and evidence for failures. */
+function verifyConfig(config, evidence) {
+  for (const contract of [
+    /projects: browserProjects\(\)/,
+    /workers: 1/,
+    /retries: 0/,
+    /forbidOnly: true/,
+    /reporter: 'list'/,
+    /webServer: \{/,
+    /reuseExistingServer: false/,
+    /--strictPort/,
+    /serviceWorkers: 'block'/,
+    /trace: 'retain-on-failure'/,
+    /screenshot: 'only-on-failure'/,
+    /preview.protocol !== 'http:'/,
+    /\['127\.0\.0\.1', 'localhost'\]\.includes\(preview.hostname\)/,
+    /!preview.port/,
+    /preview.username/,
+    /preview.password/,
+    /preview.pathname !== '\/'/,
+    /preview.search/,
+    /preview.hash/,
+  ])
+    assert.match(config, contract);
+  assert.ok(config.includes(`process.env.${evidence}`));
+}
 
 function invocation(suite) {
   return `node node_modules/playwright/cli.js test --config e2e/${suite.config}.config.ts`;
@@ -99,34 +106,11 @@ function verify(workflow, config, suite) {
   assert.ok(upload?.includes('uses: "actions/upload-artifact@'));
   assert.ok(upload?.includes(`path: "\${{ runner.temp }}/${suite.directory}"`));
   assert.match(upload, /retention-days: 1/);
-  const selection = config.match(/testMatch:\s*(\[[\s\S]*?\]|'[^']*')/)?.[1];
   assert.deepEqual(
-    [...selection.matchAll(/'([^']+)'/g)].map((match) => match[1]),
+    configFiles(config),
     suite.files.map((file) => `${file}.check.ts`),
   );
-  for (const contract of [
-    /projects: browserProjects\(\)/,
-    /workers: 1/,
-    /retries: 0/,
-    /forbidOnly: true/,
-    /reporter: 'list'/,
-    /webServer: \{/,
-    /reuseExistingServer: false/,
-    /--strictPort/,
-    /serviceWorkers: 'block'/,
-    /trace: 'retain-on-failure'/,
-    /screenshot: 'only-on-failure'/,
-    /preview.protocol !== 'http:'/,
-    /\['127\.0\.0\.1', 'localhost'\]\.includes\(preview.hostname\)/,
-    /!preview.port/,
-    /preview.username/,
-    /preview.password/,
-    /preview.pathname !== '\/'/,
-    /preview.search/,
-    /preview.hash/,
-  ])
-    assert.match(config, contract);
-  assert.ok(config.includes(`process.env.${suite.evidence}`));
+  verifyConfig(config, suite.evidence);
 }
 
 for (const suite of suites) {
@@ -136,18 +120,6 @@ for (const suite of suites) {
   );
   test(`Web runs every ${suite.config} case using the existing build and an owned preview`, () =>
     verify(workflow, config, suite));
-  if (suite.config === "resource-lifecycle") {
-    test("resource-lifecycle rejects missing and extra specs", () => {
-      const omitted = config.replace(/^ *'files-batch-status\.check\.ts',\n/m, "");
-      assert.notEqual(omitted, config);
-      const extra = config.replace("testMatch: [", "testMatch: ['extra.check.ts',");
-      for (const changed of [omitted, extra])
-        assert.throws(() => verify(workflow, changed, suite), {
-          code: "ERR_ASSERTION",
-          operator: "deepStrictEqual",
-        });
-    });
-  }
   test(`${suite.config} cannot be omitted, filtered, masked or retried`, () => {
     const command = invocation(suite);
     for (const replacement of [
@@ -181,6 +153,68 @@ for (const suite of suites) {
       assert.throws(() => verify(workflow, config.replace(from, to), suite));
   });
 }
+
+const lifecycleConfig = readFileSync(
+  new URL("../../web/e2e/resource-lifecycle.config.ts", import.meta.url),
+  "utf8",
+);
+const regressions = readFileSync(
+  new URL("../workflows/ci-web-regressions.yml", import.meta.url),
+  "utf8",
+);
+
+/** The lifecycle suite runs as shards. Each selected spec file belongs to exactly one of them. */
+function verifyLifecycleShards(regressions, config) {
+  verifyConfig(config, "CMA_LIFECYCLE_EVIDENCE_DIR");
+  assert.doesNotMatch(config, /\b(?:testIgnore|grep|grepInvert|shard|repeatEach)\b|\.\.\./);
+  const rows = regressions
+    .split(/^ {10}- shard: /m)
+    .slice(1)
+    .map((row) => row.split(/^ {0,9}\S/m)[0])
+    .filter((row) => /^ {12}config: resource-lifecycle$/m.test(row));
+  const files = rows.flatMap((row) => {
+    const [shard, ...settings] = row.trimEnd().split("\n");
+    const fields = Object.fromEntries(settings.map((line) => line.trim().split(": ")));
+    assert.deepEqual(Object.keys(fields), ["config", "project", "specs"]);
+    assert.equal(fields.project, "chromium");
+    const specs = fields.specs.split(",").map((file) => `${file}.check.ts`);
+    const registered = [...browserShardCases(shard).required.keys()].map((key) =>
+      JSON.parse(key)[2].replace("e2e/", ""),
+    );
+    assert.deepEqual([...new Set(registered)].sort(), [...specs].sort(), `${shard} runs other specs`);
+    return specs;
+  });
+  assert.deepEqual(files.sort(), configFiles(config).sort());
+}
+
+test("the lifecycle shards run every selected spec file once", () => {
+  verifyLifecycleShards(regressions, lifecycleConfig);
+  assert.doesNotMatch(workflow, /resource-lifecycle\.config/);
+});
+test("lifecycle shards cannot omit, repeat, filter or mask cases", () => {
+  for (const [from, to] of [
+    ["specs: agent-stop-deletion,", "specs: "],
+    ["specs: dialog-focus,", "specs: agent-stop-deletion,dialog-focus,"],
+    ["- shard: lifecycle-status\n", "- shard: lifecycle-status\n            focus: subset\n"],
+  ]) {
+    const changed = regressions.replace(from, to);
+    assert.notEqual(changed, regressions);
+    assert.throws(() => verifyLifecycleShards(changed, lifecycleConfig));
+  }
+  for (const [from, to] of [
+    ["'files-batch-status.check.ts',", ""],
+    ["testMatch: [", "testMatch: ['extra.check.ts',"],
+    ["workers: 1", "workers: 4"],
+    ["retries: 0", "retries: 1"],
+    ["retries: 0", "retries: 0, grep: /subset/"],
+    ["reuseExistingServer: false", "reuseExistingServer: true"],
+    ["trace: 'retain-on-failure'", "trace: 'off'"],
+  ]) {
+    const changed = lifecycleConfig.replace(from, to);
+    assert.notEqual(changed, lifecycleConfig);
+    assert.throws(() => verifyLifecycleShards(regressions, changed));
+  }
+});
 
 const documentConfig = readFileSync(
   new URL("../../web/e2e/documents.config.ts", import.meta.url),

@@ -17,7 +17,7 @@ BROWSERS = ("chromium", "firefox", "webkit")
 PREVIEW_PROFILES = ("default", "html", "outbound", "opening")
 BROWSER_SHARDS = (
     "html-chromium", "html-webkit", "outbound", "deliverable-preview",
-    "answer-deliverables",
+    "answer-deliverables", "lifecycle-deletion", "lifecycle-navigation", "lifecycle-status",
     *(f"{suite}-{browser}" for suite in ("opening", "polling") for browser in BROWSERS),
     *(f"performance-{browser}-{focus}"
       for browser in BROWSERS for focus in ("readiness", "composer", "other")),

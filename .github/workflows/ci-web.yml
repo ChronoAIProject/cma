@@ -136,23 +136,6 @@ jobs:
           path: "${{ runner.temp }}/cma-receipt-recovery"
           retention-days: 1
       -
-        name: "Local resource lifecycle contracts"
-        id: resource_lifecycle
-        timeout-minutes: 8
-        env:
-          CMA_LIFECYCLE_EVIDENCE_DIR: "${{ runner.temp }}/cma-resource-lifecycle"
-        run: |
-          node node_modules/playwright/cli.js test --config e2e/resource-lifecycle.config.ts --list
-          node node_modules/playwright/cli.js test --config e2e/resource-lifecycle.config.ts
-      -
-        name: "Resource lifecycle failure evidence"
-        if: "failure() && steps.resource_lifecycle.outcome == 'failure'"
-        uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
-        with:
-          name: "resource-lifecycle-failure"
-          path: "${{ runner.temp }}/cma-resource-lifecycle"
-          retention-days: 1
-      -
         name: "Local Sandbox status filter contracts"
         id: sandbox_status_filter
         timeout-minutes: 5
