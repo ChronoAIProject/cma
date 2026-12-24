@@ -20,8 +20,7 @@ function fragmentToken(id: string): string | undefined {
 }
 
 function clearFragment() {
-  if (!router.setSearch('document', { hash: '' }, router.location().pathname))
-    throw new Error('The browser kept the share token in the address.');
+  if (!router.removeHash()) throw new Error('The browser kept the share token in the address.');
 }
 
 /** Put fresh link authority in tab storage before leaving for sign-in. */

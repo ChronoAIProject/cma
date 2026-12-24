@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { publishSignOutNotice } from '../state/authRecovery';
+import { retainAgentShareForSignIn } from '../resources/agentShareToken';
+import { router } from '../routing/router';
 import { claimDocumentShareToken, retainDocumentShareForSignIn } from '../state/documentShare';
 import { resetVerifiedHandoffOwner, retainVerifiedHandoffOwner } from '../state/verifiedHandoff';
 import { documentShareUrl } from './shareToken';
@@ -68,4 +70,22 @@ it('does not capture a fresh link on behalf of a stale owner', () => {
   expect(claimDocumentShareToken(id, owner)).toBeUndefined();
   expect(sessionStorage.getItem(key)).toBeNull();
   expect(claimDocumentShareToken(id, 'other')).toBe(token);
+});
+
+it.each([
+  ['an Agent', `/agent-manager/share/share_1#${token}`, () => retainAgentShareForSignIn('share_1')],
+  ['a document', `${route}#token=${token}`, () => retainDocumentShareForSignIn(id)],
+])('does not leave with the token of %s in the address', (_name, link, retain) => {
+  window.history.replaceState({}, '', link);
+  const stop = router.subscribe(() => {});
+  const refused = vi.spyOn(window.history, 'replaceState').mockImplementation(() => {
+    throw new DOMException('Too many calls', 'SecurityError');
+  });
+  // Neither try may pass while the token is still there.
+  expect(retain).toThrow('then reopen');
+  expect(retain).toThrow('then reopen');
+  refused.mockRestore();
+  retain();
+  expect(window.location.hash).toBe('');
+  stop();
 });

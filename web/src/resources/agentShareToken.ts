@@ -44,8 +44,7 @@ function retainFragment(id: string, generation: number): string | undefined {
   const token = fragmentToken(id);
   if (!token) return undefined;
   stageVerifiedHandoff(agentShareHandoffPrefix + id, token, generation);
-  if (!router.setSearch('agent_share', { hash: '' }, router.location().pathname))
-    throw new Error('The browser kept the share token in the address.');
+  if (!router.removeHash()) throw new Error('The browser kept the share token in the address.');
   return token;
 }
 

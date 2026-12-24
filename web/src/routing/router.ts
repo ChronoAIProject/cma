@@ -263,6 +263,19 @@ function setSearch<K extends SearchKind>(
   return accepted;
 }
 
+/**
+ * Takes a token out of the address. Where the browser refuses, the router does not act as if
+ * the token were gone: the caller has to know, and can try again.
+ */
+function removeHash(): boolean {
+  if (history?.traversing()) return false;
+  const at = observe();
+  if (!write(at.pathname + at.search, at.state)) return false;
+  keep({ ...at, hash: '', state: window.history.state });
+  emit();
+  return true;
+}
+
 /** Replaces the old values in the address of a page that shows. */
 function renewAddress(kind: SearchKind) {
   if (history?.traversing()) return;
@@ -300,6 +313,7 @@ export const router = {
   open,
   closeUsage,
   setSearch,
+  removeHash,
   renewAddress,
   setVisitState,
 };
