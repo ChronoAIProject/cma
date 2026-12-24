@@ -55,8 +55,12 @@ export type StopRequest =
 export type StopState =
   { readonly phase: 'unavailable'; readonly reason: StopUnavailable } | StopRequest;
 
-/** What this tab has saved about the request for one response. */
-export type SavedStop = { readonly withMessage?: boolean } & (
+/** One request to stop a response, as this tab has saved it. */
+export type SavedStop = {
+  readonly withMessage?: boolean;
+  /** The Agent's revision when it was made. A newer request never has a lower one. */
+  readonly revision?: number;
+} & (
   | { readonly state: 'accepted'; readonly commandId?: string }
   /** It may have reached the server, so ask before anything is sent. */
   | { readonly state: 'unanswered' }
@@ -75,9 +79,14 @@ export type StopEvent =
       readonly type: 'continued';
       readonly target: StopTarget;
       readonly action: StopContinuation;
+      readonly withMessage?: boolean;
     }
-  /** The conversation opened with this record in the tab. */
-  | { readonly type: 'restored'; readonly target: StopTarget; readonly saved?: SavedStop }
+  /** The conversation opened with these records in the tab. */
+  | {
+      readonly type: 'restored';
+      readonly target: StopTarget;
+      readonly saved?: readonly SavedStop[];
+    }
   /**
    * A request or a check ended, however it ended. What is saved now is what is known.
    * `retryAt` is the time the server named, even if it refused before anything was saved.
@@ -85,7 +94,7 @@ export type StopEvent =
   | {
       readonly type: 'settled';
       readonly target: StopTarget;
-      readonly saved?: SavedStop;
+      readonly saved?: readonly SavedStop[];
       readonly retryAt?: number;
     }
   | {
@@ -93,20 +102,21 @@ export type StopEvent =
       readonly target: StopTarget;
       readonly commandId: string;
       readonly result: 'pending' | 'delivered' | 'failed' | 'unreadable';
+      readonly saved?: readonly SavedStop[];
     };
 
 export interface Stop {
   readonly target?: StopTarget;
   readonly blocked?: Exclude<StopUnavailable, 'idle'>;
   readonly request: StopRequest;
-  /** The accepted command that is known not to have reached this response. */
-  readonly undelivered?: string;
+  /** Accepted commands that are known not to have reached this response, the latest last. */
+  readonly undelivered: readonly string[];
 }
 
 export const STOP_OVERDUE_MS = 30_000;
 /** Nothing was asked yet and nothing prevents it. */
 export const readyStop: StopRequest = { phase: 'ready' };
-export const noStop: Stop = { request: readyStop };
+export const noStop: Stop = { request: readyStop, undelivered: [] };
 
 export function sameResponse(left: StopTarget | undefined, right: StopTarget | undefined) {
   return (
@@ -117,12 +127,46 @@ export function sameResponse(left: StopTarget | undefined, right: StopTarget | u
   );
 }
 
+/**
+ * Which saved request is the current Stop. A response can have two: a plain Stop, and a message
+ * that interrupts it.
+ */
+export function currentStop(
+  saved: readonly SavedStop[],
+  undelivered: readonly string[],
+): SavedStop | undefined {
+  // A plain Stop is sent only if no other request is on its way, so it replaces what was before.
+  const plain = saved.find(({ state, withMessage }) => state !== 'accepted' && !withMessage);
+  if (plain) return plain;
+  // Two requests can have the same revision. Of those that failed, the later failure counts.
+  const newestFirst = [...saved].sort(
+    (left, right) =>
+      (right.revision ?? 0) - (left.revision ?? 0) ||
+      failure(right, undelivered) - failure(left, undelivered),
+  );
+  return (
+    newestFirst.find((stop) => stop.state === 'accepted' && !hasFailed(stop, undelivered)) ??
+    newestFirst.find(({ state }) => state !== 'accepted') ??
+    newestFirst[0]
+  );
+}
+
+function failure(stop: SavedStop, undelivered: readonly string[]): number {
+  return stop.state === 'accepted' && stop.commandId !== undefined
+    ? undelivered.indexOf(stop.commandId)
+    : -1;
+}
+
+function hasFailed(stop: SavedStop, undelivered: readonly string[]): boolean {
+  return failure(stop, undelivered) >= 0;
+}
+
 /** `now` comes from one steady clock. It measures how long an accepted Stop has waited. */
 export function changeStop(stop: Stop, event: StopEvent, now: number): Stop {
   switch (event.type) {
     case 'response':
       if (!sameResponse(stop.target, event.target))
-        return { target: event.target, blocked: stop.blocked, request: readyStop };
+        return { ...noStop, target: event.target, blocked: stop.blocked };
       return event.target?.responseId === undefined ||
         stop.target?.responseId === event.target.responseId
         ? stop
@@ -150,6 +194,7 @@ function changeRequest(
   const { request } = stop;
   switch (event.type) {
     case 'pressed':
+      // A message can follow a Stop that is on its way. That Stop stays the current one.
       return request.phase === 'stopping' && !repeatable(request)
         ? stop
         : withRequest(stop, { phase: 'sending', withMessage: event.withMessage === true });
@@ -161,14 +206,19 @@ function changeRequest(
       // A request of this page reports its own end.
       return ['sending', 'checking', 'retrying'].includes(request.phase)
         ? stop
-        : known(stop, event.saved, undefined, now);
+        : known(stop, event.saved, now);
     case 'settled':
-      return known(stop, event.saved, event.retryAt, now);
-    case 'delivery':
-      if (request.phase !== 'stopping' || request.commandId !== event.commandId) return stop;
-      return event.result === 'failed'
-        ? { ...stop, undelivered: event.commandId, request: undelivered(request.withMessage) }
-        : withRequest(stop, { ...request, delivery: event.result });
+      return known(stop, event.saved, now, event.retryAt);
+    case 'delivery': {
+      const current = request.phase === 'stopping' && request.commandId === event.commandId;
+      if (event.result !== 'failed')
+        return current ? withRequest(stop, { ...request, delivery: event.result }) : stop;
+      if (stop.undelivered.includes(event.commandId)) return stop;
+      const failed = { ...stop, undelivered: [...stop.undelivered, event.commandId] };
+      return current
+        ? known({ ...failed, request: notDelivered(request) }, event.saved, now)
+        : failed;
+    }
     default:
       return event satisfies never;
   }
@@ -183,43 +233,40 @@ function repeatable(request: StopRequest): boolean {
 }
 
 /** Everything known once no request is on its way. */
-function known(
-  stop: Stop,
-  saved: SavedStop | undefined,
-  retryAt: number | undefined,
-  now: number,
-): Stop {
-  const { request } = stop;
-  const withMessage = saved?.withMessage === true;
-  if (saved?.state === 'accepted') {
-    const { commandId } = saved;
-    if (commandId !== undefined && commandId === stop.undelivered)
-      return withRequest(stop, undelivered(withMessage));
-    if (request.phase === 'stopping' && request.commandId === commandId) return stop;
+function known(stop: Stop, saved: readonly SavedStop[] = [], now: number, retryAt?: number): Stop {
+  const { request, undelivered } = stop;
+  const current = currentStop(saved, undelivered);
+  const failed = current !== undefined && hasFailed(current, undelivered);
+  const accepted = current?.state === 'accepted' && !failed ? current : undefined;
+  if (request.phase === 'stopping') {
+    const { commandId } = request;
+    // Only another accepted request can replace one that the tab no longer has.
+    if (!accepted || saved.some((one) => one.state === 'accepted' && one.commandId === commandId))
+      return stop;
+  }
+  if (accepted)
     return withRequest(stop, {
       phase: 'stopping',
-      withMessage,
-      commandId,
+      withMessage: accepted.withMessage === true,
+      commandId: accepted.commandId,
       since: now,
       overdue: false,
       delivery: 'pending',
     });
-  }
-  // A later request cannot take back an acceptance.
-  if (request.phase === 'stopping') return stop;
-  const waitUntil = latest(saved?.state === 'repeatable' ? saved.retryAt : undefined, retryAt);
-  if (!saved && waitUntil === undefined)
-    return request.phase === 'failed' ? stop : withRequest(stop, readyStop);
-  return withRequest(stop, {
-    phase: 'needs_recovery',
-    withMessage,
-    action: saved?.state === 'unanswered' ? 'check' : 'retry',
-    retryAt: waitUntil,
-  });
+  const waitUntil = latest(current?.state === 'repeatable' ? current.retryAt : undefined, retryAt);
+  if (waitUntil !== undefined || (current && !failed))
+    return withRequest(stop, {
+      phase: 'needs_recovery',
+      withMessage: !failed && current?.withMessage === true,
+      action: current?.state === 'unanswered' ? 'check' : 'retry',
+      retryAt: waitUntil,
+    });
+  if (current) return withRequest(stop, notDelivered(current));
+  return request.phase === 'failed' ? stop : withRequest(stop, readyStop);
 }
 
 /** A message has its own notice, so the response can be stopped as before. */
-function undelivered(withMessage: boolean): StopRequest {
+function notDelivered({ withMessage }: { readonly withMessage?: boolean }): StopRequest {
   return withMessage ? readyStop : { phase: 'failed' };
 }
 

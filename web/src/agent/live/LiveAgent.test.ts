@@ -23,6 +23,8 @@ const body = {
   expected_agent_revision: 10,
 } as const;
 
+const accepted = [{ state: 'accepted', commandId: 'cmd_stop' }] as const;
+
 function session() {
   const journal = agentTransportJournal(sessionStorage, 'alice', 'agt_1');
   journal.select(true);
@@ -136,20 +138,18 @@ describe('Stop', () => {
 
   it('survives a reload of the conversation and keeps its first moment', () => {
     const { agent } = open(ready());
-    agent.requestStop({ type: 'pressed', target })({
-      saved: { state: 'accepted', commandId: 'cmd_stop' },
-    });
-    const accepted = agent.snapshot().stop;
-    expect(accepted.phase).toBe('stopping');
+    agent.requestStop({ type: 'pressed', target })({ saved: accepted });
+    const waiting = agent.snapshot().stop;
+    expect(waiting.phase).toBe('stopping');
     vi.advanceTimersByTime(STOP_OVERDUE_MS - 1);
     agent.update({ status: 'loading' });
     const v2 = session();
     save(v2);
     v2.journal.acceptedControl('one', 'cmd_stop');
     agent.update({ ...ready({ activeRunId: undefined }, v2), historyLoading: true });
-    expect(agent.snapshot().stop).toBe(accepted);
+    expect(agent.snapshot().stop).toBe(waiting);
     agent.update(ready(running, v2));
-    expect(agent.snapshot().stop).toBe(accepted);
+    expect(agent.snapshot().stop).toBe(waiting);
     vi.advanceTimersByTime(1);
     expect(agent.snapshot().stop).toMatchObject({ phase: 'stopping', overdue: true });
   });
@@ -158,9 +158,7 @@ describe('Stop', () => {
     'is gone when a reload finds the response closed: %o',
     (history) => {
       const { agent } = open(ready());
-      agent.requestStop({ type: 'pressed', target })({
-        saved: { state: 'accepted', commandId: 'cmd_stop' },
-      });
+      agent.requestStop({ type: 'pressed', target })({ saved: accepted });
       agent.update({ status: 'loading' });
       const closed = { activeRunId: undefined, lastClosedResponse: running.responseBinding };
       agent.update({ ...ready(closed), ...history });
@@ -171,9 +169,7 @@ describe('Stop', () => {
   it('runs no clock for an Agent that is not open', () => {
     const { agent, close } = open(ready());
     const timers = vi.getTimerCount();
-    agent.requestStop({ type: 'pressed', target })({
-      saved: { state: 'accepted', commandId: 'cmd_stop' },
-    });
+    agent.requestStop({ type: 'pressed', target })({ saved: accepted });
     expect(vi.getTimerCount()).toBe(timers + 1);
     close();
     expect(vi.getTimerCount()).toBe(timers);
@@ -189,8 +185,8 @@ describe('Stop', () => {
     const second = agent.requestStop({ type: 'pressed', target });
     first({});
     expect(phase(agent)).toBe('sending');
-    second({ saved: { state: 'repeatable' } });
-    first({ saved: { state: 'accepted' } });
+    second({ saved: [{ state: 'repeatable' }] });
+    first({ saved: accepted });
     expect(phase(agent)).toBe('needs_recovery');
   });
 
@@ -211,7 +207,7 @@ describe('Stop', () => {
     expect(ended).toHaveBeenCalledOnce();
     expect(agent.running).toBeUndefined();
     expect(v2.journal.readControl()).toBeNull();
-    end({ saved: { state: 'repeatable' } });
+    end({ saved: [{ state: 'repeatable' }] });
     expect(agent.snapshot().stop).toEqual({ phase: 'unavailable', reason: 'idle' });
   });
 
@@ -223,7 +219,7 @@ describe('Stop', () => {
     agent.update(ready(running, v2));
     expect(phase(agent)).toBe('checking');
     agent.report({ type: 'delivery', target, commandId: 'cmd_stop', result: 'delivered' });
-    end({ saved: { state: 'accepted', commandId: 'cmd_stop' } });
+    end({ saved: accepted });
     expect(phase(agent)).toBe('stopping');
   });
 

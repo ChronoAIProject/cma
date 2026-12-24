@@ -55,8 +55,9 @@ it.each(['identity', 'get'])('aborts the sibling if the private %s read fails', 
     return new Promise(() => undefined);
   });
   const report = vi.fn();
+  const live = { report, undelivered: [] };
   const hook = renderHook(() =>
-    useControlStatus(h.session, target, ignoreIdentityChange, h.stop, report),
+    useControlStatus(h.session, target, ignoreIdentityChange, h.stop, live),
   );
   await advance();
   expect(authorize).toHaveBeenCalledTimes(1);
@@ -227,8 +228,9 @@ it('keeps routine Stop delivery quiet and ignores a late status for a finished t
   const completed = vi.spyOn(h.stop, 'completed');
   let binding: ConversationState['responseBinding'] = target;
   const report = vi.fn();
+  const live = { report, undelivered: [] };
   const hook = renderHook(() =>
-    useControlStatus(h.session, binding, ignoreIdentityChange, h.stop, report),
+    useControlStatus(h.session, binding, ignoreIdentityChange, h.stop, live),
   );
   await advance(250);
   expect(h.command).toHaveBeenCalledTimes(2);
@@ -296,8 +298,9 @@ it.each([
     if (fast) read.mockImplementationOnce(originalRead);
     read.mockRejectedValueOnce(new ApiError(status, 'Busy', undefined, undefined, retryAfter));
     const report = vi.fn();
+    const live = { report, undelivered: [] };
     const hook = renderHook(() =>
-      useControlStatus(h.session, target, ignoreIdentityChange, h.stop, report),
+      useControlStatus(h.session, target, ignoreIdentityChange, h.stop, live),
     );
     await advance(fast ? 250 : 0);
     const attempts = fast ? 2 : 1;

@@ -1,6 +1,6 @@
 import { startAction, type AgentActionOptions } from './actionOptions';
 import type { AgentResourceState } from './controllerTypes';
-import { sameResponse, savedStop, type StopAction, type StopContinuation } from './live';
+import { sameResponse, savedStops, type StopAction, type StopContinuation } from './live';
 import { runId } from './transport/runId';
 import { continueV2Stop, serverRetryAt, submitV2Control } from './transport/controls';
 import { backgrounded } from './transport/stopObservation';
@@ -124,7 +124,7 @@ export function useStopCommands({
                 signal,
               );
         end({
-          saved: savedStop(session.journal.saved, target),
+          saved: savedStops(session.journal.saved, target),
           retryAt: outcome.kind === 'waiting' ? outcome.retryAt : undefined,
         });
         return outcome.kind === 'over' ? 'over' : 'requested';
@@ -133,7 +133,7 @@ export function useStopCommands({
       const scope = `agent:${agentId}:interrupt:${target.turn}`;
       await client.interruptAgent(agentId, { idempotencyKey: keys.for(scope), signal });
       keys.settle(scope);
-      end({ saved: { state: 'accepted' } });
+      end({ saved: [{ state: 'accepted' }] });
       options.onHierarchyChange?.();
       if (!takeover) reload();
       return 'requested';
@@ -141,7 +141,7 @@ export function useStopCommands({
       // The response ended while its Stop was on the way. That is what was asked for.
       if (signal.aborted && !sameResponse(live.running, target)) return 'over';
       end({
-        saved: savedStop(session?.journal.saved, target),
+        saved: savedStops(session?.journal.saved, target),
         retryAt: serverRetryAt(error),
       });
       const explained = live.snapshot().stop.phase === 'needs_recovery';

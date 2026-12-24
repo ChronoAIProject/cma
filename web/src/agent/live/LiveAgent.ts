@@ -5,7 +5,7 @@ import type { AgentResourceState } from '../controllerTypes';
 import { readCooldown, rememberReadCooldown } from '../readCooldown';
 import type { ConversationState } from '../model';
 import { retainTerminalProjections } from '../transport/terminalTiming';
-import { savedStop, stopTarget } from './savedStop';
+import { savedStops, stopTarget } from './savedStop';
 import {
   changeStop,
   noStop,
@@ -29,7 +29,7 @@ export interface LiveAgentSnapshot {
 
 /** What is known when a request about Stop ends. */
 export interface StopEnd {
-  readonly saved?: SavedStop;
+  readonly saved?: readonly SavedStop[];
   /** The time the server named, if it did. */
   readonly retryAt?: number;
 }
@@ -91,6 +91,11 @@ export class LiveAgent {
     return this.facts.target;
   }
 
+  /** Accepted commands that are known not to have reached the running response. */
+  get undelivered(): readonly string[] {
+    return this.facts.undelivered;
+  }
+
   readonly report = (event: StopEvent) => {
     if (event.type === 'delivery') this.delivery = event;
     this.change(event);
@@ -139,7 +144,7 @@ export class LiveAgent {
       (before && sameResponse(known, target) && known?.responseId === target.responseId)
     )
       return;
-    this.change({ type: 'restored', target, saved: savedStop(v2?.journal.saved, target) });
+    this.change({ type: 'restored', target, saved: savedStops(v2?.journal.saved, target) });
     // These can arrive before the conversation says which response is running.
     if (this.request) this.change(this.request.event);
     if (this.delivery) this.change(this.delivery);

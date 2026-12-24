@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { useCallback, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { CmaClientProvider } from '../../api/context';
 import { watchCurrentAccount } from '../../auth/retryMetadata';
@@ -110,9 +110,15 @@ it.each(['alice', 'another-account'])(
     const account = watchCurrentAccount(runtime, provider, vi.fn());
     function View() {
       const [delivery, setDelivery] = useState<string>();
-      const report = useCallback((event: StopEvent) => {
-        if (event.type === 'delivery') setDelivery(event.result);
-      }, []);
+      const live = useMemo(
+        () => ({
+          report: (event: StopEvent) => {
+            if (event.type === 'delivery') setDelivery(event.result);
+          },
+          undelivered: [],
+        }),
+        [],
+      );
       useControlStatus(
         session,
         {
@@ -122,7 +128,7 @@ it.each(['alice', 'another-account'])(
         },
         changed,
         undefined,
-        report,
+        live,
       );
       return <output>{delivery}</output>;
     }

@@ -27,7 +27,7 @@ import { recoverPendingAgentAction } from './recoverPendingAction';
 import { runId } from './transport/runId';
 import * as interruption from './transport/interruption';
 import { serverRetryAt, SteeringNotSubmittedError, submitV2Control } from './transport/controls';
-import { savedStop } from './live';
+import { savedStops } from './live';
 import { useStopCommands } from './useStopCommands';
 export function useAgentActions({
   agentId,
@@ -168,7 +168,7 @@ export function useAgentActions({
       /** Only the first report counts. */
       const settleStop = (error?: unknown) =>
         endStop?.({
-          saved: savedStop(session?.journal.saved, stopping),
+          saved: savedStops(session?.journal.saved, stopping),
           retryAt: serverRetryAt(error),
         });
       let accepted = false;
@@ -189,10 +189,7 @@ export function useAgentActions({
         (currentContext.current === actionContext ||
           (paused?.dispatched() && currentContext.current?.scope === context.scope));
       const refuseSend = (error?: unknown) => {
-        if (
-          isCurrent() &&
-          currentContext.current?.scope === context.scope
-        )
+        if (isCurrent() && currentContext.current?.scope === context.scope)
           setActionError(
             error !== undefined && sameTarget(stateRef.current)
               ? errorMessage(error)

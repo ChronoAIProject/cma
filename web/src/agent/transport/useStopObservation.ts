@@ -1,6 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, type RefObject } from 'react';
 import type { AgentCommand, AgentResourceState } from '../controllerTypes';
-import { savedStop } from '../live/savedStop';
+import { savedStops } from '../live/savedStop';
 import type { LiveAgent } from '../live/LiveAgent';
 import type { ConversationState } from '../model';
 import type { AgentV2Session } from './client';
@@ -56,7 +56,7 @@ export function useStopObservation(
       }),
     [state],
   );
-  const { notice } = useControlStatus(session, binding, onIdentityChange, stop, live.report);
+  const { notice } = useControlStatus(session, binding, onIdentityChange, stop, live);
   useSavedStopCheck(live, session, onIdentityChange, pending === undefined);
   return { controlNotice: notice, stop };
 }
@@ -90,7 +90,7 @@ function useSavedStopCheck(
         }
       }
       if (!signal.aborted) unchecked.current = undefined;
-      end({ saved: savedStop(session.journal.saved, target), retryAt });
+      end({ saved: savedStops(session.journal.saved, target), retryAt });
     };
     void check();
     return () => controller.abort();

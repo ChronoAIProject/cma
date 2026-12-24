@@ -9,7 +9,9 @@ import { useResourceAuthority, resourceScopeId } from '../../data/resourceQuery'
 import type { ConversationState } from '../model';
 import { readWithIdentity } from './privateRead';
 import { backgrounded, type StopObservation } from './stopObservation';
-import type { StopEvent } from '../live/stop';
+import type { LiveAgent } from '../live/LiveAgent';
+import { savedStops } from '../live/savedStop';
+import { currentStop, type StopEvent } from '../live/stop';
 import type { SavedCommands } from './journal';
 
 type ControlEvidence =
@@ -20,11 +22,11 @@ type ControlEvidence =
 const failedDelivery = ({ status }: V2CommandStatus) =>
   status === 'failed' || status === 'cancelled';
 
-type RetainedAction = NonNullable<ReturnType<typeof retainedAction>>;
+type AcceptedAction = NonNullable<ReturnType<typeof acceptedAction>>;
 
 /** The Stop state explains a Stop. This notice is for everything that has no state there. */
 function notice(
-  { interruption, cancel }: RetainedAction,
+  { interruption, cancel }: AcceptedAction,
   command: V2CommandStatus | undefined,
 ): string | undefined {
   if (command === undefined)
@@ -38,7 +40,7 @@ function notice(
 
 function stopDelivery(
   command: V2CommandStatus,
-  { turnSequence }: RetainedAction,
+  { turnSequence }: AcceptedAction,
 ): Extract<StopEvent, { type: 'delivery' }>['result'] {
   if (failedDelivery(command)) return 'failed';
   return command.status === 'completed' &&
@@ -48,15 +50,18 @@ function stopDelivery(
     : 'pending';
 }
 
-function retainedAction(records: SavedCommands | undefined) {
+/** The accepted action of the latest turn. Of two that stop that turn, the current Stop. */
+function acceptedAction(records: SavedCommands | undefined, undelivered: readonly string[] = []) {
   const control = records?.readControl();
   const interruption = records?.interruption.read();
-  // A later turn's Stop/approval supersedes an older interruption receipt. Two
-  // cancellation requests for the same turn share the same runtime outcome.
-  if (
-    interruption?.receipt &&
-    (!control?.commandId || interruption.body.turn_sequence >= control.body.turn_sequence)
-  )
+  const turn = Math.max(
+    control?.commandId ? control.body.turn_sequence : 0,
+    interruption?.receipt ? interruption.body.turn_sequence : 0,
+  );
+  const accepted = savedStops(records, { turn: String(turn) }).filter(
+    ({ state }) => state === 'accepted',
+  );
+  if (interruption?.receipt && currentStop(accepted, undelivered)?.withMessage)
     return {
       commandId: interruption.receipt.controlId,
       key: interruption.key,
@@ -86,7 +91,7 @@ export function useControlStatus(
   binding: ConversationState['responseBinding'],
   onIdentityChange: (error: unknown) => boolean,
   stop?: StopObservation,
-  report?: (event: StopEvent) => void,
+  live?: Pick<LiveAgent, 'report' | 'undelivered'>,
 ) {
   const [result, setResult] = useState<{
     session: AgentV2Session;
@@ -94,9 +99,9 @@ export function useControlStatus(
     key?: string;
     text?: string;
   }>();
-  let action: ReturnType<typeof retainedAction>;
+  let action: ReturnType<typeof acceptedAction>;
   try {
-    action = retainedAction(session?.journal.saved);
+    action = acceptedAction(session?.journal.saved, live?.undelivered);
   } catch {
     // Mutation and observation paths clear views whose local epoch has expired.
   }
@@ -139,7 +144,7 @@ export function useControlStatus(
       async (signal, publish, evidence) => {
         let key: string | undefined;
         try {
-          const intent = retainedAction(session.journal);
+          const intent = acceptedAction(session.journal, live?.undelivered);
           if (intent?.commandId !== commandId || intent.key !== actionKey) return;
           key = intent.key;
           const target = intent.cancel ? { ...intent, journal: session.journal } : undefined;
@@ -174,7 +179,7 @@ export function useControlStatus(
           );
           await session.authorize(signal);
           signal.throwIfAborted();
-          const current = retainedAction(session.journal);
+          const current = acceptedAction(session.journal, live?.undelivered);
           if (
             current?.commandId !== commandId ||
             current.key !== intent.key ||
@@ -245,7 +250,7 @@ export function useControlStatus(
           onIdentityChange(evidence.error);
           return;
         }
-        const intent = retainedAction(session.journal);
+        const intent = acceptedAction(session.journal, live?.undelivered);
         if (
           intent?.commandId !== commandId ||
           intent.key !== actionKey ||
@@ -253,12 +258,14 @@ export function useControlStatus(
         )
           return;
         const observed = (result: Extract<StopEvent, { type: 'delivery' }>['result']) => {
+          const target = { turn: String(intent.turnSequence), responseId: intent.responseId };
           if (intent.cancel)
-            report?.({
+            live?.report({
               type: 'delivery',
-              target: { turn: String(intent.turnSequence), responseId: intent.responseId },
+              target,
               commandId,
               result,
+              saved: savedStops(session.journal, target),
             });
         };
         if (evidence.kind === 'unavailable') {
@@ -294,7 +301,7 @@ export function useControlStatus(
     commandId,
     actionKey,
     onIdentityChange,
-    report,
+    live,
     stop,
     readRuntime,
     authorityContext.epoch,

@@ -1,6 +1,6 @@
 export { LiveAgent, type LiveAgentSnapshot, type StopEnd } from './LiveAgent';
 export { LiveAgentContext, useLiveAgent, useSelectedAgent } from './useLiveAgent';
-export { savedStop } from './savedStop';
+export { savedStops } from './savedStop';
 export {
   readyStop,
   sameResponse,

@@ -580,7 +580,42 @@ const situations: Record<string, Situation> = {
       ...canStop,
       status: ['The current task could not be stopped. Your new message is saved.', 'Working'],
     },
-    presses: { 'Stop response': ['read the response', 'stop, key-2, revision 10'] },
+    presses: {
+      'Stop response': ['read the response', 'stop, key-2, revision 10', 'read the delivery'],
+    },
+  },
+  'a message interrupts the response after a Stop was not delivered': {
+    arrange: async (stage) => {
+      server.deliveryFailed(stage.h);
+      await stage.press();
+      server.stillDelivering(stage.h);
+      await stage.chooseInterrupt('Do this first');
+      await stage.press('Interrupt with message');
+    },
+    sees: stopping,
+  },
+  'a Stop is accepted after a message was not delivered': {
+    arrange: async (stage) => {
+      server.deliveryFailed(stage.h);
+      await stage.chooseInterrupt('Do this first');
+      await stage.press('Interrupt with message');
+      server.stillDelivering(stage.h);
+      await stage.press();
+    },
+    sees: stopping,
+  },
+  'neither a message nor the Stop after it was delivered': {
+    arrange: async (stage) => {
+      server.deliveryFailed(stage.h);
+      await stage.chooseInterrupt('Do this first');
+      await stage.press('Interrupt with message');
+      await stage.press();
+    },
+    sees: {
+      ...canStop,
+      actions: ['Check status'],
+      status: ['The Stop request could not be delivered.'],
+    },
   },
   'a message that interrupts the response was not answered': {
     arrange: async (stage) => {

@@ -16,19 +16,20 @@ export function pendingRecoveryKind(session: AgentV2Session | undefined): 'inter
     : 'send';
 }
 
-/** The response an unanswered Stop or interrupting message is about. */
-export function pendingStopTarget({ journal }: AgentV2Session): StopTarget | undefined {
+/** The unanswered Stop, or the unanswered message that interrupts a response. */
+export function pendingStop({
+  journal,
+}: AgentV2Session): { readonly target: StopTarget; readonly withMessage: boolean } | undefined {
   const control = journal.readControl();
   const interruption = journal.interruption.read();
-  const pending =
-    control?.commandId === null && control.body.command.type === 'cancel'
-      ? control
-      : interruption?.receipt === null
-        ? interruption
-        : undefined;
-  return pending
-    ? { turn: String(pending.body.turn_sequence), responseId: pending.responseId }
-    : undefined;
+  const plain = control?.commandId === null && control.body.command.type === 'cancel';
+  const pending = plain ? control : interruption?.receipt === null ? interruption : undefined;
+  return (
+    pending && {
+      target: { turn: String(pending.body.turn_sequence), responseId: pending.responseId },
+      withMessage: !plain,
+    }
+  );
 }
 
 export async function recoverPendingV2Action(

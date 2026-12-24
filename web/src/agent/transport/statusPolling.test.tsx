@@ -479,8 +479,9 @@ it('does not retry a control with the wrong target or hide its error', async () 
   retainControl(h);
   h.command.mockImplementation(async () => json(commandStatus(null, 2)));
   const report = vi.fn();
+  const live = { report, undelivered: [] };
   const hook = renderHook(() =>
-    useControlStatus(h.session, undefined, unchangedIdentity, undefined, report),
+    useControlStatus(h.session, undefined, unchangedIdentity, undefined, live),
   );
   await advance(60000);
   expect(h.command).toHaveBeenCalledTimes(1);
@@ -489,6 +490,7 @@ it('does not retry a control with the wrong target or hide its error', async () 
     target: { turn: '1', responseId: 'resp_1' },
     commandId: 'cmd_control',
     result: 'unreadable',
+    saved: [{ state: 'accepted', commandId: 'cmd_control', revision: 10 }],
   });
   hook.unmount();
 });

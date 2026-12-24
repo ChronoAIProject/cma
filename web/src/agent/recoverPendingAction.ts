@@ -1,9 +1,9 @@
 import { requireInputAvailability, startAction, type AgentActionOptions } from './actionOptions';
-import { savedStop, type StopEnd } from './live';
+import { savedStops, type StopEnd, type StopTarget } from './live';
 import { serverRetryAt } from './transport/controls';
 import {
   pendingRecoveryKind,
-  pendingStopTarget,
+  pendingStop,
   recoverPendingV2Action,
 } from './transport/recoverPending';
 import { stopUnconfirmedNotice } from './transport/stopOutcome';
@@ -70,6 +70,7 @@ export async function recoverPendingAgentAction({
   );
   resetInitialSend();
   let endStop: ((end: StopEnd) => void) | undefined;
+  let target: StopTarget | undefined;
   try {
     if (current.status === 'ready' && current.detail.status === 'starting')
       await requireInputAvailability(verifyInput, controller.signal, v2, legacy, 'required');
@@ -84,11 +85,12 @@ export async function recoverPendingAgentAction({
     }
     const kind = pendingRecoveryKind(v2);
     actionKindRef.current = kind;
-    const target = pendingStopTarget(v2);
+    const stop = pendingStop(v2);
+    target = stop?.target;
     const end =
-      target &&
+      stop &&
       live.requestStop(
-        { type: 'continued', target, action: 'retry' },
+        { type: 'continued', ...stop, action: 'retry' },
         kind === 'interrupt'
           ? () => {
               controller.abort();
@@ -96,7 +98,7 @@ export async function recoverPendingAgentAction({
             }
           : undefined,
       );
-    endStop = (known) => end?.({ saved: savedStop(v2.journal.saved, target), ...known });
+    endStop = (known) => end?.({ saved: savedStops(v2.journal.saved, target), ...known });
     const { control, input } = await recoverPendingV2Action(v2, controller.signal, canSpend);
     const retryAt = control.kind === 'waiting' ? control.retryAt : undefined;
     endStop({ retryAt });
