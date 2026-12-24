@@ -463,6 +463,40 @@ async fn followups_skip_active_turn_across_pages_and_resume_on_handoff_or_comple
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn interruption_pair_after_an_accepted_stop_is_admitted_and_precedes_a_waiting_message() {
+    let (client, name) = database("interruption_after_stop").await;
+    let (store, agent, control, source) = composed(&name, &client).await;
+    let parent = store.get_sandbox(&agent.sandbox_id).await.unwrap().unwrap();
+    let mut waiting = live_request(&agent, &parent, "waiting");
+    waiting.queue_capacity = 8;
+    record(store.reserve_command(waiting).await.unwrap());
+    let mut stop = control.clone();
+    stop.command.envelope.command_id = AgentCommandId::generate();
+    stop.command.key_sha256 = command_key_digest("stop-before-message").unwrap();
+    let stopped = store.reserve_targeted_control(stop).await.unwrap();
+    let accepted = store
+        .reserve_interrupting_message(pair(control))
+        .await
+        .unwrap();
+    assert_eq!(stopped.record.receipt.agent_order, 3);
+    assert_eq!(accepted.control.record.receipt.agent_order, 4);
+    assert_eq!(accepted.message.receipt.agent_order, 5);
+    let ready = finish(&store, &agent, &source).await;
+    let next = store
+        .claim_next_command(claim_request(
+            &ready,
+            "after-stop",
+            &layer2_core::now_rfc3339(),
+        ))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(next.receipt, accepted.message.receipt);
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn interruption_replacement_gets_its_own_turn_before_older_queued_messages() {
     let (client, name) = database("interruption_priority").await;
     let (store, agent, control, source) = composed(&name, &client).await;

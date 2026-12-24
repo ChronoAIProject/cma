@@ -21,7 +21,9 @@ use layer2_core::{
 };
 use serde_json::{json, Value};
 
-use super::super::controls::fixtures::{call, context, fixture, intent, Fixture, SOURCE};
+use super::super::controls::fixtures::{
+    call, context, fixture, intent, Fixture, PATH as CONTROLS, SOURCE,
+};
 const PATH: &str = "/api/v2/agents/agt_fixture/responses/resp_control_source/interrupt";
 
 struct Runtime(Arc<Mutex<Vec<ConversationInput>>>);
@@ -117,6 +119,21 @@ async fn claim(f: &Fixture) -> Option<AdmittedAgentCommand> {
         })
         .await
         .unwrap()
+}
+
+fn command_id(status: &Value) -> AgentCommandId {
+    AgentCommandId(status["receipt"]["command_id"].as_str().unwrap().into())
+}
+
+async fn run_next(f: &Fixture, operations: &AgentOperationService) -> AgentCommandId {
+    let next = claim(f).await.unwrap();
+    operations
+        .execute_claimed_command(&context("owner-a").caller, &next)
+        .await
+        .unwrap();
+    let id = next.receipt.envelope.command_id;
+    f.store.reconcile_command(&id).await.unwrap();
+    id
 }
 
 async fn end(f: &Fixture, reason: TurnStopReason) {
@@ -267,6 +284,89 @@ async fn interrupt_stops_original_then_starts_distinct_message_before_preserved_
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
     assert_eq!(conflict["error"]["code"], "agent_command_key_conflict");
+}
+
+/// Stop and a message that interrupts are two buttons of one page. A person can press the first
+/// and then the second while the same response is still running.
+#[tokio::test]
+async fn interrupt_after_an_accepted_stop_starts_its_message_once_before_a_waiting_one() {
+    for delivered in [false, true] {
+        let f = fixture(true).await;
+        let waiting = reserve(&f, "waiting").await.receipt.envelope.command_id;
+        let writes = Arc::new(Mutex::new(Vec::new()));
+        let operations =
+            AgentOperationService::new(f.store.clone(), Arc::new(Runtime(writes.clone())));
+
+        let stop = intent(&f, json!({"type":"cancel"})).await;
+        let (status, stopped) = call(
+            &f.router,
+            Method::POST,
+            CONTROLS,
+            "owner-a",
+            Some("stop"),
+            Some(stop),
+        )
+        .await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{stopped}");
+        let stop = command_id(&stopped["control"]);
+        if delivered {
+            assert_eq!(run_next(&f, &operations).await, stop);
+        }
+
+        let request = body(&f).await;
+        let mut pairs = vec![];
+        for _ in 0..2 {
+            let (status, pair) = call(
+                &f.router,
+                Method::POST,
+                PATH,
+                "owner-a",
+                Some("interrupt"),
+                Some(request.clone()),
+            )
+            .await;
+            assert_eq!(status, StatusCode::ACCEPTED, "{pair}");
+            pairs.push((command_id(&pair["control"]), command_id(&pair["response"])));
+        }
+        assert_eq!(pairs[0], pairs[1], "the same key names the same pair");
+        let (cancel, message) = pairs.remove(0);
+        assert_ne!(cancel, stop);
+
+        if !delivered {
+            assert_eq!(run_next(&f, &operations).await, stop);
+        }
+        assert_eq!(run_next(&f, &operations).await, cancel);
+        assert!(claim(&f).await.is_none(), "the response has not ended");
+        end(&f, TurnStopReason::Cancelled).await;
+        f.store
+            .reconcile_command(&AgentCommandId(SOURCE.into()))
+            .await
+            .unwrap();
+        assert_eq!(run_next(&f, &operations).await, message);
+        end(&f, TurnStopReason::EndTurn).await;
+        assert_eq!(run_next(&f, &operations).await, waiting);
+
+        let written = writes.lock().unwrap();
+        let prompts: Vec<_> = written
+            .iter()
+            .filter_map(|input| match input {
+                ConversationInput::RecoverablePrompt { content, .. } => {
+                    Some(serde_json::to_value(content).unwrap()[0]["text"].clone())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(prompts, [request["text"].clone(), json!("waiting")]);
+        assert!(matches!(
+            written.as_slice(),
+            [
+                ConversationInput::Cancel,
+                ConversationInput::Cancel,
+                ConversationInput::RecoverablePrompt { .. },
+                ConversationInput::RecoverablePrompt { .. }
+            ]
+        ));
+    }
 }
 
 #[tokio::test]
