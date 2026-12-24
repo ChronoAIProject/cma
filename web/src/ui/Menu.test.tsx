@@ -46,7 +46,7 @@ it('returns focus immediately and refuses actions while its exit frame fades', a
   const { rerender } = render(<Menu {...props} open />);
   const item = screen.getByRole('menuitem', { name: 'Pause' });
   const menu = screen.getByRole('menu');
-  const overlay = menu.closest<HTMLElement>('.react-aria-Popover')!;
+  const overlay = menu.closest<HTMLElement>('[data-trigger="MenuTrigger"]')!;
   const finish = holdOverlayExit(overlay);
   expect(item).toHaveFocus();
   rerender(<Menu {...props} open={false} />);
@@ -70,7 +70,7 @@ it('reopens the same menu without a stale exit removing it or resetting placemen
   };
   const { rerender } = render(<Menu {...props} open />);
   const menu = screen.getByRole('menu');
-  const overlay = menu.closest<HTMLElement>('.react-aria-Popover')!;
+  const overlay = menu.closest<HTMLElement>('[data-trigger="MenuTrigger"]')!;
   const finish = holdOverlayExit(overlay);
   const top = overlay.style.top;
   rerender(<Menu {...props} open={false} />);
@@ -121,7 +121,7 @@ it('makes a portalled menu inert when its enclosing surface begins to exit', () 
   fireEvent.click(item);
   expect(select).not.toHaveBeenCalled();
   act(() => vi.advanceTimersByTime(200));
-  expect(document.querySelector('.react-aria-Popover')).toBeNull();
+  expect(item).not.toBeInTheDocument();
 });
 
 it('draws a navigation row as a real link that leaves modified clicks to the browser', async () => {
