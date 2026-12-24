@@ -7,7 +7,8 @@ import { CmaClientProvider } from '../../api/context';
 import { binding, harness, item, json, page } from './controller.fixture';
 import { controlReceipt, observation } from './controls.fixture';
 import { recoverV2Control } from './controls';
-import { agentTransportJournal } from './journal';
+import { IdentityChangedError } from './identity';
+import { agentTransportJournal, clearAgentTransport } from './journal';
 
 type Harness = ReturnType<typeof harness>;
 
@@ -165,6 +166,83 @@ it('never submits from "Check status", and offers a new try once the Stop is not
   expect(stopping()).toBe(true);
   view.unmount();
 });
+
+describe('an accepted Stop whose account check fails, with receipt lookup turned off', () => {
+  async function acceptedWithoutIdentity() {
+    const h = active();
+    h.controlLookup.mockImplementation(async () => absent());
+    h.control.mockImplementationOnce(async (responseId, init) => {
+      h.currentUser.mockRejectedValueOnce(new TypeError('identity offline'));
+      return json(controlReceipt(responseId, JSON.parse(String(init?.body))), 202);
+    });
+    const view = surface(h);
+    await waitFor(() => expect(h.streaming).toBe(true));
+    const stop = await screen.findByRole('button', { name: 'Stop response' });
+    await act(async () => fireEvent.click(stop));
+    await waitFor(() => expect(recovery()).toHaveTextContent('Check status'));
+    expect(stopping()).toBe(false);
+    expect(h.control).toHaveBeenCalledOnce();
+    return { h, view };
+  }
+
+  it('shows the kept acceptance after the next account check', async () => {
+    const { h, view } = await acceptedWithoutIdentity();
+    await press();
+    expect(stopping()).toBe(true);
+    expect(recovery()).toBeNull();
+    expect(h.control).toHaveBeenCalledOnce();
+    view.unmount();
+  });
+
+  it('shows the kept acceptance after a reload, without a press', async () => {
+    const { h, view } = await acceptedWithoutIdentity();
+    view.unmount();
+    const reopened = surface(h);
+    await waitFor(() => expect(stopping()).toBe(true));
+    expect(recovery()).toBeNull();
+    expect(h.control).toHaveBeenCalledOnce();
+    reopened.unmount();
+  });
+
+  it('repeats the same request when the browser could not keep the acceptance', async () => {
+    const write = Storage.prototype.setItem;
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key, value) {
+      if (value.includes('"phase":"accepted"'))
+        throw new DOMException('Full', 'QuotaExceededError');
+      write.call(this, key, value);
+    });
+    const { h, view } = await acceptedWithoutIdentity();
+    await press();
+    expect(h.control).toHaveBeenCalledOnce();
+    expect(recovery()).toHaveTextContent('Try stopping again');
+    await press();
+    expect(h.control).toHaveBeenCalledTimes(2);
+    expect(posts(h)[1]).toEqual(posts(h)[0]);
+    expect(stopping()).toBe(true);
+    view.unmount();
+  });
+});
+
+it.each(['the account changed on the server', 'this tab signed out'] as const)(
+  'keeps nothing for the previous owner when %s during the request',
+  async (change) => {
+    const h = active();
+    saveStop('pending');
+    const session = (await h.client.agentTransport!.open('agt_1'))!;
+    h.control.mockImplementationOnce(async (responseId, init) => {
+      if (change === 'this tab signed out') clearAgentTransport(sessionStorage);
+      else h.currentUser.mockResolvedValue('bob');
+      return json(controlReceipt(responseId, JSON.parse(String(init?.body))), 202);
+    });
+    await expect(recoverV2Control(session, new AbortController().signal)).rejects.toBeInstanceOf(
+      IdentityChangedError,
+    );
+    expect(h.control).toHaveBeenCalledOnce();
+    expect(JSON.stringify(Object.entries(sessionStorage))).not.toMatch(
+      /alice|cmd_control|original/,
+    );
+  },
+);
 
 it('sends the same request from a duplicated tab', async () => {
   const h = active();

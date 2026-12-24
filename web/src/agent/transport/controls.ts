@@ -231,16 +231,20 @@ function acceptStop(
   return { kind: 'accepted', control: { receipt: { command_id: commandId } } };
 }
 
-/** Look for the server's acceptance. The caller has just verified the account. */
+/** Find the acceptance in storage or on the server. The caller has just verified the account. */
 async function confirmStop(
   session: AgentV2Session,
   intent: ControlRecord,
   recovery: Pick<RequestRecovery, 'signal' | 'timeoutMs'>,
 ): Promise<StopOutcome> {
+  const saved = session.journal.readStopRecovery(intent);
+  if (saved?.phase === 'accepted') return acceptStop(session, intent, saved.commandId);
   const receipt = await lookupStopReceipt(session, intent, recovery);
   if (!receipt) return { kind: 'unconfirmed' };
+  const commandId = receipt.control.receipt.command_id;
+  session.journal.keepStopReceipt(intent, commandId);
   await session.authorizeCancel(recovery.signal);
-  return acceptStop(session, intent, receipt.control.receipt.command_id);
+  return acceptStop(session, intent, commandId);
 }
 
 /**
@@ -445,6 +449,8 @@ async function sendStop(
     throw error;
   }
   finish?.();
+  // Keep the receipt first. A failed account check then costs only its display.
+  session.journal.keepStopReceipt(intent, commandId);
   await recovery.retry(() => session.authorizeCancel(recovery.signal));
   recovery.checkDeadline();
   return acceptStop(session, intent, commandId);

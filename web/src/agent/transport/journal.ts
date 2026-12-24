@@ -92,11 +92,19 @@ export function readRetainedPromptIntent(storage: BrowserStorage, user: string, 
     .read();
 }
 
-interface StopRecovery {
-  readonly sourceCommandId?: string;
-  readonly phase: 'pending' | 'sending' | 'refused';
-  readonly retryAt?: number;
-}
+type StopRecovery =
+  | {
+      readonly phase: 'pending' | 'sending' | 'refused';
+      readonly sourceCommandId?: string;
+      readonly retryAt?: number;
+    }
+  /** The server's receipt, kept but not shown until this account is verified again. */
+  | {
+      readonly phase: 'accepted';
+      readonly commandId: string;
+      readonly sourceCommandId?: undefined;
+      readonly retryAt?: undefined;
+    };
 
 const liveStopDispatches = new Set<string>();
 
@@ -314,6 +322,19 @@ export class AgentTransportJournal {
   }
 
   /**
+   * Keep a receipt as soon as the server gives it. `readControl` still reports the
+   * request as unconfirmed, so nobody sees the result before the account is verified.
+   */
+  keepStopReceipt(control: ControlRecord, commandId: string): void {
+    if (!this.retainsStop(control)) return;
+    try {
+      this.writeStopRecovery(control, { phase: 'accepted', commandId });
+    } catch {
+      // Without storage the receipt stays on the server, under the same key.
+    }
+  }
+
+  /**
    * No acceptance was found, so a press may send the same key and body again. The
    * server returns the first receipt for a key it already has. False while this tab
    * is still sending the request.
@@ -329,7 +350,7 @@ export class AgentTransportJournal {
   /** The one next step for a saved Stop. */
   stopStep(control: ControlRecord): StopStep {
     const saved = this.readStopRecovery(control);
-    if (saved?.phase === 'sending') return { action: 'check' };
+    if (saved?.phase === 'sending' || saved?.phase === 'accepted') return { action: 'check' };
     const retryAt = saved?.retryAt ?? 0;
     return retryAt > Date.now() ? { action: 'send', retryAt } : { action: 'send' };
   }
@@ -340,9 +361,11 @@ export class AgentTransportJournal {
     const raw = this.storage.getItem(this.stopRequestKey(control));
     if (raw === null) return;
     const data = JSON.parse(raw) as Partial<
-      Record<'phase' | 'sourceCommandId' | 'retryAt', unknown>
+      Record<'phase' | 'commandId' | 'sourceCommandId' | 'retryAt', unknown>
     > | null;
     const phase = typeof data?.phase === 'string' ? data.phase.trimEnd() : '';
+    if (phase === 'accepted' && typeof data?.commandId === 'string' && data.commandId.trim())
+      return { phase, commandId: data.commandId };
     if (
       !data ||
       !['pending', 'sending', 'refused', 'conflict', 'retry', 'reconciled'].includes(phase) ||
@@ -361,8 +384,12 @@ export class AgentTransportJournal {
   private writeStopRecovery(control: ControlRecord, recovery: StopRecovery): void {
     this.storage.setItem(
       this.stopRequestKey(control),
-      // Leave enough room before dispatch to persist a Retry-After even at quota.
-      JSON.stringify({ ...recovery, retryAt: String(recovery.retryAt ?? 0).padStart(16, '0') }),
+      JSON.stringify(
+        recovery.phase === 'accepted'
+          ? recovery
+          : // Leave enough room before dispatch to persist a Retry-After even at quota.
+            { ...recovery, retryAt: String(recovery.retryAt ?? 0).padStart(16, '0') },
+      ),
     );
   }
 
