@@ -39,8 +39,6 @@ export interface PreparationOwner {
   readonly connection: () => Connection | undefined;
   /** The page's own number for the account and its rights. */
   readonly epoch: () => number;
-  /** Starts together with other reads that share the check of the account. */
-  readonly soon: (start: () => void) => void;
   /** Completes the conversation that is held. The account is checked before anything is shown. */
   readonly complete: (signal: AbortSignal, onChecked: () => void) => Promise<void>;
   /** Ends everything if another account has answered. */
@@ -86,7 +84,7 @@ export class Preparation {
     if (active) {
       // A second preparation has nothing to do with what the first one has shown.
       this.show({ active });
-      this.owner.soon(() => this.view.active && this.progress.request());
+      this.progress.request();
     } else {
       this.show({ ...this.view, active });
       this.progress.clear();
