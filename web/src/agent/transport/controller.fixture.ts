@@ -64,6 +64,7 @@ export function queuedPage(text = 'Cancel this waiting message', revision = 7) {
 }
 export function harness(storage: Storage = sessionStorage, recovery?: RecoveryPolicy) {
   let stream: ReadableStreamDefaultController<Uint8Array> | undefined;
+  let streamAfter = 0;
   const post = vi.fn<(init?: RequestInit) => Promise<Response>>().mockResolvedValue(accepted());
   const inputReceipt = vi.fn<(init?: RequestInit) => Promise<Response>>(async () => json(null));
   const snapshot = vi
@@ -155,7 +156,9 @@ export function harness(storage: Storage = sessionStorage, recovery?: RecoveryPo
     if (target) return init?.method === 'POST' ? control(target[1]!, init) : observe(target[1]!);
     if (url.startsWith('/api/v2/agents/agt_1/events/snapshot')) return snapshot(url);
     if (url === '/api/v2/agents/agt_1/events/head') return head();
-    if (url.startsWith('/api/v2/agents/agt_1/events?'))
+    if (url.startsWith('/api/v2/agents/agt_1/events?')) {
+      const after = new URL(url, 'https://cma.test').searchParams.get('after_cursor');
+      streamAfter = Number(after?.split('.').at(-1) ?? 0);
       return new Response(
         new ReadableStream({
           start(controller) {
@@ -165,6 +168,7 @@ export function harness(storage: Storage = sessionStorage, recovery?: RecoveryPo
         }),
         { headers: { 'content-type': 'text/event-stream' } },
       );
+    }
     if (url === '/api/v2/agents/agt_1/responses/receipt' || url === '/api/v1/agui/run/receipt')
       return inputReceipt(init);
     if (url === '/api/v2/agents/agt_1/responses') return post(init);
@@ -241,6 +245,9 @@ export function harness(storage: Storage = sessionStorage, recovery?: RecoveryPo
       response_binding: unknown = null,
       messageCommandId?: string,
     ) {
+      // The stream carries only what comes after the position that it was asked for.
+      if (sequence <= streamAfter)
+        throw new Error(`The stream starts after ${streamAfter}, so it cannot bring ${sequence}.`);
       emit(
         'cma.agent.event',
         {
