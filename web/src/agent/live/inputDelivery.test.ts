@@ -9,7 +9,6 @@ import {
   savedInput,
   type Input,
   type InputEvent,
-  type InputMessage,
   type MessageRequest,
   type ShownMessage,
 } from './input';
@@ -223,8 +222,8 @@ describe('what an answer proves', () => {
   );
 
   it.each([
-    ['admission_paused', 'CMA has paused new work at the moment.'],
-    ['session_capacity_unavailable', 'CMA is full at the moment.'],
+    ['admission_paused', 'CMA has paused new work. Work that is already running continues.'],
+    ['session_capacity_unavailable', 'Too many Agents are working at the same time.'],
     ['sandbox_capacity_unavailable', 'Sandbox capacity is temporarily full.'],
   ])('%s is no failure: the message was not sent and can be sent later', async (code, text) => {
     const page = openPage();

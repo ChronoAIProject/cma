@@ -17,11 +17,12 @@ it('uses the supplied retry deadline for a request throttle, not for a full allo
   expect(limitMessage(new ApiError(503, 'detail', 'sandbox_capacity_unavailable'))).toMatch(
     /Sandbox capacity is temporarily full/,
   );
-  expect(limitMessage(new ApiError(503, 'detail', 'session_capacity_unavailable'), 0)).toMatch(
-    /^CMA is full at the moment\. Try again after /,
+  const working = new ApiError(503, 'detail', 'session_capacity_unavailable', undefined, 60_000);
+  expect(limitMessage(working)).toMatch(
+    /^Too many Agents are working at the same time\. Try again after .*12:01:00.*UTC\.$/,
   );
   expect(limitMessage(new ApiError(503, 'detail', 'admission_paused'))).toBe(
-    'CMA has paused new work at the moment. Wait a moment, then try again.',
+    'CMA has paused new work. Work that is already running continues. Wait a moment, then try again.',
   );
 });
 
