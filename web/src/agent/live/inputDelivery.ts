@@ -36,6 +36,8 @@ export interface InputServer {
 
 export interface InputOwner {
   readonly state: () => Input;
+  /** Takes a press and says whether it starts a request. The caller sends only then. */
+  readonly request: (press: InputPress) => boolean;
   readonly report: (event: InputEvent) => void;
   /** The sign-in that this browser knows about now. */
   readonly signIn: () => string;
@@ -43,16 +45,17 @@ export interface InputOwner {
   readonly restore: (text: string) => boolean;
 }
 
+export type InputPress = Extract<InputEvent, { type: 'pressed' | 'asked' }>;
 type Pressed = Omit<Extract<InputEvent, { type: 'pressed' }>, 'type'>;
 
 export async function sendMessage(owner: InputOwner, server: InputServer, pressed: Pressed) {
-  if (!took(owner, { type: 'pressed', ...pressed })) return;
+  if (!owner.request({ type: 'pressed', ...pressed })) return;
   await submit(owner, server, pressed.id, 'none');
 }
 
 /** For a person. Sends the same request again, but only if the first one never arrived. */
 export async function continueMessage(owner: InputOwner, server: InputServer, id: string) {
-  if (!took(owner, { type: 'asked', id })) return;
+  if (!owner.request({ type: 'asked', id })) return;
   const message = inPhase(owner, id, 'checking');
   if (!message) return;
   try {
@@ -79,7 +82,7 @@ export async function continueMessage(owner: InputOwner, server: InputServer, id
 /** Without a person. It only asks, so that opening a page never sends anything. */
 export async function checkMessage(owner: InputOwner, server: InputServer, id: string) {
   if (!server.find) return;
-  if (!took(owner, { type: 'asked', id, automatic: true })) return;
+  if (!owner.request({ type: 'asked', id, automatic: true })) return;
   const message = inPhase(owner, id, 'checking');
   if (!message) return;
   let result: MessageResult;
@@ -90,13 +93,6 @@ export async function checkMessage(owner: InputOwner, server: InputServer, id: s
     result = await unanswered(error, server);
   }
   owner.report({ type: 'answered', id, result });
-}
-
-/** A press that the state does not allow now sends nothing. */
-function took(owner: InputOwner, event: InputEvent) {
-  const before = owner.state();
-  owner.report(event);
-  return owner.state() !== before;
 }
 
 function inPhase({ state }: InputOwner, id: string, phase: 'sending' | 'checking') {

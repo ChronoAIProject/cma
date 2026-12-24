@@ -327,21 +327,32 @@ function afterAnswer(
 }
 
 /** The recorded message that this one became, if the conversation shows it already. */
-function shownAs(input: Input, { id, text, from, delivery }: InputMessage) {
+function shownAs(input: Input, { text, request, from, delivery }: InputMessage) {
   if (delivery.phase === 'accepted')
     return input.conversation.find(({ commandId }) => commandId === delivery.commandId);
-  // Its command is not known, so its place and its text have to tell. They cannot if another
-  // message with the same text has no known command either: one of the two would vanish.
-  if (!uncertain(delivery) || !from) return;
-  const twin = input.messages.some(
-    (row) =>
-      row.id !== id && row.text === text && (onItsWay(row.delivery) || uncertain(row.delivery)),
+  // Two people or two tabs can send the same text, so only a command proves which message it is.
+  // An interruption cannot be looked up. The server runs it right after the response that it
+  // stopped, so it is the next message or it is not there.
+  if (!uncertain(delivery) || request?.kind !== 'interrupt' || !from) return;
+  const next = input.conversation.find(({ sequence }) => sequence > from.after);
+  return next?.text === text && !attributed(input, next.commandId) ? next : undefined;
+}
+
+/**
+ * Unconfirmed messages whose text just came into the conversation. Asking the server about them
+ * gives the command, which settles the right one.
+ */
+export function perhapsShown(before: Input, after: Input): readonly string[] {
+  if (before.conversation === after.conversation) return [];
+  const known = new Set(before.conversation.map(({ sequence }) => sequence));
+  const added = after.conversation.filter(
+    (row) => !known.has(row.sequence) && !attributed(after, row.commandId),
   );
-  if (twin) return;
-  return input.conversation.find(
-    (shown) =>
-      shown.sequence > from.after && shown.text === text && !attributed(input, shown.commandId),
-  );
+  return after.messages
+    .filter(({ delivery, text }) => {
+      return delivery.phase === 'unconfirmed' && added.some((row) => row.text === text);
+    })
+    .map(({ id }) => id);
 }
 
 /** Whether this tab knows which of its own messages the command is. */

@@ -33,11 +33,17 @@ const lost = () => new TransportError('The connection was closed');
 function openPage(saved?: Input, signIn = () => 'sign-in-1') {
   let input = saved ? restoredInput(JSON.parse(JSON.stringify(savedInput(saved)))) : noInput;
   let box = '';
+  const report = (event: InputEvent) => {
+    input = changeInput(input, event, Date.now());
+  };
   const owner = {
     state: () => input,
-    report: (event: InputEvent) => {
-      input = changeInput(input, event, Date.now());
+    request: (press: InputEvent) => {
+      const before = input;
+      report(press);
+      return input !== before;
     },
+    report,
     signIn,
     restore: (text: string) => {
       if (box) return false;
@@ -353,7 +359,8 @@ describe('a new sign-in between two attempts', () => {
     await runWithoutAnswer(tab);
     await continueMessage(tab.page.owner, tab.server, 'key-1');
     expect(tab.service.received()).toEqual(['Hello (running)']);
-    expect(tab.page.owner.state().messages).toEqual([]);
+    expect(tab.page.view().status).toBe('Not confirmed');
+    expect(tab.page.view().text).toContain('The conversation has other messages since then.');
   });
 
   it('sends again if the new sign-in ended the first copy before it started', async () => {

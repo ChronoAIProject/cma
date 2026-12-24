@@ -4,6 +4,7 @@ import {
   composer,
   messageView,
   noInput,
+  perhapsShown,
   repeatable,
   restoredInput,
   savedInput,
@@ -120,15 +121,10 @@ const table: Record<string, { event: InputEvent; to: Partial<Record<Phase, Phase
     event: shown(11, 'Hello, edited', 'cmd-1'),
     to: { accepted: 'gone' },
   },
-  'the conversation shows its text after the press': {
+  'the conversation shows the same text of another command': {
     event: shown(11, 'Hello', 'cmd-9'),
-    to: { unconfirmed: 'gone', unknown: 'gone', 'unknown, in the box': 'gone' },
-  },
-  'the conversation showed its text before the press': {
-    event: shown(10, 'Hello', 'cmd-9'),
     to: {},
   },
-  'the conversation shows another text': { event: shown(11, 'Other', 'cmd-9'), to: {} },
   'the waiting message was removed': {
     event: { type: 'ended', commandId: 'cmd-1', text: 'Hello', outcome: 'removed' },
     to: { accepted: 'gone' },
@@ -263,9 +259,56 @@ describe('sending the same request again', () => {
   });
 });
 
-it('does not settle one of two equal messages by the text of the other', () => {
-  const twins = having(phases.unconfirmed, { ...phases.unconfirmed, id: 'key-2' });
-  expect(change(twins, shown(11, 'Hello', 'cmd-9')).messages).toEqual(twins.messages);
+describe('a message whose command is not known', () => {
+  const unconfirmed = having(phases.unconfirmed);
+  const asks = (before: Input, event: InputEvent) => perhapsShown(before, change(before, event));
+
+  it('is worth a question when its text comes into the conversation', () => {
+    expect(asks(unconfirmed, shown(11, 'Hello', 'cmd-9'))).toEqual(['key-1']);
+    expect(asks(unconfirmed, shown(11, 'Other', 'cmd-9'))).toEqual([]);
+    // Asked once. The same row again is no news.
+    expect(
+      asks(change(unconfirmed, shown(11, 'Hello', 'cmd-9')), shown(11, 'Hello', 'cmd-9')),
+    ).toEqual([]);
+    for (const phase of allPhases)
+      if (phase !== 'unconfirmed')
+        expect(asks(having(phases[phase]), shown(11, 'Hello', 'cmd-9'))).toEqual([]);
+  });
+
+  it('is not the message of this tab that just started with the same text', () => {
+    const both = having(phases.unconfirmed, { ...phases.accepted, id: 'key-2' });
+    expect(asks(both, shown(11, 'Hello', 'cmd-1'))).toEqual([]);
+  });
+
+  const interruption: InputMessage = {
+    ...phases.unconfirmed,
+    request: { kind: 'interrupt', responseId: 'resp-1', turn: 9, revision: 2 },
+  };
+  it.each([
+    ['the next message', [shown(11, 'Hello', 'cmd-9')], []],
+    ['an earlier message', [shown(10, 'Hello', 'cmd-9')], [interruption]],
+    ['another text', [shown(11, 'Other', 'cmd-9')], [interruption]],
+    [
+      'a later message after another one',
+      [
+        {
+          type: 'conversation',
+          messages: [
+            { sequence: 11, text: 'Other', commandId: 'cmd-8' },
+            { sequence: 14, text: 'Hello', commandId: 'cmd-9' },
+          ],
+        },
+      ],
+      [interruption],
+    ],
+  ] as const)('that interrupts is settled by the next message only: %s', (_, events, left) => {
+    expect(change(having(interruption), ...events).messages).toEqual(left);
+  });
+
+  it('that interrupts is one of two equal ones, so the other stays', () => {
+    const twins = having(interruption, { ...interruption, id: 'key-2' });
+    expect(change(twins, shown(11, 'Hello', 'cmd-9')).messages).toMatchObject([{ id: 'key-2' }]);
+  });
 });
 
 function row(commandId: string, text: string, revision = 1): QueueRow {

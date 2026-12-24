@@ -5,11 +5,13 @@ import {
   composer,
   messageView,
   noInput,
+  perhapsShown,
   restoredInput,
   savedInput,
   type Input,
   type InputEvent,
   type InputMessage,
+  type MessageRequest,
   type ShownMessage,
 } from './input';
 import { checkMessage, continueMessage, sendMessage, type InputServer } from './inputDelivery';
@@ -31,6 +33,8 @@ interface Command {
   readonly id: string;
   readonly key: string;
   readonly signIn: number;
+  /** An interrupting message runs before all others that wait. */
+  readonly interrupts: boolean;
   text: string;
   revision: number;
   state: 'waiting' | 'ran' | 'removed' | 'expired' | 'revoked';
@@ -55,6 +59,8 @@ function world(seed: number) {
   const late: { readonly key: string; readonly arrive: () => void }[] = [];
   const asked = new Set<string>();
   const takenBack = new Set<string>();
+  /** The new key of a press whose first key was refused, by that first key. */
+  const rekeyed = new Map<string, string>();
   let pending: Pending[] = [];
   let page = 0;
   let presses = 0;
@@ -64,21 +70,32 @@ function world(seed: number) {
 
   const known = (key: string) =>
     commands.find((command) => command.key === key && command.signIn === signIn.server);
-  const admit = (key: string, text: string, sentUnder = signIn.server) => {
+  /** `after` is the response that the message interrupts. It has to be the running one still. */
+  const admit = (key: string, text: string, sentUnder = signIn.server, after?: number) => {
     // A request of an old sign-in is not admitted any more.
     if (sentUnder !== signIn.server) return undefined;
     const existing = known(key);
     if (existing) return existing;
+    const interrupts = after !== undefined;
+    if (interrupts && after !== conversation.length)
+      throw new ApiError(409, 'Ended', 'response_interrupt_not_admitted');
     const id = `cmd-${commands.length + 1}`;
-    const command: Command = { id, key, signIn: sentUnder, text, revision: 1, state: 'waiting' };
+    const base = { id, key, signIn: sentUnder, interrupts, text };
+    const command: Command = { ...base, revision: 1, state: 'waiting' };
     commands.push(command);
     return command;
   };
+  const waits = (matches: (command: Command) => boolean) =>
+    commands.find((command) => command.state === 'waiting' && matches(command));
 
   const report = (event: InputEvent, from = page) => {
     if (from !== page) return;
     const before = input;
     input = changeInput(input, event, Date.now());
+    for (const id of perhapsShown(before, input)) {
+      const { request } = input.messages.find((message) => message.id === id)!;
+      void checkMessage(tab.owner, serverFor(request), id);
+    }
     const about = 'id' in event ? [event.id, ...('to' in event ? [event.to] : [])] : undefined;
     if (about === undefined || event.type === 'pressed') return;
     for (const message of before.messages)
@@ -149,6 +166,11 @@ function world(seed: number) {
     const own = page;
     const owner = {
       state: () => input,
+      request: (press: InputEvent) => {
+        const before = input;
+        report(press, own);
+        return input !== before;
+      },
       report: (event: InputEvent) => report(event, own),
       signIn: () => `sign-in-${signIn.browser}`,
       restore: (text: string) => {
@@ -168,22 +190,36 @@ function world(seed: number) {
           if (!pick(5)) throw new TransportError('The connection was closed');
           refresh(own);
         }),
-      submit: ({ id, text }) => {
-        submissions.push({ key: id, text, page: own });
-        const sentUnder = signIn.server;
-        return wait(() => {
-          const what = pick(5);
-          if (what === 0) {
-            // The page gives up, but the request is still on its way.
-            late.push({ key: id, arrive: () => admit(id, text, sentUnder) });
-            throw new TransportError('The connection was closed');
-          }
-          if (what === 1) throw failure(id);
-          const command = admit(id, text, sentUnder);
-          if (what === 2 || !command) throw new TransportError('The connection was closed');
-          return command.id;
-        });
+      submit: async ({ id, text, request }, rekey) => {
+        if (request?.kind !== 'interrupt') return submit(id, text);
+        try {
+          return await submit(id, text, request.turn);
+        } catch (error) {
+          const code = error instanceof ApiError ? error.code : undefined;
+          if (code !== 'response_interrupt_not_admitted') throw error;
+        }
+        // The response ended first, so the same press goes on as an ordinary message.
+        const to = `${id}-ordinary`;
+        rekeyed.set(id, to);
+        rekey(to, { kind: 'message' });
+        return submit(to, text);
       },
+    };
+    const submit = (id: string, text: string, after?: number) => {
+      submissions.push({ key: id, text, page: own });
+      const sentUnder = signIn.server;
+      return wait(() => {
+        const what = pick(5);
+        if (what === 0) {
+          // The page gives up, but the request is still on its way.
+          late.push({ key: id, arrive: () => admit(id, text, sentUnder, after) });
+          throw new TransportError('The connection was closed');
+        }
+        if (what === 1) throw failure(id);
+        const command = admit(id, text, sentUnder, after);
+        if (what === 2 || !command) throw new TransportError('The connection was closed');
+        return command.id;
+      });
     };
     return { owner, server };
   };
@@ -195,9 +231,12 @@ function world(seed: number) {
     input = restoredInput(JSON.parse(saved));
     tab = openPage();
     refresh();
-    for (const { id, delivery } of input.messages)
-      if (delivery.phase === 'unconfirmed') void checkMessage(tab.owner, tab.server, id);
+    for (const { id, request, delivery } of input.messages)
+      if (delivery.phase === 'unconfirmed') void checkMessage(tab.owner, serverFor(request), id);
   };
+  /** The server has no question for an interruption. */
+  const serverFor = (request?: MessageRequest): InputServer =>
+    request?.kind === 'interrupt' ? { ...tab.server, find: undefined } : tab.server;
   const signInAgain = () => {
     signIn.server += 1;
     for (const command of commands) if (command.state === 'waiting') command.state = 'revoked';
@@ -215,11 +254,18 @@ function world(seed: number) {
       for (const message of input.messages) if (message.inBox) takenBack.add(message.id);
       const after = input.conversation.at(-1)?.sequence ?? 0;
       box = '';
-      void sendMessage(tab.owner, tab.server, {
+      const interrupt = {
+        kind: 'interrupt',
+        responseId: 'resp',
+        turn: after,
+        revision: 1,
+      } as const;
+      const request: MessageRequest = pick(3) ? { kind: 'message' } : interrupt;
+      void sendMessage(tab.owner, serverFor(request), {
         id,
         text,
         box: true,
-        request: { kind: 'message' },
+        request,
         from: { signIn: tab.owner.signIn(), after },
       });
     },
@@ -231,7 +277,7 @@ function world(seed: number) {
         {};
       if (type === 'asked') {
         asked.add(message.id);
-        void continueMessage(tab.owner, tab.server, message.id);
+        void continueMessage(tab.owner, serverFor(message.request), message.id);
       } else if (type === 'returned' && !box) {
         box = message.text;
         report({ type, id: message.id });
@@ -259,20 +305,27 @@ function world(seed: number) {
       });
       if (applied) takenBack.add(command.key);
     },
-    elsewhere: () => void admit(`elsewhere-${String(commands.length)}`, `other-${commands.length}`),
+    elsewhere: () =>
+      void admit(`elsewhere-${commands.length}`, pick(2) ? 'continue' : `other-${commands.length}`),
     run: () => {
-      const command = commands.find(({ state }) => state === 'waiting');
+      const command = waits(({ interrupts }) => interrupts) ?? waits(() => true);
       if (!command) return;
       command.state = 'ran';
       const sequence = conversation.length + 1;
       conversation.push({ sequence, text: command.text, commandId: command.id });
     },
     expire: () => {
-      const command = commands.find(({ state }) => state === 'waiting');
+      const command = waits(() => true);
       if (command) command.state = 'expired';
     },
     observe: () => refresh(),
-    lateArrival: () => late.shift()?.arrive(),
+    lateArrival: () => {
+      try {
+        late.shift()?.arrive();
+      } catch {
+        // It came after the response had ended. Nobody hears this answer any more.
+      }
+    },
     reopen,
     signInHere: () => {
       signInAgain();
@@ -296,7 +349,7 @@ function world(seed: number) {
       if (rare.includes(name) && pick(2)) name = 'answer';
       if (name === 'answer') answer();
       else steps[name]!();
-      for (let turn = 0; turn < 12; turn += 1) await Promise.resolve();
+      for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
       return name;
     },
     look: () => ({
@@ -306,6 +359,7 @@ function world(seed: number) {
       submissions,
       asked,
       takenBack,
+      rekeyed,
       violations,
       waiting: pending.length,
       now: Date.now(),
@@ -345,30 +399,38 @@ it('runs no message twice, whoever signs in and whatever arrives late', async ()
 });
 
 it('sends one message under one key and only after a press', async () => {
-  await everyStep((_before, { submissions, asked }, story) => {
+  let replaced = 0;
+  await everyStep((_before, { submissions, asked, rekeyed, commands }, story) => {
     const texts = new Map<string, string>();
     for (const { key, text } of submissions) {
-      if (!asked.has(key) || (texts.get(key) ?? text) !== text) expect.fail(story());
+      const first = [...rekeyed].find(([, to]) => to === key)?.[0] ?? key;
+      if (!asked.has(first) || (texts.get(key) ?? text) !== text) expect.fail(story());
       texts.set(key, text);
     }
+    // Another key only if nothing was admitted, and nothing will be, under the first one.
+    for (const { key, state } of commands)
+      if (rekeyed.has(key) && (state === 'ran' || state === 'waiting'))
+        expect.fail(`${key}. ${story()}`);
+    replaced = Math.max(replaced, rekeyed.size);
   });
+  expect(replaced).toBeGreaterThan(0);
 });
 
 it('loses no message', async () => {
-  await everyStep((before, { input, commands, takenBack }, story) => {
-    for (const message of before.input.messages) {
-      const { id, text, from, delivery } = message;
-      if (input.messages.some((row) => row.id === id) || takenBack.has(id)) continue;
+  await everyStep((before, { input, commands, takenBack, rekeyed }, story) => {
+    for (const { id: first, text, request, from, delivery } of before.input.messages) {
+      const id = rekeyed.get(first) ?? first;
+      if (input.messages.some((row) => row.id === id) || takenBack.has(first)) continue;
       const own = commands.filter(({ key }) => key === id).map((command) => command.id);
       if (delivery.phase === 'accepted') own.push(delivery.commandId);
-      const shown = input.conversation.some(
-        ({ commandId, sequence, text: recorded }) =>
-          (commandId !== undefined && own.includes(commandId)) ||
-          (recorded === text && sequence > (from?.after ?? 0)),
-      );
+      const shown = input.conversation.some(({ commandId }) => own.includes(commandId!));
       const ended = input.messages.some((row) => own.includes(row.id));
       const removed = commands.some(({ key, state }) => key === id && state === 'removed');
-      if (!shown && !ended && !removed) expect.fail(`${id} is gone. ${story()}`);
+      if (shown || ended || removed) continue;
+      // Nobody can ask about an interruption. Then its place and its text have to do.
+      const next = input.conversation.find(({ sequence }) => sequence > from!.after);
+      if (request?.kind !== 'interrupt' || next?.text !== text)
+        expect.fail(`${id} is gone. ${story()}`);
     }
   });
 });
