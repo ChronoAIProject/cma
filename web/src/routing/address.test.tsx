@@ -43,8 +43,8 @@ const chosen = (selection: Selection): State =>
     ),
   );
 
-function Sandbox({ id }: { readonly id: string }) {
-  const { tab, selectTab, viewProgress } = useSandboxPageNavigation(id, 'loading');
+function Sandbox() {
+  const { tab, selectTab, viewProgress } = useSandboxPageNavigation('loading');
   useReport('sandbox', {
     state: { tab },
     change: (next: 'progress' | 'overview' | 'tools' | 'machine') =>
@@ -97,7 +97,7 @@ function App({ viewer = 'viewer-a', editing = false }) {
   const page = current.backgroundRoute ?? current.route;
   return (
     <>
-      {page.kind === 'sandbox' && <Sandbox key={page.sandboxId} id={page.sandboxId} />}
+      {page.kind === 'sandbox' && <Sandbox key={page.sandboxId} />}
       {page.kind === 'operations' && <Operations />}
       {page.kind === 'artifacts' && <Library key={viewer} viewer={viewer} />}
       {current.route.kind === 'usage' && <Usage key={viewer} viewer={viewer} />}
@@ -258,6 +258,7 @@ const CHANGED: readonly (readonly [at: string, next: unknown, read: State, left:
   [`${sandbox}#progress`, 'tools', { tab: 'tools' }, `${sandbox}?tab=tools`],
   [`${sandbox}?tab=machine`, 'progress', { tab: 'overview' }, `${sandbox}#progress`],
   [`${sandbox}?tab=billing`, 'overview', { tab: 'overview' }, sandbox],
+  [`${sandbox}?other=1#foreign`, 'tools', { tab: 'tools' }, `${sandbox}?other=1&tab=tools`],
 
   ['/usage', { range: '7d' }, { range: '7d' }, '/usage?range=7d'],
   ['/usage?range=7d', { range: '24h' }, {}, '/usage'],

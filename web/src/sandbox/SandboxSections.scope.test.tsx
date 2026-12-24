@@ -11,7 +11,7 @@ import { referenceClient } from '../test/references';
 import { sandboxFixture, workspaceFixture } from '../test/hierarchy';
 import { SandboxSections } from './SandboxSections';
 import { ToastRegion } from '../ui/ToastRegion';
-import type { SandboxTab } from './sandboxTabRoute';
+import type { SandboxTab } from './SandboxTabs';
 
 afterEach(() => {
   vi.restoreAllMocks();

@@ -1,5 +1,5 @@
 import type { AgentLifecycleOperationView, CmaWebClient } from '../api/client';
-import type { AppRoute } from '../routing/routes';
+import type { AppRouter } from '../routing/routes';
 import type { TreeAction, TreePermissions } from '../shell/Tree';
 import type { SelectedRetiredAgent } from '../useDeletionNoticeReconciliation';
 import type { AgentController } from './controller';
@@ -36,7 +36,7 @@ export interface AgentSurfaceProps {
   readonly filesOpen?: boolean;
   readonly onFilesOpenChange?: (open: boolean, opener: HTMLButtonElement) => void;
   readonly onOpenFiles?: (opener: HTMLButtonElement) => void;
-  readonly onNavigate: (route: AppRoute) => void;
+  readonly onNavigate: AppRouter['navigate'];
   readonly permissions?: TreePermissions;
   /** Another resource action is still being confirmed. */
   readonly actionsBusy?: boolean;
