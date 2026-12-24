@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '@cma/client';
+import type { AuthState } from '../../auth/types';
+import { currentTransportUser } from '../../auth/retryMetadata';
 import { binding, item, json, page } from '../transport/controller.fixture';
 import {
   openStage,
@@ -682,4 +684,34 @@ describe('what a person sees of Stop and what a press sends', () => {
       vi.restoreAllMocks();
     }
   });
+});
+
+it('lets a person press again as soon as the server allows another account check', async () => {
+  const user = { id: 'alice', handle: 'Alice', visitor: false, capabilities: [] } as const;
+  let unavailable = false;
+  const current = vi.fn(async (): Promise<AuthState> =>
+    unavailable
+      ? {
+          status: 'error',
+          reason: 'identity_unavailable',
+          message: 'Unavailable',
+          retry: { kind: 'http', status: 503, retryAfterMs: 1000 },
+        }
+      : { status: 'authenticated', user },
+  );
+  const stage = await openStage({
+    before: (h) => h.currentUser.mockImplementation(currentTransportUser({ current })),
+  });
+  unavailable = true;
+  await stage.press();
+  expect(stopScreen()).toEqual(waiting);
+  unavailable = false;
+  await stage.wait(999);
+  expect(stopScreen()).toEqual(waiting);
+  await stage.wait(1);
+  expect(stopScreen()).toEqual(waitOver);
+  const before = stage.requests.length;
+  await stage.press('Try stopping again');
+  expect(stage.sent(before)).toEqual([...stop, 'read the delivery']);
+  stage.close();
 });

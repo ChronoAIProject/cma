@@ -1,6 +1,10 @@
 export type CurrentUser = (
   signal?: AbortSignal,
-  options?: { readonly requireLatest?: boolean },
+  options?: {
+    readonly requireLatest?: boolean;
+    /** A person asked. Only a wait the server named may hold this check back. */
+    readonly manual?: boolean;
+  },
 ) => Promise<string | undefined>;
 
 interface Subscriber {

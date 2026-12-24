@@ -237,27 +237,33 @@ export function authTransportRetry(
 export function currentTransportUser(provider: Pick<AuthProvider, 'current'>, freshAfter?: number) {
   return async (
     signal?: AbortSignal,
-    { requireLatest = false }: { readonly requireLatest?: boolean } = {},
+    {
+      requireLatest = false,
+      manual = false,
+    }: { readonly requireLatest?: boolean; readonly manual?: boolean } = {},
   ): Promise<string | undefined> => {
     signal?.throwIfAborted();
     // Ordinary transport checks own their lifetime. Foreground resume can reuse a recent proof.
     const identity = requireLatest
       ? await readAccountForCreate(provider, signal ?? AbortSignal.timeout(3000))
       : freshAfter === undefined
-        ? (await readAccountWithRetry(provider, signal)).value
+        ? (await readAccountWithRetry(provider, signal, manual)).value
         : await readCurrentAccount(provider, signal, freshAfter);
     signal?.throwIfAborted();
     if (!identity) return undefined;
     if (identity.status === 'error') {
       if (identity.retry?.kind === 'transport') throw new TransportError(identity.message);
-      if (identity.retry?.kind === 'http')
+      if (identity.retry?.kind === 'http') {
+        // A stored refusal is answered later than it was given, so name the time that is left.
+        const retryAt = manual ? accountServerRetryAt(provider) : undefined;
         throw new ApiError(
           identity.retry.status,
           identity.message,
           undefined,
           undefined,
-          identity.retry.retryAfterMs,
+          retryAt === undefined ? identity.retry.retryAfterMs : retryAt - Date.now(),
         );
+      }
       throw new Error(identity.message);
     }
     return identity.status === 'authenticated' ? identity.user.id : undefined;

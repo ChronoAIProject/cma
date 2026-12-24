@@ -355,7 +355,7 @@ export function createAgentTransport(sdk: Cma, options: AgentTransportOptions) {
   const gate = createIdentityGate(options.currentUser);
   // Shared across every Agent: at most one extra fresh identity read, even when
   // many tabs cancel concurrently. All gates retain the same journal authority.
-  const cancelGate = createIdentityGate(options.currentUser);
+  const cancelGate = createIdentityGate((signal) => options.currentUser(signal, { manual: true }));
   // Send and receipt/recovery checks cannot wait for background observation.
   // Keep Cancel independent too: three bounded gates, never one per Agent.
   const inputGate = createIdentityGate(options.currentUser);
