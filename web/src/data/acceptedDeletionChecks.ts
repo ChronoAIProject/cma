@@ -5,7 +5,7 @@ import type { CmaWebClient } from '../api/client';
 import { detailReadSource } from '../api/detailReads';
 import type { DeletionRequest } from '../deletion';
 import { restoreDeletions, sameDeletionRequest } from '../deletionRecovery';
-import { acceptedDeletionForTarget, targetId } from '../useDeletionNoticeReconciliation';
+import { acceptedDeletionForTarget, targetId } from '../deletionEvidence';
 import { subscribeToPageFocus } from './pageFocus';
 import { resourceScopeId } from './sourceIdentity';
 import { isTransientReadCancellation, useTransientRead } from './transientRead';
