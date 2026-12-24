@@ -47,6 +47,12 @@ const patient = defineRead({
   every: (_value, error) => (error ? 1_000 : false),
   retry: false,
 });
+const whileBusy = defineRead({
+  ...readsDetail,
+  name: 'bot.detail',
+  about: ofBot,
+  every: (value) => (value?.busy ? 60_000 : false),
+});
 const untilFailure = defineRead({
   ...readsOwner,
   name: 'test.untilFailure',
@@ -356,6 +362,25 @@ it('polls as often as the value asks, and not while the tab is hidden', async ()
   act(() => focusManager.setFocused(true));
   await tick();
   expect(get).toHaveBeenCalledTimes(5);
+});
+
+it('asks at once when the user returns only if the read is still polled or is old', async () => {
+  const comeBack = async () => {
+    act(() => focusManager.setFocused(false));
+    act(() => focusManager.setFocused(true));
+    await tick();
+  };
+  get.mockResolvedValueOnce(busy).mockResolvedValue(idle);
+  open(() => useRead(whileBusy, 'b1'));
+  await tick();
+  await comeBack();
+  expect(get).toHaveBeenCalledTimes(2);
+  // The second answer has ended the polling.
+  await comeBack();
+  expect(get).toHaveBeenCalledTimes(2);
+  await tick(30_000);
+  await comeBack();
+  expect(get).toHaveBeenCalledTimes(3);
 });
 
 it('cancels a request when the last component that needs it goes away', async () => {

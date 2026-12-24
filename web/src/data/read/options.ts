@@ -19,7 +19,7 @@ interface ReadOptions<T> {
   readonly meta?: QueryMeta;
   readonly staleTime?: number;
   readonly refetchInterval?: () => number | false;
-  readonly refetchOnWindowFocus?: boolean | 'always';
+  readonly refetchOnWindowFocus?: () => true | 'always';
   readonly retry?: false;
 }
 
@@ -88,8 +88,8 @@ export function readOptions<Input extends ReadInput, T>(
       meta: metaOf(read),
       staleTime: freshFor,
       refetchInterval: read.next,
-      // Polling stops while the tab is hidden, so a polled read catches up at once.
-      refetchOnWindowFocus: every ? 'always' : true,
+      // Polling stops while the tab is hidden, so a read that is polled now catches up at once.
+      refetchOnWindowFocus: () => (read.next() === false ? true : 'always'),
       ...(spec.retry === false && { retry: false }),
     },
   };
