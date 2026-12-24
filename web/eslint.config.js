@@ -303,6 +303,19 @@ export default tseslint.config(
     },
   ]),
   {
+    files: ['src/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: ':function CallExpression[callee.name=/^define(Read|Pages)$/]',
+          message:
+            'Declare a read once, outside of functions. Every new spec asks the server again.',
+        },
+      ],
+    },
+  },
+  {
     files: ['src/trigger-publisher/{ContentSteps,InlineTargetStep,Placements,ProfilePicker}.tsx'],
     rules: {
       'no-restricted-syntax': [

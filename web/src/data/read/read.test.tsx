@@ -1,98 +1,55 @@
-import { ApiError } from '@cma/client';
+import { TransportError } from '@cma/client';
 import { focusManager, onlineManager, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook } from '@testing-library/react';
-import type { ReactNode } from 'react';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { StrictMode, useEffect } from 'react';
+import { expect, it, vi } from 'vitest';
 import { unavailableClient } from '../../api/client';
-import { CmaReadScope } from '../../api/context';
-import { createQueryClient } from '../queryClient';
-import { QueryIdentity, useQueryIdentity } from '../queryIdentity';
+import { QueryIdentity } from '../queryIdentity';
 import { deferred } from '../testing/deferred.test-support';
-import { defineRead, type ReadSpec } from './spec';
+import {
+  all,
+  app,
+  App,
+  busy,
+  detail,
+  failure,
+  get,
+  idle,
+  list,
+  open,
+  owner,
+  ownerOf,
+  polledList,
+  setUpReads,
+  switchAccount,
+  tick,
+  type Bot,
+} from './read.test-support';
+import { defineRead, skip, type ReadSpec, type Skip } from './spec';
 import { useRead } from './useRead';
 import { useReadCache } from './useReadCache';
 
-interface Bot {
-  readonly id: string;
-  readonly busy: boolean;
-}
-const idle: Bot = { id: 'b1', busy: false };
-const busy: Bot = { id: 'b1', busy: true };
-
-const get = vi.fn<(id: string, signal: AbortSignal) => Promise<Bot>>();
-const owner = vi.fn<(id: string) => Promise<string>>();
-const list = vi.fn<(signal: AbortSignal) => Promise<readonly string[]>>();
-
-const detail = defineRead({
-  name: 'test.detail',
-  freshFor: 30_000,
-  read: (_client, id: string, signal) => get(id, signal),
-  about: (id) => ({ bot: id }),
-  every: (value) => (value?.busy ? 2_000 : 60_000),
+const text = defineRead({ name: 'test.same', freshFor: 0, read: async () => 'text' });
+const count = defineRead({ name: 'test.same', freshFor: 0, read: async () => 1 });
+const opened = defineRead({ ...ownerOf, name: 'test.opened', freshFor: 'while open' });
+const quiet = defineRead({ ...ownerOf, name: 'test.quiet', freshFor: 0, onReturn: false });
+const patient = defineRead({
+  ...ownerOf,
+  name: 'test.patient',
+  every: (_value, error) => (error ? 1_000 : false),
+  retry: false,
 });
-const ownerOf = defineRead({
-  name: 'test.owner',
-  freshFor: 30_000,
-  read: (_client, id: string) => owner(id),
-  about: (id) => ({ bot: id }),
-});
-const all = defineRead({
-  name: 'test.list',
-  freshFor: 30_000,
-  read: (_client, _input: null, signal) => list(signal),
-  without: (ids, refused) => ids.filter((id) => id !== refused.bot),
+/** The answer is the time until which it is valid, if it is not empty. */
+const access = defineRead({
+  ...ownerOf,
+  name: 'test.access',
+  expires: { after: 55_000, at: (until) => until || null },
 });
 
 const useDetail = () => useRead(detail, 'b1');
-const useDetailAndList = () => ({ detail: useRead(detail, 'b1'), list: useRead(all, null) });
-const useEverything = () => ({
-  ...useDetailAndList(),
-  owner: useRead(ownerOf, 'b1'),
-  reads: useReadCache(),
-});
+const useDetailAndList = () => ({ detail: useRead(detail, 'b1'), list: useRead(all, 1) });
 
-let cache = createQueryClient();
-let account = { epoch: 0, session: new AbortController(), verified: true };
-let web = unavailableClient;
-
-function App({ children }: { readonly children: ReactNode }) {
-  const { epoch, session, verified } = account;
-  const authority = useQueryIdentity(cache, epoch, session.signal, verified);
-  return (
-    <QueryClientProvider client={cache}>
-      <QueryIdentity value={authority}>
-        <CmaReadScope client={web}>{children}</CmaReadScope>
-      </QueryIdentity>
-    </QueryClientProvider>
-  );
-}
-
-const open = <T,>(hook: () => T) => renderHook(hook, { wrapper: App });
-// One extra millisecond delivers what the last timer in the window told React Query to announce.
-const tick = (ms = 0) => act(() => vi.advanceTimersByTimeAsync(ms + 1));
-
-/** The first act commits the emptied cache. Only then can the new account start to read. */
-const switched = async () => {
-  await tick();
-  await tick();
-};
-
-beforeEach(() => {
-  vi.useFakeTimers();
-  vi.spyOn(Math, 'random').mockReturnValue(0);
-  cache = createQueryClient();
-  account = { epoch: 0, session: new AbortController(), verified: true };
-  web = unavailableClient;
-  get.mockReset().mockImplementation(async (id) => ({ id, busy: false }));
-  owner.mockReset().mockResolvedValue('me');
-  list.mockReset().mockResolvedValue(['b1', 'b2']);
-});
-afterEach(() => {
-  focusManager.setFocused(undefined);
-  onlineManager.setOnline(true);
-  vi.restoreAllMocks();
-  vi.useRealTimers();
-});
+setUpReads();
 
 it('shares one request between components', async () => {
   const { result } = open(() => [useDetail(), useDetail()]);
@@ -105,8 +62,6 @@ it('shares one request between components', async () => {
 });
 
 it('keeps two specs with one name apart', async () => {
-  const text = defineRead({ name: 'test.same', freshFor: 0, read: async () => 'text' });
-  const count = defineRead({ name: 'test.same', freshFor: 0, read: async () => 1 });
   const { result } = open(() => [useRead(text, null), useRead(count, null)]);
   await tick();
   expect(result.current).toMatchObject([{ value: 'text' }, { value: 1 }]);
@@ -115,7 +70,7 @@ it('keeps two specs with one name apart', async () => {
 it('reads again when the API client is replaced', async () => {
   const { result, rerender } = open(useDetail);
   await tick();
-  web = { ...unavailableClient };
+  app.client = { ...unavailableClient };
   rerender();
   expect(result.current.state).toBe('loading');
   await tick();
@@ -126,7 +81,7 @@ it('reads again when the API client is replaced', async () => {
 it('keeps the value when a refresh fails', async () => {
   const { result } = open(useDetail);
   await tick();
-  get.mockRejectedValue(new ApiError(503, 'down'));
+  get.mockRejectedValue(failure(503));
   let answered: Promise<boolean> | undefined;
   act(() => void (answered = result.current.refresh()));
   await tick();
@@ -143,7 +98,7 @@ it('keeps the value when a refresh fails', async () => {
 });
 
 it('reports a failure when nothing was ever read, and recovers by polling', async () => {
-  get.mockRejectedValue(new ApiError(503, 'down'));
+  get.mockRejectedValue(failure(503));
   const { result } = open(useDetail);
   await tick(10_000);
   const failed = { state: 'failed', problem: { error: { status: 503 } } };
@@ -168,126 +123,9 @@ it('does not call a value fresh once reads can no longer confirm it', async () =
   expect(result.current).toMatchObject({ refreshing: false, problem: undefined });
 });
 
-it('does not reveal a refused value again when an outage follows', async () => {
-  const { result } = open(useDetail);
-  await tick();
-  get.mockRejectedValueOnce(new ApiError(410, 'gone')).mockRejectedValue(new ApiError(503, 'down'));
-  act(() => void result.current.refresh());
-  await tick();
-  expect(result.current).toMatchObject({ state: 'refused', status: 410 });
-  act(() => void result.current.refresh());
-  await tick(10_000);
-  expect(result.current).toMatchObject({
-    state: 'refused',
-    status: 410,
-    error: { message: 'gone' },
-    problem: { error: { message: 'down' } },
-  });
-});
-
-it('withdraws every read about a refused resource and takes it out of lists', async () => {
-  const { result } = open(useEverything);
-  await tick();
-  get.mockRejectedValue(new ApiError(403, 'no'));
-  act(() => void result.current.detail.refresh());
-  await tick();
-  expect(result.current.detail).toMatchObject({ state: 'refused', status: 403 });
-  expect(result.current.owner).toMatchObject({ state: 'refused', status: 403 });
-  expect(result.current.list).toMatchObject({ state: 'ready', value: ['b2'], fresh: true });
-  expect(owner).toHaveBeenCalledOnce();
-  expect(list).toHaveBeenCalledOnce();
-});
-
-it('does not let a related read already on the wire undo a refusal', async () => {
-  const { result } = open(useEverything);
-  await tick();
-  const before = deferred<string>();
-  owner.mockImplementationOnce(() => before.promise);
-  act(() => void result.current.owner.refresh());
-  await tick();
-  get.mockRejectedValue(new ApiError(403, 'no'));
-  act(() => void result.current.detail.refresh());
-  await tick();
-  before.resolve('me');
-  await tick();
-  expect(result.current.owner).toMatchObject({ state: 'refused', status: 403 });
-  expect(result.current.list).toMatchObject({ value: ['b2'] });
-});
-
-it('leaves the age and the last failure of a list alone when it takes a resource out', async () => {
-  const { result } = open(useDetailAndList);
-  await tick();
-  list.mockRejectedValue(new ApiError(503, 'down'));
-  act(() => void result.current.list.refresh());
-  await tick(10_000);
-  get.mockRejectedValue(new ApiError(404, 'gone'));
-  act(() => void result.current.detail.refresh());
-  await tick();
-  expect(result.current.list).toMatchObject({
-    state: 'ready',
-    value: ['b2'],
-    fresh: false,
-    problem: { error: { status: 503 } },
-  });
-});
-
-it('does not let a list already on the wire bring a refused resource back', async () => {
-  const { result } = open(useDetailAndList);
-  await tick();
-  const before = deferred<readonly string[]>();
-  list.mockImplementationOnce(() => before.promise).mockResolvedValue(['b2']);
-  act(() => void result.current.list.refresh());
-  await tick();
-  get.mockRejectedValue(new ApiError(404, 'gone'));
-  act(() => void result.current.detail.refresh());
-  await tick();
-  before.resolve(['b1', 'b2']);
-  await tick();
-  expect(list.mock.calls[1]?.[0].aborted).toBe(true);
-  expect(list).toHaveBeenCalledTimes(3);
-  expect(result.current.list).toMatchObject({ state: 'ready', value: ['b2'] });
-});
-
-it('stops a poll when the resource is refused, tells the page, and keeps checking', async () => {
-  get.mockResolvedValue(busy);
-  const { result } = open(useDetailAndList);
-  await tick();
-  get.mockRejectedValue(new ApiError(403, 'no'));
-  await tick(2_000);
-  expect(result.current.detail).toMatchObject({ state: 'refused', status: 403 });
-  expect(result.current.list).toMatchObject({ value: ['b2'] });
-
-  // A slow list is not restarted each time the poll is refused once more.
-  const slow = deferred<readonly string[]>();
-  list.mockImplementation(() => slow.promise);
-  act(() => void result.current.list.refresh());
-  await tick(120_000);
-  expect(get).toHaveBeenCalledTimes(4);
-  expect(list).toHaveBeenCalledTimes(2);
-
-  get.mockResolvedValue(idle);
-  await tick(60_000);
-  expect(result.current.detail).toMatchObject({ state: 'ready', value: idle });
-});
-
-it('checks related reads and lists again when access returns', async () => {
-  const { result } = open(useEverything);
-  await tick();
-  get.mockRejectedValueOnce(new ApiError(403, 'no'));
-  act(() => void result.current.detail.refresh());
-  await tick();
-  expect(result.current.owner.state).toBe('refused');
-  act(() => void result.current.detail.refresh());
-  await tick();
-  expect(result.current.detail).toMatchObject({ state: 'ready', value: idle });
-  expect(result.current.owner).toMatchObject({ state: 'ready', value: 'me' });
-  expect(result.current.list).toMatchObject({ state: 'ready', value: ['b1', 'b2'] });
-  expect([get, owner, list].map(({ mock }) => mock.calls.length)).toEqual([3, 2, 2]);
-});
-
 it('honours Retry-After across a remount and a refresh by the user', async () => {
   const start = Date.now();
-  get.mockRejectedValue(new ApiError(429, 'slow', undefined, undefined, 20_000));
+  get.mockRejectedValue(failure(429, 20_000));
   const first = open(useDetail);
   await tick(65_000);
   expect(get).toHaveBeenCalledTimes(4);
@@ -307,7 +145,7 @@ it('honours Retry-After across a remount and a refresh by the user', async () =>
 });
 
 it('names no time when the server did not', async () => {
-  get.mockRejectedValue(new ApiError(429, 'slow'));
+  get.mockRejectedValue(failure(429));
   const { result } = open(useDetail);
   await tick(10_000);
   expect(result.current).toMatchObject({ state: 'failed', problem: { retryAt: undefined } });
@@ -330,35 +168,32 @@ it('never shows one account what another account read', async () => {
 
   seen.length = 0;
   get.mockResolvedValue({ id: 'second', busy: false });
-  account = { ...account, epoch: 1, session: new AbortController() };
-  rerender();
+  const switched = switchAccount(rerender);
   late.resolve({ id: 'late', busy: false });
-  await switched();
+  await switched;
   expect(get.mock.calls[1]?.[1].aborted).toBe(true);
   expect(new Set(seen)).toEqual(new Set(['loading', 'second']));
 
   seen.length = 0;
   get.mockResolvedValue({ id: 'returned', busy: false });
-  account = { ...account, epoch: 2, session: new AbortController() };
-  rerender();
-  await switched();
+  await switchAccount(rerender);
   expect(new Set(seen)).toEqual(new Set(['loading', 'returned']));
-  expect(cache.getQueryCache().getAll()).toHaveLength(1);
+  expect(app.cache.getQueryCache().getAll()).toHaveLength(1);
 });
 
 it('hides reads while the sign-in is being checked, then reads again', async () => {
   get.mockResolvedValue(busy);
   const { result, rerender } = open(useDetail);
   await tick();
-  act(() => account.session.abort());
-  account = { ...account, verified: false };
+  act(() => app.session.abort());
+  app.verified = false;
   rerender();
   expect(result.current.state).toBe('loading');
   await tick(120_000);
   await expect(result.current.refresh()).resolves.toBe(false);
   expect(get).toHaveBeenCalledOnce();
 
-  account = { ...account, session: new AbortController(), verified: true };
+  Object.assign(app, { session: new AbortController(), verified: true });
   rerender();
   await tick();
   expect(get).toHaveBeenCalledTimes(2);
@@ -370,7 +205,7 @@ it.each([
     'an answer',
     (late: ReturnType<typeof deferred<Bot>>) => late.resolve({ id: 'late', busy: false }),
   ],
-  ['a refusal', (late: ReturnType<typeof deferred<Bot>>) => late.reject(new ApiError(403, 'no'))],
+  ['a refusal', (late: ReturnType<typeof deferred<Bot>>) => late.reject(failure(403))],
 ])('ignores %s that arrives after the sign-in became uncertain', async (_kind, settle) => {
   const { result, rerender } = open(useDetailAndList);
   await tick();
@@ -379,10 +214,10 @@ it.each([
   act(() => void result.current.detail.refresh());
   await tick();
 
-  act(() => account.session.abort());
+  act(() => app.session.abort());
   expect(get.mock.calls[1]?.[1].aborted).toBe(true);
   settle(late);
-  account = { ...account, verified: false };
+  app.verified = false;
   rerender();
   await tick();
   expect(result.current).toMatchObject({
@@ -392,7 +227,7 @@ it.each([
 
   get.mockImplementation(() => new Promise(() => undefined));
   list.mockImplementation(() => new Promise(() => undefined));
-  account = { ...account, session: new AbortController(), verified: true };
+  Object.assign(app, { session: new AbortController(), verified: true });
   rerender();
   await tick();
   expect(result.current.detail).toMatchObject({ state: 'ready', value: idle, fresh: false });
@@ -407,7 +242,7 @@ it('checks the authority itself before it stores an answer', async () => {
   get.mockImplementationOnce(() => late.promise);
   const { result } = renderHook(useDetail, {
     wrapper: ({ children }) => (
-      <QueryClientProvider client={cache}>
+      <QueryClientProvider client={app.cache}>
         <QueryIdentity value={authority}>{children}</QueryIdentity>
       </QueryClientProvider>
     ),
@@ -417,7 +252,7 @@ it('checks the authority itself before it stores an answer', async () => {
   late.resolve(idle);
   await tick();
   expect(result.current).not.toHaveProperty('value');
-  expect(cache.getQueryCache().getAll()[0]?.state.data).toBeUndefined();
+  expect(app.cache.getQueryCache().getAll()[0]?.state.data).toBeUndefined();
 });
 
 it('polls as often as the value asks, and not while the tab is hidden', async () => {
@@ -465,97 +300,313 @@ it('cancels a request when the last component that needs it goes away', async ()
   expect(result.current).toMatchObject({ state: 'ready', value: idle });
 });
 
-it('shows a command result at once and discards answers from before it', async () => {
-  const { result } = open(useEverything);
+it('asks again while open only when told to, if the answer counts for as long', async () => {
+  const useOpened = () => ({ reading: useRead(opened, 'b1'), reads: useReadCache() });
+  const first = open(useOpened);
+  await tick(20 * 60_000);
+  expect(first.result.current.reading).toMatchObject({ value: 'me', fresh: true });
+  const second = open(useOpened);
+  expect(second.result.current.reading).toMatchObject({ value: 'me', fresh: true });
   await tick();
-  const before = deferred<Bot>();
-  const after = deferred<Bot>();
-  get.mockImplementationOnce(() => before.promise).mockImplementationOnce(() => after.promise);
-  act(() => void result.current.detail.refresh());
+  expect(first.result.current.reading).toMatchObject({ fresh: true });
+  first.unmount();
   await tick();
-  act(() => result.current.reads.accept(detail, 'b1', busy));
+  expect(second.result.current.reading).toMatchObject({ value: 'me', fresh: true });
+  expect(owner).toHaveBeenCalledOnce();
+
+  owner.mockRejectedValueOnce(failure(400));
+  act(() => void second.result.current.reading.refresh());
   await tick();
-  expect(get.mock.calls[1]?.[1].aborted).toBe(true);
-  before.resolve(idle);
+  expect(second.result.current.reading).toMatchObject({ value: 'me', fresh: false });
+  act(() => void second.result.current.reading.refresh());
   await tick();
-  expect(result.current.detail).toMatchObject({ state: 'ready', value: busy, fresh: false });
-  after.resolve(busy);
+  expect(second.result.current.reading).toMatchObject({ value: 'me', fresh: true });
+  act(() => second.result.current.reads.accept(opened, 'b1', 'you'));
+  expect(second.result.current.reading).toMatchObject({ fresh: false });
   await tick();
-  expect(result.current.detail).toMatchObject({ state: 'ready', value: busy, fresh: true });
+  expect(second.result.current.reading).toMatchObject({ value: 'me', fresh: true });
+  expect(owner).toHaveBeenCalledTimes(4);
+
+  second.unmount();
+  await tick();
+  const third = open(useOpened);
+  expect(third.result.current.reading).toMatchObject({ value: 'me', fresh: false });
+  await tick();
+  expect(third.result.current.reading).toMatchObject({ value: 'me', fresh: true });
+  expect(owner).toHaveBeenCalledTimes(5);
+});
+
+it('keeps an answer confirmed when one page hands it over to the next', async () => {
+  let page = 'first';
+  const { result, rerender } = open(() => [
+    useRead(opened, page === 'first' ? 'b1' : 'b2'),
+    useRead(opened, page === 'first' ? 'b2' : 'b1'),
+  ]);
+  await tick();
+  page = 'second';
+  rerender();
+  await tick();
+  expect(result.current).toMatchObject([{ fresh: true }, { fresh: true }]);
+  expect(owner).toHaveBeenCalledTimes(2);
+});
+
+it('does not ask when the user or the connection returns, if the read says so', async () => {
+  open(() => [useRead(quiet, 'b1'), useRead(polledList, 1)]);
+  await tick();
+  act(() => focusManager.setFocused(false));
+  act(() => focusManager.setFocused(true));
+  act(() => onlineManager.setOnline(false));
+  act(() => onlineManager.setOnline(true));
+  await tick();
+  expect(list.mock.calls.length).toBeGreaterThan(1);
   expect(owner).toHaveBeenCalledOnce();
 });
 
-it('does not let a command result replace a refusal', async () => {
-  get.mockRejectedValueOnce(new ApiError(403, 'no'));
-  const { result } = open(useEverything);
+it('reads nothing for a skipped input, and starts when there is something to ask', async () => {
+  let input: string | Skip = skip;
+  const { result, rerender } = open(() => useRead(detail, input));
+  await tick(120_000);
+  expect(result.current.state).toBe('skipped');
+  await expect(result.current.refresh()).resolves.toBe(false);
+  expect(get).not.toHaveBeenCalled();
+  input = 'b1';
+  rerender();
+  expect(result.current.state).toBe('loading');
   await tick();
-  get.mockImplementation(() => new Promise(() => undefined));
-  act(() => result.current.reads.accept(detail, 'b1', busy));
-  await tick();
-  expect(get).toHaveBeenCalledTimes(2);
-  expect(result.current.detail).toMatchObject({ state: 'refused', status: 403 });
+  expect(result.current).toMatchObject({ state: 'ready', value: idle });
+  input = skip;
+  rerender();
+  expect(result.current.state).toBe('skipped');
 });
 
-it('ignores a command result that arrives while the sign-in is uncertain', async () => {
-  const { result, rerender } = open(useEverything);
+it('lets the last failure decide when to ask next', async () => {
+  owner.mockRejectedValueOnce(failure(503));
+  open(() => useRead(patient, 'b1'));
   await tick();
-  const { accept } = result.current.reads;
-  act(() => account.session.abort());
-  act(() => accept(detail, 'b1', busy));
-  get.mockImplementation(() => new Promise(() => undefined));
-  account = { ...account, session: new AbortController() };
+  await tick(1_000);
+  expect(owner).toHaveBeenCalledTimes(2);
+  await tick(60_000);
+  expect(owner).toHaveBeenCalledTimes(2);
+});
+
+it('hides an answer about access when the server does not confirm it in time', async () => {
+  owner.mockResolvedValue('');
+  const { result, unmount } = open(() => useRead(access, 'b1'));
+  await tick();
+  owner.mockRejectedValue(failure(503));
+  await tick(54_000);
+  expect(result.current).toMatchObject({ state: 'ready', value: '' });
+  await tick(1_000);
+  expect(result.current).not.toHaveProperty('value');
+  await tick(20_000);
+  expect(result.current).toMatchObject({ state: 'failed', problem: { error: { status: 503 } } });
+  owner.mockResolvedValue('');
+  act(() => void result.current.refresh());
+  await tick();
+  expect(result.current).toMatchObject({ state: 'ready' });
+
+  // Nor does it wait in the cache for somebody to open the page again.
+  unmount();
+  await tick();
+  owner.mockRejectedValue(failure(503));
+  const again = open(() => useRead(access, 'b1'));
+  expect(again.result.current.state).toBe('loading');
+});
+
+it('asks for an answer about access again by the time that the server stated', async () => {
+  owner.mockImplementation(async () => new Date(Date.now() + 20_000).toISOString());
+  const { result } = open(() => useRead(access, 'b1'));
+  await tick();
+  await tick(19_000);
+  expect(owner).toHaveBeenCalledOnce();
+  await tick(1_000);
+  expect(owner).toHaveBeenCalledTimes(2);
+  expect(result.current).toMatchObject({ state: 'ready', fresh: true });
+
+  owner.mockImplementation(async () => new Date(Date.now() - 1).toISOString());
+  await tick(21_000);
+  expect(result.current.state).toBe('failed');
+});
+
+it.each([
+  ['the computer slept', () => vi.setSystemTime(Date.now() + 8 * 3_600_000), 5_000],
+  ['the date was set back', () => vi.setSystemTime(Date.now() - 2 * 3_600_000), 30_000],
+])('does not call a value fresh for longer because %s', async (_reason, happen, later) => {
+  const { result } = open(() => useRead(ownerOf, 'b1'));
+  await tick();
+  expect(result.current).toMatchObject({ fresh: true });
+  happen();
+  await tick(later);
+  expect(result.current).toMatchObject({ state: 'ready', fresh: false });
+});
+
+it('says at once that there is no connection, and reads when it returns', async () => {
+  const { result } = open(useDetailAndList);
+  await tick();
+  onlineManager.setOnline(false);
+  let answered: boolean | undefined;
+  act(() => void result.current.detail.refresh().then((value) => (answered = value)));
+  await tick();
+  expect(answered).toBe(false);
+  const problem = { error: expect.any(TransportError), retryAt: undefined };
+  expect(result.current.detail).toMatchObject({ state: 'ready', fresh: false, problem });
+  const first = open(() => useRead(ownerOf, 'b9'));
+  await tick();
+  expect(first.result.current).toMatchObject({ state: 'failed', problem });
+  expect([get, owner].map(({ mock }) => mock.calls.length)).toEqual([1, 0]);
+
+  act(() => onlineManager.setOnline(true));
+  await tick();
+  expect(result.current.detail).toMatchObject({ fresh: true, problem: undefined });
+  expect(first.result.current).toMatchObject({ state: 'ready', value: 'me' });
+});
+
+it('does not call a value fresh after an attempt that could not be repeated yet', async () => {
+  const { result } = open(useDetail);
+  await tick();
+  get.mockRejectedValue(new TransportError('lost'));
+  act(() => void result.current.refresh());
+  await tick();
+  onlineManager.setOnline(false);
+  await tick(2_000);
+  expect(get).toHaveBeenCalledTimes(2);
+  expect(result.current).toMatchObject({ fresh: false });
+});
+
+it('shows at once how long the server makes it wait, with or without a value', async () => {
+  const { result } = open(useDetailAndList);
+  await tick();
+  get.mockRejectedValue(failure(503, 60_000));
+  act(() => void result.current.detail.refresh());
+  await tick();
+  const problem = { error: { status: 503 }, retryAt: Date.now() + 60_000 - 1 };
+  expect(result.current.detail).toMatchObject({ state: 'ready', value: idle, problem });
+
+  owner.mockRejectedValue(failure(503, 60_000));
+  const first = open(() => useRead(ownerOf, 'b1'));
+  await tick();
+  expect(first.result.current).toMatchObject({
+    state: 'failed',
+    problem: { error: { status: 503 }, retryAt: expect.any(Number) },
+  });
+  const second = open(() => useRead(ownerOf, 'b1'));
+  expect(second.result.current.state).toBe('failed');
+  await tick(50_000);
+  expect(second.result.current.state).toBe('failed');
+  expect([get, owner].map(({ mock }) => mock.calls.length)).toEqual([2, 1]);
+});
+
+it('makes every input of an endpoint wait after too many requests', async () => {
+  let page = 1;
+  const first = open(() => useRead(all, 1));
+  const { result, rerender } = open(() => useRead(all, page));
+  await tick();
+  list.mockRejectedValue(failure(429, 60_000));
+  page = 2;
   rerender();
   await tick();
-  expect(result.current.detail).toMatchObject({ state: 'ready', value: idle, fresh: false });
+  page = 3;
+  rerender();
+  await tick(50_000);
+  expect(list).toHaveBeenCalledTimes(2);
+  expect(result.current).toMatchObject({ state: 'failed', problem: { error: { status: 429 } } });
+  // The first page has not asked again, so nothing is wrong with it.
+  expect(first.result.current).toMatchObject({ state: 'ready', problem: undefined });
 });
 
-it('refreshes every input of a spec, including a first read still on the wire', async () => {
-  const before = deferred<Bot>();
-  get.mockImplementationOnce(() => before.promise);
-  const { result } = open(() => ({
-    one: useRead(detail, 'b1'),
-    two: useRead(detail, 'b2'),
-    other: useRead(ownerOf, 'b1'),
+it('gives the same reading and the same functions while nothing changes', async () => {
+  const { result, rerender } = open(() => ({
+    detail: useRead(detail, 'b1'),
+    list: useRead(all, 1),
     reads: useReadCache(),
   }));
   await tick();
-  act(() => result.current.reads.refresh(detail));
+  const before = result.current;
+  rerender();
+  expect(result.current.detail).toBe(before.detail);
+  expect(result.current.list).toBe(before.list);
+  expect(result.current.reads).toBe(before.reads);
+  act(() => void before.list.refresh());
   await tick();
-  before.resolve({ id: 'old', busy: false });
-  await tick();
-  expect(get.mock.calls.map(([id]) => id)).toEqual(['b1', 'b2', 'b1', 'b2']);
-  expect(result.current.one).toMatchObject({ value: { id: 'b1' }, fresh: true });
-  expect(owner).toHaveBeenCalledOnce();
+  expect(list).toHaveBeenCalledTimes(2);
+  expect(result.current.list).toMatchObject({ value: ['b1', 'b2'] });
+  expect(result.current.list.refresh).toBe(before.list.refresh);
 });
 
-// Compiled with the rest of the sources, never run.
-export function useTypeContract() {
+it('does not ask in circles when an effect depends on refresh', async () => {
+  get.mockImplementation(async (id) => {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    return { id, busy: false };
+  });
+  open(() => {
+    const { refresh } = useDetail();
+    useEffect(() => void refresh(), [refresh]);
+  });
+  await tick(10_000);
+  expect(get.mock.calls.length).toBeLessThanOrEqual(2);
+});
+
+it('does not poll faster for a second component', async () => {
+  open(() => useRead(polledList, 1));
+  await tick(2_500);
+  open(() => useRead(polledList, 1));
+  await tick(57_500);
+  expect(list.mock.calls.length).toBeLessThanOrEqual(13);
+});
+
+it('ends with one value in StrictMode and leaves no request behind', async () => {
+  const view = renderHook(useDetail, {
+    wrapper: ({ children }) => (
+      <StrictMode>
+        <App>{children}</App>
+      </StrictMode>
+    ),
+  });
+  await tick();
+  expect(view.result.current).toMatchObject({ state: 'ready', fresh: true });
+  get.mockImplementation(() => new Promise(() => undefined));
+  let answered: boolean | undefined;
+  act(() => void view.result.current.refresh().then((value) => (answered = value)));
+  await tick();
+  view.unmount();
+  await tick();
+  expect(get.mock.lastCall?.[1].aborted).toBe(true);
+  expect(answered).toBe(false);
+});
+
+// What the types have to reject. The specs only exist, and the hook never runs.
+defineRead({
+  name: 'test.map',
+  freshFor: 0,
+  // @ts-expect-error a Map would lose its content in the cache key
+  read: async (_client, input: Map<string, string>) => input.size,
+});
+// @ts-expect-error the read resolves to text, not to a Bot
+export const wrong: ReadSpec<string, Bot> = defineRead({
+  name: 'test.wrong',
+  freshFor: 0,
+  read: async (_client, id: string) => id,
+});
+defineRead({
+  ...all,
+  // @ts-expect-error a list without a resource is still a list
+  without: (ids) => ids.length,
+});
+// @ts-expect-error a list has to say what happens to refused rows
+defineRead({ name: 'test.rows', freshFor: 0, read: async () => [idle] });
+// @ts-expect-error a page of a list has rows too
+defineRead({ name: 'test.page', freshFor: 0, read: async () => ({ items: [idle], next: 1 }) });
+defineRead({ name: 'test.rows', freshFor: 0, read: async () => [1], without: 'Numbers.' });
+export function useTypeContract(input: string | Skip) {
   const reading = useRead(detail, 'b1');
   // @ts-expect-error a value exists only in the ready state
   void reading.value;
   if (reading.state === 'ready') reading.value satisfies Bot;
+  // @ts-expect-error only a read that can be skipped has this state
+  void (reading.state === 'skipped');
+  void (useRead(detail, input).state === 'skipped');
   // @ts-expect-error the spec decides the input type
   useRead(detail, 1);
-  defineRead({
-    name: 'test.map',
-    freshFor: 0,
-    // @ts-expect-error a Map would lose its content in the cache key
-    read: async (_client, input: Map<string, string>) => input.size,
-  });
-  // @ts-expect-error the read resolves to text, not to a Bot
-  const wrong: ReadSpec<string, Bot> = defineRead({
-    name: 'test.wrong',
-    freshFor: 0,
-    read: async (_client, id: string) => id,
-  });
-  void wrong;
-  defineRead({
-    name: 'test.list',
-    freshFor: 0,
-    read: (_client, _input: null, signal) => list(signal),
-    // @ts-expect-error a list without a resource is still a list
-    without: (ids) => ids.length,
-  });
   // @ts-expect-error a command result has the type that the spec reads
   useReadCache().accept(detail, 'b1', 'not a Bot');
 }

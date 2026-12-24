@@ -1,0 +1,383 @@
+import { act } from '@testing-library/react';
+import { expect, it } from 'vitest';
+import { deferred } from '../testing/deferred.test-support';
+import {
+  all,
+  app,
+  busy,
+  detail,
+  failure,
+  get,
+  idle,
+  list,
+  open,
+  owner,
+  ownerOf,
+  polledList,
+  setUpReads,
+  switchAccount,
+  tick,
+} from './read.test-support';
+import { defineRead } from './spec';
+import { useRead } from './useRead';
+import { useReadCache } from './useReadCache';
+
+const polledOwner = defineRead({ ...ownerOf, name: 'test.polledOwner', every: () => 5_000 });
+const shareLink = defineRead({
+  ...ownerOf,
+  name: 'test.shareLink',
+  about: (link) => (link.startsWith('b') ? { bot: link } : undefined),
+});
+
+const agentPath = (path: string) => {
+  const [sandbox = '', workspace = '', agent = ''] = path.split('/');
+  return { sandbox, workspace, agent };
+};
+const sandboxOf = defineRead({
+  ...ownerOf,
+  name: 'test.sandbox',
+  about: (path) => ({ sandbox: agentPath(path).sandbox }),
+});
+const workspaceOf = defineRead({
+  ...ownerOf,
+  name: 'test.workspace',
+  about: (path) => ({ workspace: agentPath(path).workspace, sandbox: agentPath(path).sandbox }),
+});
+const agentOf = defineRead({ ...ownerOf, name: 'test.agent', about: agentPath });
+const agents = defineRead({
+  ...all,
+  name: 'test.agents',
+  without: (paths, isRefused) => paths.filter((path) => !isRefused(agentPath(path))),
+});
+
+const useDetailAndList = () => ({ detail: useRead(detail, 'b1'), list: useRead(all, 1) });
+const useEverything = () => ({
+  ...useDetailAndList(),
+  owner: useRead(ownerOf, 'b1'),
+  reads: useReadCache(),
+});
+
+setUpReads();
+
+async function refuse(
+  { result }: { readonly result: { readonly current: ReturnType<typeof useDetailAndList> } },
+  status = 403,
+) {
+  get.mockRejectedValue(failure(status));
+  act(() => void result.current.detail.refresh());
+  await tick();
+  expect(result.current.detail).toMatchObject({ state: 'refused', status });
+}
+
+it('hides every read about a refused resource and its row, and asks nothing again', async () => {
+  const view = open(useEverything);
+  await tick();
+  await refuse(view);
+  expect(view.result.current.owner).toMatchObject({ state: 'refused', status: 403 });
+  expect(view.result.current.list).toMatchObject({ state: 'ready', value: ['b2'], fresh: true });
+  expect([get, owner, list].map(({ mock }) => mock.calls.length)).toEqual([2, 1, 1]);
+});
+
+it('does not let answers that are on their way undo a refusal', async () => {
+  const view = open(useEverything);
+  await tick();
+  const lateOwner = deferred<string>();
+  const lateList = deferred<readonly string[]>();
+  owner.mockImplementationOnce(() => lateOwner.promise);
+  list.mockImplementationOnce(() => lateList.promise);
+  act(() => void view.result.current.owner.refresh());
+  act(() => void view.result.current.list.refresh());
+  await tick();
+  await refuse(view);
+  lateOwner.resolve('me');
+  lateList.resolve(['b1', 'b2']);
+  await tick();
+  expect(view.result.current.owner).toMatchObject({ state: 'refused', status: 403 });
+  expect(view.result.current.list).toMatchObject({ state: 'ready', value: ['b2'] });
+});
+
+it('leaves the age and the last failure of a list alone', async () => {
+  const view = open(useDetailAndList);
+  await tick();
+  list.mockRejectedValue(failure(503));
+  act(() => void view.result.current.list.refresh());
+  await tick(10_000);
+  await refuse(view, 404);
+  expect(view.result.current.list).toMatchObject({
+    state: 'ready',
+    value: ['b2'],
+    fresh: false,
+    problem: { error: { status: 503 } },
+  });
+});
+
+it('hides the row on every page of a list, opened before or after the refusal', async () => {
+  let page = 1;
+  const view = open(() => ({ detail: useRead(detail, 'b1'), list: useRead(all, page) }));
+  await tick();
+  page = 2;
+  list.mockResolvedValue(['b3', 'b1']);
+  view.rerender();
+  await tick();
+  await refuse(view);
+  expect(view.result.current.list).toMatchObject({ value: ['b3'] });
+  page = 1;
+  view.rerender();
+  expect(view.result.current.list).toMatchObject({ value: ['b2'] });
+  page = 3;
+  list.mockResolvedValue(['b1', 'b4']);
+  view.rerender();
+  await tick();
+  expect(view.result.current.list).toMatchObject({ state: 'ready', value: ['b4'] });
+});
+
+it('refuses related reads that open or poll after the refusal', async () => {
+  let related = 'b2';
+  const view = open(() => ({ ...useDetailAndList(), polled: useRead(polledOwner, related) }));
+  await tick();
+  await refuse(view);
+  related = 'b1';
+  view.rerender();
+  await tick(60_000);
+  expect(view.result.current.detail.state).toBe('refused');
+  expect(view.result.current.polled.state).toBe('refused');
+  expect(owner.mock.calls.filter(([id]) => id === 'b1')).toHaveLength(0);
+});
+
+it('does not show a refused value again when an outage follows, even much later', async () => {
+  const first = open(useDetailAndList);
+  const related = open(() => useRead(ownerOf, 'b1'));
+  await tick();
+  await refuse(first, 410);
+  first.unmount();
+  related.unmount();
+  get.mockRejectedValue(failure(503));
+  owner.mockRejectedValue(failure(503));
+  await tick(10 * 60_000);
+
+  const { result } = open(useEverything);
+  const refusedByBoth = {
+    detail: { state: 'refused', status: 410 },
+    owner: { state: 'refused', status: 410 },
+  };
+  expect(result.current).toMatchObject(refusedByBoth);
+  await tick(20_000);
+  expect(result.current).toMatchObject(refusedByBoth);
+  expect(result.current.list).toMatchObject({ value: ['b2'] });
+});
+
+it('keeps refusals when the query cache is emptied', async () => {
+  const view = open(useDetailAndList);
+  await tick();
+  await refuse(view);
+  act(() => {
+    void app.cache.invalidateQueries();
+    void app.cache.resetQueries();
+  });
+  await tick();
+  expect(view.result.current.detail.state).toBe('refused');
+  view.unmount();
+  app.cache.clear();
+  get.mockImplementation(() => new Promise(() => undefined));
+  const again = open(useDetailAndList);
+  expect(again.result.current.detail.state).toBe('refused');
+  await tick();
+  expect(again.result.current.list).toMatchObject({ value: ['b2'] });
+});
+
+it('starts without refusals after another sign-in', async () => {
+  const view = open(useDetailAndList);
+  await tick();
+  await refuse(view);
+  get.mockResolvedValue(idle);
+  await switchAccount(view.rerender);
+  expect(view.result.current).toMatchObject({
+    detail: { state: 'ready', value: idle },
+    list: { value: ['b1', 'b2'] },
+  });
+});
+
+it('does not show what a command returned while the resource is refused', async () => {
+  const view = open(useEverything);
+  await tick();
+  await refuse(view);
+  get.mockImplementation(() => new Promise(() => undefined));
+  owner.mockImplementation(() => new Promise(() => undefined));
+  list.mockImplementation(() => new Promise(() => undefined));
+  const { accept } = view.result.current.reads;
+  act(() => {
+    accept(detail, 'b1', busy);
+    accept(ownerOf, 'b1', 'secret');
+    accept(all, 1, ['b1', 'b2', 'b3']);
+  });
+  await tick();
+  expect(view.result.current).toMatchObject({
+    detail: { state: 'refused', status: 403 },
+    owner: { state: 'refused', status: 403 },
+    list: { state: 'ready', value: ['b2', 'b3'] },
+  });
+});
+
+it('stops polling a refused read, and shows it again when the user asks', async () => {
+  get.mockResolvedValue(busy);
+  const { result } = open(useEverything);
+  await tick();
+  get.mockRejectedValue(failure(403));
+  await tick(2_000);
+  expect(result.current.detail).toMatchObject({ state: 'refused', status: 403 });
+  await tick(300_000);
+  expect(get).toHaveBeenCalledTimes(2);
+
+  get.mockResolvedValue(idle);
+  owner.mockResolvedValue('somebody else');
+  let answered: Promise<boolean> | undefined;
+  act(() => void (answered = result.current.owner.refresh()));
+  await tick();
+  await expect(answered).resolves.toBe(true);
+  expect(result.current).toMatchObject({
+    detail: { state: 'ready', value: idle },
+    owner: { state: 'ready', value: 'somebody else' },
+    list: { state: 'ready', value: ['b1', 'b2'] },
+  });
+  expect([get, owner, list].map(({ mock }) => mock.calls.length)).toEqual([3, 2, 2]);
+});
+
+it('never shows what was read before the refusal when access returns with fewer rights', async () => {
+  const seen: unknown[] = [];
+  const view = open(() => {
+    const everything = useEverything();
+    seen.push('value' in everything.owner ? everything.owner.value : everything.owner.state);
+    return everything;
+  });
+  await tick();
+  await refuse(view);
+  seen.length = 0;
+  get.mockResolvedValue(idle);
+  owner.mockRejectedValue(failure(403));
+  act(() => void view.result.current.detail.refresh());
+  await tick();
+  expect(seen).not.toContain('me');
+  expect(view.result.current.owner).toMatchObject({ state: 'refused' });
+});
+
+it('checks the refused read when only a related page opens', async () => {
+  const first = open(useDetailAndList);
+  await tick();
+  await refuse(first);
+  first.unmount();
+  get.mockResolvedValue(idle);
+  const { result } = open(() => useRead(ownerOf, 'b1'));
+  expect(result.current.state).toBe('refused');
+  await tick();
+  expect(result.current).toMatchObject({ state: 'ready', value: 'me' });
+  expect(get).toHaveBeenCalledTimes(3);
+});
+
+it('asks a list again that was on its way when access returned', async () => {
+  const view = open(useDetailAndList);
+  await tick();
+  await refuse(view);
+  const before = deferred<readonly string[]>();
+  list.mockImplementationOnce(() => before.promise);
+  act(() => void view.result.current.list.refresh());
+  await tick();
+  get.mockResolvedValue(idle);
+  act(() => void view.result.current.detail.refresh());
+  await tick();
+  before.resolve(['b2']);
+  await tick(1_000);
+  expect(view.result.current.list).toMatchObject({ value: ['b1', 'b2'] });
+});
+
+it('asks a refused resource again as long as later lists still name it, ever less often', async () => {
+  const page = open(useDetailAndList);
+  await tick();
+  await refuse(page, 404);
+  page.unmount();
+  const start = Date.now();
+  const checks: number[] = [];
+  get.mockImplementation(async () => {
+    checks.push(Math.round((Date.now() - start) / 1_000));
+    throw failure(404);
+  });
+
+  // The lists name a resource whose own read is still refused. The row stays hidden.
+  const lists = open(() => [useRead(polledList, 1), useRead(polledList, 2)]);
+  await tick(20 * 60_000);
+  expect(lists.result.current).toMatchObject([{ value: ['b2'] }, { value: ['b2'] }]);
+  const gaps = checks.slice(1).map((time, index) => time - checks[index]!);
+  expect(checks[0]).toBeLessThanOrEqual(5);
+  expect(gaps.slice(0, 5).every((gap, index) => gap >= 10 * 2 ** index)).toBe(true);
+  expect(Math.max(...gaps)).toBeLessThanOrEqual(310);
+  expect(checks.length).toBeLessThanOrEqual(9);
+
+  get.mockResolvedValue(idle);
+  await tick(310_000);
+  expect(lists.result.current).toMatchObject([{ value: ['b1', 'b2'] }, { value: ['b1', 'b2'] }]);
+});
+
+it.each([
+  ['the resource is gone for good', 410, ['b1', 'b2']],
+  ['later lists no longer name it', 404, ['b2']],
+])('does not ask again when %s', async (_reason, status, later) => {
+  const view = open(() => ({ detail: useRead(detail, 'b1'), list: useRead(polledList, 1) }));
+  await tick();
+  list.mockResolvedValue(later);
+  await refuse(view, status);
+  await tick(10 * 60_000);
+  expect(get).toHaveBeenCalledTimes(2);
+  expect(view.result.current.list).toMatchObject({ value: ['b2'] });
+});
+
+it('takes along what lies inside a refused resource, but nothing around it', async () => {
+  list.mockResolvedValue(['s1/w1/a1', 's1/w2/a2', 's2/w3/a3']);
+  const { result } = open(() => ({
+    sandbox: useRead(sandboxOf, 's1/w1/a1'),
+    workspace: useRead(workspaceOf, 's1/w1/a1'),
+    sibling: useRead(agentOf, 's1/w2/a2'),
+    agent: useRead(agentOf, 's1/w1/a1'),
+    list: useRead(agents, 1),
+  }));
+  const states = () =>
+    [
+      result.current.sandbox,
+      result.current.workspace,
+      result.current.agent,
+      result.current.sibling,
+    ].map(({ state }) => state);
+  await tick();
+  expect(states()).toEqual(['ready', 'ready', 'ready', 'ready']);
+
+  owner.mockRejectedValue(failure(403));
+  act(() => void result.current.agent.refresh());
+  await tick();
+  expect(states()).toEqual(['ready', 'ready', 'refused', 'ready']);
+  expect(result.current.list).toMatchObject({ value: ['s1/w2/a2', 's2/w3/a3'] });
+
+  act(() => void result.current.sandbox.refresh());
+  await tick();
+  expect(states()).toEqual(['refused', 'refused', 'refused', 'refused']);
+  expect(result.current.list).toMatchObject({ value: ['s2/w3/a3'] });
+});
+
+it('does not refuse the resource when the way to it does not count for others', async () => {
+  owner.mockRejectedValue(failure(404));
+  const { result } = open(() => ({
+    ...useDetailAndList(),
+    link: useRead(shareLink, 'link-to-b1'),
+  }));
+  await tick();
+  expect(result.current).toMatchObject({
+    link: { state: 'refused', status: 404 },
+    detail: { state: 'ready' },
+    list: { value: ['b1', 'b2'] },
+  });
+});
+
+it('shows a second component at once that the read is refused', async () => {
+  const view = open(useDetailAndList);
+  await tick();
+  await refuse(view);
+  const second = open(() => useRead(detail, 'b1'));
+  expect(second.result.current.state).toBe('refused');
+});

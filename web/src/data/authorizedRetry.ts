@@ -1,4 +1,4 @@
-import { waitUntil } from '@cma/client';
+import { waitUntil, type ApiError } from '@cma/client';
 import { focusManager, type QueryClient } from '@tanstack/react-query';
 import { clearResourceRefusals } from './resourceRefusal';
 import { createRetryDeadlines } from './retryDeadlines';
@@ -8,6 +8,8 @@ interface RetryFloor {
   readonly failures: number;
   readonly httpStatus: number;
   readonly transient?: true;
+  /** The answer that stated the time, for the page to explain why it waits. */
+  readonly stated?: ApiError;
 }
 
 // The retry deadline outlives individual observers. The store contains only

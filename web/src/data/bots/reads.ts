@@ -14,9 +14,9 @@ export const botList = defineRead({
   name: 'bot.list',
   read: (client, { after }: { readonly after?: string }, signal) =>
     bots(client).list({ after, limit: 50, timeoutMs, signal }),
-  without: (page, refused) => ({
+  without: (page, isRefused) => ({
     ...page,
-    items: page.items.filter(({ bot_id }) => bot_id !== refused.bot),
+    items: page.items.filter(({ bot_id }) => !isRefused({ bot: bot_id })),
   }),
   ...live,
 });
@@ -31,6 +31,7 @@ export const botDetail = defineRead({
 export const botConnections = defineRead({
   name: 'bot.connections',
   read: (client, _input: null, signal) => bots(client).connections({ timeoutMs, signal }),
+  without: 'No read is about a single connection.',
   ...live,
   // A refresh by the user has to end with the first answer. Polling asks again anyway.
   retry: false,

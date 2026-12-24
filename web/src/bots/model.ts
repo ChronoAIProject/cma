@@ -91,7 +91,7 @@ export function problem(error: unknown): string {
     ? error.message
     : 'The request could not be confirmed. Refresh to check its status.';
 }
-/** What to tell the user about a read: its latest failure, or else its refusal. */
+/** What to tell the user about a read. */
 export function readProblem(reading: Reading<unknown>): string | undefined {
   switch (reading.state) {
     case 'loading':
@@ -99,7 +99,7 @@ export function readProblem(reading: Reading<unknown>): string | undefined {
     case 'ready':
       return reading.problem && problem(reading.problem.error);
     case 'refused':
-      return problem(reading.problem?.error ?? reading.error);
+      return problem(reading.error);
     case 'failed':
       return problem(reading.problem.error);
   }

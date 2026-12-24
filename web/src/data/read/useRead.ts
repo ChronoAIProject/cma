@@ -1,16 +1,14 @@
-import { serverDelay, type ApiError } from '@cma/client';
-import { focusManager, hashKey, useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
-import { retryFloor } from '../authorizedRetry';
-import { readOptions, useReadAccount, type RefusalStatus } from './cache';
-import type { ReadInput, ReadSpec } from './spec';
-
-/** The latest attempt failed for a reason that says nothing about access. */
-export interface Problem {
-  readonly error: Error;
-  /** When the next request is allowed, if the server said so. */
-  readonly retryAt?: number;
-}
+import type { ApiError } from '@cma/client';
+import { useQuery } from '@tanstack/react-query';
+import { useCallback, useMemo } from 'react';
+import { useReadAccount } from './account';
+import { askAgain } from './askAgain';
+import { useWithin } from './clock';
+import { lifetime, readOptions } from './options';
+import { useProblem, type Problem } from './problem';
+import { useRefusals, type RefusalStatus } from './refusals';
+import { skip, type ReadInput, type ReadSpec, type Skip } from './spec';
+import { useIsRecent } from './useIsRecent';
 
 export type Reading<T> =
   | { readonly state: 'loading' }
@@ -25,16 +23,17 @@ export type Reading<T> =
       readonly refreshing: boolean;
       readonly problem?: Problem;
     }
-  | {
-      readonly state: 'refused';
-      readonly status: RefusalStatus;
-      readonly error: ApiError;
-      readonly problem?: Problem;
-    }
-  /** No attempt has succeeded yet. It stays this way while another one runs. */
+  /** The account may not see it. A later failure does not change that, only a later success. */
+  | { readonly state: 'refused'; readonly status: RefusalStatus; readonly error: ApiError }
+  /** There is no value to show. It stays this way while another attempt runs. */
   | { readonly state: 'failed'; readonly refreshing: boolean; readonly problem: Problem };
 
-interface Refresh {
+/** The input was `skip`. */
+export interface Skipped {
+  readonly state: 'skipped';
+}
+
+export interface Refresh {
   /** Read now, or as soon as the server allows it. Resolves to whether a value came back. */
   readonly refresh: () => Promise<boolean>;
 }
@@ -43,42 +42,65 @@ interface Refresh {
 export function useRead<Input extends ReadInput, T>(
   spec: ReadSpec<Input, T>,
   input: Input,
-): Reading<T> & Refresh {
+): Reading<T> & Refresh;
+export function useRead<Input extends ReadInput, T>(
+  spec: ReadSpec<Input, T>,
+  input: Input | Skip,
+): (Reading<T> | Skipped) & Refresh;
+export function useRead<Input extends ReadInput, T>(
+  spec: ReadSpec<Input, T>,
+  input: Input | Skip,
+): (Reading<T> | Skipped) & Refresh {
   const account = useReadAccount();
-  const { authority, cache } = account;
-  const options = readOptions(account, spec, input);
-  const { data, error: latest, isFetching, isStale, refetch } = useQuery(options);
-  const queryHash = hashKey(options.queryKey);
+  const { options, read } = readOptions(account, spec, input);
+  const { queryHash } = read;
+  const { error: refusal, elsewhere, isRefused } = useRefusals(account, queryHash, read.about);
+  const query = useQuery({
+    ...options,
+    enabled: options.enabled && !elsewhere,
+    // Nothing on a refused page needs polling. Opening it, returning to it or the user asks again.
+    ...(refusal && { refetchInterval: false }),
+  });
+  const { data, failureReason, fetchStatus, isStale } = query;
+  const problem = useProblem(account, read, query);
 
-  // While there is no value, TanStack Query forgets the failure as soon as it tries again.
-  const [failure, setFailure] = useState<{ readonly queryHash: string; readonly error: Error }>();
-  if (latest && failure?.error !== latest) setFailure({ queryHash, error: latest });
-  const error = latest ?? (!data && failure?.queryHash === queryHash ? failure.error : undefined);
+  const isRecent = useIsRecent(account, queryHash, spec.freshFor, data?.at);
+  const isValid = useWithin(data?.at, data ? lifetime(spec, data) : 0);
+  const shown = isValid ? data : undefined;
+  const { without } = spec;
+  const stored = shown?.value;
+  const value = useMemo(
+    () =>
+      stored !== undefined && typeof without === 'function' ? without(stored, isRefused) : stored,
+    [stored, without, isRefused],
+  );
 
-  const refresh = async () => {
-    if (!authority.canRead() || !focusManager.isFocused()) return false;
-    const result = await refetch({ cancelRefetch: false });
-    return authority.canRead() && result.isSuccess && 'value' in result.data;
-  };
+  const refusedHash = elsewhere?.queryHash;
+  const refresh = useCallback(
+    () => askAgain(account, refusedHash ?? queryHash),
+    [account, refusedHash, queryHash],
+  );
 
-  const problem = error
-    ? {
-        error,
-        retryAt:
-          serverDelay(error) === undefined ? undefined : retryFloor(cache, queryHash)?.retryAt,
-      }
-    : undefined;
-
-  if (!authority.ready) return { state: 'loading', refresh };
-  if (data && 'refused' in data) {
-    const { refused } = data;
-    return { state: 'refused', status: refused.status, error: refused, problem, refresh };
-  }
-  if (data) {
-    const fresh = !problem && !isStale && !isFetching;
-    return { state: 'ready', value: data.value, fresh, refreshing: isFetching, problem, refresh };
-  }
-  return problem
-    ? { state: 'failed', refreshing: isFetching, problem, refresh }
-    : { state: 'loading', refresh };
+  const refreshing = fetchStatus !== 'idle';
+  const fresh = isRecent && !isStale && !refreshing && !failureReason && !problem;
+  const state =
+    input === skip
+      ? 'skipped'
+      : !account.authority.ready
+        ? 'loading'
+        : refusal
+          ? 'refused'
+          : shown
+            ? 'ready'
+            : problem
+              ? 'failed'
+              : 'loading';
+  return useMemo((): (Reading<T> | Skipped) & Refresh => {
+    if (state === 'refused' && refusal)
+      return { state, status: refusal.status, error: refusal, refresh };
+    // `state` says that there is a value. The value itself can be undefined.
+    if (state === 'ready') return { state, value: value as T, fresh, refreshing, problem, refresh };
+    if (state === 'failed' && problem) return { state, refreshing, problem, refresh };
+    return { state: state === 'skipped' ? state : 'loading', refresh };
+  }, [state, refusal, value, fresh, refreshing, problem, refresh]);
 }
