@@ -9,10 +9,10 @@ import type {
   WarmPoolList,
   WarmPoolView,
 } from '@cma/client';
-import type { OperatorClient } from '../operator/client';
-import { operatorFailure } from '../operator/failure';
-import { QueryIdentity, runQueryRead } from './queryIdentity';
-import { useDomainQuery, useReadScope } from './readScope';
+import type { OperatorClient } from '../../api/operator';
+import { operatorFailure } from './failure';
+import { QueryIdentity, runQueryRead } from '../queryIdentity';
+import { useDomainQuery, useReadScope } from '../readScope';
 
 export function useEffectiveConfig(
   client: { admin: Pick<OperatorClient['admin'], 'readEffectiveConfig'> },

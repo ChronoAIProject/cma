@@ -7,11 +7,11 @@ import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
 import { IconRefreshOutline16 } from '../ui/icons';
 import { Modal } from '../ui/Modal';
-import type { OperatorClient } from './client';
-import { operatorFailure } from './failure';
+import type { OperatorClient } from '../api/operator';
+import { operatorFailure } from '../data/operator/failure';
 import { FailureNotice, Timestamp, stateWord } from './records';
 import { ReferenceLink } from '../profiles/ReferenceLink';
-import { useOperatorSandbox } from '../data/operator';
+import { useOperatorSandbox } from '../data/operator/reads';
 import { failureCategoryLabel } from '../vocabulary/status';
 
 function adminSandboxObservation(detail: AdminSandboxDetail): SandboxStatusObservation {

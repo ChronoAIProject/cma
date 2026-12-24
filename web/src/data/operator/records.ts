@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import type { OperatorFailure } from '../operator/failure';
-import type { ActionOutcome } from '../ui/actions/types';
-import { useDomainQuery } from './readScope';
+import type { OperatorFailure } from './failure';
+import type { ActionOutcome } from '../../ui/actions/types';
+import { useDomainQuery } from '../readScope';
 
 interface RecordPage<T> {
   readonly items: readonly T[];

@@ -6,7 +6,7 @@ import { focusElement } from '../ui/focus/focusElement';
 import { Tab, TabList, TabPanel, Tabs, resolveTabSelection } from '../ui/Tabs';
 import { useDocumentTitle } from '../ui/useDocumentTitle';
 import type { Capability } from '../auth/types';
-import type { OperatorClient } from './client';
+import type { OperatorClient } from '../api/operator';
 import { Sandboxes } from './Sandboxes';
 import { RuntimeDiagnostics } from './RuntimeDiagnostics';
 import { PlatformSettingsPage } from './PlatformSettingsPage';

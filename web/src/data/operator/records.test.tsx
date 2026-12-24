@@ -3,11 +3,11 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { PropsWithChildren } from 'react';
 import { expect, it, vi } from 'vitest';
-import { operatorFailure } from '../operator/failure';
-import { useOperatorRecords } from './operatorRecords';
-import { createQueryClient } from './queryClient';
-import { QueryIdentity, type QueryAuthority } from './queryIdentity';
-import { deferred } from './testing/deferred.test-support';
+import { operatorFailure } from './failure';
+import { useOperatorRecords } from './records';
+import { createQueryClient } from '../queryClient';
+import { QueryIdentity, type QueryAuthority } from '../queryIdentity';
+import { deferred } from '../testing/deferred.test-support';
 
 type Page = { items: string[]; next?: string };
 type Read = (cursor: string | undefined, signal: AbortSignal) => Promise<Page>;

@@ -1,8 +1,8 @@
 import { useIsMutating, useQueryClient } from '@tanstack/react-query';
 import type { Administration, OwnerSandboxQuota } from '@cma/client';
 import { useLayoutEffect, useMemo, useRef } from 'react';
-import { useConcurrentCommands } from './command';
-import { useDomainQuery } from './readScope';
+import { useConcurrentCommands } from '../command';
+import { useDomainQuery } from '../readScope';
 
 type OwnerClient = {
   readonly admin: Pick<

@@ -4,7 +4,7 @@ import { matchesEligibleStanding, SandboxFundingContext } from '../data/sandboxS
 import { SandboxFundingNotice } from './SandboxFundingNotice';
 import { FundingReturn } from './FundingReturn';
 import { AsyncStatus } from '../ui/AsyncStatus';
-import type { UsageClient } from './client';
+import type { UsageClient } from '../api/usage';
 import { Modal } from '../ui/Modal';
 import { focusTarget } from '../ui/focus';
 import { Button } from '../ui/Button';

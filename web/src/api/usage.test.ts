@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { Cma, type Agent } from '@cma/client';
-import { createUsageClient } from './client';
+import { createUsageClient } from './usage';
 
 const corpus = JSON.parse(
   readFileSync(

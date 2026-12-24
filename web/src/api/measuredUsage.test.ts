@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import { createClient } from '@cma/client';
-import { measuredUsageReader } from './readMeasuredUsage';
+import { measuredUsageReader } from './measuredUsage';
 
 it.each([false, true, undefined])(
   'reads effective visibility %s through the public session SDK',

@@ -4,7 +4,7 @@ import { UnavailableView } from '../ConsoleViews';
 import type { Capability } from '../auth/types';
 import { RouteLoading } from '../routing/RouteBoundary';
 import { RouteModuleLoadError } from '../routing/lazyRoute';
-import type { OperatorClient } from './client';
+import type { OperatorClient } from '../api/operator';
 import { canOpenOperations } from './capabilities';
 import { type UsageReportOwner } from '../data/usage/reportOwner';
 

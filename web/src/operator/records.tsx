@@ -9,7 +9,7 @@ import {
   IconChevronRightOutline14,
   IconRefreshOutline16,
 } from '../ui/icons';
-import type { OperatorFailure } from './failure';
+import type { OperatorFailure } from '../data/operator/failure';
 import styles from './ActivityRecords.module.css';
 
 export function FailureNotice({ failure }: { readonly failure?: OperatorFailure }) {

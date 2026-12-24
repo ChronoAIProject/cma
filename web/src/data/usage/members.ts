@@ -5,7 +5,7 @@ import {
   type UsageMetricSort,
   type UsageReceiptQuery,
 } from '@cma/client';
-import type { UsageClient } from '../../usage/client';
+import type { UsageClient } from '../../api/usage';
 import type { Group, Metric, MetricsClient } from './model';
 import { useUsageRead } from './reads';
 

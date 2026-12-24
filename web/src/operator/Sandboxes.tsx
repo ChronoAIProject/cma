@@ -1,4 +1,4 @@
-import { useOperatorReadActions } from '../data/operator';
+import { useOperatorReadActions } from '../data/operator/reads';
 import type { Capability } from '../auth/types';
 import { OwnerPanel } from './OwnerPanel';
 import { SandboxOverview } from './SandboxOverview';
@@ -13,8 +13,8 @@ import { useUsageSelection } from '../state/usageSelection';
 import { type UsageReportOwner } from '../data/usage/reportOwner';
 import { sandboxRowBaseName, sandboxRowIdentity } from '../usage/metrics/sandboxRowIdentity';
 import { SandboxDetail } from './SandboxDetail';
-import { operatorFailure, type OperatorFailure } from './failure';
-import type { OperatorClient } from './client';
+import { operatorFailure, type OperatorFailure } from '../data/operator/failure';
+import type { OperatorClient } from '../api/operator';
 
 export function Sandboxes({
   client,

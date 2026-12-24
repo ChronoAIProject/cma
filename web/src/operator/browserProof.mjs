@@ -93,7 +93,7 @@ for (const sheet of ['tokens','design-platform','effects-typography','scrollbar'
 const {default: React} = await import('/node_modules/.vite/deps/react.js');
 const {default: ReactDOM} = await import('/node_modules/.vite/deps/react-dom_client.js');
 const {Operations} = await import('/src/operator/Operations.tsx');
-const {createOperatorClient} = await import('/src/operator/client.ts');
+const {createOperatorClient} = await import('/src/api/operator.ts');
 const {createClient} = await import(${JSON.stringify(sdkModule)});
 ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(Operations,{client:createOperatorClient(createClient()),capabilities:${JSON.stringify(capabilities)}}));
 </script></body></html>`,

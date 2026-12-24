@@ -1,5 +1,5 @@
-import type { OperatorClient } from '../operator/client';
-import { useDomainQuery, useReadVisible } from './readScope';
+import type { OperatorClient } from '../../api/operator';
+import { useDomainQuery, useReadVisible } from '../readScope';
 
 export function useSandboxOverview(client: OperatorClient) {
   const visible = useReadVisible();

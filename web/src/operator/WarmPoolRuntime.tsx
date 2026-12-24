@@ -1,7 +1,7 @@
 import type { WarmPoolList, WarmPoolView, ConfiguredWarmPool } from '@cma/client';
 import { Alert } from '../ui/Alert';
 import { Table } from '../ui/Table';
-import type { OperatorClient } from './client';
+import type { OperatorClient } from '../api/operator';
 import { isDrainedHistoricalPool } from './WarmPoolDiagnostics';
 import { WarmPoolImage } from './WarmPoolImage';
 import { WarmPoolRow, warmPoolColumns } from './WarmPoolRow';

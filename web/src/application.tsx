@@ -9,7 +9,7 @@ import { CmaClientProvider } from './api/context';
 import { createRestWebClient } from './api/rest';
 import { createProfileViewsClient } from './api/profiles';
 import { createCreationClient } from './api/creation';
-import { createOperatorClient } from './operator/client';
+import { createOperatorClient } from './api/operator';
 import { createTriggerPublisherClient } from './trigger-publisher/client';
 import { createPublicClient } from './public/client';
 

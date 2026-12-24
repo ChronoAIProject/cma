@@ -2,10 +2,10 @@ import { ApiError } from '@cma/client';
 import { act, waitFor } from '@testing-library/react';
 import type { PropsWithChildren } from 'react';
 import { expect, it } from 'vitest';
-import { operatorClient } from '../operator/testFixtures';
-import { renderHookWithQueryClient as renderHook } from '../test/query';
-import { useActivityActors, useEffectiveConfig, usePlatformSettings } from './operator';
-import { QueryIdentity, type QueryAuthority } from './queryIdentity';
+import { operatorClient } from '../../operator/testFixtures';
+import { renderHookWithQueryClient as renderHook } from '../../test/query';
+import { useActivityActors, useEffectiveConfig, usePlatformSettings } from './reads';
+import { QueryIdentity, type QueryAuthority } from '../queryIdentity';
 
 it('distinguishes an older effective-config endpoint from refusal and allows an explicit retry', async () => {
   const client = operatorClient();

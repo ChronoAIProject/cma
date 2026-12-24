@@ -6,7 +6,7 @@ import type {
   ProfileKind,
   ResourcePage,
 } from '@cma/client';
-import { measuredUsageReader } from '../usage/metrics/readMeasuredUsage';
+import { measuredUsageReader } from './measuredUsage';
 import type { ReadMeasuredUsage } from '../data/usage/reads';
 import type { MetricsClient } from '../data/usage/model';
 
