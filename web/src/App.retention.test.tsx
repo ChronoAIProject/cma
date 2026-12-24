@@ -145,6 +145,25 @@ it('retains the exact Agent draft, Gateway editor and uncertain request across p
   expect(fetcher.mock.calls.some(([url]) => url.includes('/image-manager'))).toBe(false);
 }, 15_000);
 
+it('returns from the other portal to the Sandbox tab that was open', async () => {
+  window.history.replaceState({}, '', '/sandboxes/sbx_1');
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) =>
+      url.endsWith('/auth/session') ? Response.json(session) : Response.json({ items: [] }),
+    ),
+  );
+  show();
+  const machine = await screen.findByRole('tab', { name: 'Machine' });
+  fireEvent.click(machine);
+  expect(window.location.search).toBe('?tab=machine');
+  fireEvent.click(portalOption('Event Gateway'));
+  expect(window.location.pathname + window.location.search).toBe('/event-gateway');
+  fireEvent.click(portalOption('Agent Manager'));
+  expect(window.location.pathname + window.location.search).toBe('/sandboxes/sbx_1?tab=machine');
+  expect(screen.getByRole('tab', { name: 'Machine', selected: true })).toBe(machine);
+});
+
 it('discards retained private service drafts when the global account signs out', async () => {
   window.history.replaceState({}, '', '/event-gateway');
   vi.stubGlobal(

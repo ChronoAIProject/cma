@@ -1,5 +1,5 @@
 import { act, fireEvent, isInaccessible, screen, waitFor, within } from '@testing-library/react';
-import { renderServiceWithQueryClient as render } from '../data/services/test-support';
+import { renderServicePageWithQueryClient as render } from '../data/services/test-support';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { EventGateway } from './EventGateway';

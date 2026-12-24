@@ -137,6 +137,7 @@ describe('fragment navigation', () => {
     expect(scrollIntoView).not.toHaveBeenCalled();
 
     for (let visit = 0; visit < 2; visit++) {
+      navigate('', ['hashchange']);
       navigate('#architecture', ['hashchange']);
       vi.runAllTimers();
       expectScrollTo('architecture');

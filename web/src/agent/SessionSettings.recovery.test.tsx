@@ -1,10 +1,11 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { CmaClientProvider } from '../api/context';
 import { agentClient } from '../test/agent';
 import type { AgentSettingsView, CmaWebClient } from '../api/client';
 import { AgentSettingsError } from '../api/rest/agentSettings';
 import { SessionSettings } from './SessionSettings';
+import { renderInRouter as render } from '../test/router';
 
 const defaults: AgentSettingsView = {
   model: 'gpt-6',

@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { createHash, webcrypto } from 'node:crypto';
 import { expect, it, vi } from 'vitest';
 import { createClient } from '@cma/client';
@@ -7,6 +7,7 @@ import { documentsClient } from '../api/rest/documents';
 import { DocumentPage } from './DocumentPage';
 import { client, id, page, view } from './DocumentPage.testFixture';
 import { documentDraft } from './drafts';
+import { renderInRouter as render } from '../test/router';
 
 function exportBrowser() {
   vi.stubEnv('VITE_SAVED_DOCUMENT_EXPORT_ENABLED', 'true');

@@ -1,8 +1,9 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { requestNavigation } from '../../routing/navigationGuard';
 import { useUnsavedFormNavigation } from './useUnsavedFormNavigation';
+import { renderInRouter as render } from '../../test/router';
 
 function Editor({ dirty, name }: { readonly dirty: boolean; readonly name: string }) {
   const navigation = useUnsavedFormNavigation(dirty, {

@@ -11,7 +11,7 @@ import { useSharedAgentList } from './data/resourceLists';
 import { RouteNavigation } from './routing/RouteNavigation';
 import { QueryIdentityReady } from './data/queryIdentity';
 import { QueryIdentityProvider } from './data/QueryIdentityProvider';
-import { useAppRouter } from './routing/routes';
+import { useAppRouter } from './routing/useRouter';
 import { agentClient } from './test/agent';
 import { renderWithQueryClient } from './test/query';
 import * as downloads from './agent/saveDelivery';

@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { agentClient } from '../test/agent';
 import {
   parkedRuntimeResultFixture,
@@ -14,6 +14,8 @@ import { Tree } from '../shell/Tree';
 // Runtime presentation is tested after the connection gate has released the page.
 vi.mock('../connections/ConnectionWizard', () => ({ ConnectionWizard: () => null }));
 
+// The page keeps its tab in the address.
+beforeEach(() => window.history.replaceState(null, '', '/sandboxes/sbx_1'));
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();

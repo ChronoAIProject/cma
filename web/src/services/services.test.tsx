@@ -9,7 +9,8 @@ import { consoleLinks } from '../ConsoleLinks';
 import { Sidebar } from '../shell/Sidebar';
 import { teamChannel } from '../../build/fixtures/eventGateway';
 import { ChannelStudio } from './studio/ChannelStudio';
-import { parseRoute, routePath } from '../routing/routes';
+import { parseRoute } from '../routing/router';
+import { routePath } from '../routing/routes';
 afterEach(() => {
   cleanup();
   window.history.replaceState({}, '', '/');

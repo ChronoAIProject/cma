@@ -3,11 +3,13 @@ import { stubHorizontalStripLayout } from '../test/horizontalStrip';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import { renderWithQueryClient as render } from '../test/query';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { Operations, canOpenOperations } from './Operations';
 import { detail, now, operatorClient, sandboxRow } from './testFixtures';
 import { metricRow, reportFixture } from '../usage/metrics/testFixtures';
 
+// The page keeps its tab and filters in the address.
+beforeEach(() => window.history.replaceState(null, '', '/operations'));
 afterEach(() => {
   window.history.replaceState(null, '', '/');
 });

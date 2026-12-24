@@ -275,7 +275,7 @@ it('does not let a queued navigation restart silent sign-in after explicit sign-
   mount({ current, signIn: vi.fn(), signOut: vi.fn(), signInSilently: silent });
   await act(async () => {});
   await hint('focus');
-  await hint('cma:navigate');
+  await hint('popstate');
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Sign out' })));
   silent.mockReturnValue(true);
   await act(async () => held.resolve({ status: 'anonymous' }));

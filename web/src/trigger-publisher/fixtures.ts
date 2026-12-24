@@ -3,6 +3,7 @@ import { createElement, type ReactNode } from 'react';
 import { render } from '@testing-library/react';
 import type { ProfileKind, TriggerContent, TriggerDocument, TriggerPlacement } from '@cma/client';
 import { CmaReadScope } from '../api/context';
+import { RouterRoot } from '../routing/RouterRoot';
 import { testClient } from '../test/client';
 import descriptor from '../../../api/crates/layer1-public/tests/fixtures/trigger-embed/descriptor.json';
 import type { PublisherProfile, TriggerPublisherClient } from './client';
@@ -13,7 +14,12 @@ const signedInPublisher = testClient({ readCreateAccount: async () => 'fixture-o
 
 export function renderPublisher(view: ReactNode) {
   return render(view, {
-    wrapper: ({ children }) => createElement(CmaReadScope, { client: signedInPublisher, children }),
+    wrapper: ({ children }) =>
+      createElement(
+        RouterRoot,
+        null,
+        createElement(CmaReadScope, { client: signedInPublisher, children }),
+      ),
   });
 }
 
