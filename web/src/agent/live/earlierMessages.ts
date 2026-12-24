@@ -48,10 +48,10 @@ export function earlierMessages(place: RecordPlace): Pick<SavedInput, 'messages'
   if (!record) return { messages: [], changes: [] };
   if (record.transport === 'agui') {
     const saved = new LegacySuggestionJournal(storage, keys.suggestion, noCheck, noKey).read();
-    if (!saved) return { messages: [], changes: [] };
-    const { key, input, answerContext, receipt } = saved;
-    const admitted = receipt && { commandId: receipt.runId };
-    const message = sent(key, input, { kind: 'answer', answer: answerContext }, admitted);
+    // An accepted one has ended, because nobody can ask this protocol what became of it.
+    if (!saved || saved.receipt) return { messages: [], changes: [] };
+    const { key, input, answerContext } = saved;
+    const message = sent(key, input, { kind: 'answer', answer: answerContext }, null);
     return { messages: [message], changes: [] };
   }
   const { input, control } = record;

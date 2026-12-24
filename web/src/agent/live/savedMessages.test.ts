@@ -429,11 +429,11 @@ it('takes over an accepted steering message', () => {
   expect(open().read().messages).toEqual(accepted('old-key', request, 'command-4'));
 });
 
-it('takes over an accepted answer on the older protocol under its turn', () => {
+it('leaves out an accepted answer on the older protocol, because nobody can ask for its end', () => {
   const journal = earlierVersion(false);
   const { key } = journal.legacySuggestion.retain(text, answer);
   journal.legacySuggestion.accepted(key, '7');
-  expect(open().read().messages).toEqual(accepted(key, { kind: 'answer', answer }, '7'));
+  expect(open().read()).toEqual(empty);
 });
 
 it('takes over edits and removals of waiting messages', () => {
