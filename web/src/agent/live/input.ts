@@ -190,7 +190,7 @@ export interface Input {
   readonly blocked?: InputBlock;
   /** The time the server named. No message is sent before it, whatever its kind. */
   readonly retryAt?: number;
-  /** The same for the questions about accepted messages. A new page has to ask to learn it. */
+  /** A later one for the questions about messages only. A new page has to ask to learn it. */
   readonly statusRetryAt?: number;
   readonly messages: readonly InputMessage[];
   /** The message whose text is back in the message box. Sending the box settles it. */
@@ -889,11 +889,11 @@ function outcome(
       };
     case 'accepted': {
       if (!delivery.notice) return { status: delivery.waiting ? 'Queued' : 'Sent', actions: [] };
-      const { statusRetryAt } = input;
-      const held = isAhead(statusRetryAt, now);
+      const retryAt = Math.max(input.retryAt ?? 0, input.statusRetryAt ?? 0) || undefined;
+      const held = isAhead(retryAt, now);
       return {
         status: outcomeText[delivery.notice],
-        text: held ? `${retrySentence(statusRetryAt)} ${dismissal}` : dismissal,
+        text: held ? `${retrySentence(retryAt)} ${dismissal}` : dismissal,
         actions: [{ type: 'status', label: 'Refresh status', enabled: !held }, discard],
       };
     }

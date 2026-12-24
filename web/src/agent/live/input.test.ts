@@ -1032,6 +1032,8 @@ describe('what a screen shows', () => {
       expect(messageView(held, phases[phase], until)).toEqual(
         messageView(inPhase(phase), phases[phase], NOW),
       );
+      // A time for sending holds the questions too.
+      expect(view(phase, { ...inPhase(phase), retryAt: until })).toEqual(view(phase, held));
       // It holds no message, and a new page asks at once.
       expect(composer(held, NOW).canSend).toBe(true);
       expect(savedInput(held)).toEqual(savedInput(inPhase(phase)));

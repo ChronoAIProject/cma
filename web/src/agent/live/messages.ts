@@ -21,7 +21,6 @@ export interface MessageServers {
 /** The messages that this tab sent to one Agent, while its page is open. */
 export class AgentMessages {
   private readonly pressed: InputServer;
-  private readonly byItself: InputServer;
   private readonly sent: SentMessages;
   private visible = false;
 
@@ -33,8 +32,10 @@ export class AgentMessages {
   ) {
     const refresh = async () => this.showConversation(await readConversation());
     this.pressed = { ...forPress.input, refresh };
-    this.byItself = { ...forItself.input, refresh };
-    this.sent = new SentMessages(store, forItself.questions, (id) => this.check(id));
+    const byItself = { ...forItself.input, refresh };
+    this.sent = new SentMessages(store, forItself.questions, (id) =>
+      checkMessage(store, byItself, id),
+    );
     this.sent.follow();
   }
 
@@ -43,14 +44,13 @@ export class AgentMessages {
    * looks for every message without an answer, because the last question may have failed.
    */
   permit(visible: boolean) {
-    this.sent.permit(visible);
     if (this.visible === visible) return;
     this.visible = visible;
-    for (const { id } of this.store.state().messages) this.check(id);
+    if (visible) this.sent.lookUpAll();
+    this.sent.permit(visible);
   }
 
   close() {
-    this.visible = false;
     this.store.close();
     this.sent.close();
   }
@@ -91,14 +91,5 @@ export class AgentMessages {
 
   showConversation(conversation: ConversationState) {
     this.sent.showConversation(conversation);
-  }
-
-  /** Nobody pressed anything. If the tab cannot save the question, the message stays as it is. */
-  private check(id: string) {
-    if (!this.visible) return;
-    checkMessage(this.store, this.byItself, id).then(
-      () => this.sent.follow(),
-      () => undefined,
-    );
   }
 }

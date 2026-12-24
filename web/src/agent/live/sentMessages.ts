@@ -17,7 +17,7 @@ type SeenConversation = Pick<ConversationState, 'messages' | 'cursor' | 'activeR
 
 /** Whoever pressed waits for the answers. */
 interface Press {
-  readonly questions: StatusServer;
+  readonly server: StatusServer;
   readonly answered: () => void;
 }
 
@@ -35,15 +35,17 @@ export class SentMessages {
   private readonly asked = new Map<string, number>();
   private last = 0;
   private running?: string;
-  private readonly status = new DueRead((signal) => this.askAll(signal));
+  /** The messages without an answer that the page still has to look up. */
+  private readonly unanswered = new Set<string>();
+  private readonly questions = new DueRead((signal) => this.askAll(signal));
   private readonly presses: Press[] = [];
 
   constructor(
     private readonly store: InputStore,
-    /** For the questions that nobody asked for. A route that names no command has none. */
-    private readonly questions: StatusServer | undefined,
-    /** The conversation has a message that can be this one, which has no answer yet. */
-    private readonly onPerhapsShown: (id: string) => void,
+    /** For the questions that nobody pressed for. A route that names no command has none. */
+    private readonly server: StatusServer | undefined,
+    /** Asks whether this message arrived. It fails if the tab cannot save the question. */
+    private readonly lookUp: (id: string) => Promise<void>,
   ) {}
 
   /** The last event of the conversation that this tab has seen. */
@@ -53,7 +55,7 @@ export class SentMessages {
 
   /** Before the first permission nothing is asked. What becomes due without one is asked later. */
   permit(permitted: boolean) {
-    this.status.permit(permitted);
+    this.questions.permit(permitted);
   }
 
   close() {
@@ -87,46 +89,67 @@ export class SentMessages {
     this.follow();
   }
 
+  /** Asks again for every message without an answer, because the last question may have failed. */
+  lookUpAll() {
+    for (const { id, delivery } of this.store.state().messages)
+      if (delivery.phase === 'unconfirmed') this.unanswered.add(id);
+    if (this.unanswered.size > 0) this.questions.request();
+  }
+
   /**
    * Asks what became of the accepted messages: now, when a turn starts or ends, and again later
    * while the server has no end for one.
    */
   follow() {
-    if (this.questions) this.status.request();
+    if (this.server) this.questions.request();
   }
 
   /** The same for a person. Ends with the answers. */
-  ask(questions: StatusServer): Promise<void> {
+  ask(server: StatusServer): Promise<void> {
     return new Promise((answered) => {
-      this.presses.push({ questions, answered });
-      this.status.request();
+      this.presses.push({ server, answered });
+      this.questions.request();
     });
   }
 
+  /** First the messages without an answer, because one that arrived has a status to ask for. */
   private async askAll(signal: AbortSignal): Promise<number | undefined> {
+    if (this.mustWait()) return 0;
+    for (const id of this.unanswered) {
+      if (signal.aborted || this.mustWait()) break;
+      await this.lookUp(id).catch(() => undefined);
+      // One that was cut off, or has to wait, is still owed.
+      if (!signal.aborted && !this.mustWait()) this.unanswered.delete(id);
+    }
     const presses = this.presses.splice(0);
-    const questions = presses.at(-1)?.questions ?? this.questions;
-    let next = Infinity;
+    const server = presses.at(-1)?.server ?? this.server;
+    let next = this.unanswered.size > 0 ? Date.now() : Infinity;
     for (const { delivery } of this.store.state().messages) {
-      if (!questions || signal.aborted) break;
+      if (!server || signal.aborted) break;
       if (delivery.phase !== 'accepted') continue;
       // The server has just named a time, and the other questions wait for it too.
-      const again = this.status.held ? 0 : await this.askAbout(questions, delivery.commandId);
+      const again = this.mustWait() ? 0 : await this.askAbout(server, delivery.commandId);
       next = Math.min(next, again);
     }
     for (const { answered } of presses) answered();
     return Number.isFinite(next) ? next - Date.now() : undefined;
   }
 
+  /** A time that the server named for sending holds the questions too. */
+  private mustWait() {
+    this.questions.holdUntil(this.store.state().retryAt ?? 0);
+    return this.questions.held;
+  }
+
   /** Gives the time at which to ask again. A change of the conversation asks before that. */
-  private async askAbout(questions: StatusServer, commandId: string): Promise<number> {
+  private async askAbout(server: StatusServer, commandId: string): Promise<number> {
     const { store } = this;
     let known: V2CommandStatus | undefined;
     const timed: StatusServer = {
-      check: () => this.timed(() => questions.check()),
-      readable: () => this.timed(() => questions.readable()),
+      check: () => this.timed(() => server.check()),
+      readable: () => this.timed(() => server.readable()),
       status: async () => {
-        known = await this.timed(() => questions.status(commandId));
+        known = await this.timed(() => server.status(commandId));
         this.learnTurn(known);
         return known;
       },
@@ -160,7 +183,7 @@ export class SentMessages {
       const delay = serverDelay(error);
       if (delay !== undefined) {
         const until = Date.now() + delay;
-        this.status.holdUntil(until);
+        this.questions.holdUntil(until);
         this.store.report({ type: 'status-held', until });
       }
       throw error;
@@ -185,6 +208,9 @@ export class SentMessages {
           commandId: commandId ?? this.turns.get(runId),
         })),
     });
-    for (const id of perhapsShown(before, this.store.state())) this.onPerhapsShown(id);
+    for (const id of perhapsShown(before, this.store.state())) {
+      this.unanswered.add(id);
+      this.questions.request();
+    }
   }
 }

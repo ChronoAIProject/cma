@@ -63,13 +63,14 @@ function open(messages = [accepted]) {
       return true;
     },
   };
-  const perhaps = vi.fn();
-  const sent = new SentMessages(store, questions, perhaps);
+  const lookUp = vi.fn<(id: string) => Promise<void>>().mockResolvedValue();
+  const sent = new SentMessages(store, questions, lookUp);
   sent.permit(true);
   return {
     sent,
     asked,
-    perhaps,
+    lookUp,
+    report: store.report,
     says: (given: Partial<V2CommandStatus>) => void (answer = async () => command(given)),
     fails,
     messages: () => store.state().messages,
@@ -105,12 +106,14 @@ describe('the messages of the conversation', () => {
     expect(page.messages()).toEqual([]);
   });
 
-  it('can be a message that has no answer yet', () => {
+  it('can be a message that has no answer yet', async () => {
     const page = open([{ ...accepted, delivery: { phase: 'unconfirmed' } }]);
     page.sent.showConversation({ messages: [row(9, 'Something else')], cursor: 9 });
-    expect(page.perhaps).not.toHaveBeenCalled();
+    await settle();
+    expect(page.lookUp).not.toHaveBeenCalled();
     page.sent.showConversation({ messages: [row(9, 'x'), row(11, 'Hello')], cursor: 11 });
-    expect(page.perhaps.mock.calls).toEqual([['key-1']]);
+    await settle();
+    expect(page.lookUp.mock.calls).toEqual([['key-1']]);
   });
 });
 
@@ -220,6 +223,37 @@ describe('the status of a message', () => {
     page.fails[request] = undefined;
     await settle(1);
     expect(page.asked).toEqual([...before, 30]);
+  });
+
+  it('waits also for a time that the server has named for sending', async () => {
+    const lost: InputMessage = { ...accepted, id: 'key-2', delivery: { phase: 'unconfirmed' } };
+    const page = open([accepted, lost]);
+    const result = { state: 'unconfirmed', retryAt: NOW + 30_000 } as const;
+    page.report({ type: 'asked', id: 'key-2' });
+    page.report({ type: 'answered', id: 'key-2', result });
+    page.sent.follow();
+    await settle(29_999);
+    expect(page.asked).toEqual([]);
+    await settle(1);
+    expect(page.asked).toEqual([30]);
+  });
+
+  it('is asked for only after the messages without an answer are looked up', async () => {
+    const lost: InputMessage = { ...accepted, id: 'key-2', delivery: { phase: 'unconfirmed' } };
+    const page = open([accepted, lost]);
+    const found = deferred<void>();
+    page.lookUp.mockReturnValueOnce(found.promise);
+    page.sent.lookUpAll();
+    await settle();
+    expect(page.asked).toEqual([]);
+    page.report({ type: 'asked', id: 'key-2', automatic: true });
+    const result = { state: 'accepted', commandId: 'cmd-2' } as const;
+    page.report({ type: 'answered', id: 'key-2', result });
+    found.resolve();
+    await settle();
+    expect(page.lookUp.mock.calls).toEqual([['key-2']]);
+    // Also for the one that was just found.
+    expect(page.asked).toEqual([0, 0]);
   });
 
   it('is not asked for any more after the page has closed', async () => {

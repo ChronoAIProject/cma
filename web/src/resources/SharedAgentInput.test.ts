@@ -195,6 +195,29 @@ it('looks for it again each time the page is back, until somebody knows', async 
   expect(posts(service)).toHaveLength(1);
 });
 
+it('looks for it only after the time that the server named, however often the page is back', async () => {
+  const service = sharedService();
+  const page = await openPage(service);
+  service.answers.push({ admitted: true, heard: 'connection lost' });
+  service.state.lookups.push(() => Promise.resolve(refusal(429, 'rate_limited', 60)));
+  await page.write('Hello');
+  const lookups = () => service.requests.filter(({ request }) => /receipt$/.test(request)).length;
+  expect(lookups()).toBe(1);
+  for (let back = 0; back < 3; back += 1) {
+    await page.look(false);
+    await settle(10_000);
+    await page.look(true);
+  }
+  expect(lookups()).toBe(1);
+  expect(page.lines()[0]).toMatch(/^Hello: Awaiting confirmation/);
+  await settle(29_999);
+  expect(lookups()).toBe(1);
+  await settle(1);
+  expect(lookups()).toBe(2);
+  expect(page.lines()).toEqual(['Hello: Sent']);
+  expect(posts(service)).toHaveLength(1);
+});
+
 it('gives a refused text back without touching what is being written', async () => {
   const service = sharedService();
   const page = await openPage(service);
