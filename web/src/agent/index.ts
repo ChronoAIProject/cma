@@ -1,7 +1,6 @@
 export {
-  checkMessage,
+  AgentMessages,
   composer,
-  continueMessage,
   InputMessages,
   InputStore,
   messageServer,
@@ -9,18 +8,13 @@ export {
   noInput,
   readyStop,
   savedMessages,
-  sendMessage,
-  SentMessages,
   stopUnavailable,
-  textOf,
   tooLongText,
   useCurrentInput,
   useLiveAgent,
   type Input,
-  type InputBlock,
   type InputServer,
-  type MessageAction,
-  type StatusServer,
+  type MessageServers,
   type StopState,
 } from './live';
 export { messageDraft, type DraftAttachment } from './attachments';
