@@ -1,34 +1,10 @@
 use layer2_core::resource_access::{
-    ResourceActor, ResourceOwner, ResourceSelector, ResourceShare, ShareMode, ShareMutationReceipt,
+    ResourceActor, ResourceOwner, ResourceSelector, ResourceShare, ShareMutationReceipt,
 };
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum ShareModeView {
-    View,
-    ViewWrite,
-    OrgRoles,
-}
-impl From<ShareModeView> for ShareMode {
-    fn from(value: ShareModeView) -> Self {
-        match value {
-            ShareModeView::View => Self::View,
-            ShareModeView::ViewWrite => Self::ViewWrite,
-            ShareModeView::OrgRoles => Self::OrgRoles,
-        }
-    }
-}
-impl From<ShareMode> for ShareModeView {
-    fn from(value: ShareMode) -> Self {
-        match value {
-            ShareMode::View => Self::View,
-            ShareMode::ViewWrite => Self::ViewWrite,
-            ShareMode::OrgRoles => Self::OrgRoles,
-        }
-    }
-}
+pub(crate) use cma_types::rest::ShareModeView;
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct CreateShareBody {

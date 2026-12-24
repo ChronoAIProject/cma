@@ -666,6 +666,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "crc32fast",
+ "meteroid-utoipa",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -2468,6 +2469,7 @@ dependencies = [
  "base64 0.22.1",
  "cma-effective-config",
  "cma-runtime-policy",
+ "cma-types",
  "futures-util",
  "json-patch",
  "layer2-core",

@@ -8,7 +8,7 @@ use axum::{
     routing::{delete, get, post},
     Json, Router,
 };
-use layer2_core::{resource_access::*, AgentId, SubjectId};
+use layer2_core::{resource_access::*, AgentId};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use utoipa::ToSchema;
@@ -20,39 +20,7 @@ pub(super) fn routes() -> Router<Arc<ResourceAccessService>> {
         .route("/api/v1/agents/{id}/share-recipients", get(recipients))
         .route("/api/v1/agent-share-links/{share_id}/redeem", post(redeem))
 }
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub(super) enum ShareAudience {
-    Public,
-    Organization { organization_id: String },
-    Users { subjects: Vec<String> },
-}
-impl From<ShareAudience> for AgentShareAudience {
-    fn from(value: ShareAudience) -> Self {
-        match value {
-            ShareAudience::Public => Self::Public,
-            ShareAudience::Organization { organization_id } => Self::Organization {
-                organization_id: SubjectId::new(organization_id),
-            },
-            ShareAudience::Users { subjects } => Self::Users {
-                subjects: subjects.into_iter().map(SubjectId::new).collect(),
-            },
-        }
-    }
-}
-impl From<AgentShareAudience> for ShareAudience {
-    fn from(value: AgentShareAudience) -> Self {
-        match value {
-            AgentShareAudience::Public => Self::Public,
-            AgentShareAudience::Organization { organization_id } => Self::Organization {
-                organization_id: organization_id.to_string(),
-            },
-            AgentShareAudience::Users { subjects } => Self::Users {
-                subjects: subjects.into_iter().map(|s| s.to_string()).collect(),
-            },
-        }
-    }
-}
+pub(super) use cma_types::rest::ShareAudience;
 #[derive(Serialize, ToSchema)]
 pub(crate) struct ShareIdentityView {
     subject: String,
