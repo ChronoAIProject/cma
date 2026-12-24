@@ -44,7 +44,7 @@ const launchGrant = object({
   state: enumeration('active', 'ended'),
   end: nullable(
     object({
-      reason: enumeration('revoked', 'expired', 'share_changed'),
+      reason: enumeration('revoked', 'expired', 'share_changed', 'exhausted'),
       at: text,
       phase: enumeration('stopping', 'done'),
     }),
