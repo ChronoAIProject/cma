@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError, createClient } from '@cma/client';
 import { App } from './App';
-import { Operations as OperationsPage } from './ConsolePages';
+import { Operations as OperationsPage } from './operator';
 import { CmaClientProvider } from './api/context';
 import { createRestWebClient } from './api/rest';
 import { useSandboxCapacity } from './sandbox/useSandboxCapacity';

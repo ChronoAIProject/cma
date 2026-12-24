@@ -1,11 +1,11 @@
 import { useEffect, useState, type ComponentProps } from 'react';
-import { Operations } from '../ConsolePages';
 import { UnavailableView } from '../ui/UnavailableView';
 import type { Capability } from '../auth/types';
 import { RouteLoading } from '../routing/RouteBoundary';
 import { RouteModuleLoadError } from '../routing/lazyRoute';
 import type { OperatorClient } from '../api/operator';
 import { canOpenOperations } from './capabilities';
+import { Operations } from './page';
 import { type UsageReportOwner } from '../data/usage/reportOwner';
 
 export function OperationsRoute({

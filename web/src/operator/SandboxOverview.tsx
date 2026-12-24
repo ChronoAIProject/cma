@@ -2,7 +2,7 @@ import type { Ref } from 'react';
 import { useSandboxOverview } from '../data/operator/sandboxOverview';
 import { Button } from '../ui/Button';
 import { IconRefreshOutline16 } from '../ui/icons';
-import { formatUsageDateTime } from '../usage/metrics/UsageOverviewHeader';
+import { formatUsageDateTime } from '../usage';
 import type { OperatorClient } from '../api/operator';
 import styles from './SandboxOverview.module.css';
 

@@ -14,7 +14,7 @@ import type { OperatorClient } from '../api/operator';
 import { operatorFailure } from '../data/operator/failure';
 import { FailureNotice, Timestamp } from './records';
 import { stateWord } from '../vocabulary/states';
-import { ReferenceLink } from '../profiles/ReferenceLink';
+import { ReferenceLink } from '../profiles';
 import { useOperatorSandbox } from '../data/operator/reads';
 import { failureCategoryLabel } from '../vocabulary/status';
 

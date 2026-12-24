@@ -4,7 +4,7 @@ import { useAgentSuggestions } from './useAgentSuggestions';
 import { useState, type ReactNode } from 'react';
 import { useConnectionGate } from '../connections/useConnectionGate';
 import type { AgentSurfaceProps } from './AgentSurfaceProps';
-import { SandboxFundingNotice } from '../funding/SandboxFundingNotice';
+import { SandboxFundingNotice } from '../funding';
 import { useSandboxFunding } from '../data/sandboxStanding';
 import { Composer } from './Composer';
 import { SessionSettings, useSettingsBeforeSend } from './SessionSettings';

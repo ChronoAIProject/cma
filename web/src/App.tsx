@@ -2,7 +2,7 @@ import type { SandboxStanding } from '@cma/client';
 import { PersonalSandboxHandoff } from './shell/personalSandboxHandoff';
 import { focusTarget } from './ui/focus';
 import { Console } from './Console';
-import { Operations } from './ConsolePages';
+import { Operations } from './operator';
 import { ConnectionReturnPage } from './connections/ConnectionReturnPage';
 import { useAuth } from './auth/context';
 import { useAccessGate } from './auth/useAccessGate';

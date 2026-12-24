@@ -11,7 +11,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { SandboxFundingNotice } from '../funding/SandboxFundingNotice';
+import { SandboxFundingNotice } from '../funding';
 import { useSandboxFunding } from '../data/sandboxStanding';
 import type { CmaWebClient } from '../api/client';
 import { detailReadSource } from '../api/detailReads';

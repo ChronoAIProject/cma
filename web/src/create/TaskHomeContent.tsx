@@ -1,7 +1,7 @@
 import { SandboxCapacityPanel } from '../sandbox/SandboxCapacityPanel';
 import { useContext, useEffect, useId, useRef, useState } from 'react';
 import { SandboxFundingContext } from '../data/sandboxStanding';
-import { SandboxFundingNotice } from '../funding/SandboxFundingNotice';
+import { SandboxFundingNotice } from '../funding';
 import type { TaskHomeChecks, TaskHomeWithCapacity } from './TaskHome.types';
 import { Button } from '../ui/Button';
 import { Alert } from '../ui/Alert';

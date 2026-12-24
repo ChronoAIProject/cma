@@ -1,8 +1,7 @@
 import { useCallback, useContext, useId, useRef, useState } from 'react';
 import type { SandboxStanding } from '@cma/client';
 import { matchesEligibleStanding, SandboxFundingContext } from '../data/sandboxStanding';
-import { SandboxFundingNotice } from '../funding/SandboxFundingNotice';
-import { FundingReturn } from '../funding/FundingReturn';
+import { FundingReturn, SandboxFundingNotice } from '../funding';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import type { UsageClient } from '../api/usage';
 import { Modal } from '../ui/Modal';

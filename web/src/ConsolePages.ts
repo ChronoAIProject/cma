@@ -1,9 +1,5 @@
 import { lazyRoute } from './routing/lazyRoute';
 
-export const Operations = lazyRoute(() =>
-  import('./operator/Operations').then((module) => ({ default: module.Operations })),
-);
-
 export const TriggerPublisherPage = lazyRoute(() =>
   import('./trigger-publisher/TriggerPublisherPage').then((module) => ({
     default: module.TriggerPublisherPage,

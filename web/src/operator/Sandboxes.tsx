@@ -7,11 +7,14 @@ import type { UsageMetricRow } from '@cma/client';
 import { Button } from '../ui/Button';
 import { Presence } from '../ui/Presence';
 import { RiskConfirmation } from '../ui/RiskConfirmation';
-import { MetricsDashboard } from '../usage/metrics/MetricsDashboard';
+import {
+  MetricsDashboard,
+  sandboxRowBaseName,
+  sandboxRowIdentity,
+  useUsageSelection,
+} from '../usage';
 import { useMeasuredUsage } from '../data/usage/reads';
-import { useUsageSelection } from '../usage/useUsageSelection';
 import { type UsageReportOwner } from '../data/usage/reportOwner';
-import { sandboxRowBaseName, sandboxRowIdentity } from '../usage/metrics/sandboxRowIdentity';
 import { SandboxDetail } from './SandboxDetail';
 import { operatorFailure, type OperatorFailure } from '../data/operator/failure';
 import type { OperatorClient } from '../api/operator';
