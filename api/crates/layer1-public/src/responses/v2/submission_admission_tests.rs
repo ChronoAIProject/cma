@@ -10,6 +10,9 @@ use std::sync::atomic::Ordering;
 #[path = "submission_admission_tests/startup_fixture.rs"]
 mod startup_fixture;
 
+#[path = "submission_admission_tests/shared_writer.rs"]
+mod shared_writer;
+
 #[derive(Clone, Copy)]
 pub(super) enum AdmissionFailure {
     KnownAborted,
@@ -132,6 +135,23 @@ async fn admission_fixture(
     Arc<InMemorySandboxStore>,
     Arc<std::sync::atomic::AtomicUsize>,
 ) {
+    let (router, store, attempts, _) =
+        admission_fixture_with(first, Arc::new(super::Authority)).await;
+    (router, store, attempts)
+}
+
+async fn admission_fixture_with<A>(
+    first: AdmissionFailure,
+    authority: Arc<A>,
+) -> (
+    Router,
+    Arc<InMemorySandboxStore>,
+    Arc<std::sync::atomic::AtomicUsize>,
+    Arc<ResourceAccessService>,
+)
+where
+    A: AgentCommandAdmissionAuthority + OrganizationAuthority + 'static,
+{
     let (state, store) = fixtures::conversation_fixture().await;
     let (agent, logs) = if matches!(first, AdmissionFailure::PublishConnection) {
         (startup_fixture::prepared_agent(&store).await, vec![])
@@ -172,7 +192,6 @@ async fn admission_fixture(
     let revision = parent.revision;
     parent.revision += 1;
     store.save_sandbox(revision, parent).await.unwrap();
-    let authority = Arc::new(super::Authority);
     let access = Arc::new(ResourceAccessService::new(store.clone(), authority.clone()));
     let attempts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let commands = AgentCommandService::new(
@@ -184,13 +203,13 @@ async fn admission_fixture(
         access.clone(),
         authority,
     );
-    let reads = state.reads.with_resource_access(access);
+    let reads = state.reads.with_resource_access(access.clone());
     let router = crate::responses::v2::router(crate::responses::v2::ResponsesV2State::new(
         crate::agent_page::AgentPageOrigin::test(),
         commands,
         reads,
     ));
-    (router, store, attempts)
+    (router, store, attempts, access)
 }
 
 #[tokio::test]
