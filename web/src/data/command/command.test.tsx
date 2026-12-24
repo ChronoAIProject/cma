@@ -14,7 +14,8 @@ import { createQueryClient } from '../queryClient';
 import { SandboxFundingContext } from '../sandboxStanding';
 import { deferred } from '../testing/deferred.test-support';
 import { openCommands } from './openCommands';
-import { defineCommand, type Attempt } from './spec';
+import type { Refused } from './attempt';
+import { defineCommand, type Attempt, type CommandSpec, type Kept } from './spec';
 import { useCommand } from './useCommand';
 
 interface Note {
@@ -57,8 +58,13 @@ function Page({ children }: { readonly children: ReactNode }) {
   );
 }
 
-function open(target = 'doc-1', onDone?: (note: Note) => void, command = addNote) {
-  const { result, unmount } = renderHook(() => useCommand(command, target, onDone), {
+function open(
+  target = 'doc-1',
+  onDone?: (note: Note, text: string, doubted: boolean) => void,
+  command: CommandSpec<string, Note> = addNote,
+  onRefused?: (refusal: Refused, text: string) => void,
+) {
+  const { result, unmount } = renderHook(() => useCommand(command, target, onDone, onRefused), {
     wrapper: Page,
   });
   const press = (name: 'check' | 'repeat') =>
@@ -98,10 +104,11 @@ it('sends one command for two quick presses and a new key for the next command',
     run?.('Hello');
     run?.('Hello');
   });
-  expect(note.now).toEqual({ subject: 'Note', state: 'sending', input: 'Hello' });
+  expect(note.now).toMatchObject({ subject: 'Note', state: 'sending', input: 'Hello' });
+  expect(note.now.run).toBeUndefined();
   await act(async () => answer.resolve({ id: 'note-1' }));
   expect(note.now).toMatchObject({ state: 'done', value: { id: 'note-1' }, message: undefined });
-  expect(onDone).toHaveBeenCalledExactlyOnceWith({ id: 'note-1' });
+  expect(onDone).toHaveBeenCalledExactlyOnceWith({ id: 'note-1' }, 'Hello', false);
 
   await note.run('Hello');
   expect(send).toHaveBeenCalledTimes(2);
@@ -121,6 +128,7 @@ it('looks for a lost result without sending anything', async () => {
     message:
       'No answer arrived, so it is not clear whether the note was added. Check the status before you try again.',
     check: expect.any(Function),
+    clear: expect.any(Function),
   });
   expect(note.now.run).toBeUndefined();
 
@@ -134,7 +142,7 @@ it('looks for a lost result without sending anything', async () => {
   });
   await note.check();
   expect(note.now).toMatchObject({ state: 'done', message: 'The note was added.' });
-  expect(onDone).toHaveBeenCalledExactlyOnceWith({ id: 'note-1' });
+  expect(onDone).toHaveBeenCalledExactlyOnceWith({ id: 'note-1' }, 'Hello', true);
   expect(send).toHaveBeenCalledOnce();
   // The time is that of the command, less the difference between two clocks.
   expect(find.mock.calls).toEqual([
@@ -535,4 +543,117 @@ it('reports a billing refusal, so that the page can explain it', async () => {
   await act(async () => note.current.run?.('Hello'));
   expect(funding.reportRefusal).toHaveBeenCalledExactlyOnceWith(refusal);
   expect(note.current).toMatchObject({ state: 'refused', run: expect.any(Function) });
+});
+
+it('tells the page what the server refused, and takes the message away on request', async () => {
+  const onRefused = vi.fn();
+  const note = open('doc-1', undefined, addNote, onRefused);
+  send.mockRejectedValueOnce(
+    new ApiError(422, 'Server detail', 'other', undefined, undefined, { field: 'text' }),
+  );
+  await note.run('Hello');
+  const refusal = {
+    state: 'refused',
+    code: 'other',
+    field: 'text',
+    message: 'CMA did not accept this value. Change it and try again.',
+  };
+  expect(note.now).toMatchObject(refusal);
+  expect(onRefused).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(refusal), 'Hello');
+  act(() => note.now.clear());
+  expect(note.now.state).toBe('idle');
+});
+
+it('does not take away an open question or a time to wait', async () => {
+  vi.useFakeTimers({ now: 0 });
+  const note = open();
+  send.mockRejectedValueOnce(problem(503, 'admission_paused', 60_000));
+  await note.run('Hello');
+  act(() => note.now.clear());
+  expect(note.now).toMatchObject({ state: 'refused', retryAt: 60_000 });
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
+  send.mockRejectedValueOnce(lost());
+  await note.run('Hello');
+  act(() => note.now.clear());
+  expect(note.now.state).toBe('uncertain');
+});
+
+/** The browser keeps this one over a reload. */
+function keeping() {
+  const kept = new Map<string, Kept<string>>();
+  const write = vi.fn((target: string, sent: Kept<string>) => void kept.set(target, sent));
+  const settle = vi.fn((target: string) => void kept.delete(target));
+  const command = defineCommand({
+    ...addNote,
+    name: 'test.kept-note',
+    keep: { read: (target) => kept.get(target), write, settle },
+  });
+  return { kept, write, settle, command };
+}
+
+it('asks after a reload about a command that was given before it', async () => {
+  vi.useFakeTimers({ now: 5_000_000 });
+  const { kept, command } = keeping();
+  send.mockReturnValueOnce(new Promise(() => {}));
+  const before = open('doc-1', undefined, command);
+  await before.run('Hello');
+  const [key] = keys();
+  expect(kept.get('doc-1')).toMatchObject({ input: 'Hello', key, sentAt: 5_000_000 });
+
+  before.close();
+  cache = createQueryClient();
+  await act(() => vi.advanceTimersByTimeAsync(1_000));
+  const onDone = vi.fn();
+  const after = open('doc-1', onDone, command);
+  expect(after.now).toMatchObject({
+    state: 'uncertain',
+    input: 'Hello',
+    message:
+      'The page was closed before an answer arrived, so it is not clear whether the note was added. Check the status before you try again.',
+  });
+  expect(send).toHaveBeenCalledOnce();
+  await after.check();
+  expect(find).toHaveBeenCalledExactlyOnceWith('doc-1', 'Hello', 5_000_000 - 60_000);
+  await after.repeat();
+  expect(keys()).toEqual([key, key]);
+  expect(onDone).toHaveBeenCalledExactlyOnceWith({ id: 'note-1' }, 'Hello', true);
+  expect(kept.size).toBe(0);
+});
+
+it('does not send a command that the browser cannot keep', async () => {
+  const { write, command } = keeping();
+  write.mockImplementationOnce(() => {
+    throw new DOMException('Storage denied');
+  });
+  const note = open('doc-1', undefined, command);
+  await note.run('Hello');
+  expect(note.now).toMatchObject({
+    state: 'refused',
+    message: expect.stringContaining('so it was not sent'),
+  });
+  expect(send).not.toHaveBeenCalled();
+  await note.run('Hello');
+  expect(note.now.state).toBe('done');
+});
+
+it('settles a kept command even if its page is gone', async () => {
+  const { kept, settle, command } = keeping();
+  const answers = [deferred<Note>(), deferred<Note>()];
+  send.mockReturnValueOnce(answers[0]!.promise).mockReturnValueOnce(answers[1]!.promise);
+  const first = open('doc-1', undefined, command);
+  await first.run('Hello');
+  const sent = kept.get('doc-1');
+  first.close();
+  await act(async () => answers[0]!.resolve({ id: 'note-1' }));
+  expect(settle).toHaveBeenLastCalledWith('doc-1', expect.objectContaining(sent), {
+    id: 'note-1',
+  });
+
+  const second = open('doc-1', undefined, command);
+  expect(second.now.state).toBe('idle');
+  await second.run('Again');
+  second.close();
+  await act(async () => answers[1]!.reject(problem(422)));
+  expect(settle).toHaveBeenLastCalledWith('doc-1', expect.anything(), undefined);
+  expect(kept.size).toBe(0);
 });

@@ -4,7 +4,15 @@ import { useRetryCooldown } from '../../ui/useRetryCooldown';
 import { useQuerySession } from '../queryIdentity';
 import { useResourceQueryClient } from '../resourceQuery';
 import { useSandboxFunding } from '../sandboxStanding';
-import { fundingSentence, lookUp, send, type Refused, type Sent, type Uncertain } from './attempt';
+import {
+  fundingSentence,
+  interrupted,
+  lookUp,
+  send,
+  type Refused,
+  type Sent,
+  type Uncertain,
+} from './attempt';
 import { openCommands } from './openCommands';
 import type { CommandSpec } from './spec';
 
@@ -35,6 +43,11 @@ export type Command<Input, T> = {
    * it, and until the time that the server stated.
    */
   readonly run?: (input: Input) => void;
+  /**
+   * Takes a known result away, for example when a person changes what was refused. An open
+   * question stays, and so does a refusal until the time that the server stated.
+   */
+  readonly clear: () => void;
 } & (
   | { readonly state: 'idle' }
   | { readonly state: 'sending'; readonly input: Input }
@@ -51,12 +64,15 @@ export type Command<Input, T> = {
 /**
  * The only way for a component to change something on the server. Every component that names the
  * same command and target sees the same open question. `onDone` runs only in the component that
- * sent or settled the command, and only while that component is on the page.
+ * sent or settled the command, and only while that component is on the page. `doubted` says that a
+ * person first had to find out what happened. The same component gets `onRefused`, for a form that
+ * marks the field that the server did not accept.
  */
 export function useCommand<Input, T>(
   spec: CommandSpec<Input, T>,
   target: string,
-  onDone?: (value: T) => void,
+  onDone?: (value: T, input: Input, doubted: boolean) => void,
+  onRefused?: (refusal: Refused, input: Input) => void,
 ): Command<Input, T> {
   const client = useCmaClient();
   const commands = openCommands(useResourceQueryClient());
@@ -65,16 +81,30 @@ export function useCommand<Input, T>(
   const self = useId();
   const id = JSON.stringify([account ?? null, spec.name, target]);
 
-  const mounted = useRef<{ readonly id: string; readonly onDone?: (value: T) => void }>(undefined);
+  const mounted = useRef<{
+    readonly id: string;
+    readonly onDone?: typeof onDone;
+    readonly onRefused?: typeof onRefused;
+  }>(undefined);
   useLayoutEffect(() => {
-    mounted.current = { id, onDone };
+    mounted.current = { id, onDone, onRefused };
     return () => {
       mounted.current = undefined;
     };
-  }, [id, onDone]);
+  }, [id, onDone, onRefused]);
   useLayoutEffect(() => () => commands.forgetResult(id, self), [commands, id, self]);
 
-  const entry = useSyncExternalStore(commands.subscribe, () => commands.get(id));
+  const { keep } = spec;
+  const restore = () => {
+    try {
+      const kept = keep?.read(target);
+      return kept && { open: { ...kept, question: interrupted(spec) } };
+    } catch {
+      console.warn(`Could not read the kept command ${spec.name}.`);
+      return undefined;
+    }
+  };
+  const entry = useSyncExternalStore(commands.subscribe, () => commands.get(id, restore));
   const result = entry?.result?.by === self ? entry.result : undefined;
   const waiting = useRetryCooldown(
     result?.answer.state === 'refused' ? result.answer.retryAt : undefined,
@@ -94,42 +124,69 @@ export function useCommand<Input, T>(
       commands.set(id, { open: { ...sent, question: answer } });
       return;
     }
+    try {
+      keep?.settle(target, sent, answer.state === 'done' ? answer.value : undefined);
+    } catch {
+      // A reload then asks about a settled command. That sends nothing by itself.
+      console.warn(`Could not settle the kept command ${spec.name}.`);
+    }
     const here = mounted.current?.id === id ? mounted.current : undefined;
-    const result = { by: self, input: sent.input, answer, doubted: question !== undefined };
+    const doubted = question !== undefined;
+    const result = { by: self, input: sent.input, answer, doubted };
     commands.set(id, here && { result });
-    if (answer.state === 'done') here?.onDone?.(answer.value);
+    if (answer.state === 'done') here?.onDone?.(answer.value, sent.input, doubted);
+    else here?.onRefused?.(answer, sent.input);
   };
 
   const run = (input: Input) => {
     if (commands.get(id)?.open) return;
-    if (spec.spends && funding && !funding.canSpend()) {
-      const restricted = funding.blocked && !funding.unavailable;
-      const message = fundingSentence(restricted ? 402 : 503);
+    const refuse = (message: string) => {
       const answer = { state: 'refused', message } as const;
       commands.set(id, { result: { by: self, input, answer, doubted: false } });
+    };
+    if (spec.spends && funding && !funding.canSpend()) {
+      const restricted = funding.blocked && !funding.unavailable;
+      refuse(fundingSentence(restricted ? 402 : 503));
       return;
     }
     const sent = { input, key: crypto.randomUUID(), sentAt: Date.now() };
+    try {
+      keep?.write(target, sent);
+    } catch {
+      refuse(
+        'Your browser could not keep a record of this request, so it was not sent. Allow this site to store data, then try again.',
+      );
+      return;
+    }
     commands.set(id, { open: sent });
     void settle(sent);
   };
 
   const { subject } = spec;
+  const clear = () => {
+    if (!waiting) commands.forgetResult(id, self);
+  };
   if (entry?.open) {
     const sent = entry.open as Sent<Input>;
     const { input, question } = sent;
-    if (!question) return { subject, state: 'sending', input };
+    if (!question) return { subject, state: 'sending', input, clear };
     const { state, message, retryAt, next } = question;
     const act = () => settle(sent);
     const action = next === 'check' ? { check: act } : next === 'repeat' ? { repeat: act } : {};
-    return { subject, state, message, retryAt, input, ...action };
+    return { subject, state, message, retryAt, input, clear, ...action };
   }
-  if (!result) return { subject, state: 'idle', run };
+  if (!result) return { subject, state: 'idle', run, clear };
   const { answer, doubted } = result;
   if (answer.state === 'refused')
-    return { subject, ...answer, input: result.input as Input, run: waiting ? undefined : run };
+    return {
+      subject,
+      ...answer,
+      input: result.input as Input,
+      run: waiting ? undefined : run,
+      clear,
+    };
   const message = doubted
     ? `${spec.outcome.charAt(0).toUpperCase()}${spec.outcome.slice(1)}.`
     : undefined;
-  return { subject, state: 'done', value: answer.value as T, message, run };
+  return { subject, state: 'done', value: answer.value as T, message, run, clear };
 }

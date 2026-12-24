@@ -7,6 +7,28 @@ export interface Attempt {
   readonly signal: AbortSignal;
 }
 
+/** A command that was given and has no known result. */
+export interface Kept<Input> {
+  readonly input: Input;
+  readonly key: string;
+  readonly sentAt: number;
+}
+
+/**
+ * Keeps a command without a known result over a reload of the page. Use it if nothing else would
+ * show that the command was given, such as the creation of a resource that has no page yet.
+ */
+export interface Keep<Input, T> {
+  readonly read: (target: string) => Kept<Input> | undefined;
+  /** Throws if the browser cannot store the command. Then the command is not sent. */
+  readonly write: (target: string, sent: Kept<Input>) => void;
+  /**
+   * The question is answered. `value` is missing after a refusal. The page may be gone, so this
+   * records what the page needs when it opens again.
+   */
+  readonly settle: (target: string, sent: Kept<Input>, value?: T) => void;
+}
+
 /**
  * How a person finds out what became of a command whose answer got lost.
  *
@@ -53,6 +75,7 @@ export interface CommandSpec<Input, T> {
    * This is true of the commands that pass through `rest/idempotency.rs` on the server.
    */
   readonly keepsErrors?: true;
+  readonly keep?: Keep<Input, T>;
   /** The command starts paid work, so it is not sent while the account may not spend. */
   readonly spends?: true;
 }

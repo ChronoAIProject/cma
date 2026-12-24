@@ -1,4 +1,4 @@
-import { ApiError, SandboxFundingError, serverDelay } from '@cma/client';
+import { ApiError, CmaError, SandboxFundingError, serverDelay } from '@cma/client';
 import type { CmaWebClient } from '../../api/client';
 import { commandAnswer, endedWithError } from '../../vocabulary/commandAnswer';
 import { statusSentence } from '../../vocabulary/errors';
@@ -8,12 +8,14 @@ import {
   retryDeadline,
   retrySentence,
 } from '../../vocabulary/limits';
-import type { CommandSpec } from './spec';
+import type { CommandSpec, Kept } from './spec';
 
 /** Nothing happened, and nothing will. */
 export interface Refused {
   readonly state: 'refused';
   readonly code?: string;
+  /** The part of the input that the server did not accept, in the words of the server. */
+  readonly field?: string;
   readonly message: string;
   /** When the server accepts another attempt, if it said so. */
   readonly retryAt?: number;
@@ -33,10 +35,7 @@ export interface Uncertain {
 export type Answer<T> = { readonly state: 'done'; readonly value: T } | Refused | Uncertain;
 
 /** A command that was sent and has no known result. */
-export interface Sent<Input> {
-  readonly input: Input;
-  readonly key: string;
-  readonly sentAt: number;
+export interface Sent<Input> extends Kept<Input> {
   /** Missing while the first request is on its way. */
   readonly question?: Uncertain;
 }
@@ -53,6 +52,7 @@ interface Place<Input, T> {
 const CLOCK_DIFFERENCE_MS = 60_000;
 const NOTHING_CHANGED =
   'CMA did not accept this, and nothing changed. Review your choices and try again.';
+const FIELD_REFUSED = 'CMA did not accept this value. Change it and try again.';
 const SAFE_REPEAT = 'Trying again repeats the same request, so this cannot happen twice.';
 
 /** The text for an account that may not start paid work, with the status that the server uses. */
@@ -75,10 +75,12 @@ function reason(
   retryAt: number | undefined,
 ): string | undefined {
   if (error instanceof SandboxFundingError) return fundingSentence(error.status);
-  if (!(error instanceof ApiError)) return undefined;
-  const { code = '', status } = error;
+  if (!(error instanceof CmaError)) return undefined;
+  // An error from before the request has a name in place of a code.
+  const code = error instanceof ApiError ? (error.code ?? '') : error.name;
   const own = Object.hasOwn(refusals, code) ? refusals[code] : undefined;
-  return own ?? limitMessage(error, retryAt) ?? statusSentence(status, retryAt);
+  if (own !== undefined || !(error instanceof ApiError)) return own;
+  return limitMessage(error, retryAt) ?? statusSentence(error.status, retryAt);
 }
 
 /** Sends the command, or sends it again with its key, and says what the answer proves. */
@@ -101,10 +103,12 @@ export async function send<Input, T>(
     error instanceof SandboxFundingError ? undefined : retryDeadline(serverDelay(error));
   const why = reason(error, spec.refusals, retryAt);
   const code = error instanceof ApiError ? error.code : undefined;
+  const field = error instanceof ApiError ? error.field : undefined;
   const refusal: Refused = {
     state: 'refused',
     code,
-    message: withTime(why ?? NOTHING_CHANGED, retryAt),
+    field,
+    message: withTime(why ?? (field ? FIELD_REFUSED : NOTHING_CHANGED), retryAt),
     retryAt,
   };
   const proof = commandAnswer(error, repeated ? 'unanswered' : 'none');
@@ -133,6 +137,14 @@ export async function send<Input, T>(
   const text = `${cause}, so it is not clear whether ${spec.outcome}. ${advice}`;
   const message = withTime(text, retryAt, next);
   return { answer: { state: 'uncertain', message, retryAt, next }, error };
+}
+
+/** A page that loaded again knows that the command was given, but not whether an answer came. */
+export function interrupted({ outcome, settle }: CommandSpec<never, unknown>): Uncertain {
+  const lookup = settle.by === 'lookup';
+  const advice = lookup ? 'Check the status before you try again.' : SAFE_REPEAT;
+  const message = `The page was closed before an answer arrived, so it is not clear whether ${outcome}. ${advice}`;
+  return { state: 'uncertain', message, next: lookup ? 'check' : 'repeat' };
 }
 
 /** The key cannot tell anything more. A new page forgets the command, but not what it did. */

@@ -19,6 +19,7 @@ interface Entry {
  */
 class OpenCommands {
   private readonly entries = new Map<string, Entry>();
+  private readonly restored = new Set<string>();
   private readonly listeners = new Set<() => void>();
   private account = new AbortController();
 
@@ -34,7 +35,15 @@ class OpenCommands {
     };
   };
 
-  readonly get = (id: string) => this.entries.get(id);
+  /** `restore` runs once for each command. It returns what the browser kept over a reload. */
+  readonly get = (id: string, restore?: () => Entry | undefined) => {
+    if (restore && !this.restored.has(id)) {
+      this.restored.add(id);
+      const kept = this.entries.has(id) ? undefined : restore();
+      if (kept) this.entries.set(id, kept);
+    }
+    return this.entries.get(id);
+  };
 
   set(id: string, entry: Entry | undefined) {
     if (entry) this.entries.set(id, entry);
