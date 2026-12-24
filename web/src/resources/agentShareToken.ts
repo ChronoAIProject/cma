@@ -1,4 +1,5 @@
-import { parseRoute, routePath } from '../routing/routes';
+import { router } from '../routing/router';
+import { readSearch, routePath } from '../routing/routes';
 import { agentShareHandoffPrefix } from '../state/persisted';
 import {
   clearVerifiedHandoff,
@@ -22,9 +23,10 @@ export function agentShareUrl(id: string, token: string): string {
 }
 
 function fragmentToken(id: string): string | undefined {
-  const route = parseRoute(window.location.pathname);
+  const at = router.location();
+  const { route } = at.visit;
   if (route.kind !== 'agent_share' || route.shareId !== id) return undefined;
-  const token = window.location.hash.slice(1);
+  const token = readSearch('agent_share', at).hash;
   return validShareToken(token) ? token : undefined;
 }
 
@@ -42,8 +44,8 @@ function retainFragment(id: string, generation: number): string | undefined {
   const token = fragmentToken(id);
   if (!token) return undefined;
   stageVerifiedHandoff(agentShareHandoffPrefix + id, token, generation);
-  const { pathname, search } = window.location;
-  window.history.replaceState(window.history.state, '', pathname + search);
+  if (!router.setSearch('agent_share', { hash: '' }, router.location().pathname))
+    throw new Error('The browser kept the share token in the address.');
   return token;
 }
 

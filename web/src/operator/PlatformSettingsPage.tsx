@@ -17,6 +17,7 @@ import {
   type SettingsSection,
 } from './settingsSections';
 import { navigateAppPath } from '../routing/navigationGuard';
+import { usePageAddress } from '../routing/useRouter';
 import { WarmPools } from './WarmPools';
 import styles from './SettingsLayout.module.css';
 
@@ -31,6 +32,7 @@ export function PlatformSettingsPage({
   readonly section: SettingsSection;
   readonly item?: SettingsItemId;
 }) {
+  const address = usePageAddress('operations');
   const read = usePlatformSettings(client, section !== 'warm-pools');
   const shows = (id: SettingsItemId) => showsSettingsItem(section, item, id);
   // Reserve the full section until its initial editor read settles. Independent
@@ -39,13 +41,13 @@ export function PlatformSettingsPage({
   const links = settingsSections.map(({ id, label }) => ({
     id,
     label,
-    href: settingsSectionHref(id),
+    href: settingsSectionHref(id, address),
     children: settingsSectionItems(id)
       .filter((child) => supportsSetting(child.id, read.data?.settings))
       .map((child) => ({
         ...child,
         label: settingsLinkTitle(child.label),
-        href: settingsItemHref(child.id),
+        href: settingsItemHref(child.id, address),
       })),
   }));
   const choices = links.flatMap(({ id, label, href, children }) => [

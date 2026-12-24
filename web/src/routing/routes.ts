@@ -2,7 +2,7 @@ import type { Param } from './search';
 import { table, type Address, type Page, type Path } from './table';
 
 type Table = typeof table;
-type Kind = keyof Table;
+export type Kind = keyof Table;
 
 type ParamName<P> = P extends `${string}:${infer Name}/${infer Rest}`
   ? Name | ParamName<Rest>

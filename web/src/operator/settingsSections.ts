@@ -1,3 +1,10 @@
+import {
+  readSearch,
+  routePath,
+  writeSearch,
+  type AddressSearch,
+  type SearchOf,
+} from '../routing/routes';
 import { scalarDefinitions } from './scalarSettings';
 
 export const warmPoolsLabel = 'Warm Pools';
@@ -108,40 +115,35 @@ export function showsSettingsItem(
   return item === undefined ? itemSection(id) === section : item === id;
 }
 
-export function settingsSection(url: URL): SettingsSection {
-  const tab = url.searchParams.get('tab');
-  if (tab === 'warm_pools') return 'warm-pools';
-  if (tab === 'effective_config') return 'service-configuration';
-  if (url.hash.startsWith('#setting-'))
-    return storedSettingSection(url.hash.slice('#setting-'.length));
-  if (!url.searchParams.has('section')) return table[0].id;
-  return (
-    settingsSections.find(({ id }) => id === url.searchParams.get('section'))?.id ??
-    'service-configuration'
-  );
+type Place = Pick<SearchOf<'operations'>, 'section' | 'item' | 'hash'>;
+
+const anchor = 'setting-';
+export const isSettingAnchor = (hash: string) => hash.startsWith(anchor);
+
+export function settingsSection({ section, hash }: Place): SettingsSection {
+  if (isSettingAnchor(hash)) return storedSettingSection(hash.slice(anchor.length));
+  if (!section) return table[0].id;
+  return settingsSections.find(({ id }) => id === section)?.id ?? 'service-configuration';
 }
 
-/** The selected item of the URL's section. A setting anchor shows its whole section. */
-export function settingsItem(url: URL): SettingsItemId | undefined {
-  if (url.hash.startsWith('#setting-')) return undefined;
-  const id = url.searchParams.get('item');
-  return settingsSectionItems(settingsSection(url)).find((item) => item.id === id)?.id;
+/** The selected item of the section. A setting anchor shows its whole section. */
+export function settingsItem(place: Place): SettingsItemId | undefined {
+  if (isSettingAnchor(place.hash)) return undefined;
+  return settingsSectionItems(settingsSection(place)).find(({ id }) => id === place.item)?.id;
 }
 
-function settingsHref(section: SettingsSection, item?: SettingsItemId) {
-  const url = new URL(window.location.href);
-  url.searchParams.set('tab', 'settings');
-  url.searchParams.set('section', section);
-  if (item === undefined) url.searchParams.delete('item');
-  else url.searchParams.set('item', item);
-  if (url.hash.startsWith('#setting-')) url.hash = '';
-  return url.pathname + url.search + url.hash;
+/** A link within Operations. It keeps the filters and drops a setting anchor. */
+function settingsHref(at: AddressSearch, section: SettingsSection, item: SettingsItemId | '' = '') {
+  const anchored = isSettingAnchor(readSearch('operations', at).hash);
+  const place = { tab: 'settings', section, item, ...(anchored && { hash: '' }) } as const;
+  const { search, hash } = writeSearch('operations', place, at);
+  return routePath({ kind: 'operations' }) + search + hash;
 }
 
-export function settingsSectionHref(section: SettingsSection) {
-  return settingsHref(section);
+export function settingsSectionHref(section: SettingsSection, at: AddressSearch) {
+  return settingsHref(at, section);
 }
 
-export function settingsItemHref(item: SettingsItemId) {
-  return settingsHref(itemSection(item), item);
+export function settingsItemHref(item: SettingsItemId, at: AddressSearch) {
+  return settingsHref(at, itemSection(item), item);
 }

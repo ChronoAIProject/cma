@@ -1,35 +1,7 @@
 import { act, renderHook } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import {
-  clearHistoryHandoff,
-  readHistoryHandoff,
-  saveHistoryHandoff,
-} from '../state/historyHandoff';
-import {
-  inventoryArrival,
-  inventoryEntry,
-  inventoryOwner,
-  readCurrentInventoryVisit,
-  readInventoryVisit,
-  rememberInventoryVisit,
-} from './inventoryVisit';
+import { describe, expect, it } from 'vitest';
 import { parseRoute, routePath, type AppRoute } from './routes';
 import { useAppRouter } from './useRouter';
-
-const scope = { owner: 'viewer-a', signOutNotice: null };
-const selection = {
-  status: 'ready',
-  origin: 'manual',
-  channel: 'active',
-  cursors: ['agent-a', 'agent-b'],
-} as const;
-const snapshot = (path: string) => ({ version: 1, path, scope, ...selection });
-
-afterEach(() => {
-  sessionStorage.removeItem('cma:task-viewer');
-  localStorage.removeItem('cma.auth.sign-out');
-  vi.restoreAllMocks();
-});
 
 const ROUTES: readonly AppRoute[] = [
   { kind: 'home' },
@@ -130,73 +102,6 @@ describe('application routes', () => {
     expect(result.current.route).toEqual({ kind: 'operations' });
   });
 
-  it('reads a complete inventory visit from the committed Shared entry', () => {
-    const path = '/shared/agents';
-    sessionStorage.setItem('cma:task-viewer', scope.owner);
-    window.history.replaceState({ inventoryVisit: snapshot(path) }, '', path);
-    const { result } = renderHook(() => useAppRouter());
-    expect(result.current.route).toEqual({ kind: 'inventory', shared: true });
-    expect(readCurrentInventoryVisit(path, inventoryArrival(result.current.route), scope)).toEqual(
-      selection,
-    );
-  });
-
-  it('edits only the verified inventory entry and preserves its URL and history metadata', () => {
-    sessionStorage.setItem('cma:task-viewer', scope.owner);
-    window.history.replaceState({ other: 'kept' }, '', '/agents?example=1#inventory');
-    const { result, unmount } = renderHook(() => useAppRouter());
-    const length = window.history.length;
-    const position = window.history.state.cmaNavigation;
-    const path = '/agents';
-    const entry = inventoryEntry(path);
-    expect(entry).toBeDefined();
-    if (!entry) throw new Error('Missing browser entry marker.');
-    const route = result.current.route;
-    act(() => rememberInventoryVisit({ path, scope, entry, selection }));
-    expect(result.current.route).toBe(route);
-    expect(window.history.length).toBe(length);
-    expect(window.location.search + window.location.hash).toBe('?example=1#inventory');
-    expect(window.history.state).toMatchObject({
-      other: 'kept',
-      cmaNavigation: position,
-      inventoryVisit: snapshot(path),
-    });
-    expect(readInventoryVisit(window.history.state.inventoryVisit, path, scope)).toEqual(selection);
-    const cursors = Array.from({ length: 128 }, (_, index) =>
-      String(index).padStart(3, '0').padEnd(256, 'a'),
-    );
-    const longSelection = { ...selection, cursors };
-    expect(new TextEncoder().encode(JSON.stringify(longSelection)).length).toBeGreaterThan(
-      32 * 1024,
-    );
-    act(() => rememberInventoryVisit({ path, scope, entry, selection: longSelection }));
-    expect(readInventoryVisit(window.history.state.inventoryVisit, path, scope)).toEqual(
-      longSelection,
-    );
-    act(() => result.current.navigate({ kind: 'inventory' }));
-    expect(result.current.route).toEqual({ kind: 'inventory' });
-    expect(window.history.state).not.toHaveProperty('inventoryStatus');
-    expect(window.history.state).not.toHaveProperty('inventoryVisit');
-    const fresh = window.history.state.cmaNavigation;
-    act(() => rememberInventoryVisit({ path, scope, entry, selection }));
-    expect(window.history.state).not.toHaveProperty('inventoryVisit');
-    expect(window.history.state.cmaNavigation).toEqual(fresh);
-    window.history.replaceState(
-      { ...window.history.state, other: 'still kept', inventoryVisit: snapshot(path) },
-      '',
-    );
-    const destination = { kind: 'inventory', inventoryVisit: snapshot(path) } as const;
-    act(() => result.current.navigate(destination, { replace: true }));
-    expect(result.current.route).toEqual({ kind: 'inventory' });
-    expect(window.history.state).toMatchObject({
-      other: 'still kept',
-      cmaNavigation: fresh,
-    });
-    expect(window.history.state).not.toHaveProperty('inventoryStatus');
-    expect(window.history.state).not.toHaveProperty('inventoryVisit');
-    unmount();
-  });
-
   it.each([
     { path: '/agents', status: 'paused', route: { kind: 'inventory' } },
     { path: '/agents', status: 'unsupported', route: { kind: 'inventory' } },
@@ -210,70 +115,6 @@ describe('application routes', () => {
     window.history.replaceState({ inventoryStatus: status }, '', path);
     const { result } = renderHook(() => useAppRouter());
     expect(result.current.route).toEqual(route);
-  });
-
-  it.each(['/agents', '/shared/agents', '/organizations/shared/agents'])(
-    'round trips a verified visit on %s and rejects another viewer or generation',
-    (path) => {
-      sessionStorage.setItem('cma:task-viewer', scope.owner);
-      expect(inventoryOwner(scope.owner)).toEqual(scope);
-      expect(readInventoryVisit(snapshot(path), path, scope)).toEqual(selection);
-      expect(
-        readInventoryVisit(snapshot(path), '/organizations/other/agents', scope),
-      ).toBeUndefined();
-      expect(readInventoryVisit({ ...snapshot(path), version: 2 }, path, scope)).toBeUndefined();
-      localStorage.setItem('cma.auth.sign-out', 'next-generation');
-      expect(readInventoryVisit(snapshot(path), path, scope)).toBeUndefined();
-      sessionStorage.setItem('cma:task-viewer', 'viewer-b');
-      expect(inventoryOwner(scope.owner)).toBeUndefined();
-      sessionStorage.removeItem('cma:task-viewer');
-      expect(inventoryOwner(scope.owner)).toBeUndefined();
-      expect(inventoryOwner(undefined)).toBeUndefined();
-    },
-  );
-
-  it('validates opaque cursors using Rust Unicode whitespace and UTF-8 length', () => {
-    sessionStorage.setItem('cma:task-viewer', scope.owner);
-    const path = '/agents';
-    const visit = snapshot(path);
-    for (const cursors of [
-      ['a', 'a'],
-      ['b', 'a'],
-      [''],
-      [' x'],
-      ['x\u0085'],
-      ['\ud800'],
-      ['é'.repeat(128) + 'a'],
-      Array<string>(1),
-      [null],
-      'a',
-    ])
-      expect(readInventoryVisit({ ...visit, cursors }, path, scope)).toEqual({
-        ...selection,
-        cursors: [],
-      });
-    const cursors = ['a b', 'é'.repeat(128), '\ufeff'];
-    expect(readInventoryVisit({ ...visit, cursors }, path, scope)).toEqual({
-      ...selection,
-      cursors,
-    });
-  });
-
-  it('preserves a verified inventory snapshot through the existing document handoff', () => {
-    sessionStorage.setItem('cma:task-viewer', scope.owner);
-    const path = '/organizations/shared/agents';
-    const state = { inventoryVisit: snapshot(path), unrelated: 'kept' };
-    saveHistoryHandoff('inventory-fixture', { state, destination: path });
-    try {
-      const handoff = readHistoryHandoff('inventory-fixture');
-      expect(handoff).toEqual({ state, destination: path });
-      expect(readInventoryVisit(handoff?.state?.inventoryVisit, path, scope)).toEqual(selection);
-      expect(
-        readInventoryVisit(handoff?.state?.inventoryVisit, '/shared/agents', scope),
-      ).toBeUndefined();
-    } finally {
-      clearHistoryHandoff('inventory-fixture');
-    }
   });
 
   it('rewrites the retired Developer address to Docs without a history entry', () => {

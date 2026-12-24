@@ -4,6 +4,7 @@ import {
   type NavigationTarget,
 } from './navigationGuard';
 import { browserHistoryIndex } from './historyDocument';
+import { withoutVisitState } from './visitState';
 
 const marker = 'cmaNavigation';
 interface Position {
@@ -63,13 +64,7 @@ export function browserHistory(onChange: () => void) {
     onChange();
     queueMicrotask(() => window.dispatchEvent(new Event('cma:navigate')));
   };
-  const navigate = (
-    url: string,
-    state: unknown,
-    replace = false,
-    onCommit?: () => void,
-    omitInventoryVisit = false,
-  ) => {
+  const navigate = (url: string, state: unknown, replace = false, onCommit?: () => void) => {
     if (restoring || replay) return;
     mark();
     const target = { url, state };
@@ -77,13 +72,8 @@ export function browserHistory(onChange: () => void) {
       if (!live) return;
       const previous = current.position ?? { session: crypto.randomUUID(), index: 0 };
       const next = { ...previous, index: previous.index + (replace ? 0 : 1) };
-      const inherited = replace ? fields(current.state) : {};
-      if (replace && omitInventoryVisit) {
-        delete inherited.inventoryStatus;
-        delete inherited.inventoryVisit;
-      }
       const nextState: Record<string, unknown> = {
-        ...inherited,
+        ...(replace && withoutVisitState(current.state)),
         ...fields(state),
         [marker]: next,
       };
