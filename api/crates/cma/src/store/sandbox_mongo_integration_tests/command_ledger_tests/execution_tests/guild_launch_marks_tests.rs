@@ -5,7 +5,7 @@
 use super::*;
 use crate::store::guild_launch::MARKS;
 use layer2_core::guild_shares::launch::{
-    GuildLaunchAnswer, GuildLaunchMarkStore, GuildLaunchStopReason,
+    GuildLaunchAnswer, GuildLaunchMarkStore, GuildLaunchReadiness, GuildLaunchStopReason,
 };
 use GuildLaunchStopReason::{ApprovalOverdue, Unreachable, Unstarted, Withdrawn};
 
@@ -472,6 +472,132 @@ async fn each_approval_a_launched_turn_asks_for_is_timed_by_itself_and_one_left_
     assert_ne!(left.status, AgentResponseStatus::Completed);
     assert_eq!(left.work.dispatch, None);
     assert_eq!(heard.all(), ["prompt", "answer", "cancel"]);
+    world.discard().await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn an_answer_that_came_after_the_wait_ran_out_holds_up_nothing_that_follows() {
+    let (world, heard) = hearing("guild_mark_after", limits(5, 20)).await;
+    let store = &world.process.store;
+    let ending = world.process.ending_within(Some(WAIT));
+    let now = |command: &AdmittedAgentCommand| {
+        let id = command.receipt.envelope.command_id.clone();
+        async move { store.get_command(&id).await.unwrap().unwrap() }
+    };
+    // How many commands of the Agent still wait for a worker.
+    let waiting = || async {
+        let statuses = doc! {"$in": ["queued", "waiting_action"]};
+        let queued = doc! {"agent_id": world.agent.id.as_str(), "status": statuses};
+        let commands = &store.agent_commands;
+        commands.count_documents(queued).await.unwrap()
+    };
+
+    // The first run waits too long for an approval. The owner answers only
+    // after the rounds asked for the turn to be stopped.
+    let (first, command, turn) = world.run("run-1").await;
+    world.asks("approval-1").await;
+    ending.round().await;
+    world.ago(&first, "waiting_since", 1801).await;
+    ending.round().await;
+    let stops = world.stops().await;
+    assert_eq!(stops.len(), 1);
+    let late = world.answer("late-answer", "approval-1", &command).await;
+    world.process.work("replica-one", &stops[0]).await;
+    assert_eq!(heard.all(), ["prompt", "cancel"]);
+    assert_eq!(
+        world.turn_ends(&command, TurnStopReason::Cancelled).await,
+        AgentResponseStatus::Cancelled
+    );
+    assert_eq!(ending.round().await, met(1, 1, 0));
+    let stopped = world.recorded("run-1").await.record;
+    assert_eq!(stopped.state, GuildLaunchUseState::Stopped);
+
+    // The turn is over and no worker has come back for the late answer: it
+    // still waits, bound to nothing, and the approval it answered is gone.
+    let left = now(&late).await;
+    assert_eq!(left.status, AgentResponseStatus::Queued);
+    assert_eq!((left.work.dispatch, left.work.lease), (None, None));
+    assert_eq!(world.pending().await, Vec::<String>::new());
+    assert_eq!(waiting().await, 1);
+
+    // The share can take its next run already. The answer is ahead of that
+    // run in the Agent's queue, as any earlier command would be, so a
+    // worker sent for the run begins nothing before the answer's own
+    // worker has dealt with it.
+    let launches = &world.process.launches;
+    let ready = launches.ready(&world.share.share_id, WORKSPACE).await;
+    assert_eq!(ready, Ok(GuildLaunchReadiness::Ready));
+    let next = world.admit("run-2").await.unwrap();
+    let second = world.command(&next).await;
+    world.process.work("replica-two", &second).await;
+    assert_eq!(world.command(&next).await.work.dispatch, None);
+    assert_eq!(world.counted().await, (1, 1));
+
+    // That worker refuses the answer for good, at once: its turn is over.
+    // Nothing is sent for it and nothing of it stays in the queue.
+    world.process.work("replica-one", &late).await;
+    let refused = now(&late).await;
+    assert_eq!(refused.status, AgentResponseStatus::Failed);
+    assert_eq!(
+        refused.work.failure.map(|failure| failure.code),
+        Some(CommandFailureCode::TargetTurnChanged)
+    );
+    assert_eq!(refused.work.dispatch, None);
+    assert_eq!(heard.all(), ["prompt", "cancel"]);
+    assert_eq!(waiting().await, 1);
+
+    // The next run begins a turn of its own, counted where it begins.
+    world.process.work("replica-two", &second).await;
+    let second = world.command(&next).await;
+    let began = world.agent_now().await.conversation.active_turn.unwrap();
+    assert_ne!(began, turn);
+    assert_eq!(second.work.dispatch.as_ref().unwrap().turn_sequence, began);
+    assert_eq!(world.counted().await, (2, 2));
+    assert_eq!(heard.all(), ["prompt", "cancel", "prompt"]);
+    assert_eq!(waiting().await, 0);
+
+    // That turn asks, and the owner's answer reaches it.
+    world.asks("approval-2").await;
+    let answer = world.answer("owner-answer", "approval-2", &second).await;
+    world.process.work("replica-one", &answer).await;
+    assert_eq!(heard.all(), ["prompt", "cancel", "prompt", "answer"]);
+    assert_eq!(world.pending().await, Vec::<String>::new());
+
+    // A stop recorded against the run reaches its turn too.
+    world.stop("run-2", Withdrawn).await;
+    ending.round().await;
+    let stops = world.stops().await;
+    assert_eq!(stops.len(), 2);
+    assert_eq!(stops[1].target_turn, Some(began));
+    world.process.work("replica-one", &stops[1]).await;
+    assert_eq!(
+        heard.all(),
+        ["prompt", "cancel", "prompt", "answer", "cancel"]
+    );
+    assert_eq!(
+        world.turn_ends(&second, TurnStopReason::Cancelled).await,
+        AgentResponseStatus::Cancelled
+    );
+    ending.round().await;
+    let withdrawn = world.recorded("run-2").await;
+    assert_eq!(withdrawn.record.state, GuildLaunchUseState::Stopped);
+    assert_eq!(withdrawn.stop.map(|stop| stop.reason), Some(Withdrawn));
+    assert_eq!(world.ended().await, None);
+
+    // And a message of the owner's own begins after all of it.
+    let own = world.owner_request("own-message", AgentCommand::message("Mine."));
+    let own = record(store.reserve_command(own.await).await.unwrap());
+    world.process.work("replica-one", &own).await;
+    let mine = world.agent_now().await.conversation.active_turn.unwrap();
+    assert!(mine != turn && mine != began);
+    let dispatch = now(&own).await.work.dispatch.unwrap();
+    assert_eq!(dispatch.turn_sequence, mine);
+    assert_eq!(
+        heard.all(),
+        ["prompt", "cancel", "prompt", "answer", "cancel", "prompt"]
+    );
+    assert_eq!(waiting().await, 0);
     world.discard().await;
 }
 
